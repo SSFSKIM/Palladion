@@ -135,11 +135,10 @@ namespace {
 template <class F>
 bool any_of(const scene::FrameDescription& d, const F& is) {
   if (is(d)) return true;
-  for (const auto& step : d.overlay)
-    if (graph::shows_views(*step))
-      for (const scene::Draw2* x : step->draws)
-        if (x->picture && x->picture->view && any_of(*x->picture->view->frame, is)) return true;
-  return false;
+  const auto shown = [&](const std::shared_ptr<const scene::OverlayStep>& step) {
+    return graph::shows_views(*step) && std::ranges::any_of(step->draws, [&](const scene::Draw2* x) { return x->picture && x->picture->view && any_of(*x->picture->view->frame, is); });
+  };
+  return std::ranges::any_of(d.overlay, shown) || (d.finish && d.finish->fixed && shown(d.finish->fixed));
 }
 
 }  // namespace

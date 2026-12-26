@@ -68,7 +68,7 @@ struct Drawer {
     const bool two = times.size() > 1;
     const auto desc = frame(meshes, shot, times);
     Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
-    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
+    ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen, auto) {
       std::optional<NodeRef> source;
       if (f.spreads()) {
         EXPECT_TRUE(seen);

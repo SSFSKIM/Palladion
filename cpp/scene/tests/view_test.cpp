@@ -212,6 +212,23 @@ TEST(SceneView, WhatASpaceIsRefusedFor) {
   refused([](Beside& s) { s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->only = {s.space, s.thing}; }, "do not stand in one Space");
 }
 
+TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
+  Scene2 s({}, false);
+  const auto wall = s.s.path(s.group, unit_square()), label = s.s.path(wall, unit_square());
+  styled(s.s, wall), styled(s.s, label);
+  s.s.paint_with(wall, true, s.s.video_paint(s.s.view(S::ViewT{})), S::PaintUnit::Box);
+  auto& sees = s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees;
+  sees = std::make_unique<S::ThingsT>();
+  sees->only = {label};  // it lies on what shows the other view, which this one doesn't see
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  expect_same("view-on-another", *s.built);
+  const auto d = described(o, 3);
+  const ViewUse* view = view_in(d);
+  ASSERT_TRUE(view);
+  EXPECT_FALSE(view_in(view->frame));
+}
+
 TEST(SceneView, WhatItIsRefusedFor) {
   const auto refused = [](const std::function<void(Scene2&, S::ViewT&)>& change, const std::string& code) {
     Scene2 s;

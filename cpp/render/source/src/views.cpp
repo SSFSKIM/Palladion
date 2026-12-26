@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "palladion/graph/today.h"
@@ -50,22 +51,26 @@ std::shared_ptr<const scene::FrameDescription> part_of(const scene::FrameDescrip
 PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height) {
   PlacedViews out{std::move(frame), {}};
   const scene::FrameDescription& d = *out.frame;
-  if (std::ranges::none_of(d.overlay, [](const auto& s) { return graph::shows_views(*s); })) return out;
+  std::vector<std::shared_ptr<const scene::OverlayStep>> steps = d.overlay;
+  const std::size_t in_frame = steps.size();
+  if (d.finish && d.finish->fixed) steps.push_back(d.finish->fixed);  // what lies over the finish, one for the whole shutter
+  if (std::ranges::none_of(steps, [](const auto& s) { return graph::shows_views(*s); })) return out;
   const float unit = float(width) / d.view->frame_size[0];
-  // One and the same showing at every step: the nth of the step that shows that view.
-  std::map<std::pair<ir::Hash, std::size_t>, Seen> all;
+  // One and the same showing at every step: the nth of the step that shows that view; of what lies over the finish, another.
+  using Name = std::tuple<ir::Hash, std::size_t, bool>;
+  std::map<Name, Seen> all;
   const auto each = [&](std::size_t step, const auto& f) {
     std::map<ir::Hash, std::size_t> nth;
-    for (const scene::Draw2* draw : d.overlay[step]->draws)
-      if (draw->picture && draw->picture->view) f(*draw, std::pair{draw->picture->image, nth[draw->picture->image]++});
+    for (const scene::Draw2* draw : steps[step]->draws)
+      if (draw->picture && draw->picture->view) f(*draw, Name{draw->picture->image, nth[draw->picture->image]++, step == in_frame});
   };
-  for (std::size_t k = 0; k < d.overlay.size(); ++k)
+  for (std::size_t k = 0; k < steps.size(); ++k)
     each(k, [&](const scene::Draw2& draw, const auto& name) {
       Seen& s = all[name];
       s.use = draw.picture->view.get();
-      s.at[k] = scene::composed_affine(coverage2d::to_pixels(draw, d.overlay[k]->header, unit, int(width), int(height), coverage2d::aside_of(*d.view, unit)), draw.picture->place);
+      s.at[k] = scene::composed_affine(coverage2d::to_pixels(draw, steps[k]->header, unit, int(width), int(height), coverage2d::aside_of(*d.view, unit)), draw.picture->place);
     });
-  std::map<std::pair<ir::Hash, std::size_t>, std::array<double, 4>> drawn;  // scale, then where the drawn part's corner lies in the view, in its pixels; its index
+  std::map<Name, std::array<double, 4>> drawn;  // scale, then where the drawn part's corner lies in the view, in its pixels; its index
   for (const auto& [name, s] : all) {
     const auto middle = std::next(s.at.begin(), std::ptrdiff_t(s.at.size() / 2))->second;
     const double scale = std::sqrt(std::fabs(middle[0] * middle[3] - middle[1] * middle[2]));
@@ -102,15 +107,15 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
     out.shown.push_back({whole ? s.use->frame : part_of(*s.use->frame, {own.middle[0] + at[0], own.middle[1] + at[1]}, size), std::uint32_t(c - a), std::uint32_t(e - b)});
   }
   auto placed = std::make_shared<scene::FrameDescription>(d);
-  for (std::size_t k = 0; k < d.overlay.size(); ++k) {
-    if (!graph::shows_views(*d.overlay[k])) continue;
+  for (std::size_t k = 0; k < steps.size(); ++k) {
+    if (!graph::shows_views(*steps[k])) continue;
     struct Own {
       std::vector<const scene::Draw2*> list;
       std::vector<std::unique_ptr<scene::Draw2>> made;
       std::shared_ptr<const scene::OverlayStep> of;
     };
     auto own = std::make_shared<Own>();
-    own->of = d.overlay[k], own->list.assign(d.overlay[k]->draws.begin(), d.overlay[k]->draws.end());
+    own->of = steps[k], own->list.assign(steps[k]->draws.begin(), steps[k]->draws.end());
     std::map<const scene::Draw2*, const scene::Draw2*> now;
     each(k, [&](const scene::Draw2& draw, const auto& name) {
       auto view = std::make_shared<scene::ViewUse>(*draw.picture->view);
@@ -138,10 +143,16 @@ PlacedViews place_views(std::shared_ptr<const scene::FrameDescription> frame, st
     });
     for (const scene::Draw2*& p : own->list)
       if (const auto it = now.find(p); it != now.end()) p = it->second;
-    auto step = std::make_shared<scene::OverlayStep>(*d.overlay[k]);
+    auto step = std::make_shared<scene::OverlayStep>(*steps[k]);
     step->draws = own->list;
     step->blocks.push_back(std::move(own));
-    placed->overlay[k] = std::move(step);
+    if (k < in_frame) {
+      placed->overlay[k] = std::move(step);
+    } else {
+      auto finish = std::make_shared<scene::Finish>(*d.finish);
+      finish->fixed = std::move(step);
+      placed->finish = std::move(finish);
+    }
   }
   out.frame = std::move(placed);
   return out;

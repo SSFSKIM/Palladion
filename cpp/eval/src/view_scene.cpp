@@ -195,6 +195,15 @@ class Hiding {
     if (draws(n) && !seen_[i]) {
       if (flat(n.kind_type())) {
         still(i, {P::FillOpacity, P::StrokeOpacity});
+        if (S::Path2DT* path = to_.nodes[i]->kind.AsPath2D()) {  // nor does it ask for the view that it was painted with
+          const auto off = [&](auto& drawing) {
+            for (auto* use : {&drawing.fill_paint, &drawing.stroke_paint})
+              if (const S::ImagePaint* image = *use && (*use)->node < t_.count ? t_.node((*use)->node).kind_as_ImagePaint() : nullptr; image && view_of(t_.comp, image->footage())) use->reset();
+          };
+          off(*path);
+          if (S::PathSwitchT* s = path->source.AsPathSwitch())
+            for (auto& other : s->alternates) off(*other);
+        }
       } else {
         d_.add(ir::code("VIEW_UNSUPPORTED"), "node " + std::to_string(i) + " (" + S::EnumNameNodeKind(n.kind_type()) + "): a view leaves it out and shows something that lies below it in the scene; put the two beside each other in a group");
         ok_ = false;

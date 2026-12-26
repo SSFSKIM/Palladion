@@ -6,6 +6,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/reads.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -501,7 +502,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
-  bool has_camera = false;
+  const std::int32_t eye = eval::scene_camera(scene);
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
@@ -511,8 +512,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
     const Place place = Place::of(e.world);
-    if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
-      has_camera = true;
+    if (std::int32_t(i) == eye) {
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
       Camera& c = world.camera;
       c.place = place;
@@ -683,7 +683,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     out.overlay = kept_->overlay;
   });
   flat("card", carded, [&] {
-    if (!has_camera) throw std::runtime_error("a scene with cards and no camera");
+    if (eye < 0) throw std::runtime_error("a scene with cards and no camera");
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
@@ -730,7 +730,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (choices.mirror_steps || choices.all_light)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
-  if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  if (eye < 0 && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();

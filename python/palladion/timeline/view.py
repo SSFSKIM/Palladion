@@ -315,7 +315,7 @@ def emit(scene, compiler=None) -> None:
             f"{_name(found[0])}: look at it through a camera of its own, P.View(P.Camera(look_at=..., distance=...))", *frames[0].site[:2])
     if fixed:
         _holds(root, fixed)
-        if not changed and in_world(root) is not None:  # flat things lie over the 3D ones as it is
+        if not changed and not frames and in_world(root) is not None:  # flat things lie over the 3D ones as it is
             _elide(root, g)
             _paint_last(root, fixed)
             return

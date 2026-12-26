@@ -410,7 +410,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
     return over;
   };
-  const NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen) : effects(comp);
+  const NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen, shown_views) : effects(comp);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

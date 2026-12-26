@@ -139,3 +139,18 @@ def test_what_takes_the_place_of_a_thing_on_a_stage_stands_on_it(pld_ir):
     assert len(beside) == len([i for i in of_kind(other, fb.NodeKind.Path2D) if not under(other, i, *spaces(other))])
     assert len(paths) - len(beside) >= 4  # the circle, what it becomes, the square and what is drawn round it
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_only_some_of_a_stage_under_its_own_lamps(pld_ir):
+    s = P.Scene(fps=60)
+    ball, box = P.Sphere(), P.Box(1, 1, 1)
+    cell = P.Stage(ball, box)
+    s.add(P.Box(1, 1, 1), P.View(only=ball, width=4), P.View(cell, width=4))
+    s.play(P.TransformFromCopy(P.Circle(), P.Square()))
+    comp = composition(s)
+    (room, _), = spaces(comp).items()
+    (_, v), _ = views(comp)
+    seen = [v.Sees().Only(i) for i in range(v.Sees().OnlyLength())]
+    lamps = [i for i in of_kind(comp, fb.NodeKind.Light) if under(comp, i, room)]
+    assert lamps and set(lamps) < set(seen) and len(seen) == len(lamps) + 1 and all(under(comp, i, room) for i in seen)
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)

@@ -162,3 +162,150 @@ def test_what_cannot_be_is_refused():
     s.wait(1)
     with pytest.raises(DiagnosticError, match="a camera of its own"):
         s.to_wire()
+
+
+def test_what_lights_the_things_that_only_names(pld_ir):
+    from palladion.core import Light
+
+    lights = lambda comp, v: [i for i in (v.Sees().Only(k) for k in range(v.Sees().OnlyLength())) if comp.Nodes(i).KindType() == fb.NodeKind.Light]  # noqa: E731
+    lamp = lambda x: P.Mobject(Light(kind="directional", key=x))  # noqa: E731
+    for own in (False, True):  # the lamps of a scene that states none, and its own
+        s = P.Scene(fps=60)
+        ball, box, sun, moon = P.Sphere(), P.Box(1, 1, 1), lamp("sun"), lamp("moon")
+        s.add(ball, box, *((sun, moon) if own else ()), P.View(only=ball, width=3), P.View(only=[ball, sun] if own else ball, width=3))
+        s.wait(1)
+        comp = composition(s)
+        (_, a), (_, b) = views(comp)
+        there = [i for i in range(comp.NodesLength()) if comp.Nodes(i).KindType() == fb.NodeKind.Light]
+        assert lights(comp, a) == there and len(there) == (2 if own else len(there)) and there
+        assert len(lights(comp, b)) == (1 if own else len(there))
+        Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def keyed(**things):
+    for key, m in things.items():
+        for i, part in enumerate(m.submobjects or [m]):
+            part.node.key = f"{key}{i}"
+    return things.values()
+
+
+def names(comp, listed, at) -> set:
+    """Of the keyed nodes of the test those that a view names."""
+    keys = {(comp.Nodes(at(i)).Key() or b"").decode() for i in range(listed())}
+    return {k for k in keys if k[:-1] in ("old", "new", "other")}
+
+
+def sees(play, old, new, name=None):
+    """What two views see, one of `name(old)` alone and one of all but it, once `play(old, new)` was played."""
+    s = P.Scene(fps=60)
+    keyed(old=old, new=new)
+    what = old if name is None else name(old)
+    s.add(old, P.View(only=what, width=3).to_corner(P.UL), P.View(exclude=what, width=3).to_corner(P.UR))
+    s.play(play(old, new))
+    s.wait(1)
+    comp = composition(s)
+    (_, a), (_, b) = views(comp)
+    only, but = names(comp, a.Sees().OnlyLength, a.Sees().Only), names(comp, b.Sees().ButLength, b.Sees().But)
+    assert only == but
+    return only
+
+
+def test_what_a_transform_puts_in_its_place(pld_ir):
+    pair = lambda: (P.VGroup(P.Square(), P.Circle().shift(2 * P.RIGHT)), P.VGroup(P.Circle().shift(P.UP), P.Triangle()))  # noqa: E731
+    both, all_new = {"old0", "old1", "new0", "new1"}, {"new0", "new1"}
+    for play in (P.ReplacementTransform, P.TransformMatchingShapes, P.FadeTransform):
+        assert sees(play, *pair()) >= all_new, play
+    assert sees(P.TransformFromCopy, *pair()) == both - all_new  # the old ones stay, and the others are others
+    # Of a group of which a part is named, what that part turns into.
+    first = lambda g: g[0]  # noqa: E731
+    assert sees(P.ReplacementTransform, *pair(), first) == {"old0", "new0"}
+    assert sees(P.TransformMatchingShapes, *pair(), lambda g: g[1]) == {"old1", "new0"}  # the circle
+    assert sees(P.FadeTransform, *pair(), first) == {"old0"}
+    assert sees(P.TransformFromCopy, *pair(), first) == {"old0"}
+
+
+def test_a_caption_fixed_to_the_frame_beside_layers(pld_ir):
+    s = P.Scene(fps=60)
+    far, window = P.Circle(), P.Rectangle(width=2, height=1)
+    far.at_distance(40)
+    s.add(far, window, P.View(window, width=3).to_corner(P.UR), P.Dot((0, -3, 0)).fix_in_frame())
+    s.wait(1)
+    comp = composition(s)
+    (_, v), = views(comp)
+    assert comp.Nodes(v.Frame()).Parent() == comp.Nodes(comp.ViewGroup()).Parent()
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_window_that_follows_something(pld_ir):
+    for by_value in (True, False):
+        for there in (True, False):  # on the scene, and only a mark of a place
+            x, dot, w = P.ValueTracker(1.0), P.Dot((1, 0, 0)), P.Circle(.7)
+            w.move_to((x.get_value(), 0, 0)) if by_value else w.always.move_to(dot)
+            lens = P.View(w, width=2)
+            assert lens.seeing.exclude == (w,) and len(lens.points) == len(P.Circle().points)
+            assert np.allclose(np.ptp(lens.points, 0), (2, 2, 0))
+            s = P.Scene(fps=60)
+            s.add(dot, lens, *([w] if there else []))
+            s.play(dot.animate(rate_func=P.linear).shift(P.RIGHT), x.animate(rate_func=P.linear).set_value(2))
+            comp = composition(s)
+            (_, v), = views(comp)
+            frame = comp.Nodes(v.Frame())
+            # What the frame reads is on the scene, whether anything else reads it or not.
+            assert any(frame.Properties(i).Id() == fb.PropertyId.Translation and frame.Properties(i).ValueType() == fb.Value.ExprRef
+                       for i in range(frame.PropertiesLength()))
+            Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    s = P.Scene(fps=60)
+    s.add(P.Square(), P.View(P.Circle(.7).move_to((P.ValueTracker(1.0).get_value(), 0, 0)), width=2))  # a value that nothing else reads
+    s.wait(1)
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_a_solid_seen_through_a_camera(pld_ir):
+    def seen(view, after=lambda s, v: None, camera=None):
+        s = P.Scene(fps=60) if camera is None else P.Scene(fps=60, camera=camera)
+        ball, inset = P.Sphere(radius=.3).move_to((1, .5, .4)), view(s).move_to((2, 1, 0))
+        mark = P.Dot(inset.project(ball))
+        mark.node.key = "mark"
+        s.add(ball, inset, mark)
+        after(s, inset)
+        s.wait(1)
+        points = Evaluated(pld_ir.exe, s, pld_ir.tmp).points("mark", 30)
+        return (points.min(0) + points.max(0))[:2] / 2 - (2, 1)
+
+    how = {"look_at": (0, 0, 0), "distance": 8, "elevation": .5, "azimuth": .3}
+    own = lambda **more: lambda s: P.View(P.Camera(**how, **more), width=4, height=4)  # noqa: E731
+    plain = seen(own())
+    assert np.linalg.norm(plain) > .1
+    turned = seen(own(), lambda s, v: v.seeing.camera.set(roll=P.PI / 2))  # said on a later line
+    assert np.allclose(turned, seen(own(roll=P.PI / 2)), atol=1e-5) and np.isclose(np.linalg.norm(turned), np.linalg.norm(plain), atol=1e-5)
+    assert not np.allclose(turned, plain, atol=.05)
+    # Through the scene's own, whatever is said of it later: the same share of the view as of the frame.
+    for view in (lambda s: P.View(width=128 / 9 / 2), lambda s: P.View(height=4, exclude=[]), lambda s: P.View(s.camera, height=4)):
+        assert np.allclose(seen(view, camera=P.Camera(**how)), plain, atol=1e-5)
+        assert np.allclose(seen(view, lambda s, v: s.camera.set(roll=P.PI / 2), P.Camera(**how)), turned, atol=1e-5)
+    with pytest.raises(DiagnosticError, match="lens_shift acts on what stands in the world"):  # of solids nothing draws it yet
+        seen(own(lens_shift=(0, 1)))
+
+
+def test_a_place_seen_by_a_shifted_lens(pld_ir):
+    def seen(later: bool, **more):
+        s = P.Scene(fps=60)
+        inset = P.View(P.Camera(**{} if later else more), width=4, height=4).move_to((2, 1, 0))
+        mark = P.Dot(inset.project((1, .5, 0)))
+        mark.node.key = "mark"
+        s.add(P.Circle().at_distance(40), inset, mark)
+        if later:
+            inset.seeing.camera.set(**more)
+        s.wait(1)
+        points = Evaluated(pld_ir.exe, s, pld_ir.tmp).points("mark", 30)
+        return (points.min(0) + points.max(0))[:2] / 2
+
+    for later in (False, True):  # it shows what is higher
+        assert np.allclose(seen(later, lens_shift=(0, 1)) - seen(later), (0, -.5), atol=1e-5)
+
+
+def test_a_view_has_an_end_only_where_its_seconds_have():
+    for view in (P.View(width=3), P.View(width=3, trim=(2, None))):
+        with pytest.raises(ValueError, match=r"no end: say which seconds it shows, trim="):
+            view.end
+    assert P.View(width=3, trim=(2, 4)).end - 1 is not None

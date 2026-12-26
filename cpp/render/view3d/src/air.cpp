@@ -250,8 +250,8 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const double half = std::tan(double(camera.vertical_fov) / 2);
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, down,
                     {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
-                    e.perspective, own, look, 0};
-  if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
+                    e.perspective, own, look, 0, {0, 0}, {0, 0}};
+  if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin)), head.beside[0] = float(half * camera.aside[0]), head.beside[1] = float(half * camera.aside[1]);
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
   std::byte* rows = out + n * sizeof(abi::AirLayer);
