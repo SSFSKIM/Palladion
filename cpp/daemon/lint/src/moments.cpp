@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 #include "ink.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {
@@ -85,11 +87,33 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   return h | 1;
 }
 
+// What gives the scene's own shaders their fields, each with the shader it is of: a number, the moment of a
+// field's samples or of a video. What a shader draws of them is not known here; that it is told something else is.
+struct Given {
+  std::uint32_t node;
+  std::uint32_t shader;
+};
+std::vector<Given> given_to_shaders(const S::Composition& c) {
+  const auto& nodes = *c.nodes();
+  std::vector<Given> out;
+  const std::vector<std::uint32_t> used = eval::shaders_in_use(c);
+  const std::set<std::uint32_t> shaders(used.begin(), used.end());
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i]->kind_type() == S::NodeKind::ShaderValue && nodes[i]->parent() >= 0 && shaders.contains(std::uint32_t(nodes[i]->parent())))
+      out.push_back({i, std::uint32_t(nodes[i]->parent())});
+  for (const std::uint32_t s : used) {
+    out.push_back({s, s});  // that it is there at all
+    for (const std::uint32_t f : eval::fields_of(c, s)) out.push_back({f, s});
+  }
+  return out;
+}
+
 // What each node looks like at the k-th of `count` frames, `frame(k)`, 0 when it is not seen, given to
-// `take(k, looks)` on a few threads. `framed`: nor when it is flat and outside the frame.
+// `take(k, looks)` on a few threads. `framed`: nor when it is flat and outside the frame. `shaders`: what gives a
+// shader a field looks like what it gives.
 template <class Frame, class Take>
 void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, std::size_t count, const Frame& frame,
-               bool framed, const Take& take) {
+               bool framed, bool shaders, const Take& take) {
   const auto& nodes = *c.nodes();
   const std::uint32_t n = nodes.size();
   std::vector<std::vector<std::uint32_t>> children(n), below(n);  // `below`: whatever part a child is
@@ -114,6 +138,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
   }
 
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+  const std::vector<Given> given = shaders ? given_to_shaders(c) : std::vector<Given>{};
 
   const eval::FrameGrid& grid = evaluator.grid();
   in_parallel(count, [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
@@ -183,6 +208,12 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
       for (std::uint32_t u : ink.cover(s, i, under)) out[u] = 0;
       under.emplace_back(i, b);
     }
+    for (const Given& g : given) {
+      if (!s.nodes[g.shader].visible) continue;
+      std::uint64_t h = 1;
+      for (double v : s.nodes[g.node][eval::given_by(nodes[g.node]->kind_type())]) h = mix(h, v);
+      out[g.node] = h | 1;
+    }
     take(k, std::move(out));
   });
 }
@@ -193,9 +224,9 @@ std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvalu
                             double least) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes()) return {};
-  auto pictures = [&](std::size_t count, const auto& frame) {
+  auto pictures = [&](std::size_t count, const auto& frame, bool shaders = false) {
     std::vector<std::uint64_t> out(count);
-    each_look(*c, evaluator, count, frame, true, [&](std::size_t k, const std::vector<std::uint64_t>& looks) {
+    each_look(*c, evaluator, count, frame, true, shaders, [&](std::size_t k, const std::vector<std::uint64_t>& looks) {
       for (std::uint64_t h : looks) out[k] = mix(out[k], h);
     });
     return out;
@@ -221,6 +252,11 @@ std::vector<Stretch> stills(const ir::Container& package, const eval::SceneEvalu
       out.push_back({first + std::int64_t(f), first + std::int64_t(to) - 1});
     }
   }
+  for (Stretch& s : out) {
+    const std::vector<std::uint64_t> told =
+        pictures(std::size_t(s.last - s.first + 1), [&](std::size_t f) { return s.first + std::int64_t(f); }, true);
+    s.shaders = std::any_of(told.begin(), told.end(), [&](std::uint64_t h) { return h != told[0]; });
+  }
   return out;
 }
 
@@ -235,7 +271,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   auto frame = [&](std::size_t k) { return k < tenths ? instants.frame(k) : instants.frames - 1; };
   const std::size_t samples = tenths + (instants.frame(tenths - 1) != instants.frames - 1);
   std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node; last, the picture with nothing in it
-  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
+  each_look(*c, evaluator, samples, frame, false, true, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
     seen.push_back(std::none_of(seen.begin(), seen.end(), [](std::uint64_t h) { return h; }));
     looks[k] = std::move(seen);
   });
