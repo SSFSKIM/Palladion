@@ -659,6 +659,20 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float 
   return out;
 }
 
+}  // namespace
+
+namespace {
+float channel_at(const PlacedPicture& p, float u, float v, uint32_t channel) {
+  constexpr std::array<float, 3> kPoint{};
+  const float x = std::floor(u), y = std::floor(v);
+  return std::clamp(spline(**p.kept, uint32_t(std::clamp(x, 0.f, float(p.kept->width - 3))), uint32_t(std::clamp(y, 0.f, float(p.kept->height - 3))), u - x, v - y, kPoint, channel) * kWhole, 0.f, 1.f);
+}
+}  // namespace
+float coverage_at(const PlacedPicture& p, float u, float v) { return channel_at(p, u, v, 3); }
+std::array<float, 4> colours_at(const PlacedPicture& p, float u, float v) { return {channel_at(p, u, v, 0), channel_at(p, u, v, 1), channel_at(p, u, v, 2), channel_at(p, u, v, 3)}; }
+
+namespace {
+
 // A picture's alphas at the four positions of 3D samples.
 std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, float y) {
   const std::span<const uint32_t> w = p.place;

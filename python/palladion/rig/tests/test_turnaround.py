@@ -245,6 +245,19 @@ def test_nothing_of_a_profile_goes_past_its_edge(name) -> None:
     assert max(f[n].get_right()[0] for n in ("right brow", "upper lip", "lower lip")) < rest + .05
 
 
+@pytest.mark.parametrize("shape", ["laugh", "grin", "oh", "yawn"])
+@pytest.mark.parametrize("way", [1, -1])
+def test_a_tongue_seen_from_the_side_goes_on_to_the_front_of_the_jaw(shape, way) -> None:
+    f = view(way * 1.57)
+    f.set(mouth=shape)
+    tongue, inside = f["tongue"], f["mouth inside"]
+    front = [(h.get_right() if way > 0 else h.get_left())[0] for h in (tongue, inside)]
+    assert abs(front[0] - front[1]) < .3 * inside.width and tongue.width > .3 * inside.width, (front, tongue.width, inside.width)
+    p = tongue.get_all_points()[:, :2]
+    area = abs((p[:, 0] * np.roll(p[:, 1], 1) - p[:, 1] * np.roll(p[:, 0], 1)).sum()) / 2
+    assert area > .25 * tongue.width * tongue.height  # and doesn't cross itself
+
+
 def test_it_says_what_is_missing_or_too_much() -> None:
     side = dict(eyes={"right": ((.7, .1), (.2, .3))}, brows={"right": [(.56, .36), (.62, .46), (.70, .5), (.76, .48), (.80, .44)]}, mouth=[(.6, -.45), (.7, -.48), (.8, -.46)])
     assert P.Face(skull(), **side).form.view[0] == pytest.approx(math.pi / 2)  # one eye: from its side

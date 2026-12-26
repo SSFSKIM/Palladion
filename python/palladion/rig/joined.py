@@ -26,7 +26,7 @@ from palladion.paint.node import _inverse, _through
 
 from .bend import bendables, cubics
 from .reads import is_scene
-from .sheet import bring, changes
+from .sheet import _top, bring, changes
 
 _STANDS = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 _PLACES = "translation", "rotation", "angle", "skew", "scale"
@@ -57,7 +57,7 @@ def settle(core) -> None:
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-        if isinstance(n, SoftPicture) and n.tinted:
+        if isinstance(n, SoftPicture) and n.tinted and n.source.type_name not in ("Outline", "Screen"):  # what a form casts has one, and what stands before a lamp is named itself
             pictures.setdefault(id(n.source), []).append(n)
     if not pictures:
         return
@@ -72,11 +72,39 @@ def settle(core) -> None:
             source.add(outline)
             for n in them:
                 n.source = outline
-            stack = [outline]
-            while stack:  # it may go by values that no shape does which is drawn there
-                stack.extend((n := stack.pop()).children)
-                if isinstance(n, LinearPath):
-                    bring(core.root, n, n)
+            _bring(core.root, outline)
+
+
+def _bring(root, outline) -> None:
+    """Puts on the scene the values that an outline goes by and no shape does which is drawn there."""
+    stack = [outline]
+    while stack:
+        stack.extend((n := stack.pop()).children)
+        if isinstance(n, LinearPath):
+            bring(root, n, n)
+
+
+def flat(source, paths: list, of: type | None = None) -> Group | None:
+    """An outline as those of `paths` that `source` holds have it, put into that and in its coordinates; None where there is none to be had."""
+    ways = [[p] for p in paths]
+    for way in ways:
+        while way[-1] is not source:
+            if way[-1].parent is None:
+                return None
+            way.append(way[-1].parent)
+    try:
+        outline = (of or _Outline)(source, [], {id(p) for p in paths}, {id(n) for way in ways for n in way}).made()
+    except _Apart:
+        return None
+    if outline is not None:
+        source.add(outline)
+        _bring(_top(source), outline)
+    return outline
+
+
+def shown(source, paths: list) -> Group | None:
+    """The same with their colours: a copy of each of `paths` that has at every instant what that has, without the light on it."""
+    return flat(source, paths, _Shown)
 
 
 class _Held:
@@ -178,10 +206,12 @@ def _opaque(node) -> bool:
 
 
 class _Outline:
-    """The outline of what `source` holds, in its own coordinates."""
+    """The outline of what `source` holds, in its own coordinates, or of some paths `only`, by their ids, with what is `above` them."""
 
-    def __init__(self, source, beside: list):
-        self.source, self.beside = source, beside
+    joins = True  # whether shapes become one, which fades otherwise than they do
+
+    def __init__(self, source, beside: list, only: set | None = None, above: set | None = None):
+        self.source, self.beside, self.only, self.above = source, beside, only, above
         self.solid: dict = {}  # by what they move with: the opaque shapes, and what is only drawn as it is
         self.rest: dict = {}
         self.sheets: dict = {}
@@ -198,7 +228,7 @@ class _Outline:
         for n in reversed(above[1:]):
             wide = _wide(n, wide)
         self._walk(source, None, (), _STANDS, wide)
-        if not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
+        if self.only is None and not any(len(them) > 1 for them in self.solid.values()) and not any(key in self.solid for key in self.rest):
             return None
         top, less = Group(type_name="Outline"), 0
         top.group_part, top.site = fb.Part.Source, source.site
@@ -217,7 +247,7 @@ class _Outline:
                 if filled:
                     copy.fill_opacity, copy.fill_paint = 0.0, None
                 _below(up, above, top).add(copy)
-        return top if less else None
+        return top if less or self.only is not None and top.children else None
 
     def _walk(self, n, up: _Held | None, above: tuple, m: tuple, wide: float | None) -> None:
         """`up`: what it moves with, `m`: the map to that one's coordinates, past what is `above` it and stands still; `wide`: how wide a stroke is
@@ -234,15 +264,17 @@ class _Outline:
             goes = _Held(n, up, above), (), _STANDS
             at = goes if still is None or None in shows else (up, above if still == _STANDS else (*above, n), _through(m, still))
             plain = n.blend == fb.BlendMode.Normal
-            if plain and not n.isolate and n.KIND == fb.NodeKind.Group and shows[0] != (1.0,):  # what it holds fades each by itself
+            if self.joins and plain and not n.isolate and n.KIND == fb.NodeKind.Group and shows[0] != (1.0,):  # what it holds fades each by itself
                 raise _Apart
             place = at if plain and all(v == (1.0,) for v in shows) and not any(c.group_part == fb.Part.Clip for c in n.children) else goes
         if isinstance(n, _Path2D):
-            self._path(n, up, above, at, wide)
+            if self.only is None or id(n) in self.only:
+                self._path(n, up, above, at, wide)
         elif n.KIND != fb.NodeKind.Group or any(c.group_part == fb.Part.Mask for c in n.children):
             raise _Apart
         for c in n.children:
-            self._walk(c, *place, wide)
+            if self.above is None or id(c) in self.above:
+                self._walk(c, *place, wide)
 
     def _still(self, n) -> tuple | None:
         """The map a node has at every instant; None where it changes."""
@@ -324,6 +356,13 @@ class _Outline:
         out.fill_color, out.fill_opacity, out.stroke_opacity, out.stroke_width = (0.0, 0.0, 0.0), 1.0, 0.0, 0.0
         out.site = self.source.site
         return out
+
+
+class _Shown(_Outline):
+    joins = False
+
+    def _path(self, n, up, above: tuple, at: tuple, scale: float | None) -> None:
+        self.rest.setdefault((at[0], None, None, None), []).append((n, up, above, None, False))
 
 
 def _joined(paths: list[Filled]) -> tuple | None:

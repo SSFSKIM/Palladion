@@ -178,6 +178,22 @@ def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
     assert min(features) > .9 * min(own)
 
 
+def test_less_light_reaches_the_inside_of_a_mouth() -> None:
+    head = face()
+    head["teeth"].set_light(share=.9)
+    head.set_light(P.Lamp((2, 2)), share=.5)
+    with pytest.raises(NotImplementedError, match="is a place, and nothing is drawn by it"):
+        head["mouth"].set_light(share=.2)
+    scene = P.Scene()
+    scene.add(head)
+
+    def gains() -> list:
+        return [next(c for c in head[name].node.fill_paint.node.children if isinstance(c, N.FormLight)).gain for name in ("left eye white", "mouth inside", "tongue", "teeth")]
+
+    white, *mouth = as_written(gains, scene=scene)
+    assert np.allclose(np.array(mouth) / white, (.4, .5, .9))
+
+
 def test_a_mark_moved_after_the_light_moves_the_net() -> None:
     square = lambda at: P.Square(1, color=P.BLUE, fill_opacity=1).shift(at)  # noqa: E731
     d = Drawings({"a": square(P.ORIGIN), "b": square(P.RIGHT)}, marks={"a": {"l": (-.5, 0), "r": (.5, 0)}, "b": {"l": (.5, 0), "r": (1.8, .2)}})

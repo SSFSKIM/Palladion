@@ -595,6 +595,8 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
+  bool covers_ = false;  // and it shades a form: a form in it is what it covers,
+  bool black_ = false;   // and whatever covers is black, but where a lamp's light takes its colours
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;
@@ -705,15 +707,15 @@ class Writer {
   /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
   void blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                float alpha, const Scene& sc);
-  /// What the picture of node `source` shows in `sc` (package.fbs SoftPicture), kept by the worker.
-  std::shared_ptr<const PictureContent> content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept);
-  KeptPicture* kept_picture(std::uint32_t source) const;  // null: none is kept
+  /// What the picture `g` is of, shows in `sc` (package.fbs SoftPicture, FormCaster), kept by the worker.
+  std::shared_ptr<const PictureContent> content_of(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
+  KeptPicture* kept_picture(const eval::EvaluatedPaint& g) const;  // null: none is kept
   /// What the draws of unresolved_ from `from` on read that is not complete, of `sc`: each one's own path, or the curves
   /// of the pictures that paint it.
   void gather(std::size_t from, const Scene& sc);
-  std::shared_ptr<const PictureContent> make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
-  /// The last advance that changed something the picture of `source` follows (Clock::content_at).
-  std::uint64_t content_ran(std::uint32_t source) const;
+  std::shared_ptr<const PictureContent> make_content(const eval::EvaluatedPaint& g, const Scene& sc, KeptPicture* kept);
+  /// The last advance that changed something a picture follows (Clock::content_at), by the node whose Content step says so.
+  std::uint64_t content_ran(std::uint32_t node) const;
   /// All that `source` holds, drawn in its own space into `out`; its groups.
   /// What goes down the tree to a node of a content: its place in the content's space, and what multiplies its alphas, its
   /// light and its stroke's width. `light_of`: where a light above 1 goes.

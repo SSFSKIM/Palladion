@@ -98,7 +98,7 @@ def _authors(cls) -> bool:
 
 
 # In a copy's memo: the ids of what is copied, and what the copies share (`_note_shared`), by id.
-_FAMILY, _SHARED = "family", "shared"
+_FAMILY, _SHARED, _SAID = "family", "shared", "said"
 
 
 @functools.lru_cache(maxsize=None)
@@ -197,12 +197,12 @@ def copy_handle(handle, memo: dict):
 def _name(memo: dict) -> None:
     """The copied nodes that name others (a shadow its object, a path its paint, a lit shape its lamps) name the copies of
     those."""
+    memo[_SAID] = {}
     for n in list(memo.values()):
         if isinstance(n, Node):
-            if (lit := n.__dict__.get("lit")) is not None:
-                n.lit = lit.under(memo)
-            if (edged := n.__dict__.get("edged")) is not None:
-                n.edged = edged.under(memo)
+            for told in ("lit", "edged", "stood", "hung"):
+                if (about := n.__dict__.get(told)) is not None:
+                    setattr(n, told, once(about, memo))
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
             for name in n.NAMES:
@@ -218,6 +218,14 @@ def _name(memo: dict) -> None:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
             if not SHADOW[0] and (named := said(n)) is not None:
                 setattr(n, HELD, named.in_copy(memo))
+    del memo[_SAID]
+
+
+def once(about, memo: dict):
+    """What was said of some nodes on the copy, one for all that share it."""
+    if (made := memo[_SAID].get(id(about))) is None:
+        made = memo[_SAID][id(about)] = about, about.under(memo)
+    return made[1]
 
 
 def _prepare(handle, memo: dict, family=None):

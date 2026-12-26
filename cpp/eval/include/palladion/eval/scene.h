@@ -232,6 +232,7 @@ struct NodeGeometry {
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
 /// SVG 2 has them.
 struct EvaluatedPaint {
+  static constexpr std::uint32_t kNone = 0xFFFFFFFFu;  // no node
   enum class Kind : std::uint8_t {
     None,   // nothing is painted
     Solid,  // one colour everywhere: `color`
@@ -277,7 +278,7 @@ struct EvaluatedPaint {
     double width = 1, height = 1, low = 0, high = 1;
     /// Whether it is there, by the marks' radii.
     bool there(std::span<const double> marks) const {
-      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+      return shape == schema::FormShape::Plane || shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
     }
   };
   struct FormLight {
@@ -292,14 +293,30 @@ struct EvaluatedPaint {
     std::array<double, 3> factor{1, 1, 1};
     double sheen = 0;
     double shadowed = 0;
+    std::uint32_t node = 0;  // the lamp's
   };
   /// What shades it: a form, its capsules alone, as its marks stand. `place` takes its space to that of the form it shades,
   /// where a height is the square root of that map's area times as much and `rise` more; `alpha` is how much of it is there.
+  /// Or in place of a form the `picture` of a node, a Soft paint, that lies `rise` over that form's plane, or where it `lies` over each
+  /// place of the form, with a shadow no longer than `far` where that isn't 0. It takes the light that it covers, or as an `inverse` the
+  /// rest, whose picture may be of nothing; that of `lamp`, a node, where it has one, and then with `over_all` a place that is higher
+  /// than it is as if right under it.
   struct FormCaster {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     double rise = 0, alpha = 1;
+    std::shared_ptr<const EvaluatedPaint> picture;
+    bool lies = false;
+    double far = 0;
+    bool inverse = false;
+    std::uint32_t lamp = kNone;
+    bool over_all = false;
+    /// A picture's sheet: plane, three rows taking the meeting point to its drawing, and (much, crisp, gains,
+    /// clear), all in the lit form's space. Capsules have already been lifted onto theirs.
+    std::shared_ptr<const std::array<double, 20>> stands{};
+    std::vector<std::shared_ptr<const EvaluatedPaint>> softer{};
+    bool shadow = false;
   };
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
@@ -343,6 +360,9 @@ struct EvaluatedPaint {
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
+  /// Of a Soft that shades a form its SoftPicture: what it is of is then by what it covers, or where it isn't `tinted` by its colours, each form in it by its surface alone,
+  /// and is followed by that node's Content step and not by its source's. Its source may be none, which shows nothing.
+  std::uint32_t shades = kNone;
   std::array<double, 2> sigma{};
   double alpha = 1;  // what its source's fades leave of it
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it

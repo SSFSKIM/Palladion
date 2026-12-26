@@ -721,6 +721,10 @@ class Face(Acting):
         if p.line is not None:
             h.set_stroke(p.line.colour, p.line.width / STROKE_WIDTH_UNIT, p.line.opacity)
             h.node.cap, h.node.join = p.line.cap, p.line.join
+        if p.share != 1:
+            h.node.light_share = p.share, 1.0
+            if self.features.opens is None:  # else the edge of the face is open, and the light comes in from before it
+                h.node.light_opening = float(self.features._size[p.part].min()) / 2
         h._set_points(np.c_[own @ rest, np.zeros(len(own))], breaks=breaks)
         self._pieces.setdefault(whose, []).append((h, verbs, outline @ matrix, outline @ rest, own @ matrix, p.name))
         self._bending.append(h)
@@ -865,6 +869,21 @@ class Face(Acting):
     def _throws(self, path) -> bool:
         """The inside of its hair lies under that and throws nothing."""
         return not any(path is s for inside, _ in self._linings for s in inside.shapes)
+
+    def _layer(self, path) -> tuple | None:
+        """What is laid before the head lies over it and its features, hair over a brow. Behind the head, and on what it stands on, are no layers."""
+        what, how = path._bent.how
+        if what == "body" or what == "art" and (how[1] or how[2] == "body" or not self._throws(path)):
+            return None
+        return (how, max(how[0] - 1, 0.0) * float(self.form.radii[2])) if what == "art" else (self._on_skin, 0.0)
+
+    def _ridges(self) -> list:
+        """The nose, from between the eyes to its tip, as thick as lies under what is raised there (`_relief`)."""
+        out, eyes = [], self.form.seen([self._eyes_at])[0]
+        for at, high, wide in self.form.raised:
+            tip, r = self.form.centre + at, .9 * min(wide * wide / min(high, NOSE * float(self.form.radii[0])), wide)
+            out.append([(*(tip + .6 * (eyes - tip)), .5 * r), (*tip, r)])
+        return out
 
     def _stuff(self, path) -> str | None:
         """Skin on the head itself and its features; before it, behind it and what is loose: hair."""

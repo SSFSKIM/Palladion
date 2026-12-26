@@ -3,6 +3,7 @@ objects (`figure`, `drawn`, `acting`)."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from typing import Mapping
 
@@ -60,6 +61,29 @@ def as_it_begins(value, instead: Mapping | None = None) -> float:
     ev.instead = instead or {}
     with np.errstate(all="ignore"):
         return float(ev.value(value, None))
+
+
+@contextlib.contextmanager
+def beginning():
+    """While held, what is read of an object is as the film begins, wherever the plays of the script have left it. Gives `as_it_begins` for many values
+    at once."""
+    from palladion.mobject import plain_reads
+
+    ev = _reader()("a place", None)
+
+    def number(value) -> float:
+        if not isinstance(value, X.Expr):
+            return float(value)
+        ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
+        with np.errstate(all="ignore"):
+            return float(ev.value(value, None))
+
+    was, plain_reads.HOOK[0] = plain_reads.HOOK[0], None
+    try:
+        with plain_reads.Off():
+            yield number
+    finally:
+        plain_reads.HOOK[0] = was
 
 
 def as_left(value, state) -> float:

@@ -23,6 +23,9 @@ OWN, FULL, NONE = .45, .30, .06
 LIMBS = 8
 #: And how thick what they leave bare may be, of the outline's thickest: the corners of a bar have .17.
 BARE = .22
+#: How much of an outline's area they may leave bare or stand beside it, for them to stand for it. A triangle has .23, a star of twelve
+#: rays .4, a fern .8.
+UNLIKE = .35
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -217,6 +220,17 @@ def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
     n = max(int(round(thick / grid.cell)), 1)
     y, x = np.ogrid[-n:n + 1, -n:n + 1]
     return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
+
+
+def unlike(grid: Grid, inside: np.ndarray, limbs: list) -> float:
+    """How much of an outline's area its capsules leave bare or stand beside it."""
+    x, y = np.meshgrid(*grid.middles())
+    held = np.zeros(inside.shape, bool)
+    for (x0, y0, r0), (x1, y1, r1) in limbs:
+        dx, dy = x1 - x0, y1 - y0
+        t = np.clip(((x - x0) * dx + (y - y0) * dy) / max(dx * dx + dy * dy, 1e-12), 0, 1)
+        held |= np.hypot(x - x0 - t * dx, y - y0 - t * dy) < r0 + t * (r1 - r0)
+    return float((held ^ inside).sum() / max(inside.sum(), 1))
 
 
 def share(own: float, whole: float) -> float:
