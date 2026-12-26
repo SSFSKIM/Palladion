@@ -250,14 +250,14 @@ def _at_start(v) -> float:
 def _words_of(parts, text: dict) -> dict | None:
     """The face of the line's words, as a number takes it: of its strings, or of the first text in it; None without either."""
     said = text if any(isinstance(p, str) and p.strip() for p in parts) or text.keys() & {"font", "weight", "slant"} else \
-        next((p._faced for p in parts if isinstance(p, Text)), None)
+        next((p._face_given for p in parts if isinstance(p, Text)), None)
     return None if said is None else dict(font=_typeface(said.get("font") or ""), weight=said.get("weight") or NORMAL,
                                           slant=said.get("slant") or NORMAL, features=FEATURES)
 
 
 def _says_size(p) -> bool:
     """Whether a part has a size of its own: a number has one that was given or changed."""
-    return not isinstance(p, DecimalNumber) or p._sized or (_scene_scale(p) or 1.) != 1.
+    return not isinstance(p, DecimalNumber) or p._size_given or (_scene_scale(p) or 1.) != 1.
 
 
 def _size_beside(p) -> float:
@@ -272,11 +272,11 @@ def _as_words(n, words: dict | None, given: float | None, size: float) -> tuple[
     has one. That is counted as theirs is where the line's was `given`; else it stays as large as it looks."""
     face = n._face_among_words(words)
     if face is None and n._KIND != "text":  # an equation
-        if n._sized or not given and _says_size(n):
+        if n._size_given or not given and _says_size(n):
             return None, None
         return (given if given and words is None else size * EM_PER_FONT_SIZE / EQUATION / EQUATION_EM), None
     if given:
-        return (n._font_size if n._sized else given), face
+        return (n._font_size if n._size_given else given), face
     return (_size_beside(n) if _says_size(n) else size), face
 
 

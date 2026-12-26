@@ -337,7 +337,7 @@ def test_a_number_with_a_digit_of_its_own_colour_is_left_as_it_is():
 def test_what_a_number_was_told_before_goes_with_it():
     v = P.ValueTracker(3.)
     for n in (number(v.value, 0, 9, font_size=48, key="n"), P.DecimalNumber(3., key="n")):
-        n._sized = False
+        n._size_given = False
         n.set_color(P.YELLOW).set_opacity(.5)
         n.z_index = 4
         node = n.node

@@ -364,14 +364,14 @@ class DecimalNumber(SingleStringMathTex):
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = _Unsaid(DEFAULT_FONT_SIZE),
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font=None,
                  weight=None, slant: str | None = None, letter_spacing: float | None = None, **kwargs):
-        self._words, self._sized = None, not isinstance(font_size, _Unsaid)
+        self._words, self._size_given = None, not isinstance(font_size, _Unsaid)
         self._spaced = letter_spacing is not None  # it says itself how its letters stand (`_space_out`)
-        font_size = font_size if self._sized else DEFAULT_FONT_SIZE
+        font_size = font_size if self._size_given else DEFAULT_FONT_SIZE
         typst = kwargs.get("engine", "typst") == "typst"
-        self._faced = (font, weight, slant) != (None,) * 3 or mob_class not in (None, Text) or not typst
+        self._face_given = (font, weight, slant) != (None,) * 3 or mob_class not in (None, Text) or not typst
         if mob_class is None and font is None and not is_tex(unit) and typst:
             font = current_theme().number_font
-            self._faced = self._faced or font is not None
+            self._face_given = self._face_given or font is not None
         if mob_class is Text or (font, weight, slant, letter_spacing) != (None,) * 4:
             face = font_of(font or current_theme().font)
             self._KIND, self._words = "text", words(face.family)
@@ -874,7 +874,7 @@ class DecimalNumber(SingleStringMathTex):
     def _face_among_words(self, face: dict | None) -> dict | None:
         """The face it takes in a line whose words have `face`: theirs, where it was given none and its unit can be written in
         words; None where it keeps its own."""
-        own = self._faced or face is None or is_tex(self.unit) and unit_in_words(self.unit) is None
+        own = self._face_given or face is None or is_tex(self.unit) and unit_in_words(self.unit) is None
         return None if own else face
 
     def _set_among_words(self, size: float | None, face: dict | None) -> None:

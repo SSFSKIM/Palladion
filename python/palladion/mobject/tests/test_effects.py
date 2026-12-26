@@ -353,6 +353,19 @@ def test_what_has_no_picture_of_its_own_is_refused() -> None:
     assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
 
 
+def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
+    """Of the card itself it was refused only as the run began, for a group nobody had made."""
+    def shape():
+        return P.Rectangle(fill_opacity=1)
+
+    for ask in (lambda: P.InWorld(shape()).set_blur(.3), lambda: P.InWorld(P.Layer(shape())).set_blur(.3),
+                lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape())[0].set_blur(.3))):
+        with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*painted so, `fill_color=P.RadialGradient"):
+            ask()
+    with pytest.raises(NotImplementedError, match="lies on a plane in the 3D world.*flat on the screen$"):
+        P.InWorld(shape()).set_shadow()
+
+
 def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
     """A group of them named a layer, which refuses solids too."""
     ball, box = P.Sphere(), P.Cube()

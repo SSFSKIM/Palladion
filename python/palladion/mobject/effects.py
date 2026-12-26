@@ -265,7 +265,7 @@ def _values(cast: Cast, spec, names=None) -> list:
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
 def tie(h) -> None:
     """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
-    from .embed import _card_above
+    from .embed import _PLANAR_IN_WORLD, _card_above
 
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
@@ -278,9 +278,11 @@ def tie(h) -> None:
     for kind in casts:
         if casts[kind]:
             _refuse_apart(h, kind)
-    if _card_above(src) is not None:
+    if src.embedding == _PLANAR_IN_WORLD or _card_above(src) is not None:
         raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
-                                  "away, or lay the object flat on the screen")
+                                  "away, or lay the object flat on the screen" + (
+                                      "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
+                                      "`P.ImagePaint(\"soft.png\")`" if blur is not None else ""))
     size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
