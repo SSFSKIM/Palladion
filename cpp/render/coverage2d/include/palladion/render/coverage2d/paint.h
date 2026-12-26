@@ -155,8 +155,11 @@ struct PlacedNet {
    public:
     Words() = default;
     Words(std::vector<uint32_t> w) : of_(std::make_shared<const std::vector<uint32_t>>(std::move(w))) {}
-    size_t size() const { return of_ ? of_->size() : 0; }
     operator std::span<const uint32_t>() const { return of_ ? std::span<const uint32_t>(*of_) : std::span<const uint32_t>{}; }
+    size_t size() const { return of_ ? of_->size() : 0; }
+    uint32_t operator[](size_t i) const { return (*of_)[i]; }
+    auto begin() const { return std::span<const uint32_t>(*this).begin(); }
+    auto end() const { return std::span<const uint32_t>(*this).end(); }
 
    private:
     std::shared_ptr<const std::vector<uint32_t>> of_;
