@@ -31,7 +31,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gChanges;
 uint* copies() { return gChanges.copies; }
-static const uint kAsked = 16u;  // points of a lamp at each moment
+static const uint kAsked = 16u, kFirst = 0x1824u;  // points of a lamp at each moment; and a bit for each of the four that are asked first
 
 bool passes(Moving m, float3 from, float3 way, float far) {
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
@@ -113,24 +113,34 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
     uint2 word = 0u;
     for (uint j = 0u; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u) continue;
-        float low = 1.0, high = 0.0, moments = 0.0, sum = 0.0, squares = 0.0;
-        for (uint m = 0u; m < kMoments; ++m) {
-            Asked o = {};
-            for (uint n = 0u; n < kAsked; ++n) {
-                CastPoint a = {};
-                a.lamp = pointOn(f->lamp[j].kind, n, own), a.moment = (float(m) + .5) / float(kMoments);
-                ask<Asks::Both, false>(gChanges.scene, gChanges.glass, f, j, spot, a, o);
+        // Four points tell whether much goes past. Of what hardly does they say a quarter here and nothing there, right in the mean of
+        // some pixels (painted_points.slang, Goes), and that it goes evenly; of what does all sixteen say how.
+        float arrived[kMoments], sent[kMoments];
+        for (uint m = 0u; m < kMoments; ++m) arrived[m] = sent[m] = 0.0;
+        float low, high, moments, sum, squares;
+        for (uint part = 0u; part < 2u; ++part) {
+            low = 1.0, high = moments = sum = squares = 0.0;
+            for (uint m = 0u; m < kMoments; ++m) {
+                Asked o = {};
+                for (uint n = 0u; n < kAsked; ++n) {
+                    if ((kFirst >> n & 1u) != 1u - part) continue;
+                    CastPoint a = {};
+                    a.lamp = pointOn(f->lamp[j].kind, n, own), a.moment = (float(m) + .5) / float(kMoments);
+                    ask<Asks::Both, false>(gChanges.scene, gChanges.glass, f, j, spot, a, o);
+                }
+                arrived[m] += o.arrived, sent[m] += o.sent;
+                if (sent[m] <= 0.0) continue;
+                const float share = arrived[m] / sent[m];
+                low = min(low, share), high = max(high, share), moments += 1.0, sum += share, squares += share * share;
             }
-            if (o.sent <= 0.0) continue;
-            const float share = o.arrived / o.sent;
-            low = min(low, share), high = max(high, share), moments += 1.0, sum += share, squares += share * share;
+            if (high - low < .4) break;
         }
-        if (high - low <= .02) continue;
+        const float more = high - low;
+        if (more <= .02) continue;
         // Of a share that goes evenly from the least to the greatest the mean of (share - least) (greatest - share) is a sixth of the
         // square of the whole way; while it stands at either it is nothing.
-        const float mean = sum / moments;
-        const bool whole = high - low >= .5;
-        const GoesBy by = { mean - low, high - mean, saturate(6.0 * ((low + high) * sum - squares - moments * low * high) / (moments * (high - low) * (high - low))), whole && low <= .02, whole && high >= .98 };
+        const float mean = sum / moments, turning = more < .4 ? 1.0 : saturate(6.0 * ((low + high) * mean - squares / moments - low * high) / (more * more));
+        const GoesBy by = { mean - low, high - mean, turning, more >= .5 && low <= .02, more >= .5 && high >= .98 };
         word |= packed(by, j);
     }
     if (k == 0u) gChanges.first.Store(p, word);
