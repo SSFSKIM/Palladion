@@ -24,7 +24,8 @@ add_custom_command(
 set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/rounding.slang"
              "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/material_points.slang" "${CMAKE_SOURCE_DIR}/shaders/package/palladion/space.slang"
              "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang"
-             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang")
+             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/tables.slang"
+             "${CMAKE_BINARY_DIR}/shaders/view3d/kernels/found_points.slang")  # shaders/view3d's, bound to the records of the engine's kernels
 set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(

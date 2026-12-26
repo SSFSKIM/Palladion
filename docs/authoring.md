@@ -990,6 +990,7 @@ scene.play(marble.animate.set(grain=.3))
 - **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
 - **Soft edges, veils, brush strokes:** `.withOpacity(share)` says how much of what is behind a place covers, from 0 to 1, for an `ISurfaceMaterial` and an `IPaintedSurface` (`shown(colour).withOpacity(share)`) alike. Laid over one another in any order, near before far, they are mixed right, and a stroke's picture, its colour from the row and its dry end are one material on `P.Copies`. A surface whose material can do so throws no shadow; what faded in with `FadeIn` or an `opacity=` throws a fainter one.
+- **A drawn edge has to be a pixel wide.** Your code is asked once a pixel, so where one colour stops at another by `step` or `if`, the edge is a staircase that crawls as the camera moves. With `d` the distance to the edge in a unit of your own and `w` how much `d` changes to the next pixel (`length(float2(dot(slope, at.ownX), dot(slope, at.ownY)))` with `slope` its change in `at.own`, 1 long for a distance), write `saturate(0.5 + d / w)`; and let a line thinner than a pixel fade by `resolved`, as the marble does.
 - **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. It cannot move the surface.
@@ -1047,7 +1048,7 @@ struct Strokes : ILitAtPlace {
     static const uint lamps = 1;
     static LightPlace place(Params p, PlacePoint at) {
         const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space,
-        const float3 on = middle - at.normal * dot(middle - at.own, at.normal);  // and on the surface
+        const float3 on = ontoSurface(at, middle, 0.1 * p.size);  // and on the surface, the same for all the mark's pixels
         return { on, at.normal, 0.02 };  // 0.02: what is nearer than 2 cm throws no shadow on it, the thing itself most of all
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
@@ -1057,7 +1058,7 @@ struct Strokes : ILitAtPlace {
 ```
 
 - `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
-- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light.
+- **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light. So the place of what bends or breathes has to move with it, or a larger `clear` has to reach over the way it goes. **The normal is the front's**, whichever side the camera sees: the engine turns it over for the back. On a copy both are in the copied thing's own space, so a way in the scene comes in turned back and times the row's `size`, where a point is divided by it.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
 
