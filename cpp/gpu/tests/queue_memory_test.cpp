@@ -559,6 +559,65 @@ TEST(QueueMemory, AnImageTheDeviceRefusesIsARecordingsRefusalAndLeavesNone) {
     a->release();
 }
 
+// With a border no texture may lie across (DeviceLimits::textureBorder), none in the queue's memory does; the share counts
+// what the border leaves free, so a frame admitted for a graph records it there, and a smaller graph beside it too.
+TEST(QueueMemory, NoTextureLiesAcrossABorder) {
+    std::mt19937 rng(20251227);
+    uint64_t moved = 0;
+    for (int round = 0; round < 200; ++round) {
+        const uint64_t border = uint64_t(64 * 1024) << (rng() % 5);
+        DeviceOptions o;
+        o.textureBorder = border;
+        Fixture f(256 * MiB, DeviceClass::VulkanCore, o);
+        const auto draw = [&](size_t most) {
+            Builder b;
+            for (size_t n = 1 + rng() % most; n--;)
+                b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, 1 + uint32_t(rng() % (border / 1024))), W, kStageCompute}});
+            return b.build();
+        };
+        const PassGraph g = draw(12), few = draw(2);
+        Reservation need = f.d().need(g);
+        moved += need.queueTextures > needOf(g, f.d().deviceClass()).textures;
+        EXPECT_EQ(need.textures, 0u);
+        need.also(f.d().need(few));
+        auto a = f.admit(need);
+        ASSERT_TRUE(a);
+        const uint64_t held = f.held();
+        for (const PassGraph* x : {&g, &few}) {
+            EXPECT_EQ(a->shortfall(*x), 0u);
+            auto r = f.record(a, *x);
+            ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            f.submit(r);
+        }
+        EXPECT_EQ(f.held(), held) << "a texture went to other memory than the share";
+        for (const TraceDevice::TexturePlace& p : f.t->texturePlaces())
+            EXPECT_EQ(p.offset / border, (p.offset + p.bytes - 1) / border)
+                << p.bytes << " bytes at " << p.offset << " lie across a multiple of " << border;
+        EXPECT_GE(f.t->texturePlaces().size(), g.slots.size());
+        a->release();
+        if (HasFailure()) FAIL() << "round " << round << ", border " << border;
+    }
+    EXPECT_GT(moved, 50u);
+}
+
+// One larger than the border as the device places it has no share, and its recording is refused by name.
+TEST(QueueMemory, ATextureLargerThanTheBorderIsRefusedByName) {
+    DeviceOptions o;
+    o.textureBorder = 64 * 1024;
+    Fixture f(64 * MiB, DeviceClass::VulkanCore, o);
+    f.t->scriptFootprint(65 * 1024);
+    Builder b;
+    b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, 4), W, kStageCompute}});
+    const PassGraph g = b.build();
+    EXPECT_EQ(f.d().need(g).queueTextures, 0u);
+    auto a = f.admit(share(0, 1 * MiB));
+    auto r = f.d().record(a, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("a border no texture may lie across"), std::string::npos) << r->refusal();
+    f.t->scriptFootprint(0);
+    a->release();
+}
+
 // ---- Without loans, and a share as a loan ---------------------------------------------------------------------------
 
 // A frame admitted without loans shares a chunk of its own size class alone; where a larger one stands it reserves what it

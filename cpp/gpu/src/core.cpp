@@ -2287,8 +2287,9 @@ public:
     bool queueOn_ = false;  // DeviceOptions::queueMemory, as this device takes it
     uint32_t queueTurns_ = 1;  // DeviceOptions::queueChunks
     // Per slot of a graph, whether it can be placed there; empty: none can.
-    std::vector<uint8_t> queueSlots(const PassGraph& g) const;
-    // Of them, those that frame `f` places there: a kind's all or none. Empty: none.
+    std::vector<uint8_t> queueSlots(const PassGraph& g);
+    // Of them, those that frame `f` places there: a kind's all or none. Empty: none. Where each lies is `at`'s (layoutFor),
+    // which need asks for too: so the share it names is what record places.
     std::vector<uint8_t> queuePlaces(const PassGraph& g, const Layout& at, const FrameImpl& f);
     // The chunk's image of this place and description, bound by one more recording; 0 when the device refuses it.
     uint64_t queueImage(QueueChunk& c, uint64_t offset, const TextureDesc& d);
@@ -7722,7 +7723,7 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 
 // ---- The queue's memory ---------------------------------------------------------------------------------------------
 
-std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
+std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) {
     std::vector<uint8_t> in;
     if (!queueOn_) return in;
     for (size_t s = 0; s < g.slots.size(); ++s) {
@@ -7731,6 +7732,8 @@ std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
         if (sd.kind == SlotKind::Texture ? (sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile
                                          : sd.kind != SlotKind::Bytes || sd.memory != Memory::Scratch || !sd.bytes)
             continue;
+        // One that no border would let through goes to the frame's own memory, where it is refused by name.
+        if (sd.kind == SlotKind::Texture && facts_.limits.textureBorder && !borderRefusal(alignUpSat(placeOf(sd).bytes)).empty()) continue;
         if (in.empty()) in.resize(g.slots.size());
         in[s] = 1;
     }

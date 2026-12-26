@@ -2094,7 +2094,8 @@ void VkBackend::becomesQueue(const Allocation& arena) {
     if (it == buffers.end() || !it->second.images) return;
     // A recording that never went to the queue left its images waiting for the next head, which would now run beside
     // the work that uses the chunk.
-    std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(it->second.pieces, e.memory) != it->second.pieces.end(); });
+    const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+    std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
 }
 
 uint64_t VkBackend::placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc& asked) {
