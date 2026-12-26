@@ -16,31 +16,17 @@ void clothRebase(uint v : SV_DispatchThreadID) {  // exact: what the new place c
     if (G.ropes != 0) G.rope[v].far = -1;
 }
 
-float3 along(float3 p0, float3 v0, float3 p1, float3 v1, float h, float t) {
-    const float t2 = t * t, t3 = t2 * t;
-    return p0 + (p1 - p0) * (3 * t2 - 2 * t3) + (v0 * (t3 - 2 * t2 + t) + v1 * (t3 - t2)) * h;
-}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothBodies(uint i : SV_DispatchThreadID) {
-    if (i >= G.bodies) return;
-    const float3 p0 = of(G.bodyP[i]), v0 = of(G.bodyV[i]), p1 = of(G.bodyP1[i]), v1 = of(G.bodyV1[i]);
-    const float3 a = along(p0, v0, p1, v1, P.a.x, P.a.y), b = along(p0, v0, p1, v1, P.a.x, P.a.z);
+    if (i >= G.bodies || G.bodyOf[i] == ~0u) return;
+    const float3 a = bodyAt(i, P.a.y), b = bodyAt(i, P.a.z);
     const uint v = G.base + i;
     State s;
     s.u = to(0), s.v = to((b - a) / P.a.w);
     G.X[v] = to(a), G.S0[v] = s, G.S1[v] = s;
 }
 
-float3 heldAt(uint h, float3 q, float t) {  // all points of a hold by the same mix of its rows
-    const float t2 = t * t, t3 = t2 * t;
-    float m[12];
-    for (uint k = 0; k < 12; k++) {
-        const float a = G.holds[h].at0[k];
-        m[k] = a + (G.holds[h].at1[k] - a) * (3 * t2 - 2 * t3) + (G.holds[h].rate0[k] * (t3 - 2 * t2 + t) + G.holds[h].rate1[k] * (t3 - t2)) * P.a.x;
-    }
-    return float3(m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]);
-}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothPins(uint i : SV_DispatchThreadID) {

@@ -198,9 +198,64 @@ TEST(Cloth, WhatIsDrawnOfItIsAsLargeAsItsSpaceSays) {
     }
 }
 
+ClothBody box(float x, float y, float z) {  // half its sides
+  ClothBody b;
+  for (int k = 0; k < 8; ++k) b.points.push_back({k & 1 ? x : -x, k & 2 ? y : -y, k & 4 ? z : -z});
+  b.faces = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+  return b;
+}
+// A cloth lying over a table, .35 m high, and a floor that is one open sheet of two triangles.
+Cloth spread(std::uint32_t steps) {
+  Cloth c = flag(4, 4, .025, steps);
+  c.pins.clear();
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) c.mesh.start[v] = {float(c.mesh.start[v][0] - .39), float(c.mesh.start[v][2] - .37), .01f};
+  ClothBody floor;
+  floor.points = {{-2, -2, 0}, {2, -2, 0}, {2, 2, 0}, {-2, 2, 0}}, floor.faces = {{0, 1, 2}, {0, 2, 3}}, floor.open = true;
+  c.bodies = {box(.2f, .15f, .175f), floor};
+  return c;
+}
+std::array<float, 12> raised(float x, float z) { return {1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, z}; }
+
+TEST(Cloth, ItLiesOverATableAndOnTheFloorAndIsLifted) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kLong = 50, kFrom = 30;
+  constexpr float h = 1.f / 60, kTop = -.175f, fast = 1.2f;
+  const auto at = [](std::uint32_t n) { return n > kFrom ? fast * h * float(n - kFrom) : 0.f; };  // the table then goes aside and up, at once
+  const auto plan = cloth_plan(spread(kLong), [&](std::uint32_t n) {
+    ClothGiven g;
+    const float v = n > kFrom ? fast : 0;
+    const std::array<float, 12> rate{0, 0, 0, v, 0, 0, 0, 0, 0, 0, 0, v};
+    g.holds = {{raised(at(n - 1), kTop + at(n - 1)), rate, raised(at(n), kTop + at(n)), rate, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
+    return g;
+  });
+  const Folder f;
+  const Progress p = go(f.at, *plan, *d);
+  EXPECT_TRUE(p.whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(f.at, *plan);
+  double shallow = 1, low = 1;
+  int on_table = 0, on_floor = 0;
+  for (std::uint32_t n = 0; n < all.size(); ++n)
+    for (const ir::ShapePoint& q : points(f.at, all[n])) {
+      const float x = at(n), out = std::max({std::abs(q.place[0] - x) - .2f, std::abs(q.place[1]) - .15f, std::abs(q.place[2] - kTop - x) - .175f});
+      shallow = std::min(shallow, double(out)), low = std::min(low, double(q.place[2]) + .25);
+      if (n == kFrom && std::abs(q.place[2]) < .006 && out < .006) ++on_table;
+      if (n == kFrom && q.place[2] < -.25 + .006) ++on_floor;
+    }
+  std::printf("%d points on the table and %d on the floor; nearest to the table's sides %.2f mm, to the floor %.2f mm\n", on_table, on_floor, 1000 * shallow, 1000 * low);
+  EXPECT_GT(on_table, 100);
+  EXPECT_GT(on_floor, 20);
+  EXPECT_GT(shallow, .001);
+  EXPECT_GT(low, .001);
+}
+
 TEST(Cloth, NothingHangsOnWhatTheMemoryHeld) {
   const Folder a, b;
-  const auto plan = plan_of();
+  const auto plan = cloth_plan(spread(kSteps), [](std::uint32_t) {
+    ClothGiven g;
+    g.holds = {{raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
+    return g;
+  });
   int i = 0;
   for (const std::uint32_t pattern : {0xDEADBEEFu, 0x3F9A1234u}) {
     gpu::DeviceOptions o = gpu::testkit::options();
@@ -222,6 +277,14 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   const Folder f;
   const auto plan = cloth_plan(flag(2, 2, .04, 2), [](std::uint32_t n) { return windy(n); });
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  Cloth on = flag(2, 2, .04, 2);
+  on.bodies = {box(.2f, .2f, .1f)};
+  const auto touching = cloth_plan(on, [](std::uint32_t n) {
+    ClothGiven g = windy(n);
+    g.holds.push_back({still(), {}, still(), {}, 1});
+    return g;
+  });
+  EXPECT_TRUE(go(f.at, *touching, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
 

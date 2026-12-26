@@ -34,6 +34,14 @@ struct ClothPin {
   std::vector<std::array<float, 3>> at;  // of each, in the space of what holds it
 };
 
+/// What the cloth can't go through, and that it doesn't move: triangles that turn their fronts outward. Closed, it is outside of it
+/// that the cloth lies; of an open skin on whichever side it comes from.
+struct ClothBody {
+  std::vector<std::array<float, 3>> points;            // in the body's own space, no place twice
+  std::vector<std::array<std::uint32_t, 3>> faces;
+  bool open = false;
+};
+
 // What a step is given. The kernels take these as they lie (shaders/sim/cloth_scene.slang).
 struct ClothGust {
   std::array<float, 3> v0{}, v1{}, way0{}, way1{};  // a wind's velocity at both ends of the step, along the scene's axes, and how far its air has gone since the scene's time 0, less where the cloth's space stands
@@ -53,13 +61,14 @@ struct ClothSpace {
 struct ClothGiven {
   ClothSpace space;
   std::vector<ClothGust> winds;   // 4 at most
-  std::vector<ClothHold> holds;   // one for each pin
+  std::vector<ClothHold> holds;   // one for each pin, then one for each body
 };
 
 struct Cloth {
   ClothMesh mesh;
   Fabric fabric;
   std::vector<ClothPin> pins;     // a point in two of them is the first one's
+  std::vector<ClothBody> bodies;
   double step = 1. / 60;          // seconds
   std::uint32_t steps = 1, settle = 0;
   double unit = 1;                // metres in one of what the samples are drawn in

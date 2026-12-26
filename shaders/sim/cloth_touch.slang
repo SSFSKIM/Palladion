@@ -280,7 +280,7 @@ void clothTouch(uint i : SV_DispatchThreadID) {
         n /= sqrt(nn);
         float side = (k.b >> 31) != 0 ? -1 : 1;
         if (!known) {
-            side = !edges && id.y >= G.cloth ? 1 : dot(n, d) < 0 ? -1 : 1;  // a body's faces look outward
+            side = !edges && id.y >= G.cloth && !openAt(id.y) ? 1 : dot(n, d) < 0 ? -1 : 1;  // a closed body's faces look outward
             L[i].b = id.y | (side < 0 ? 0x80000000u : 0), L[i].c = id.z | 0x80000000u;
         }
         n *= side, dist = dot(n, d);
@@ -375,7 +375,7 @@ void clothRecall(uint i : SV_DispatchThreadID) {
 // A point is left out if the place P.b.x metres outside of it lies inside the same body: its winding number there, near
 // pieces face by face, far ones as one small magnet each. P.which: at the step's beginning, or its end.
 
-float3 posed(uint v) { return P.which == 0 ? of(G.bodyP[v - G.base]) : of(G.bodyP1[v - G.base]); }
+float3 posed(uint v) { return bodyAt(v - G.base, P.which == 0 ? 0 : 1); }
 uint3 facesOf(Tile t, uint k) {
     const uint3 e = bytes3(G.otri[t.otri0 + k]);
     uint3 v;

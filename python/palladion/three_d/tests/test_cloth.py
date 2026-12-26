@@ -232,6 +232,7 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=10, height=10, spacing=.001), "two million points"),
     (lambda: P.Cloth([(0, 0, 0), (1, 0, 0), (0, 1, 1)]), "one of the scene's planes"),
     (lambda: P.Cloth([(0, 0), (1, 0), (0, 1)], width=2), "a cut has its own size"),
+    (lambda: P.Cloth(width=1, height=1, hem=-1), "metres, a number not below 0"),
     (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
     (lambda: P.Cloth(width=1, height=1).pin(P.LEFT, slack=-1), "not below 0"),
     (lambda: P.Wind((1, 2, 3, 4)), "three numbers"),
@@ -254,6 +255,23 @@ def test_a_shape_is_a_cut():
     start, faces = sail.node.cloth.start, sail.node.shape.constant
     assert np.ptp(start[:, 1]) == 0 and np.ptp(start[:, 2]) == 3 and sail.fabric.numbers.weight == .3
     assert "weight=0.3" in repr(sail.fabric)
+
+
+def test_a_hem_weighs_the_same_however_far_apart_the_points_lie():
+    def heavier(**k):  # square metres of cloth that lie there beyond the piece's own
+        node = P.Cloth(width=2, height=1, fabric="nylon", **k).node
+        c = node.shape.constant
+        faces = np.empty_like(c.indices)
+        faces[c.triangles] = c.numbers[c.vertices[c.indices]]
+        p = node.cloth.pattern[faces]
+        u, v = p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]
+        area = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) / 2
+        return float(area @ (node.cloth.layers[:, 0] - 1))
+
+    said = 2 * (2 * 1 - 1.95 * .95)  # two layers more, 25 mm wide all round
+    assert [heavier(spacing=s) for s in (.01, .03, .08)] == pytest.approx([said] * 3, rel=.03)
+    raw, leather = P.Cloth(width=1, height=1, hem=0), P.Cloth(width=1, height=1, fabric="leather")
+    assert raw.node.cloth.layers is None and leather.node.cloth.layers is None
 
 
 def test_points_come_from_how_the_fabric_folds_and_from_how_large_it_is():

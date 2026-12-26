@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -107,6 +108,77 @@ Tiles tiles_of(std::uint32_t points, const std::vector<std::array<std::uint32_t,
     for (const std::uint32_t v : rim)
       if (v / 64 != last && n < 16) out.near.push_back(last = v / 64), ++n;
     for (; n < 16; ++n) out.near.push_back(~0u);
+  }
+  return out;
+}
+
+BodyTiles body_tiles(const ClothBody& body, std::uint32_t base) {
+  constexpr std::size_t kMany = 100;  // faces at a point, as at the middle of a disc: it comes last, so that the others own them
+  const std::uint32_t count = std::uint32_t(body.points.size());
+  std::vector<std::vector<std::uint32_t>> at(count);  // of each point its faces
+  for (std::uint32_t f = 0; f < body.faces.size(); ++f)
+    for (const std::uint32_t v : body.faces[f]) at[v].push_back(f);
+  std::vector<std::vector<std::uint32_t>> runs, last;
+  std::vector<std::uint32_t> all;
+  for (std::uint32_t v = 0; v < count; ++v)
+    if (at[v].size() > kMany) last.push_back({v});
+    else if (!at[v].empty()) all.push_back(v);
+  const auto fits = [&](std::span<const std::uint32_t> own) {
+    std::vector<std::uint32_t> faces, points(own.begin(), own.end());
+    for (const std::uint32_t v : own) faces.insert(faces.end(), at[v].begin(), at[v].end());
+    std::sort(faces.begin(), faces.end()), faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    for (const std::uint32_t f : faces) points.insert(points.end(), body.faces[f].begin(), body.faces[f].end());
+    std::sort(points.begin(), points.end()), points.erase(std::unique(points.begin(), points.end()), points.end());
+    return faces.size() <= 160 && points.size() <= 250;  // no more edges than one and a half times as many as faces, and few more
+  };
+  const auto split = [&](const auto& self, std::span<std::uint32_t> own) -> void {
+    if (own.empty()) return;
+    if (own.size() == 1 || (own.size() <= 64 && fits(own))) return void(runs.emplace_back(own.begin(), own.end()));
+    std::array<float, 3> low = body.points[own[0]], high = low;
+    for (const std::uint32_t v : own)
+      for (int k = 0; k < 3; ++k) low[k] = std::min(low[k], body.points[v][k]), high[k] = std::max(high[k], body.points[v][k]);
+    int axis = 0;
+    for (int k = 1; k < 3; ++k)
+      if (high[k] - low[k] > high[axis] - low[axis]) axis = k;
+    std::sort(own.begin(), own.end(), [&](std::uint32_t a, std::uint32_t b) { return std::tie(body.points[a][axis], a) < std::tie(body.points[b][axis], b); });
+    const std::size_t half = own.size() > 64 ? (own.size() / 2 + 63) / 64 * 64 : own.size() / 2;
+    self(self, own.first(half)), self(self, own.subspan(half));
+  };
+  split(split, all);
+  runs.insert(runs.end(), last.begin(), last.end());
+
+  BodyTiles out;
+  std::vector<std::uint32_t> number(count, ~0u);
+  for (const auto& run : runs) {
+    for (const std::uint32_t v : run) number[v] = std::uint32_t(out.points.size()), out.points.push_back(v);
+    out.points.resize((out.points.size() + 63) / 64 * 64, ~0u);
+  }
+  std::vector<std::vector<std::array<std::uint32_t, 3>>> faces(runs.size());  // each its first point's, by the new numbers
+  std::vector<std::vector<std::array<std::uint32_t, 2>>> edges(runs.size());
+  for (const auto& f : body.faces) {
+    const std::array<std::uint32_t, 3> n{number[f[0]], number[f[1]], number[f[2]]};
+    faces[std::min({n[0], n[1], n[2]}) / 64].push_back(n);
+    for (int k = 0; k < 3; ++k) {
+      const std::uint32_t a = std::min(n[k], n[(k + 1) % 3]), b = std::max(n[k], n[(k + 1) % 3]);
+      edges[a / 64].push_back({a, b});
+    }
+  }
+  Tiles& o = out.tiles;
+  for (std::uint32_t t = 0; t < runs.size(); ++t) {
+    const std::uint32_t a = 64 * t, own = std::uint32_t(runs[t].size());
+    std::sort(edges[t].begin(), edges[t].end()), edges[t].erase(std::unique(edges[t].begin(), edges[t].end()), edges[t].end());
+    std::vector<std::uint32_t> rim;
+    const auto beyond = [&](std::uint32_t v) { if (v / 64 != t) rim.push_back(v); };
+    for (const auto& f : faces[t]) std::for_each(f.begin(), f.end(), beyond);
+    for (const auto& e : edges[t]) std::for_each(e.begin(), e.end(), beyond);
+    std::sort(rim.begin(), rim.end()), rim.erase(std::unique(rim.begin(), rim.end()), rim.end());
+    if (own + rim.size() > 256 || faces[t].size() > 256 || edges[t].size() > 256) throw std::runtime_error("what the cloth touches has too many faces at one point");
+    const auto local = [&](std::uint32_t v) { return v / 64 == t ? v - a : own + std::uint32_t(std::ranges::lower_bound(rim, v) - rim.begin()); };
+    o.tiles.push_back({base + a, own, std::uint32_t(o.rim.size()), std::uint32_t(rim.size()), 0, 0, 0, 0, 0, 0, std::uint32_t(o.otri.size()), std::uint32_t(faces[t].size()), std::uint32_t(o.oedge.size()),
+                       std::uint32_t(edges[t].size()), 0, 0});
+    for (const auto& f : faces[t]) o.otri.push_back(local(f[0]) | local(f[1]) << 8 | local(f[2]) << 16);
+    for (const auto& e : edges[t]) o.oedge.push_back(std::uint16_t(local(e[0]) | local(e[1]) << 8));
+    for (const std::uint32_t v : rim) o.rim.push_back(base + v);
   }
   return out;
 }

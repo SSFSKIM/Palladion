@@ -66,13 +66,14 @@ struct Scene {
     Pin* pins;
     // What a step is given.
     Hold* holds;
-    V3* bodyP;        // the bodies at both ends of a step
-    V3* bodyV;
+    V3* bodyP;        // the bodies' points, each in the space of its own body: at the step's beginning, and where one bends, how
+    V3* bodyV;        // fast it goes there, and both at the end
     V3* bodyP1;
     V3* bodyV1;
+    uint* bodyOf;     // of each, which of the holds takes it to the cloth's space; bit 31: its skin is open, so both its sides are outside; ~0: there is no such point
     uint* turns;      // arguments of indirect dispatches: 0 by pairs, 4 by hits
     uint* out;        // a sample in the common form, but its head
-    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, none;
+    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;  // N/m; how much less it resists being pressed; seconds
     float dt;
     float gap, slack, mu, hard, soak;  // contact: metres kept, looked ahead, friction, stiffness and damping as shares
@@ -106,4 +107,23 @@ State* now() { return P.flip != 0 ? G.S1 : G.S0; }
 State* next() { return P.flip != 0 ? G.S0 : G.S1; }
 float3 placeOf(uint v) { return of(G.X[v]); }
 float looseness(uint v) { return v < G.cloth ? G.loose[2 * v] : .5 * G.slack; }
+uint holdOf(uint i) { return G.bodyOf[i] & 0x7FFFFFFFu; }
+bool openAt(uint v) { return (G.bodyOf[v - G.base] >> 31) != 0; }
+float3 along(float3 p0, float3 v0, float3 p1, float3 v1, float h, float t) {
+    const float t2 = t * t, t3 = t2 * t;
+    return p0 + (p1 - p0) * (3 * t2 - 2 * t3) + (v0 * (t3 - 2 * t2 + t) + v1 * (t3 - t2)) * h;
+}
+float3 heldAt(uint h, float3 q, float t) {  // t: where in the step, 0 to 1. All points of a hold by the same mix of its rows
+    const float t2 = t * t, t3 = t2 * t;
+    float m[12];
+    for (uint k = 0; k < 12; k++) {
+        const float a = G.holds[h].at0[k];
+        m[k] = a + (G.holds[h].at1[k] - a) * (3 * t2 - 2 * t3) + (G.holds[h].rate0[k] * (t3 - 2 * t2 + t) + G.holds[h].rate1[k] * (t3 - t2)) * P.a.x;
+    }
+    return float3(m[0] * q.x + m[1] * q.y + m[2] * q.z + m[3], m[4] * q.x + m[5] * q.y + m[6] * q.z + m[7], m[8] * q.x + m[9] * q.y + m[10] * q.z + m[11]);
+}
+float3 bodyAt(uint i, float t) {
+    const float3 q = G.bends == 0 ? of(G.bodyP[i]) : along(of(G.bodyP[i]), of(G.bodyV[i]), of(G.bodyP1[i]), of(G.bodyV1[i]), P.a.x, t);
+    return heldAt(holdOf(i), q, t);
+}
 float3 going(uint v) { return v < G.cloth ? of(G.way[v]) : of(G.S0[v].v); }

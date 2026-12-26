@@ -32,6 +32,10 @@ FABRICS = {
     "leather": (.7, (5000, 5000), 1500, (6e-4, 6e-4)), "rubber": (.9, (2000, 2000), 700, (2.2e-4, 2.2e-4)),
     "paper": (.08, (20000, 20000), 7000, (4e-4, 3e-4)),
 }
+# How wide the seam round a piece of it is where nobody says, metres: folded over twice and sewn, so three layers lie there, and they bend
+# as eight do. The rest is cut and left so.
+HEMS = {"silk": .008, "chiffon": .005, "nylon": .025, "cotton": .02, "linen": .025, "wool": .03, "denim": .02, "canvas": .04}
+_HEM = (3., 8.)
 _MOST, _LEAST = 50_000, 3_000  # points of a cloth whose spacing nobody says
 
 
@@ -153,12 +157,13 @@ class Cloth(SurfaceHandle):
     `inertia=0` leaves that out, so that the ship may be moved without working it out anew; a number between is as much of it.
 
     `settle` is how many seconds it has been moving when the scene begins; left out, two where it is pinned in a wind, which it
-    then flies in already, and none else. `spacing` is how far apart its points lie, metres; left out, it comes from
+    then flies in already, and none else. `hem` is how wide the seam all round it is, metres, three layers sewn together, which keeps
+    an edge from fraying into small folds; left out, as such a fabric is sewn, and 0 is an edge cut with scissors. `spacing` is how far apart its points lie, metres; left out, it comes from
     how fine the fabric folds. The colours and materials are `Mesh`'s."""
 
     def __init__(self, cut_out=None, *, width=None, height=None, depth=None, fabric="cotton", pinned=None, touches=None, worn_by=None,
-                 inertia: float = 1, settle: float | None = None, spacing: float | None = None, color=None, opacity=None, roughness=.8, metalness=0.0, normal=None,
-                 occlusion=None, material=None, key: str | None = None):
+                 inertia: float = 1, settle: float | None = None, hem: float | None = None, spacing: float | None = None, color=None, opacity=None,
+                 roughness=.8, metalness=0.0, normal=None, occlusion=None, material=None, key: str | None = None):
         from palladion.theme.colors import WHITE
 
         bakes.made = True
@@ -167,6 +172,8 @@ class Cloth(SurfaceHandle):
             raise NotImplementedError(f"P.{what}(touches=..., worn_by=...): cloth meets itself, and nothing else yet")
         if is_expr(inertia) or not 0 <= inertia <= 1:
             _refuse(f"P.{what}(inertia={inertia!r}): a number from 0 to 1")
+        if hem is not None and (is_expr(hem) or not (math.isfinite(hem) and hem >= 0)):
+            _refuse(f"P.{what}(hem={hem!r}): metres, a number not below 0")
         self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
         start, faces, pattern = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
         low = pattern.min(0)
@@ -178,7 +185,8 @@ class Cloth(SurfaceHandle):
         node = Surface(mesh=(start[held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
-        node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle))
+        node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle),
+                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)))
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
@@ -292,6 +300,27 @@ def _three(v, name: str) -> tuple:
     if len(v) != 3 or any(not is_expr(x) and not math.isfinite(x) for x in v):
         _refuse(f"{name}={v!r}: three numbers, x, y, z")
     return v
+
+
+def _hemmed(pattern: np.ndarray, faces: np.ndarray, hem: float) -> np.ndarray | None:
+    """For each triangle how many layers lie there and how many times as stiff they bend. One that the hem covers in part has that part
+    of it, so that a coarse cloth has a hem of the same weight."""
+    if hem <= 0:
+        return None
+    from scipy.spatial import cKDTree
+
+    a, b = (pattern[k] for k in cut.rim_edges(faces).T)
+    n = max(1, math.ceil(float(np.sqrt(((b - a) ** 2).sum(1)).max()) / (hem / 4)))
+    rim = cKDTree((a[:, None] + (b - a)[:, None] * (np.arange(n) / n)[:, None]).reshape(-1, 2))
+    corners = pattern[faces]
+    near = np.flatnonzero(rim.query(corners.reshape(-1, 2))[0].reshape(-1, 3).min(1) < hem)
+    i, j = np.divmod(np.arange(64), 8)
+    u, v = (i + .5) / 8, (j + .5) / 8
+    u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)  # 64 places, even over a triangle
+    at = np.einsum("kc,fcx->fkx", np.stack([1 - u - v, u, v], 1), corners[near])
+    part = np.zeros(len(faces))
+    part[near] = (rim.query(at.reshape(-1, 2))[0].reshape(len(near), -1) < hem).mean(1)
+    return 1 + part[:, None] * (np.array(_HEM) - 1)
 
 
 def _area(pattern: np.ndarray, faces: np.ndarray) -> float:

@@ -46,9 +46,10 @@ std::uint32_t whole_tiles(std::uint32_t n) { return (n + 63) / 64 * 64; }
 struct Fixed {
   Cloth cloth;
   std::uint32_t tiles = 0, faces = 0, pinned = 0;
+  std::uint32_t all_tiles = 0, body_points = 0;  // with the bodies'; whole tiles of them
   Bytes constant;  // everything that kernels read and never write
   struct {
-    std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins;
+    std::uint64_t free, tiles, rim, tri, hin, off, gat, otri, oedge, near, face, fold, faces, fgat, foff, pins, body, body_of, away;
   } at{};          // where in it
   double gap = 0, longest = 0, folding = 0, mass = 0;  // the longest small step; radians a second of the fastest bend; a point's median mass
 };
@@ -73,7 +74,7 @@ Fixed fixed_of(Cloth c) {
     for (const std::uint32_t v : f)
       if (v >= m.points) throw std::runtime_error("a face of the cloth names a point that there is not");
   const Edges edges = edges_of(m.faces);
-  const Tiles t = tiles_of(m.points, m.faces, edges);
+  Tiles t = tiles_of(m.points, m.faces, edges);
   std::vector<double> mass(m.points, 0);
   std::vector<double> lengths;
   std::vector<Face> face(m.faces.size());
@@ -120,11 +121,35 @@ Fixed fixed_of(Cloth c) {
       if (!std::exchange(held[v], 1)) pins.push_back({v, p, c.pins[p].at[i]});
     }
   }
+  // The bodies' points stand behind the cloth's, from a whole tile on.
+  out.tiles = std::uint32_t(t.tiles.size());
+  std::vector<std::array<float, 3>> body;
+  std::vector<std::uint32_t> body_of;
+  for (std::uint32_t b = 0; b < c.bodies.size(); ++b) {
+    const ClothBody& q = c.bodies[b];
+    for (const auto& f : q.faces)
+      for (const std::uint32_t v : f)
+        if (v >= q.points.size()) throw std::runtime_error("a face of what the cloth touches names a point that there is not");
+    const BodyTiles s = body_tiles(q, points + std::uint32_t(body.size()));
+    for (Tile tile : s.tiles.tiles) {
+      tile.rim0 += std::uint32_t(t.rim.size()), tile.otri0 += std::uint32_t(t.otri.size()), tile.oedge0 += std::uint32_t(t.oedge.size());
+      t.tiles.push_back(tile);
+    }
+    t.rim.insert(t.rim.end(), s.tiles.rim.begin(), s.tiles.rim.end()), t.otri.insert(t.otri.end(), s.tiles.otri.begin(), s.tiles.otri.end());
+    t.oedge.insert(t.oedge.end(), s.tiles.oedge.begin(), s.tiles.oedge.end());
+    for (const std::uint32_t v : s.points) {
+      body.push_back(v == ~0u ? std::array<float, 3>{} : q.points[v]);
+      body_of.push_back(v == ~0u ? v : (std::uint32_t(c.pins.size()) + b) | (q.open ? 1u << 31 : 0u));
+    }
+  }
+  out.all_tiles = std::uint32_t(t.tiles.size()), out.body_points = std::uint32_t(body.size());
+  if (out.all_tiles > 65536) throw std::runtime_error("the cloth and what it touches have more than four million points");
+  const std::vector<std::uint32_t> away(body.size(), 0);
   out.at = {put(out.constant, free), put(out.constant, t.tiles), put(out.constant, t.rim), put(out.constant, t.tri), put(out.constant, t.hin), put(out.constant, t.off),
             put(out.constant, t.gat), put(out.constant, t.otri), put(out.constant, t.oedge), put(out.constant, t.near), put(out.constant, faces), put(out.constant, fold),
-            put(out.constant, m.faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins)};
+            put(out.constant, m.faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins), put(out.constant, body), put(out.constant, body_of), put(out.constant, away)};
   out.constant.resize((out.constant.size() + 15) / 16 * 16);
-  out.tiles = std::uint32_t(t.tiles.size()), out.faces = std::uint32_t(m.faces.size()), out.pinned = std::uint32_t(pins.size());
+  out.faces = std::uint32_t(m.faces.size()), out.pinned = std::uint32_t(pins.size());
   out.cloth = std::move(c);
   return out;
 }
@@ -157,7 +182,7 @@ ClothGiven given_of(std::span<const std::uint8_t> in) {
 // ---- On the card ----------------------------------------------------------------------------------------------------
 
 struct Kernels {
-  std::shared_ptr<gpu::Pipeline> move, rebase, pins, feel, boxes, pairs, args, find, touch, remember, recall, far, store, pack;
+  std::shared_ptr<gpu::Pipeline> move, rebase, bodies, pins, feel, boxes, pairs, args, find, touch, remember, recall, far, store, pack;
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -166,7 +191,7 @@ Kernels kernels_on(gpu::Device& d) {
     return p;
   };
   using namespace shaders;
-  return {make(cloth_step(), "clothMove"),   make(cloth_slow(), "clothRebase"), make(cloth_slow(), "clothPins"),     make(cloth_slow(), "clothFeel"),   make(cloth_touch(), "clothBoxes"),
+  return {make(cloth_step(), "clothMove"),   make(cloth_slow(), "clothRebase"), make(cloth_slow(), "clothBodies"), make(cloth_slow(), "clothPins"),     make(cloth_slow(), "clothFeel"),   make(cloth_touch(), "clothBoxes"),
           make(cloth_touch(), "clothPairs"), make(cloth_touch(), "clothArgs"),  make(cloth_touch(), "clothFind"),    make(cloth_touch(), "clothTouch"), make(cloth_touch(), "clothRemember"),
           make(cloth_touch(), "clothRecall"), make(cloth_pack(), "clothFar"),   make(cloth_pack(), "clothStore"),    make(cloth_pack(), "clothPack")};
 }
@@ -196,7 +221,7 @@ class ClothSolver final : public Solver {
     if (!staged->commit()) throw std::runtime_error("the cloth could not be brought to the card: " + staged->refusal());
     fewest_ = std::max(1u, std::uint32_t(std::ceil(h_ / kPeriod)));
     small_ = fewest_ * std::uint32_t(std::ceil(h_ / fewest_ / f.longest));
-    most_pairs_ = std::max(4096u, f.tiles * 24), most_hits_ = std::max(65536u, n_ * 8);
+    most_pairs_ = std::max(4096u, f.all_tiles * 24), most_hits_ = std::max(65536u, n_ * 8);
     cut(fewest_);
     // Contact's smallest push: finer than `still`, or what lies would toggle between two of them for ever.
     quantum_ = float(f.mass * f.gap / (dt_ * dt_) * 2e-9);
@@ -220,7 +245,7 @@ class ClothSolver final : public Solver {
 
   bool step(std::span<const std::uint8_t> given, const Stop& stop) override {
     given_ = given_of(given);
-    if (given_.winds.size() > 4 || given_.holds.size() != f_.cloth.pins.size()) throw std::runtime_error("a cloth's step was given more than four winds, or not a hold for each pin");
+    if (given_.winds.size() > 4 || given_.holds.size() != f_.cloth.pins.size() + f_.cloth.bodies.size()) throw std::runtime_error("a cloth's step was given more than four winds, or not a hold for each pin and each body");
     const Course before = course_;
     const std::uint32_t flip = flip_, turn = turn_;
     const auto back = [&] {  // to the state before the step
@@ -366,14 +391,14 @@ class ClothSolver final : public Solver {
       at = (at + bytes + 255) / 256 * 256;
       return here;
     };
-    const std::uint64_t n = points_;
-    o_.S0 = of(24 * n), o_.S1 = of(24 * n), o_.X = of(12 * n), o_.many = of(4 * n), o_.way = of(12 * n), o_.loose = of(8 * n), o_.stored = of(12 * n), o_.count = of(64);
+    const std::uint64_t n = points_, all = n + f_.body_points;
+    o_.S0 = of(24 * all), o_.S1 = of(24 * all), o_.X = of(12 * all), o_.many = of(4 * n), o_.way = of(12 * n), o_.loose = of(8 * n), o_.stored = of(12 * n), o_.count = of(64);
     o_.hits0 = of(28ull * most_hits_), o_.hits1 = of(28ull * most_hits_);
     const std::uint64_t kept = at;
     table_ = std::bit_ceil(2 * most_hits_);
-    o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(4 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.tiles), o_.rope = of(28 * n);
+    o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(4 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.all_tiles), o_.rope = of(28 * n);
     Card::Sizes s;
-    s.state = at, s.kept = kept, s.record = sizeof(Scene) + sizeof(ClothHold) * std::max<std::size_t>(f_.cloth.pins.size(), 1);
+    s.state = at, s.kept = kept, s.record = sizeof(Scene) + sizeof(ClothHold) * std::max<std::size_t>(f_.cloth.pins.size() + f_.cloth.bodies.size(), 1);
     s.back = std::max<std::uint64_t>(4ull * (kHeadWords + 8 * (points_ / 64) + 3 * points_), 24 * n + 12 * n + 4 * n + 12 * n + 8 * n + 12 * n + 28ull * most_hits_);
     s.at_once = std::clamp(3'600'000u / std::max(n_, 1u), 24u, 160u);
     card_ = std::make_unique<Card>(d_, s, constant_);
@@ -383,7 +408,8 @@ class ClothSolver final : public Solver {
 
   void clear() {
     flip_ = turn_ = 0;
-    card_->fill(o_.S0, 24ull * points_, 0), card_->fill(o_.S1, 24ull * points_, 0), card_->fill(o_.X, 12ull * points_, 0), card_->fill(o_.many, 4ull * points_, 16);
+    const std::uint64_t all = points_ + f_.body_points;
+    card_->fill(o_.S0, 24 * all, 0), card_->fill(o_.S1, 24 * all, 0), card_->fill(o_.X, 12 * all, 0), card_->fill(o_.many, 4ull * points_, 16);
     card_->fill(o_.way, 12ull * points_, 0), card_->fill(o_.loose, 8ull * points_, 0), card_->fill(o_.stored, 12ull * points_, std::bit_cast<std::uint32_t>(kFar));
     card_->fill(o_.count, 64, 0), card_->fill(o_.F, 16ull * points_, 0), card_->fill(o_.room, 4ull * points_, ~0u);
   }
@@ -404,9 +430,10 @@ class ClothSolver final : public Solver {
     s.free = fixed(f_.at.free), s.tiles = fixed(f_.at.tiles), s.rim = fixed(f_.at.rim), s.tri = fixed(f_.at.tri), s.hin = fixed(f_.at.hin), s.off = fixed(f_.at.off), s.gat = fixed(f_.at.gat);
     s.otri = fixed(f_.at.otri), s.oedge = fixed(f_.at.oedge), s.near = fixed(f_.at.near), s.face = fixed(f_.at.face), s.fold = fixed(f_.at.fold), s.faces = fixed(f_.at.faces);
     s.fgat = fixed(f_.at.fgat), s.foff = fixed(f_.at.foff), s.pins = fixed(f_.at.pins);
+    if (f_.body_points) s.bodyP = fixed(f_.at.body), s.bodyOf = fixed(f_.at.body_of), s.away = fixed(f_.at.away);
     s.turns = p.turns, s.out = p.back + 4 * kHeadWords, s.holds = p.record + sizeof(Scene);
-    s.tableN = table_, s.points = points_, s.cloth = n_, s.tileN = s.clothTiles = f_.tiles, s.maxPairs = most_pairs_, s.maxHits = most_hits_, s.base = points_, s.subs = subs_;
-    s.pinN = given_.holds.empty() ? 0 : f_.pinned, s.windN = std::uint32_t(given_.winds.size());
+    s.tableN = table_, s.points = points_ + f_.body_points, s.cloth = n_, s.bodies = f_.body_points, s.tileN = f_.all_tiles, s.clothTiles = f_.tiles, s.maxPairs = most_pairs_, s.maxHits = most_hits_, s.base = points_, s.subs = subs_;
+    s.pinN = f_.pinned, s.windN = std::uint32_t(given_.winds.size());
     s.ropes = std::ranges::any_of(given_.holds, [](const ClothHold& h) { return h.strength > 0 && (h.slack0 > 0 || h.slack1 > 0); });
     const Fabric& b = f_.cloth.fabric;
     s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
@@ -439,12 +466,13 @@ class ClothSolver final : public Solver {
       Push p;
       p.a[0] = float(h_), p.a[1] = float(j) / float(course_.periods), p.a[2] = float(j + 1) / float(course_.periods), p.a[3] = dt_ * float(subs_);
       push(k_.rebase, p, {groups});
-      if (f_.pinned && !given_.holds.empty()) push(k_.pins, p, {(f_.pinned + 63) / 64});
+      if (f_.body_points) push(k_.bodies, p, {f_.body_points / 64});
+      if (f_.pinned) push(k_.pins, p, {(f_.pinned + 63) / 64});
       push(k_.feel, p, {groups});
       card_->fill(o_.table, 4ull * table_, 0);
       turn_ ^= 1;
       push(k_.remember, p, {1, 1});
-      push(k_.boxes, p, {f_.tiles}), push(k_.pairs, p, {f_.tiles});
+      push(k_.boxes, p, {f_.all_tiles}), push(k_.pairs, p, {f_.tiles});
       push(k_.args, p, {1}, true);
       push(k_.find, p, {1, 0});
       p.which = 1;
@@ -529,6 +557,7 @@ class ClothPlan final : public Plan {
     const ClothMesh& m = f_.cloth.mesh;
     number(m.points), number(double(m.faces.size())), number(double(m.layers.size()));
     add(m.faces.data(), m.faces.size() * 12), add(m.pattern.data(), m.pattern.size() * 16), add(m.start.data(), m.start.size() * 12), add(m.layers.data(), m.layers.size() * 8);
+    for (const ClothBody& b : f_.cloth.bodies) number(double(b.points.size())), number(double(b.faces.size())), number(b.open), add(b.points.data(), b.points.size() * 12), add(b.faces.data(), b.faces.size() * 12);
     for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12);
     return ir::blake3(all);
   }

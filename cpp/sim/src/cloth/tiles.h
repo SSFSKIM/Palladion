@@ -31,6 +31,14 @@ struct Tiles {
 /// Throws std::runtime_error where a tile has more than the kernels hold.
 Tiles tiles_of(std::uint32_t points, const std::vector<std::array<std::uint32_t, 3>>& faces, const Edges& edges);
 
+/// A body's tiles, for contact alone: they own points, faces and edges and have no hinges. Its points are put in an order of which
+/// those of a tile lie together, each tile's from a whole 64 on, the first of all at `base`.
+struct BodyTiles {
+  Tiles tiles;
+  std::vector<std::uint32_t> points;  // of each place in that order, which of the body's points: ~0 none
+};
+BodyTiles body_tiles(const ClothBody& body, std::uint32_t base);
+
 /// Of each hinge its four weights, so that a bend costs half the square of their sum over the places: by lengths and angles
 /// inside each face, so that a seam does no harm.
 std::vector<std::array<double, 4>> folds_of(const ClothMesh& mesh, const Edges& edges, double warp, double weft);
