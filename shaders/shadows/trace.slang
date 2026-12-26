@@ -367,13 +367,6 @@ bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, far));
 }
-// Whether it meets any of that: the query stops at the first triangle that is not opaque, and all of that scene are not.
-bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) {
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
-    return q.Proceed();
-}
-
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
@@ -464,7 +457,7 @@ struct Asked {
     float shone, shines;  // of `arrived` and `sent` what the surface mirrors, and of its edges the widths' (as `width`)
     float keen;
 #endif
-    bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
+    bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray came by its box, and should have
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return castLamp(f, momentOf(a), lamp); }
@@ -506,7 +499,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
         v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
     }
 #ifndef GLASS
-    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = true;
 #endif
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;
