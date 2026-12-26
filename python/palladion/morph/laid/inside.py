@@ -19,11 +19,12 @@ def _structure(rgba: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
 
     n = rgba.shape[0] // k
     p = rgba.reshape(n, k, n, k, 4).mean((1, 3))
-    c = p[..., :3] / np.maximum(p[..., 3:], .05)
     solid = ndimage.minimum_filter(p[..., 3], 3) > .9
+    p = ndimage.gaussian_filter(p, (.8, .8, 0))
+    c = p[..., :3] / np.maximum(p[..., 3:], 1e-3)  # so the end of the drawing isn't an edge in it
     out = np.zeros((3, n, n))
     for x in (c @ [.3, .6, .1], (c[..., 0] - c[..., 2]) * .7, (c[..., 1] - c[..., 2]) * .7):
-        gy, gx = np.gradient(ndimage.gaussian_filter(x, .8))
+        gy, gx = np.gradient(x)
         out += np.stack([gx * gx - gy * gy, 2 * gx * gy, gx * gx + gy * gy])
     out *= solid
     there = solid.astype(float)

@@ -378,7 +378,8 @@ class _Laying:
             parts, many = ndimage.label(rest)
             each = np.arange(1, many + 1)
             thick, far = (np.asarray(ndimage.maximum(x, parts, each)) if many else np.zeros(0) for x in (ndimage.distance_transform_edt(rest), -deep))
-            for q in np.nonzero((thick >= THICK) | (far >= 2 * THICK))[0] + 1 if on.any() else ():
+            many = np.bincount(parts.ravel(), minlength=many + 1)[1:]
+            for q in np.nonzero((thick >= THICK) | (far >= 2 * THICK) & (many >= 2 * THICK ** 2))[0] + 1 if on.any() else ():
                 part = parts == q
                 bad += part
                 out.alone.append(self._part(of, part, deep, hidden, whole))
@@ -397,7 +398,8 @@ class _Laying:
         if not on.any():
             bad += np.maximum(*covers) + 1e-3
         wide = ndimage.gaussian_filter(bad, .06 * self.size)
-        out.apart = float(min(1, bad.sum() / (whole + bad.sum()))) if on.any() else 1.0, np.array(np.unravel_index(wide.argmax(), wide.shape)[::-1], float) if bad.any() else None
+        where = np.array(np.unravel_index(wide.argmax(), wide.shape)[::-1], float) if bad.any() else None
+        out.apart = float(min(1, bad.sum() / (whole + bad.sum()))) if on.any() else 1.0, where
         # how sure
         k, sure = 4, _painted.alike(*seen)
         if hasattr(self, "left"):
