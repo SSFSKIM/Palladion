@@ -12,6 +12,7 @@ include(cmake/Palladion.cmake)
 # any shaders/ directory uses them.
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
+  cpp/names                                         # names on things in space (C3)
   cpp/ir cpp/eval                                   # K1
   cpp/pywire                                        # the SDK's compiled wire writer (edit-preview)
   cpp/pyexpr                                        # its expression nodes (edit-preview)
@@ -29,6 +30,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/light                                  # C5 lamps
+  cpp/render/cuts                                   # C5 solids cut open: the faces that are left
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
   cpp/render/world2d                                # layers in the world (C4)

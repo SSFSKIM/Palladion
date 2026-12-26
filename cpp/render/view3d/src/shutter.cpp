@@ -45,15 +45,6 @@ struct FinishPush {
   Address near, ow, s, sharp_ow, sharp_s;
 };
 static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
-// shape.slang's.
-struct ShapePush {
-  Address ends, now, from, to, indices;
-  float scale, code;
-  U cull, under;
-  float ahead;
-  U none = 0;
-  Address nearest = 0, given = 0;
-};
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
@@ -1176,18 +1167,21 @@ bool display_cards(const void* frame) {
   return false;
 }
 }  // namespace
+namespace {
+// Whose colour is shown as it is: of a painted surface, too, whose draw sends light.
+bool shown_as_it_is(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::DisplayReferred || (d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface); }
+}  // namespace
 Lights lights_of(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
   const auto lit = [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit)) return Lights::Shown;
-  const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display; }) || display_cards(frame);
+  const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display || (placed.run->shaded && std::ranges::any_of(placed.run->draws, shown_as_it_is)); }) || display_cards(frame);
   return display ? Lights::Two : Lights::Lit;
 }
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
   return display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
-    return placed.run->display && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+    return (placed.run->display || placed.run->shaded) && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && shown_as_it_is(d); });
   });
 }
 bool changes(const scene::Draw3& d) {
@@ -1236,7 +1230,10 @@ Address motion_bytes(const ShutterData& s, U view) {
 void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::span<std::byte> to) {
   const auto &motions = s.motions[view];
   auto ends = s.ends[view];
-  for (DrawEnds& m : ends) widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+  for (DrawEnds& m : ends) {
+    widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+    m.extent = extent[0] | extent[1] << 16;
+  }
   if (!motions.empty()) std::memcpy(to.data(), motions.data(), motions.size() * sizeof(DrawMotion));
   if (!ends.empty()) std::memcpy(to.data() + motions.size() * sizeof(DrawMotion), ends.data(), ends.size() * sizeof(DrawEnds));
 }

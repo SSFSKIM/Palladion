@@ -68,7 +68,9 @@ frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
-static_path.cpp	8f4c0a652a9662178b5922b007aed816
+# N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
+# refuses every Density, so varies.cpp has nothing to follow.
+static_path.cpp	4130d438e7629225367ddce3683e4bed
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -89,11 +91,13 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
+# C3 names (schema 73): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
+# are the package's, as a traced one's, and nothing is read for them.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	a628d261bfa90cc4a5050da1b639a6ce
+read_graph	e8abd68ceaf3b681cf3daaee603d3a6d
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

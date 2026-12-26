@@ -445,6 +445,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   gpu::PassGraph out;
   out.slots = std::move(g.slots);
   out.segments = std::move(g.segments);
+  out.pieces = g.pieces;
   std::vector<UsePart> parts;
   std::vector<std::string> labels;
   std::vector<PassSite> sites;
@@ -3861,6 +3862,7 @@ class Build {
           first_list = l;
         }
     }
+    g.pieces = !ctx_.submitted_whole && g.segments.size() > 1;
     const std::int32_t last_seg = g.segments.empty() ? 0 : std::int32_t(g.segments.size() - 1);
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
       if (last_write[s] >= 0) u.slots[s].last_segment = std::int32_t(seg_of[std::size_t(last_write[s])]);
@@ -4749,10 +4751,11 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
            std::to_string(want);
   };
-  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
+  // What a frame shares of the queue's memory is beside its own (gpu::Reservation::queueScratch, queueTextures).
+  if (r.scratch + r.queueScratch < need.scratch) return below("scratch", r.scratch + r.queueScratch, need.scratch);
   if (r.stream < need.stream) return below("stream", r.stream, need.stream);
   if (r.readback < need.readback) return below("readback", r.readback, need.readback);
-  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
+  if (r.textures + r.queueTextures < need.textures) return below("textures", r.textures + r.queueTextures, need.textures);
   if (!known) {
     std::lock_guard<std::mutex> l(memo_m);
     passed.insert(key);
@@ -5650,6 +5653,9 @@ std::string Instance::print() const {
     o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
          std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
          std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    if (u.reservation.queueScratch || u.reservation.queueTextures)
+      o += "  of the queue's memory scratch " + std::to_string(u.reservation.queueScratch) + " textures " +
+           std::to_string(u.reservation.queueTextures) + "\n";
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.batches.empty()) o += "  recycle batches: " + u.recycling.batches + "\n";

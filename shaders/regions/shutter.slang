@@ -105,14 +105,14 @@ struct LookupPush {
     float* tables;
     Params* p;
     ViewRef* views;
-    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards")]  // read under UNDER
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass")]  // read under UNDER
     uint* counts;   // the hidden pixels (list()); csCount's sums
 #ifdef CODES
     uint2* cells;   // of 16 x 16 (row_cells.slang)
 #else
     [MayBeNull] uint* over;  // a tiled overlay's tiles, or null (overlay_record.slang)
 #endif
-    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards")]  // read under UNDER
+    [MayBeNullIn("csStill csAlong csAlongGlass csGeneral csGlass csPlain csCovered csAmong csAmongStill csOver csOverGlass csOverCards csPlaces csPlacesGlass")]  // read under UNDER
     uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
     List* lists;    // [layer][view][near, far][tile]
     uint* kinds;    // [tile]

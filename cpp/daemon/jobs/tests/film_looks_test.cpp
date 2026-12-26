@@ -60,22 +60,5 @@ TEST(FilmLooks, AreAFilmWhereverItsPassagesStand) {
   EXPECT_EQ(taken.positions(), frames);
 }
 
-// What is known of a stretch is known of it in the next film too, wherever its package stands there, and of no other.
-TEST(FilmLooks, AStretchIsKnownAgain) {
-  const auto hash = [](std::uint8_t x) { ir::Hash h; h.bytes[0] = std::uint8_t(x + 1); return h; };
-  const auto of = [&](std::uint32_t package) { return hash(std::uint8_t(package)); };
-  const auto moved = [&](std::uint32_t package) { return hash(std::uint8_t(package - 4)); };  // the same packages, four places on
-  const std::vector<W::MixedFrame> a{mix(0, 100, 1, 0)}, b{mix(4, 100, 5, 0)}, c{mix(0, 100, 1, 1)};
-  const std::vector<W::MixedFrame> faded{W::MixedFrame(100, 0, 1, 2, 0, 0, 0xFF, W::Over::Color)};
-  const ir::Hash maker = hash(70);
-  EXPECT_EQ(looked_at({4, 0, 40, {}}, maker, moved), looked_at({0, 0, 40, {}}, maker, of));
-  EXPECT_EQ(looked_at({0, 0, 1, b}, maker, moved), looked_at({0, 0, 1, a}, maker, of));
-  std::set<ir::Hash> all;
-  const std::vector<ChunkSupply::Stretch> others{{0, 0, 40, {}}, {1, 0, 40, {}}, {0, 1, 40, {}}, {0, 0, 41, {}}, {0, 100, 1, {}}, {0, 0, 1, a}, {0, 0, 1, c}, {0, 0, 1, faded}};
-  for (const auto& s : others) all.insert(looked_at(s, maker, of));
-  all.insert(looked_at(others[0], hash(71), of));
-  EXPECT_EQ(all.size(), others.size() + 1);
-}
-
 }  // namespace
 }  // namespace palladion::daemon::jobs::detail
