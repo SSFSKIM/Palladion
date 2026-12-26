@@ -251,17 +251,6 @@ wall.set_color(P.ViewPaint(cell))                                       # on a s
 
 **Data made from data** (2026-12-25; not built; [the page](2026-12-25-data-from-data.md)).
 
-**Things scattered over a thing** (2026-12-26, from what authors wrote by hand for fur, seeds, rivets and brush strokes; C5-3d-content, on `c5/rows-on`, for the 53rd). `P.Rows.on(thing, count)` is a table of rows whose places lie on it and stay there as it moves, bends and grows; what is drawn there is `P.Copies` as ever.
-
-```python
-fur   = P.Rows.on(bear, 60_000, up=lambda r: r.normal + P.IN, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
-grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)          # as many as fit, none on the cliffs
-trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # upright on a slope
-studs = P.Rows.on(ring, 300, offset=.02, size=lambda r: .7 + .6 * r.chance) # off it along the normal; both grow with the thing
-```
-
-A row has `place`, `turn`, `normal`, `uv`, `chance`, `grown`, and the thing's own `value` and `color` there; a stated column takes the place of ours and may read it. The first ones of a larger count are the same, so a film tried with 300 keeps its look with 60,000. Later: lines and rims, a drawing's filled area, `P.Rows.inside(body, n)`.
-
 ```python
 bins  = balls.histogram(lambda r: r.place[0], bins=40, range=(-4, 4))    # rows with low, high and counts, as numpy's
 total = P.DecimalNumber(sales["value"].sum())                           # a column by its name: sum, mean, max, cumsum, rank
@@ -272,6 +261,17 @@ paths = P.ShaderRows("follow.slang", count=400, points=200, field=E)
 ```
 
 The words are numpy's and pandas', since every author knows them. A field's axes are said as in `P.Field`, in the array's order. An author who doesn't write Slang has `FieldLines`, `density`, `histogram` and the sums; whoever does has `ShaderField` and `ShaderRows`.
+
+**Things scattered over a thing** (2026-12-26, from what authors wrote by hand for fur, seeds, rivets and brush strokes; C5-3d-content, on `c5/rows-on`, for the 53rd). `P.Rows.on(thing, count)` is a table of rows whose places lie on it and stay there as it moves, bends and grows; what is drawn there is `P.Copies` as ever.
+
+```python
+fur   = P.Rows.on(bear, 60_000, up=lambda r: r.normal + P.IN, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
+grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)          # as many as fit, none on the cliffs
+trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # upright on a slope
+studs = P.Rows.on(ring, 300, offset=.02, size=lambda r: .7 + .6 * r.chance) # off it along the normal; both grow with the thing
+```
+
+A row has `place`, `turn`, `normal`, `uv`, `chance`, `grown`, and the thing's own `value` and `color` there; a stated column takes the place of ours and may read it. The first ones of a larger count are the same, so a film tried with 300 keeps its look with 60,000. Later: lines and rims, a drawing's filled area, `P.Rows.inside(body, n)`.
 
 **One scale from value to colour** (2026-12-25; not built). One colour, one meaning, across a film: the scale is a thing of its own, called like a function, and handed on where a palette goes.
 
@@ -327,8 +327,6 @@ scene.play(scene.camera.animate.set(bloom=2.5, exposure=1))        # animated li
 
 **A bending, an inside, a mark** (2026-12-25; not built; the pages: [bending](2026-12-25-bending.md), [inside](2026-12-25-inside-a-body.md), [marks](2026-12-25-marks.md)). What a group or a body has once, said once:
 
-**Is it seen through, does it glow, or is light lost in it?** Three words, one question each (2026-12-26). `clear=` for what is seen through and bends light, `translucent=` for a thin sheet that glows when a light stands behind it, `inside=` for a body in which light wanders and is lost. **`clear=`** (Palladion-advisor's, for the 53rd) takes a name, `"glass"`, `"frosted glass"`, `"water"`, `"ice"`, `"diamond"`, `"ruby"`, `"sapphire"`, `"emerald"`, `"amber"`, `"whisky"`, `"air"` for a bubble; `P.Clear("ruby", after=2)` changes one, `P.Clear(ior=1.77, tint="#c8102e", after=.4, roughness=0, thin=False)` states one. The faces are said by `clear=`, what is within by `inside=`; `tint=` with `after=` is the short form of an inside that only colours. Both on one body (milk in tea) come later. Bodies in one another need no word: the smaller rules.
-
 ```python
 quake = lambda x, y, z: (x, y, z + .3 * X.exp(-x * x) * X.sin(6 * x - 9 * P.time()))
 town.bent_by(quake, stiff=[lighthouse, bridge])            # surfaces and lines bend; trees, lamps, names ride without a word
@@ -354,6 +352,8 @@ steps = P.Copies(P.Mark(sole, on=sand), prints)
 - `bent_by(f)` reads like `cut_by`: what stands so from this line on, in the group's own space, for whatever is in the group at any time; a second line bends what the first has bent. `stiff=` names what goes along in one piece, as `leave=` does for a cut. A share of it is a value in the formula; `town.animate.bent_by(f)` goes there straight from how it stands. Manim's `apply_function` moves the points once, and its docstring names this one.
 - `inside=` is a word of every solid, in the constructor, `.set(...)` and `.animate`, and one word for whatever asks: a cut face, wandering light, clear and cloudy bodies. A plain colour is opaque. A body with cloudy matter is said by what white light looks like after a length (`tint=`, `after=`) and by `cloudy`, the share of it that goes another way over that length, 0 to 1 (nothing cloudy: `clear=`, below); a dense one by `color=` and `reach=`, how far light gets in. The two sets aren't mixed: refused by name. **x, y, z are metres from the solid's middle along its own axes; what the constructor says is its shape, and what is done to it later (`scale`, a group) stretches it.** `emission=` as on a surface; `forward=` is there and named matter brings its own. Every number may be a formula of x, y, z in the body at rest.
 - `P.Mark(what, on=)`: `what` is a drawing, a paint, a curve in space or a rule of the place. It lies where its thing stands at the line that adds it, and goes along from there. `sheer=True` changes only what it states and lets the rest through; `blend=` is C2's. An animation of a drawing (`Create`, `Write`) given to its mark is the drawing's. `P.Mesh.from_samples(..., sliding=True)` says that the points slide through the material.
+
+**Is it seen through, does it glow, or is light lost in it?** Three words, one question each (2026-12-26). `clear=` for what is seen through and bends light, `translucent=` for a thin sheet that glows when a light stands behind it, `inside=` for a body in which light wanders and is lost. **`clear=`** (Palladion-advisor's, for the 53rd) takes a name, `"glass"`, `"frosted glass"`, `"water"`, `"ice"`, `"diamond"`, `"ruby"`, `"sapphire"`, `"emerald"`, `"amber"`, `"whisky"`, `"air"` for a bubble; `P.Clear("ruby", after=2)` changes one, `P.Clear(ior=1.77, tint="#c8102e", after=.4, roughness=0, thin=False)` states one. The faces are said by `clear=`, what is within by `inside=`; `tint=` with `after=` is the short form of an inside that only colours. Both on one body (milk in tea) come later. Bodies in one another need no word: the smaller rules.
 
 **A point of light** (2026-12-25, for C4's glare; not built). `P.PointSource(at, strength=1, color=)`, in space and on drawings: a star, a far lamp, a spark, a welding arc. It is as bright in the picture however near the camera is. `strength=1` is the brightest that stays a point, above that the camera's glare shows; `color=P.color_of(temperature=5800)` goes there. It lights nothing: a lamp stands beside it. `P.Star` is Manim's shape.
 
