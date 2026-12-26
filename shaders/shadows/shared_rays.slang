@@ -668,13 +668,12 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     }
 }
 
-// Whole light or none, by a quarter of the rays, one to each quarter of the lamp, and by those that the surface asked
-// before: the others would say so too. In a second view it has asked none, and behind glass asked `apart` those hold the
-// glass's part: half of the rays then.
+// One share of the light for all of a quarter of the rays, one to each quarter of the lamp, and for those that the surface
+// asked before: the others would say so too. It is all, or none, or what a thing lets by that light falls through. In a
+// second view it has asked none, and behind glass asked `apart` those hold the glass's part: half of the rays then.
 bool settledBy(uint asked, Asked o, float before, bool apart) {
-    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0) return false;
-    const bool none = o.arrived == 0.0, whole = o.arrived >= .9999 * o.sent;
-    return asked == kFirstOwn ? g.spare != nullptr && (none && before <= 0.0 || whole && !apart && before >= .9999) : none || whole;
+    if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0 || o.mixed) return false;
+    return asked != kFirstOwn || g.spare != nullptr && (o.first <= 0.0 ? before <= 0.0 : !apart && abs(before - o.first) < 1.5e-3);
 }
 
 // A surface's own rays draw the edge that crosses its pixel, so they need all of the pixel that is on it: from between the
