@@ -127,7 +127,7 @@ void corner_bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
 }
 void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
   if (Map in; !inverse(m, in)) return;
-  if (a.kind >= Density::Kind::Cone) corner_bounds(a, m, e, box);
+  if (a.one_way()) corner_bounds(a, m, e, box);
   else ball_bounds(m, e, box);
 }
 
@@ -140,7 +140,22 @@ struct Resolved {
   Density a;
   double gain, start = 1;  // AirLayer's
 };
-Resolved resolved(const Density& given, Map& m, const Sight& e, const AirPicture& p) {
+// A point of light as the ball that it is drawn as (package.fbs). Its strength is the light that comes to the eye, so in a longer
+// lens, where the ball covers less of the sky, it is as much brighter.
+constexpr double kPoint = 5. / 1080, kNominal = .2, kMostPeak = 1e4;
+Density pointed(const Density& given, Map& m, const Sight& e, const AirPicture& p) {
+  Density d = given;
+  d.kind = Density::Kind::Ball;
+  const auto length = [](const V3& v) { return std::sqrt(dot(v, v)); };
+  const double high = length(e.up) * (p.height - 2 * p.margin) / p.height, ahead = length(e.ahead);  // half of the frame's height, one unit ahead
+  const double peak = given.amount * (e.perspective ? kNominal * kNominal * ahead * ahead / (high * high) : 1);
+  const double half = kPoint * std::cbrt(length(m.x) * length(m.y) * length(m.z)) * std::max(1., std::sqrt(peak / kMostPeak)) * high * (e.perspective ? std::max(dot(e.ahead, m.at - e.eye) / (ahead * ahead), 0.) : 1);
+  d.amount = float(std::min(peak, kMostPeak));
+  m.x = {half, 0, 0}, m.y = {0, half, 0}, m.z = {0, 0, half};
+  return d;
+}
+Resolved resolved(const Density& of, Map& m, const Sight& e, const AirPicture& p) {
+  const Density given = of.kind == Density::Kind::Point ? pointed(of, m, e, p) : of;
   Resolved r{given, given.kind == Density::Kind::Haze ? given.amount : given.amount / through_middle(given)};
   if (given.kind == Density::Kind::Haze) return r;
   Density& d = r.a;
@@ -218,7 +233,7 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
   Box box;
   if (a.kind == Density::Kind::Haze) box.whole();
   else bounds(a, m, e, box);
-  if (a.kind >= Density::Kind::Cone)  // half of where it begins lies before it
+  if (a.one_way())  // half of where it begins lies before it
     for (int c = 0; c < 2; ++c) {
       const double more = kWidth / (c ? p.height : p.width);
       box.lo[c] -= more, box.hi[c] += more;
@@ -281,7 +296,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     } else if (Map in; inverse(m, in)) {
       // Stated at its own distance, where rounding matters least; of what lies behind the eye or at it, a little before it.
       const V3 eye = in.turn(e.eye) + in.at, ahead = in.turn(e.ahead), x = in.turn(e.across), y = in.turn(e.up);
-      const double own = std::max(-dot(eye - V3{0, 0, a.kind >= Density::Kind::Cone ? .5 : 0.}, ahead) / dot(ahead, ahead), .25 / std::sqrt(dot(ahead, ahead)));
+      const double own = std::max(-dot(eye - V3{0, 0, a.one_way() ? .5 : 0.}, ahead) / dot(ahead, ahead), .25 / std::sqrt(dot(ahead, ahead)));
       const double wide = e.perspective ? own : 1;
       r.at = float(own), r.inv = e.perspective ? float(1 / own) : 0;
       put(r.p, eye + double(r.at) * ahead), put(r.d, ahead), put(r.px, wide * x), put(r.py, wide * y);

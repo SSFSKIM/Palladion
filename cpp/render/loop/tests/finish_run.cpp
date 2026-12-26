@@ -1,7 +1,7 @@
 // The finish over a composed light from a file, by hand: its picture, and what each of its passes takes on the GPU.
 //
-//   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [contrast=1.22] [pivot=.92]
-//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N]
+//   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [vignette=.724] [contrast=1.22] [pivot=.92]
+//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [look=1, of 3D light]
 //
 // LIGHT: WIDTH x HEIGHT pixels of four halves (display-linear, white 1, exposure in it), row by row; `scale` makes a picture K
 // times as large of it. `out`: 8-bit RGBA. With `laps`, a line for each pass: least, median and p90 in microseconds, of a
@@ -26,16 +26,18 @@ int main(int argc, char** argv) try {
   int laps = 0;
   for (int i = 4; i < argc; ++i) {
     const std::string arg = argv[i], name = arg.substr(0, arg.find('=')), value = arg.substr(arg.find('=') + 1);
-    const std::map<std::string, float*> numbers{{"exposure", &f.exposure}, {"bloom", &f.bloom}, {"from", &f.bloom_from}, {"halation", &f.halation}, {"contrast", &f.contrast}, {"pivot", &f.pivot}, {"saturation", &f.saturation}, {"grain", &f.grain}};
+    const std::map<std::string, float*> numbers{{"exposure", &f.exposure}, {"bloom", &f.bloom}, {"from", &f.bloom_from}, {"halation", &f.halation}, {"glare", &f.glare}, {"vignette", &f.vignette}, {"contrast", &f.contrast}, {"pivot", &f.pivot}, {"saturation", &f.saturation}, {"grain", &f.grain}};
     const auto three = [&](std::array<float, 3>& to) {
       if (std::sscanf(value.c_str(), "%f,%f,%f", &to[0], &to[1], &to[2]) != 3) throw std::invalid_argument(arg);
     };
     if (const auto n = numbers.find(name); n != numbers.end()) *n->second = std::stof(value);
     else if (name == "shadows") three(f.shadows);
     else if (name == "lights") three(f.lights);
+    else if (name == "half_height") frame.half_height = std::stof(value);
     else if (name == "out") out = value;
     else if (name == "laps") laps = std::stoi(value);
     else if (name == "scale") scale = U(std::stoul(value));
+    else if (name == "look") frame.look = U(std::stoul(value));
     else if (name == "frame") frame.grain_seed = finish_seed(std::stoll(value));
     else if (name == "output") frame.output = ir::output_transform_of(value).value();
     else throw std::invalid_argument(arg);

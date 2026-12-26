@@ -36,7 +36,7 @@ TEST(Densities, EachIsRefusedForWhatItCannotBe) {
   };
   const auto nan = std::nan("");
   for (double core : {0., -1., nan}) EXPECT_TRUE(has(why(Kind::Halo, false, [&](auto& a) { a.core = core; }), "core")) << core;
-  EXPECT_TRUE(has(why(Kind::Ball, false, [](auto& a) { a.core = 0.5; }), "a Ball and a Haze"));
+  EXPECT_TRUE(has(why(Kind::Ball, false, [](auto& a) { a.core = 0.5; }), "a Ball, a Haze and a Point"));
   for (Kind kind : {Kind::Cone, Kind::Shaft}) {
     for (double core : {0., 1.5, nan}) EXPECT_TRUE(has(why(kind, false, [&](auto& a) { a.core = core; }), "up to 1")) << core;
     EXPECT_TRUE(has(why(kind, true, [](auto&) {}), "are light"));
@@ -44,6 +44,7 @@ TEST(Densities, EachIsRefusedForWhatItCannotBe) {
   for (double height : {-1., nan}) EXPECT_TRUE(has(why(Kind::Haze, true, [&](auto& a) { a.height = height; }), "height")) << height;
   EXPECT_TRUE(has(why(Kind::Ball, true, [](auto& a) { a.height = 2; }), "only a Haze"));
   EXPECT_TRUE(has(why(Kind::Haze, false, [](auto&) {}), "covers nothing"));
+  EXPECT_TRUE(has(why(Kind::Point, true, [](auto&) {}), "it is light"));
 }
 
 TEST(Densities, StrengthIsOfThemAlone) {
@@ -51,6 +52,18 @@ TEST(Densities, StrengthIsOfThemAlone) {
   stage(s);
   s.base(s.mesh(0), P::Strength, constant({2}));
   EXPECT_NE(refusal(s).find("strength"), std::string::npos);
+}
+
+TEST(Densities, APointOfLightWithoutACameraIsNothing) {
+  Package s;
+  s.density(Kind::Point);
+  s.t().root = s.frames(4);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  EXPECT_FALSE(e->draws_3d());
+  ir::Diagnostics d;
+  EXPECT_TRUE(e->snapshot(0, {}, d)) << messages(d);
 }
 
 TEST(Densities, TheyNeedACameraAndTheFrameLoop) {

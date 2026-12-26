@@ -105,6 +105,7 @@ class Solid(_Closed):
                  casts_shadows: bool = True, lights_others: float = 1, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name=what.lstrip("_"))
+        node.mathematics = "body"
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
                      normal=normal, occlusion=occlusion, closes=shape.closes)
         if opacity is not None:
@@ -502,6 +503,8 @@ class SolidOfRevolution(Solids):
                         key="body", **look)]
         except ValueError as e:
             _refuse(f"{what}(profile=...): {e}")
+        for part in parts:  # the area under a graph as it turns, or a pot on a wheel
+            part.node.mathematics = "formula" if flat or is_expr(turn) else "body"
         node = Group(key=key, type_name=what)
         node.translation = tuple(middle) if not flat else (float(c[0]), float(c[1]), float(add(c[2], z)))
         node.rotation = tuple(way)

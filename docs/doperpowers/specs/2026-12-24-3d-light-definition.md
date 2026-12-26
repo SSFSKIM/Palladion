@@ -135,7 +135,7 @@ The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable 
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
 - Of every light's, a lamp's, the sky's and the fill's: scene-referred surfaces with `casts_shadows`, but no card. A surface without it keeps no light out. It is lit and seen, in mirrors too. (In `c5/casts-one-meaning` from 2026-12-25; engines before it had an opaque one in the sky's and the fill's way whatever it says.)
-- Of a lamp's light only those of them that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
+- Of a lamp's, of those surfaces only the ones among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 

@@ -412,7 +412,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
-      {"finish", "the bloom, halation, grade, grain and exposure of the whole picture"},
+      {"finish", "the bloom, halation, veil, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
   };
   return kinds;

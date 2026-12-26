@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import subprocess
 from fractions import Fraction
+from types import SimpleNamespace
 
 import pytest
 
 import palladion as P
 from palladion.core.finish import WORDS
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
+from palladion.runner import early
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 from palladion.timeline.tests.test_at_distance import ROOT, _number, pld_ir  # noqa: F401
 from palladion.timeline.tests.wiremodel import Model
@@ -52,15 +54,17 @@ def dot(x=0.0, y=0.0):
 
 def test_the_words_are_the_engines_numbers_and_none_is_no_finish(finishes):
     s = scene(dot())
-    s.camera.set(bloom=1, grain=2, contrast=1.2, tint_darks="#0000ff", tint=.5)
+    s.camera.set(bloom=1, grain=2, contrast=1.2, glare=.5, vignette=1, tint_darks="#0000ff", tint=.5)
     s.wait(1)
     (got, _), = finishes(s, 3)
-    assert got["bloom"] == pytest.approx(.28) and got["grain"] == pytest.approx(.015) and got["contrast"] == pytest.approx(1.2)
+    assert got["bloom"] == pytest.approx(.28) and got["grain"] == pytest.approx(.015) and got["contrast"] == pytest.approx(1.2) and got["glare"] == .5
+    assert got["vignette"] == pytest.approx(.4)
     assert got["tint_darks"] == pytest.approx([-.0361, -.0361, .4639], abs=1e-6)  # blue without its own grey
     plain = scene(dot())
     plain.camera.set(bloom=0, exposure=0)
     plain.wait(1)
     assert finishes(plain, 3)[0][0] is None
+    assert "FrameFinish" not in Model(plain.to_wire()).types  # nor the bend that one has on PQ at every moment
     untouched = scene(dot())
     untouched.wait(1)
     assert "FrameFinish" not in Model(untouched.to_wire()).types
@@ -88,6 +92,16 @@ def test_two_moves_at_once_each_keep_their_word(finishes):
     half, end = (x for x, _ in finishes(s, 5, 11))
     assert half["bloom"] == pytest.approx(.14) and half["exposure"] == pytest.approx(2 ** .5)
     assert end["bloom"] == pytest.approx(.28) and end["exposure"] == pytest.approx(2)
+
+
+def test_what_is_put_over_the_others_later_leaves_the_finish_alone(finishes):
+    s = scene(x := dot(), y := dot(1))
+    s.camera.bloom = 1
+    s.play(P.FadeOut(x))
+    s.play(P.FadeIn(x))
+    s.bring_to_front(y)
+    s.wait(1)
+    assert finishes(s, 25)[0][0]["bloom"] == pytest.approx(.28)
 
 
 @pytest.mark.parametrize("moves", [False, True])
@@ -160,9 +174,77 @@ def test_two_scenes_and_a_wire_asked_for_twice_go_by_their_own_words(finishes):
     assert s.to_wire() == first and finishes(s, 7)[0][0]["bloom"] == pytest.approx(.28)
 
 
+def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
+    s = scene(dot())
+    s.camera.set(halation=1)
+    s.camera.set(finish="film", bloom=2)
+    s.camera.grain = 0
+    s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
+    s.wait(.5)
+    half, end = (x for x, _ in finishes(s, 5, 12))
+    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and not half.get("grain") and not half.get("halation")
+    assert half["vignette"] == pytest.approx(.2) and not end.get("vignette")
+    s = scene(dot())
+    s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
+    s.camera.finish = None  # a line after a play
+    s.wait(1)
+    half, end = (x for x, _ in finishes(s, 5, 12))
+    assert half["bloom"] == pytest.approx(.07) and end is None
+    s = scene(dot())
+    s.camera.finish = "film"
+    s.camera.finish = None
+    s.wait(1)
+    assert "FrameFinish" not in Model(s.to_wire()).types
+
+
+def stone(**look):
+    return P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)], **look)
+
+
+def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_page_has_none(finishes):
+    def of(*things, at=5, scene_=None, **words):
+        s = scene_ or scene(*things)
+        if words:
+            s.camera.set(**words)
+        s.wait(1)
+        return finishes(s, at)[0][0]
+
+    whole = of(stone())
+    assert whole["vignette"] == pytest.approx(.4) and whole["grain"] > 0
+    of_words = of(stone(), bloom=0)
+    assert not of_words.get("bloom") and of_words["contrast"] == whole["contrast"]
+    assert of(stone(), finish=None) is None and of(dot()) is None and of(P.Cube(), finish="film") == whole
+    # mathematics: what a formula draws, and what one reads it by, on a bare page
+    ax = P.ThreeDAxes()
+    assert of(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y), P.Sphere(color=P.RED)) is None
+    assert of(P.Cube()) == of(P.Cube(), P.Sphere()) == whole  # bodies alone
+    assert "FrameFinish" in Model(scene(P.Cube(), P.Haze(1 / 40)).to_wire()).types
+    # a floor, a rough surface and a ball of one's own on it leave it clean; a thing to look at and metal don't
+    hill = P.ParametricSurface(lambda u, v: (u, v, P.expr.sin(u) * v), color_by="height", roughness=.8)
+    assert of(hill.copy(), P.Box(9, 9, .1).shift(2 * P.IN), stone().scale(.2)) is None
+    for more in ((stone(),), (P.Box(9, 9, .1, metalness=1).shift(2 * P.IN),), (P.Box(9, 9, .1).shift(2 * P.IN), stone())):
+        assert of(hill.copy(), *more) == whole, more
+    # a play moves a word from what the scene has; and what a later play brings decides from the first frame on, for one frame alone too
+    s = scene(stone())
+    s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
+    assert of(scene_=s)["vignette"] == pytest.approx(.2)
+    def grows():
+        s = scene(P.Cube(), dot(0, 3).fix_in_frame())
+        s.wait(1)
+        s.play(P.FadeIn(stone()))
+        return s
+
+    alone = SimpleNamespace(to_wire=lambda at: early.wire(grows(), SimpleNamespace(report={}), at))
+    (got, under), = finishes(grows(), 5)
+    assert {**got, "fixed": 0} == {**whole, "fixed": 0, "time": got.get("time")} and under == 0
+    (first, _), = finishes(alone, 5, at=Fraction(1, 2))
+    assert {**first, "fixed": 0} == {**got, "fixed": 0}
+
+
 @pytest.mark.parametrize("words, says", [
     ({"bloom": -1}, "camera.bloom=-1: 0 or more"), ({"contrast_around": 0}, "above 0"), ({"grain": "much"}, "a number, or a value that changes"),
-    ({"blooom": 1}, "Camera has no 'blooom'.*bloom"), ({"tint_darks": "greeen"}, "greeen")])
+    ({"blooom": 1}, "Camera has no 'blooom'.*bloom"), ({"tint_darks": "greeen"}, "greeen"),
+    ({"finish": "filmm"}, "camera.finish='filmm': 'film', or None")])
 def test_what_cannot_be_says_what_to_write(words, says):
     with pytest.raises((TypeError, ValueError), match=says):
         scene(dot()).camera.set(**words)

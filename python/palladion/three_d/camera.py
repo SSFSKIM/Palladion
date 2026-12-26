@@ -152,7 +152,7 @@ class Camera(FrameCamera, Mobject):
     drawings the camera looks level along +y, and up is +z.
 
     What its lens, its film and the developing do to the whole picture: `bloom` (bright light glows round itself), `halation`
-    (a red rim round what is brighter than white), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
+    (a red rim round what is brighter than white), `glare` (a veil over everything from a blinding light), `vignette` (darker corners), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
     dark and for the light parts), `grain` and `exposure` (in stops: -1 is half the light). `scene.camera.set(bloom=1, grain=1)`
     are the natural amounts, 0 is none and 2 twice that. What `fix_in_frame()` holds is under none of them. A film takes
     them for all its scenes, `P.Film(..., grain=1)`.
@@ -300,8 +300,14 @@ class Camera(FrameCamera, Mobject):
         The light above which `bloom` acts: 1 is white, so that paper does not glow and a lamp does. 0 is all light, a haze.""")
     halation = finish.word("halation", """
         A red rim round what is brighter than white, as film has it: 1 is natural.""")
+    glare = finish.word("glare", """
+        The veil that a light far brighter than white lays over all of the picture, as in an eye: a flash, a star, a welding arc.
+        1 is what an eye sees. It goes by how bright the light is and how large, so a lamp's is hardly there.""")
+    vignette = finish.word("vignette", """
+        Darker corners, as a lens has them, which lead the eye to the middle: 1 takes four tenths of the light in the corners,
+        a seventh in the middle of a side, and nothing from the inner half. Over 1.5 it is plainly an effect.""")
     contrast = finish.word("contrast", """
-        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
+        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter, but nothing to white.""")
     contrast_around = finish.word("contrast_around", """
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
@@ -318,6 +324,9 @@ class Camera(FrameCamera, Mobject):
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey.""")
+    finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast
+        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
 
     def _quantity(self, name: str):
         self._posed = True
@@ -632,6 +641,7 @@ class Camera(FrameCamera, Mobject):
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
+        values = self._finish.opened(values)
         values = {n: _with(v, {id(t.node): t for t in self._makes(n)}, lambda t: fold(t.base)) for n, v in values.items()}
         rest, at, turn, home = self._placing(values)
         around = [n for n in ("distance", "azimuth", "elevation") if n in rest]
@@ -728,7 +738,6 @@ class Camera(FrameCamera, Mobject):
         steps = self._join()
         if self._came is not None and steps is not None:
             self._count(steps)
-        self._finish.write(self._scene.core, self._own_moves())
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
@@ -1104,6 +1113,7 @@ class CameraMove(Animation):
         if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
         view = self._view
+        values = view._finish.opened(values, played=True)
         values = {n: self._as_it_is(v, view._makes(n)) for n, v in values.items()}
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])

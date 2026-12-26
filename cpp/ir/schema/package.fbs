@@ -136,7 +136,8 @@ enum PropertyId : ushort {
   Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
   BloomFrom = 65,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
   Halation = 66,      // 1: how much of the light above white comes back red through the film. Base 0
-  Contrast = 67,      // 1: a power of the light about ContrastAround. Base 1
+  Contrast = 67,      // 1: how steep the picture is about ContrastAround. Below 1 a power of the light about it. Above 1, of each channel's sRGB
+                      // code as a share t of the brightest code, t / (1 - t) goes to this power, times what leaves ContrastAround. Base 1
   ContrastAround = 68, // 1: the light that keeps its place under it, over 0. Base 0.18
   Saturation = 69,    // 1: base 1
   TintDarks = 70,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
@@ -161,6 +162,9 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  Glare = 86,         // 1: the veil that light far above white lays over the picture, by the angle from it: 1 is an eye's. Base 0
+  Vignette = 87,      // 1: how much darker the picture is towards its corners: light is multiplied by 1 - Vignette s, no less than 0,
+                      // s = t t (3 - 2 t) of t = (q - 0.35) / 1.55 held to [0, 1], q = (x/w)^2 + (y/h)^2 for half the frame's sides w and h. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1249,13 +1253,13 @@ table Camera {
 struct SkyCap { direction:Vec3; half_angle:double; level:double; }
 
 /// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 /// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 /// under the root of all; it holds nothing (FINISH_INVALID).
 ///
 /// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 /// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 /// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 table FrameFinish {
   /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
@@ -1326,13 +1330,19 @@ table Light {
 /// Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 /// from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 /// -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 }
+/// Point: a point of light, a star or a far lamp. It is
+/// drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+/// how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+/// it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+/// piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+/// the Point is nothing; in any other the drawing is.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Point = 5 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-/// It casts no shadow, nothing casts one on it, and no 2D content is under it.
+/// It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 table Density {
   kind:DensityKind (id: 0);
   covers:bool (id: 1);     // a mist; a Haze always

@@ -1,7 +1,8 @@
 // The ending of a blurred frame that nobody reads but an encoder: its picture and engine.out.surface's linear plane in one
 // form, for engine.shutter and engine.shutter.lookup (shaders/regions/shutter.slang, CODES). The tiles that need one read at
 // a time and have no overlay are written as the encoder's samples by the kernels that look them up; the others are drawn into
-// a picture of the form's own as ever, and one pass more turns their tiles into samples. The samples are the chain's,
+// a picture of the form's own as ever, and one pass more turns their tiles into samples, with those of the first that have to
+// wait for a pixel whose places are looked at one by one. The samples are the chain's,
 // but for a code here and there where a driver rounds a last place otherwise in a kernel of its own.
 //
 // A node that takes the ending has two more own slots, from `first` on, and this file's pipelines behind its others.
@@ -32,8 +33,9 @@ void put(U width, U height, U bits, std::span<std::byte> after_params);
 void add_uses(graph::PassTemplate&, U first, gpu::Access);
 /// The last pass, which reads the picture; its record. It reads no overlay, so `laden` here is whether the node has any input
 /// for one, which may be absent: a list that then has no tile costs an empty dispatch.
-graph::PassTemplate pass(U first, graph::SlotRef values, graph::SlotRef queue, tile_sort::Has);
-void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef values, graph::SlotRef queue, tile_sort::Has);
+/// `varied`: the pixels that are drawn after the others, with the tiles that wait for them.
+graph::PassTemplate pass(U first, graph::SlotRef values, graph::SlotRef queue, graph::SlotRef varied, tile_sort::Has);
+void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef values, graph::SlotRef queue, graph::SlotRef varied, tile_sort::Has);
 /// The push of a kernel that writes samples at once, from the one that writes a picture.
 shutter_step::Push at_once(const shutter_step::Named&, U first, shutter_step::Push);
 

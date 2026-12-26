@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <numbers>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -23,18 +25,19 @@ struct SourcePush {
   std::uint64_t records;
   U width, height, row0, rows;
   float level, exposure;
-  std::uint64_t picture;
+  std::uint64_t overlay, overlay_tiles, picture;
 };
 static_assert(sizeof(SourcePush) == spread_push::gSource::size);
 static_assert(offsetof(SourcePush, picture) == spread_push::gSource::offset::picture);
 struct alignas(8) GridPush {
   std::uint64_t spread, records;
-  U from, to, pad0, pad1;
-  std::uint64_t input, middle, wide, output;
+  U from, to;
+  std::uint64_t veil, input, middle, wide, output, near;
 };
 static_assert(sizeof(GridPush) == spread_push::g::size);
+static_assert(offsetof(GridPush, veil) == spread_push::g::offset::veil);
 static_assert(offsetof(GridPush, input) == spread_push::g::offset::input);
-static_assert(offsetof(GridPush, output) == spread_push::g::offset::output);
+static_assert(offsetof(GridPush, near) == spread_push::g::offset::near);
 struct GrainPush {
   std::uint64_t tile;
   U seed;
@@ -50,12 +53,12 @@ struct StorePush {
 static_assert(sizeof(StorePush) == shaders::push::finish_store::g::size);
 
 // finish_picture.slang's flags.
-enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16 };
+enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32, kShoulder = 64 };
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
-enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput };
-enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kValueCount };
+enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, and the corners'
+enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kPeak, kValueCount };  // the last: of the output, for the light half, which has no other word of it
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
 void require(bool ok, const std::string& why) {
@@ -65,35 +68,46 @@ void require(bool ok, const std::string& why) {
 // ---- What a fragment of it holds: which passes there are follows from the node's shape alone.
 
 struct Shape {
-  bool spreads = false, grains = false, joined = false, fixed = false, tiled = false;
+  bool spreads = false, veils = false, grains = false, joined = false, fixed = false, tiled = false;
   // Its own slots, from `first` on. Those it has not stay unused.
-  U spread = 0, narrow = 0, across = 0, middle = 0, middle_blurred = 0, wide = 0, wide_blurred = 0, glow = 0, grain = 0, row = 0, end = 0;
+  // The veil lies in `veil` where there is a spread too, and else it is the glow.
+  U spread = 0, narrow = 0, across = 0, middle = 0, middle_blurred = 0, wide = 0, wide_blurred = 0;
+  U veil_block = 0, veil_light = 0, veil_coarse = 0, veil_wide = 0, veil = 0;
+  U glow = 0, grain = 0, row = 0, end = 0;
   U passes = 0;  // before the one that finishes
+  bool glows() const { return spreads || veils; }
 };
-Shape shape_of(bool spreads, bool grains, U first) {
+Shape shape_of(bool spreads, bool veils, bool grains, U first) {
   Shape s;
-  s.spreads = spreads, s.grains = grains;
+  s.spreads = spreads, s.veils = veils, s.grains = grains;
   U at = first;
   if (spreads)
-    for (U* slot : {&s.spread, &s.narrow, &s.across, &s.middle, &s.middle_blurred, &s.wide, &s.wide_blurred, &s.glow}) *slot = at++;
+    for (U* slot : {&s.spread, &s.narrow, &s.across, &s.middle, &s.middle_blurred, &s.wide, &s.wide_blurred}) *slot = at++;
+  if (veils)
+    for (U* slot : {&s.veil_block, &s.veil_light, &s.veil_coarse, &s.veil_wide}) *slot = at++;
+  if (s.glows()) s.glow = at++;
+  if (veils) s.veil = spreads ? at++ : s.glow;
   if (grains) s.grain = at++;
   s.row = at++;
   s.end = at;
-  s.passes = (grains ? 1 : 0) + (spreads ? 5 : 0);
+  s.passes = (grains ? 1 : 0) + (spreads ? 5 : veils ? 4 : 0);
   return s;
 }
 Shape shape_of(const NodeShape& n, U first) {
-  Shape s = shape_of(n.param("spreads")->u != 0, n.param("grains")->u != 0, first);
+  Shape s = shape_of(n.param("spreads")->u != 0, n.param("veils")->u != 0, n.param("grains")->u != 0, first);
   s.joined = n.inputs[kPicturePort].at(0).form == kFinishLight;
-  require(!s.spreads || s.joined || n.inputs[kSourcePort].at(0).from != InputShape::From::Absent, "it spreads light, and neither the picture nor a node of its own holds the small picture");
+  const bool own = n.inputs[kSourcePort].at(0).from != InputShape::From::Absent;
+  s.joined = s.joined && !own;
+  require(!s.glows() || own || (s.joined && !s.veils), "it spreads light, and neither the picture nor a node of its own holds the small picture");
   const auto& fixed = n.inputs[kFixedPort].at(0);
   s.fixed = fixed.from != InputShape::From::Absent;
   s.tiled = fixed.form == regions::kOverlayTiled;
   return s;
 }
-Shape shape_of(const Node& n, U first) { return shape_of(n.params[kSpreads].u != 0, n.params[kGrains].u != 0, first); }
+Shape shape_of(const Node& n, U first) { return shape_of(n.params[kSpreads].u != 0, n.params[kVeils].u != 0, n.params[kGrains].u != 0, first); }
 
-constexpr char kCells[] = "finish.cells", kCoarse[] = "finish.coarse", kGrainTexels[] = "finish.grain";
+constexpr char kCells[] = "finish.cells", kCoarse[] = "finish.coarse", kVeilCells[] = "finish.veil",  // a veil's coarse cells take in each other
+               kVeilPairs[] = "finish.veil.pairs", kGrainTexels[] = "finish.grain";
 
 constexpr Cost::Fs fs(std::uint64_t v) { return Cost::Fs::fs(v); }
 // From each pass's time on the L4 at 1920x1080 and 3840x2160 (pld-finish-run, 2026-12-24), a little above. Apple's: six times those,
@@ -121,24 +135,64 @@ void add_passes(Fragment& f, const Shape& s, gpu::DeviceClass cls) {
     f.passes.push_back(std::move(p));
   };
   const auto own = [](U slot) { return SlotRef::own(slot); };
+  const auto pictures = [&](std::initializer_list<const char*> names) {
+    for (const char* name : names) f.slots.push_back({name, gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, usage});
+  };
+  f.cpu = f.cpu || s.glows();
   if (s.spreads) {
-    f.cpu = true;
     f.slots.push_back({"spread", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-    for (const char* name : {"narrow", "across", "middle", "middle blurred", "wide", "wide blurred", "glow"})
-      f.slots.push_back({name, gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, usage});
+    pictures({"narrow", "across", "middle", "middle blurred", "wide", "wide blurred"});
   }
+  if (s.veils) {
+    f.slots.push_back({"veil", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+    pictures({"veil light", "veil coarse", "veil wide"});
+  }
+  if (s.glows()) pictures({"glow"});
+  if (s.veils && s.spreads) pictures({"veil"});
   if (s.grains) {
     f.slots.push_back({"grain"});
     pass("grain", cost(cls, kGrainTexels, 15), {{own(s.grain), Write}});
   }
   f.slots.push_back({"finish", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  if (!s.spreads) return;
+  if (!s.glows()) return;
   const SlotRef source = s.joined ? SlotRef::input(kPicturePort, 0, 1) : SlotRef::input(kSourcePort);
+  // The veil's passes, one dispatch each. Beside a spread each goes along with that one's in its place, so that no more of them
+  // wait for each other than without it.
+  const auto veil = [&](U k) {
+    if (!s.veils) return;
+    using Uses = std::vector<std::pair<SlotRef, gpu::Access>>;
+    const auto block = own(s.veil_block), light = own(s.veil_light), coarse = own(s.veil_coarse), wide = own(s.veil_wide);
+    const auto add = [&](const char* name, const char* count, std::uint64_t ps, const Uses& uses) {
+      const Cost alone = cost(cls, count, ps);
+      if (s.spreads) {
+        ++f.passes.back().cost->dispatches;
+        f.passes.back().cost->counts.push_back(alone.counts[0]);
+      } else {
+        pass(name, alone, {});
+      }
+      for (const auto& [slot, access] : uses)
+        if (!(s.spreads && slot == source)) f.passes.back().uses.push_back({slot, access, gpu::kStageCompute});
+    };
+    // (The wide widths' time is that of a picture which is all above white; of one lamp it takes a sixteenth.)
+    if (k == 0) add("veil splat", kVeilCells, 1'300, {{block, Read}, {source, Read}, {light, Write}});
+    if (k == 1) add("veil down", kVeilCells, 250, {{block, Read}, {light, Read}, {coarse, Write}});
+    if (k == 2) add("veil wide", kVeilPairs, 95, {{block, Read}, {coarse, Read}, {wide, Write}});
+    if (k == 3) add("veil", kVeilCells, 700, {{block, Read}, {light, Read}, {wide, Read}, {own(s.veil), Write}});
+  };
+  if (!s.spreads) {
+    for (U k = 0; k < 4; ++k) veil(k);
+    return;
+  }
   pass("splat", cost(cls, kCells, 290), {{own(s.spread), Read}, {source, Read}, {own(s.narrow), Write}});
+  veil(0);
   pass("part", cost(cls, kCells, 75, 2), {{own(s.spread), Read}, {own(s.narrow), Read}, {own(s.middle), Write}, {own(s.across), Write}});
+  veil(1);
   pass("middle", cost(cls, kCoarse, 500, 2), {{own(s.spread), Read}, {own(s.middle), Read}, {own(s.wide), Write}, {own(s.middle_blurred), Write}});
+  veil(2);
   pass("wide", cost(cls, kCoarse, 950), {{own(s.spread), Read}, {own(s.wide), Read}, {own(s.wide_blurred), Write}});
-  pass("gather", cost(cls, kCells, 80), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.glow), Write}});
+  veil(3);
+  pass("gather", cost(cls, kCells, 80), {{own(s.spread), Read}, {own(s.across), Read}, {own(s.middle_blurred), Read}, {own(s.wide_blurred), Read}, {own(s.narrow), Read}, {own(s.glow), Write}});
+  if (s.veils) f.passes.back().uses.push_back({own(s.veil), Read, gpu::kStageCompute});
 }
 // What the pass that finishes reads, in the order in which finish_row does.
 std::vector<UseTemplate> finishing_uses(const Shape& s, bool picture) {
@@ -146,7 +200,7 @@ std::vector<UseTemplate> finishing_uses(const Shape& s, bool picture) {
   const auto read = [&](SlotRef slot) { uses.push_back({slot, gpu::Access::Read, gpu::kStageCompute}); };
   if (picture) read(SlotRef::input(kPicturePort, 0, 0));
   read(SlotRef::own(s.row));
-  if (s.spreads) read(SlotRef::own(s.glow));
+  if (s.glows()) read(SlotRef::own(s.glow));
   if (s.grains) read(SlotRef::own(s.grain));
   if (s.fixed) read(SlotRef::input(kFixedPort, 0, regions::OverlayPixels));
   if (s.fixed && s.tiled) read(SlotRef::input(kFixedPort, 0, regions::OverlayTiles));
@@ -169,6 +223,16 @@ void add_sizes(Sizes& z, const Shape& s, U width, U height) {
     z.counts.push_back({kCells, cells(narrow), std::nullopt});
     z.counts.push_back({kCoarse, cells(middle) + cells(wide), std::nullopt});
   }
+  if (s.veils) {
+    const abi::VeilBlock d = design_veil(width, height, 1);
+    z.slots[s.veil_block] = sizeof d;
+    const auto light = padded(d.grid[0]), coarse = padded(d.grid[1]);
+    for (U slot : {s.veil_light, s.veil}) z.extents[slot] = light;
+    for (U slot : {s.veil_coarse, s.veil_wide}) z.extents[slot] = coarse;
+    const std::uint64_t cells = std::uint64_t(coarse[0]) * coarse[1];
+    z.counts.push_back({kVeilCells, std::uint64_t(light[0]) * light[1], std::nullopt});
+    z.counts.push_back({kVeilPairs, cells * cells, std::nullopt});
+  }
   if (s.grains) {
     z.slots[s.grain] = std::uint64_t(abi::kGrainTile) * abi::kGrainTile * 4;
     z.counts.push_back({kGrainTexels, std::uint64_t(abi::kGrainTile) * abi::kGrainTile, std::nullopt});
@@ -179,12 +243,12 @@ void add_sizes(Sizes& z, const Shape& s, U width, U height) {
 const float* values(const Node& n) { return n.params[kValues].f.data(); }
 
 // The pipelines before the finishing pass's own.
-enum Pipeline : U { kSplat, kDown, kAcross, kBlur, kGather, kGrainPipe, kPipelines };
+enum Pipeline : U { kSplat, kDown, kAcross, kBlur, kGather, kGatherVeil, kVeilWidePipe, kVeilPipe, kGrainPipe, kPipelines };
 void add_pipelines(Executable& x, const std::string& id) {
   const auto spread = shaders::finish_spread(), grain = shaders::finish_grain();
   x.modules.push_back(spread);
   x.modules.push_back(grain);
-  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
+  for (const char* entry : {"csSplat", "csDown", "csBlurAcross", "csBlur", "csGather", "csGatherVeil", "csVeilWide", "csVeil"}) x.pipelines.push_back(gpu::ComputePipelineDesc{spread, entry, id + "." + entry});
   x.pipelines.push_back(gpu::ComputePipelineDesc{grain, "csGrain", id + ".csGrain"});
 }
 
@@ -200,12 +264,35 @@ void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
     e->end();
     return;
   }
+  const U k = index - (s.grains ? 1 : 0);
+  const auto handle = [&](U use) { return e->handle(c.uses[use][0]); };
+  if (s.veils && k < 4) {
+    // Its uses come last. The source, which a spread's splat has too, is that one's then.
+    const abi::VeilBlock v = design_veil(c.width, c.height, 1);
+    const auto light = padded(v.grid[0]), coarse = padded(v.grid[1]);
+    const bool shares = s.spreads && k == 0;
+    U use = U(c.uses.size()) - (k == 3 ? 4 : shares ? 2 : 3);
+    GridPush p{};
+    p.spread = e->address(c.uses[use++][0]);
+    if (k == 0) {
+      p.records = e->address(c.uses[shares ? 1 : use++][0]) + glow_source_bytes(c.width, c.height);
+      p.output = handle(use);
+      run(kSplat, p, groups(light[0], 8), groups(light[1], 8));
+    } else {
+      p.input = handle(use++);
+      p.to = 1;
+      if (k == 3) p.wide = handle(use++);
+      p.output = handle(use);
+      const auto size = k == 3 ? light : coarse;
+      run(k == 1 ? kDown : k == 2 ? kVeilWidePipe : kVeilPipe, p, groups(size[0], 8), groups(size[1], 8));
+    }
+    if (!s.spreads) return e->end();
+  }
   const abi::SpreadBlock d = design_spread(c.width, c.height, 0, 0);
   const auto narrow = padded(d.grid[0]), middle = padded(d.grid[1]), wide = padded(d.grid[2]);
   GridPush p{};
   p.spread = e->address(c.uses[0][0]);
-  const auto handle = [&](U use) { return e->handle(c.uses[use][0]); };
-  switch (index - (s.grains ? 1 : 0)) {
+  switch (k) {
     case 0:
       p.records = e->address(c.uses[1][0]);
       p.output = handle(2);
@@ -235,8 +322,10 @@ void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
       break;
     default:
       p.input = handle(1), p.middle = handle(2), p.wide = handle(3);
-      p.output = handle(4);
-      run(kGather, p, groups(narrow[0], 8), groups(narrow[1], 8));
+      p.near = handle(4);
+      p.output = handle(5);
+      if (s.veils) p.veil = handle(6), p.from = design_veil(c.width, c.height, 1).cell / d.cell;
+      run(s.veils ? kGatherVeil : kGather, p, groups(narrow[0], 8), groups(narrow[1], 8));
   }
   e->end();
 }
@@ -254,14 +343,22 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   r.width = c.width;
   r.seed = n.params[kSeed].u;
   r.flags = n.params[kStages].u;
-  if (s.spreads) {
-    const abi::SpreadBlock d = design_spread(c.width, c.height, 0, 0);
-    const auto grid = padded(d.grid[0]);
+  if (s.glows()) {
+    // The glow's grid: a veil's own, where there is no more.
+    U cell = 0;
+    std::array<U, 2> grid;
+    if (s.spreads) {
+      const abi::SpreadBlock d = design_spread(c.width, c.height, 0, 0);
+      cell = d.cell, grid = padded(d.grid[0]);
+    } else {
+      const abi::VeilBlock d = design_veil(c.width, c.height, 1);
+      cell = d.cell, grid = padded(d.grid[0]);
+    }
     r.glow = e.handle(c.uses[use++][0]);
     r.smooth = c.device.samplerHandle({});
     r.glow_texel[0] = 1.f / float(grid[0]), r.glow_texel[1] = 1.f / float(grid[1]);
-    r.glow_shift = U(std::countr_zero(d.cell));
-    const auto& read = design_glow_read(d.cell);
+    r.glow_shift = U(std::countr_zero(cell));
+    const auto& read = design_glow_read(cell);
     std::memcpy(r.glow_read, read.data(), sizeof r.glow_read);
     r.glow_read_at = to.address + offsetof(abi::FinishRow, glow_read);
     r.flags |= kSpread;
@@ -274,11 +371,21 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   std::copy_n(v + kShadows, 3, r.shadows);
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
+  r.lights[3] = v[kHalation];
+  if (const U look = n.params[kLook].u; s.glows() && look) {
+    r.flags |= kShoulder;
+    r.shows = v[kPeak];
+    std::memcpy(r.shoulder_at, design_shoulder(look, r.shows).data(), sizeof r.shoulder_at);
+    r.shoulder = to.address + offsetof(abi::FinishRow, shoulder_at);
+  }
   Finish grade;
   grade.contrast = r.contrast, grade.saturation = r.saturation;
   std::copy_n(r.shadows, 3, grade.shadows.begin());
   std::copy_n(r.lights, 3, grade.lights.begin());
   if (grade.grades()) r.flags |= kGrade;
+  if (r.vignette = n.params[kLens].f[2]; r.vignette > 0) r.flags |= kCorners;
+  r.middle[0] = .5f * float(c.width), r.middle[1] = .5f * float(c.height);
+  r.corners[0] = 1 / (r.middle[0] * r.middle[0]), r.corners[1] = 1 / (r.middle[1] * r.middle[1]);
   r.grain_amount = 0.8f * v[kGrain];
   r.dither = v[kDither];
   r.peak = 1;
@@ -298,15 +405,28 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j) r.from_output[i][j] = float(minor(j, i) / whole);
   }
+  const auto code = [](double light) { return light <= 0.0031308 ? 12.92 * light : 1.055 * std::pow(light, 1 / 2.4) - 0.055; };
+  r.top = float(code(v[kPeak]));
+  if (r.contrast > 1) {
+    const double q = std::clamp(code(r.pivot) / code(v[kPeak]), 1e-4, .999);
+    r.pivot = float(std::pow(q / (1 - q), double(r.contrast) - 1));
+  }
   std::memcpy(to.bytes.data(), &r, sizeof r);
   return to.address;
 }
 
 void upload(const CpuContext& c, const Shape& s) {
-  if (!s.spreads) return;
   const float* v = values(*c.nodes.front());
-  const abi::SpreadBlock d = design_spread(c.width, c.height, v[kBloom], v[kHalation]);
-  std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
+  if (s.spreads) {
+    const abi::SpreadBlock d = design_spread(c.width, c.height, v[kBloom], v[kHalation]);
+    std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
+  }
+  if (s.veils) {
+    const auto& veil = c.nodes.front()->params[kLens].f;
+    abi::VeilBlock d = design_veil(c.width, c.height, veil[1]);
+    d.amount = veil[0], d.look = c.nodes.front()->params[kLook].u;
+    std::memcpy(c.stream[s.veil_block].data(), &d, sizeof d);
+  }
 }
 
 // ---- The finish as a picture of its own
@@ -418,21 +538,25 @@ Implementation source() {
   i.kind = kFinishSource;
   i.id = "loop.finish.source";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {kGlowSource, "", {{regions::kPicture, regions::kPackagePicture}}};
+  i.forms = {kGlowSource, "", {{regions::kPicture, regions::kPackagePicture}, {regions::kOverlay, regions::kOverlayTiled}}};
   const auto module = shaders::finish_spread();
   i.exec.modules = {module};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csGlowSource", i.id}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csGlowSource", i.id}, gpu::ComputePipelineDesc{module, "csGlowSourceVeil", i.id + ".veil"}};
+  i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "glow source";
     p.uses = {{SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCompute}};
+    if (const auto& over = nodes[0].inputs.at(1).at(0); over.from != InputShape::From::Absent) {
+      p.uses.push_back({SlotRef::input(1, 0, regions::OverlayPixels), gpu::Access::Read, gpu::kStageCompute});
+      if (over.form == regions::kOverlayTiled) p.uses.push_back({SlotRef::input(1, 0, regions::OverlayTiles), gpu::Access::Read, gpu::kStageCompute});
+    }
     p.cost = cost(pc.device_class, "finish.texels", 38);
     p.cut = CutAxis{"finish.rows", 4, std::nullopt};
     f.passes = {std::move(p)};
     return f;
   };
-  i.exec.outputs = [](const SizeContext& c) -> std::vector<std::vector<std::uint64_t>> { return {{glow_source_bytes(c.width, c.height)}, {}}; };
+  i.exec.outputs = [](const SizeContext& c) -> std::vector<std::vector<std::uint64_t>> { return {{glow_source_bytes(c.width, c.height, c.nodes[0]->params[2].u != 0)}, {}}; };
   i.exec.sizes = [](const SizeContext& c) {
     Sizes z;
     z.counts = {{"finish.rows", groups(c.height, 4), 1}, {"finish.texels", std::uint64_t(c.width) * c.height, std::uint64_t(c.width) * 4}};
@@ -441,8 +565,9 @@ Implementation source() {
   i.exec.record = [](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], c.nodes[0]->params[1].f[0], e->handle(c.uses[0][0])};
-    e->dispatch(c.pipelines[0], &p, sizeof p, groups(groups(c.width, 4), 16), groups(p.rows, 4));
+    const SourcePush p{e->address(c.uses[1][0]), c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), c.nodes[0]->params[0].f[0], c.nodes[0]->params[1].f[0],
+                       c.uses.size() > 2 ? e->address(c.uses[2][0]) : 0, c.uses.size() > 3 ? e->address(c.uses[3][0]) : 0, e->handle(c.uses[0][0])};
+    e->dispatch(c.pipelines[c.nodes[0]->params[2].u ? 1 : 0], &p, sizeof p, groups(groups(c.width, 4), 16), groups(p.rows, 4));
     e->end();
   };
   return i;
@@ -450,7 +575,7 @@ Implementation source() {
 
 }  // namespace
 
-std::uint64_t glow_source_bytes(U width, U height) { return 12ull * groups(width, 4) * groups(height, 4); }
+std::uint64_t glow_source_bytes(U width, U height, bool veils) { return (veils ? 24ull : 12ull) * groups(width, 4) * groups(height, 4); }
 
 std::uint64_t finish_seed(std::int64_t time, std::uint64_t seed) {
   std::uint64_t x = std::uint64_t(time) * 0x9E3779B97F4A7C15ull ^ (seed + 0x632BE59BD9B4E019ull);
@@ -485,8 +610,8 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   small.id = kFinishSource;
   small.stage = Stage::Data;
   small.conversion = Conversion::RenderToTexture;
-  small.inputs = {port("picture", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false)};
-  small.params = {param("level", ParamType::F32), param("exposure", ParamType::F32)};
+  small.inputs = {port("picture", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false), port("overlay", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
+  small.params = {param("level", ParamType::F32), param("exposure", ParamType::F32), param("veils", ParamType::Bool, true)};
   small.output = fixed(table);
   require(r.add_kind(std::move(small), &error), error);
   NodeKind k;
@@ -497,9 +622,10 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
               port("glow source", Domain::Data, Structure::Records, Coverage::None, true),
               port("fixed", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
   k.params = {param("stages", ParamType::U32), param("spreads", ParamType::Bool, true), param("grains", ParamType::Bool, true),
-              param("values", ParamType::F32, false, kValueCount), param("seed", ParamType::U32), param("output", ParamType::U32)};
+              param("values", ParamType::F32, false, kValueCount), param("seed", ParamType::U32), param("output", ParamType::U32),
+              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("lens", ParamType::F32, false, 3)};
   k.output = fixed(picture);
-  k.reach = [](std::span<const Value> v) { return v[kSpreads].u ? 16384u : 0u; };  // it follows from the frame's height, which no parameter holds
+  k.reach = [](std::span<const Value> v) { return v[kSpreads].u || v[kVeils].u ? 16384u : 0u; };  // it follows from the frame's height, which no parameter holds
   k.entity = EntityRule::Keep;
   require(r.add_kind(std::move(k), &error), error);
 
@@ -515,19 +641,22 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
   }
 }
 
-NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f) { return b.add(kFinishSource, {Value::f32(f.bloom_from), Value::f32(f.exposure)}, {{Input::of(light)}}); }
+NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f, Input overlay) {
+  return b.add(kFinishSource, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils())}, {{Input::of(light)}, {overlay}});
+}
 
 NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source, std::optional<NodeRef> fixed, const Finish& f, const FinishFrame& frame,
                    const std::function<NodeRef(NodeRef)>& effects) {
   if (f.none() && !fixed && !frame.above_white) return effects ? effects(light) : light;
   const auto node = [&](NodeRef over, U stages) {
-    const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), grains = last && f.grain > 0;
+    const bool first = stages & kLight, last = stages & kFilm, spreads = first && f.spreads(), veils = first && f.veils(), grains = last && f.grain > 0;
     std::array<float, kValueCount> v{};
-    v[kExposure] = v[kContrast] = v[kSaturation] = 1, v[kPivot] = Finish{}.pivot;
+    v[kExposure] = v[kContrast] = v[kSaturation] = v[kPeak] = 1, v[kPivot] = Finish{}.pivot;
     if (first) {
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
       v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
+      if ((f.contrast > 1 || ((spreads || veils) && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);
     }
@@ -535,11 +664,12 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     if (last && !f.none()) v[kGrain] = f.grain, v[kDither] = 0.9f / float((1u << frame.bits) - 1);
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
-                  Value::u32(last ? U(frame.output) : 0)},
-                 {{Input::of(over)}, {spreads && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
+                  Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils || spreads ? frame.look : 0),
+                  Value::f32s(std::array{veils ? f.glare : 0.f, veils ? frame.half_height : 0.f, first ? f.vignette : 0.f})},
+                 {{Input::of(over)}, {(spreads || veils) && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
   if (!effects) return node(light, kBoth);
-  const bool first = f.exposure != 1 || f.spreads() || f.grades();
+  const bool first = f.exposure != 1 || f.spreads() || f.veils() || f.grades();
   const NodeRef shown = effects(first ? node(light, kLight) : light);
   return node(shown, kFilm);
 }
@@ -605,6 +735,80 @@ abi::SpreadBlock design_spread(U width, U height, float bloom, float halation) {
   d.wide.at[0][1] = 1;
   const double all[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
   for (int i = 0; i < 5; ++i) d.across[i][0] = float(1 / std::sqrt(2 * std::max(all[i] * all[i] * unit - read, 0.05)));
+  return d;
+}
+
+namespace {
+// What a look makes of a grey (shaders/common/palladion/looks.slang), whose peak is `peak`: of `film` and `soft` AgX's curve, of `vivid`
+// Khronos's shoulder.
+double grey_shown(U look, double x, double peak) {
+  if (look == 2) {
+    const double start = 0.8 - 0.04, d = peak - start, c = x - (x < 0.08 ? x - 6.25 * x * x : 0.04);
+    return c < start ? c : peak - d * d / (c + d - start);
+  }
+  const bool film = look == 1;
+  const double low = film ? -12.969008 : -12.47393, l = std::log2(std::max(x, 1e-10));
+  if (peak > 1 && x > 0.18) {
+    const bool pq = peak < 50;
+    const double slope = film ? (pq ? 0.880816295 : 0.844213988) : (pq ? 0.828911104 : 0.794465718), z = std::exp2(slope * (l + 2.4739312));
+    return peak * z / (z + (pq ? 21.92832 : 464.444896));
+  }
+  const double t = std::clamp((l - low) / 16.499999, 0., 1.);
+  double y = 0;
+  for (const double c : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) y = y * t + c;
+  return std::pow(std::max(y, 0.), film ? 1.2 * 2.2 : 2.2);
+}
+}  // namespace
+
+const std::array<std::array<float, abi::kShoulder>, 2>& design_shoulder(U look, float peak) {
+  using Table = std::array<std::array<float, abi::kShoulder>, 2>;
+  constexpr double kBright = 100;
+  const auto make = [](U look, double peak) {
+    Table t{};
+    // The light of which a grey is `v` there.
+    const auto light = [&](double v, double at) {
+      double from = -20, to = 20;
+      for (int i = 0; i < 60; ++i) (grey_shown(look, std::exp2((from + to) / 2), at) < v ? from : to) = (from + to) / 2;
+      return std::exp2(to);
+    };
+    for (U i = 0; i < abi::kShoulder; ++i) {
+      const double v = 1 - double(i) / (abi::kShoulder - 1);
+      t[0][i] = float(grey_shown(look, light(peak * (1 - v * v), peak), kBright));
+      t[1][i] = float(grey_shown(look, light(std::exp2(-4 + 11.0 * i / (abi::kShoulder - 1)), kBright), peak));
+    }
+    return t;
+  };
+  static const std::array<std::array<Table, 2>, 3> all{{{make(1, 1), make(1, 1000.0 / 203)}, {make(2, 1), make(2, 1000.0 / 203)}, {make(3, 1), make(3, 1000.0 / 203)}}};
+  return all.at(std::clamp(look, 1u, 3u) - 1)[peak > 1];
+}
+
+abi::VeilBlock design_veil(U width, U height, float half_height) {
+  abi::VeilBlock d{};
+  const abi::SpreadBlock spread = design_spread(width, height, 0, 0);
+  std::ranges::copy(spread.extent, d.extent), std::ranges::copy(spread.cells, d.cells);
+  d.cell = std::min(2 * spread.cell, 16u);
+  for (int i = 0; i < 2; ++i) {
+    d.grid[0][i] = std::int32_t(groups(d.extent[i], d.cell));
+    d.grid[1][i] = std::int32_t(groups(U(d.grid[0][i]), 4));
+  }
+  const double pixel = 2.0 * double(half_height) / height;
+  d.per_pixel = float(pixel);
+  // Widths in its own cells: 5/4, and each twice the one before. In degrees at the picture's middle, by the lens.
+  constexpr double kDegrees = 180 / std::numbers::pi, kStep = 2 * std::numbers::ln2;  // of the power of e, from one width to the next
+  const double cell = d.cell * pixel * kDegrees, read = kGlowReadVariance;
+  const double splat = 5.0 / 12, coarse = splat + 3.75 + 16 * read;  // what the steps add by themselves
+  const auto height_of = [&](double width_) { const double t = 0.5 / (width_ * width_); return kVeil * kStep * t * std::exp(-t * kVeilCore * kVeilCore); };
+  const auto degrees = [&](U i) { return cell * 1.25 * double(1u << i); };
+  for (int i = 0; i < 2; ++i) {
+    const double w = degrees(U(i)), share = height_of(w) * 2 * std::numbers::pi * w * w / (kDegrees * kDegrees);
+    kernel(w * w / (cell * cell) - splat - read, d.narrow, i);
+    for (auto& at : d.narrow.at) at[i] *= float(std::sqrt(share));
+  }
+  for (U i = 0; i < abi::kVeilWide; ++i) {
+    const double w = degrees(i + 2), left = w * w - coarse * cell * cell;
+    d.wide[i][0] = float(0.5 * std::numbers::log2e / left), d.wide[i][1] = float(height_of(w) * w * w / left);
+    d.rest = float(height_of(w) / 3);
+  }
   return d;
 }
 

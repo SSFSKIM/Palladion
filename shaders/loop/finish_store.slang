@@ -14,7 +14,6 @@ struct StorePush {
 [numthreads(8, 8, 1)]
 void csFinish(uint3 t : SV_DispatchThreadID) {
     if (t.x >= g.width || t.y >= g.rows) return;
-    const Finish f = *(Finish*)g.finish;
     const uint2 xy = uint2(t.x, g.row0 + t.y);
-    g.output[xy] = float4(finished(f, xy), 1.0);
+    g.output[xy] = float4(finished((Finish*)g.finish, xy), 1.0);
 }

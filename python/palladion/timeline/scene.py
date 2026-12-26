@@ -1180,6 +1180,9 @@ class Scene:
             for m in handles:
                 if "_casts" in m.__dict__:
                     tie(m)
+            from palladion.three_d.finish import hand_over
+
+            hand_over(self, camera)
         for m in handles:
             refuse_off_plane(m)
 

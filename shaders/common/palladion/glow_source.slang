@@ -11,6 +11,9 @@
 //              halation's together. Without it a small light's glow stays where it is while the light crosses a cell, and then
 //              jumps, by up to 25 of 255 codes. 0 says the cell's middle, no spread: the plain mean.
 //
+// A veil (finish.h, "The veil") starts from as many records again, which lie after the others: glareOf of the light itself, before any
+// look, and nothing in the fourth number.
+//
 // Include as "palladion/glow_source.slang". It has no push block and no module state.
 #pragma once
 #include "../../tier1/half16.slang"
@@ -30,6 +33,15 @@ float4 glowOf(float3 light, float level) {
     const float m = max(max(l.x, l.y), l.z);
     if (!(m > level)) return float4(0.0);
     return float4(l * ((m - level) / m), max(m - max(level, 1.0), 0.0));
+}
+
+// What of a light veils the picture: what is shown brighter than white, by how much of it is, as the light that it is. `shown`: as
+// it glows, after a look that ends far above white; `light`: before it.
+float4 glareOf(float3 shown, float3 light) {
+    const float m = max(max(shown.x, shown.y), shown.z);
+    if (!(m > 1.0)) return float4(0.0);
+    const float3 l = glowNumbers(light);
+    return float4(max(l, 0.0) * (1.0 - 1.0 / m), 0.0);
 }
 
 // Of a record: the light, how far (px) its centre is from the cell's middle, and its spread about that centre (px squared):

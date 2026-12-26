@@ -124,6 +124,7 @@ OverlayRec overlayAt(uint step, uint pix) {
     return r;
 }
 
+float exposureOfLook() { return 1.0; }
 #include "../regions/place_picture.slang"
 
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
@@ -133,7 +134,8 @@ float3 closeRun(Places p, float m, OverlayRec ov) {
     float4 q = float4(1.0) - ov.b;
     const float all_ = q.x + q.y + q.z + q.w;
     q = all_ > 0.0 ? q / all_ : float4(0.25);
-    const float3 B = pixelPicture(p, q, m);
+    const Held places = { p };
+    const float3 B = pixelPicture(places, q, m, p.apart ? meanOf(places, q, m) : onlyOf(p.at[0]));
     if (ov.a == 0.0) return B;
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }

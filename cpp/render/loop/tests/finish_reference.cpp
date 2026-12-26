@@ -181,6 +181,41 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
   return out;
 }
 
+Light veil_defined(const Light& l, double glare, double half_height, U every) {
+  struct One {
+    std::array<double, 3> to;
+    Rgb3 light;
+  };
+  const double per = 2 * half_height / l.height;
+  const auto direction = [&](U x, U y) {
+    const std::array<double, 3> v{(x + 0.5 - l.width / 2.0) * per, (y + 0.5 - l.height / 2.0) * per, 1};
+    const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + 1);
+    return std::array{v[0] / n, v[1] / n, 1 / n};
+  };
+  std::vector<One> lights;
+  for (U y = 0; y < l.height; ++y)
+    for (U x = 0; x < l.width; ++x) {
+      Rgb3 v = l.at(x, y);
+      const double m = std::max({v[0], v[1], v[2]});
+      if (m <= 1) continue;
+      const auto to = direction(x, y);
+      for (double& c : v) c *= (m - 1) / m * per * per * std::pow(to[2], 3);
+      lights.push_back({to, v});
+    }
+  Light out(l.width, l.height);
+  rows(int(l.height), [&](int y) {
+    if (U(y) % every) return;
+    for (U x = 0; x < l.width; x += every) {
+      const auto at = direction(x, U(y));
+      for (const One& o : lights) {
+        const double chord = std::hypot(at[0] - o.to[0], at[1] - o.to[1], at[2] - o.to[2]), a = 2 * std::asin(chord / 2) * 57.29577951308232;
+        for (std::size_t c = 0; c < 3; ++c) out.at(x, U(y))[c] += glare * 10 * o.light[c] / (a * a + 0.0625);
+      }
+    }
+  });
+  return out;
+}
+
 Light glow_gridded(U width, U height, const std::vector<U>& records, double bloom, double halation) {
   constexpr int kPad = 2;
   const double tall = height / 1080.0;
@@ -412,7 +447,20 @@ Light finished(const Light& light, const Light& glow, const std::vector<U>& fixe
         const Glowing own = glowing(v, f.bloom_from);
         for (std::size_t c = 0; c < 3; ++c) v[c] += glow.at(x, y)[c] - double(f.bloom) * own[c];
       }
-      if (f.contrast != 1) {
+      if (f.vignette > 0) {
+        const double across = 2 * (x + .5) / light.width - 1, down = 2 * (y + .5) / light.height - 1;
+        const double t = std::clamp((across * across + down * down - .35) / 1.55, 0., 1.);
+        for (double& c : v) c *= std::max(1 - double(f.vignette) * t * t * (3 - 2 * t), 0.);
+      }
+      if (f.contrast > 1) {
+        // The odds of its code, t to 1 - t, to the power, with the pivot's kept.
+        const double top = encode(peak), q = std::clamp(encode(double(f.pivot)) / top, 1e-4, .999);
+        for (double& c : v)
+          if (const double t = encode(c) / top; t > 0 && t < 1) {
+            const double odds = q / (1 - q) * std::pow(t / (1 - t) / (q / (1 - q)), double(f.contrast));
+            c = decode(top * odds / (1 + odds));
+          }
+      } else if (f.contrast < 1) {
         const double by = std::pow(std::max(luma(v), 1e-6) / double(f.pivot), double(f.contrast) - 1);
         for (double& c : v) c *= by;
       }

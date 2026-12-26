@@ -552,7 +552,7 @@ struct Card {
 /// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Point = 5 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;
@@ -564,6 +564,7 @@ struct Density {
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
   std::uint32_t entity = 0;
+  bool one_way() const { return kind == Kind::Cone || kind == Kind::Shaft; }
 };
 
 struct CameraStep {
