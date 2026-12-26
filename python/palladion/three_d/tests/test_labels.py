@@ -95,6 +95,23 @@ def test_one_copy_is_named_as_any_thing() -> None:
     assert one.Copy() == 2 and every.Copy() == 0xFFFFFFFF and one.Point() is None
 
 
+def test_a_line_that_is_drawn_is_named_at_its_middle_wherever_it_goes() -> None:
+    k = P.ValueTracker(2)
+    still, live = P.Curve3D(lambda t: (t, 0, t * t), (0, 2), stroke_width=3), P.Line3D((0, 0, 0), (0, k.value, 0), stroke_width=3)
+    still.shift((0, 0, 1))
+    s = P.Scene()
+    s.add(still, live)
+    s.add(s.camera.labels({still: "Path", live: "Edge", live.point_at((0, 0, 0)): "Start"}))
+    (entry,), c = asked(s)
+    path, edge, start = (entry.Names(i).Places(0) for i in range(3))
+    assert {c.Nodes(p.Node()).KindType() for p in (path, edge)} == {fb.NodeKind.Group}  # a spot in the scene, and no place of the frame
+    assert c.Nodes(start.Node()).KindType() == fb.NodeKind.Lines and all(p.Point() is not None for p in (path, edge, start))
+    OF[:] = still, live
+    from palladion.three_d.labels import _spot_on
+    assert at(_spot_on(still, still._middle())) == pytest.approx([1, 0, 2])
+    assert [str(v) for v in live._middle()][::2] == ["0.0", "0.0"] and P.expr.Expr is type(live._middle()[1])
+
+
 def test_only_what_shows_is_asked_for_and_in_the_order_it_was_made() -> None:
     s = P.Scene()
     a, b, c = (P.Sphere(radius=.3).shift(x * P.RIGHT) for x in (-2, 0, 2))

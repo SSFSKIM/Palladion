@@ -228,6 +228,14 @@ class LineHandle(SurfaceHandle):
         raise TypeError(f"{self!r} is a part of a curve, and the curve or how much of it there is changes: where the part ends is no "
                         "value yet. Say the place by the curve's own function, at the number that the share is of, `f(6 * share.value)`")
 
+    def _middle(self) -> tuple:
+        """The point half way along the whole of a line, in its own coordinates."""
+        table = self.node.table
+        place, at = next(c for c in table.columns if c.name == "place"), (table.rows - 1) / 2
+        if place.values is None:
+            return tuple(fold(v) for v in X.substitute(tuple(map(X.lift, place.formula)), {0: X.const(at)}))
+        return tuple(float(v) for v in (place.values[math.floor(at)] + place.values[math.ceil(at)]) / 2)
+
     def _copied(self) -> None:
         super()._copied()
         if share_part(self.node) is not None:
