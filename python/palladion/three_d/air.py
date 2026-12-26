@@ -378,44 +378,53 @@ def _built(what: str, kind, wide, width, seed: int, blows: float) -> tuple:
         return (rows.table, _look(c, float(wide), blows, ()), None), 1
     if wide is not None:
         _refuse(f"{what}(width={width!r}): its rows say how wide it is. Scale it instead")
-    low, high = held
+    low, high, tall = held
     size = high - low
     look = _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners])
     grows = any(name in rows.columns() for name in ("life", "rises", "spreads"))  # then the engine finds what it is in, as of what stands
-    return (rows.table, look, None if rows.table.samples == () or grows else (tuple(low - _HEADS * look.heads), tuple(high + _HEADS * look.heads))), 1
-
-
-_HEADS = 1.25  # how far the heads on a cloud reach past its balls, of the largest's width (scene/description.h, Cloud::reach)
+    past = look.heads * (1 + .25 * np.array([1, 1, tall]))  # heads, and by how much a ball is larger for them (scene/description.h, Cloud::reach)
+    return (rows.table, look, None if rows.table.samples == () or grows else (tuple(low - past), tuple(high + past))), 1
 
 
 def _extent(rows: Rows) -> tuple | None:
-    """Where the rows' balls ever are at the age 1, between the samples too; None where a formula says it."""
+    """Where the rows' balls ever are at the age 1, between the samples too, and how high for its width the highest of them is;
+    None where a formula says it."""
     table, columns = rows.table, {c.name: c for c in rows.table.columns}
     if any(columns[name].formula is not None for name in ("place", "radius", "flat") if name in columns):
         return None
-    rate, lows, highs, bent, wide = columns["place"].rate, [], [], [], np.zeros(3)
+    rate, lows, highs, widest, tall = columns["place"].rate, [], [], 0., 1.
+    last, was_there = np.zeros((table.rows, 8)), np.zeros(table.rows, bool)  # what each row was at the sample before
     for s in table.samples or (None,):
+        there = slice(None) if s is None or s.rows is None else s.rows
+
         def held(name: str) -> np.ndarray:  # samples by rows by numbers, of the rows that are there
             c = columns[name]
             if c.values is None:
                 return np.asarray(s.values[name], float).reshape(s.count, -1, c.width)
-            return np.asarray(c.values if s is None or s.rows is None else c.values[s.rows], float)[None]
+            return np.asarray(c.values[there], float)[None]
 
-        radius = np.maximum(held("radius"), 0)
-        if not radius.size:
-            continue
-        place, reach = held("place"), np.repeat(radius, 3, 2)
-        if "flat" in columns:
-            reach = np.concatenate(np.broadcast_arrays(radius, radius, radius * held("flat")), 2)
-        lows.append((place - reach).min((0, 1))), highs.append((place + reach).max((0, 1)))
-        wide = np.maximum(wide, reach.max((0, 1)))
-        if rate:  # between two samples it lies within the four points of a curve (Bezier) that has their places and speeds
-            on = held(rate) * (table.step / FLICKS_PER_SECOND / 3)
-            bent += [np.minimum(place - on, place + on).min((0, 1)), np.maximum(place - on, place + on).max((0, 1))]
-    low, high = (np.min([*lows, *(p - wide for p in bent)], 0), np.max([*highs, *(p + wide for p in bent)], 0)) if lows else (np.zeros(3), np.zeros(3))
-    if not (wide.max() > 0 and np.isfinite([low, high]).all()):
+        # A ball's place, how far its speed takes it in a third of a step, its radius, and its height for its width.
+        place, radius = held("place"), np.maximum(held("radius"), 0)
+        on = held(rate) * (table.step / FLICKS_PER_SECOND / 3) if rate else np.zeros((1, 1, 3))
+        flat = np.clip(held("flat"), .01, 100) if "flat" in columns else np.ones((1, 1, 1))
+        many = (max(1 if s is None else s.count, 1), radius.shape[1])
+        now = np.concatenate([np.broadcast_to(v, (*many, v.shape[2])) for v in (place, on, radius, flat)], 2)
+        if now.size:
+            # From one sample to the next it is no wider and no higher for its width than at one of the two, and between their places;
+            # with speeds, within the four points of the curve (Bezier) that has those.
+            was = np.concatenate([np.where(was_there[there, None], last[there], now[0])[None], now[:-1]])
+            most = np.maximum(was, now)[..., 6:]
+            reach = most[..., [0, 0, 0]] * np.concatenate([np.ones((*many, 2)), most[..., 1:]], 2)
+            points = [was[..., :3], now[..., :3], was[..., :3] + was[..., 3:6], now[..., :3] - now[..., 3:6]]
+            lows.append((np.min(points, 0) - reach).min((0, 1))), highs.append((np.max(points, 0) + reach).max((0, 1)))
+            widest, tall = max(widest, now[..., 6].max()), max(tall, now[..., 7].max())
+        was_there = np.zeros_like(was_there)
+        if now.size:
+            last[there], was_there[there] = now[-1], True
+    low, high = (np.min(lows, 0), np.max(highs, 0)) if lows else (np.zeros(3), np.zeros(3))
+    if not (widest > 0 and np.isfinite([low, high]).all()):
         _refuse("Cloud: no row that is ever there has a radius above 0, or a place is not finite")
-    return low, high
+    return low, high, tall
 
 
 # -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------

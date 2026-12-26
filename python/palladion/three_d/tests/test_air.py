@@ -226,6 +226,9 @@ def test_a_cloud_of_samples_is_in_its_box_between_them_too():
     fast[0, 0, 0], fast[1, 0, 0] = 40, -40
     low, high = _box_of(dict(place=np.zeros((2, 1, 3)), velocity=fast), radius=[.5])
     assert high[0] >= 2.5 + .5 and high[1] < 2
+    # Half way from low and flat to wide and high it is neither: 5.5 wide and 5.5 times as high.
+    low, high = _box_of(dict(place=np.zeros((2, 1, 3)), radius=np.array([[1.], [10.]]), flat=np.array([[10.], [1.]])))
+    assert high[2] >= 5.5 ** 2 and low[2] <= -5.5 ** 2 and 10 < high[0] < 20
     # Nobody there at first, then one, which grows.
     there, places, sizes = np.array([[0, 0], [1, 0], [1, 1]], bool), np.zeros((3, 2, 3)), np.array([[9, 9], [1, 9], [1, 2.]])
     places[0], places[2, 1] = 50, (7, 0, 0)

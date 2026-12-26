@@ -578,10 +578,12 @@ struct Cloud {
   /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
   /// head, its half and its quarter come to .95 where all three are at their highest.
   static constexpr double kHeads = 1;
+  /// A ball's radius where it is drawn: larger by this much of a lump, as heads take that away on the average.
+  double wide(const Ball& b) const { return b.radius + .25 * lump * (1 - b.sheet); }
   /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake.
   std::array<double, 2> reach(const Ball& b) const {
-    const double more = lump > 0 ? (kHeads + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
-    return {b.radius + more, b.radius * double(b.flat) + more};
+    const double rim = lump > 0 ? kHeads * lump : billow > 0 ? .1 * b.radius : 0;
+    return {wide(b) + rim, wide(b) * b.flat + rim};
   }
 };
 

@@ -216,44 +216,57 @@ bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
     return true;
 }
 
-// How a layer's light or mist has grown along a line of sight: the share of it that lies before a distance.
+// How what is seen of a layer's light or mist grows along a line of sight: the share of it that lies before a distance.
 struct AirShare {
     AirRun run;
     float from, all, end;  // its sum where one looks from, and from there to the end
     bool covers;           // then what of it is seen, of what hides itself
     float middle, wide;    // of a light with an outline: evenly over so long a way; 0: no such light
+    float dims;            // the mist that comes to lie before it from its first to its last, which leaves less of the last to be seen
+    float of(float v, float depth) { return depth > 1e-3 ? (1.0 - exp(-depth * v)) / (1.0 - exp(-depth)) : v; }
     float before(float s) {
-        if (wide > 0.0) return saturate((s - middle) / wide + 0.5);
-        const float v = run.run(min(s, end)) - from;
-        return saturate(covers ? (1.0 - exp(-v)) / (1.0 - exp(-all)) : v / all);
+        const float v = wide > 0.0 ? saturate((s - middle) / wide + 0.5) : saturate((run.run(min(s, end)) - from) / all);
+        return of(covers ? of(v, all) : v, dims);
     }
 };
-// How much of a layer comes through a body that it lies before, in and behind. A cloud's surface is as steep as a wall's, so a few
-// places of the layer would say each all or nothing, and one would see lines where the one or the other goes into the cloud.
-float airLets(BodyTexels body, float2 place, AirShare of) {
-    const float cover = body.before(place, 1e30).a;
-    if (!(cover > 0.0)) return 1.0;
-    const float2 u = place * body.scale - 0.5;
+// What bodies hide of a layer that lies before, in and behind them: the share that isn't seen for them, where the first of them
+// begins, and what comes through all of them.
+struct AirHidden {
+    float share, begins, through;
+    // One more. They are walked through apart, and lie one behind another or nearly: the nearer hides its part of what the
+    // other would hide too.
+    [mutating] void add(AirHidden o) {
+        share = begins <= o.begins ? share + through * o.share : o.share + o.through * share;
+        begins = min(begins, o.begins), through *= o.through;
+    }
+};
+AirHidden airOpen() { return {0.0, 1e30, 1.0}; }
+// A cloud's surface is as steep as a wall's, so a few places of the layer would say each all or nothing, and one would see lines
+// where the one or the other goes into the cloud. So all of the body's places are asked, of the texels nearest there.
+AirHidden airHides(BodyTexels body, float2 place, AirShare of) {
+    AirHidden o = airOpen();
+    const float2 u = place * body.scale - 0.5, f = u - floor(u);
     const int2 first = int2(floor(u));
-    float most = -1.0;
-    int2 p = int2(0);
-    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-        const int2 at = clamp(first + int2(k & 1u, k >> 1), int2(0), body.last);
-        const float here = body.body.whole.Load(int3(at, 0)).a;
-        if (here > most) most = here, p = at;
+    [loop] for (uint n = 0u; n < 4u; ++n) {
+        const uint2 by = uint2(n & 1u, n >> 1);
+        const int2 p = clamp(first + int2(by), int2(0), body.last);
+        const float mine = (by.x != 0u ? f.x : 1.0 - f.x) * (by.y != 0u ? f.y : 1.0 - f.y);
+        const float cover = mine > 0.0 ? body.body.whole.Load(int3(p, 0)).a : 0.0;
+        if (!(cover > 0.0)) continue;
+        uint* r = body.record(p);
+        const float begins = body.range.at(r[0] & 0xffffu), ends = body.range.at(r[0] >> 16);
+        uint low[BODY_INNER], high[BODY_INNER];
+        bodyBits(r, low, high);
+        float last = of.before(begins), hidden = 0.0, covered = 0.0;
+        [ForceUnroll] for (uint k = 0u; k <= BODY_INNER; ++k) {
+            const bool inner = k < BODY_INNER;
+            const float share = of.before(inner ? lerp(begins, ends, float(low[k] & 1023u) / 1023.0) : ends);
+            const float now = inner ? float(low[k] >> 10 & 127u) / 127.0 : 1.0;
+            hidden += (share - last) * 0.5 * (covered + now), last = share, covered = now;
+        }
+        o.share += mine * cover * (hidden + 1.0 - last), o.begins = min(o.begins, begins), o.through -= mine * cover;
     }
-    uint* r = body.record(p);
-    const float begins = body.range.at(r[0] & 0xffffu), ends = body.range.at(r[0] >> 16);
-    uint low[BODY_INNER], high[BODY_INNER];
-    bodyBits(r, low, high);
-    float sum = of.before(begins), last = sum, through = 1.0;
-    [ForceUnroll] for (uint k = 0u; k <= BODY_INNER; ++k) {
-        const bool inner = k < BODY_INNER;
-        const float s = inner ? lerp(begins, ends, float(low[k] & 1023u) / 1023.0) : ends;
-        const float share = of.before(s), left = 1.0 - (inner ? float(low[k] >> 10 & 127u) / 127.0 : 1.0) * cover;
-        sum += (share - last) * 0.5 * (through + left), last = share, through = left;
-    }
-    return sum + (1.0 - last) * through;
+    return o;
 }
 
 uint airWords(AirHead* air) { return (air->layers + 31u) / 32u; }
@@ -302,7 +315,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             float amount, gone = 0.0;
             float2 at = float2(0);
             AirShare grows;
-            grows.covers = covers, grows.wide = 0.0, grows.end = s;
+            grows.covers = covers, grows.wide = 0.0, grows.end = s, grows.all = 0.0;
             const bool walked = (l.kind & AIR_KIND) == AIR_BODY;
             float3 sent;  // its light, and of what covers as much as that
             if (walked) {
@@ -328,19 +341,13 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                                 : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
             }
             float2 before = float2(0), plain = float2(0);  // how much mist, and of that what is shown as it is
-            float bodies = 1.0, plainBodies = 1.0;         // and what comes through those that have been walked through
             for (uint v = 0; v < coverWords; ++v)
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     float2 more;
                     if ((layer[j].kind & AIR_KIND) == AIR_BODY) {
+                        if (!walked) continue;
                         const BodyTexels body = airBody(layer[j]);
-                        if (!walked) {
-                            const float lets = airLets(body, place, grows);
-                            bodies *= lets;
-                            if ((layer[j].kind & AIR_SHOWN) != 0u) plainBodies *= lets;
-                            continue;
-                        }
                         more = float2(airDepthOf(body.before(place, min(at.x, s)).a), airDepthOf(body.before(place, min(at.y, s)).a));
                     } else {
                         AirRun c;
@@ -351,8 +358,18 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                     before += more;
                     if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
                 }
-            const float seen = 0.5 * (exp(-before.x) + exp(-before.y)) * bodies;
-            const float open = (any(plain > 0.0) ? 0.5 * (exp(-plain.x) + exp(-plain.y)) : 1.0) * plainBodies;
+            AirHidden hidden = airOpen(), plainly = airOpen();  // and by bodies, which come first of what covers
+            grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
+            for (uint v = 0; v < coverWords && !walked; ++v)
+                for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
+                    const AirLayer of = layer[32u * v + firstbitlow(others)];
+                    if ((of.kind & AIR_KIND) != AIR_BODY) break;
+                    const AirHidden more = airHides(airBody(of), place, grows);
+                    hidden.add(more);
+                    if ((of.kind & AIR_SHOWN) != 0u) plainly.add(more);
+                }
+            const float seen = 0.5 * (exp(-before.x) + exp(-before.y)) * (1.0 - hidden.share);
+            const float open = (any(plain > 0.0) ? 0.5 * (exp(-plain.x) + exp(-plain.y)) : 1.0) * (1.0 - plainly.share);
             if (covers) {
                 const float share = gone * seen;
                 all += amount, sum += share;

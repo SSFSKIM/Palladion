@@ -189,7 +189,8 @@ TEST(SceneDensity, ACloudsBoxHasItAtEveryAge) {
   p.heads = .1f;
   p.all = {{.ball = {.at = {0, 0, 10}, .radius = .5f, .flat = .3f}, .life = {0, .02f, 1.2f, 1.8f}, .rises = {0, 0, 10}},
            {.ball = {.at = {3, 0, 1}, .radius = .4f, .sheet = 1}, .life = {.5f, 2.5f, 1, 3}, .rises = {2, -1, 1}, .spreads = {1, 2, -.5f}, .drawn = .5f},
-           {.ball = {.at = {-2, 1, 0}, .radius = .2f}}};
+           {.ball = {.at = {-2, 1, 0}, .radius = .2f}},
+           {.ball = {.at = {5, 0, -3}, .radius = .2f, .flat = 10}, .life = {0, 1, 2, 3}}};
   const CloudBox box = cloud_box(p);
   double tight = INFINITY;
   std::size_t there = 0;
@@ -197,7 +198,8 @@ TEST(SceneDensity, ACloudsBoxHasItAtEveryAge) {
     const Cloud c = cloud_of(p, .001 * k, &box);
     for (const auto& b : c.balls)
       for (std::size_t a = 0; a < 3; ++a) {
-        const double reach = c.reach(b)[a == 2];
+        const double reach = (b.radius + .25 * p.heads * (1 - b.sheet)) * (a == 2 ? b.flat : 1.f) + p.heads;  // as it is drawn, and a head
+        ASSERT_NEAR(reach, c.reach(b)[a == 2], 1e-6);
         ASSERT_GE(b.at[a] - reach, box.low[a] - 1e-4) << "at the age " << .001 * k;
         ASSERT_LE(b.at[a] + reach, box.high[a] + 1e-4) << "at the age " << .001 * k;
         if (a == 2) tight = std::min(tight, box.high[a] - b.at[a] - reach), ++there;

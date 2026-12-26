@@ -78,7 +78,7 @@ void shape_cpu(const CpuContext& c) {
   for (const auto& g : atlas.grids)
     for (const auto& b : g.cloud->balls) {
       const auto in = [&](std::size_t k) { return float((double(b.at[k]) - g.low[k]) / g.cell); };
-      const double radius = b.radius + g.grown * (1 - b.sheet);
+      const double radius = g.cloud->wide(b);
       const BallRecord r{{in(0), in(1), in(2)}, float(radius / g.cell), b.flat, b.lumps, b.torn, b.thin, b.sheet, {float(b.moved[0] / g.cell), float(b.moved[1] / g.cell), float(b.moved[2] / g.cell)}};
       std::memcpy(to, &r, sizeof r), to += sizeof r;
     }
@@ -546,9 +546,8 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     g.comes = d.cloud->billow > 0 && (d.cloud->ages || goes || std::ranges::any_of(d.cloud->balls, [](const auto& b) { return b.sheet > 0; }));
     g.travels = goes && !d.cloud->ages && d.cloud->lump > 0;
     const double lump = d.cloud->lump;
-    g.grown = .25 * lump;
     for (const auto& b : d.cloud->balls) {
-      const double radius = b.radius + g.grown * (1 - b.sheet);
+      const double radius = d.cloud->wide(b);
       least = std::min(least, radius), g.top = std::max(g.top, b.at[2] + radius * b.flat);
       for (std::size_t k = 0; k < 3; ++k) {
         const double r = k == 2 ? radius * b.flat : radius;

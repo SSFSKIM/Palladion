@@ -44,7 +44,6 @@ struct CloudAtlas {
     std::array<double, 3> low;  // where its first cell begins, in the cloud's own space
     double cell;                // a cell's side
     double blend;               // over which way the surfaces of its balls run into each other; 0 without billows
-    double grown;               // by how much its balls are larger, since lumps are eaten into them
     double top;                 // of its highest ball
     bool comes;                 // what the noise makes there is another place's: it grows, or its sheet is drawn out
     bool travels;               // its balls go about, and nobody says where they ever are

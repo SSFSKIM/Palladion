@@ -128,3 +128,12 @@ A cloud that grows was looked at as a film of 10 s, 30 frames a second: no frame
 - *A pale blue rim* wherever a hill, a wall or the ground stood behind: what an edge throws forward was added as the page's colour. The edge now lets that light through instead, whatever it comes from (the design's "What shows through a cloud's thin edge"). Against the traced paths of the four pictures above nothing changes: 9.8, 9.9, and 10.5 and 11.7 for 99 of 100 at the rim, where it was 9.8, 9.9, 10.6 and 12. With a quarter or all of `t` in place of the half: 10.9 to 13.3, and 10.4 to 12.
 - *A level line across the smoke in a haze:* the haze asked at two places how much of the cloud lay before it, and one of the two went from before the cloud to behind it all at once. A layer now asks all eight places of a walked body for what lies before, in and behind it.
 - *Smoke drawn out like hair:* a column of the author's that said how far each puff had come. Without it, as an author writes it at first, the same smoke looks right: the pattern stands and the puffs go through it.
+- *Behind and before at once.* What a glow or a haze loses to a cloud in it was first asked of the mist and of each cloud by itself, and the parts multiplied. But the cloud hides the far part of the glow, which is the part that the mist had dimmed most. The mist now changes how the glow counts along the way, and of clouds that are walked apart (one that fades beside one that doesn't) the nearer hides its part of what the other would have hidden.
+
+And three that the time lapse showed, whose clouds grow: *a needle* on a heap's top and tops cut flat, since the heads had less room in the grid than they reach (`Cloud::reach` is what every bound is made of now, and a form is nothing at its grid's sides); *a ghost column* over a storm that comes up, whose horn and sheet stood at their full height before the tower was there (they come up inside it); and, of balls much higher than wide, tops outside the box.
+
+Times on an L4 held at 1,200 MHz, 1080p, six rounds, in ms (`form` and `light`: once for each change; `walk` and `resolve` each frame). Drawn from 57 to 70 W:
+
+| | form | light | walk | resolve |
+|---|---|---|---|---|
+TABLE
