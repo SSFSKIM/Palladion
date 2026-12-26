@@ -1,5 +1,7 @@
 # The 3D picture, study 16: what stands between lit 3D films and their aim
 
+**In short:** light is 57% of these films' time. Read from stated instants 16, 8 and 4 frames apart (form A) it falls from 10.7 to about 3.8 ms a frame and holds as still as today's, a fast crowd included; the frame falls from 20.8 to about 13.9 ms. With all else that is promised about 9 ms remain, so the aim of 3.3 to 5.0 isn't reached by light alone: what isn't light is 9.6 ms (sections 8 to 10).
+
 Written as it goes, 25 and 26 December 2026, on the 51st's head (`c12/on-51st`), branch `scratch/lit-films`. The aim is section 1's of the [design page](../specs/2026-12-24-c12-3d-picture-design.md): five minutes of 1080p60 with blur in 60 s under one sun and 90 s under three large lamps, which is 3.3 and 5.0 ms a frame on one L4. Eight shots by authors nobody knew take 389 s, 21.6 ms a frame.
 
 The eight: `down_landscape`, `lens_aperture`, `before_play`, `after_rain` (`perf/c11/unseen/2`), `saddle`, `hub_gear`, `reading_room`, `container_port` (`perf/c11/unseen/1-again`).
@@ -88,6 +90,8 @@ The same places, 11 to 33 frames a film, with the frames' own colours beside the
 
 ## 3. What each form would cost
 
+*These were the first bounds, on which form A was chosen. Section 8 replaces A's row: the fresh share, the price of a fresh place and the reading are measured there.*
+
 `perf/tools/litfilms/bounds.py`, from section 1's times and section 2's counts. A: light from keys, all else in the frame. B: the whole colour from keys. C: as B, and the frame's own view is never coloured. Assumed: .5 ms to read two keys, a key's light twice as dear as a frame's, one view, a surface found once.
 
 **One assumption was wrong, and it was the one that the forms rest on.** The first bounds, on which A was chosen, took a fresh pixel's light for 1.5 times as dear as a pixel's in a whole view. Form B, drawn in the engine as a trial (`pld-lit-kept`, levels 16, 8 and 4, today's kernels at the fresh places, whole films in runs of 12 frames, palladion-l4 alone, each film beside today's in the same turn), says 2.1 to 5.9:
@@ -150,7 +154,7 @@ The bounds, first at the measured price and then at the 1.5 that no kernel reach
 
 Section 2 already said that two keys which agree don't prove the middle. What that does to the picture was measured before anything else was built on the form.
 
-**How.** 3d-light's measure (`perf/tools/sky_swings.py` on `c5/sky-places-page`): means of tiles of 24 pixels, luma, in codes of 255; the error against the exact picture is followed over windows of 24 frames, and a tile swings by its RMS about its own mean. 48 frames at 1080p, blurred. "Exact" is the same frame by the same build with the most rays (`master-1080p` fine), so that only the light differs. Drawn by `pld-lit-kept` on palladion-l4-spot. Two stretches: `container_port` from 2708, where the sky trial of 3d-light swung, and `forces` from 36, a crowd of molecules that tumble by about 10 pixels a frame (`perf/c11/unseen/1/forces`, its key lamp and its sky made to cast). Levels 16, 8 and 4, keys with fine rays.
+**How.** 3d-light's measure (`perf/tools/sky_swings.py` on `c5/sky-places-page`): means of tiles of 24 pixels, luma, in codes of 255; the error against the exact picture is followed over windows of 24 frames, and a tile swings by its RMS about its own mean. 48 frames at 1080p, blurred. "Exact" is the same frame by the same build with the most rays (`master-1080p` fine), so that only the light differs. Drawn by `pld-lit-kept` on an L4. Two stretches: `container_port` from 2708, where the sky trial of 3d-light swung, and `forces` from 36, a crowd of molecules that tumble by about 10 pixels a frame (`perf/c11/unseen/1/forces`, its key lamp and its sky made to cast). Levels 16, 8 and 4, keys with fine rays.
 
 | | container_port: off | over .9 | over .34 | worst | forces: off | over .9 | over .34 | worst |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -211,3 +215,104 @@ Agreed on 26 December with render-delivery, 3d-light and its agents for the lamp
 - **The light of kept places stands in the frame's own images before the fresh tiles are asked,** so that these may take from their neighbours. Surfaces are found 4 pixels past a fresh tile.
 - A finer key asks only the tiles that no coarser one holds, and says of the others that it doesn't know them.
 - **The verdict belongs to the span and not to the frame.** It follows from the span's two keys and the scene; made once in the key's own picture, every frame of the span reads it there.
+
+## 7. Four trials on form A, each once
+
+**A proof from what moves** (`PLD_PROVE`). At places where two keys agree: is the light another in the frame between, does the closing mark it, and does the box of anything that moves stand in the way to the light at one of the frames between? One place in 16, 12 frames a film, levels 16 / 4, many rays, lamps at rest and going taken together.
+
+| | truly different | closing marks | closing misses | boxes mark |
+|---|---:|---:|---:|---:|
+| container_port, lamps | .3% / .2% | 14 and 27% / 6 and 13% | .01% / .04% | 100% |
+| hub_gear, lamps | 1 to 2% / .5 to 1% | 59 to 67% / 22 to 30% | up to .2% / up to .6% | 100% |
+| forces, what rests | .01% | .6% | .01% | .3% |
+| forces, the crowd | 5% lamp, 45% sky | 93%, 100% | .04% | 100% |
+| wheel, what rests | 20 and 9% / .5 and .7% | 1% / 2% | **20 and 9%** / .1% | not asked: the film has no sky, and only a sky's frame lists what moves |
+
+The boxes miss nothing and say nothing: one mover as large as the scene (the water in `container_port`, a road in `hub_gear`) is enough for all to be marked. They would have to be of a mover's parts. So closing stays, and `wheel` needs the scene's word on what repeats.
+
+**Closing only where differences of both signs lie near** (what passes leaves one place and arrives at another): holds as still, and saves one point of 28 in `container_port`, nothing in `forces`. Not worth its rule.
+
+**Fresh places at 2 × 2** (`PLD_COARSE`): of the places asked, how many lie on one surface whose four places two pixels apart agree to .05, and how many of those are then wrong by over .05, by many rays:
+
+| | hub_gear | before_play | container_port | reading_room |
+|---|---:|---:|---:|---:|
+| lamps answered by every second place | 68% | 61% | 16 and 41% | 22% |
+| sky | 58% | 53% | 36% | |
+| answered and wrong | under .02% | under .02% | under .04% | under .01% |
+
+So `hub_gear`'s fresh light falls to about a half, not to a third: a quarter of its fresh places lie at an edge or on several surfaces.
+
+**Keys at half size** (`PLD_KEY_BY=2`). A place is taken only where the key's four places about it agree to .05; the rest goes fresh in this trial, in a finished form the key would ask there more finely.
+
+| | container_port: off | over .9 | over .34 | forces: off | over .9 | over .34 | after_rain 1900: off | over .9 | over .34 | uneven in the key |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| today | .038 | 1 | 76 | .049 | 2 | 273 | .045 | 0 | 0 | |
+| A, whole keys | .034 | 0 | 62 | .046 | 6 | 281 | .039 | 0 | 3 | |
+| A, half keys | .049 | 5 | 100 | .049 | 4 | 279 | .053 | 1 | 21 | 23%, 11%, 18% |
+
+A half key asks about .4 of the places. **It swings a little more than today in two of three stretches**, and a stricter test (.03) didn't change that, so the cause is something else, probably the coarser grain. It is a second step, to be taken when that is found.
+
+## 8. Form A, film by film
+
+ms a frame at each film's clock. Counts over the whole films with the form that holds still (levels 16, 8, 4, closed, never by one key alone, with margin), lamps and sky apart. "Light" is lamps and sky without the sky's key views, on both sides. The parts in brackets: fresh places, keys, reading.
+
+| light | today | A | and fresh at 2 × 2 | and half keys | whole frame: today | A | with both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| down_landscape | 6.1 | 1.9 (.3 1.1 .5) | 1.8 | 1.5 | 16.0 | 11.8 | 11.4 |
+| lens_aperture | 6.6 | 1.6 (.3 .9 .4) | 1.6 | 1.2 | 13.8 | 8.8 | 8.4 |
+| before_play | 15.2 | 5.0 (1.8 2.4 .7) | 4.3 | 3.1 | 25.7 | 15.5 | 13.6 |
+| after_rain | 14.0 | 4.7 (1.4 2.3 .9) | 4.3 | 3.1 | 23.6 | 14.3 | 12.7 |
+| saddle | 4.1 | 1.3 (.1 .7 .5) | 1.3 | 1.1 | 14.1 | 11.3 | 11.1 |
+| hub_gear | 16.6 | 9.1 (4.2 3.9 1.1) | 7.3 | 5.2 | 31.8 | 24.3 | 20.4 |
+| reading_room | 13.7 | 4.0 (.7 2.3 1.0) | 3.9 | 2.8 | 23.8 | 14.1 | 12.9 |
+| container_port | 8.9 | 2.9 (.7 1.4 .7) | 2.8 | 2.1 | 17.3 | 11.3 | 10.5 |
+| **mean** | **10.7** | **3.8** (1.2 1.9 .7) | 3.4 | 2.5 | **20.8** | **13.9** | 12.7 |
+
+These are sums and not a film that was drawn. What is behind them:
+
+- **Measured:** today; the counts; a fresh tile of the lamps at 1.3 (3d-light's kernels: 1.14 and 1.46); the reading: 1.44 ms pixel by pixel, 1.12 by whole tiles whose verdict is given beforehand, **.74 with 16 bytes a pixel**. An earlier sum of mine had .4 for it, which nothing reached.
+- **Aimed at:** a fresh tile of the sky at 1.5 (today 2.9).
+- **Assumed:** things that change shape and copies are found in the keys as rigid ones are (3d-light has that lookup; the trial asks them all fresh). A key has a frame's rays. With half keys, films without a count of their own have 20% uneven, and a finished form asks no more places fresh than with whole keys.
+- **With today's kernels A gains nothing:** 10.7 ms of light, as today. Without the lookup of what changes shape it stays at 5.5. Both belong in its first version.
+- **The worst stretch.** Counted in runs of 8 frames, one every 8 seconds of film, A's light at its worst is 1.1 to 1.4 times its mean (about 6.6 in `before_play`, 6.3 in `after_rain`). Today's whole frame, in runs every 40 frames, is at worst 1.1 to 1.7 times its mean, 2.5 in `lens_aperture`.
+
+**Which films it serves.** Best where the camera goes and things rest or go slowly. `hub_gear` is the hard kind: teeth turning under large lamps; 28% of its lamps' places differ even between keys 4 frames apart.
+
+## 9. What isn't light
+
+9.6 ms of the 20.8. Same recordings as in section 1. The last column says what I found that shortens it; "none found" means that I saw no branch or page that names it, not that nobody works on it.
+
+| ms a frame | down_landscape | lens_aperture | before_play | after_rain | saddle | hub_gear | reading_room | container_port | mean | promised |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Shading | 1.1 | 1.5 | 2.0 | 1.4 | .9 | 3.1 | 1.9 | 1.4 | 1.66 | one view (− a quarter), lean kernel (− a third) |
+| Blur: which tiles, how they move | .6 | .5 | 1.2 | .9 | .7 | 1.9 | 1.6 | .5 | 1.00 | one view, about half |
+| Authors' materials: the material | 1.4 | .2 | .7 | 1.2 | 2.2 | 0 | .6 | 1.3 | .95 | **none found** |
+| Authors' materials: the surface found again | 1.7 | .4 | .9 | 1.4 | .8 | 0 | .7 | 1.4 | .90 | found once, all of it |
+| Blur: the lookup | .3 | .5 | .6 | .4 | .6 | **3.2** | .8 | .4 | .86 | **none found for hub_gear** |
+| 2D that changes | 0 | .2 | 0 | 0 | 2.3 | 3.4 | 0 | 0 | .74 | layers kept |
+| Normals and places from the ids | 1.2 | .4 | .7 | .8 | .4 | .9 | .7 | .5 | .69 | lean kernel, down to about .2 |
+| Triangles to ids and depth | 1.3 | .3 | .6 | .5 | .5 | .7 | .8 | .5 | .65 | one view (− a third) |
+| Structure for rays: the scene's | .5 | .3 | 1.1 | .9 | .5 | .6 | .3 | .6 | .61 | **none found** |
+| Under the first surface, and what fades in | .4 | .5 | .3 | .6 | .2 | .3 | .5 | .2 | .36 | one view, most of it |
+| Authors' effects | .3 | 0 | .4 | .2 | .2 | 0 | 1.2 | .3 | .30 | **none found** |
+| Glass over the shutter | 0 | 1.7 | 0 | .3 | 0 | 0 | .2 | 0 | .29 | layers |
+| Structures of shapes that change | .7 | 0 | .5 | 0 | 0 | .3 | .3 | .1 | .24 | A in part: only where fresh tiles ask |
+| Output, formulas, copies, rest | .2 | .4 | .2 | .4 | .4 | .4 | .4 | .4 | .35 | |
+
+- **`hub_gear`'s blur is alone in its kind:** 3.2 ms of lookup and 1.2 of search against .2 to .4 elsewhere, in all of its frames. `saddle` also has eight overlays and pays .3, so the 2D isn't the reason. Many motions in a tile (teeth that turn) are likelier; not looked into.
+- With every promise in the last column kept, about 6 ms remain.
+
+## 10. What I recommend
+
+**The aim, 3.3 ms under one sun and 5.0 under three large lamps, isn't reached by any form measured or bounded here.** With A complete, half keys, one view, a surface found once and the lean kernels, the eight films come to about 9 ms a frame on average (light 2.5, the sky's views .5, all else about 6): 389 s become about 170. Even with light for nothing the rest is over the budget. No picture is given up for that: A's error is today's or smaller, and today's fold and edges stay.
+
+1. **Build A**, whole keys, with the lookup of what changes shape and the list kernels in its first version. 20.8 → 13.9 ms. Serves all films with lamps or a sky, `hub_gear`'s kind least.
+2. **One view and a surface found once**, which go on already. They take about 2.5 ms of what isn't light, on average.
+3. **The lean kernels** for triangles, normals and shading: about 1 ms.
+4. **Fresh places at 2 × 2** after that: .4 ms on average, 1.8 in `hub_gear`. Its test is right in all but one place in 2,500.
+5. **Half keys** when it is known why they swing more: .9 ms.
+6. **To be studied, since nothing promises to shorten them:** the material itself (.95), the scene's structure for rays (.61), `hub_gear`'s blur (4.4 in that film), authors' effects (1.2 in `reading_room`).
+
+**Not answered:** 4K; one dense shape that changes, whose structure for rays would be needed at keys alone; how many more keys a grid costs that starts anew with each animation; the scene's word on what repeats (without it `wheel`'s kind of film swings badly, so A must not be the default for such scenes); and form A has never been timed as a whole in its final shape.
+
+**Where things are.** The trial: `pld-lit-kept` (`cpp/render/sky/tests/kept_main.cpp`, its switches are explained at its top; `shaders/sky/study_*.slang`) on `scratch/lit-films`. It is a trial and not code to land: the finding by pixel and the verdict in the frame are what the finished form has to do otherwise (section 6).
