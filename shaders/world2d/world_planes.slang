@@ -280,23 +280,33 @@ struct Item {
 struct Nears {
     float at;
     float2 slope;    // by a pixel,
-    float2 past;     // by the radius of the lens,
-    float gains;     // and while the shutter is open
+    float gains;     // and while the shutter is open;
+    float disc;      // a plane's radius of the lens in pixels, 0 of a layer,
+    float2 widens;   // how that changes by a pixel,
+    float most;      // and the most of it
+    // Its radius where it meets what lies `d` behind it, from which it differs by so steep a slope.
+    float past(float d, float2 steeper) {
+        const float steep = dot(steeper, steeper);
+        const float2 to = steep > 0.0f ? (-d / steep) * steeper : float2(0.0f);
+        const float far = length(to), wide = most + 1.0f;
+        return clamp(disc + dot(widens, to) * (far > wide ? wide / far : 1.0f), -most, most);
+    }
 };
 Nears nearsOf(Item a, float2 q) {
-    if (a.mask != 0u) return {runningNear(a.which), float2(0.0f), float2(0.0f), runningNears(a.which)};
+    if (a.mask != 0u) return {runningNear(a.which), float2(0.0f), runningNears(a.which), 0.0f, float2(0.0f), 0.0f};
     uint4* P = planeOf(a.which);
     const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
     const float4 disc = asfloat(P[PLANE_DISC / 4]);
-    return {linear(far, q), far.xy, far.xy * clamp(linear(disc.xyz, q), -disc.w, disc.w), linear(gainsOf(P), q)};
+    return {linear(far, q), far.xy, linear(gainsOf(P), q), linear(disc.xyz, q), disc.xy, disc.w};
 }
 // How far off one thing is before another, over how far they may come to one another in the pixel's looks: from 1 on it is in
 // front in all, and from -1 down behind.
 float ahead(Nears a, Nears b) {
-    const float2 slope = a.slope - b.slope, past = a.past - b.past;
+    const float2 slope = a.slope - b.slope;
     const float d = a.at - b.at, gains = a.gains - b.gains;
+    const float past = length(slope) * abs(a.most > 0.0f ? a.past(d, slope) : b.past(d, slope));
     // The farthest of the pixel's corners, the lens's rim and the shutter's ends.
-    const float reach = length(past) + 0.5f * (abs(slope.x) + abs(slope.y) + abs(gains));
+    const float reach = past + 0.5f * (abs(slope.x) + abs(slope.y) + abs(gains));
     return reach > 1e-6f * abs(d) ? clamp(d / reach, -1.0f, 1.0f) : d > 0.0f ? 1.0f : -1.0f;
 }
 // Of the two parts of a look's own small square that two things cover, what they cover both. As if they had nothing to do with one
@@ -603,7 +613,7 @@ struct Planes {
         const uint word = words[items[i].which];
         if (int(lowOf(word)) > int(k)) return 1.0f;
         if (highOf(word) <= k) return -1.0f;
-        const Nears layer = {runningNear(k), float2(0.0f), float2(0.0f), runningNears(k)};
+        const Nears layer = {runningNear(k), float2(0.0f), runningNears(k), 0.0f, float2(0.0f), 0.0f};
         return ahead(nearsOf(items[i], float2(pixel)), layer);
     }
     // Whether all that is open lies before layer k, and nothing of it waits for a figure: 1; all behind it: 2; else 0.
@@ -697,7 +707,7 @@ struct Planes {
                     first = packHalf2(mean, mean);
                     const Nears b = nearsOf(items[kinds[i]], q);
                     const float gains = b.gains - runningNears(a.which), d = b.at - runningNear(a.which), steep = dot(b.slope, b.slope);
-                    const float reach = sqrt(dot(b.past, b.past) + (1.0f / 3.0f) * (steep + gains * gains));
+                    const float past = b.past(d, b.slope), reach = sqrt(steep * past * past + (1.0f / 3.0f) * (steep + gains * gains));
                     const float f = clamp(reach > 0.0f ? discUpTo(d / reach) : 0.5f, 1e-3f, 1.0f - 1e-3f), deep = reach / sqrt(max(steep, 1e-30f)) + 1.0f;
                     if (steep > 0.0f && deep < 1024.0f) {
                         LayerCover<TURNS, BLURS> of;
