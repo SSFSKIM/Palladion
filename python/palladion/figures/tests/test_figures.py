@@ -88,11 +88,11 @@ def with_pictures(path, material: dict, *pictures):
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="a texture is read by ffmpeg")
 def test_a_skin_has_the_relief_and_the_shine_of_its_file(tmp_path):
     y, x = np.mgrid[:32, :32]
-    shine, relief = np.stack([0 * x, 100 + 4 * x, 255 * (x > 15)], 2), np.stack([128 + 0 * x, 128 + 0 * x, 255 + 0 * x], 2)
+    shine, relief = np.stack([0 * x, 100 + 4 * x, 255 * (x > 15)], 2), np.stack([128 + 0 * x, 200 + 0 * x, 230 + 0 * x], 2)
     material = dict(pbrMetallicRoughness=dict(baseColorFactor=[.8, .6, .5, 1], roughnessFactor=.5, metallicRoughnessTexture=dict(index=0)), normalTexture=dict(index=1))
     F = Figure(str(vrm.Source(with_pictures(small(tmp_path / "small.vrm"), material, shine, relief)).write(tmp_path / "small")))
     look = F.file.looks["face"]
-    assert np.allclose(F.file.pictures[look["rough"]], shine[..., 1] / 2, atol=1.5) and set(np.unique(F.file.pictures[look["metal"]])) == {0, 255} and F.file.pictures[look["normal"]].shape == (32, 32, 3)
+    assert np.allclose(F.file.pictures[look["rough"]], shine[..., 1] / 2, atol=1.5) and set(np.unique(F.file.pictures[look["metal"]])) == {0, 255} and tuple(F.file.pictures[look["normal"]][3, 3]) == (128, 200, 230)  # as `P.Model` has it
     s = P.Scene()
     s.add(who := P.Figure(str(tmp_path / "small"), alive=0))
     assert {m.kind for m in next(n for n in lighting.preorder(who.node) if getattr(n[0], "maps", ()))[0].maps} == {"metal_rough", "normal"}
