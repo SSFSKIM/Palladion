@@ -1537,9 +1537,29 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         why = "module '" + mod.id + "' has no Metal Shading Language";
     } else {
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
-        ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
+        // MEASUREMENT ONLY (never lands). PALLADION_GPU_ARM=relaxed: every library in the relaxed mode. PALLADION_GPU_MSL_DIR:
+        // a module's text from <dir>/<id with dots>.metal where there is one. PALLADION_GPU_MSL_DUMP: each text that is compiled.
+        std::string text = mod.msl, file = mod.id;
+        for (size_t at; (at = file.find("::")) != std::string::npos;) file.replace(at, 2, ".");
+        for (char& c : file) if (c == '/' || c == ' ') c = '_';
+        static const char* const armName = std::getenv("PALLADION_GPU_ARM");
+        static const bool relaxedArm = armName && std::strcmp(armName, "relaxed") == 0;
+        if (const char* dir = std::getenv("PALLADION_GPU_MSL_DIR"))
+            if (NSString* other = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"%s/%s.metal", dir, file.c_str()]
+                                                            encoding:NSUTF8StringEncoding
+                                                               error:nil]) {
+                text = other.UTF8String;
+                std::fprintf(stderr, "[gpu] measurement arm: %s from a file\n", mod.id.c_str());
+            }
+        if (const char* dir = std::getenv("PALLADION_GPU_MSL_DUMP"))
+            [[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]
+                writeToFile:[NSString stringWithFormat:@"%s/%s.metal", dir, file.c_str()]
+                        atomically:YES
+                          encoding:NSUTF8StringEncoding
+                             error:nil];
+        ld.source = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
         MTLCompileOptions* co = [MTLCompileOptions new];
-        co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+        co.mathMode = relaxedArm ? MTLMathModeRelaxed : MTLMathModeSafe;  // results must not depend on reassociation
         co.preserveInvariance = YES;
         // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
         // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,
@@ -1601,6 +1621,8 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "': module '" + mod.id + "' has no compute entry '" + d.entry + "'";
         return nullptr;
     }
+    static const bool named = std::getenv("PALLADION_GPU_PIPELINES") != nullptr;
+    if (named) std::fprintf(stderr, "[gpu] pipeline %s: %s\n", d.label.c_str(), mod.id.c_str());
     id<MTLLibrary> lib = library(mod, error);
     if (!lib) {
         error = "compute pipeline '" + d.label + "': " + error;
@@ -1651,6 +1673,8 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
         error = "render pipeline '" + d.label + "': module '" + mod.id + "' lacks its entry points";
         return nullptr;
     }
+    static const bool named = std::getenv("PALLADION_GPU_PIPELINES") != nullptr;
+    if (named) std::fprintf(stderr, "[gpu] pipeline %s: %s\n", d.label.c_str(), mod.id.c_str());
     id<MTLLibrary> lib = library(mod, error);
     if (!lib) {
         error = "render pipeline '" + d.label + "': " + error;
@@ -1722,6 +1746,8 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
         error = what + ": module '" + mod.id + "' has no tile entry '" + d.entry + "'";
         return nullptr;
     }
+    static const bool named = std::getenv("PALLADION_GPU_PIPELINES") != nullptr;
+    if (named) std::fprintf(stderr, "[gpu] pipeline %s: %s\n", d.label.c_str(), mod.id.c_str());
     id<MTLLibrary> lib = library(mod, error);
     if (!lib) {
         error = what + ": " + error;
