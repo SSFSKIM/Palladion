@@ -64,6 +64,18 @@ def nearing(a, b, least=1e-3):
     return ratio(lambda x, y: X.log(X.lift(x) / y), b, a)
 
 
+def turning(share, a, b):
+    """How far along the straight way from a point `a` away to one `b` away it is, of what is seen from there to turn from the
+    one to the other: `share` of the turn done. Going evenly along the way itself, the turn would nearly all come last where the
+    end is much nearer."""
+    if not any(map(is_expr, (share, a, b))):
+        return share if not 0 < share < 1 or a == b else share * a / (share * a + (1 - share) * b)
+    if a is b:
+        return share
+    there = mul(share, a)
+    return X.where(X.minimum(share, sub(1.0, share)) > 0.0, there / X.maximum(add(there, mul(sub(1.0, share), b)), 1e-300), share)
+
+
 def by_ratio(end, times, share):
     """What goes to the distance `end`, the logarithm of whose ratio to the first is `times`, by equal ratios in equal
     shares, so that a flight through powers of ten takes as long for each: `end` itself at 1."""
@@ -293,4 +305,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["beside", "between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "level", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "towards", "turned_aside", "up_at", "wrapped"]
+__all__ = ["beside", "between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "level", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "towards", "turned_aside", "turning", "up_at", "wrapped"]

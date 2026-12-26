@@ -192,14 +192,14 @@ class Course:
         to_place, to_turn, to_up = (v and tuple(map(given, v)) for v in (m._to_place, m._to_turn, m._to_up))
         to_home, goes = None if m._to_home is None else given(m._to_home), m._by and tuple(map(given, m._by))
 
-        def go(value, given, times=None):
+        def go(value, given, times=None, share=own):
             """`times`: of what goes with a distance that goes by ratio, the logarithm of that."""
             end, by = given
             if by:
                 return add(value, mul(own, end))
             then = m._when_it_ends(value, running) if running else value
             left = 0.0 if then is value else L.sub(value, then)
-            way = add(then, mul(own, L.sub(end, then))) if times is None else add(
+            way = add(then, mul(share, L.sub(end, then))) if times is None else add(
                 end, mul(L.left_by_ratio(own, times), L.sub(then, end)))
             return add(way, left)
 
@@ -245,7 +245,11 @@ class Course:
                         "it, or give `look_at` in the same animation", m.site)
             times = L.nearing(away, near)
         if looks:
-            n = replace(n, target=tuple(go(t, end, times) for t, end in zip(s.target, looks)))
+            share = own
+            if n.place is not None and to_place is None:  # one that stays turns, and evenly, however far the one is and the other
+                share = L.turning(own, *(L.ratio(X.sqrt, L.dot(v, v)) for v in (
+                    tuple(map(L.sub, to, n.place)) for to in (n.target, [end for end, _ in looks]))))
+            n = replace(n, target=tuple(go(t, end, times, share) for t, end in zip(s.target, looks)))
             if s.place is None and to_place is None:
                 n = replace(n, came=L.sub(n.came, L.dot(tuple(map(L.sub, n.target, s.target)), back)))
         if to_place is not None or to_turn is not None:
