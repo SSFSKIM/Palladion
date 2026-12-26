@@ -26,11 +26,12 @@
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
-// BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
+// BLUR is [--shutter-angle DEGREES] [--shutter-steps N] [--moving-places NAME]. --shutter-angle draws motion blur of that shutter length, 1 to
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
 // whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
 // neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
-// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
+// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
+// where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -167,7 +168,9 @@ const char* kUsageText =
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n";
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
+    "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
+    "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -183,6 +186,7 @@ struct Args {
   std::uint32_t bits = 0;  // master, chunks; 0: the preset's
   std::string output_transform;  // master, chunks; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
+  std::string moving_places;  // empty: the preset's
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -274,6 +278,11 @@ Args parse(int argc, char** argv) {
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--shutter-angle") a.shutter_angle = up_to(360, value(), s);
     else if (s == "--shutter-steps") a.shutter_steps = up_to(8, value(), s);
+    else if (s == "--moving-places") {
+      a.moving_places = value();
+      if (!palladion::ir::moving_places_of(a.moving_places))
+        throw Usage("--moving-places takes one of " + std::string(palladion::ir::kMovingPlacesNames) + ", got " + a.moving_places);
+    }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
@@ -406,7 +415,7 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str());
 }
 
 fs::path project_of(const fs::path& p) {
@@ -551,7 +560,7 @@ int chunks(cli::Client& c, const Args& a, const fs::path& cache_root) {
   }
   o.preset = a.preset, o.look = a.look, o.sink = a.sink, o.width = a.width, o.height = a.height;
   o.shutter_angle = a.shutter_angle, o.shutter_steps = a.shutter_steps, o.bits = a.bits;
-  o.output_transform = a.output_transform;
+  o.output_transform = a.output_transform, o.moving_places = a.moving_places;
   o.cache = a.cache, o.cache_write = a.cache_write;
   if (a.cache) o.store = cache_root / "chunks";
   o.out = fs::absolute(a.out).lexically_normal();
@@ -791,7 +800,7 @@ int main(int argc, char** argv) {
       m.build_id = a.expected_build;
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
-      m.output_transform = a.output_transform;
+      m.output_transform = a.output_transform, m.moving_places = a.moving_places;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
       m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;

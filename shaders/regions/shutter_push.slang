@@ -15,6 +15,10 @@ struct Params {
     float range[2];   // with given views: draw_code.slang's, of each
     float4 depth;     // and what makes its raster's depth of a distance (view3d::raster_depth)
     float4 time[2];   // each view's instant, and from where to where it is looked up: of the shutter's 0 to 1
+    // One look at the mean of a pixel's light is its picture where that light lies no farther apart than this (alike.slang), and wherever
+    // what is seen goes more than `slow` px while the shutter is open: schema::MovingPlaces.
+    float apartOnScreen, slow;
+    float unused[2];
 };
 static const uint LAYERED = 1u;  // the views have a transparent layer
 // The empty background, one colour wherever it is read, goes along with whatever else a tile has: where one view is all there

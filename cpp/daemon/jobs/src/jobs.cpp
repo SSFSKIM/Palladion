@@ -216,6 +216,14 @@ void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   settings.view_transform = view;
 }
 
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string asked = s && s->moving_places() ? s->moving_places()->str() : "";
+  if (asked.empty()) return;
+  const ir::MovingPlacesName* const named = ir::moving_places_of(asked);
+  if (!named) throw JobError("no moving places \"" + asked.substr(0, 40) + "\": " + std::string(ir::kMovingPlacesNames));
+  settings.moving_places = named->id;
+}
+
 ir::OutputTransform output_name(const W::RenderSettings* s) {
   const std::string output = s && s->output_transform() ? s->output_transform()->str() : "";
   if (output.empty()) return ir::OutputTransform::Srgb;
@@ -234,7 +242,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool open
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
       name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
-        set_shutter(p, s), set_look(p, s);
+        set_shutter(p, s), set_look(p, s), set_moving_places(p, s);
         if (opening) eval::choose_shutter(p, 1, 0);
       });
   if (!preset) throw JobError("preset " + name + ": " + error);
