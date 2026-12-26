@@ -58,8 +58,9 @@ bool bentTo(Scattering s, float2 at, out Scattering o) {
     o.normal = normalize(n), o.nv = viewCosine(o.normal, o.toEye);
     return true;
 }
-// The `i`th place of `n`, a power of two: no two in one row or column of n.
+// The `i`th place of `n`, a power of two, from a pixel's middle: no two in one row or column of n; of 4 the raster's own samples'.
 float2 placeIn(uint i, uint n) {
+    if (n == 4u) return kSurfaceSamples[i] - .5;
     const uint turned = reversebits(i) >> (32u - firstbithigh(n));
     return (float2(float(i), float(turned)) + .5) / float(n) - .5;
 }
