@@ -108,7 +108,7 @@ def test_colour_by_a_scale(tmp_path):
     s.color_scale, s.roughness, s.base_color = scale, 1.0, (0.0, 0.0, 0.0)
     c = camera()
     c.vertical_fov = 2 * math.atan(0.5)  # 3 units high, and 5.33 wide
-    _, picture, _ = draw(tmp_path, Group(scale), s, sun(), c, size=WIDE)
+    _, picture, _ = draw(tmp_path, Mobject(Group(scale)), s, sun(), c, size=WIDE)
     lit = encoded(2 / math.pi)
     for x, want in {-1.0: green, 0.05: red, 0.9: red, 1.1: blue, 2.5: blue}.items():
         assert np.allclose(at_x(picture, x, 8 / 3), np.array(want) * lit, atol=1e-4), x

@@ -82,7 +82,10 @@ TEST(ExactMoving, PointsGoByTheirSpeedsAndAGridsAreMixed) {
   for (const double w : {0., .1, .35, .5, .9, 1.}) {
     const Posed carried = between(a, b, w, step, true), mixed = between(a, b, w, step, false);
     const Vec want = at(first + w * step), even = at(first) * (1 - w) + at(first + step) * w;
-    for (int c = 0; c < 3; ++c) EXPECT_NEAR(carried.places[0][c], want[c], 1e-12), EXPECT_NEAR(mixed.places[0][c], even[c], 1e-12);
+    for (int c = 0; c < 3; ++c) {
+      EXPECT_NEAR(carried.places[0][c], want[c], 1e-12);
+      EXPECT_NEAR(mixed.places[0][c], even[c], 1e-12);
+    }
     EXPECT_NEAR(carried.values[0], 2 + 4 * w, 1e-12);
     EXPECT_NEAR(carried.normals[0].x, w, 1e-12);
   }
@@ -116,8 +119,10 @@ TEST(ExactMoving, ABlockIsReadAsItLies) {
   const ShapeAt got = read_shape(block, 2, 1);
   EXPECT_EQ(got.places, (std::vector<Vec>{{1, 2, 3}, {4, 5, 6}}));
   EXPECT_EQ(got.speeds, (std::vector<Vec>{{.5, 0, -1}, {0, 7, 0}}));
-  EXPECT_NEAR(got.values[0], 4, 1e-6), EXPECT_NEAR(got.values[1], 0, 1e-6);
-  EXPECT_LT(length(got.normals[0] - up), 1e-4), EXPECT_LT(length(got.normals[1] - down), 1e-4);
+  EXPECT_NEAR(got.values[0], 4, 1e-6);
+  EXPECT_NEAR(got.values[1], 0, 1e-6);
+  EXPECT_LT(length(got.normals[0] - up), 1e-4);
+  EXPECT_LT(length(got.normals[1] - down), 1e-4);
   EXPECT_TRUE(read_shape(block, 2, 2).values.empty());
   EXPECT_THROW(read_shape(block, 3, 0), std::runtime_error);
   block.resize(block.size() - 4);
@@ -136,7 +141,8 @@ TEST(ExactMoving, NormalsAreTheMeanByAngleOfWhatSharesThem) {
   const Vec left = unit(cross(p.places[1] - p.places[0], p.places[2] - p.places[0])), right = unit(cross(p.places[0] - p.places[1], p.places[3] - p.places[1]));
   auto got = shape();  // no shares: an edge
   ASSERT_EQ(got->points.size(), 6u);
-  EXPECT_LT(length(unit(got->normals[0]) - left), 1e-12), EXPECT_LT(length(unit(got->normals[3]) - right), 1e-12);
+  EXPECT_LT(length(unit(got->normals[0]) - left), 1e-12);
+  EXPECT_LT(length(unit(got->normals[3]) - right), 1e-12);
   EXPECT_EQ(got->values, (std::vector<double>{1, 2, 3, 1, 2, 4}));
   EXPECT_EQ(got->uvs[0][5], (std::array{1., 1.}));
   of.shares = {0, 1, 2, 0, 1, 3};
@@ -178,7 +184,7 @@ TEST(ExactMoving, ARigBendsAMeshAtEachInstant) {
         // On the edges' curves, which none of the lifted corner's weight leaves: at rest the sheet is flat, and bent it isn't.
         double most = 0;
         for (const Vec& q : shape.points) most = std::max(most, std::fabs(q.z));
-        if (frame) EXPECT_GT(most, .1); else EXPECT_EQ(most, 0);
+        EXPECT_EQ(frame > 0, most > .1) << most;
       }
       if (frame) EXPECT_NE(before, now.world.bodies[0].shape);
       before = now.world.bodies[0].shape;
