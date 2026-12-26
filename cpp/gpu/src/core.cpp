@@ -7639,7 +7639,7 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
         text += (probeLabels && s < probeLabels->slots.size() ? probeLabels->slots[s] : std::string("?")) + " [" + name(f) + " .. " + name(l) + "]\n";
     }
     std::fputs(text.c_str(), stderr);
-    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] == '3' && g.passes.size() > 12) std::_Exit(0);  // the figures alone: nothing is drawn
+    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] == '3' && g.passes.size() > 60) std::_Exit(0);  // the figures alone: nothing is drawn
 }
 
 std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
