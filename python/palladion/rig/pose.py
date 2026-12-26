@@ -80,8 +80,10 @@ class Controls:
         are meant by their names, and so by a copy's pose for the copy's. `"sit"` alone is how the figure stands in its drawings of that name (`stances`), and what is
         said `beside` it is from there: a turn and a shift are so much more, a stretch so many times what it is, a place and a drawing as said."""
         if isinstance(says, str) and says in self.stances:
-            out = dict(self.stances[says])
-            for c, v in self.told({**(beside or {}), **more}, _number, figure).items():
+            more = self.told({**(beside or {}), **more}, _number, figure)
+            placed = {c[0] for c in more if c[1] == "reach"}  # where a hand or a foot is is said as a whole
+            out = {c: v for c, v in self.stances[says].items() if not (c[0] in placed and is_place(c[1]))}
+            for c, v in more.items():
                 out[c] = v if c not in out or not isinstance(c[1], str) or c[1] not in _REST else out[c] * v if c[1] == "stretch" else out[c] + v
             return Pose(out, self, figure)
         if beside is not None:
@@ -120,7 +122,7 @@ class Controls:
                     out.update(self._drawing(part, v, number))
                 continue
             if name in self.drawings:
-                if name not in self.skeleton.rest:
+                if name not in self.skeleton.rest or v is None and name in self.left:
                     out.update(self._drawing(name, v, number))
                     continue
                 # What lies on a joint may be called as it: an angle is the joint's, and what is no angle and no stretch is the drawing's.

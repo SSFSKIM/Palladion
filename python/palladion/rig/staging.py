@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import reduce
 from typing import Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -39,12 +40,10 @@ from .views import DOWN, FACES, Views
 ALL = "drawing"
 #: How long before its moment a drawing that a pose names begins to come, in seconds.
 COMES = .2
-#: How sure it has to be that two drawings show the same for the paint of the one to go over into the other's; else both would be seen at once, and the one takes the other's place.
-SURE = .45
-#: And how far apart, of their size, the two may have what is marked in both, an eye, for that: else there would be two of it for a moment.
-MISSES = .02
 #: Where more than this share of two drawings has no place in the other however they are bent, a drawing is missing between them.
 APART = .4
+#: By which share of the way to its place on the ground a foot is held out of the ground.
+SOON_DOWN = .1
 
 
 class Staged(NamedTuple):
@@ -70,6 +69,17 @@ class Ending:
     under: tuple | None = None
 
 
+class Declared(NamedTuple):
+    """What was said of a stance: the places its drawings show; the pose they were made for, by its controls, where that was said; the joints that alone count for how near the figure is to it; how
+    far it is good; and from which side it is seen, None from where the figure was drawn. From it follows how all of the figure stands there (`Stages._stances`)."""
+
+    places: dict
+    pose: dict | None
+    by: tuple[str, ...] | None
+    good: float | None
+    turn: float | None
+
+
 class Farthest(NamedTuple):
     """A moment of an act at which a figure is far from all that it was drawn in: at which second, `far` from the nearest stance as a share of the figure's size, by
     how its bones lie, which that is (None: its own drawing), where its joints are then, as `drawn` takes them, and how it is turned, of one that turns."""
@@ -85,16 +95,17 @@ class Stages:
     """A figure's stances and what of it is drawn in them; a part of `figure.Rig`."""
 
     def _begin_stances(self) -> None:
-        self._stances: dict[str, Stance] = {}
+        self._declared: dict[str, Declared] = {}
+        self._solved: dict[str, Stance] | None = None  # how all of the figure stands in each, until it has another joint or mark
         self._staged: dict[str, Staged] = {}
-        self._staged_on: dict[str, object] = {}  # and what each lies on
+        self._goes_with: dict[str, set] = {}  # and the joints and marks by which its drawings bend
         self._of_sides: dict[str, dict[str, list]] = {}  # of a figure that turns: what is on the left limb and on the right one, and what keeps its place in the order of painting
         self._choosers: dict[str, Chooser] = {}
-        self._stands: Chooser | None = None  # how near the figure is to each of them, by which its marks go
+        self._stands: dict[bool, Chooser] = {}  # how near the figure is to each of those it is posed in, by which its marks go, and to each side it is seen from (True)
         self._moved_by: dict[tuple, tuple] = {}  # of a way of bending in a stance: the joints it goes by, and how far past the last of them
         self._views: Views | None = None  # where its joints are in depth, of one that is drawn from other sides too
         self._flat: dict[str, tuple] = {}  # where they are in the plane in which it is posed, and how far turned
-        self._sides: dict[tuple, float] = {}  # of a way of bending: how far the figure is turned in the drawing that it bends
+        self._sides: dict[tuple, tuple] = {}  # of a way of bending, of one that turns: how far round its paint has gone from where it was drawn, and the joints and marks that it goes by
         self._facing: Pair | None = None  # the sine and the cosine of its turn
         self._went: tuple | None = None  # how far it has gone over the paper on its feet, and how far on these alone
         self._found: dict[tuple, Over] = {}  # of a part and two of its stances: how its drawings go over into one another
@@ -119,41 +130,93 @@ class Stages:
         Say this of all its sides before any part is added."""
         if not isinstance(name, str) or not name:
             raise TypeError(f"drawn: the stance is called by a name, not {name!r}")
-        if name in self._stances:
+        if name in self._declared:
             raise ValueError(f"drawn: the figure has a stance {name!r} already")
         if name in self._controls.names():
             raise ValueError(f"drawn: {name!r} is something of the figure already: a pose would not say which it means")
         if isinstance(places, Mobject):
             places = dots(places, None)
-        by = None
+        if good is not None and not 0 < good < 1:
+            raise ValueError(f"drawn({name!r}, good=...): the share of the way to the next stance up to which its drawings are good, between 0 and 1, not {good!r}")
+        by = pose = None
         if isinstance(made_for, Mapping):
             if turn is not None:
                 raise ValueError(f"drawn({name!r}, turn=..., made_for=...): what is drawn from another side is of the figure standing as in its first drawing: leave out made_for=")
             by = tuple(dict.fromkeys(j for n in made_for for j in self._controls.named(n)))
-            places = self._places_in(name, made_for) | dict(places or {})
+            pose, places = self._made_for(name, made_for), places or {}
         elif made_for is not None:
             by = tuple(j for n in ([made_for] if isinstance(made_for, str) else made_for) for j in self.skeleton.find(n))
         if places is None:
             raise ValueError(f"drawn({name!r}): say where the joints are in these drawings, `{{\"hips\": (0, .5), ...}}`, or for which pose they were made, `made_for={{\"right elbow\": 1.8}}`")
         there = {**self.skeleton.rest, **self._marks}
         places = {a: p for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
-        try:
-            legs = self.limbs.legs
-        except ValueError:
-            legs = ()
         if turn is not None:
-            self._drawn_from(name, places, turn)
-        else:
-            self._stances[name] = stance(name, self.skeleton, places, self._marks_on(), by, good, legs)
-        self._stands = None
-        poses = {n: self._pose_in(n) for n in self._stances}
+            self._drawn_from(name, places, turn, good)
+        self._declared[name] = Declared(places, pose, by, good, turn)
+        self._forget_stances()
+        try:
+            poses = {n: self._pose_in(n) for n in self._stances}
+        except Exception:
+            del self._declared[name]
+            self._forget_stances()
+            raise
         every = [c for c in dict.fromkeys(c for p in poses.values() for c in p) if isinstance(c[1], str) and c[1] != "soft"]
         # What one of them says the others say too: from lying to sitting a paw comes back to where it stands.
         self._controls.stances = {n: {**{c: self._controls.value_at_rest(c) for c in every}, **p} for n, p in poses.items()}
         return self
 
-    def _places_in(self, name: str, pose: Mapping) -> dict:
-        """Where a pose has the joints that it moves."""
+    @property
+    def _stances(self) -> dict[str, Stance]:
+        """How all of the figure stands in the drawings of each stance, as it is made by now: worked out when it is first asked for."""
+        if self._solved is None:
+            try:
+                legs = self.limbs.legs
+            except ValueError:
+                legs = ()
+            marks, s, self._solved = self._marks_on(), self.skeleton, {}
+            for n, d in self._declared.items():
+                posed = None if d.pose is None else s.placed(Moves.said(d.pose), np)
+                self._solved[n] = self._views.stance(n, marks) if d.turn is not None else stance(n, s, d.places, marks, d.by, d.good, legs, posed)
+        return self._solved
+
+    def _forget_stances(self) -> None:
+        """The figure has another stance or mark: how it stands in each is worked out anew, and what went by that."""
+        self._solved = None
+        gone = {id(v) for c in self._stands.values() for v in c.values}
+        self._stands, self._unsettled = {}, True
+        if gone:
+            self.trackers = tuple(t for t in self.trackers if id(t) not in gone)
+
+    def _on_ground(self, name: str, at: tuple) -> tuple:
+        """A foot that is put down is as high as it was said to be, and higher where a toe would go into the ground as it turns."""
+        turn = self._said.get((name, "turn"))
+        return at if turn is None else (at[0], X.maximum(at[1], self._goes[1] + self._over_ground(name, self.skeleton.side[name] * turn.node.read("value", 0))))
+
+    def _over_ground(self, name: str, turned):
+        """How high a foot is at least that is `turned`, so that neither it nor a toe is below where any drawing has it."""
+        s, c, k = self.skeleton, X.cos(turned), X.sin(turned)
+        at = [np.subtract(s.rest[j], s.rest[name]).tolist() for j in s._down(name)]
+        stood = [(s.rest[name][1], 0.0), *((st.rest[name][1], st.turn[name]) for st in self._stances.values() if st.view is None and name in st.told)]
+        return reduce(X.maximum, [min(y + math.sin(a) * u + math.cos(a) * v for y, a in stood) - (k * u + c * v) for u, v in at])
+
+    def _longer(self, leg: Sequence[str], says: Mapping, y):
+        """How high a leg's own angles have its foot, which is at `y`: a leg that is on the way to be as long as it is drawn in a stance doesn't push its foot into the ground."""
+        foot = leg[-1]
+        if (foot, ("on", GROUND)) not in self._said or not any(c[1] == "stretch" for c in says):
+            return y
+        short = self.skeleton.placed(Moves.said({c: v for c, v in says.items() if c[1] != "stretch"}))[foot]
+        return X.maximum(y, X.minimum(short.y, self._over_ground(foot, short.turn)))
+
+    def _until_put_down(self, held: dict) -> None:
+        """While a foot goes over from where its leg has it to a place on the ground, or back, no toe goes into the ground either. Of one that goes to no such place just then nothing is changed."""
+        for name in [n for n in held if (n, ("on", GROUND)) in self._said]:
+            r, (x, y) = held[name], held[name].to
+            goes = self._said[name, "reach"].node.read("value", 0) * self._said[name, ("on", GROUND)].node.read("value", 0)
+            low = self._goes[1] + self._over_ground(name, self.skeleton.side[name] * (0.0 if r.turn is None else r.turn))
+            held[name] = replace(r, to=(x, y + X.clip(goes / SOON_DOWN, 0.0, 1.0) * (X.maximum(y, low) - y)))
+
+    def _made_for(self, name: str, pose: Mapping) -> dict:
+        """The controls of a pose that drawings are made for."""
         said, s = dict(self.pose(pose)), self.skeleton
         if odd := next((c for c in said if c[0] not in s.rest or c[1] not in ("turn", "swing", "stretch", "x", "y")), None):
             raise ValueError(f"drawn({name!r}, made_for=...): a drawing is made for how the joints are turned, not for {odd[0]!r}: say where they are in it, {{\"hips\": (0, .5), ...}}")
@@ -164,10 +227,9 @@ class Stages:
             feet = []
         if odd := next((f for f in feet if math.dist(at[f][:2], s.rest[f]) > 1e-6 and not any(c[0] in _leg(s, f) for c in said)), None):
             raise ValueError(f"drawn({name!r}, made_for=...): the feet stay where they stand while the body moves, so the legs bend: say where {odd!r} and the knees are, {{\"right knee\": (.6, .5), ...}}")
-        moved = {j for j, p in at.items() if math.dist(p[:2], s.rest[j]) > 1e-9}
-        return {j: at[j][:2] for j in s.order if j in moved or any(s.parent[k] == j for k in moved) or (j, "turn") in said}
+        return said
 
-    def _drawn_from(self, name: str, places: Mapping, turn: float) -> None:
+    def _drawn_from(self, name: str, places: Mapping, turn: float, good: float | None) -> None:
         """A stance that is seen from another side."""
         if self._staged:
             raise ValueError(f"drawn({name!r}, turn=...): where the figure's joints are in depth follows from all its sides: say them before `add` puts its first drawings on it")
@@ -178,8 +240,7 @@ class Stages:
             self._controls.view = self._views.own
             self._facing = self._own(Pair(self.skeleton.profile, 0.0))
             self._flat = {j: (self._own(Pair(*at)), self._own(ValueTracker(0.0))) for j, at in self.skeleton.rest.items()}
-        self._views.tell(name, turn, {n: (float(p[0]), float(p[1])) for n, p in places.items()})
-        self._stances |= {n: self._views.stance(n, self._marks_on()) for n in self._views.said}
+        self._views.tell(name, turn, {n: (float(p[0]), float(p[1])) for n, p in places.items()}, good)
 
     def _marks_on(self) -> dict:
         return {n: (m.at, m.by) for n, m in self._marks.items()}
@@ -191,15 +252,17 @@ class Stages:
     def _pose_in(self, name: str) -> dict:
         """The controls that have the figure stand as in a stance. Its legs stand by themselves: a foot that is elsewhere there
         is put there, on the ground that the figure stands on, or, in the air, where it is from the hips."""
-        s, st = self.skeleton, self._stances[name]
+        s, st, d = self.skeleton, self._stances[name], self._declared[name]
         if st.view is not None:
             return {(TURN, "view"): st.view}
+        if d.pose is not None and not d.places:  # it is that pose, and nothing has to be found out
+            return dict(d.pose)
         says = pose_of(s, st)
         try:
             legs = self.limbs.legs
         except ValueError:
             return says
-        size, ground = float(np.ptp(list(s.rest.values()), axis=0).max()), min(s.rest[j][1] for leg in legs for j in s._down(leg[-1]))
+        ground = min(s.rest[j][1] for leg in legs for j in s._down(leg[-1]))
         for leg in legs:
             foot = leg[-1]
             if not any(j in st.told for j in leg if j != s.root) or foot not in st.told:
@@ -214,8 +277,6 @@ class Stages:
             if abs(st.turn[foot]) > 1e-6:
                 says[foot, "turn"] = s.side[foot] * _round(st.turn[foot])
             x, y = st.rest[foot]
-            if math.dist((x, y), s.rest[foot]) <= .02 * size:
-                continue
             hip, knee = leg[-3:-1]
             long = sum(math.dist(st.rest[b], st.rest[j]) for b, j in ((hip, knee), (knee, foot)))
             says |= {(foot, "reach"): 1.0, (foot, "soft"): float(np.clip(1 - math.dist(st.rest[hip], st.rest[foot]) / long, 1e-4, Reach.soft))}
@@ -246,7 +307,7 @@ class Stages:
         seconds = np.linspace(0, act.seconds, max(2, math.ceil(act.seconds * 24) + 1))
         stances = [self._stance(n) for n in (None, *self._stances)]
         # An arm that waves needs no drawing: what counts are the bones by which these drawings bend, and those that tell the stances apart.
-        by = {n for how, (names, *_) in self._moved_by.items() if how[0] in self._staged_on.values() for n in names}
+        by = {n for names in self._goes_with.values() for n in names}
         by = {c for n in by for c in (self._marks[n].by if n in self._marks else (n,))} | {n for c in self._choosers.values() for b in c.between.values() for pair in b.bones for n in pair}
         bones = [(s.parent[j], j) for j in s.order if s.parent[j] is not None and (j in by or not by) and s.bone(j) != (0, 0)]
         size = float(np.ptp(list(s.rest.values()), axis=0).max())
@@ -269,7 +330,7 @@ class Stages:
 
     # -- a part with a drawing for each ------------------------------------------------------
     def _by_stance(self, part) -> bool:
-        return isinstance(part, Drawings) and any(n in self._stances for n in part.names)
+        return isinstance(part, Drawings) and any(n in self._declared for n in part.names)
 
     def _through(self, on: str) -> tuple | None:
         """The joints and marks of a way that is said by them one after another, "neck chest right hip"; None for what is no such way."""
@@ -321,16 +382,16 @@ class Stages:
         """Puts a part on the figure that has a drawing for each of several stances, each bent from its own."""
         if name in self._staged or name in self._sets:
             raise ValueError(f"{name!r} has drawings already: give these a name of their own, `add(..., name=...)`")
-        own = [n for n in part.names if n not in self._stances]
+        own = [n for n in part.names if n not in self._declared]
         if len(own) > 1:
             raise ValueError(f"{part!r}: of the drawings {own[0]!r} and {own[1]!r} neither is called as a stance, so both would be of the figure as it was made; "
                              f"say `drawn({own[1]!r}, ...)`, how it stands there")
         if part._row is not None or part._keys is not None:
             raise ValueError(f"{part!r}: drawings of stances are bent by the figure's joints and marks; give them without along= and marks=")
-        it = Staged(part, part.names, tuple(n if n in self._stances else None for n in part.names))
+        it = Staged(part, part.names, tuple(n if n in self._declared else None for n in part.names))
         blend = part._each_by_itself()
         Posed.add(self, part)
-        self._staged[name], self._staged_on[name] = it, on
+        self._staged[name], self._goes_with[name] = it, set()
         if blend:
             self._add_blended(it, on, name, round)
         else:
@@ -357,6 +418,7 @@ class Stages:
         for n, st in zip(it.names, it.stances):
             drawn = [(h, _Drawn(*as_outline(curves[n], closed), M, t, h.node.widths)) for h, curves, closed, M, t in paths]
             ways.append(self._way_in(drawn, on, round, self._stance(st), it))
+            self._goes_with[name] |= {*self._moved_by[ways[-1]][0]}
         own = it.names[0]
         read = lambda v, i: v.node.read("value", i)  # noqa: E731
         values = [(share, 0.0, 0.0, share) for share in map(chooser.share_of, order[1:])]
@@ -382,8 +444,9 @@ class Stages:
         part, laid = it.part, {}
         for n, st in zip(it.names, it.stances):
             laid[st] = self._bends_in([part._ones[n]], on, round, self._stance(st), it)
+            self._goes_with[name] |= {*self._moved_by[laid[st][0]][0]}
             if self._views is not None:
-                self._sides[laid[st][0]] = self._views.of(self._stance(st))
+                self._sides[laid[st][0]] = 0.0, self._moved_by[laid[st][0]][0]
         chooser = self._choosers[name] = Chooser(self, it.stances)
         for n, st in zip(it.names, it.stances):
             one = part._ones[n]
@@ -392,14 +455,17 @@ class Stages:
             a, b = chooser.names[i], chooser.names[k]
             laid[a][2][b], laid[b][2][a], over = self._over(laid[a], laid[b], a, b)
             self._found[name, a, b] = over
-            if over.sure < SURE or over.missed > MISSES:
-                chooser.plain.add((i, k))
+            if over.lasts:
+                chooser.proven[i, k] = over.lasts
             if over.apart > APART:
                 self._say_missing(name, it, a, b, over)
         for (st, (how, paths, towards)) in laid.items():
             new, i = how, chooser.names.index(st)
             if towards:
                 new = self._goes_toward(how, paths, [(chooser.names.index(o), way, laid[o][0], halves) for o, (way, halves) in towards.items()], chooser, i)
+                if self._views is not None:
+                    gone = sum((chooser.much(i, chooser.names.index(o)) * self._round_by(name, st, o) for o in towards), 0.0)
+                    self._sides[new] = fold(gone), self._moved_by[how][0]
             names, tip, _ = self._moved_by[how]
             own = self._columns[how][0]
             own = own.first if isinstance(own, Added) else own
@@ -409,6 +475,10 @@ class Stages:
                 self._ends[name, st] = Ending(new, how, paths, names[-2:], own, share * share * (3.0 - 2.0 * share), [])
         if isinstance(on, str) and on in self._places:
             self._covers(on, laid)
+
+    def _round_by(self, name: str, a, b) -> float:
+        """How much farther round the drawing of the stance `a` has what a part shows than that of `b`."""
+        return self._found[name, a, b].round if (name, a, b) in self._found else -self._found[name, b, a].round
 
     def _over(self, a: tuple, b: tuple, of_a, of_b) -> tuple:
         """How the drawings of two stances go toward each other, each with how both are bent where they are halfway."""
@@ -481,8 +551,6 @@ class Stages:
         from .figure import _poses
 
         self._columns[new] = Joined(way, [to for _, to, *_ in towards], _poses(way), [halves for *_, halves in towards]), out
-        if how in self._sides:
-            self._sides[new] = self._sides[how]
         self._bend([(h, d) for h, d, _ in paths], new)
         return new
 
@@ -539,23 +607,26 @@ class Stages:
         return out
 
     def _off_there(self, mark: str) -> tuple:
-        """How far a mark is out of its place as the drawings of the stances have it, by how near the figure is to each."""
-        return self._by_stances("off", mark)
+        """How far a mark is out of its place on what carries it, as the drawings of the stances have it in which the figure is posed, by how near it is to each."""
+        return self._by_stances("off", mark, False)
 
-    def _by_stances(self, what: str, of: str) -> tuple:
+    def _by_stances(self, what: str, of: str, seen: bool) -> tuple:
+        """What the stances say of a joint or a mark, by how near the figure is to each: those it is posed in, or the sides it is `seen` from."""
         x = y = 0.0
-        if not any(of in getattr(st, what) for st in self._stances.values()):
+        if not any(any(getattr(st, what).get(of, ())) for st in self._stances.values() if (st.view is not None) is seen):
             return x, y
-        for i, n in enumerate(self._all_stances().names):
+        by = self._among(seen)
+        for i, n in enumerate(by.names):
             if (off := getattr(self._stance(n), what).get(of)) is not None and any(off):
-                share = self._stands.share_of(i)
+                share = by.share_of(i)
                 x, y = x + share * off[0], y + share * off[1]
         return x, y
 
-    def _all_stances(self) -> Chooser:
-        if self._stands is None:
-            self._stands = Chooser(self, (None, *self._stances))
-        return self._stands
+    def _among(self, seen: bool) -> Chooser:
+        """How near the figure is to each of the stances it is posed in, which may speak of different joints, or to each of the sides it is `seen` from."""
+        if seen not in self._stands:
+            self._stands[seen] = Chooser(self, (None, *(n for n, st in self._stances.items() if (st.view is not None) is seen)), beside=not seen)
+        return self._stands[seen]
 
     def _stands_now(self) -> tuple:
         """Where its joints are in the plane in which it is posed, how far what carries it is turned there, and to where the figure is turned."""
@@ -574,7 +645,7 @@ class Stages:
         s, v, turn = self.skeleton, self._views, self._turned_to()
         write(self._facing.node, "value", (X.sin(turn), X.cos(turn)))
         sine, cosine = (self._facing.node.read("value", i) for i in (0, 1))
-        self._all_stances().write(self, {})
+        self._among(True).write(self)
         gone = at
         if (TURN, "view") in self._said:  # it goes to where it is turned just then
             if self._went is None:
@@ -587,34 +658,34 @@ class Stages:
         out, root = {}, s.rest[s.root][0]
         for j, p in placed.items():
             forward = s.profile * (p.x - at[0] - root)
-            x, y = self._by_stances("out", j)
+            x, y = self._by_stances("out", j, True)
             place = root + gone[0] + forward * sine + v.across[j] * cosine + x, p.y - at[1] + gone[1] - DOWN * (forward - v.forward(j)) * cosine + y
             out[j] = Placed(*put("place", j, place), *put("angle", j, (s.profile * p.turn * sine,)))
         return out
 
     def _side_of(self, how) -> object:
-        return self._sides.get(how)
+        return how if how in self._sides else None
 
     def _lamp(self, how, lamp) -> tuple | None:
-        """As the figure is turned, a lamp is elsewhere for a drawing from one side than it was as that was drawn: turned about what carries the figure, by how far it is turned
-        from there. So the light of two sides agrees where the one takes the other's place."""
-        view = self._sides.get(how)
-        if view is None or (TURN, "view") not in self._said:
-            return super()._lamp(how, lamp)
+        """A figure that turns turns under its lamp, which stays where it is. The light on a drawing is worked out where that was drawn, and there its lamp is farther round by as much as its
+        paint has gone round from there (`passing.Over.round`), about the middle of the part. So where one side takes the other's place the two are lit alike."""
+        turned, names = self._sides.get(how, (None, ()))
+        if not isinstance(turned, X.Expr):
+            return super()._lamp(how, lamp) if turned is None else None
         a, b, c, d, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
         det = a * d - b * c
         det = X.where(abs(det) > 1e-12, det, 1.0)
+        middle = 0.0
         if lamp.far:
             u, v, w = (lamp.read("translation", k) for k in range(3))
             la, lb, lc, ld = (lamp.parent.read_world(i) for i in (0, 1, 4, 5))
-            u, v, middle = la * u + lc * v, lb * u + ld * v, (0.0, 0.0)
+            u, v = la * u + lc * v, lb * u + ld * v
         else:
             u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)
-            middle = tuple(self._places[self.skeleton.root].node.read("translation", i) for i in (0, 1))
-        aside, up, near = (d * u - c * v) / det - middle[0], (a * v - b * u) / det, w / self._size_seen()
-        by = self._turned_to() - view
-        k, s = X.cos(by), X.sin(by)
-        return fold(k * aside - s * near + middle[0]), fold(up), fold(s * aside + k * near)
+            middle = sum(self._places[n].node.read("translation", 0) for n in names) / len(names)
+        aside, up, near = (d * u - c * v) / det - middle, (a * v - b * u) / det, w / self._size_seen()
+        k, s = X.cos(turned), X.sin(turned)
+        return fold(k * aside + s * near + middle), fold(up), fold(k * near - s * aside)
 
     def _of_a_side(self, part: Mobject, on, it: Staged | None = None) -> None:
         """Of two limbs the one that is nearer to us is before the body: where a figure turns round, what is on the one has the place in the order of painting that
@@ -644,19 +715,17 @@ class Stages:
 
     def _write_stances(self) -> None:
         """Which drawings are seen follows from how the figure stands and from what its poses say of them."""
-        if not self._staged:
-            return
-        if self._stands is not None and self._views is None:
-            self._stands.write(self, {})
+        if False in self._stands:
+            self._stands[False].write(self)
         read = lambda t: t.node.read("value", 0)  # noqa: E731
         for name, it in self._staged.items():
-            said: dict = {}
-            for part in (ALL, name):
+            words: list[dict] = [{}, {}]
+            for part, word in zip((ALL, name), words):
                 for n in self._controls.drawings[part]:
-                    st = n if n in self._stances else None
+                    st = n if n in self._declared else None
                     if (t := self._said.get((part, ("drawing", n)))) is not None and st in it.stances:
-                        said[st] = said.get(st, 0.0) + read(t)
-            self._choosers[name].write(self, said)
+                        word[st] = word.get(st, 0.0) + read(t)
+            self._choosers[name].write(self, words)
 
 
 def _leg(s, foot: str) -> tuple[str, ...]:

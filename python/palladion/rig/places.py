@@ -201,6 +201,8 @@ class Step:
 
     def __init__(self, own, spans):
         self.own, self.spans = own, spans
+        #: Whether it goes anywhere though it is as it was at every pose: up, and down again.
+        self.lifts = any(high for *_, high in spans)
         self.times, self.values, self.first = own.times, own.values, own.first
 
     def __call__(self, t):

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from itertools import groupby
 from typing import Iterable, Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -34,7 +35,7 @@ from .loose import Stage, bone
 from .paces import Legs
 from .passing import Joined, Mixture
 from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
-from .places import GROUND, is_place
+from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -97,6 +98,7 @@ class Rig(Stages, Sees):
         self._bending: list = []  # the paths it bends
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
         self._trunk, self._goes_by = Trunk.of_figure(self.skeleton), ()  # its body, which goes with the limbs it carries, and the values of that
+        self._on_marks: dict[tuple, tuple] = {}  # by marks: the way that what was drawn for the figure as it was made bends by these
         self._laid: dict[tuple, tuple] = {}  # along chains: the way that all of one lies on it, by what it was made for, and what lies there, as drawn
         self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
@@ -195,6 +197,8 @@ class Rig(Stages, Sees):
             self._places[n] = Mark(self, n, p)
         if self._on_body({*by}):
             self._body_values()
+        if self._declared:
+            self._forget_stances()
         self._controls.marks = tuple(self._marks)
         self._bind()
         self._unsettled = True
@@ -216,13 +220,22 @@ class Rig(Stages, Sees):
         if name is not None and (len(parts) > 1 or name in self._drawn or name in self.skeleton.chains or
                                  name in self._places and name != on and not isinstance(parts[0], Drawings)):  # an arm's drawings go by the hand's name
             raise ValueError(f"name={name!r}: " + ("a name is one part's" if len(parts) > 1 else "the figure has something of that name"))
-        if isinstance(on, str) and on not in self._places and on not in self.skeleton.chains and self._through(on) is None:
+        if not isinstance(on, str):
+            on = tuple(on)
+            for n in on:
+                if n not in self._places:
+                    self._unknown(n)
+        elif on not in self._places and on not in self.skeleton.chains and self._through(on) is None:
             self._unknown(on)
-        if staged := [m for m in parts if self._by_stance(m)]:
-            for m in staged:
-                self._add_staged(m, on, name or f"{on if isinstance(on, str) else next(iter(on))} drawing", round)
-            if parts := [m for m in parts if not any(m is x for x in staged)]:
-                self.add(*parts, on=on, round=round)
+        if any(map(self._by_stance, parts)):  # each in its turn: what is given later lies over what is given before
+            for staged, them in groupby(parts, self._by_stance):
+                if not staged:
+                    self.add(*them, on=on, round=round)
+                    continue
+                for m in them:
+                    self._add_staged(m, on, name or f"{on if isinstance(on, str) else on[0]} drawing", round)
+                    if isinstance(on, str) and on not in self._places:
+                        self._along_chain.setdefault(on, []).append(m)
             return self
         if isinstance(on, str) and on in self._places:
             if limbs := [m for m in parts if isinstance(m, Limb)]:
@@ -233,11 +246,7 @@ class Rig(Stages, Sees):
             self._add_bent(parts, on, round)
             self._along_chain.setdefault(on, []).extend(parts)
         else:
-            names = tuple(on)
-            for n in names:
-                if n not in self._places:
-                    self._unknown(n)
-            self._add_bent(parts, names)
+            self._add_bent(parts, on)
         for m in parts:
             if isinstance(m, Drawings):
                 self._poses_drawings(m, name or (on if isinstance(on, str) and on in self._places else None))
@@ -455,9 +464,8 @@ class Rig(Stages, Sees):
     def _by_marks(self, names: tuple[str, ...], st=None) -> tuple:
         if st is not None and st.view is not None and sum(n in st.told for n in names) >= 2:  # what is hidden from there bends nothing that is drawn there
             names = tuple(n for n in names if n in st.told)
-        how = next((h for h in self._columns if h[0] == names), None) if st is None else None
-        if how is not None:
-            return how
+        if st is None and names in self._on_marks:
+            return self._on_marks[names]
         rest = self._rest if st is None else st.rest.__getitem__
         s, way, nodes = self.skeleton, Marks({n: rest(n) for n in names}), [self._places[n].node for n in names]
         moves = [(n.read("translation", 0) - float(x), n.read("translation", 1) - float(y)) for n, (x, y) in zip(nodes, way.rest)]
@@ -469,6 +477,8 @@ class Rig(Stages, Sees):
                     moves[i] = tuple(v - by for v, by in zip(moves[i], self._body_goes(self._rest(n))))
         how = self._new_way(names, way, moves, {*s.carriers} if body else set(), st=st)
         self._moved_by[how] = names, None, 0.0
+        if st is None:
+            self._on_marks[names] = how
         return how
 
     def _on_body(self, joints: set[str]) -> bool:
@@ -576,7 +586,7 @@ class Rig(Stages, Sees):
             aside = s.profile * self._facing.node.read("value", 0)
         if self._goes_by:
             for t, (x, y) in zip(self._goes_by, self._trunk.taken(moves, out_by, stands)):
-                write(t.node, "value", (aside * x, y))
+                write(t.node, "value", (x if self._views is None else aside * x, y))
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage, stands, aside)), 0.0)
         self._write_stances()
@@ -594,14 +604,13 @@ class Rig(Stages, Sees):
         stands in the plane in which it is posed, of which so much is seen `aside`."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         ox, oy = (read(self._said[name, k]) if (name, k) in self._said else 0.0 for k in "xy")
-        off = self._off_there(name)
-        if self._views is None:
-            (ox, oy), off = (ox + off[0], oy + off[1]), (0.0, 0.0)
-        x, y = off
+        ox, oy = (v + by if isinstance(by, X.Expr) or by else v for v, by in zip((ox, oy), self._off_there(name)))
+        x, y = self._by_stances("off", name, True)
         for on, share in m.by.items():
             j, turn, (rx, ry) = placed[on], stands[on].turn if on in stands else placed[on].turn, self._rest(on)
             dx, dy, c, s = m.at[0] - rx + ox, m.at[1] - ry + oy, _cos(turn, X), _sin(turn, X)
-            x, y = x + share * (j.x + aside * (c * dx - s * dy)), y + share * (j.y + s * dx + c * dy)
+            along = j.x + c * dx - s * dy if self._views is None else j.x + aside * (c * dx - s * dy)
+            x, y = x + share * along, y + share * (j.y + s * dx + c * dy)
         if self._on_body({*m.by}):
             x, y = (v + by for v, by in zip((x, y), self._body_goes(m.at)))
         x, y = self._reached(name, (x, y))
@@ -644,11 +653,12 @@ class Rig(Stages, Sees):
             out.shift[s.root] = x, y + down
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
         self._goes = out.at
+        self._until_put_down(held)
 
         def hold(end: str, to, much) -> None:
             soft = read(t) if (t := self._said.get((end, "soft"))) is not None else Reach.soft
             mine = Reach(end, to, weight=much, soft=soft, bend=None if end in held and end in flat else self._side_said(end),
-                         turn=posed.get((end, "turn"), 0.0) if end in flat else None)
+                         turn=(posed.get((end, "turn"), 0.0) if self._declared else 0.0) if end in flat else None)
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
         for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
@@ -660,14 +670,6 @@ class Rig(Stages, Sees):
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
             hold(end, to, read(much))
-        for end in [e for e in held if (e, ("on", GROUND)) in self._said]:  # as it turns, no toe goes into the ground
-            r, toes = held[end], [j for j in s._down(end) if j != end]
-            if r.turn is None or not toes:
-                continue
-            c, k, high = X.cos(r.turn), X.sin(r.turn) * s.side[end], out.at[1] + min(s.rest[j][1] for j in toes)
-            for x, y in (np.subtract(s.rest[j], s.rest[end]).tolist() for j in toes):
-                high = X.maximum(high, out.at[1] + min(s.rest[j][1] for j in toes) - (k * x + c * y))
-            held[end] = replace(r, to=(r.to[0], X.maximum(r.to[1], high)))
         shift = dict(out.shift)
         if self._trunk is not None:  # a knot on the belt goes with the body's near side
             for j, by in self._trunk.riding(s.shifts(out)).items():
@@ -703,6 +705,8 @@ class Rig(Stages, Sees):
             mine = {c: v for c, v in leg_own.items() if c[0] in leg}
             alone = s.placed(Moves.said(mine)) if mine else {j: Placed(*s.rest[j], 0.0) for j in leg}
             walk = walks.get(ankle) or Reach(ankle, s.rest[ankle], turn=0.0, soft=0.0, bend=0.0)
+            if self._declared:
+                alone[ankle] = alone[ankle]._replace(y=self._longer(leg, mine, alone[ankle].y))
             to = tuple(w + (1 - held) * (a - r) for w, a, r in zip(walk.to, alone[ankle][:2], s.rest[ankle]))
             l1, l2 = (math.hypot(*s.bone(j)) * leg_own.get((j, "stretch"), 1.0) for j in (knee, ankle))
             feet.append((leg, alone, walk, to, l1, l2))
@@ -711,7 +715,7 @@ class Rig(Stages, Sees):
                 was = room(drawn[hip])
                 less, slack = room(now[hip]) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
                 by = X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
-                if (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
+                if self._declared and (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
                     by = (1.0 - t.node.read("value", 0)) * by
                 down = down + by
         down = down * still
@@ -966,7 +970,7 @@ def _both(walks: Reach, own: Reach) -> Reach:
     mix = lambda a, b: a + (b - a) * share  # noqa: E731
     return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
                  bend=side if callable(side) or side is None else walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
-                 turn=None if walks.turn is None else mix(walks.turn, 0.0 if own.turn is None else own.turn), cut=walks.cut,
+                 turn=None if walks.turn is None else mix(walks.turn, own.turn) if isinstance(own.turn, X.Expr) or own.turn else walks.turn * (1 - share), cut=walks.cut,
                  eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)))
 
 

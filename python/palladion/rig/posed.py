@@ -368,13 +368,17 @@ class Posed(Posable, Layer):
             if isinstance(on, Follow):
                 there = self._inwards((on.point[0] + dx, on.point[1] + dy), captured=False)
             elif on == GROUND:
-                there = tuple(a + b for a, b in zip(self._goes, (dx, dy)))
+                there = self._on_ground(name, tuple(a + b for a, b in zip(self._goes, (dx, dy))))
             else:
                 node = self._places[on].node
                 (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
                 there = x + c * dx - s * dy, y + s * dx + c * dy
             to = tuple(v + (b - a) * read("on", on) for v, a, b in zip(to, plain, there))  # the plain place has what the points leave of 1
         return to, read("reach")
+
+    def _on_ground(self, name: str, at: tuple) -> tuple:
+        """Where a foot is that is put at a place on the ground."""
+        return at
 
     def _unknown(self, name):
         raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")

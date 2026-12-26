@@ -12,7 +12,6 @@ from typing import Callable, NamedTuple, Sequence
 
 import numpy as np
 
-from palladion import expr as X
 from palladion.core import ImagePaint
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -38,7 +37,8 @@ class Side(NamedTuple):
 
 class Over(NamedTuple):
     """How two drawings go over into one another: the way of each to where the other has the same places, how sure it is of what is painted inside them that these are the same,
-    0 to 1, how far apart they still have the marks that both show, as a share of their size, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them."""
+    0 to 1, how far apart they still have that of the marks both show which they miss by most, as a share of their size, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them. `round`: how
+    much farther round, to the right, the first has what is the same than the second, as on a body that is round between the edges of the drawing: by so much it has turned between them."""
 
     one: Toward
     other: Toward
@@ -46,32 +46,39 @@ class Over(NamedTuple):
     missed: float
     apart: float
     where: tuple[float, float] | None
+    round: float = 0.0
+
+    @property
+    def lasts(self) -> float:
+        """How much of its time the paint of the one may take to go over into the other's, 0 where the two are to change at once."""
+        few, many = MISSES
+        return min(max((many - self.missed) / (many - few), 0.0), 1.0) if self.sure >= SURE else 0.0
 
 
 def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> Over:
     """The ways by which each of the two goes toward the other. `same`: places of both, as they lie there, that are known to be one.
 
-    It takes some seconds to find, so what is found is kept: in this run for a far leg, which is the near one in the shade, and in the project's cache for the next one."""
+    It takes some seconds to find, so what is found is kept, in this run and in the project's cache for the next one, by all that it follows from (`_all_of`)."""
     laid = [[Laid(h, shape) for h, shape in s.shows] for s in (a, b)]
-    known, looks = _known_by((a, b), laid, same), [_look(p) for them in laid for p in them]
-    had = _FOUND.setdefault(known, [])
-    found = next((numbers for seen, numbers in had if all(_alike(u, v) for u, v in zip(looks, seen))), None)
-    if found is None:
-        painted = blake2b(known + _made_by())
-        for p in (p for them in laid for p in them):
-            painted.update(repr((_colour(p.h, "fill"), _colour(p.h, "stroke"))).encode() if p.use is None else np.ascontiguousarray(p.use.node.pixels).tobytes())
-        found = by_content("ways-over", painted.hexdigest(), lambda: _find((a, b), laid, same))
-        had.append((looks, found))
+    key = _all_of((a, b), laid, same)
+    if key not in _FOUND:
+        _FOUND[key] = by_content("ways-over", key, lambda: _find((a, b), laid, same))
         while len(_FOUND) > 200:
             del _FOUND[next(iter(_FOUND))]
-    (one, two), sure, missed, apart, where = found
-    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, missed, apart, where)
+    (one, two), sure, missed, apart, where, turned = _FOUND[key]
+    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, missed, apart, where, turned)
 
 
 #: How far out of shape the worst of two drawings may be pulled where they change places, a logarithm, and how far their marks may miss one another, of their size, before another way is tried.
 TORN, MISSED = 1.15, .012
 
-_FOUND: dict = {}  # what has been found in this run, and how what it was found for looks
+#: How sure it has to be that two drawings show the same for the paint of the one to go over into the other's; else both would be seen at once, and the one takes the other's place.
+SURE = .45
+#: And how far apart, of their size, the two may have any one of what is marked in both, an eye, for the paint of the one to go over into the other's: with more there would be two of it to
+#: see. Up to the first it takes its time, from there on less and less, and from the second on it is done at once.
+MISSES = .02, .04
+
+_FOUND: dict[str, tuple] = {}  # what has been found in this run
 
 
 @cache
@@ -87,37 +94,19 @@ def _made_by() -> bytes:
     return out.digest()
 
 
-def _known_by(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> bytes:
-    """What the way from one drawing to another follows from but for its colours: how each lies there, its outlines, and where it is painted."""
-    out = blake2b(np.asarray(same, float).tobytes())
+def _all_of(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> str:
+    """The name of all that the way from one drawing to another follows from: the code, how each of them lies there, its outlines with their colours and widths, and its pictures and where these lie."""
+    out = blake2b(_made_by() + np.asarray(same, float).tobytes())
     for side, them in zip(sides, laid):
-        out.update(np.asarray(side.moved, float).tobytes())
+        out.update(repr((len(them), len(side.way))).encode() + np.asarray(side.moved, float).tobytes())
         for p in them:
             few = p.shape.points[:: max(1, len(p.shape.points) // 64)]
-            for a in (p.shape.verbs, p.shape.points, np.round(side.way.weights(few), 9)):
+            for a in (p.shape.verbs, p.shape.points, np.round(side.way.weights(few), 9), *p.by):
                 out.update(np.ascontiguousarray(a).tobytes())
+            out.update(repr((_colour(p.h, "fill"), _colour(p.h, "stroke"), p.inside)).encode())
             if p.use is not None:
-                out.update(np.asarray(p.use.place, float).tobytes() + p.use.node.pixels[::4, ::4, 3].tobytes())
-    return out.digest()
-
-
-def _look(p: "Laid", few: int = 24) -> np.ndarray | None:
-    """A picture in few squares, its colours against one another: the same in any even light."""
-    if p.use is None:
-        return None
-    px = p.use.node.pixels[:: max(1, p.use.node.pixels.shape[0] // 192), :: max(1, p.use.node.pixels.shape[1] // 192)].astype(float) / 255
-    rows, cols = (np.arange(n) * few // n for n in px.shape[:2])
-    at, much = (rows[:, None] * few + cols).ravel(), px[..., 3].ravel()
-    whole = np.bincount(at, much, few * few)
-    c = np.stack([np.bincount(at, px[..., i].ravel() * much, few * few) for i in range(3)], 1) / np.maximum(whole, 1e-6)[:, None]
-    on = whole > .3 * np.maximum(np.bincount(at, minlength=few * few), 1)
-    c -= c[on].mean(0) if on.any() else 0
-    size = float(np.sqrt((c[on] ** 2).mean())) if on.any() else 0.0
-    return np.where(on[:, None], c / max(size, .02), 0.0)
-
-
-def _alike(a: np.ndarray | None, b: np.ndarray | None) -> bool:
-    return a is b if a is None or b is None else bool(np.abs(a - b).max() < .5 and np.abs(a - b).mean() < .04)
+                out.update(repr((p.use.node.pixels.shape, tuple(map(float, p.use.place)))).encode() + np.ascontiguousarray(p.use.node.pixels).tobytes())
+    return out.hexdigest()
 
 
 def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple:
@@ -126,14 +115,14 @@ def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple
     points, which is right where the edge goes with what the marks are on, a face's in profile. The better of the two is kept."""
     best = _Laid(sides, laid, same)
     if len(same) > 1 and (best.torn > TORN or best.missed > MISSED):
-        best = min(best, _Laid(sides, laid, same, first=True), key=lambda f: f.torn + 8 * f.missed + 1 - f.sure)
+        best = min(best, _Laid(sides, laid, same, first=True), key=lambda f: (f.missed > MISSES[1], f.torn + 8 * f.off + 1 - f.sure))
     apart, where = best.met.apart
-    return tuple(map(_numbers, best.ways)), best.sure, best.missed, float(apart), None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist())
+    return tuple(map(_numbers, best.ways)), best.sure, best.missed, float(apart), None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist()), best.round
 
 
 class _Laid:
     """Two drawings laid on each other, `first`: after their marks were brought together. `ways`: how each goes to the other; `torn`: how far the worst two hundredth of what is painted
-    is pulled out of shape halfway, a logarithm; `missed`: how far apart the marks of the two are there, as a share of the drawing's size; `sure`: how much of the paint agrees."""
+    is pulled out of shape halfway, a logarithm; `missed`: how far apart the two have the mark there that they miss by most, as a share of the drawing's size, and `off`: in the mean of all; `sure`: how much of the paint agrees."""
 
     def __init__(self, sides: Sequence[Side], laid: Sequence, same: Sequence[tuple], first: bool = False):
         plain = lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2), _painted(s, them)) for s, them in zip(sides, laid)]
@@ -145,28 +134,52 @@ class _Laid:
         self.met = met(*([(l, p) for p in them] for l, them in zip(lies, laid)), () if first else same)
         about = [np.concatenate([shape.points for _, shape in s.shows]) for s in sides]
         self.ways = toward(plain[0], plain[1], self, 1, about[0]), toward(plain[1], plain[0], self, -1, about[1])
-        torn, sure = [], []
+        size = float(np.ptp(np.concatenate([l.there(p) for l, p in zip(plain, about)]), axis=0).max())
+        torn, sure, turned, seen = [], [], [], [_Round(l.paint, *_squares(p)) for l, p in zip(plain, about)]
         for k, (l, way) in enumerate(zip(plain, self.ways)):
-            low, cell, size = _squares(about[k])
-            x, y = np.meshgrid(low[0] + (np.arange(size[0]) + .5) * cell, low[1] + (np.arange(size[1]) + .5) * cell)
+            low, cell, many = _squares(about[k])
+            x, y = np.meshgrid(low[0] + (np.arange(many[0]) + .5) * cell, low[1] + (np.arange(many[1]) + .5) * cell)
             p = np.stack([x, y], -1).reshape(-1, 2)
             on = l.paint(p) > .5
             if not on.any():
                 continue
             own, others = way.halfway
-            to = (p + l.way.weights(p) @ own + way.weights(p) @ others).reshape(size[1], size[0], 2)
+            to = (p + l.way.weights(p) @ own + way.weights(p) @ others).reshape(many[1], many[0], 2)
             (ay, ax), (by, bx) = np.gradient(to[..., 0], cell), np.gradient(to[..., 1], cell)
             pulled = np.linalg.svd(np.stack([ax, ay, bx, by], -1).reshape(-1, 2, 2)[on], compute_uv=False)
             torn.append(np.percentile(np.abs(np.log(np.maximum(pulled, 1e-3))).max(1), 99.5))
-            sure.append(self.met.laid.sure(lies[k].there(p[on]), k).mean())
+            alike = self.met.laid.sure(lies[k].there(p[on]), k)
+            sure.append(alike.mean())
+            by = (seen[k](p[on]) - seen[1 - k](way.same(p[on])))[alike > .5]
+            turned.append((1 - 2 * k) * by[np.isfinite(by)])
         self.torn, self.sure = max(torn, default=0.0), float(np.mean(sure)) if sure else 0.0
-        size = float(np.ptp(np.concatenate([l.there(p) for l, p in zip(plain, about)]), axis=0).max())
-        self.missed = float(np.linalg.norm(self.half(marks[:, 0], 1) - self.half(marks[:, 1], -1), axis=1).mean()) / size if len(marks) else 0.0
+        turned = np.concatenate(turned) if turned else np.zeros(0)
+        self.round = float(np.median(turned)) if len(turned) else 0.0
+        off = np.linalg.norm(self.half(marks[:, 0], 1) - self.half(marks[:, 1], -1), axis=1) / size if len(marks) else np.zeros(1)
+        self.missed, self.off = float(off.max()), float(off.mean())
 
     def half(self, places: np.ndarray, way: int) -> np.ndarray:
         """Where the two have these where they change places."""
         by = self.by[0 if way > 0 else 1]
         return self.met.half(places if by is None else by[0].bent(places, by[1]), way)
+
+
+class _Round:
+    """How far round the places of a drawing are to the right, as on a body that is round from its left edge to its right one at each height; no number where nothing is painted."""
+
+    def __init__(self, paint: Callable, low: np.ndarray, cell: float, size: np.ndarray):
+        x, y = np.meshgrid(low[0] + (np.arange(size[0]) + .5) * cell, low[1] + (np.arange(size[1]) + .5) * cell)
+        on = np.pad(paint(np.stack([x, y], -1).reshape(-1, 2)).reshape(size[1], size[0]) > .5, ((0, 0), (1, 1)))
+        at = np.arange(on.shape[1])
+        first = np.maximum.accumulate(np.where(on & ~np.roll(on, 1, 1), at, 0), 1)
+        last = np.minimum.accumulate(np.where(on & ~np.roll(on, -1, 1), at, on.shape[1])[:, ::-1], 1)[:, ::-1]
+        self.low, self.cell = low, cell
+        self.by = np.where(on, np.arcsin(np.clip((2 * at - first - last) / (last - first + 1), -1, 1)), np.nan)[:, 1:-1]
+
+    def __call__(self, places: np.ndarray) -> np.ndarray:
+        x, y = np.floor((places - self.low) / self.cell).astype(int).T
+        inside = (x >= 0) & (y >= 0) & (x < self.by.shape[1]) & (y < self.by.shape[0])
+        return np.where(inside, self.by[np.where(inside, y, 0), np.where(inside, x, 0)], np.nan)
 
 
 class Then:

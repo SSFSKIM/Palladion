@@ -34,17 +34,18 @@ class Views:
         self.s, self.own = s, s.profile * math.pi / 2
         self.across = dict.fromkeys(s.rest, 0.0)
         self.said: dict[str, tuple[float, dict]] = {}
+        self.good: dict[str, float | None] = {}
 
     def forward(self, j: str) -> float:
         """How far before what carries the figure a joint is as it was drawn."""
         return self.s.profile * (self.s.rest[j][0] - self.s.rest[self.s.root][0])
 
-    def tell(self, name: str, turn: float, places: Mapping[str, tuple]) -> None:
+    def tell(self, name: str, turn: float, places: Mapping[str, tuple], good: float | None = None) -> None:
         """Takes the places of another drawing, and finds anew how far aside each joint is, as all of them have it."""
         s = self.s
         if s.root not in places:
             raise ValueError(f"drawn({name!r}, turn=...): say where {s.root!r} is, what carries the figure, about which it turns")
-        self.said[name] = float(turn), dict(places)
+        self.said[name], self.good[name] = (float(turn), dict(places)), good
         told: dict[str, float] = {}
         limbs = s.limbs()
         for j in s.rest:
@@ -70,12 +71,13 @@ class Views:
             x, y = self.seen(j, turn)
             out[j] = (at[j][0] - x, at[j][1] - y) if j in at else out[s.parent[j]]
             rest[j] = x + out[j][0], y + out[j][1]
+        home = lambda n: s.rest.get(n) or marks[n][0]  # a mark may be on another  # noqa: E731
         for m, ((mx, my), on) in marks.items():
-            x = sum(share * (rest[n][0] + (mx - s.rest[n][0]) * s.profile * math.sin(turn)) for n, share in on.items())
-            y = sum(share * (rest[n][1] + my - s.rest[n][1]) for n, share in on.items())
+            x = sum(share * (rest[n][0] + (mx - home(n)[0]) * s.profile * math.sin(turn)) for n, share in on.items())
+            y = sum(share * (rest[n][1] + my - home(n)[1]) for n, share in on.items())
             off[m] = (at[m][0] - x, at[m][1] - y) if m in at else (0.0, 0.0)
             rest[m] = x + off[m][0], y + off[m][1]
-        return Stance(name, rest, dict.fromkeys(rest, 0.0), frozenset(at), None, None, off, turn, {n: s.rest.get(n) or marks[n][0] for n in rest}, out)
+        return Stance(name, rest, dict.fromkeys(rest, 0.0), frozenset(at), None, self.good[name], off, turn, {n: home(n) for n in rest}, out)
 
     def halfway(self, a: Stance, b: Stance, stands: Mapping[str, tuple], marks: Mapping[str, tuple]) -> dict[str, tuple[float, float]]:
         """Where the joints and marks are seen on the way from one stance to another, where they are at `stands` in the figure's own plane."""
@@ -85,10 +87,11 @@ class Views:
         for j in s.order:
             forward, (x, y) = s.profile * (stands[j][0] - root), both("out", j)
             out[j] = root + forward * math.sin(turn) + self.across[j] * math.cos(turn) + x, stands[j][1] - DOWN * (forward - self.forward(j)) * math.cos(turn) + y
+        home = lambda n: s.rest.get(n) or marks[n][0]  # noqa: E731
         for m, ((mx, my), on) in marks.items():
             x, y = both("off", m)
-            out[m] = (x + sum(share * (out[n][0] + (mx - s.rest[n][0]) * s.profile * math.sin(turn)) for n, share in on.items()),
-                      y + sum(share * (out[n][1] + my - s.rest[n][1]) for n, share in on.items()))
+            out[m] = (x + sum(share * (out[n][0] + (mx - home(n)[0]) * s.profile * math.sin(turn)) for n, share in on.items()),
+                      y + sum(share * (out[n][1] + my - home(n)[1]) for n, share in on.items()))
         return out
 
     def of(self, st: Stance) -> float:
