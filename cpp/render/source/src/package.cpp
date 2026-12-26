@@ -218,14 +218,23 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
   });
 }
 
+// Whether a preset's nodes draw a moving shutter from two views: engine.shutter, or on a Mac engine.shutter.lookup alone, which is given
+// views that others drew; and there only of what is solid, until engine.shutter.glass is on Metal.
+static bool by_two_views(const graph::ResolvedPreset& preset) { return !preset.group(view3d::kShutter).empty() || !preset.group(view3d::kShutterLookup).empty(); }
+static bool given_alone(const graph::ResolvedPreset& preset) { return preset.group(view3d::kShutter).empty(); }
+static bool sees_through(const scene::Scene3& s) {
+  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+}
+
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
   out.beside = !preset.group(graph::kRecord).empty();
   out.cards = !preset.group(coverage2d::kCardsKind).empty();
-  if (!two_views || preset.group(view3d::kShutter).empty()) return out;
+  if (!two_views || !by_two_views(preset)) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
+  out.solid = given_alone(preset);
   return out;
 }
 
@@ -263,6 +272,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (!still && blur.solid && sees_through(*two->scene3)) return nullptr;
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
@@ -735,8 +745,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
   // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
-  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
-  roots.two_views = roots.two_views && !layers_only && by_two && !preset_->group(view3d::kShutter).empty();
+  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description) &&
+                      !(given_alone(*preset_) && description->scene3 && sees_through(*description->scene3));
+  roots.two_views = roots.two_views && !layers_only && by_two && by_two_views(*preset_);
   const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
@@ -895,7 +906,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one.
-  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
+  const bool wide = two && (roots.lit || roots.wide[0] || brought.glows || given_alone(*preset_));
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
@@ -1007,7 +1018,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.wide = {};
   }
   if (in_steps_ && !layers_only && roots_.two_views && !roots_.ids && graph::views_of(*description, roots) == graph::Views::Each && scene::moving_steps(*description) > 1) {
-    std::string why = preset_->group(view3d::kShutter).empty() ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
+    std::string why = !by_two_views(*preset_) ? "this device or preset draws every step" : view3d::shutter_refuses(*description, settings.output_width, settings.output_height);
+    if (why.empty() && given_alone(*preset_) && sees_through(*description->scene3)) why = "it has a card or something seen through, which a Mac draws at every step as yet";
     if (why.empty() && scene::cutters_slide(*description)) why = "a cut goes through a solid, and leaves another face at each step";
     if (why.empty() && !graph::looked_up(*description, roots))
       why = "a shutter of " + std::to_string(scene::scene3_steps(*description)) + " steps under 2D of " + std::to_string(description->overlay.size()) + " is not looked up in two views";

@@ -1582,7 +1582,7 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
     i.kind = kShutter;
     i.id = glass ? "shutter.lookup" : "shutter.lookup.opaque";
     i.group = "shutter.lookup";
-    i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+    i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }}};
@@ -1594,7 +1594,7 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
     i.exec = executable(member);
     require(r.add_implementation(std::move(i), &error));
   }
-  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kShutter, cls, {"shutter.lookup"}, &error));
+  require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {"shutter.lookup"}, &error));
 }
 
 std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& with) {

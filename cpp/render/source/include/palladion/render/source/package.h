@@ -91,6 +91,7 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
+  bool solid = false;      // a frame with a card or something seen through is described at every step, for no two views draw it (a Mac's)
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);

@@ -139,7 +139,8 @@ struct ShutterOptions {
   bool follows = false;
   bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
 };
-/// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses.
+/// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
+/// VulkanCore alone, until it has been timed on a Mac.
 void register_shutter(graph::Registry&, const ShutterOptions& = {});
 /// The most pixels past the picture's edges that a view of a moving shutter reaches.
 std::uint32_t most_margin(std::uint32_t height);
