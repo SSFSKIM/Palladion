@@ -19,14 +19,15 @@ std::unique_ptr<PassRule> PassRule::open(std::span<const std::uint32_t> module, 
   return r;
 }
 
-std::optional<PassExtents> PassRule::run(std::span<const std::uint32_t> numbers, std::uint32_t width, std::uint32_t height, float step, Fault& why) {
+std::optional<PassExtents> PassRule::run(std::span<const std::uint32_t> numbers, std::uint32_t width, std::uint32_t height, float step, Fault& why, std::uint64_t* left) {
   std::vector<std::uint32_t> push(given_.handles_to);
   push[kPassesWidth] = width, push[kPassesHeight] = height, push[kPassesStep] = std::bit_cast<std::uint32_t>(step);
   std::copy_n(numbers.begin(), std::min<std::size_t>(numbers.size(), numbers_), push.begin() + kPassesWords);
   const std::string at = " at " + std::to_string(width) + " x " + std::to_string(height);
   const auto one = [&](std::uint32_t pass) -> std::optional<std::array<std::uint32_t, 4>> {
     push[kPassesIndex] = pass;
-    const Outcome o = runner_->run(push, {0, 0, 0}, {}, 1'000'000);
+    std::uint64_t own = 1'000'000;
+    const Outcome o = runner_->within(left ? *left : own, push, {0, 0, 0}, {});
     if (o.fault) return why = *o.fault, why.what += at, std::nullopt;
     if (!o.stored) return why = {{}, "says nothing of its passes" + at}, std::nullopt;
     return o.bits;

@@ -25,8 +25,8 @@ namespace W = palladion::shaderc::wire;
 using Texel = std::array<float, 4>;
 using Resource = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
 
-/// An image as a shader samples it: a texel of a small copy is the mean of what it covers, of a large one's 16 texels at most. What an
-/// answer stands for is wide, so that small ones are nearly all that is read.
+/// An image as a shader samples it: a texel of a small copy is the mean of what it covers, of 16 texels at most where the image is large.
+/// What an answer stands for is wide, so that small ones are nearly all that is read.
 class Picture {
  public:
   Picture(const S::ImageData& image, bool color) : image_(image), color_(color), width_(image.width()), height_(image.height()) {
@@ -61,7 +61,7 @@ class Picture {
   std::uint32_t height() const { return height_; }
 
  private:
-  static constexpr std::uint32_t kSmall = 64;
+  static constexpr std::uint32_t kSmall = 64, kWhole = 1 << 18;
   /// A colour counts by its alpha.
   struct Mean {
     Texel sum{}, plain{};
@@ -99,7 +99,7 @@ class Picture {
     const auto [x0, x1] = part(x, width_, side(width_, level));
     const auto [y0, y1] = part(y, height_, side(height_, level));
     // One of each part of it, anywhere there: at even steps a pattern of fine lines would answer with one of its colours.
-    const std::uint32_t wide = std::max(x1 - x0, 1u), high = std::max(y1 - y0, 1u), across = std::min(wide, 4u), down = std::min(high, 4u);
+    const std::uint32_t wide = std::max(x1 - x0, 1u), high = std::max(y1 - y0, 1u), most = std::uint64_t(width_) * height_ <= kWhole ? 16 : 4, across = std::min(wide, most), down = std::min(high, most);
     std::uint32_t any = (x * 73856093u) ^ (y * 19349663u) ^ (level * 83492791u);
     Mean mean;
     for (std::uint32_t j = 0; j < down; ++j)

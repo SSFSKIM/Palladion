@@ -549,7 +549,8 @@ Fault Runner::fault_at(std::uint32_t k, std::string what) const {
   return {{m_.strings[m_.instructions[a - 1].file], m_.instructions[a - 1].line}, std::move(what)};
 }
 
-Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources, std::uint64_t most) {
+Outcome Runner::within(std::uint64_t& left, std::span<const std::uint32_t> push, std::array<std::uint32_t, 3> thread, std::span<const RunResource> resources) {
+  const std::uint64_t most = std::max<std::uint64_t>(left, 1) - 1;
   using namespace spv;
   // A texture it reads may be this module's own work: what an earlier pass wrote.
   struct Outer {
@@ -612,7 +613,8 @@ Outcome Runner::run(std::span<const std::uint32_t> push, std::array<std::uint32_
       x.strict = decides(i.op);
       x.unset = 0;
       if (i.file && !engines_[i.file]) author = pc;
-      if (++x.out.steps > most) x.stop("did not end within " + std::to_string(most) + " steps");
+      ++x.out.steps;
+      if (!left || !--left) x.stop("did not end within " + std::to_string(most) + " steps");
       const auto pointee = [&](std::uint32_t id) -> const Type& { return m_.types[m_.types[m_.type_of[id]].of]; };
       const auto resource_pointer = [&](std::uint32_t id) { return m_.types[m_.type_of[id]].storage == StorageClassUniformConstant; };
       switch (Op(i.op)) {

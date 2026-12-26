@@ -28,7 +28,7 @@ namespace palladion::shaderc {
 constexpr std::uint64_t kMostSteps = 4'000'000, kAllSteps = 40'000'000;
 // Of a shader with several passes, whose last stands on all before it, the same; and of a texture such a shader makes, for one that reads it.
 constexpr std::uint64_t kPassesSteps = 15'000'000, kMakerSteps = 2'000'000;
-// Of one point of a scene's own, for its answer: about what the compiler advises against (Work::kAdvised).
+// Of one point of a scene's own, for its answer, with all that is made for it: about what the compiler advises against (Work::kAdvised).
 constexpr std::uint64_t kSceneSteps = 1'000'000;
 constexpr std::uint32_t kDeepest = 100;  // passes that stand on one another in one try, each a run inside the next's
 
@@ -39,7 +39,8 @@ struct Below {
   Fault fault;
   std::uint32_t pass, x, y;
 };
-/// Of a run with a scene's own textures: a texel that nobody here can tell, a clip's or one of a shader that is too dear or went wrong.
+/// Of a run with a scene's own textures: a texel that nobody here can tell, a clip's or one of a shader that went wrong, or one that takes
+/// more than is left of the point's allowance.
 struct Unknown {};
 
 /// The same numbers on every machine.
@@ -76,12 +77,31 @@ inline Bits frame_colour(std::uint32_t x, std::uint32_t y, std::uint32_t kind) {
   return o;
 }
 
+/// A texel that was worked out, and whether from a number that the question does not hold.
+struct Texel {
+  Bits bits{};
+  bool absent = false;
+  // Of a scene's own: whether nobody can tell it, the steps that it took itself, what it was made of, and the last point that paid for it.
+  bool unknown = false;
+  std::uint64_t steps = 0, point = 0;
+  std::vector<Texel*> of;
+};
+using Texels = std::unordered_map<std::uint64_t, Texel>;
+/// What all that runs for one point of a scene's own takes its steps from.
+struct Allowance {
+  std::uint64_t left = 0;  // and one more: 0 once it is out of them
+  std::uint64_t made = 0;  // those that went into texels
+  std::uint64_t point = 0;
+  std::vector<Texel*>* reads = nullptr;  // where the texel that is being made keeps what it is made of
+};
+
 class ShaderRun {
  public:
   /// `whole`: the question it is part of, which has the tables. `scene`: its textures and its code, taken apart, in place of those that
-  /// try it; what it reads and is not there throws Unknown.
-  explicit ShaderRun(const wire::CheckT& q, const SceneGives* scene = nullptr, const wire::CheckT* whole = nullptr, std::shared_ptr<bool> absent = std::make_shared<bool>(false))
-      : q_(q), whole_(whole ? *whole : q), scene_(scene), absent_(std::move(absent)), block_(block_of(q.fields, !q.passes.empty(), q.point)) {
+  /// try it; what it reads and is not there throws Unknown. Everything that runs then takes its steps from one allowance (allow).
+  explicit ShaderRun(const wire::CheckT& q, const SceneGives* scene = nullptr, const wire::CheckT* whole = nullptr, std::shared_ptr<bool> absent = std::make_shared<bool>(false),
+                     std::shared_ptr<Allowance> allowance = std::make_shared<Allowance>())
+      : q_(q), whole_(whole ? *whole : q), scene_(scene), absent_(std::move(absent)), allowance_(std::move(allowance)), block_(block_of(q.fields, !q.passes.empty(), q.point)) {
     Fault why;
     if (scene_) {
       if (const auto at = scene_->modules.find(&q); at != scene_->modules.end()) module_ = at->second;
@@ -112,6 +132,9 @@ class ShaderRun {
                           {}});
   }
   explicit operator bool() const { return runner_ != nullptr; }
+  /// With a scene's own: a new point, and the steps that all that runs for it may take together; and what is left of them.
+  void allow(std::uint64_t steps) { *allowance_ = {steps + 1, 0, allowance_->point + 1, nullptr}; }
+  std::uint64_t left() const { return allowance_->left ? allowance_->left - 1 : 0; }
   bool effect() const { return q_.point == kFrameEffect || q_.point == kFrameFilter; }
 
   /// The textures and samplers of one moment, for what runs after.
@@ -141,13 +164,16 @@ class ShaderRun {
 
   /// How the passes stand for these numbers at this size, by the author's own rule.
   std::optional<PassExtents> passes_of(const std::vector<std::uint32_t>& words, std::uint32_t width, std::uint32_t height, Fault& why) const {
-    return rule_->run(words, width, height, effect() ? float(q_.frame_height / height) : 0.0f, why);
+    return rule_->run(words, width, height, effect() ? float(q_.frame_height / height) : 0.0f, why, scene_ ? &allowance_->left : nullptr);
   }
 
   /// Of a shader with several passes: the numbers it is tried on next, and the picture under it. Null with `why`.
   const std::vector<std::array<std::uint32_t, 2>>* begin(const std::vector<std::uint32_t>& words, std::uint32_t colour, Fault& why) {
+    if (scene_ && ruled_) return pay(rule_took_), passes_.empty() ? nullptr : &extents_.each;
     if (!passes_.empty() && words == words_ && colour == colour_) return &extents_.each;
-    auto all = passes_of(words, wide_, high_, why);
+    std::optional<PassExtents> all;
+    if (scene_) first(rule_took_, [&] { all = passes_of(words, wide_, high_, why); }), ruled_ = true;
+    else all = passes_of(words, wide_, high_, why);
     if (!all) return nullptr;
     words_ = words, colour_ = colour, extents_ = std::move(*all);
     passes_.assign(extents_.each.size(), {});
@@ -187,12 +213,11 @@ class ShaderRun {
     at_ = {x, y};
     colour_ = colour;
     far_x_ = far_y_ = 0;
-    Outcome o = runner_->run(push, {x, y, 0}, resources_, scene_ ? kSceneSteps : kMostSteps);
+    if (scene_) return runner_->within(allowance_->left, push, {x, y, 0}, resources_);
+    Outcome o = runner_->run(push, {x, y, 0}, resources_, kMostSteps);
     o.steps += std::exchange(*making_, 0);
     return o;
   }
-  /// The steps of the textures that a run which threw had made so far; its own are not told.
-  std::uint64_t unfinished() { return std::exchange(*making_, 0); }
   /// Whether what ran since the last asking read a number of a table that the question does not hold.
   bool absent() const { return std::exchange(*absent_, false); }
   std::int64_t farthest() const { return std::max(far_x_, far_y_); }
@@ -207,6 +232,61 @@ class ShaderRun {
   void sure(const Outcome& o) const {
     if (scene_ && (o.fault || !o.stored || std::ranges::any_of(o.odd, [](const auto& odd) { return odd.has_value(); }))) throw Unknown{};
   }
+  /// Of a texel that is kept, and of all that it was made of: what each took, if this point has not paid for it yet.
+  void pay(Texel& t) const {
+    if (allowance_->reads) allowance_->reads->push_back(&t);
+    std::vector<Texel*> due{&t};
+    while (!due.empty()) {
+      Texel& one = *due.back();
+      due.pop_back();
+      if (std::exchange(one.point, allowance_->point) == allowance_->point) continue;
+      if (one.steps >= allowance_->left) allowance_->left = 0;
+      if (!allowance_->left) throw Unknown{};
+      allowance_->left -= one.steps, allowance_->made += one.steps;
+      due.insert(due.end(), one.of.begin(), one.of.end());
+    }
+  }
+  /// `t` as `make` makes it, for this point first: what that takes itself, and what it is made of.
+  template <class Make>
+  void first(Texel& t, Make&& make) const {
+    Allowance& a = *allowance_;
+    const std::uint64_t left = a.left, made = a.made;
+    const auto outer = std::exchange(a.reads, &t.of);
+    try {
+      make();
+    } catch (const Unknown&) {
+      t.unknown = true;
+    }
+    a.reads = outer;
+    if (!a.left) throw Unknown{};  // it takes more than there was: how much isn't known
+    t.steps = left - a.left - (a.made - made), t.point = a.point;
+    a.made = made + (left - a.left);
+    if (a.reads) a.reads->push_back(&t);
+  }
+  /// A texel of a scene's own that a shader makes, made once. A point pays for what it reads as if it were the first that did, and
+  /// once: what it answers would hang on who asked before, or be out of reach for a picture made in many passes.
+  template <class Make>
+  Bits paid(Texels& had, std::uint32_t x, std::uint32_t y, Make&& make) const {
+    const std::uint64_t at = std::uint64_t(y) << 32 | x;
+    const auto [place, fresh] = had.try_emplace(at);
+    Texel& t = place->second;  // which stays where it is, however many come
+    if (!fresh) {
+      pay(t);
+    } else {
+      try {
+        first(t, [&] {
+          const Outcome o = make();
+          sure(o);
+          t.bits = stored(o.bits);
+        });
+      } catch (const Unknown&) {
+        had.erase(at);
+        throw;
+      }
+    }
+    if (t.unknown) throw Unknown{};
+    return t.bits;
+  }
   Outcome one_of(std::uint32_t k, std::uint32_t x, std::uint32_t y) {
     std::vector<RunResource>& with = passes_[k].resources;
     if (with.empty()) {
@@ -214,6 +294,7 @@ class ShaderRun {
       if (k)  // what the pass before wrote; what its texels lack reads as 0, and as 1 in alpha
         with.push_back({RunTexture{extents_.each[k - 1][0], extents_.each[k - 1][1], 1,
                                    [this, k](std::uint32_t, std::uint32_t u, std::uint32_t v) {
+                                     if (scene_) return paid(passes_[k - 1].texels, u, v, [&] { return one_of(k - 1, u, v); });
                                      const std::uint64_t at = std::uint64_t(v) << 32 | u;
                                      auto& had = passes_[k - 1].texels;
                                      if (const auto t = had.find(at); t != had.end()) return known(t->second);
@@ -241,11 +322,13 @@ class ShaderRun {
     push[block_.handles_to()] = 0xffffu;
     push[block_.handles_to() + 2] = frame_;
     push[block_.handles_to() + 4] = k ? frame_ + 1 : frame_;
-    if (spent_ > most_ || deep_ == kDeepest) throw Enough{};
+    if (scene_ && deep_ == kDeepest) throw Unknown{};
+    if (!scene_ && (spent_ > most_ || deep_ == kDeepest)) throw Enough{};
     struct Deeper {
       std::uint32_t& n;
       ~Deeper() { --n; }
     } deeper{++deep_};
+    if (scene_) return runner_->within(allowance_->left, push, {x, y, 0}, with);
     Outcome o = runner_->run(push, {x, y, 0}, with, kMostSteps);
     spent_ += o.steps + std::exchange(*making_, 0);
     return o;
@@ -294,12 +377,22 @@ class ShaderRun {
   // A texture another shader makes: that shader, where it is read, once for each texel. What its format lacks reads as 0,
   // and as 1 in alpha.
   RunTexture made(const wire::CheckT& q) {
-    auto from = std::make_shared<ShaderRun>(q, scene_, &whole_, absent_);
+    auto from = std::make_shared<ShaderRun>(q, scene_, &whole_, absent_, allowance_);
     if (scene_ && (!*from || q.scene.empty())) return of_scene(nullptr);
     if (!*from || q.scene.empty()) return {q.width, q.height, 1, [](std::uint32_t, std::uint32_t, std::uint32_t) { return Bits{}; }};
     from->give(*q.scene[0]);
+    if (scene_)
+      return {q.width, q.height, 1, [from, &q, had = std::make_shared<Texels>()](std::uint32_t, std::uint32_t x, std::uint32_t y) {
+                return from->paid(*had, x, y, [&] {
+                  if (!from->rule_) return from->texel(q.scene[0]->words, 0, x, y, 0);
+                  Fault why;
+                  const auto* all = from->begin(q.scene[0]->words, 0, why);
+                  if (!all) throw Unknown{};
+                  return from->one_of(std::uint32_t(all->size()) - 1, x, y);
+                });
+              }};
     if (from->rule_) return made_in_passes(q, from);
-    auto had = std::make_shared<std::unordered_map<std::uint64_t, Texel>>();
+    auto had = std::make_shared<Texels>();
     const std::size_t parts = std::size_t(1) << q.format % 3;
     const std::uint32_t one = q.format >= 6 ? 1u : bits(1.0f);
     return {q.width, q.height, 1, [from, &q, had, parts, one, making = making_, absent = absent_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
@@ -308,7 +401,6 @@ class ShaderRun {
                 const bool before = std::exchange(*absent, false);
                 const Outcome o = from->texel(q.scene[0]->words, 0, x, y, 0);
                 *making += o.steps;
-                from->sure(o);
                 t = had->emplace(std::uint64_t(y) << 32 | x, Texel{o.bits, *absent}).first;
                 *absent = before;
                 for (std::size_t k = parts; k < 4; ++k) t->second.bits[k] = k == 3 ? one : 0;
@@ -323,22 +415,19 @@ class ShaderRun {
     const auto* all = from->begin(q.scene[0]->words, 0, why);
     const std::uint32_t last = all ? std::uint32_t(all->size()) - 1 : 0;
     const bool whole = q.format >= 6;
-    struct Texels {
+    struct Made {
       std::uint64_t left;
-      std::unordered_map<std::uint64_t, Texel> had;
+      Texels had;
     };
-    const auto texels = std::make_shared<Texels>(Texels{!all ? 0 : scene_ ? kSceneSteps : kMakerSteps, {}});
+    const auto texels = std::make_shared<Made>(Made{all ? kMakerSteps : 0, {}});
     return {q.width, q.height, 1, [from, last, whole, texels, making = making_, absent = absent_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
               std::uint64_t& left = texels->left;
               const auto [t, fresh] = texels->had.try_emplace(std::uint64_t(y) << 32 | x);
-              if (!fresh && t->second.unknown) throw Unknown{};
               if (!fresh) return from->known(t->second);
-              t->second.unknown = from->scene_ != nullptr;  // until it is found
               Random r{hashed(x, y, 77)};
               Bits& now = t->second.bits;
               for (std::uint32_t& b : now) b = whole ? r.below(4) : bits(r.unit());
               now = from->stored(now);
-              if (!left && from->scene_) throw Unknown{};
               if (!left) return now;
               const bool before = std::exchange(*absent, false);
               try {
@@ -346,28 +435,21 @@ class ShaderRun {
                 *making += o.steps;
                 left -= std::min(left, o.steps);
                 if (!o.fault) now = from->stored(o.bits);
-                from->sure(o);
               } catch (const Enough&) {
                 *making += std::exchange(left, 0);
-                if (from->scene_) throw Unknown{};
               } catch (const Below&) {  // told where that shader is tried itself
-                if (from->scene_) throw Unknown{};
               }
-              t->second.absent = *absent, t->second.unknown = false, *absent |= before;
+              t->second.absent = *absent, *absent |= before;
               return now;
             }};
   }
 
-  // A texel that was worked out, and whether from a number that the question does not hold.
-  struct Texel {
-    Bits bits{};
-    bool absent = false, unknown = false;
-  };
   Bits known(const Texel& t) const { return *absent_ |= t.absent, t.bits; }
 
   const wire::CheckT &q_, &whole_;
   const SceneGives* scene_;
   std::shared_ptr<bool> absent_;  // one for all that a try runs
+  std::shared_ptr<Allowance> allowance_;
   Block block_;
   std::shared_ptr<const Module> module_;
   Given given_;
@@ -381,12 +463,14 @@ class ShaderRun {
   // Of several passes, by the pass: what it is given, and the texels of it that were read.
   struct Pass {
     std::vector<RunResource> resources;
-    std::unordered_map<std::uint64_t, Texel> texels;
+    Texels texels;
   };
   std::unique_ptr<PassRule> rule_;
   std::uint32_t wide_ = q_.width, high_ = q_.height;
   std::vector<std::uint32_t> words_;
   PassExtents extents_;
+  Texel rule_took_;     // of a scene's own, whose numbers stay: what finding them took, in place of a texel
+  bool ruled_ = false;  // and whether they were looked for
   std::vector<Pass> passes_;
   std::uint64_t most_ = 0, spent_ = 0;
   std::uint32_t deep_ = 0;

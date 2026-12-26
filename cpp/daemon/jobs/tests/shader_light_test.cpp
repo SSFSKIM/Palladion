@@ -8,9 +8,12 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
@@ -65,6 +68,38 @@ struct Clouds : ISurfaceMaterial {
         return metalRough(p.colour * (1.0 + 1e-6 * sin(sum)), 0.0, 0.5);
     }
 };
+struct Sign : ISurfaceMaterial {
+    struct Params { float3 ahead, behind; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.0, 0.0, 1.0).emitting(at.front ? p.ahead : p.behind); }
+};
+struct Looked : ISurfaceMaterial {
+    struct Params { float3 near, far; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.frame < 12.0 && dot(at.toEye, at.normal) > 0.99 ? p.near : p.far, 0.0, 0.5); }
+};
+struct Dear : ISurfaceMaterial {
+    struct Params { float3 colour; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        float sum = 0.0;
+        for (int k = 0; k < 30000; ++k) sum += sin(at.own.y * float(k));
+        return metalRough(p.colour * (1.0 + 1e-6 * sin(sum)), 0.0, 0.5);
+    }
+};
+struct Woven : IDataPasses {
+    struct Params { float3 colour; int rounds; };
+    typealias Texel = float4;
+    static int passes(Params p, int2 extent) { return 6; }
+    static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
+        float sum = 0.0;
+        for (int k = 0; k < clamp(p.rounds, 0, 5000); ++k) sum += sin(float(xy.x) * float(k));
+        const int2 q = int2(xy), most = int2(extent) - 1;
+        const float4 now = pass.first ? float4(p.colour, 1.0) * (1.0 + 0.1 * float((xy.x + xy.y) & 1u))
+                                      : 0.5 * before.load(q) + 0.25 * (before.load(min(q + int2(1, 0), most)) + before.load(min(q + int2(0, 1), most)));
+        return now * (1.0 + 1e-6 * sin(sum));
+    }
+};
 struct Shows : IPaintedSurface {
     struct Params { float3 dark, lit; };
     static const uint reads = 0u, lamps = 1u;
@@ -87,25 +122,14 @@ std::string said(const ir::Diagnostics& d) {
 
 struct Room {
   et::Rows s;
-  std::uint32_t lit, wall, sun;
+  std::uint32_t lit, wall, sun, camera;
 
   /// `filled`: something in it asks for the light that things send on.
   explicit Room(V3 wall_colour, bool filled = true) {
     lit = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
-    const auto sheet = [&](std::vector<double> corners, V3 colour) {
-      S::MeshDataT m;
-      m.positions = std::move(corners), m.indices = {0, 1, 2, 0, 2, 3}, m.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
-      flatbuffers::FlatBufferBuilder fbb;
-      fbb.Finish(S::MeshData::Pack(fbb, &m));
-      const std::uint32_t n = s.mesh(lit);
-      s.pkg->composition->nodes[n]->kind.AsSurface()->source.AsMeshResource()->data =
-          std::make_unique<S::ResourceRef>(s.ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
-      s.base(n, P::BaseColor, et::constant({colour[0], colour[1], colour[2]}));
-      return n;
-    };
     sheet({-3, -4, 0, 5, -4, 0, 5, 4, 0, -3, 4, 0}, {.6, .6, .6});
     wall = sheet({-3, -4, 0, -3, 4, 0, -4, 4, 4, -4, -4, 4}, wall_colour);
-    const auto camera = s.camera(lit);
+    camera = s.camera(lit);
     s.base(camera, P::Translation, et::constant({0, 0, 14}));
     s.base(camera, P::ExposureEv100, et::constant({9}));
     sun = s.light(lit);
@@ -114,6 +138,59 @@ struct Room {
     s.base(sun, P::Illuminance, et::constant({3000}));
     if (filled) s.light(lit, S::LightKind::Sky);
     s.t().root = s.par({s.frames(4)});
+  }
+  /// Four corners, whose own colours are `colours`.
+  std::uint32_t sheet(std::vector<double> corners, V3 colour, std::vector<float> colours = {}, std::uint32_t in = 0) {
+    const std::uint32_t n = s.mesh(in ? in : lit);
+    data(n, std::move(corners), std::move(colours));
+    s.base(n, P::BaseColor, et::constant({colour[0], colour[1], colour[2]}));
+    return n;
+  }
+  void data(std::uint32_t mesh, std::vector<double> corners, std::vector<float> colours = {}) {
+    S::MeshDataT m;
+    m.positions = std::move(corners), m.colors = std::move(colours), m.indices = {0, 1, 2, 0, 2, 3}, m.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::MeshData::Pack(fbb, &m));
+    s.pkg->composition->nodes[mesh]->kind.AsSurface()->source.AsMeshResource()->data =
+        std::make_unique<S::ResourceRef>(s.ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  }
+  /// The camera elsewhere in the plane of x and z, `aside` turned about y.
+  void film(V3 from, double aside) {
+    std::erase_if(s.pkg->composition->nodes[camera]->properties, [](const auto& p) { return p->id == P::Translation; });
+    s.base(camera, P::Translation, et::constant({from[0], from[1], from[2]}));
+    s.base(camera, P::Rotation, et::constant({0, std::sin(aside / 2), 0, std::cos(aside / 2)}));
+  }
+  void night() {
+    std::erase_if(s.pkg->composition->nodes[sun]->properties, [](const auto& p) { return p->id == P::Illuminance; });
+    s.base(sun, P::Illuminance, et::constant({3}));
+  }
+  /// "Plain", whose own light goes from one colour to the other in a second.
+  void shines_from_to(std::uint32_t plain, V3 from, V3 to) {
+    colour(plain, "colour", {.5, .5, .5}), s.shader_value(plain, "metal", {0}), s.shader_value(plain, "rough", {.5});
+    const auto shines = s.shader_value(plain, "light", {0, 0, 0});
+    s.t().root = s.par({s.frames(60)});
+    s.pkg->composition->nodes[shines]->properties.clear();
+    const auto goes = [&](std::size_t c) { return (s.b.constant(from[c]) + s.b.time() * (to[c] - from[c])).id; };
+    s.base(shines, P::ShaderElement, et::expr({goes(0), goes(1), goes(2), s.b.constant(0).id}));
+  }
+  /// Instead of the wall, copies of a sheet, each with its row's `paint` as the shader's `field`.
+  std::uint32_t copies(std::uint32_t shader, const std::string& field, std::vector<double> corners, std::vector<float> places, std::vector<float> paint) {
+    const auto value = s.shader_value(shader, field, {0, 0, 0});
+    const auto table = s.table(std::uint32_t(places.size() / 3));
+    s.constants(table, "at", et::Kind::Place, 3, std::move(places));
+    s.constants(table, "paint", et::Kind::Number, 3, std::move(paint));
+    S::CopiesT c;
+    c.table = table, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto node = s.add(std::move(k), lit, "Copies");
+    const auto one = sheet(std::move(corners), {.5, .5, .5}, {}, node);
+    s.pkg->composition->nodes[one]->kind.AsSurface()->shader = shader;
+    s.pkg->composition->nodes[wall]->kind.AsSurface()->shader = 0xFFFFFFFFu;
+    s.base(wall, P::Visible, et::constant({0}));
+    s.pkg->composition->nodes[value]->properties.clear();
+    s.base(value, P::ShaderElement, et::expr({s.b.column(s.reads(table, 1, 0)).id, s.b.column(s.reads(table, 1, 1)).id, s.b.column(s.reads(table, 1, 2)).id, s.b.constant(0).id}));
+    return one;
   }
   std::uint32_t wear(At point, const std::string& type, const std::string& text = kLook) {
     const std::uint32_t n = s.shader(point, type, text);
@@ -225,29 +302,8 @@ TEST(ShaderLight, APatternCountsWhereItIs) {
 TEST(ShaderLight, EachCopyHasItsOwnNumbers) {
   // The wall is two copies of its one half, the shader's colour by the row.
   Room worn(kGrey);
-  auto& s = worn.s;
-  const auto n = worn.wear(At::SurfaceMaterial, "Even");
-  const auto colour = s.shader_value(n, "colour", {0, 0, 0});
-  const auto table = s.table(2);
-  s.constants(table, "at", et::Kind::Place, 3, {0, 0, 0, 0, 4, 0});
-  s.constants(table, "paint", et::Kind::Number, 3, {float(kRed[0]), float(kRed[1]), float(kRed[2]), float(kBlue[0]), float(kBlue[1]), float(kBlue[2])});
-  S::CopiesT c;
-  c.table = table, c.place = 0;
-  S::NodeKindUnion k;
-  k.Set(std::move(c));
-  const auto copies = s.add(std::move(k), worn.lit, "Copies");
-  S::MeshDataT m;
-  m.positions = {-3, -4, 0, -3, 0, 0, -4, 0, 4, -4, -4, 4}, m.indices = {0, 1, 2, 0, 2, 3};
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.Finish(S::MeshData::Pack(fbb, &m));
-  const auto half = s.mesh(copies);
-  auto& surface = *s.pkg->composition->nodes[half]->kind.AsSurface();
-  surface.source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
-  surface.shader = n;
-  s.pkg->composition->nodes[worn.wall]->kind.AsSurface()->shader = 0xFFFFFFFFu;
-  s.base(worn.wall, P::Visible, et::constant({0}));
-  s.pkg->composition->nodes[colour]->properties.clear();
-  s.base(colour, P::ShaderElement, et::expr({s.b.column(s.reads(table, 1, 0)).id, s.b.column(s.reads(table, 1, 1)).id, s.b.column(s.reads(table, 1, 2)).id, s.b.constant(0).id}));
+  worn.copies(worn.wear(At::SurfaceMaterial, "Even"), "colour", {-3, -4, 0, -3, 0, 0, -4, 0, 4, -4, -4, 4}, {0, 0, 0, 0, 4, 0},
+              {float(kRed[0]), float(kRed[1]), float(kRed[2]), float(kBlue[0]), float(kBlue[1]), float(kBlue[2])});
   const auto light = worn.light();
   ASSERT_TRUE(light);
   const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
@@ -255,19 +311,74 @@ TEST(ShaderLight, EachCopyHasItsOwnNumbers) {
   EXPECT_GT(far[2], 1.5 * far[0]);
 }
 
+TEST(ShaderLight, OneCopyOfManyThatGivesLightIsReasonEnough) {
+  Room worn(kGrey, false);
+  const auto n = worn.wear(At::SurfaceMaterial, "Sign");
+  worn.colour(n, "behind", {0, 0, 0});
+  std::vector<float> places, paint;
+  for (int k = 0; k < 400; ++k) {
+    places.insert(places.end(), {float(k % 20) * .4f - 3, float(k / 20) * .4f - 4, 1});
+    for (int c = 0; c < 3; ++c) paint.push_back(k == 237 ? 9e4f : 0);
+  }
+  worn.copies(n, "ahead", {0, 0, 0, .3, 0, 0, .3, .3, 0, 0, .3, 0}, places, paint);
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+}
+
+TEST(ShaderLight, WhatIsSentOnIsTheSameWhoeverFilmsIt) {
+  // A sign that shines ahead, on the floor, filmed from before it and from behind it; and the same the other way round.
+  const auto sign = [](bool ahead, bool from_behind) {
+    Room worn(kGrey);
+    const auto n = worn.wear(At::SurfaceMaterial, "Sign");
+    worn.colour(n, "ahead", ahead ? V3{900, 900, 900} : V3{0, 0, 0}), worn.colour(n, "behind", ahead ? V3{0, 0, 0} : V3{900, 900, 900});
+    if (from_behind) worn.film({-12, 0, 14}, -std::atan2(12, 14));
+    const auto light = worn.light();
+    EXPECT_TRUE(light);
+    return light ? back(*light, Light::Of::Glow, [](V3 p) { return p[0] > 0; })[0] : 0;
+  };
+  const double front = sign(true, false);
+  EXPECT_GT(front, 1);
+  EXPECT_NEAR(sign(true, true), front, .15 * front);
+  EXPECT_LT(sign(false, false), .02 * front);
+  EXPECT_LT(sign(false, true), .02 * front);
+  // And a shader that asks how large the picture is there, and from where it is seen.
+  const auto looked = [](double height) {
+    Room worn(kGrey);
+    const auto n = worn.wear(At::SurfaceMaterial, "Looked");
+    worn.colour(n, "near", kRed), worn.colour(n, "far", kBlue), worn.film({0, 0, height}, 0);
+    return worn.light();
+  };
+  const auto a = looked(9), b = looked(40);
+  ASSERT_TRUE(a && b);
+  for (const auto& light : {a, b}) {
+    const V3 of = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0; });
+    EXPECT_GT(of[0], 3 * of[2]);
+  }
+}
+
+TEST(ShaderLight, EachOfManySmallOnesIsAskedAgainAtEachMoment) {
+  // Seven hundred signs by night, of a shader each, that go from red to blue in a second.
+  Room worn(kGrey);
+  auto& s = worn.s;
+  worn.night();
+  const auto n = worn.wear(At::SurfaceMaterial, "Plain");
+  worn.shines_from_to(n, {900, 30, 20}, {20, 30, 900});
+  for (int k = 0; k < 700; ++k) {
+    const double x = k % 28 * .28 - 3, y = k / 28 * .3 - 4;
+    s.pkg->composition->nodes[worn.sheet({x, y, 1, x, y + .1, 1, x + .1, y + .1, 1, x + .1, y, 1}, kGrey)]->kind.AsSurface()->shader = n;
+  }
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  const V3 first = back(*light, Light::Of::Glow), last = back(*light, Light::Of::Glow, [](V3) { return true; }, light->frames.size() - 1);
+  EXPECT_GT(first[0], 3 * first[2]);
+  EXPECT_GT(last[2], 3 * last[0]);
+}
+
 TEST(ShaderLight, ItIsAskedAtEachMoment) {
   // A sign that goes from red to blue in a second, by night.
   Room worn(kGrey);
-  auto& s = worn.s;
-  std::erase_if(s.pkg->composition->nodes[worn.sun]->properties, [](const auto& p) { return p->id == P::Illuminance; });
-  s.base(worn.sun, P::Illuminance, et::constant({3}));
-  const auto n = worn.wear(At::SurfaceMaterial, "Plain");
-  worn.colour(n, "colour", kGrey), s.shader_value(n, "metal", {0}), s.shader_value(n, "rough", {.5});
-  const auto shines = s.shader_value(n, "light", {0, 0, 0});
-  s.t().root = s.par({s.frames(60)});
-  s.pkg->composition->nodes[shines]->properties.clear();
-  const auto goes = [&](double from, double to) { return (s.b.constant(from) + s.b.time() * (to - from)).id; };
-  s.base(shines, P::ShaderElement, et::expr({goes(900, 20), goes(30, 30), goes(20, 900), s.b.constant(0).id}));
+  worn.night();
+  worn.shines_from_to(worn.wear(At::SurfaceMaterial, "Plain"), {900, 30, 20}, {20, 30, 900});
   const auto light = worn.light();
   ASSERT_TRUE(light);
   ASSERT_GT(light->frames.size(), 1u);
@@ -333,6 +444,7 @@ TEST(ShaderLight, WhereAShaderHasNoAnswerItsBaseColourStands) {
     std::shared_ptr<const Call> call(std::uint32_t, const ev::EvaluatedScene&) override { return std::make_shared<None>(); }
   };
   Room worn(kRed);
+  worn.data(worn.wall, {-3, -4, 0, -3, 4, 0, -4, 4, 4, -4, -4, 4}, {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0});  // its corners' own green
   worn.s.base(worn.wall, P::Roughness, et::constant({1}));
   Room plain(kRed);
   plain.s.base(plain.wall, P::Roughness, et::constant({1}));
@@ -368,25 +480,105 @@ TEST(ShaderLight, TheSameOnAnyNumberOfThreadsAndADearShaderIsNoStop) {
   std::printf("the light's stage: %.1f ms without a shader, %.1f ms with a light one, %.1f ms with a dear one\n", 1e3 * without, 1e3 * light, 1e3 * dear);
 }
 
+/// A scene built as far as its light, and who asks its shaders.
+struct Asked {
+  explicit Asked(const std::vector<std::uint8_t>& wire) {
+    auto b = ir::PackageBuild::from_wire(wire, d);
+    if (!b || !ir::validate_stage(*b, d)) return;
+    shaders = std::make_unique<jobs::detail::ShaderStage>(*b);
+    if (!jobs::typeset_stage(*b, d, {}) || !jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) || !jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d) || !shaders->write(*b, d)) return;
+    built = b->closed_so_far(d);
+    if (built) package = ir::parse_container(built->file, ir::Verify::Structure, d);
+  }
+  ir::Diagnostics d;
+  std::unique_ptr<jobs::detail::ShaderStage> shaders;
+  decltype(std::declval<ir::PackageBuild&>().closed_so_far(std::declval<ir::Diagnostics&>())) built;  // the package's own bytes
+  decltype(ir::parse_container({}, ir::Verify::Structure, std::declval<ir::Diagnostics&>())) package;
+};
+
+TEST(ShaderLight, APointHasOneAllowanceWhoeverAskedBefore) {
+  // The surface reads a picture made in six passes, each of whose texels stands on three.
+  std::string text = kLook;
+  text.replace(text.find("[Color] Tex2D picture"), 21, "Tex2D picture");
+  std::uint64_t light = 0;
+  for (const int rounds : {4, 4000}) {
+    Room worn(kGrey);
+    const auto made = worn.s.shader(At::DataTexel, "Woven", text), n = worn.wear(At::SurfaceMaterial, "Pictured", text);
+    worn.colour(made, "colour", kRed), worn.s.shader_value(made, "rounds", {double(rounds)});
+    worn.s.shader_texture(n, "picture", {}, made);
+    Asked of(worn.s.wire());
+    ASSERT_TRUE(of.package) << said(of.d);
+    const auto scene = ev::SceneEvaluator::create(*of.package, of.d);
+    ASSERT_TRUE(scene);
+    const auto answers = of.shaders->answers()(*of.package, *scene);
+    ASSERT_TRUE(answers);
+    const auto call = answers->call(worn.wall, scene->evaluate(scene->grid().frame_start(0)));
+    ASSERT_TRUE(call);
+    std::vector<ev::SurfacePoint> points(24);
+    for (std::size_t k = 0; k < points.size(); ++k) {
+      points[k].uv = {.3f + .004f * float(k % 7), .4f + .005f * float(k % 5)}, points[k].uv_x = {.01f, 0}, points[k].uv_y = {0, .01f};
+      points[k].x = {1, 0, 0}, points[k].y = {0, 1, 0};
+    }
+    std::vector<ev::SurfaceAnswer> together(points.size()), turned(points.size());
+    call->at(points, together);
+    auto other = points;
+    std::ranges::reverse(other);
+    call->at(other, turned);
+    std::ranges::reverse(turned);
+    for (std::size_t k = 0; k < points.size(); ++k) {
+      ev::SurfaceAnswer alone;
+      call->at({&points[k], 1}, {&alone, 1});
+      for (const ev::SurfaceAnswer& a : {together[k], turned[k]}) {
+        EXPECT_EQ(a.known, alone.known) << k;
+        EXPECT_EQ(a.matte, alone.matte) << k;
+        EXPECT_EQ(a.steps, alone.steps) << k;
+      }
+      EXPECT_EQ(alone.known, rounds == 4) << k;
+      if (rounds == 4) light = std::max(light, alone.steps);
+      else EXPECT_EQ(alone.steps, 1'000'000u) << "all of a point's, and no more, whatever it is made of";
+    }
+  }
+  EXPECT_GT(light, 6000u) << "and what the picture took is counted";
+}
+
+TEST(ShaderLight, ASceneHasOnePurse) {
+  // By itself no reason to measure light: that is asked first, and the most of it.
+  for (const bool filled : {false, true}) {
+    Room worn(kGrey, filled);
+    worn.colour(worn.wear(At::SurfaceMaterial, "Dear"), "colour", kRed);
+    for (int k = 0; k < 20; ++k) {
+      const double x = k * .4 - 3;
+      const auto n = worn.s.shader(At::SurfaceMaterial, "Dear", kLook);
+      worn.colour(n, "colour", kRed);
+      worn.s.pkg->composition->nodes[worn.sheet({x, 2, 1, x + .3, 2, 1, x + .3, 2.3, 1, x, 2.3, 1}, kGrey)]->kind.AsSurface()->shader = n;
+    }
+    Asked of(worn.s.wire());
+    ASSERT_TRUE(of.package) << said(of.d);
+    std::uint32_t points = 0;
+    for (const unsigned threads : {1u, 5u}) {
+      ev::SentLightOptions::Times t;
+      ASSERT_TRUE(ev::bake_sent_light(*of.package, of.d, {.threads = threads, .answers = of.shaders->answers(), .times = &t})) << said(of.d);
+      EXPECT_GT(t.steps, 5'000'000u);
+      EXPECT_LE(t.steps, 40'000'000u) << "what was begun is ended";
+      std::printf("%u points, %.1f million steps\n", t.answers, 1e-6 * double(t.steps));
+      if (points) EXPECT_EQ(t.answers, points);
+      points = t.answers;
+    }
+  }
+}
+
 /// What the light of a scene takes, whose wire form is the file $WIRE; on $THREADS.
 TEST(ShaderLight, DISABLED_TimesOfAScene) {
   std::ifstream file(std::getenv("WIRE"), std::ios::binary);
   const std::vector<std::uint8_t> wire{std::istreambuf_iterator<char>(file), {}};
   const unsigned threads = std::getenv("THREADS") ? unsigned(std::atoi(std::getenv("THREADS"))) : 0;
-  ir::Diagnostics d;
-  auto b = ir::PackageBuild::from_wire(wire, d);
-  ASSERT_TRUE(b && ir::validate_stage(*b, d)) << said(d);
-  jobs::detail::ShaderStage shaders(*b);
-  ASSERT_TRUE(jobs::typeset_stage(*b, d, {}) && jobs::glyph_stage(*b, d) && ir::solve_stage(*b, d) && ir::resolve_stage(*b, d) && jobs::layout_stage(*b, d) && ir::bake_stage(*b, d) &&
-              shaders.write(*b, d))
-      << said(d);
-  const auto so_far = b->closed_so_far(d);
-  ASSERT_TRUE(so_far) << said(d);
-  const auto c = ir::parse_container(so_far->file, ir::Verify::Structure, d);
+  Asked of(wire);
+  auto& d = of.d;
+  ASSERT_TRUE(of.package) << said(d);
   for (const bool asks : {false, true, true}) {
     ev::SentLightOptions::Times t;
     const auto began = std::chrono::steady_clock::now();
-    const auto out = ev::bake_sent_light(*c, d, {.threads = threads, .answers = asks ? shaders.answers() : ev::OpenSurfaceAnswers{}, .times = &t});
+    const auto out = ev::bake_sent_light(*of.package, d, {.threads = threads, .answers = asks ? of.shaders->answers() : ev::OpenSurfaceAnswers{}, .times = &t});
     const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     ASSERT_TRUE(out) << said(d);
     std::printf("%s: %.0f ms, of which %.1f asked shaders at %u points in %.2f million steps; gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %zu places, %zu moments\n", asks ? "with shaders" : "without",

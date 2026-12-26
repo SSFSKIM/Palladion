@@ -83,16 +83,20 @@ void surface_answers(const wire::CheckT& q, const SceneGives& scene, std::span<c
   for (std::size_t i = 0; i < points.size(); ++i) {
     SurfaceSaid& to = said[i];
     to = {};
+    shader.allow(kSceneSteps);  // for all that it is asked here
+    struct Told {
+      const ShaderRun& shader;
+      std::uint64_t& steps;
+      ~Told() { steps = kSceneSteps - shader.left(); }
+    } told{shader, to.steps};
     auto front = words_of(points[i]);
     const auto run = [&]() -> std::optional<Unpacked> {
       Outcome o;
       try {
         o = shader.on(front, numbers);
       } catch (const Unknown&) {
-        to.steps += shader.unfinished();
         return std::nullopt;
       }
-      to.steps += o.steps;
       if (o.fault || !o.stored) return std::nullopt;
       const Unpacked u = unpacked(o.bits);
       if (!std::ranges::all_of(u.light, [](float v) { return std::isfinite(v); })) return std::nullopt;

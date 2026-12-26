@@ -31,7 +31,7 @@ class PassRule {
   static std::unique_ptr<PassRule> open(std::span<const std::uint32_t> module, std::uint32_t numbers, Given given, Fault& why);
   /// `step`: a pixel's side in the frame's units; a texture has none. Null with `why`, a sentence's end after the shader's
   /// name, where the type asks for what is not made. Not for two threads at once.
-  std::optional<PassExtents> run(std::span<const std::uint32_t> numbers, std::uint32_t width, std::uint32_t height, float step, Fault& why);
+  std::optional<PassExtents> run(std::span<const std::uint32_t> numbers, std::uint32_t width, std::uint32_t height, float step, Fault& why, std::uint64_t* left = nullptr);
 
  private:
   explicit PassRule(Module m) : module_(std::move(m)) {}
