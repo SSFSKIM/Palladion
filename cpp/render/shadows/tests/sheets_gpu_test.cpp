@@ -37,6 +37,7 @@ struct Shot {
   D3 colour{.8, .55, .3};        // encoded
   double opacity = 1;
   D3 behind{.05, .06, .09};
+  D3 eye{0, 0, 9};
 };
 // Of a turn about y after one about x.
 std::array<double, 4> turned(double x, double y) {
@@ -47,7 +48,7 @@ struct Room : eval::test::Package {
   enum Sheet { Card, Mesh, None };
   std::shared_ptr<const scene::OpenedScene> open(const Shot& s, Sheet sheet) {
     pkg->composition->background = std::make_unique<S::Vec3>(s.behind[0], s.behind[1], s.behind[2]);
-    base(camera(), P::Translation, constant({0, 0, 9}));
+    base(camera(), P::Translation, constant({s.eye[0], s.eye[1], s.eye[2]}));
     for (const Lamp& l : s.lamps) {
       const U n = light();
       pkg->composition->nodes[n]->kind.AsLight()->casts_shadows = l.casts;
@@ -141,6 +142,22 @@ class Sheets : public ::testing::Test {
     o.mean /= double(a.size() / 4 * 3), o.past /= double(a.size() / 4);
     return o;
   }
+  // How far the two are apart where 9 x 9 pixels are averaged, at most, in codes: what an eye sees swim, which a ray's grain is not.
+  static double broad(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+    double most = 0;
+    if (a.empty() || a.size() != b.size()) return 255;
+    for (U y = 4; y + 4 < kHigh; y += 2)
+      for (U x = 4; x + 4 < kWide; x += 2) {
+        double sum = 0;
+        for (U v = y - 4; v <= y + 4; ++v)
+          for (U u = x - 4; u <= x + 4; ++u) {
+            const std::size_t p = (std::size_t(v) * kWide + u) * 4 + 1;
+            sum += int(a[p]) - int(b[p]);
+          }
+        most = std::max(most, std::abs(sum) / 81);
+      }
+    return most;
+  }
   // `past`: the most pixels that may be off by more than 12 codes, where the mesh's own rays are few.
   void like_a_mesh(const Shot& s, const std::string& name, double mean, double past) {
     const auto card = draw(s, Room::Card, true, name + "-card"), mesh = draw(s, Room::Mesh, true, name + "-mesh");
@@ -184,6 +201,23 @@ TEST_F(Sheets, LoseNothingThin) {
   for (int k = 0; k < 30; ++k) net.push_back({{-1.5 + .1 * k, 0, .4}, {.02, 2, .01}});
   like_a_mesh({.bars = threads}, "threads", .3, .006);
   like_a_mesh({.bars = net}, "net", .8, .02);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The corners stand on the frame, so a camera that moves takes them across the card: the shadow must stay where it lies.
+TEST_F(Sheets, StayStillUnderACameraThatMoves) {
+  const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 3, .25}}};
+  for (const double wide : {.0093, .12}) {
+    double most = 0;
+    for (int k = 0; k < 8; ++k) {
+      Shot s{.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column, .turn = .5};
+      s.eye[0] = .037 * k, s.eye[1] = .013 * k;
+      const std::string name = (wide > .1 ? "wide-" : "sharp-") + std::to_string(k);
+      most = std::max(most, broad(draw(s, Room::Card, true, name + "-card"), draw(s, Room::Mesh, true, name + "-mesh")));
+    }
+    std::printf("[sheets] moving, a lamp %.4f wide: %.2f codes at most over 9 x 9 pixels\n", wide, most);
+    EXPECT_LE(most, 3) << wide;
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
