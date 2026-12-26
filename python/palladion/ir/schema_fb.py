@@ -8026,14 +8026,14 @@ class Thrown(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return float('-inf')
+        return -1e300
 
     # Thrown
     def Far(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
-        return float('inf')
+        return 1e300
 
     # Thrown
     def Full(self):
@@ -8062,10 +8062,10 @@ def ThrownAddRadius(builder, radius):
     builder.PrependFloat64Slot(2, radius, 0.0)
 
 def ThrownAddNear(builder, near):
-    builder.PrependFloat64Slot(3, near, float('-inf'))
+    builder.PrependFloat64Slot(3, near, -1e300)
 
 def ThrownAddFar(builder, far):
-    builder.PrependFloat64Slot(4, far, float('inf'))
+    builder.PrependFloat64Slot(4, far, 1e300)
 
 def ThrownAddFull(builder, full):
     builder.PrependFloat64Slot(5, full, 1.0471975511965976)

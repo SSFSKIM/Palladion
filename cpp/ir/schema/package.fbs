@@ -1415,8 +1415,8 @@ table Thrown {
   lay:MarkLay (id: 0);
   size:Vec2 (id: 1);                   // in units; FromPoint: at a distance of 1. Absent: it has no edge and no picture
   radius:double (id: 2);               // Round
-  near:double = -inf (id: 3);
-  far:double = inf (id: 4);
+  near:double = -1e300 (id: 3);        // as far as anything lies
+  far:double = 1e300 (id: 4);
   full:double = 1.0471975511965976 (id: 5);
   none:double = 1.3962634015954636 (id: 6);
 }
