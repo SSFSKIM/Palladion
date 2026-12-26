@@ -256,7 +256,7 @@ Value jackknife(F&& of) {
   return {of(-1), {std::sqrt(squares.x), std::sqrt(squares.y), std::sqrt(squares.z)}};
 }
 
-/// Light in codes: as a screen shows it, or, before a finish whose exposure is `finish`, as far above white and below 0 as it lies.
+/// Light in codes: as an ordinary screen shows it, or, before a finish whose exposure is `finish`, as far above white and below 0 as it lies.
 Vec coded(const Vec& light, double finish) {
   if (!(finish > 0)) return code(light);
   return Vec{encode(light.x * finish), encode(light.y * finish), encode(light.z * finish)} * 255;
@@ -266,8 +266,8 @@ Vec coded(const Vec& light, double finish) {
 constexpr double kMet = 16;
 /// Where fewer than `enough` places met what an overlay leaves open of a pixel, what is behind it there may be anything: so many
 /// codes. In the picture it is then the pixel's mean. Before a finish the look ends at one part of its exposure, not at 1.
-double unmet(const Round& round, const Classes& classes, double enough, double finish) {
-  const double white = finish > 0 ? std::max(1.0, 1 / finish) : 1;
+double unmet(const Round& round, const Classes& classes, double enough, double finish, double peak) {
+  const double white = finish > 0 ? std::max(1.0, peak / finish) : 1;
   Vec least, most;
   const std::size_t many = classes.share.size();
   for (std::size_t c = 0; c < many; ++c) {
@@ -404,7 +404,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     return instants.size() == 1 ? 0 : std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())));
   };
   const Glows* glows = ask.glows && ask.glows->finish.spreads() && (moments || instants.size() == 1) ? ask.glows.get() : nullptr;
-  const double exposed = ask.glows ? ask.glows->finish.exposure : 0;
+  const double exposed = ask.glows ? ask.glows->finish.exposure : 0, peak = ask.glows ? ask.glows->peak : 1;
   const int cells = cells_for(h);
   if (ask.glows && (ask.look_at != LookAt::Place || !ask.also.empty())) throw std::invalid_argument("a finish is of one look, of each place");
   const auto over = [&](std::size_t k) { return ask.over.empty() ? nullptr : ask.over[ask.over.size() == 1 ? 0 : k]; };
@@ -595,7 +595,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
   /// The most that one of the looks asks for.
   const auto next_of = [&](const Many& n, const Round& round, const Classes& classes) -> Many {
     if (n.points >= ask.most) return n;
-    const bool met = given || ask.over.empty() || unmet(round, classes, kMet, exposed) <= 0.7 * ask.tolerance;
+    const bool met = given || ask.over.empty() || unmet(round, classes, kMet, exposed, peak) <= 0.7 * ask.tolerance;
     Many most = n;
     for (std::size_t l = 0; l < looks.size(); ++l) {
       const Many next = next_by(n, round, classes, met, l);
@@ -834,7 +834,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     double over_error = 0;
     for (const Over* o : ask.over) over_error = std::max(over_error, o->error(x, y));
     const double over_alone = over_error;
-    if (!ask.over.empty() && !given) over_error += unmet(round, classes, kMet / 4, 0);
+    if (!ask.over.empty() && !given) over_error += unmet(round, classes, kMet / 4, 0, 1);
     const auto batch_light = [&](int k) {
       Vec sum;
       for (std::size_t c = 0; c < classes.share.size(); ++c) sum += round.tally[std::size_t(k) * classes.share.size() + c].radiance;
@@ -858,7 +858,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         double left = std::hypot(largest(j.bias), j.rare);
         if (ask.glows) {
           const Judged of = judged_by_place(round, classes, *looks[l], l, exposed);
-          const double behind = ask.over.empty() ? 0 : unmet(round, classes, kMet / 4, exposed);
+          const double behind = ask.over.empty() ? 0 : unmet(round, classes, kMet / 4, exposed, peak);
           for (int k = 0; k < 3; ++k) {
             // What covers the view states its own error in codes, and before the exposure.
             const double most = of.light[k] + of.light_error[k], before = most / exposed;

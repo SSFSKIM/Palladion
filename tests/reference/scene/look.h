@@ -21,8 +21,9 @@ class Look {
   const std::string& definition() const { return definition_; }
   Vec operator()(const Vec& radiance) const;
   /// The same look for a screen whose brightest is `peak` times white (its colours sRGB's still), and with an exposure before it that
-  /// is taken off again after: look(exposure x light) / exposure. A peak but 1 is defined for all but film; throws.
-  Look with(double peak, double exposure) const;
+  /// is taken off again after: look(exposure x light) / exposure. A peak but 1 is defined for all but film; throws. `wide`: it may use
+  /// what Display P3 has beyond sRGB, as on PQ; such a colour has a channel below 0.
+  Look with(double peak, double exposure, bool wide = false) const;
   bool has_peaks() const { return name_ != "film"; }
 
  private:
@@ -31,6 +32,7 @@ class Look {
   Primaries of_light_;
   std::shared_ptr<const View> view_;
   double peak_ = 1, exposure_ = 1;
+  bool wide_ = false;
 };
 
 /// Khronos PBR Neutral, from its specification, with `white` in the place of its 1.

@@ -56,20 +56,28 @@ struct Unfinished {
 /// narrowest width. It is then off by under 0.0034 of the narrowest glow's height, where all of a part's light is one point's.
 int cells_for(int height);
 
+/// The screen that a finished picture is for: the brightest that it shows, and whether its channels are over Rec. 2020's primaries.
+struct Output {
+  double peak = 1;
+  bool rec2020 = false;
+  bool bends = true;  // what is above white; else it is cut off at the peak
+  static Output pq(bool bends) { return {1000.0 / 203, true, bends}; }
+  bool operator==(const Output&) const = default;
+};
 struct Finished {
-  std::vector<float> value;  // RGB, sRGB-encoded, 0 to 1
+  std::vector<float> value;  // RGB in the output's own primaries by sRGB's curve, which goes on above white, 0 to the peak's
   std::vector<float> error;  // RGB, the standard error in codes: of the pixel itself, and of the light that came to it
 };
-/// The picture on an ordinary output, up to what is fixed to the frame. `glare_look`: what a screen of 100 times white shows of
+/// The picture on an output, up to what is fixed to the frame. `glare_look`: what a screen of 100 times white shows of
 /// light over sRGB's primaries, by the scene's look; empty in a frame without solids.
-Finished finished(const Unfinished& frame, const Finish& finish, int threads, const std::function<Vec(const Vec&)>& glare_look = {});
+Finished finished(const Unfinished& frame, const Finish& finish, int threads, const std::function<Vec(const Vec&)>& glare_look = {}, const Output& output = {});
 
 /// What is fixed to the frame at an instant, by its mean over a pixel: sRGB-encoded, premultiplied.
 struct Fixed {
   Vec color;
   double alpha = 0;
 };
-/// Lays that over a pixel of the finished picture, at each instant by itself, and takes their mean as light. `error`: its own, in codes.
+/// Lays that over a pixel of the finished picture, at each instant by itself, and takes their mean as light; on an ordinary output. `error`: its own, in codes.
 void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error);
 
 // Its parts, for tests.

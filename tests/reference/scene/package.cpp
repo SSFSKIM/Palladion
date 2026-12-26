@@ -692,7 +692,7 @@ bool shows_ink(const eval::EvaluatedNode& e) {
 }
 }  // namespace
 
-std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens) {
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq) {
   const schema::Composition& scene = *package.package()->composition();
   if (!scene.nodes() || scene.finish() >= scene.nodes()->size() || !scene.nodes()->Get(scene.finish())->kind_as_FrameFinish()) return {};
   const eval::EvaluatedScene now = evaluator.evaluate(opens);
@@ -700,7 +700,7 @@ std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneE
   std::string fault;
   const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
   if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
-  if (!said) return eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
+  if (!said) return pq || eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
   const auto of = [](const auto& n) {
     const auto vec = [](const auto& v) { return Vec{v[0], v[1], v[2]}; };
     Finish f{.exposure = n.exposure, .bloom = n.bloom, .bloom_from = n.bloom_from, .halation = n.halation, .contrast = n.contrast, .contrast_around = n.contrast_around,
