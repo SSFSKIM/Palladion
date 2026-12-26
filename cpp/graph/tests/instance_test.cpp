@@ -7103,6 +7103,7 @@ struct Successive {
   /// Per piece attempt `from` kept of a product asked to be followed (go): its slot's declaration there.
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, gpu::SlotDecl> kept_first;
   std::string error;
+  std::function<void(std::size_t)> next;  // before attempt a's retry
 
   explicit Successive(bool ids) {
     pr = w.preset({}, kSteps);
@@ -7190,6 +7191,7 @@ struct Successive {
       ASSERT_TRUE(cutoff(out[0])) << "attempt " << a + 1 << " fit";
       ASSERT_EQ(*cutoff(out[0]), hit->segment);
       attempts.back().cutoff = hit->segment;
+      if (next) next(a);
       made.push_back(retry(in, out, ctx));
     }
   }
@@ -7450,6 +7452,31 @@ TEST(Successive, TwoOverflowsAtDifferentStepsCarryWhatEachRetryHeld) {
     for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
     ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
   }
+}
+
+/// A frame that keeps nothing for a retry (InstanceContext::keep_roots_only) draws every view again after an overflow, to
+/// the same bytes. Each attempt goes by its own: kept from the first retry on, the second carries what that one held; and
+/// one that keeps no more of its own still hands on what it was carried.
+TEST(Successive, AFrameThatKeepsItsRootsAloneIsMadeAgainWhole) {
+  for (const bool ids : {false, true})  // with ids roots, which stay
+    for (const auto& [first, later, views] : {std::tuple{true, true, std::vector<std::uint32_t>{8, 8, 8}}, {true, false, {8, 8, 2}}, {false, true, {8, 5, 5}}}) {
+      SCOPED_TRACE(::testing::Message() << (ids ? "ids, " : "") << "the first " << first << ", the later " << later);
+      Successive s(ids);
+      s.ctx.keep_roots_only = first;
+      s.next = [&, later = later](std::size_t) { s.ctx.keep_roots_only = later; };
+      ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {6, true}}, {}));
+      EXPECT_EQ(s.views_per_attempt(), views);
+      ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+      if (!first) continue;
+      const Unit& u = s.made[0].instance->units[0];
+      std::size_t kept = 0;
+      for (std::uint32_t k = 0; k < u.slots.size(); ++k)
+        if (u.graph.slots[k].kept) {
+          ++kept;
+          EXPECT_TRUE(s.p.plan->products[u.slots[k].index].root) << u.labels.slots[k];
+        }
+      EXPECT_EQ(kept > 0, ids);
+    }
 }
 
 /// The negative control: a product carried into the unit that is neither a root nor read there gets no slot, so the

@@ -89,7 +89,7 @@
 //     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
 //     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
 //     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
-//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     carry it; a shadow slot never is, and with InstanceContext::keep_roots_only the roots alone are. A Readback root is so never kept: its owner holds its bytes in the last
 //     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
@@ -386,6 +386,12 @@ struct InstanceContext {
   /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
   /// device-free (L1).
   gpu::Device* device = nullptr;
+  /// Keeps nothing for a retry but the roots and what this instance was carried itself (SlotDecl::kept): the rest has to
+  /// last no longer than the unit that made it, so its memory needn't be the frame's own. A retry after an overflow then
+  /// makes all of the frame's unit again; the store's products stand, and so does what the verdict taught. For frames that
+  /// are seldom made again. It changes no byte of any product. Each attempt goes by its own: a retry with this off keeps
+  /// for the next one.
+  bool keep_roots_only = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work

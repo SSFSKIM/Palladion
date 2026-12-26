@@ -3883,7 +3883,7 @@ class Build {
       // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
       if (form && (form->names_inputs || form->lies_as_inputs)) continue;
-      d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
+      d.kept = d.carried || root || (!ctx_.keep_roots_only && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
