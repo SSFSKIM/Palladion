@@ -511,7 +511,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
        {{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), ReadWrite, cs}, {SlotRef::own(Turn), Write, cs}, {SlotRef::output(Port::Main, kRest), Write, cs},
         {SlotRef::input(Taken, 0, kRest), Read, cs}, {SlotRef::input(Joins, 0, 1), Read, cs}, seen(view3d::SurfacesRest), {SlotRef::output(Port::Main, kLight), Write, cs},
         {SlotRef::input(Taken, 0, kLight), Read, cs}, {SlotRef::input(Coarse, 0, view3d::SurfacesMore), Read, cs}, {SlotRef::input(Joins, 0, 0), Read, cs}, seen(view3d::SurfacesMore),
-        seen(view3d::SurfacesS)});
+        seen(view3d::SurfacesS), seen(view3d::SurfacesK), {SlotRef::input(Coarse, 0, view3d::SurfacesK), Read, cs}});  // which say where the rest is defined
   std::vector<UseTemplate> uses{{SlotRef::own(Values), Read, cs}, {SlotRef::own(Own), Read, cs | gpu::kStageIndirect}, seen(view3d::SurfacesK), seen(view3d::SurfacesS), seen(view3d::SurfacesMore),
                                 seen(view3d::SurfacesRest), {SlotRef::output(Port::Main, kLight), ReadWrite, cs}, {SlotRef::output(Port::Main, kRest), ReadWrite, cs}};
   if (!nodes[0].inputs.at(Copied).empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
