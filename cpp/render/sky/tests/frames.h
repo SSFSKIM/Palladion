@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -41,13 +42,14 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
+  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
       register_exact(r, many);
     };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), named ? named : "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences)
@@ -63,6 +65,16 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     for (const graph::Unit& u : i.units)
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);
+    // PLD_SIZES=<MB>: what of a frame's memory is that large, by the names of its slots, the largest first.
+    if (const char* const least = std::getenv("PLD_SIZES")) {
+      std::vector<std::pair<std::uint64_t, std::string>> large;
+      for (const graph::Unit& u : i.units)
+        for (std::size_t k = 0; k < u.graph.slots.size(); ++k)
+          if (const auto& slot = u.graph.slots[k]; slot.bytes >= std::stoull(least) << 20) large.emplace_back(slot.bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
+      std::ranges::sort(large, std::greater());
+      std::fprintf(stderr, "a frame of %.0f MB\n", double(room) / (1 << 20));
+      for (const auto& [bytes, name] : large) std::fprintf(stderr, "  %.0f MB  %s\n", double(bytes) / (1 << 20), name.c_str());
+    }
     out.key_lights += lit, out.room = std::max(out.room, room);
   };
   loop::Engine engine(device, options);

@@ -26,6 +26,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/shaders/pld_rays_check_shaders.h"
 #include "scratch.h"
 #include "store.h"
@@ -227,6 +228,7 @@ struct World {
   std::function<void(Registry&)> also;           // registers more, before open
   std::string asker = kCast;                     // the kind that asks the scene
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
+  std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
@@ -241,6 +243,7 @@ struct World {
     register_graph_tuning(r);
     exprnodes::register_kind(r);
     exprnodes::register_tape(r);
+    shapes::register_kind(r), shapes::register_shapes(r);
     register_rays(r);
     ASSERT_NO_FATAL_FAILURE(register_cast(r, ask));
     if (also) also(r);
@@ -297,6 +300,12 @@ struct World {
       for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
+    const scene::Scene3* const all = desc->scene3.get();
+    if (auto samples = shapes::Residents::of(meshes, {&all, 1}, resources, blobs, true)) {
+      const std::shared_ptr<const loop::ResidentSet> both[] = {m.residents, samples->set()};
+      m.residents = meshes.join(both);
+      producers.shapes = shapes::FrameData::make(*all, std::move(samples));
+    }
     if (const auto works = rows::works_of(*desc->scene3); !works.empty()) {
       auto held = std::make_shared<rows::Residents>(works, desc);
       held->found(meshes.request(held->requests()), 0);

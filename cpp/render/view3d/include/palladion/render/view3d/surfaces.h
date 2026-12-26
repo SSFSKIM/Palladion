@@ -16,6 +16,9 @@
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/view.h"
 
+namespace palladion::render::exprnodes {
+class Package;
+}
 namespace palladion::render::view3d {
 
 inline constexpr char kSurfaces[] = "engine.surfaces";
@@ -23,8 +26,11 @@ inline constexpr char kSurfaces[] = "engine.surfaces";
 /// s     RG32Uint  the shading normal, the samples, the triangle; where k counts any
 /// more  R32Uint   where the pixel's other surfaces begin in `rest`; where k counts more than one
 /// rest  16-byte records, k's and s's words of a surface
+/// moved words: where the hits on surfaces given as a formula were moved to on them (moved_place.slang), for who reads u and v
+///       there: a pixel's first surface's, then `rest`'s. 4 bytes, and nothing of use in them, where nothing on such a surface
+///       asks (FormulaHits, formula_hits.h); never written where the node is given no formula's points.
 inline constexpr char kSurfacesForm[] = "surfaces.v1";
-enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest };
+enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest, SurfacesMoved };
 
 /// The same nodes, which give their raster too, for engine.lit3d where something transparent lies over the view: what is
 /// drawn there is held against the opaque things' depth, and nobody draws them again. For who reads surfaces alone it is
@@ -32,7 +38,7 @@ enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, Sur
 /// ids    R32Uint at 4 samples       the triangle that a sample sees (ids.slang), 0 for none
 /// depth  Depth32Float at 4 samples  its depth, reversed
 inline constexpr char kDrawnSurfaces[] = "engine.surfaces.drawn", kDrawnForm[] = "surfaces.drawn.v1";
-enum DrawnComponent : std::uint32_t { DrawnIds = SurfacesRest + 1, DrawnDepth };
+enum DrawnComponent : std::uint32_t { DrawnIds = SurfacesMoved + 1, DrawnDepth };
 
 // surfaces.slang's.
 struct Surfaces {
@@ -95,8 +101,12 @@ void register_under_surfaces(graph::Registry&);
 
 /// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
-/// Their implementation, for Vulkan alone.
+/// Their implementation, for Vulkan alone. A hit on a surface given as a formula is moved along its line of sight onto the
+/// formula, whose slopes there give the normal; the interpreter of formulas answers, group "tape".
 void register_surfaces(graph::Registry&);
+/// The same by the formulas' own kernels, group "kernel" (exprnodes/node.h has the two evaluators): for every kind above that
+/// is registered by then.
+void register_surfaces_kernels(graph::Registry&, const exprnodes::Package&);
 
 /// The same nodes under another name, over a view of its own and a grid of its own: the surfaces of a key view
 /// (cpp/render/sky), whose data the frame gives beside its own (loop::Described::others), at 1 / `divide` of the frame's

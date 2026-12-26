@@ -1769,7 +1769,8 @@ void Core::onInstantiated(const Event& e) {
     if (u.spec.continues < 0) total += u.spec.bytes;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1) {
     failJob(*a, Failure::Impossible,
-            "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
+            "a frame needs " + std::to_string((total >> 20) + 1) + " MB of the card, more than the " + std::to_string(config_.frameLimit >> 20) +
+                " MB that frames could ever hold: fewer steps of the shutter, a smaller picture or shapes of fewer points need less");
     return;
   }
   // Its adoptions are ordinary claims now; one the instance does not publish (its graph reads it instead) is given up:

@@ -8,6 +8,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
 
@@ -240,13 +241,13 @@ double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) 
 const std::array<std::tuple<const char*, Scene, Case>, 14> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
-                                                                  {"formula", {.formula = true}, {}},
-                                                                  {"images", {.formula = true, .images = true}, {}},
-                                                                  {"margin, images", {.formula = true, .images = true}, {.margin = 16}},
+                                                                  {"formula", {.formula = true, .sampled = true}, {}},
+                                                                  {"images", {.formula = true, .sampled = true, .images = true}, {}},
+                                                                  {"margin, images", {.formula = true, .sampled = true, .images = true}, {.margin = 16}},
                                                                   {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}},
                                                                   {"margin", {.back = true, .fov = .5f}, {.margin = 48}},
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
-                                                                  {"margin, formula", {.formula = true}, {.margin = 16}},
+                                                                  {"margin, formula", {.formula = true, .sampled = true}, {.margin = 16}},
                                                                   {"margin, glass left out, another step's light",
                                                                    {.translucent = true, .hills = true, .steps = 4, .lamp_goes = true}, {.margin = 32, .step = 1, .light = 3}},
                                                                   {"air", {.hills = true, .air = true}, {}},
@@ -361,6 +362,109 @@ TEST(LitGpu, APanelFarOffIsASun) {
     // where a hill sees it flat; a box that has none before the camera shows the rest of the light.
     EXPECT_LT(apart, (scene.hills || scene.formula || scene.translucent ? .1 : .02) * light);
     EXPECT_GT(light, 100.);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is shaded of a ring given as a formula, and the images on it, are the formula's and not the triangles': coarse or fine,
+// they say only where it is seen.
+TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const bool images : {false, true}) {
+    const Case ask{.width = 800, .height = 450};
+    std::vector<Pixel> want, got[2];
+    const auto draw = [&](bool sampled, U finer, std::vector<Pixel>& out) {
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .finer = finer, .images = images}, ask.width, ask.height), meshes, ask, out));
+    };
+    draw(true, 4, want), draw(true, 1, got[0]), draw(false, 1, got[1]);
+    if (HasFatalFailure()) return;
+    double apart[2]{}, light = 0;
+    U compared = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) {
+      bool whole = true;  // not where the triangles make another outline
+      for (const auto* p : {&want[i], &got[0][i], &got[1][i]})
+        for (U j = 0; j < 4; ++j) whole &= p->count == 1 && p->surface[j] > 0;
+      if (!whole) continue;
+      ++compared;
+      for (U c = 0; c < 7; ++c) {
+        light += want[i].samples[0][c];
+        for (int k = 0; k < 2; ++k) apart[k] += std::abs(got[k][i].samples[0][c] - want[i].samples[0][c]);
+      }
+    }
+    std::printf("[lit] a coarse ring%s: %u pixels, %.4f of the light off by its corners, %.4f moved onto it\n", images ? " with images" : "", compared, apart[0] / light, apart[1] / light);
+    EXPECT_GT(compared, 20'000u);
+    EXPECT_LT(apart[1], apart[0] / 2.5);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A sheet whose cells are ten times as wide as the picture is where its triangles are: its images lie on it to a small part of a
+// pixel, as on the same sheet whose hits are not moved.
+TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  const Case ask{.width = 800, .height = 450};
+  std::vector<Pixel> got[2];
+  for (const bool sampled : {false, true})
+    ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .sheet = true, .images = true}, ask.width, ask.height), meshes, ask, got[sampled]));
+  double most = 0, apart = 0;
+  U compared = 0;
+  for (std::size_t i = 0; i < got[0].size(); ++i) {
+    if (got[0][i].count != 1 || got[1][i].count != 1) continue;
+    ++compared;
+    for (U c = 0; c < 7; ++c) most = std::max(most, double(got[1][i].samples[0][c])), apart = std::max(apart, double(std::abs(got[0][i].samples[0][c] - got[1][i].samples[0][c])));
+  }
+  std::printf("[lit] a sheet of three cells: %u pixels, %.6f of the light off at most\n", compared, apart / most);
+  EXPECT_GT(compared, 300'000u);
+  EXPECT_LT(apart, .05 * most);  // a surface's normal is told in 11 bits a side, and an image leans from it there; places in steps of an 8,192nd of a cell would leave .45
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where the second lamp lights only some of the draws, and in another picture only the others, the two add up to one that it
+// lights whole and one that it doesn't light, at every sample, through whatever is seen there.
+TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.air) continue;
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
+    // `which`: 1 the odd draws, 2 the even ones, 3 all.
+    const auto unlit = [&](U which) {
+      auto d = std::make_shared<scene::FrameDescription>(*desc);
+      auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+      s->draw_lamps = {{1, 3}};
+      for (U k = 0; k < things; ++k) s->lamps_of.push_back(which >> (k & 1 ? 0 : 1) & 1);
+      s->hash = scene::scene3_hash(*s);
+      d->scene3 = s;
+      return std::shared_ptr<const scene::FrameDescription>(d);
+    };
+    std::vector<Pixel> all, none, some, others;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, all));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(3), meshes, ask, none));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(1), meshes, ask, some));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(2), meshes, ask, others));
+    U wrong = 0, apart[2]{};
+    for (std::size_t i = 0; i < all.size(); ++i)
+      for (U j = 0; j < 4; ++j)
+        for (U c = 0; c < 7; ++c) {
+          const double whole = all[i].samples[j][c], dark = none[i].samples[j][c], a = some[i].samples[j][c], b = others[i].samples[j][c];
+          apart[0] += std::abs(a - whole) > .02, apart[1] += std::abs(b - whole) > .02;
+          if (std::abs(a + b - whole - dark) > 4e-3 * (std::abs(whole) + std::abs(dark)) + 1e-5 && ++wrong <= 6)
+            ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << a << " + " << b << " for " << whole << " + " << dark;
+        }
+    std::printf("[lit] %s: %u and %u parts of samples without the second lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(apart[0], 40u);
+    EXPECT_GT(apart[1], 40u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

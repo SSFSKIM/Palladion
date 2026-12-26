@@ -1,19 +1,19 @@
 // A triangle's corners, and how a place in the picture falls between them. The includer has places.slang.
 #pragma once
+#include "shares.slang"
 PER_PIXEL float3 words3(uint* from) { return float3(asfloat(from[0]), asfloat(from[1]), asfloat(from[2])); }
 
 struct Corners {
     uint* vertices;  // the draw's, six words each: a position and a normal
     uint3 at;        // which of them
     float3 pa, pb, pc;
-    float3 bc, ca, ab;  // of the corners' clip positions, crossed
+    float3 ca, cb, cc;  // in clip space: x, y and w
     bool front;         // it winds as front faces do
-    // The corners' shares of the point of the triangle's plane at a place, in pixels of a picture of `size`: homogeneous,
-    // so that no corner is divided by its own w, which may be behind the camera.
+    PER_PIXEL float3 products(float2 place, float2 size) { return cornerProducts(ca, cb, cc, clipPlace(place, size)); }
+    // The corners' shares of the point of the triangle's plane at a place, in pixels of a picture of `size`.
     PER_PIXEL float3 shares(float2 place, float2 size) {
-        const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-        const float3 w = float3(dot(bc, to), dot(ca, to), dot(ab, to));
-        return w / (w.x + w.y + w.z);
+        const float3 n = products(place, size);
+        return n / (n.x + n.y + n.z);
     }
     PER_PIXEL float3 point(float3 w) { return pa * w.x + pb * w.y + pc * w.z; }
     PER_PIXEL float3 normal(float3 w) {
@@ -24,8 +24,7 @@ PER_PIXEL Corners cornersAt(uint* vertices, uint3 at, Placed place, StepUniforms
     Corners t;
     t.vertices = vertices, t.at = at;
     t.pa = words3(vertices + 6u * at.x), t.pb = words3(vertices + 6u * at.y), t.pc = words3(vertices + 6u * at.z);
-    const float3 a = clipAt(step, place.point(t.pa)).xyw, b = clipAt(step, place.point(t.pb)).xyw, c = clipAt(step, place.point(t.pc)).xyw;
-    t.bc = cross(b, c), t.ca = cross(c, a), t.ab = cross(a, b);
-    t.front = dot(a, t.bc) > 0.0;
+    t.ca = clipAt(step, place.point(t.pa)).xyw, t.cb = clipAt(step, place.point(t.pb)).xyw, t.cc = clipAt(step, place.point(t.pc)).xyw;
+    t.front = windsAsFront(t.ca, t.cb, t.cc);
     return t;
 }

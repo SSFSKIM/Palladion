@@ -6,6 +6,7 @@
 // The ParameterBlock below is the pre-pass ABI (abi.h): its layout is the one bind-group layout of both
 // evaluators, and every payload is an array of 4-byte scalars.
 
+#ifndef EXPR_TAPE_ALONE  // of who includes this for tapeAt, and has a gExpr of its own (view3d/formula_hits.slang)
 struct ExprParams {
     StructuredBuffer<uint> job;
     StructuredBuffer<float> leaves;
@@ -14,6 +15,7 @@ struct ExprParams {
     RWStructuredBuffer<uint> outw;
 };
 ParameterBlock<ExprParams> gExpr;
+#endif
 
 static const uint kRegs = 64;     // kTapeRegisters
 static const uint kCounters = 8;  // kTapeCounters
@@ -161,18 +163,14 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
     gExpr.outw[gExpr.job[kJobOutF] + step * count + i] = flags;
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void exprInterpret(uint3 gid : SV_DispatchThreadID) {
-    uint i = gid.x, step = gid.y;
-    if (i >= gExpr.job[kJobCount]) return;
-    Sample sm = sampleOf(i, step);
+// The tape at a place: the position and what it changes by with u and with v.
+void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
     // Not zeroed: a tape writes every register (all three channels) before it reads it, and
     // zeroing 3 x kRegs floats per thread cost more than the evaluation itself (a pass over
     // 768 bytes of thread memory per sample).
     float rv[kRegs], ra[kRegs], rb[kRegs];
     uint counter[kCounters];
-    float3 P = float3(0.0), Pu = float3(0.0), Pv = float3(0.0);
+    P = float3(0.0), Pu = float3(0.0), Pv = float3(0.0);
     uint n = gExpr.aux[0];
     uint pc = 1u;
     while (pc <= n) {
@@ -289,6 +287,16 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         if (write) { rv[d] = ov; ra[d] = oa; rb[d] = ob; }
         pc = next;
     }
+}
+
+#ifndef EXPR_TAPE_ALONE
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void exprInterpret(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x, step = gid.y;
+    if (i >= gExpr.job[kJobCount]) return;
+    float3 P, Pu, Pv;
+    tapeAt(sampleOf(i, step), P, Pu, Pv);
     writeSample(i, step, P, Pu, Pv);
 }
 
@@ -397,3 +405,4 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
         flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
 }
+#endif

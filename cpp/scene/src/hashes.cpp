@@ -107,14 +107,17 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
   return e.done();
 }
 
+static bool names_output(const ValueColor& c) { return c.value == schema::SurfaceValue::Formula || (c.value == schema::SurfaceValue::Vertex && c.output != 0xFFFFFFFFu); }
+
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
-  if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
+  if (d.kind == Draw3::Kind::Shape) n += 8 + 32 * d.shape->samples.size() + 8 + (d.shape->at.size() + 1) * sizeof(Shape::At) + 4 + 1 + 4;
+  if (d.kind == Draw3::Kind::Kernel) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (names_output(*d.color_by) ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
-  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
 
@@ -132,6 +135,10 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   byte(unsigned(d.kind));
   if (d.kind == Draw3::Kind::Mesh) {
     put(d.mesh);
+  } else if (d.kind == Draw3::Kind::Shape) {
+    static_assert(sizeof(Shape::At) == 12);
+    const Shape& s = *d.shape;
+    put(s.mesh), vec(s.samples), vec(s.at), put(s.middle), put(s.step), byte(s.carried), put(s.uv_area);
   } else {
     const Kernel& k = d.kernel;
     put(k.kernel), vec(k.outputs), put(k.leaf_count), vec(k.params), put(k.u_samples), put(k.v_samples), put(k.domain);
@@ -144,7 +151,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
-    if (c->value == schema::SurfaceValue::Formula) put(c->output);
+    if (names_output(*c)) put(c->output);
   }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);
@@ -156,8 +163,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (d.shader) put(d.shader->hash);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);
+    if (!c->params.empty()) vec(c->params);
   }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
 }
@@ -213,13 +221,44 @@ bool usual_light(const Scene3& s) {
 
 }  // namespace
 
+Hash cloud_hash(const Cloud& c, Bytes* preimage) {
+  Encoder e(kCloudDomain, preimage);
+  e.count(c.balls);
+  for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  return e.done();
+}
+namespace {
+void put_density(Encoder& e, const Density& d) {
+  e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
+  for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
+}
+}  // namespace
+Hash clouds_hash(const Scene3& s) {
+  Encoder e(kCloudsDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) put_density(e, d);
+  return e.done();
+}
+Hash density_hash(const Scene3& s, const Density& d) {
+  Encoder e(kDensityDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  put_density(e, d);
+  return e.done();
+}
+Hash cloud_shapes_hash(const Scene3& s) {
+  Encoder e(kCloudShapesDomain, nullptr);
+  for (const Density& d : s.densities)
+    if (d.kind == Density::Kind::Cloud) e.hash(d.cloud->hash);
+  return e.done();
+}
+
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage) {
   Encoder e(kDensitiesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
-  for (const Density& d : all) {
-    e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
-    for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  }
+  for (const Density& d : all) put_density(e, d);
   return e.done();
 }
 
@@ -243,6 +282,12 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
     for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   }
   if (!s.densities.empty()) e.hash(densities_hash(s.densities, s.air_look));  // the lights before it say how many hashes are theirs
+  if (!s.lamps_of.empty()) {
+    Encoder of(kDrawLampsDomain);
+    of.count(s.draw_lamps);
+    for (const ir::DrawLamps& r : s.draw_lamps) of.u64(r.lights).u64(r.casts);
+    e.hash(of.count(s.lamps_of).raw(s.lamps_of.data(), s.lamps_of.size() * sizeof s.lamps_of[0]).done());
+  }
   return e.done();
 }
 
@@ -253,6 +298,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     const LampValue& v = l.value.at(step);
     e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
+    if (l.kind != schema::LightKind::Ball) continue;
+    e.f32s(v.at).f32(v.radius).f32(v.angle).f32(v.softness).count(l.stands_in);
+    for (const std::uint32_t d : l.stands_in) e.u32(d);
   }
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);

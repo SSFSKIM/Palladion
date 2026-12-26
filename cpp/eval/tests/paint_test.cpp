@@ -863,7 +863,7 @@ TEST(Footage, WhatCannotBeShownIsRefusedByName) {
     s.pkg->composition->nodes[image]->kind.AsImagePaint()->footage = s.footage();
     s.paint_with(n, true, image);
   });
-  says("is a SampledField's or a Footage's", [](Package& s, std::uint32_t n) { s.base(n, P::SampleTime, constant({1})); });
+  says("is a SampledField's, a Footage's, or a Surface's whose points are given over time", [](Package& s, std::uint32_t n) { s.base(n, P::SampleTime, constant({1})); });
 }
 
 TEST(Paints, ADefinitionIsInTheBoxOfNothing) {

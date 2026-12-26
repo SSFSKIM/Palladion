@@ -6,7 +6,8 @@
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
-//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays. PLD_PRESET=<name>: another than "preview"; a master evaluates
+//       formulas by kernels of their own.
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -50,9 +51,11 @@ TEST(Package, Times) {
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
+  const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
-  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
+  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  const char* const named = std::getenv("PLD_PRESET");
+  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)

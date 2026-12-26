@@ -399,6 +399,11 @@ requirements and never relaxes a plan.
   directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
   on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
   times too slow.
+- A film's frames follow one another without a pause, and then the L4 meets its power limit (some
+  70 W) and lowers its clock to about 1.4 GHz whatever was asked for. So a film can take half again
+  as long as its single frames say, and a pass that does less work gains more there than one that
+  does the same work more at once. A claim about films comes from a whole film, with the card's
+  load, clock and power beside it.
 - A GPU job that is not timed goes to the L4 kept for those (`MACHINES.md`, above), through
   `~/bin/l4-run` there. It runs jobs side by side by the cores and memory they state, tells
   afterwards what a job used, and exits 75 when the card failed meanwhile, whosever program did

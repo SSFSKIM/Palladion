@@ -144,6 +144,10 @@ struct Lowered {
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
 
+/// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
+/// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
+/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other.
+bool slopes_are_meant(const Lowered& lowered);
 
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
 /// leaves by the index of a value used (rows.h Use). A Sampled leaf is refused.

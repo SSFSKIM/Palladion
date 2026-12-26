@@ -7,9 +7,11 @@
 #include <stdexcept>
 #include <string>
 
+#include "formula_hits.h"
 #include "id_step.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/exprnodes/node.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -39,10 +41,14 @@ bool opened(const N& node, bool front) { return node.inputs.size() > kOpen + fro
 // Whether a node of engine.surfaces.front is given the raster of what is opaque, in its last port.
 template <class N>
 bool given(const N& node, bool front) { return front && !node.inputs.back().empty(); }
-enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep };
+enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLeft, Keep, FormulaPasses };
+enum : U { FormulaSlots = Left + 1 };
+// Whether its hits are moved onto the formulas: what lies in front keeps its triangles', as transparent things are shaded.
+template <class N>
+bool moves(const N& node, Of of) { return of != Of::Front && !node.inputs.at(0).empty(); }
 constexpr U kFound = 2;  // of the last but one's uses, the first that they write
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, const FormulaHits* formulas) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   Fragment f;
   f.cpu = true;
@@ -78,6 +84,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of) {
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
+  if (moves(nodes.front(), of)) formulas->plan(f, nodes.front(), FormulaSlots);
+  else f.passes[FindSurfaces].uses.push_back({SlotRef::output(Port::Main, SurfacesMoved), Write, cs});  // a word that nobody reads: who makes a product names all of it
   return f;
 }
 
@@ -94,7 +102,7 @@ Bytes rest_records(const SizeContext& c) {
   return std::min(3 * pixels, c.learned[0].value_or(first_rest(pixels)));
 }
 
-Sizes sizes(const SizeContext& c, Of of) {
+Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
   Sizes s = id_step::sizes(c);
   if (!s.error.empty()) return s;
   s.slots[0] += sizeof(SurfaceCamera);
@@ -106,6 +114,7 @@ Sizes sizes(const SizeContext& c, Of of) {
     drawn = (given(*c.nodes.front(), true) ? 0 : drawn) + (Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits);
   }
   s.counts.push_back({"rows", c.height, 1});
+  if (moves(*c.nodes.front(), of)) formulas->sizes(c, s, FormulaSlots);
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
   if (c.slot_bytes_limit && rest_records(c) * kRecordWords * 4 > c.slot_bytes_limit)
@@ -113,8 +122,9 @@ Sizes sizes(const SizeContext& c, Of of) {
   return s;
 }
 
-void upload(const CpuContext& c) {
+void upload(const CpuContext& c, Of of, const FormulaHits* formulas) {
   id_step::upload(c);
+  if (moves(*c.nodes.front(), of)) formulas->upload(c, FormulaSlots);
   const auto& f = data_of(c.frame);
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
@@ -125,14 +135,16 @@ void upload(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + sizeof pool;
 }
 
-void record(RecordContext& c, Of of) {
+// `own`: the pipelines without the formulas'.
+void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
+  if (c.template_index >= FormulaPasses) return formulas->record(c, FormulaHits::Pass(c.template_index - FormulaPasses), c.pipelines.subspan(own));
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers: {
       const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
       if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
       if (given(*c.nodes.front(), of == Of::Front)) {
-        const auto over = c.pipelines.last(3);
+        const auto over = c.pipelines.first(own).last(3);
         return id_step::record_over(c, {over[0], over[1], over[0]}, glass_of(c));
       }
       return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
@@ -159,7 +171,7 @@ void record(RecordContext& c, Of of) {
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
-  if (left) e->dispatchIndirect(c.pipelines.back(), &push, sizeof push, c.uses[1][0], 0);
+  if (left) e->dispatchIndirect(c.pipelines[own - 1], &push, sizeof push, c.uses[1][0], 0);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
 }
@@ -242,7 +254,8 @@ void register_surfaces_kind(Registry& r) {
   // some day need places that follow from the picture alone first.
   Form found{kSurfacesForm,
              {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
-              {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},
+              {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"},
+              {"moved", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, sizeof(U), gpu::Memory::Scratch, "k"}},
              "", false};
   require(r.add_form(found, &error));
   const auto target = [&](const char* name, gpu::Format format, U usage) {
@@ -269,11 +282,14 @@ void register_surfaces_kind(Registry& r) {
 }
 
 namespace {
-void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false) {
+void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false, const std::shared_ptr<const FormulaHits>& kernels = nullptr) {
+  static const auto tape = std::make_shared<const FormulaHits>(FormulaHits::tape());
+  const auto formulas = of == Of::Front ? nullptr : kernels ? kernels : tape;
   ensure_surface_forms(r);
   Implementation i;
   i.kind = kind;
-  i.id = "surfaces.ids";
+  i.id = kernels ? "surfaces.ids.kernel" : "surfaces.ids";
+  if (formulas) i.group = kernels ? exprnodes::kKernelGroup : exprnodes::kTapeGroup;
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
@@ -297,14 +313,21 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     x.pipelines.push_back(over), x.pipelines.push_back(raster_step::cut(over));
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
-  x.plan = [of](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of); };
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16}}; };
-  x.sizes = [of](const SizeContext& c) { return sizes(c, of); };
-  x.cpu = upload;
-  x.record = [of](RecordContext& c) { record(c, of); };
+  x.plan = [of, formulas](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of, formulas.get()); };
+  const U own = U(x.pipelines.size());
+  if (formulas) {
+    x.modules.insert(x.modules.end(), formulas->modules().begin(), formulas->modules().end());
+    for (auto& p : formulas->pipelines()) x.pipelines.push_back(std::move(p));
+  }
+  x.outputs = [of, formulas](const SizeContext& c) {
+    return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16, moves(*c.nodes.front(), of) ? formulas->moved_bytes(c, rest_records(c)) : sizeof(U)}};
+  };
+  x.sizes = [of, formulas](const SizeContext& c) { return sizes(c, of, formulas.get()); };
+  x.cpu = [of, formulas](const CpuContext& c) { upload(c, of, formulas.get()); };
+  x.record = [of, formulas, own](RecordContext& c) { record(c, of, formulas.get(), own); };
   x.judge = judge;
   std::string error;
-  if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"surfaces.ids"}, &error))
+  if (!r.add_implementation(std::move(i), &error) || (!kernels && !r.prefer(kind, gpu::DeviceClass::VulkanCore, {formulas ? exprnodes::kTapeGroup : "surfaces.ids"}, &error)))
     throw std::logic_error("register_surfaces: " + error);
 }
 }  // namespace
@@ -312,6 +335,16 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
 void register_surfaces(Registry& r) {
   implement(r, kSurfaces), implement(r, kDrawnSurfaces, Of::Drawn), implement(r, kWideSurfaces, Of::View, true), implement(r, kWideDrawnSurfaces, Of::Drawn, true);
   implement(r, kFrontSurfaces, Of::Front), implement(r, kWideFrontSurfaces, Of::Front, true);
+}
+
+void register_surfaces_kernels(Registry& r, const exprnodes::Package& package) {
+  const auto kernels = std::make_shared<const FormulaHits>(FormulaHits::kernels(package));
+  const auto add = [&](const std::string& kind, Of of, bool wide) {
+    if (r.kind(kind)) implement(r, kind, of, wide, kernels);
+  };
+  add(kSurfaces, Of::View, false), add(kDrawnSurfaces, Of::Drawn, false), add(kWideSurfaces, Of::View, true), add(kWideDrawnSurfaces, Of::Drawn, true);
+  add(kWideUnderSurfaces, Of::Under, true);
+  for (U k = 1; k <= kMostDivide; ++k) add(key_surfaces(k), Of::View, false);
 }
 
 void register_under_surfaces_kind(Registry& r) {

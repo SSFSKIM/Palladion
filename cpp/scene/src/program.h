@@ -61,7 +61,7 @@ using eval::kPaintProps;
 using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
+                                                   S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
@@ -106,10 +106,35 @@ struct Drawn3 {
   std::uint32_t node = 0;
   eval::Bounds box;
 };
-/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+/// A draw of a run that shuts a space in (package.fbs Surface.closed): its place there, and the box round it in its own
+/// space with the transform out of that.
+struct Closed3 {
+  std::uint32_t draw = 0;
+  eval::Bounds local;
+  eval::Mat4 world{};
+};
+/// What frames share of a part (D21): its run, by draw of it what Around asks, where the scene has a light it is for, and
+/// its draws that shut a space in, with a box in the scene round each kTogether of them, which every frame looks through.
 struct Shown3 {
+  static constexpr std::size_t kTogether = 16;
   std::shared_ptr<const Run3> run;
   std::vector<Drawn3> drawn;
+  std::vector<eval::Bounds> around;
+  std::vector<Closed3> closed;
+};
+/// The run of a part with those of its draws drawn from both sides that the camera is in: `of`, the serial of the run that
+/// frames with the camera elsewhere share, and which draws. The last one made is kept, as the camera is in the same things
+/// for many frames.
+struct Inside3 {
+  std::uint64_t of = 0;
+  std::vector<std::uint32_t> draws;
+  std::shared_ptr<const Run3> run;
+  bool is(std::uint64_t serial, const std::vector<std::uint32_t>& in) const { return of == serial && draws == in; }
+};
+/// It as the workers share it.
+struct SharedInside3 {
+  std::mutex mutex;
+  Inside3 last;
 };
 /// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
 /// what a card shows (D24).
@@ -513,13 +538,14 @@ class Slot {
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]), inside3(new SharedInside3[parts3]),
         shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
   std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedInside3[]> inside3;            // and with the camera in some of it
   std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
@@ -543,6 +569,7 @@ struct alignas(128) ResidentHold {
   /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
   /// worker's alone to read and write; a description that has one holds it by itself.
   mutable std::vector<Standing<Shown3>> held3;
+  mutable std::vector<Inside3> inside3;
   mutable std::vector<Standing<CardContent>> held_cards;
 };
 

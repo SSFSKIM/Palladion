@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -544,8 +545,10 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   EXPECT_EQ(other->group(graph::kExprSurface), exprnodes::kKernelGroup);
   EXPECT_EQ(plain->content_hash(), add_kernels(*registry, std::make_shared<const exprnodes::Package>())->content_hash());
   const auto shared = warm_pipelines(*plain, *one, *device), more = warm_pipelines(*own, *other, *device, shared.get());
-  EXPECT_GT(more->created(), 0u);
-  EXPECT_EQ(more->size(), shared->size() - shared->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + more->created());
+  // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
+  EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
+  EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
+  EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
 }
 
 // Squares at rest in a layer that moves; `stands`: flat until frame 5, and in the world from there on. `shines`: the
@@ -773,24 +776,59 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
 }
 
 // A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
-// shutter then shows one shape, to the views and to the rays.
+// shutter then shows one shape, to the views and to the rays. A lamp that flickers meanwhile gives a dense one its mean.
 TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
-  for (const std::uint32_t side : {64u, 400u}) {
-    eval::test::Package p;
-    p.t().root = p.frames(10);
-    p.camera(), p.light(0, schema::LightKind::Directional);
-    const auto u = p.b.param(0), v = p.b.param(1);
-    p.surface(0, u, v, u * v * p.b.time(), side);
-    const auto package = eval::test::build(p);
-    ASSERT_TRUE(package);
-    ir::Diagnostics diag;
-    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
-    ASSERT_TRUE(scene) << eval::test::messages(diag);
-    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
-    ASSERT_TRUE(d) << eval::test::messages(diag);
-    EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
-    EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
-  }
+  for (const bool flickers : {false, true})
+    for (const std::uint32_t side : {64u, 400u}) {
+      eval::test::Package p;
+      p.t().root = p.frames(10);
+      p.camera();
+      const auto lamp = p.light(0, schema::LightKind::Directional);
+      const auto u = p.b.param(0), v = p.b.param(1);
+      p.surface(0, u, v, u * v * p.b.time(), side);
+      if (flickers) p.tween(lamp, schema::PropertyId::Illuminance, p.t().root, eval::test::constant({0}), eval::test::constant({1000}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      const bool small = side == 64;
+      EXPECT_EQ(scene::scene3_steps(*d), small ? 8u : 2u) << side << flickers;
+      EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), small ? 8u : 2u) << side << flickers;
+      EXPECT_EQ(scene::light_steps(*d->scene3), small && flickers ? 8u : 1u) << side;
+      // The mean over the shutter, which is what the lamp gives in its middle, a quarter of a frame after its opening.
+      if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
+    }
+}
+
+// Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has
+// some is described at every step, as dense as it may be.
+TEST_F(PackageTest, ADenseSurfaceUnderAFlashIsDescribedAtEveryStep) {
+  using schema::LightKind;
+  for (const LightKind kind : {LightKind::Directional, LightKind::Fill, LightKind::Sky})
+    for (const bool flash : {false, true}) {
+      eval::test::Package p;
+      p.t().root = p.frames(10);
+      p.camera();
+      p.base(p.light(0, LightKind::Directional), schema::PropertyId::Illuminance, eval::test::constant({1}));
+      const auto u = p.b.param(0), v = p.b.param(1), late = p.b.time() * 60;  // in frames
+      p.surface(0, u, v, u * v * p.b.time(), 400);
+      const auto shines = flash ? 1000 * eval::max(p.b.constant(0), 1 - eval::abs(late - 3.25) * 10) : p.b.constant(1000);
+      p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::expr({shines.id}));
+      const auto package = eval::test::build(p);
+      ASSERT_TRUE(package);
+      ir::Diagnostics diag;
+      const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+      ASSERT_TRUE(scene) << eval::test::messages(diag);
+      const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+      ASSERT_TRUE(d) << eval::test::messages(diag);
+      EXPECT_EQ(scene::scene3_steps(*d), flash ? 8u : 2u) << int(kind);
+      EXPECT_EQ(scene::light_steps(*d->scene3), flash ? 8u : 1u) << int(kind);
+      EXPECT_EQ(d->scene3->lamps.size(), kind == LightKind::Directional ? 2u : 1u);
+      EXPECT_EQ(d->around != nullptr, kind != LightKind::Directional) << int(kind);
+    }
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
@@ -1295,13 +1333,15 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
   auto store = engine.residents();
-  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false) {
+  auto of = workers;
+  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false, const char* view = "") {
     auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->view_transform = view;
     input.settings->output_transform = output;
     if (chosen) loop::choose_output(input);
     auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
     EXPECT_TRUE(resolved);
-    PackageSource source(workers, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
+    PackageSource source(of, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
                          {{kind}, cache_write, false});
     const auto frame = source.describe(0, 0);
     if (!frame->refusal.empty()) EXPECT_TRUE(frame->refusal.contains(output)) << frame->refusal;
@@ -1314,7 +1354,28 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
     EXPECT_TRUE(refusal(output, Surface10, true, true).contains("only a video of 10 bits"));
     EXPECT_TRUE(refusal(output, Surface10, false).contains("names no output kind"));  // it would be drawn as sRGB
   }
-  EXPECT_TRUE(refusal("PQ", Surface10).contains("light")) << "the scene has a lit mesh";
+  // The scene has a lit mesh, which each look can show there, and a transform that ends at white can not.
+  EXPECT_EQ(refusal("PQ", Surface10), "");
+  for (const ir::Look& l : ir::kLooks) EXPECT_EQ(refusal("PQ", Surface10, true, false, l.view_transform.data()), "") << l.name;
+  EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+  EXPECT_EQ(refusal("sRGB", Surface10, true, false, "ACES 2.1"), "");
+  {
+    // A scene whose only light is in the air.
+    using eval::test::constant;
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    p.base(p.camera(), schema::PropertyId::Translation, constant({0, 0, 9}));
+    p.base(p.density(schema::DensityKind::Halo), schema::PropertyId::LightColor, constant({4, 2, 1}));
+    auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto air = scene::OpenedScene::open(std::move(package->file), diag);
+    ASSERT_TRUE(air) << eval::test::messages(diag);
+    of = std::make_shared<SceneWorkers>(air);
+    EXPECT_EQ(refusal("PQ", Surface10), "");
+    EXPECT_TRUE(refusal("PQ", Surface10, true, false, "ACES 2.1").contains("on PQ, 3D light is shown by the looks film, vivid and soft"));
+    of = workers;
+  }
   EXPECT_TRUE(refusal("HLG", Surface10).contains("Display P3")) << "the names there are";
   EXPECT_EQ(refusal("sRGB", Surface10), "");
   EXPECT_EQ(device->residentBudget().used(), 0u);

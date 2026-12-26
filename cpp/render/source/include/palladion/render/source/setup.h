@@ -49,6 +49,8 @@ struct Parts {
   bool layers = false;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
+  std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job
+  std::shared_ptr<const exprnodes::Package> formulas{};  // and add_kernels', by make_job: a `master` preset asks for them
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only

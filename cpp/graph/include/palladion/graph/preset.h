@@ -28,7 +28,8 @@ bool named_class(gpu::DeviceClass c);
 /// The built-in presets are "preview", "master-1080p", "master-4k" and "shared". Their lines are the registry's, except
 /// "shared"'s, which pins each kind to one group with a member on every class (the first whose members need nothing,
 /// else the first), on every class's line; and except the line of kExprSurface, whose group the preset's own evaluator
-/// names (expr_group), whatever line the registry holds for it. "shared" keeps its rule there, and has to arrive at the
+/// names (expr_group), whatever line the registry holds for it; so is that of every other kind whose line is "tape" alone,
+/// for its members ask formulas too. "shared" keeps its rule there, and has to arrive at the
 /// group its setting names, or it does not resolve.
 /// The kind whose groups are the expression evaluators, "tape" and "kernel": they differ in bytes, so a preset's
 /// `expr_evaluator` and its line both say what is drawn, and must say the same. This library names the kind and does

@@ -20,6 +20,7 @@ pld_library(pld_eval
           src/path_place.cpp
           src/color_range.cpp
           src/lights.cpp
+          src/inside.cpp
           src/paint_order.cpp
           src/shaders.cpp
           src/finish.cpp
@@ -42,7 +43,7 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/group_test.cpp
+  tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/inside_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/shapes_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/group_test.cpp
   tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp tests/world_layers_test.cpp tests/layer_scene_test.cpp tests/own_time_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.

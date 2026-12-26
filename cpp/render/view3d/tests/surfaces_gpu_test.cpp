@@ -19,7 +19,8 @@ V operator+(V a, V b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 V operator*(V a, double b) { return {a[0] * b, a[1] * b, a[2] * b}; }
 double dot(V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 V cross(V a, V b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
-V unit(V a) { return a * (1 / std::sqrt(dot(a, a))); }
+double length(V a) { return std::sqrt(dot(a, a)); }
+V unit(V a) { return a * (1 / length(a)); }
 constexpr double kPlaces[4][2] = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
 
 // ---- What a reader gets -----------------------------------------------------------------------------------------
@@ -172,7 +173,8 @@ struct Reader {
   std::shared_ptr<const FrameData> data;
   bool over = false;  // engine.surfaces.front has the raster of what is opaque from the view's own surfaces
   U attempts = 0;
-  explicit Reader(gpu::Device& device) : d(device), store(device) {
+  const bool kernels;  // whether formulas are answered for by kernels of their own, those of `package`
+  explicit Reader(gpu::Device& device, std::shared_ptr<const exprnodes::Package> package = nullptr) : d(device), store(device), kernels(package != nullptr) {
     Registry r;
     register_today_kinds(r);
     exprnodes::register_kind(r);
@@ -184,6 +186,7 @@ struct Reader {
     register_under_surfaces_kind(r);
     register_open(r, words);
     register_under_surfaces(r);
+    if (package) register_surfaces_kernels(r, *package), exprnodes::add_kernel_evaluator(r, package);
     register_reader(r);
     std::string why;
     reg = r.freeze(&why);
@@ -195,7 +198,7 @@ struct Reader {
                   A dispatch_ns = 0, U margin = 0, Of of = Of::View) {
     Frame f;
     std::shared_ptr<const schema::PresetSettingsT> settings;
-    ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
+    ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns, .kernels = kernels}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
     const std::vector<Input> formulas = formula_surfaces(b, *desc->scene3);
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
@@ -231,14 +234,14 @@ struct Reader {
       f.ctx = {};
       f.ctx.graph = &*f.built.graph, f.ctx.canonical = &f.canon, f.ctx.plan = f.lowered.plan.get();
       f.ctx.registry = reg, f.ctx.preset = &*f.preset, f.ctx.resolver = f.resolver.get(), f.ctx.capacities = &f.capacities;
-      f.ctx.pipelines = pl, f.ctx.device = &d, f.ctx.frame = f.data->context();
+      f.ctx.pipelines = pl, f.ctx.device = &d, f.ctx.frame = f.data->context(), f.ctx.count_dispatches = true;
       f.inst = instantiate(f.ctx);
       ASSERT_TRUE(f.inst.instance) << f.inst.error;
       std::vector<std::uint8_t> bytes;
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        for (const auto& [role, demand] : demands) for (const std::string& one : {kind, std::string(own)}) f.capacities.learn({one, "surfaces.ids", role, f.preset->key}, demand);
+        for (const auto& [role, demand] : demands) for (const std::string& one : {kind, std::string(own)}) f.capacities.learn({one, kernels ? "surfaces.ids.kernel" : "surfaces.ids", role, f.preset->key}, demand);
         continue;
       }
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
@@ -519,6 +522,74 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     }
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The rings of describe(), which are given as a formula: at each pixel the normal is the ring's where the line of sight meets
+// it, however coarse the triangles are that said where to look. One whose u is read from samples has its corners' normals.
+TEST(SurfacesGpu, AHitOnAFormulaIsMovedOntoIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  const auto desc_of = [&](const Scene& s, U w, U h) { return describe(meshes, s, w, h); };
+  const std::shared_ptr<const scene::FrameDescription> all[] = {desc_of({.formula = true, .crowd = true}, 128, 72), desc_of({.formula = true, .turned = true}, 128, 72)};
+  const auto package = exprnodes::Package::open([&meshes](const ir::Hash& h) { return meshes(h); }, exprnodes::surfaces_of(all));
+  double today = 0;  // the share of the pixels whose normal is the ring's where it stays the corners'
+  struct Case {
+    const char* name;
+    bool kernels = false, sampled = false, turned = false, crowd = false;
+    float camera = 0;
+    U margin = 0;
+  };
+  for (const auto& [name, kernels, sampled, turned, crowd, camera, margin] :
+       {Case{.name = "samples", .sampled = true}, {.name = "tape"}, {.name = "tape, from aside, with a margin", .camera = .3f, .margin = 16}, {.name = "kernel", .kernels = true},
+        {.name = "kernel, from aside, with a margin", .kernels = true, .camera = .3f, .margin = 16}, {.name = "kernel, the backs seen, u running down", .kernels = true, .turned = true},
+        {.name = "tape, the backs seen, u running down", .turned = true}, {.name = "kernel, of 41", .kernels = true, .crowd = true}}) {
+    SCOPED_TRACE(name);
+    Reader read(*dev, kernels ? package : nullptr);
+    constexpr U width = 400, height = 225;
+    std::vector<Pixel> got;
+    ASSERT_NO_FATAL_FAILURE(read(desc_of({.formula = true, .sampled = sampled, .turned = turned, .crowd = crowd, .camera = camera}, width, height), meshes, width, height, got, 0, margin));
+    const FrameData& f = *read.data;
+    const double pixel = surface_camera(f.source->view->steps[0], width, height, margin).pixel;
+    V eye;
+    for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
+    U seen = 0, exact = 0, off = 0, past = 0;
+    for (const Pixel& p : got)
+      for (U k = 0; k < p.count; ++k) {
+        const Got& g = p.surfaces[k];
+        const scene::Draw3& draw = f.source->scene3->draw(g.draw);
+        if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+        ++seen;
+        const DrawRecord r = record_of(f.view3d, 0, g.draw);
+        const double wide = 1 + .15 * std::sin(double(draw.kernel.params[0]));
+        // In the ring's own space, which is turned and moved alone.
+        const auto own = [&](V w) { return V{dot(w, {r.model[0], r.model[1], r.model[2]}), dot(w, {r.model[4], r.model[5], r.model[6]}), dot(w, {r.model[8], r.model[9], r.model[10]})}; };
+        const V at{g.at[0], g.at[1], g.at[2]}, way = own(unit(at - eye));
+        V on = own(at - V{r.model[12], r.model[13], r.model[14]}), n{};
+        double gap = 1;
+        for (int i = 0; i < 30; ++i) {
+          const double rho = std::hypot(on[0], on[1]), tube = std::hypot(rho - wide, on[2]);
+          gap = tube - .35;
+          n = unit({(rho - wide) * on[0] / rho, (rho - wide) * on[1] / rho, on[2]});
+          on = on - way * (gap / dot(n, way));
+        }
+        const V got_normal = own({g.normal[0], g.normal[1], g.normal[2]});
+        // Where the line leaves the ring, or passes it, no place is asked for.
+        if (!(std::abs(gap) < 1e-9) || dot(n, way) > -.1 || length(on - own(at - V{r.model[12], r.model[13], r.model[14]})) > 20 * pixel * g.depth) {
+          ++past;
+          continue;
+        }
+        // What 11 bits a side leave of a normal, and a sixteenth of a pixel, across the line of sight, on a tube of .35.
+        length(got_normal - n) < 1.5e-3 + pixel * g.depth / 16 / .35 / -dot(n, way) ? ++exact : ++off;
+      }
+    std::printf("[formula] %s: %u of a ring, %u with its normal, %u not, %u past it\n", name, seen, exact, off, past);
+    EXPECT_GT(exact + off, 8000u);
+    EXPECT_LT(past, seen / 8);
+    if (sampled) today = double(exact) / (exact + off);
+    else EXPECT_GT(exact, (exact + off) * 95 / 100);  // but along the outline, where a line may find no place, or a pixel several normals
+  }
+  EXPECT_LT(today, .5);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

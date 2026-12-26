@@ -105,8 +105,13 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
         }
       }
     } else {
-      for (const schema::ClassPreferenceT& line : registry.preferences())
-        if (line.node != kExprSurface) p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+      const std::string tape(expr_group(schema::ExprEvaluator::Tape));
+      for (const schema::ClassPreferenceT& line : registry.preferences()) {
+        if (line.node == kExprSurface) continue;
+        auto own = std::make_unique<schema::ClassPreferenceT>(line);
+        if (own->implementations == std::vector{tape}) own->implementations = {std::string(expr_group(b.evaluator))};
+        p.class_preferences.push_back(std::move(own));
+      }
       for (gpu::DeviceClass c : kClasses) {
         if (std::ranges::none_of(registry.implementations(), [&](const auto& i) { return i->kind == kExprSurface && i->runs_on(c); }))
           continue;
@@ -163,7 +168,9 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                              (t.implementations[k - 1]->node == i.node ? "is held twice"
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
-    if (const std::string_view named = expr_group(t.settings->expr_evaluator); i.node == kExprSurface && i.group != named)
+    const std::string_view named = expr_group(t.settings->expr_evaluator);
+    const bool evaluates = i.node == kExprSurface || i.group == expr_group(schema::ExprEvaluator::Tape) || i.group == expr_group(schema::ExprEvaluator::Kernel);
+    if (evaluates && i.group != named)
       return fail(error, name + ": kind '" + i.node + "' resolved to group '" + i.group + "', and the settings' expr_evaluator names '" +
                              std::string(named) + "': the two differ in bytes, and one preset draws one of them");
   }

@@ -391,4 +391,11 @@ std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std:
   return lowered(graph, outputs, 0, true, error);
 }
 
+bool slopes_are_meant(const Lowered& l) {
+  for (std::uint32_t s = 0; s < l.scopes.size(); ++s)
+    for (const std::uint32_t x : l.scopes[s].nodes)
+      if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a)) return false;
+  return true;
+}
+
 }  // namespace palladion::render::expr
