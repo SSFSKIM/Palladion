@@ -533,10 +533,26 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
             mirrors = matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
             if (u.next().x >= mirrors) {
-                const Hit met = hitOf(m.from, to, moment, .3);
+                Hit met = hitOf(m.from, to, moment, .3);
                 float3 facing, unused;
                 sentOn(m.s.position, m.s.normal, to, facing, unused);
-                return light + round * lobe.matte * (skyAlong(c, to) * met.through + (c.fill.rgb + facing) * met.fill) / (1.0 - mirrors);
+                facing += c.fill.rgb;
+                // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
+                // by many, each time less and more of the things' own colour.
+                float3 comes = skyAlong(c, to) * met.through + facing * met.fill, sends = met.before, at = m.from, along = to;
+                for (uint k = 0; k < 3u && met.far < g.frame->reach; ++k) {
+                    const Met next = metAt(met, at, along, met.far * .3);
+                    const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
+                    const float left = 1.0 - met.fill, stays = left * max(of.r, max(of.g, of.b));
+                    if (u.next().x >= stays) break;
+                    sends *= of * (left / stays);
+                    const float2 b = u.next();
+                    const float s = sqrt(b.x), angle = 6.28318531 * b.y;
+                    at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
+                    met = hitOf(at, along, moment, .3);
+                    comes += sends * (skyAlong(c, along) * met.through + facing * met.fill);
+                }
+                return light + round * lobe.matte * comes / (1.0 - mirrors);
             }
         }
         float3 to;
@@ -562,6 +578,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
 
 struct Heard {
     float3 other, whole; // what things send less what they keep out; and what a light of one from all sides would give
+    float3 sky, open;    // the sky along the same ways, whole, and how much of it came through
     float weight, squares, light, lights;  // of the rays, for how sure it is: sums of weights, their squares, light and its square
     float close;        // one over how far off things stand, about
     float sends, sendsClose;  // what they send, and the same by how close each is
@@ -570,7 +587,7 @@ struct Heard {
 // mirrors of it, `weight` how much the ray counts beside the others.
 void hear(inout Heard o, GlintLight c, float3 way, float far, float3 share, float through, float3 sent, float weight) {
     const float3 all = skyAlong(c, way) + c.fill.rgb, other = sent - all * (1.0 - through), counts = share * weight;
-    o.whole += counts, o.other += counts * other;
+    o.whole += counts, o.other += counts * other, o.sky += counts * skyAlong(c, way), o.open += counts * through;
     const float gets = dot(share * (all + other), float3(1.0 / 3.0));
     o.weight += weight, o.squares += weight * weight, o.light += weight * gets, o.lights += weight * gets * gets;
     const float sends = weight * dot(share * sent, float3(1.0 / 3.0)), close = 1.0 / max(far, 1e-3);
@@ -607,14 +624,25 @@ void keep(uint2 p, uint index, float4 v) {
     else table()->rest[index] = packAround(v);
 }
 float greyOf(Heard h) { return max(dot(h.whole, float3(1.0 / 3.0)), 1e-9); }
-float3 otherOf(Heard h) { return h.other / max(h.whole, 1e-9); }
+// The view adds this to the sky in closed form, `closed`. What of that the rays have found shut is taken off as that form has it, and not as
+// their few ways have: under a roof no more than a little of a bright sky left over would show.
+float3 otherOf(Heard h, float3 closed) {
+    const float3 by = 1.0 / max(h.whole, 1e-9);
+    return (h.other + saturate(1.0 - h.open * by) * (h.sky - h.whole * closed)) * by;
+}
+float3 closedSky(Asking v) {
+    Lobe lobe = v.lobe;
+    shapeLobe(lobe, v.s, lobes());
+    const GlintLight c = *glints();
+    return skyLight(v.s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
+}
 uint2 halves(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
 float4 fromHalves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
-Kept keptOf(Heard h, float times) {
+Kept keptOf(Heard h, float3 closed, float times) {
     const float mean = h.light / max(h.weight, 1e-9), differs = max(h.lights / max(h.weight, 1e-9) - mean * mean, 0.0);
     const float count = times * h.weight * h.weight / max(h.squares, 1e-9), by = h.weight / greyOf(h);
     Kept o;
-    o.other = halves(float4(otherOf(h), mean * by));
+    o.other = halves(float4(otherOf(h, closed), mean * by));
     o.off = packHalf2(sqrt(differs / max(count, 1.0)) * by, count), o.near = packHalf2(h.close / max(h.weight, 1e-9), h.sendsClose / max(h.sends, 1e-9));
     return o;
 }
@@ -727,7 +755,7 @@ void csShare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Surface f = surfaceAt(surfaces, int2(p), 0u);
     const Asking v = askingOf(p, f);
     // The even set is surer than as many rays thrown would be.
-    g.kept[p.y * size().x + p.x] = keptOf(gather(p, f, v, mirrorsOf(v.s, v.flat)), 4.0);
+    g.kept[p.y * size().x + p.x] = keptOf(gather(p, f, v, mirrorsOf(v.s, v.flat)), closedSky(v), 4.0);
 }
 
 // The surface stands in the list `times` times over.
@@ -810,13 +838,13 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     for (uint i = id.x * g.frame->own; i < (id.x + times) * g.frame->own; ++i) take(h, v, m, c, g.more[i], v.s.position, 1.0);
     if (h.weight <= 0.0) return;
     if (f.index != kFirstSurface) {
-        keep(p, f.index, float4(otherOf(h), v.weight));
+        keep(p, f.index, float4(otherOf(h, closedSky(v)), v.weight));
         return;
     }
     // What the surface's further rays have heard, with what it shared before as so many of them as that was worth (an even set
     // counts four times): csOver shares both on.
     const uint here = p.y * size().x + p.x;
-    const Kept had = g.kept[here], own = keptOf(h, 4.0);
+    const Kept had = g.kept[here], own = keptOf(h, closedSky(v), 4.0);
     const float n = .25 * unpackHalf2(had.off).y, all = 1.0 / (n + h.weight), e = unpackHalf2(had.off).x, its = unpackHalf2(own.off).x;
     Kept o;
     o.other = halves((fromHalves(had.other) * n + fromHalves(own.other) * h.weight) * all);
