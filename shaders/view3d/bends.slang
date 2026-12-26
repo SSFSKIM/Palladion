@@ -91,13 +91,12 @@ bool near(uint2 at, out float4 v) {
     v = seenIn(w);
     return w != kNothing;
 }
-// Whether something that no pixel about it shows was met there, which a thin line is: at its second place, or in its middle, with the same
-// on both sides.
+// Whether something that no pixel about it shows was met there, which a thin line is: at its second place, or in its middle, unlike
+// both sides of it.
 bool lineAt(uint2 at, int2 p) {
     float4 here, a, b, c, d;
     if (!near(at, here)) return false;
     const bool hasA = near(at - uint2(1, 0), a), hasB = near(at + uint2(1, 0), b), hasC = near(at - uint2(0, 1), c), hasD = near(at + uint2(0, 1), d);
-    const float x = bend(here, hasA, a, hasB, b), y = bend(here, hasC, c, hasD, d);
     if ((gParts[at.y - 1u].load() >> (at.x - 1u) & 1u) != 0u) {
         const float4 second = seenIn(g.asked[uint(sizeOf().x) * uint(sizeOf().y + p.y) + uint(p.x)]);
         bool shown = false;
@@ -107,7 +106,7 @@ bool lineAt(uint2 at, int2 p) {
         }
         if (!shown) return true;
     }
-    return (hasA && hasB && x > 8.0 && most(a - b) * 255.0 < kBend) || (hasC && hasD && y > 8.0 && most(c - d) * 255.0 < kBend);
+    return (hasA && hasB && min(most(a - here), most(b - here)) * 255.0 > 2.0 * kBend) || (hasC && hasD && min(most(c - here), most(d - here)) * 255.0 > 2.0 * kBend);
 }
 // Whether a thin line goes by the group's pixel `t` unseen: one was met within two pixels of it, or within four on both sides.
 bool onLine(uint2 t) {
