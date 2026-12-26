@@ -881,7 +881,7 @@ static const float kAside = 4.0;
 // by the same weight, so that a flat surface finds the same light from each of its pixels.
 Heard gather(uint2 p, Surface f, Asking v, Mirrors m) {
     const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
-    const GlintLight c = *glints();
+    const GlintLight c = glinting();
     const float near = 4.0 * float(g.frame->grid) * surfacePixel(camera(), f);
     Heard h = (Heard)0;
     // Where things stand close by, a neighbour a little aside sees past what is in the way here: how close is the harmonic mean of
