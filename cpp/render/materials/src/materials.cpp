@@ -102,7 +102,9 @@ constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
 /// Code::reads of a shader.
 U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::ShaderPoint::PaintedSurface ? kPainted | U(row.lamps()) << kLampsFrom : 0); }
-constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kPainted ? 10 + 4 * (told >> kLampsFrom & 15) : 0); }
+// material_points.slang's arrivingWords.
+constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told & 0x7fu << 16)) + U(std::popcount(told & 0x43u << 16)) + 4 * (told >> kLampsFrom & 15), told & 1u << 23 ? 9 : 2); }
+constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kPainted ? arriving_words(told) : 0); }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
   U origin[2], end[2];
@@ -127,7 +129,7 @@ static_assert(sizeof(MergePush) == view3d::shaders::push::merge_places::g::size 
 constexpr Bytes slots_for(Bytes places) { return std::bit_ceil(2 * places); }
 constexpr Bytes head_at(Bytes places) { return 2 * sizeof(U) * slots_for(places); }  // behind the slots
 constexpr Bytes places_bytes(Bytes places) { return head_at(places) + sizeof(shadows::LightPlacesHead) + places * sizeof(shadows::LightPlace); }
-// cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v2.
+// cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v3.
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
 };
@@ -259,10 +261,11 @@ U widest(const FrameData& d) {
   return words;
 }
 
+constexpr Bytes kMostStated = shadows::placed::kMostPlaces - 64;
 // Of places that shaders state: a guess at first, some hundred pixels to a mark.
 Bytes stated_room(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min<Bytes>((std::max<Bytes>(c.learned[3].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, shadows::placed::kMostPlaces - 64);
+  return std::min<Bytes>((std::max<Bytes>(c.learned[3].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, kMostStated);
 }
 
 Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
@@ -346,6 +349,8 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   const U stated = places_of(node);
   const Bytes places = stated ? stated_room(c) : 0;
   if (stated) s.slots.push_back(places_bytes(places));
+  if (stated && c.slot_bytes_limit && s.slots.back() > c.slot_bytes_limit)
+    s.error = "painted surfaces' shaders state " + std::to_string(places) + " places at which they are lit (ILitAtPlace), more than a buffer of this machine holds; state one for a mark and not one for each pixel";
   if (stated & view3d::PlacesInShadow) {
     const auto& description = *d.view().source;
     const Bytes groups = shadows::placed::groups(*description.scene3);
@@ -821,6 +826,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   gpu::BumpCounterWords fragments;
   std::memcpy(&fragments, told.data() + sizeof pool / sizeof(U), sizeof fragments);
   if (fragments.capacity) judged(2, fragments.overflowed(gpu::BumpForm::Guarded), fragments.demand(gpu::BumpForm::Guarded));
+  // Of the most there can be: nothing more to learn, and in the author's words.
+  if (last[PlacesRoom] >= kMostStated && last[PlacesNeeded] > last[PlacesRoom]) j.exceeded("places at which painted surfaces' shaders say they are lit (ILitAtPlace)", last[PlacesRoom], last[PlacesNeeded]);
   if (last[PlacesRoom]) judged(3, last[PlacesNeeded] > last[PlacesRoom], last[PlacesNeeded]);
   if (last[FurtherRoom]) judged(last[PlacesRoom] ? 4 : 3, last[FurtherNeeded] > last[FurtherRoom], last[FurtherNeeded]);
   if (last[RestNeeded]) j.overflowed(2, last[RestNeeded]);  // what it did need where it had the room, nobody counts

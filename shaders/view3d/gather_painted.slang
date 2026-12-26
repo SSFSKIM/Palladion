@@ -63,9 +63,9 @@ bool gathered<let Longer : bool>(uint* from) {
     else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
     Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
     uint next = 0u;
-    if (Longer) next = writeWhile((ShareChanges*)g.changes, g.points, to, light, varied, look.lamps, lamps);
+    if (Longer) next = writeWhile((ShareChanges*)g.changes, g.points, to, told, light, varied, look.lamps);
 #endif
-    writeArriving(to, light, next);
+    writeArriving(to, told, light, next);
     return fits;
 }
 
@@ -77,7 +77,7 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const MaterialRun run = g.runs[n];
     if (i >= run.count) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
-    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told >> 8 & 15u));
+    const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told));
     // The ask lies where the answer goes: it is kept for the second time.
     uint* to = g.points + at + materialPointWords(told & 255u);
     const uint ask[kAskWords] = { to[0], to[1] };

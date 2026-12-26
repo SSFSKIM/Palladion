@@ -143,32 +143,47 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     return completed(at, *view, look);
 }
 
-// ---- What arrives at a point of a painted surface: 10 words, and 4 for each lamp that its shader names ---------------------
+// ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------
 //
-// The tenth says where a further one of these is, 0 for none: how many words past the first point of all. There, before it, is a float.
+// `told`: Code::reads (find_materials.slang), which the compiler found out: a bit for each part of Arriving that is looked at, and in
+// bits 8 to 11 how many lamps. A point has no room for the rest, so what one shader looks at costs no other's points anything.
+//
+// The first word says where a further one of these is, 0 for none: how many words past the first point of all. There, before it, is a float.
 // A shadow goes past in the shutter, and what is seen is the mean of what the author's code makes of the light at each moment; of the mean
 // light it would make a tone that was there at none. So there is one for the while in which the lamp gives least, one for that in which it
 // gives most, and one for between, whose steps are as wide as the light goes meanwhile. The float says how much of the mean of all so far,
 // itself with them, each is.
 
-public static const uint kArrivingWords = 10u, kNextWord = 9u;
-public uint arrivingWords(uint lamps) { return kArrivingWords + 4u * lamps; }
+public static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20,
+                         kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22, kStatesPlace = 1u << 23;
+static const uint kArrivingParts = 0x7fu << 16, kOfTwoWords = kUsesTogether | kUsesOpen | kUsesShine;
+uint wordsOf(uint parts) { return countbits(parts & kArrivingParts) + countbits(parts & kOfTwoWords); }
+public static const uint kNextWord = 0u;
+// Not under what is written there before the light is: a painted surface's ask (painted_asks.slang), and a place behind it.
+public uint arrivingWords(uint told) { return max(1u + wordsOf(told) + 4u * (told >> 8 & 15u), (told & kStatesPlace) != 0u ? 9u : 2u); }
+uint* partOf(uint* arriving, uint told, uint part) { return arriving + (1u + wordsOf(told & (part - 1u))); }
+public uint* arrivingLamp(uint* arriving, uint told, uint k) { return arriving + (1u + wordsOf(told) + 4u * k); }
+void writeAmount(uint* to, Amount a) { to[0] = halves(a.value, a.slope.x), to[1] = halves(a.slope.y, 0.0); }
+Amount readAmount(uint* from) { const float2 a = fromHalves(from[0]); return Amount(a.x, float2(a.y, fromHalves(from[1]).x)); }
 // `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
 // All but the lamps that a shader names, each of which is written as it is found: a kernel would keep a list in its slowest memory.
-public void writeArriving(uint* to, Arriving at, uint next) {
-    to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
-    to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
-    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0), to[kNextWord] = next;
+public void writeArriving(uint* to, uint told, Arriving at, uint next) {
+    to[kNextWord] = next;
+    if ((told & kUsesTogether) != 0u) writeAmount(partOf(to, told, kUsesTogether), at.together);
+    if ((told & kUsesOpen) != 0u) writeAmount(partOf(to, told, kUsesOpen), at.open);
+    if ((told & kUsesAround) != 0u) partOf(to, told, kUsesAround)[0] = sharedExponent(at.around);
+    if ((told & kUsesRest) != 0u) partOf(to, told, kUsesRest)[0] = sharedExponent(at.rest);
+    if ((told & kUsesHighlight) != 0u) partOf(to, told, kUsesHighlight)[0] = sharedExponent(at.highlight);
+    if ((told & kUsesUnshaded) != 0u) partOf(to, told, kUsesUnshaded)[0] = sharedExponent(at.unshaded);
+    if ((told & kUsesShine) != 0u) writeAmount(partOf(to, told, kUsesShine), at.shine);
 }
-// `facing`: of where the light is asked, which counts where that is a place of the shader's own.
-public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp, float facing) {
-    uint* l = to + (kArrivingWords + 4u * k);
+// `l`: arrivingLamp's. `facing`: of where the light is asked, which counts where that is a place of the shader's own.
+public void writeArrivingLamp(uint* l, Amount arrives, float3 light, float3 toLamp, float facing) {
     l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, facing);
     l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
 }
 // A lamp's again, where the rest of it is there: `arrives` alone.
-public void writeArrivingShare(uint* to, uint k, Amount arrives) {
-    uint* l = to + (kArrivingWords + 4u * k);
+public void writeArrivingShare(uint* l, Amount arrives) {
     l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, fromHalves(l[1]).y);
 }
 public struct MaterialNormals { public float3 normal, x, y; };
@@ -187,24 +202,25 @@ public Arriving nothingArrives() {
 }
 // The frame's light has primaries of its own; a shader is told all of it in sRGB's.
 float3 told(uint light, float back) { return fromLight(fromSharedExponent(light) * back); }
-// `placed`: of a shader that states where its light is asked, whose lamps are faced from there.
-public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure, bool placed) {
+// Of one that states a place (kStatesPlace) the lamps are faced from there.
+public Arriving readArriving(uint* from, uint reads, MaterialNormals n, float exposure) {
     Arriving at = nothingArrives();
-    const float2 a = fromHalves(from[0]), b = fromHalves(from[1]), c = fromHalves(from[2]);
     const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
-    at.together = Amount(a.x, float2(a.y, b.x)), at.open = Amount(b.y, c);
-    at.around = told(from[3], back), at.rest = told(from[4], back), at.highlight = told(from[5], back), at.unshaded = told(from[6], back);
-    const float2 shine = fromHalves(from[7]);
-    at.shine = Amount(shine.x, float2(shine.y, fromHalves(from[8]).x));
-    for (uint k = 0u; k < lamps; ++k) {
-        uint* l = from + (kArrivingWords + 4u * k);
-        const float2 share = fromHalves(l[0]);
+    if ((reads & kUsesTogether) != 0u) at.together = readAmount(partOf(from, reads, kUsesTogether));
+    if ((reads & kUsesOpen) != 0u) at.open = readAmount(partOf(from, reads, kUsesOpen));
+    if ((reads & kUsesAround) != 0u) at.around = told(partOf(from, reads, kUsesAround)[0], back);
+    if ((reads & kUsesRest) != 0u) at.rest = told(partOf(from, reads, kUsesRest)[0], back);
+    if ((reads & kUsesHighlight) != 0u) at.highlight = told(partOf(from, reads, kUsesHighlight)[0], back);
+    if ((reads & kUsesUnshaded) != 0u) at.unshaded = told(partOf(from, reads, kUsesUnshaded)[0], back);
+    if ((reads & kUsesShine) != 0u) at.shine = readAmount(partOf(from, reads, kUsesShine));
+    for (uint k = 0u; k < (reads >> 8 & 15u); ++k) {
+        uint* l = arrivingLamp(from, reads, k);
+        const float2 share = fromHalves(l[0]), more = fromHalves(l[1]);
         const float3 to = fromOctahedral(l[3]);
-        const float2 more = fromHalves(l[1]);
         at.lamps[k].arrives = Amount(share.x, float2(share.y, more.x));
         at.lamps[k].light = told(l[2], back);
         at.lamps[k].toLamp = to;
-        at.lamps[k].facing = placed ? Amount(more.y) : Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
+        at.lamps[k].facing = (reads & kStatesPlace) != 0u ? Amount(more.y) : Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
     }
     return at;
 }

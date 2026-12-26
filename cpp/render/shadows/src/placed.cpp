@@ -69,7 +69,7 @@ Sizes sizes(const SizeContext& c) {
   const A room = room_of(c);
   Sizes s;
   s.slots = {placed::frame_bytes(description(c.frame), how(*c.nodes[0])), placed::list_bytes(room), kListHead};
-  // Its words count the place in 30 bits, and a row of csMany's groups 256.
+  // Its words count the place in 30 bits, and csMany's groups 1024 to a row.
   if (room >= placed::kMostPlaces) s.error = "placed_light: " + std::to_string(room) + " places that ask for their own light, past the " + std::to_string(placed::kMostPlaces) + " of a frame";
   return s;
 }

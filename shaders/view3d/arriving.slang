@@ -26,12 +26,13 @@ struct LitSpot {
     uint room;
     float3 position, normal;
     float clear;
+    Lit* told;         // whose lamps say which of `shares` is whose, where that is not the surface's own
     // From where a lamp is seen: past what the place's own mark may be hidden by, on the lamp's side.
     float3 from(Lamp lamp) { return !stated ? position : position + normal * (dot(toLampFrom(lamp, position), normal) < 0.0 ? -clear : clear); }
     // How much of it arrives, without a slope. `s`: the surface.
     float arrives(Lit* lit, int2 p, Surface s, uint lamp) {
         if (!stated) return shareAt(lit, lamp, p, s);
-        const uint at = sharesPlace(lit, lamp);
+        const uint at = sharesPlace(uint64_t(told) != 0u ? told : lit, lamp);
         if (at == 0u) return 1.0;
         const uint j = (at - 1u) % 3u;
         return float(shares[2u * ((at - 1u) / 3u * room + place) + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
@@ -44,7 +45,7 @@ LitSpot spotOf(float3 position, float3 normal) {
 }
 LitSpot spotOf(PlacedLight light, uint place) {
     uint* w = light.places + 8u * (1u + place);
-    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]) };
+    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]), (Lit*)0 };
     return o;
 }
 
