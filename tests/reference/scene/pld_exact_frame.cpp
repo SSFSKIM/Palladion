@@ -77,6 +77,8 @@ const char* kUsage =
     "  --light KIND          page: by the light definition's rules; all: all the light that the scene's surfaces throw on one\n"
     "                        another, matte or mirrored, however often, and in place of that no fill and nothing sent on\n"
     "                        by a sky (page)\n"
+    "  --thrown N            the light that lamps send through clear things is followed by so many ways from them (16777216), and\n"
+    "  --thrown-over PIXELS  found where it lands over what lies so near, a radius (0.35)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -184,6 +186,7 @@ int run(int argc, char** argv) {
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
+  scene::World::Thrown thrown{.many = 1u << 24};
   std::uint32_t most = 1048576;
   bool neighbours = false;
   std::optional<int> mirror_steps;
@@ -216,6 +219,8 @@ int run(int argc, char** argv) {
       ask.look_at = at == "place" ? scene::LookAt::Place : scene::LookAt::Pixel;
     } else if (a == "--tolerance") ask.tolerance = std::stod(next());
     else if (a == "--seed") ask.seed = std::stoull(next());
+    else if (a == "--thrown") thrown.many = std::stoull(next());
+    else if (a == "--thrown-over") thrown.radius = std::stod(next());
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
     else if (a == "--crop") {
@@ -387,6 +392,7 @@ int run(int argc, char** argv) {
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
     if (look.empty()) look = worlds[0].look;
     const scene::Trees trees(worlds);
+    for (scene::World& w : worlds) w.thrown = {(thrown.many + worlds.size() - 1) / worlds.size(), thrown.radius, ask.seed};
     for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
     return all;
   };
@@ -653,6 +659,8 @@ int run(int argc, char** argv) {
     if (ask.places.empty()) j.kv("pixel", "whole");
     else j.kv("pixel", std::to_string(ask.places.size()) + " places");
     j.kv("least", int(ask.least) * scene::kBatches);
+    if (!flat && std::ranges::any_of(all.stages.front()->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); }))
+      j.key("thrown_light").obj().kv("ways", (unsigned long long)thrown.many).kv("over_pixels", thrown.radius).end();
     // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
     // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
     if (!flat && drawn) j.kv("least_share", 3.0 / fewest);

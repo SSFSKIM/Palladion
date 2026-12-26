@@ -227,7 +227,6 @@ void check(const Body& body) {
     if (!body.cut_by.empty() || body.written || body.lines || !body.images.empty() || body.palette || body.inside || body.through || body.strand || body.display_referred || body.coat > 0 || largest(body.sheen) > 0)
       throw std::runtime_error(what + " that is cut, or is anything else besides");
     if (!(body.clear->index > 0) || !std::isfinite(body.clear->index) || !(body.clear->depth >= 0)) throw std::runtime_error(what + " of no index or depth");
-    if (!body.clear->thin && !closed(s)) throw std::runtime_error(what + " with an open edge, and not thin");
   }
   if (body.strand) {
     // What light goes into is told by the front. Around a thread, its ends open or not, the front looks out where this is over 0.
@@ -256,9 +255,11 @@ Trees::Trees(std::span<const World> instants) {
     bool same;
   };
   std::map<std::uint32_t, Seen> seen;
+  std::set<const Shape*> looked;
   for (const World& w : instants)
     for (const Body& b : w.bodies) {
       check(b);
+      if (b.clear && !b.clear->thin && looked.insert(b.shape.get()).second && !closed(*b.shape)) throw std::runtime_error(b.name + ": a clear body with an open edge, and not thin");
       const auto it = seen.try_emplace(b.node, Seen{&b, 0, true}).first;
       ++it->second.times;
       if (!b.cut_by.empty() || b.clear || !(it->second.first->shape == b.shape && it->second.first->place == b.place)) it->second.same = false;

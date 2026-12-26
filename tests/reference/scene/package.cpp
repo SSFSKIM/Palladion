@@ -546,6 +546,13 @@ struct Shaders {
   }
 };
 
+/// What makes it clear, of a package that knows such surfaces (ClearBody).
+template <class Surface>
+std::optional<Body::Clear> clear_of(const Surface& surface) {
+  if constexpr (requires { surface.clear(); })
+    if (const auto* c = surface.clear()) return Body::Clear{c->ior(), c->depth(), c->thin()};
+  return {};
+}
 /// From a surface's own space to that of its body at rest, in metres.
 Place at_rest(const schema::Surface& surface, const eval::EvaluatedNode& node) {
   const Vec size = vec(node[PropertyId::RestSize]);
@@ -807,6 +814,7 @@ struct Reader::Kept {
     std::vector<std::pair<std::shared_ptr<const Shape>, Place>> of;
     std::shared_ptr<const Skin> skin;
   };
+  std::map<std::shared_ptr<const Shape>, bool> closed;  // of clear bodies
   std::map<std::uint32_t, Skinned> skins;  // by the first node that bounds the body
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
   std::shared_ptr<const Laid> overlay, fixed;
@@ -1131,6 +1139,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             break;
           }
         }
+        body.clear = clear_of(surface);
+        if (body.clear && !cut_by[i].empty()) not_drawn("clear body that a cutter cuts open");
+        if (body.clear && grouped[i]) not_drawn("clear body in a group that shows as one picture");
+        if (!drawn) break;
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
@@ -1486,6 +1498,20 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const double own = luminance(world.fill.radiance, choices.primaries), all = own + luminance(stated, choices.primaries);
     world.fill.radiance += stated;
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
+  }
+  // What is not drawn beside a clear body, and what no clear body is.
+  if (std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); })) {
+    for (const Body& b : world.bodies) {
+      if (b.strand) out.undrawn["hair beside a clear body"].push_back(b.name);
+      if (b.written && b.written->painted()) out.undrawn["painted surface beside a clear body"].push_back(b.name);
+      if (!b.clear || b.clear->thin) continue;
+      const auto [it, first] = kept_->closed.try_emplace(b.shape, true);
+      if (first) it->second = closed(*b.shape);
+      if (!it->second) out.undrawn["clear body with an open edge, and not thin"].push_back(b.name);
+    }
+    for (const Line& l : world.lines) out.undrawn["line beside a clear body"].push_back(l.name);
+    for (const Density& d : world.air)
+      if (d.spreads()) out.undrawn["mist that spreads light beside a clear body"].push_back(d.name);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
   if (!choices.all_light && choices.mirror_steps > 0) world.open = World::Open{sky_mirrored, {.radiance = fill_mirrored, .lean = world.fill.lean}};
