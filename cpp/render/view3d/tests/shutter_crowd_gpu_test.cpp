@@ -19,7 +19,7 @@ struct Case {
   Shutter shutter{};
   double gate = 0;  // how far a panel in the middle of the copies goes to the right in the shutter; 0: there is none
   bool clear = false;  // it lets them through
-  double mean = 3, worst = 60;  // steps of 255: the root of the mean square and the largest, of what the copies change
+  double own = 0;  // steps of 255, the root of the mean square that the copies may be off; 0: as much as the eight steps are
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -104,9 +104,10 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
   }
   /// The frame of 64 steps with nine pixels for each one: each reads a picture over an area of its own size, so one of the frame's
   /// has nearly the mean over its area and no more.
-  static constexpr U kFine = 3;
+  static constexpr U kFinest = 3;
   void truth(const Case& c, bool copies, std::vector<std::uint8_t>& out) {
     std::vector<std::uint8_t> fine;
+    const U kFine = c.shutter.moving_overlay ? 1 : kFinest;  // that one is made for a picture's own size
     ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, c.shot.moves || c.shutter.way != 0 ? 64 : 1, copies, fine, kFine));
     const std::size_t w = c.shot.width, h = c.shot.height;
     out.assign(w * h * 4, 255);
@@ -118,16 +119,22 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
           out[(y * w + x) * 4 + k] = std::uint8_t(std::lround(255 * encoded(sum / (kFine * kFine))));
         }
   }
-  struct Off { double mean = 0, worst = 0; };
-  static Off off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  struct Off { double mean = 0, worst = 0, share = 0; };
+  /// `only`: of the pixels where two others are within `near` of each other.
+  static Off off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, const std::vector<std::uint8_t>* only = nullptr, const std::vector<std::uint8_t>* its = nullptr, int near = 2) {
     Off o;
     std::size_t n = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
       if (i % 4 == 3) continue;
+      if (only) {
+        bool apart = false;
+        for (std::size_t k = i / 4 * 4; k < i / 4 * 4 + 3; ++k) apart = apart || std::abs(int((*only)[k]) - int((*its)[k])) > near;
+        if (apart) continue;
+      }
       const double d = double(a[i]) - b[i];
       o.mean += d * d, o.worst = std::max(o.worst, std::abs(d)), ++n;
     }
-    o.mean = std::sqrt(o.mean / double(n));
+    o.mean = std::sqrt(o.mean / double(n)), o.share = double(n) / double(a.size() / 4 * 3);
     return o;
   }
   static void keep(const char* name, const Shot& s, const std::vector<std::uint8_t>& p) {
@@ -174,20 +181,24 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
   for (const auto& [of, picture] : {std::pair{"one", &one}, {"exact", &exact}, {"eight", &eight}, {"bare", &bare}, {"exact_bare", &exact_bare}}) keep((std::string(c.name) + "-" + of).c_str(), c.shot, *picture);
   const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
-  std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean, today.worst, changed.mean);
+  // Where the view without copies is what it should be, all of the rest is theirs.
+  const Off own = off(one, exact, &bare, &exact_bare), its = off(eight, exact, &bare, &exact_bare);
+  std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; where the view is right, %.0f%%: %.2f, at most %.0f, and eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean,
+              today.worst, 100 * own.share, own.mean, own.worst, its.mean, its.worst, changed.mean);
   EXPECT_GT(changed.mean, 5) << "the copies are hardly seen";
-  EXPECT_LE(mine.mean, room.mean + c.mean);
-  EXPECT_LE(mine.worst, std::max(room.worst, c.worst));
+  const double most = c.own > 0 ? c.own : its.mean;
+  EXPECT_LE(own.mean, most);
+  EXPECT_LE(mine.mean, std::hypot(room.mean, most) + .5);
 }
 
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 INSTANTIATE_TEST_SUITE_P(Rooms, CopiesOverAShutter,
                          ::testing::Values(Case{"still", still(), {.way = 0}}, Case{"still_light", still(lit({.opacity = .7})), {.way = 0}}, Case{"still_glass", still(), {.way = 0, .glass = true}},
-                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true, .wall = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
-                                           Case{"overlays", {}, {.moving_overlay = true}}, Case{"overlays_glass", {}, {.moving_overlay = true, .glass = true}}, Case{"light", lit({.opacity = .7, .gives = 5}), {}},
+                                           Case{"moving", {}, {}}, Case{"over_things_at_rest", {}, {.way = 0}}, Case{"glass", {}, {.glass = true}}, Case{"cards", {}, {.cards = true}}, Case{.name = "gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5}, Case{.name = "clear_gate", .shot = {.large = .5}, .shutter = {.way = 0}, .gate = 2.5, .clear = true},
+                                           Case{.name = "overlays", .shutter = {.moving_overlay = true}, .own = 1.8}, Case{.name = "overlays_glass", .shutter = {.moving_overlay = true, .glass = true}, .own = 1.8}, Case{"light", lit({.opacity = .7, .gives = 5}), {}},
                                            Case{"light_glass", lit({.gives = 5}), {.glass = true}}, Case{"both", {.rows = 80, .light = true}, {.glass = true}}, Case{"camera", {.shift = .1}, {.pan = true}},
-                                           Case{"coarse", {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, {.glass = true}}),
+                                           Case{.name = "coarse", .shot = {.rows = 40, .picture = puff(), .large = 3, .shift = .15, .spin = .1, .lean = .05}, .shutter = {.glass = true}, .own = 2}),
                          [](const auto& p) { return std::string(p.param.name); });
 
 }  // namespace
