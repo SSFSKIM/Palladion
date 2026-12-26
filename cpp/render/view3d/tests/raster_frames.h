@@ -323,7 +323,7 @@ struct Ask {
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   FinishBy finish;  // with it, a glow starts from the frame's first view
-  const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
+  const char* shutter = nullptr;  // the group of engine.shutter that the preset names, or the registry's own
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
 
@@ -396,7 +396,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   if (ask.slot_bytes) tune("slot_bytes_limit", ask.slot_bytes);
   tune("unfused", !ask.fused);
   for (auto& line : p->class_preferences)
-    if (line->node == kShutter) line->implementations = {ask.shutter};
+    if (line->node == kShutter && ask.shutter) line->implementations = {ask.shutter};
   for (const auto& [name, value] : extra) tune(name.c_str(), value);
   std::string why;
   out = resolve_preset(*p, reg, d.deviceClass(), d.facts(), &why);
@@ -422,7 +422,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
-    for (const char* member : {ask.shutter, kShutterMiddle}) capacities.learn({kShutter, member, name, preset.key}, records);
+    for (const char* member : {ask.shutter ? ask.shutter : "shutter.lookup", kShutterMiddle, "shutter.middle.two"}) capacities.learn({kShutter, member, name, preset.key}, records);
     capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
     capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
   }

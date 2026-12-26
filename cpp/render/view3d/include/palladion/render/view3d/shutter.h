@@ -54,6 +54,9 @@ namespace palladion::render::view3d {
 inline constexpr const char* kShutter = "engine.shutter";
 /// Its implementation that ShutterOptions::middle adds.
 inline constexpr const char* kShutterMiddle = "shutter.middle";
+/// The two groups that a preset chooses from, for engine.shutter and engine.shutter.lookup alike: two views of every frame, or one
+/// view in the middle of the shutter wherever a frame has one.
+inline constexpr const char *kTwoViews = "shutter.lookup", *kOneView = "shutter.middle", *kTwoViewsGiven = "shutter.given", *kOneViewGiven = "shutter.given.middle";
 /// A draw's number is a normal half (draw_code.slang's kCodedDraws).
 inline constexpr std::uint32_t kCodedDraws = 30720;
 
@@ -140,8 +143,8 @@ struct ShutterOptions {
   /// 1.65 and not at 1.13 (OKLab times 100, against 64 steps).
   bool follows = false;
   /// Whether a frame that is described with the middle of its shutter (scene::with_middle, source::Blur::middle) is drawn from
-  /// one view there, in which each moment finds a thing by the thing's own pose (shaders/regions/shutter_pose.slang). The
-  /// others are drawn from two as they were.
+  /// one view there, in which each moment finds a thing by the thing's own pose (shaders/regions/shutter_pose.slang), the
+  /// others from two: kOneView, which the default preset then names, beside kTwoViews.
   bool middle = false;
   bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
 };

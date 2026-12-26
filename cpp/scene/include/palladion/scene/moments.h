@@ -90,8 +90,8 @@ class EyeBetween {
 
 /// The frame with a third 3D step between its two, in the middle of the shutter, for one view there: each draw's and each
 /// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
-/// overlay is as it was. Light that changes is its mean at all three, right for all that a surface sends while a lamp dims evenly, and
-/// a lamp that moves is at each where it is then.
+/// overlay is as it was. Light that changes is its mean at all three: a streak is as bright at both of its ends, where it would be the
+/// brighter at one by as much as the lamp dims meanwhile. A lamp that moves is at each step where it is then.
 /// Where the rows of a table say what is copied in it, `three` is the same frame at all three (eval::Shutter::middle), whose
 /// rows it takes; null where they aren't of the same draws.
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two, const FrameDescription* three = nullptr);

@@ -433,9 +433,16 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Bilinear b) {
 // A view's light at a place is read through Catmull and Rom's cubic: a linear read softens a thin line that moves by a few
 // px, whose instants are few and hardly ever fall on the middle of a pixel.
 struct Cubic { int2 at; float4 x, y; };
+#ifdef POSED
+// From one view every place lies up to twice as far from its texels as from two, and that cubic takes a tenth off lines that are 3 to 4 px
+// apart. This one, of the same family, leaves nine tenths of the loss out and adds 2% at most to what is wider.
+static const float kSteep = -0.75;
+#else
+static const float kSteep = -0.5;
+#endif
 float4 cubic(float f) {
     const float b = 1.0 - f;
-    return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
+    return float4(kSteep * f * b * b, 1.0 + f * f * ((kSteep + 2.0) * f - (kSteep + 3.0)), 1.0 + b * b * ((kSteep + 2.0) * b - (kSteep + 3.0)), kSteep * b * f * f);
 }
 Cubic cubicAt(float2 at) {
     Cubic r;

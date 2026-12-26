@@ -888,6 +888,9 @@ struct FrameDescription {
   /// The curves it draws unresolved, a node once, at the step where it is farthest off
   /// (eval/loose_curves.h). Beside the sections, and in no hash.
   std::vector<eval::IncompleteDraw> loose;
+  /// Why 3D that moves is not described with the middle of its shutter (moments.h, with_middle) though its job asked for that: for
+  /// who can draw something from one view alone, as a lens, and has to say what it leaves out. Empty where it is. In no hash.
+  std::string not_one;
 };
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };

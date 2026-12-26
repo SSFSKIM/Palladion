@@ -127,6 +127,10 @@ Member member_of(ShutterOptions with, bool glass, bool middle, U bits = 0) {
 const char* id_of(const Member& m) {
   return m.middle ? (m.glass ? kShutterMiddle : "shutter.middle.opaque") : m.glass ? "shutter.lookup" : "shutter.lookup.opaque";
 }
+// The group's members: of kOneView's those with two views too, for the frames that one view doesn't draw.
+const char* id_of(const Member& m, bool one) {
+  return one && !m.middle ? m.glass ? "shutter.middle.two" : "shutter.middle.two.opaque" : id_of(m);
+}
 // After those the pixels that are drawn once more: where the steps' overlays differ, or a pixel's places.
 U varied_slot(const Member& m) { return m.glass ? glass_of(m.with.under).end() : glass_of(m.with.under).base; }
 U codes_slots(const Member& m) { return varied_slot(m) + 1; }
@@ -1533,7 +1537,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     }
   }
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
-    unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
+    unknown |= changes(f.source->scene3->draw(c.draw)) || (views == 1 ? poses.draws[c.draw].count != 0 : !still(motions[0][c.draw]) || !still(motions[1][c.draw]));
   // Two px more, for the reads between pixels.
   margin = std::min(widest, tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
@@ -1580,13 +1584,13 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
   ensure_surface_forms(r), regions::add_package_picture(r);
   // Two members, the first for the frames without a transparent surface, a card or a surface that changes its shape
   // (graph::Executable::fits).
-  for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
-    if (middle && !with.middle) break;
+  for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
+    if ((one && !with.middle) || (middle && !one)) break;
     const Member member = member_of(with, glass, middle);
     Implementation i;
     i.kind = kShutter;
-    i.id = id_of(member);
-    i.group = "shutter.lookup";
+    i.id = id_of(member, one);
+    i.group = one ? kOneView : kTwoViews;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
@@ -1599,22 +1603,19 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
     i.exec = executable(member);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {"shutter.lookup"}, &error));
+  require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {with.middle ? kOneView : kTwoViews}, &error));
 }
 
 std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& with) {
   std::vector<FusedForm> out;
   for (const U bits : codes_step::kBits) {
-    for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
-      if (middle && !with.middle) break;
-      const Member member = member_of(with, glass, middle, bits);
-      out.push_back(codes_step::form(kShutter, "shutter.lookup", id_of(member), bits, executable(member)));
+    for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool other : {false, true}) {
+      if ((one && !with.middle) || (middle && !one)) break;
+      const Member member = member_of(with, other, middle, bits);
+      out.push_back(codes_step::form(kShutter, one ? kOneView : kTwoViews, id_of(member, one), bits, executable(member)));
+      if (r.kind(kShutterLookup))
+        out.push_back(codes_step::form(kShutterLookup, one ? kOneViewGiven : kTwoViewsGiven, lookup_id(other, middle, one), bits, lookup_executable(other, middle, with, bits)));
     }
-    if (r.kind(kShutterLookup))
-      for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-        if (middle && !with.middle) break;
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", lookup_id(shapes, middle), bits, lookup_executable(shapes, middle, with, bits)));
-      }
   }
   return out;
 }

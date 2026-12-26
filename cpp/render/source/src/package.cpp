@@ -125,7 +125,7 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
-  out.middle = registry.implementation(view3d::kShutter, view3d::kShutterMiddle) != nullptr;
+  out.middle = preset.group(view3d::kShutter) == view3d::kOneView && (!out.lit || preset.group(view3d::kShutterLookup) == view3d::kOneViewGiven);
   return out;
 }
 
@@ -146,38 +146,41 @@ static bool light_of_two(const scene::FrameDescription& d) {
   return !changing || changing >= kDense;
 }
 
-std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
-  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
+std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur, std::string& why) {
+  const auto no = [&](std::string reason) { return why = std::move(reason), nullptr; };
+  if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return no("its shutter has another number of steps than a film's");
+  if (scene_->shows_world(frame)) return no("it shows layers in the world");
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards);
   if (!two || later.has_errors()) return nullptr;
   const bool pictures = (keeps(blur) || blur.cards) && two->scene3 && !two->scene3->cards.empty();  // among which the views are still two
   if (two->scene3 && scene::light_steps(*two->scene3) != 1) {  // two views are lit as at one step, and one view by the light's mean
-    if (!blur.middle || pictures) return nullptr;
+    if (!blur.middle || pictures) return no("its cards are read as pictures");
     if (scene::moving_steps(*two) == 1) {
-      if (!blur.still_too || !has_3d(*two)) return nullptr;  // engine.view3d has it at every step, or the mean of all
+      if (!blur.still_too || !has_3d(*two)) return no("nothing moves in it but its light");  // engine.view3d has it at every step, or the mean of all
       two = scene::under_mean_light(*two);
     }
   }
   const bool still = scene::scene3_steps(*two) == 1;
-  if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
-  if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (std::string refused; !still && (scene::moving_steps(*two) != 2 || !(refused = view3d::shutter_refuses(*two, blur.size[0], blur.size[1])).empty())) return no(std::move(refused));
+  if (!still && scene::comes_or_goes(*two->scene3)) return no("a thing comes or goes while its shutter is open");  // the two don't tell when
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !blur.middle) return nullptr;
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two)))
+    return no("a small surface that the light's rays meet changes its shape");
   const scene::PathExtent extent = [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
     return at->second;
   };
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], extent);
-  if (steps.empty() && !two->overlay.empty()) return nullptr;
+  if (steps.empty() && !two->overlay.empty()) return no("the 2D over it shows other things at one moment than at another");
   std::shared_ptr<scene::Finish> finish;  // where what is fixed over it moves, as it is in the middle
   if (two->finish && two->finish->earlier) {
     finish = std::make_shared<scene::Finish>(*two->finish);
     finish->fixed = scene::overlay_middle(finish->earlier, finish->fixed, extent);
-    if (!finish->fixed) return nullptr;
+    if (!finish->fixed) return no("what is fixed over it shows other things at one moment than at another");
     finish->earlier = nullptr, finish->hash = scene::finish_hash(*finish);
   }
   // The composite takes one or every step; those that are the same are drawn once.
@@ -194,17 +197,24 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     two = std::move(placed);
   }
   if (copied) {
-    if (pictures) return nullptr;
+    if (pictures) return no("its cards are read as pictures");
     const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
-    return three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
+    auto out = three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
+    return out ? out : no("its copies are of other rows at one moment than at another");
   }
+  if (pictures && !still) why = "its cards are read as pictures";
   if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
   return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards);
+  std::string why;
+  auto out = at_two(frame, blur, why);
+  if (!out) out = worker_.describe(frame, blur.shutter, diagnostics, keeps(blur), blur.cards);
+  if (why.empty() || !blur.middle || !out || !has_3d(*out) || scene::moving_steps(*out) == 1) return out;
+  auto said = std::make_shared<scene::FrameDescription>(*out);
+  said->not_one = std::move(why);
+  return said;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

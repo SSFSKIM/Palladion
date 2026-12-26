@@ -62,8 +62,8 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     scene::Lamp lamp;
     std::vector<scene::LampValue> each;
     for (U k = 0; k < s.steps; ++k) {
-      if (s.way != 0) {  // evenly, while things move
-        each.push_back({{-.3f, .5f, 1}, {}, {1, .9f, .8f}, 6 * (1 - (float(k) + .5f) / float(s.steps))});
+      if (s.way != 0) {  // evenly, by a third while things move: it is out after three frames
+        each.push_back({{-.3f, .5f, 1}, {}, {1, .9f, .8f}, 6 * (.6f - .2f * (float(k) + .5f) / float(s.steps))});
         continue;
       }
       const float left = 1 - float(k) / float(s.steps - 1);

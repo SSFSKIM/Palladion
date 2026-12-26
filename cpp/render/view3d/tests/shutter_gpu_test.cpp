@@ -35,21 +35,21 @@ struct Drawer {
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
-    const bool one = two_views && middle && s.steps == 8 && !(s.dims && s.way == 0);
-    if (one && wide && behind) ask.behind = 0.f;
     if (two_views && two_moments && s.steps == 8) {
       Shutter two = s;
       two.steps = 2, two.overlays = 8;
       if (!scene::comes_or_goes(*shutter_frame(meshes, two, width, height)->scene3)) s = two;  // as render/source describes it
     }
+    const bool one = two_views && middle && s.steps == 2 && !(s.dims && s.way == 0);
+    if (one && wide && behind) ask.behind = 0.f;
     [&] {
       auto described = shutter_frame(meshes, s, width, height);
       if (one) described = scene::with_middle(*described);
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, described, meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(std::string("shutter.given") + (one ? ".middle" : "") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !(s.dims && s.way == 0));
+        ASSERT_EQ(f.ran().contains(std::string("shutter.given.middle") + (one ? "" : ".two") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !(s.dims && s.way == 0));
       } else {
-        const std::string member = one ? kShutterMiddle : "shutter.lookup";
+        const std::string member = one ? "shutter.middle" : "shutter.middle.two";
         ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !(s.dims && s.way == 0));
       }
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
@@ -280,8 +280,9 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   for (const bool together : {false, true}) {
     const auto [ours, steps] = from_exposure(draw, {.wires = true, .together = together});
     std::printf("[shutter] wires%s: rms from 64 steps: two views %.3f, eight steps %.3f\n", together ? " with their wall" : "", ours, steps);
-    // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along.
-    EXPECT_LT(ours, (together ? .21 : .33) * steps);
+    // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along. One view has
+    // four samples of a wire where two have eight.
+    EXPECT_LT(ours, (!together ? .33 : one() ? .27 : .21) * steps);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

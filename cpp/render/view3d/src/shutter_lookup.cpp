@@ -459,7 +459,8 @@ Executable lookup_executable(bool shapes, bool middle, const ShutterOptions& wit
   return x;
 }
 
-const char* lookup_id(bool shapes, bool middle) {
+const char* lookup_id(bool shapes, bool middle, bool one) {
+  if (one && !middle) return shapes ? "shutter.given.middle.two" : "shutter.given.middle.two.rigid";
   return middle ? shapes ? "shutter.given.middle" : "shutter.given.middle.rigid" : shapes ? "shutter.given" : "shutter.given.rigid";
 }
 
@@ -481,12 +482,12 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   require(r.add_kind(std::move(k), &error));
 
   // Members: the first for the frames without a surface that changes its shape, and the same two for one view in the middle.
-  for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-    if (middle && !with.middle) break;
+  for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
+    if ((one && !with.middle) || (middle && !one)) break;
     Implementation i;
     i.kind = kShutterLookup;
-    i.id = lookup_id(shapes, middle);
-    i.group = "shutter.given";
+    i.id = lookup_id(shapes, middle, one);
+    i.group = one ? kOneViewGiven : kTwoViewsGiven;
     i.classes = {gpu::DeviceClass::VulkanCore};
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
@@ -495,7 +496,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+  require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {with.middle ? kOneViewGiven : kTwoViewsGiven}, &error));
 }
 
 }  // namespace palladion::render::view3d
