@@ -94,9 +94,9 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
         const uint2 xy = pixel - g.p->margin;
         if (word.word != 0u && all(pixel >= g.p->margin) && all(xy < cards->size)) {
             const float z = rasterAt(depth, max(own, 1e-6));
-            const uint line = CardPlaces::key(cardRank(cards, v, z), cardsBehind(cards, v, on, z), 0u);
-            uint rest = CardPlaces::key(cards->count, 0u, 0u);
-            if (code != 0.0) rest = CardPlaces::key(cardRank(cards, v, solid), cardsBehind(cards, v, on, solid), 0u);
+            const uint atLine = cardRank(cards, v, z), atRest = code != 0.0 ? cardRank(cards, v, solid) : cards->count;
+            const uint2 line = CardPlaces::key(atLine, cardsBehind(cards, v, on, z), atLine);
+            const uint2 rest = CardPlaces::key(atRest, code != 0.0 ? cardsBehind(cards, v, on, solid) : 0u, atRest);
             const CardPlaces places = CardPlaces(cards, xy, word);
             float4 front = float4(0, 0, 0, 1), between = float4(0, 0, 0, 1);
             CardBits bits = CardBits(cards, xy);
