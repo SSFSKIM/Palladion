@@ -440,6 +440,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
   says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
   says("whose blur grows", [&](Pkg& s, const Made& m) { s.base(flat(s, m, m.user).picture, P::BlurGrowth, constant({0, 1, 0})); });
+  says("whose blur grows", [&](Pkg& s, const Made& m) { s.tween(flat(s, m, m.user).picture, P::BlurHorizon, s.frames(1), constant({0, 0}), constant({0, 0.1})); });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
   says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });

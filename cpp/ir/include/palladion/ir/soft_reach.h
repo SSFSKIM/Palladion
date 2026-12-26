@@ -28,28 +28,33 @@ struct Growth {
   double at(double x, double y) const { return under(x, y) > 0 ? std::max(over(x, y) / under(x, y), 0.) : HUGE_VAL; }
 };
 
-/// Where the picture of what lies in `box` (x0, y0, x1, y1) can show. A blur that grows faster than its own reach shows, ever
-/// fainter, without an end; so far out that nothing is left to be seen of it, kSoftFar times the box's longer side, it ends.
+/// Where the picture of what lies in `box` (x0, y0, x1, y1) can show: no place that lies further from it than its own blur
+/// reaches, however narrow the blur is where the box is. One that grows faster than its reach shows, ever fainter, without an
+/// end; so far out that nothing is left to be seen of it, kSoftFar times the box's longer side and reach, it ends.
 inline constexpr double kSoftFar = 16;
 inline std::array<double, 4> soft_box(const std::array<double, 4>& box, const std::array<double, 2>& sigma, const Growth& growth = {}) {
   const auto by = [&](double most) {
     return std::array{box[0] - kSoftReach * sigma[0] * most, box[1] - kSoftReach * sigma[1] * most, box[2] + kSoftReach * sigma[0] * most, box[3] + kSoftReach * sigma[1] * most};
   };
   if (growth.even()) return by(std::max(growth.by[0], 0.));
-  // The widest that it is over a box is at one of its corners, and a wider box has a wider one: up to where it holds.
-  const double far = kSoftFar * std::max({box[2] - box[0], box[3] - box[1], 0.}), wide = std::max(sigma[0], sigma[1]);
-  const double end = wide > 0 && far > 0 ? far / (kSoftReach * wide) : 0;
-  std::array<double, 4> all = box;
-  double most = 0;
+  // The widest that it is over a box is at one of its corners.
+  const auto widest = [&](const std::array<double, 4>& of) {
+    double most = 0;
+    for (const double x : {of[0], of[2]})
+      for (const double y : {of[1], of[3]}) most = std::max(most, growth.at(x, y));
+    return most;
+  };
+  const double wide = kSoftReach * std::max(sigma[0], sigma[1]);
+  if (!(wide > 0)) return box;
+  // From far out inwards: every box on the way holds all of it.
+  const double side = std::max({box[2] - box[0], box[3] - box[1], 0.}), here = widest(box);
+  double most = kSoftFar * (side / wide + (here < HUGE_VAL ? here : 0));
   for (int k = 0; k < 64; ++k) {
-    double now = 0;
-    for (const double x : {all[0], all[2]})
-      for (const double y : {all[1], all[3]}) now = std::max(now, growth.at(x, y));
-    now = std::min(now, end);
-    if (now <= most * (1 + 1e-9)) return all;
-    most = now, all = by(most);
+    const double next = widest(by(most));
+    if (!(next < most * (1 - 1e-3))) break;
+    most = next;
   }
-  return by(end);
+  return by(most);
 }
 
 }  // namespace palladion::ir

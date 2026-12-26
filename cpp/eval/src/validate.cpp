@@ -727,6 +727,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
   const std::vector<char> skewed = skewed_nodes(*comp);
+  std::vector<char> grows(count, 0);  // a blur that may grow (BlurGrowth, BlurHorizon)
+  const auto growing = [](schema::PropertyId p) { return p == schema::PropertyId::BlurGrowth || p == schema::PropertyId::BlurHorizon; };
+  if (comp->tracks())
+    for (const schema::Track* t : *comp->tracks())
+      if (t->node() < count && growing(t->property())) grows[t->node()] = 1;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const auto* own = nodes->Get(i)->properties()) grows[i] |= std::any_of(own->begin(), own->end(), [&](const schema::Property* q) { return growing(q->id()); });
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
@@ -983,7 +990,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           else if (!soft->tinted() && !(c.lamp() != kNone && (c.inverse() || c.stands() != kNone)))
             bad(by + " with " + named(c.picture()) + ", whose colours are not tinted, and that no one lamp shines through as an inverse or on a sheet");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
-          else if (const auto* own = nodes->Get(c.picture())->properties(); own && std::any_of(own->begin(), own->end(), [](const schema::Property* q) { return q->id() == schema::PropertyId::BlurGrowth || q->id() == schema::PropertyId::BlurHorizon; }))
+          else if (grows[c.picture()])
             refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is shadowed by " + named(c.node()) + " with " + named(c.picture()) + ", whose blur grows, which no form is shaded by yet");
           else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");

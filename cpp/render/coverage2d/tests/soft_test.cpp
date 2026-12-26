@@ -356,6 +356,31 @@ TEST(Soft, ABlurThatGrowsIsTheGaussianAsWideAsItIsThere) {
     }
 }
 
+TEST(Soft, ABlurThatGrowsIsSeenWhereTheThingItIsOfEnds) {
+  // Crisp all over the thing itself, up to its edge, and wide past it.
+  SoftStore store;
+  for (const double by : {.1, .5, 1.}) {
+    const Case c{{-100, -50, 0, 50}, {1, 1}, turned(0, 1, 1, .3, 0), {{0, by, 0}, {}}};
+    const Grown off = worst_grown(c, 256, 128, 1, &store);
+    EXPECT_LT(off.wide, 2.) << by;
+    EXPECT_GT(c.at(5.3, 0), by < .2 ? 0 : .01);
+  }
+}
+
+TEST(Soft, ABlurThatGrowsPopsNoThinThingInAPush) {
+  // A pixel's dot at the crisp end, whose blur is half a pixel wide there, a tenth of a percent a frame.
+  SoftStore store;
+  double most = 0, before = -1;
+  for (int k = 0; k < 900; ++k) {
+    const double px = .6 * std::pow(1.001, k);
+    const Case c{{-.5, -.5, .5, .5}, {1, 1}, turned(0, px, px, .5, .5), {{.5, .01, 0}, {}}};
+    const double now = pixel(grown(c, 32, 32, &store), 32, 16, 15)[3] * 255;
+    if (before >= 0) most = std::max(most, std::fabs(now - before));
+    before = now;
+  }
+  EXPECT_LT(most, 1.6);
+}
+
 TEST(Soft, WhereABlurThatGrowsIsNoneItIsTheContent) {
   const Case c{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(17, 2, 2, .37, .21), {{0, .3, 0}, {}}};
   const auto& r = c.rect;
@@ -436,7 +461,7 @@ TEST(Soft, OfABlurThatGrowsLittleIsMade) {
       for (const auto& of : {at.kept, at.narrow})
         if (of) cells += size_t(of->width) * of->height;
     EXPECT_LT(cells, 300000) << size;
-    EXPECT_LT(placed.size(), 23) << size;
+    EXPECT_LT(placed.size(), 25) << size;
     RecordProperty("cells" + std::to_string(int(size)), int(cells));
     printf("at %g: %zu cells in %zu steps\n", size, cells, placed.size() - 1);
   }

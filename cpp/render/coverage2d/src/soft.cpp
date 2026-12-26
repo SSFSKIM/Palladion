@@ -839,8 +839,9 @@ bool place_grown(const Blurred& of, std::vector<PlacedPicture>& pictures, Box& r
   for (const auto& p : seen) least = std::min(least, wide * g.at(p[0], p[1])), most = std::max(most, wide * g.at(p[0], p[1]));
   least = std::min(least, most_ever), most = std::min(most, most_ever);
   const auto width_of = [](int k) { return std::ldexp(k & 1 ? std::numbers::sqrt2 : 1., k >> 1); };
-  // The first is no narrower than half a pixel: up to there the picture without a blur has a share.
-  constexpr double kCrisp = .5;
+  // The first is no narrower than a quarter of a pixel: up to there the picture without a blur has a share. Which step is the first
+  // changes in a push, and of so narrow a one no pixel moves by more than a code for it.
+  constexpr double kCrisp = .25;
   int first = int(std::ceil(2 * std::log2(kCrisp / px) - 1e-9));
   const bool sharp = !of.net && least < width_of(first) * (1 + 1e-4);
   if (least > width_of(first)) first = std::max(first, int(std::floor(2 * std::log2(least) - 1e-4)));
@@ -853,7 +854,9 @@ bool place_grown(const Blurred& of, std::vector<PlacedPicture>& pictures, Box& r
     const auto wider = [&](const Corners& c, double than, double sign) {  // wide (a + g p) - than (1 + h p)
       return cut(c, sign * (wide * g.by[1] - than * g.horizon[0]), sign * (wide * g.by[2] - than * g.horizon[1]), sign * (wide * g.by[0] - than));
     };
-    Corners strip = seen;
+    // Past its own reach nothing of a step is left.
+    const Box all = widened(of.box, ir::kSoftReach * s[0] + 2 / px, ir::kSoftReach * s[1] + 2 / px);
+    Corners strip = cut(cut(cut(cut(seen, 1, 0, -all[0]), -1, 0, all[2]), 0, 1, -all[1]), 0, -1, all[3]);
     if (from > 0) strip = wider(strip, from * (1 - 1e-4), 1);
     if (upto < INFINITY) strip = wider(strip, upto * (1 + 1e-4), -1);
     PlacedPicture step;
