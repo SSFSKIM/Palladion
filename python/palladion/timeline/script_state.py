@@ -975,7 +975,7 @@ class ScriptState:
                             cut.publish()
             if self.witnesses:
                 self._went()
-            if self.along.all:
+            if self.along.all or self.along.came:
                 self.along.after(unit)
         self.witnesses.clear()
         self._answers.clear()

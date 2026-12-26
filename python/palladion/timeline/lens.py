@@ -496,7 +496,7 @@ class Lens:
         views = {id(h): self.view(item, h) for h in its}
         changed = any(id(v) != key for key, v in views.items())
         if not _can_prepare(item):
-            if changed:
+            if changed and _changes_something(item):
                 raise NotImplementedError(
                     f"TRANSFORM_CONSUMER: {_site(item)} uses a prebuilt shape or copy of an object one of whose "
                     "members was replaced. Name a VGroup of the replacement's target and the other members.")
@@ -726,6 +726,14 @@ def _can_prepare(item):
     # family like LaggedStartMap's. Each member prepares its own operands.
     plain = type(item) in (AnimationGroup, LaggedStart) and item.group is not None
     return plain or hasattr(item, "_replay_views") or getattr(item, "_can_defer", False)
+
+
+def _changes_something(item) -> bool:
+    """Whether `item` does more than say what comes and what goes, which presence asks of what stands there now."""
+    from .animation import Animation
+
+    return not isinstance(item, Animation) or any(
+        getattr(type(item), k) is not getattr(Animation, k) for k in ("changes", "_plan", "_write_clips", "emit"))
 
 
 def stands_apart(h, item) -> bool:

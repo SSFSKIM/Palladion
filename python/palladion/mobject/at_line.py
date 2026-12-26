@@ -107,7 +107,10 @@ def plays(handle, item) -> bool:
     state = script()
     if state is None or _HELD is not None or "_real" in vars(handle) or state.holds(handle) is None:
         return False
-    state._scene()._at_line(item())
+    if isinstance(made := item(), Regrouped):
+        made.play(state._scene())
+    else:
+        state._scene()._at_line(made)
     return True
 
 
@@ -421,8 +424,8 @@ def _joined(h, families, ours: dict) -> list | None:
     those it had. `ours`: the author's objects by the ids of their copies."""
     joins = None
     for real, _, b in zip(*families):
-        members = [ours.get(id(m), m) for m in b._submobjects]
-        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
+        members, had = [ours.get(id(m), m) for m in b._submobjects], regarded(real)
+        if [id(m) for m in members] != [id(m) for m in (real._submobjects if had is None else had)]:
             if real is not h or h._owns_members():
                 from palladion.timeline.regroup import refuse_owner
 

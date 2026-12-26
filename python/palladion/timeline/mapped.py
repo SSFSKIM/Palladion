@@ -1177,7 +1177,9 @@ class _Before:
     def _here(self, iv) -> bool:
         """Whether `iv` may be a step of the instant's frame. One that lasts is none: the engine leaves out of what is taken
         here what starts here and lasts (captures.h, state 2)."""
-        return (frames := self._frames(iv)) is None or frames == (self._at, self._at)
+        if (frames := self._frames(iv)) is None:  # no solve: what is a frame long or more lasts
+            return self.compiler.fixed_flicks.get(id(iv), 0) < self.compiler.core.frame
+        return frames == (self._at, self._at)
 
     def _elsewhere(self, iv) -> bool:
         """Whether what a clip of `iv` reads has no part in what the instant finds: it ended before, or is yet to begin."""

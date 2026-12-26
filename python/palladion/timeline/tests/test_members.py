@@ -413,3 +413,62 @@ def test_one_change_after_another_by_the_first_name(pld_ir) -> None:
     f = film(pld_ir, x.s, P.TransformMatchingShapes(x.a, x.b), P.TransformMatchingShapes(x.a, x.c),
              P.FadeTransform(x.a, x.d), x.a.animate.shift(P.UP))
     assert f.at(-1) == {"d": UP}
+
+
+# -- what follows something, and what came into it ---------------------------------------------------
+@pytest.mark.parametrize("how", ["replaced", "added", "by time", "by an updater"])
+def test_a_layer_that_follows_something_takes_what_came_into_it_to_a_place_no_line_reads(pld_ir, how) -> None:
+    x = shapes()
+    layer = P.Layer(x.a, x.b)
+    x.s.add(layer, x.d)
+    if how == "by time":
+        layer.shift((P.expr.time(), 0, 0))
+    else:
+        layer.always.next_to(x.d, P.UP)
+    x.s.wait(.1)
+    layer.add(x.c) if how == "added" else x.s.play(R(x.a, x.c), run_time=.1)
+    if how in ("replaced", "added"):  # nothing has moved it yet
+        assert x.c.get_x() == pytest.approx(1.)
+        x.s.play(x.d.animate.shift(P.UP), run_time=.1)
+    elif how == "by an updater":
+        x.d.add_updater(lambda m, dt: m.shift(dt * P.UP))
+        x.s.wait(.1)
+    with pytest.raises(DiagnosticError, match="follows, in which it is since it came"):
+        x.c.get_x()
+    if how in ("replaced", "added"):
+        x.s.wait(.1)
+        moved = Film(pld_ir, x.s).at(-1)
+        assert moved["c"] == moved["d"] == UP
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_group_follows_something_from_a_line_after_one_of_its_members_was_replaced(pld_ir, nested) -> None:
+    x = shapes()
+    group = P.VGroup(P.VGroup(x.a) if nested else x.a, x.b)
+    x.s.add(group, x.d)
+    x.s.play(R(x.a, x.c), run_time=.1)
+    group.always.next_to(x.d, P.UP)
+    x.s.play(x.d.animate.shift(P.UP), run_time=.1)
+    x.s.wait(.1)
+    f = Film(pld_ir, x.s)
+    (c, b), (was_c, was_b) = ([f.at(k)[key][1] for key in "cb"] for k in (-1, 1))
+    assert (c, b) == pytest.approx((was_c + 1., was_b + 1.)) and was_c != 0.
+
+
+def test_an_authors_own_item_takes_off_what_stands_for_what_it_names(pld_ir) -> None:
+    from palladion.timeline import animation
+
+    class Cut(animation.Animation):
+        introducer, remover, suspend_mobject_updating = False, True, False
+
+        def __init__(self, *mobjects):
+            super().__init__(P.Group(*mobjects), run_time=0)
+            self.gone = mobjects
+
+        def removes(self):
+            return self.gone
+
+    x = shapes()
+    group = P.VGroup(x.a, x.b)
+    x.s.add(group, x.d)
+    assert film(pld_ir, x.s, R(x.a, x.c), Cut(group)).at(-1).keys() == {"d"}
