@@ -25,6 +25,11 @@ FIRST = (
     "The first picture is a computer model of {what}. Make it a real photograph of the same thing in exactly the same position, outline, pose, size and framing: nothing moves, nothing is added. "
     "The surface gets its real fine detail as in the second picture, seen from near. Flat, even, shadowless light from all sides, plain light grey background, sharp everywhere."
 )
+BEHIND = (
+    "The picture shows {what} from behind or from above; a part of it is a real photograph and the rest is a blurred computer model. Make all of it one real photograph: the sharp part stays as it is, and the blurred part gets the same "
+    "real fine detail, colours and pattern as the sharp part beside it, just as fine. There is no face and no eye here. Exactly the same position, outline, pose, size and framing: nothing moves, nothing is added. "
+    "Flat, even, shadowless light from all sides, plain light grey background, sharp everywhere."
+)
 NEXT = (
     "The first picture shows {what} from another side; a part of it is a real photograph and the rest is a blurred computer model. Make all of it one real photograph: the sharp part stays as it is, and the blurred part gets the same "
     "real fine detail, colours and pattern as the sharp part and as the second picture. Exactly the same position, outline, pose, size and framing: nothing moves, nothing is added, no face or eye where there is none. "
@@ -102,13 +107,16 @@ class Thing:
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
-    a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,150:8,-150:8,0:65,180:40"), a.add_argument("--mask", type=int, default=1), a.add_argument("--seed", type=int, default=1), a.add_argument("--card-gb", type=float, default=8)
+    a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,150:8,-150:8,0:65,180:40"), a.add_argument("--mask", type=int, default=1), a.add_argument("--apart", type=int, default=0, help="1: the light is taken out of each picture before it is laid on"), a.add_argument("--out", default="painted"), a.add_argument("--seed", type=int, default=1), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
+    if a.apart:
+        from apart import Apart
+        apart = Apart()
     with Comfy(card_gb=a.card_gb) as comfy:
         for n in a.names:
             t0 = time.time()
-            thing, folder = Thing(HERE / "glb" / f"{n}.glb", who[n].get("smooth", 40 if who[n]["kind"] == "animal" else 0)), HERE / "painted" / n
+            thing, folder = Thing(HERE / "glb" / f"{n}.glb", who[n].get("smooth", 40 if who[n]["kind"] == "animal" else 0)), HERE / a.out / n
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / f"tmp/th/{n}.png", ROOT / "in" / f"{n}-first.png")
             what = who[n]["shot"].split(", lying")[0].split(", on a")[0]
@@ -128,14 +136,20 @@ def main():
                     open_ = maximum_filter(((done < .5) & (there > .05)).astype(np.float32), 9)
                     Image.fromarray((gaussian_filter(open_, 4).clip(0, 1) * 255).astype(np.uint8)).convert("RGB").save(ROOT / "in" / f"{n}-mask.png")
                     mask = f"{n}-mask.png"
-                files = comfy.run(redrawn((NEXT if k else FIRST).format(what=what), f"{n}-now.png", f"{n}-first.png", mask, a.seed + k, f"allround/{n}-{k}", a.high, a.high))
+                files = comfy.run(redrawn((FIRST if not k else NEXT if abs(float(side.split(":")[0])) < 95 and float(side.split(":")[1]) < 30 else BEHIND).format(what=what), f"{n}-now.png", f"{n}-first.png" if abs(float(side.split(":")[0])) < 95 and float(side.split(":")[1]) < 30 or not a.mask else None, mask, a.seed + k, f"allround/{n}-{k}", a.high, a.high))
                 new = Image.open(next(iter(files.values()))[0]).convert("RGB")
                 new.save(folder / f"{k}.png")
-                share = layers.add(camera, np.asarray(new), light=.22, camera_back=camera[3])
+                if a.apart:
+                    t = time.time()
+                    new = apart(new)["albedo"]
+                    new.save(folder / f"{k}-colour.png")
+                    print(f"    light taken out: {time.time() - t:.0f} s", flush=True)
+                share = layers.add(camera, np.asarray(new), light=0 if a.apart else .22)
                 texture, sure = layers.texture(blurred)
                 print(f"{n} {side}: {share * 100:.0f}% seen so far, {time.time() - t0:.0f} s", flush=True)
             Image.fromarray(texture.clip(0, 255).astype(np.uint8)).save(folder / "texture.png")
             Image.fromarray((sure * 255).astype(np.uint8)).save(folder / "sure.png")
+            Image.fromarray(np.concatenate([thing.drawn(onto.camera(thing.points, *s), texture, 768)[0] for s in ((25, 8), (-25, 8), (75, 8), (180, 15))], 1).clip(0, 255).astype(np.uint8)).save(folder / "check.png")
 
 
 if __name__ == "__main__":

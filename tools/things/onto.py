@@ -141,7 +141,7 @@ class Layers:
         self.fine, self.low = np.zeros((many, 3), np.float32), np.zeros((many, 3), np.float32)
         self.scale = np.ptp(points, axis=0).max()
 
-    def add(self, camera, picture, inset=3, light=0.0, camera_back=None):
+    def add(self, camera, picture, inset=3, light=0.0):
         """Lays one picture; `light`: how much darker it was drawn where the thing turns away, which is taken out again. Returns the share seen by now."""
         from scipy import ndimage as I
         high = picture.shape[0]
