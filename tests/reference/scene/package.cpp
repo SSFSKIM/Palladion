@@ -895,7 +895,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       cutters[i] = std::uint32_t(world.cutters.size()), world.cutters.push_back({shape, place});
     }
   std::vector<std::set<std::uint32_t>> cut_by(nodes.size());  // of these, by a node and all above it
-  std::map<std::uint32_t, int> body_of;                      // by node, of the world's
+  std::map<std::uint32_t, int> body_of;                      // by the node of a body's first surface, of the world's: that which its faces look like
+  std::map<std::uint32_t, std::vector<std::size_t>> faded;   // likewise: of its sides that have faded away before one was drawn
+  std::set<std::uint32_t> together;                          // the nodes that others bound a body with
+  for (const schema::Node* n : nodes)
+    if (const schema::Surface* s = n->kind_as_Surface(); s && s->body_with() != 0xFFFFFFFFu) together.insert(s->body_with());
   const auto states = [&](std::uint32_t i, PropertyId id) {
     if (nodes.Get(i)->properties())
       for (const schema::Property* p : *nodes.Get(i)->properties())
@@ -1055,7 +1059,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
         // One that has faded away still bounds the body that it is a side of, where that is cut.
         const bool gone = !eval::opacity_shows(surface.lines() ? fade : m.opacity);
-        if (gone && (cut_by[i].empty() || !body_of.contains(surface.body_with()))) break;
+        // The first of those that bound a body together; the first of them that is drawn stands for it.
+        const std::uint32_t leader = surface.body() ? i : surface.body_with();
+        if (gone && (cut_by[i].empty() || !together.contains(leader))) break;
         if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
           out.undrawn["fading-lines"].push_back(name);
           break;
@@ -1090,12 +1096,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (surface.shader() != UINT32_MAX) {
           try {
             Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
-            if (shaders.shader(surface.shader()).point() == schema::ShaderPoint::Matter)
-              body.written = shaders.made_of(surface.shader(), {.rest = at_rest(surface, m), .light = body.emission, .metalness = body.metalness, .roughness = body.roughness}, true);
-            else {
-              body.written = shaders.written(surface.shader());
-              body.looks_at_base = shaders.built(shaders.shader(surface.shader())).reads() & eval::kUsesBase;
-            }
+            const schema::Shader& shader = shaders.shader(surface.shader());
+            body.looks_at_base = shaders.built(shader).reads() & eval::kUsesBase;
+            if (shader.point() == schema::ShaderPoint::Matter) {
+              const bool on_faces = !cut_by[i].empty() && leader != 0xFFFFFFFFu && (body.looks_at_base || !(states(i, PropertyId::CutColor) || surface.inside() != 0xFFFFFFFFu));
+              body.written = shaders.made_of(surface.shader(), {.rest = at_rest(surface, m), .light = body.emission, .metalness = body.metalness, .roughness = body.roughness}, !on_faces);
+            } else body.written = shaders.written(surface.shader());
           } catch (const Refused& e) {
             out.undrawn[e.what()].push_back(name);
             break;
@@ -1104,9 +1110,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
-        body.cut_by.assign(cut_by[i].begin(), cut_by[i].end()), body.solid = surface.body();
-        if (surface.body_with() != 0xFFFFFFFFu)
-          if (const auto first = body_of.find(surface.body_with()); first != body_of.end()) body.with = first->second;
+        body.cut_by.assign(cut_by[i].begin(), cut_by[i].end()), body.solid = leader != 0xFFFFFFFFu && !gone && !body_of.contains(leader);
+        if (const auto first = body_of.find(leader); first != body_of.end()) body.with = first->second;
+        else if (gone) faded[leader].push_back(world.bodies.size());
         if (body.solid) {
           Vec colors{1, 1, 1}, glows{1, 1, 1};
           for (const SurfaceImage& image : body.images) {
@@ -1132,14 +1138,18 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
               const bool by_image = std::any_of(body.images.begin(), body.images.end(), [](const SurfaceImage& of) { return of.kind == SurfaceImage::Kind::Emission; });
               try {
                 body.matter = Shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.made_of(
-                    inside.shader(), {.rest = at_rest(surface, m), .light = light ? *light : by_image ? Vec{} : body.emission, .metalness = body.metalness, .roughness = body.roughness}, false);
+                    inside.shader(), {.rest = at_rest(surface, m), .light = light ? *light : by_image || body.written ? Vec{} : body.emission, .metalness = body.metalness, .roughness = body.roughness}, false);
               } catch (const Refused& e) {
                 not_drawn(e.what());
               }
-            } else if (light) body.cut_emission = *light;
+            } else if (light) {
+              body.cut_emission = *light;
+              if (body.written && body.looks_at_base && largest(*light) > 0) not_drawn("inside that shines, below a shader of the surface that looks at its colour");
+            }
             if (!drawn) break;
           }
-          body_of[i] = int(world.bodies.size());
+          body_of[leader] = int(world.bodies.size());
+          for (const std::size_t k : faded[leader]) world.bodies[k].with = body_of[leader];
         }
         if (const schema::SurfaceLines* l = surface.lines(); l && formula) {
           if (choices.grid) throw Refused("--grid, of a surface with lines");

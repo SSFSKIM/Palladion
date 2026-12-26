@@ -438,20 +438,33 @@ def test_solids_cut_open(tmp_path):
     # it states, the inner one what its image's mean makes of its own. The cutter is a child of the ball, and moves with it.
     import palladion as P
 
-    def balls(**kw):
+    def balls(smaller_last):
         pixels = np.zeros((2, 4, 4), np.uint8)
         pixels[..., 3], pixels[:, :2, 1] = 255, 255  # half of it green, half black
         outer, inner = P.Sphere(radius=1.2, color="#ffffff", inside="#ff0000"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
-        group = P.Group(outer, inner).shift(0.2 * P.RIGHT)
+        group = P.Group(*((outer, inner) if smaller_last else (inner, outer))).shift(0.2 * P.RIGHT)
         outer.cut_by(P.HalfSpace(P.OUT))
         inner.cut_by(P.HalfSpace(P.OUT))
         return group
 
-    _, picture, record = draw(tmp_path, balls(), sun(), camera(), size=(64, 64), options=("--leave-out", "overlay"))
     lit = 2 / math.pi
-    middle, ring = picture[32, 32 + 5], picture[32, 32 + 25]
-    assert np.allclose(middle, [0, encoded(0.5 * lit), 0], atol=2e-3), middle
-    assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), ring
+    for smaller_last in (True, False):  # in either order: the two half spaces lie alike
+        _, picture, record = draw(tmp_path, balls(smaller_last), sun(), camera(), size=(64, 64), options=("--leave-out", "overlay"))
+        middle, ring = picture[32, 32 + 5], picture[32, 32 + 25]
+        assert np.allclose(middle, [0, encoded(0.5 * lit), 0], atol=2e-3), (smaller_last, middle)
+        assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), (smaller_last, ring)
+
+
+def test_a_body_whose_first_side_has_faded(tmp_path):
+    # Six faces bound it together. The first is gone from sight and bounds it still; the cut face looks as the next one says.
+    import palladion as P
+
+    corners = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
+    box = P.Polyhedron(corners, [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)], color="#00ff00")
+    box.faces[0].set_opacity(0)
+    box.cut_by(P.HalfSpace(P.OUT))
+    _, picture, _ = draw(tmp_path, box, sun(), camera(), size=(16, 16), options=("--leave-out", "overlay"))
+    assert np.allclose(picture[8, 8], [0, encoded(2 / math.pi), 0], atol=2e-3), picture[8, 8]
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
@@ -783,7 +796,7 @@ struct Fruit : ISurfaceMaterial {
     }
 };
 """)
-    package = built(tmp_path, """
+    scene = """
 import math
 import palladion as P
 from palladion.core import Light
@@ -800,12 +813,18 @@ scene.add(ball, box, fruit, P.Mobject(sun))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
 scene.wait(1)
 P.run(scene)
-""")
-    out = tmp_path / "out"
-    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
-                         capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    picture, lit = np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3), 2 / math.pi / 1.2
+"""
+    def drawn(name, scene):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ground.slang").write_text((tmp_path / "ground.slang").read_text())
+        out = tmp_path / name / "out"
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
+                             capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
+
+    picture, lit = drawn("all", scene), 2 / math.pi / 1.2
+    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit,", "scene.add(ball,"))  # nothing beside it wears a shader
     half = float(encoded(np.array(0.5 * lit)))
     full = float(encoded(np.array(lit)))
     # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
@@ -813,6 +832,8 @@ P.run(scene)
     for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full)}.items():
         got = picture[int((1 - y) * 40), int((1 + x) * 40)]
         assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
+        if x < 0:
+            assert np.allclose(alone[int((1 - y) * 40), int((1 + x) * 40)], color, atol=5e-3), (x, y)
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")

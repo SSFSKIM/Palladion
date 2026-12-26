@@ -271,7 +271,7 @@ Trees::Trees(std::span<const World> instants) {
 
 namespace {
 bool rough_by_image(const Body& b) {
-  return b.written || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
+  return b.written || b.matter || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
 }
 bool coated_by_image(const Body& b) {
   return std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Coat; });
@@ -615,11 +615,12 @@ void Stage::walk(const Ray& ray, double reach, F&& met) const {
   }
   for (const Meeting& m : left) {
     if (!(m.at > 0 && m.at < reach)) continue;
-    // Where several bodies have the face, that of the smallest shows, and of equal ones the later one's.
+    // Where several bodies have a face at one place, by one cutter or by two that lie alike, that of the smallest shows, and of equal
+    // ones the later one's.
     const bool hidden = m.cutter >= 0 && std::any_of(left.begin(), left.end(), [&](const Meeting& o) {
       const double a = volumes_[m.body], b = volumes_[o.body];
       const bool equal = std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b));  // but for rounding, as where one is turned
-      return o.cutter == m.cutter && o.at == m.at && o.body != m.body && (equal ? world_.bodies[o.body].order() > world_.bodies[m.body].order() : b < a);
+      return o.cutter >= 0 && std::fabs(o.at - m.at) <= 1e-11 * (largest(ray.from) / length(ray.along) + m.at) && o.body != m.body && (equal ? world_.bodies[o.body].order() > world_.bodies[m.body].order() : b < a);
     });
     if (!hidden) met(m, reach);
   }
@@ -1633,7 +1634,11 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
   if (hit.cutter >= 0) {  // what is told of a mesh is 0 there, and its colour white
     t.cut = true, t.inside_given = body.cut_stated || body.matter;
     if (t.inside_given) t.base = body.cut_color;
-    if (body.matter) t.base = body.matter->at(t).base;
+    if (body.matter && wears(body, hit)) {
+      const Answered inside = body.matter->at(t);
+      if (largest(inside.light) > 0) throw std::runtime_error(body.name + ": an inside that shines, below a shader of the surface that looks at its colour");
+      t.base = inside.base;
+    }
     return t;
   }
   const auto& corner = shape.triangles[hit.triangle->index];
@@ -1697,8 +1702,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     const double metalness = std::clamp(body.metalness, 0.0, 1.0);
     s.roughness = std::clamp(body.roughness, 0.0, 1.0), s.white = body.specular;
     if (body.matter) {
-      Told t = told(body, hit, on(body, hit), v, eye);
-      t.base = body.cut_color, made_of(s, body.matter->at(t), s.g, v);
+      made_of(s, body.matter->at(told(body, hit, on(body, hit), v, eye)), s.g, v);
       return s;
     }
     if (!s.kept) s.own.emplace(std::clamp(body.roughness, 0.0, 1.0), *widths_);
@@ -2095,7 +2099,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   thread_local std::size_t next = 0;
   const auto same = [](const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
   for (const Kept& k : kept)
-    if (k.of == id_ && k.m.body == m.body && k.m.triangle == m.triangle && k.m.cutter == m.cutter && k.m.at == m.at && k.m.b == m.b && k.m.c == m.c && same(k.v, v)) return k.shown;
+    if (k.of == id_ && k.m.body == m.body && k.m.triangle == m.triangle && k.m.cutter == m.cutter && (m.cutter < 0 || same(k.m.on, m.on)) && k.m.at == m.at && k.m.b == m.b && k.m.c == m.c && same(k.v, v)) return k.shown;
 
   const Body& body = world_.bodies[m.body];
   const On o = on(body, m);
