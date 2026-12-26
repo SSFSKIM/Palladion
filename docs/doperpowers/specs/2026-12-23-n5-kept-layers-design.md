@@ -264,21 +264,24 @@ The graphics clock fell below its hold in part of the runs, which took turns. Th
 - **Memory** that the daemon still holds when a film is done: 8.4 GiB for 6.2 after `painted` and those that keep nothing, 12.7 to 13.3 for 6.4 to 6.9 after `orbits`. The store's share of it is an eighth of the device, 3 GiB.
 - The clocks fell below their hold in part of the runs. Of `orbits` and `raindrop` the encoder writes another file in each run, with the layers off too, so files don't show whether two pictures are the same there.
 
-### At 4K (2026-12-26)
+### Many layers, and 4K (2026-12-26)
 
-The same daemon with `master-4k`, a trial with the merged 4K cure of `c12/image-pieces`; each start makes each film twice, two starts for each limit on what a frame may read. Seconds of the first and the second making, means of two.
+The daemon again, after the limit counts what parts can take and parts have that room from the start (above, "Memory"); at 4K with a trial that has `c12/image-pieces`. Two daemons with the layers off and on, started twice each in turns, every film made twice in the same daemon after the others. Mean seconds of the four. Three films are new: `pan24` pans over 24 painted layers of ten forms, and `push8` and `push20` push the camera into 8 and 20 such layers, each growing at its own rate.
 
-| film | off | at most 1.5 GB | at most 768 MB |
-|---|---|---|---|
-| `painted` | 3.77, 3.66 | 2.95, 2.57 | 2.74, 2.27 |
-| `orbits`, all 3238 frames | 12.93, 12.68 | 12.09, 11.19 | 12.24, 10.97 |
-| `pan` | 3.57, 3.21 | 3.55, 3.22 | 3.50, 3.17 |
-| `illustration` | 0.859, 0.728 | 0.864, 0.738 | 0.856, 0.733 |
-| `raindrop`, all 1800 frames | 5.47, 5.47 | 5.51, 5.49 | 5.34, 5.34 |
+| film | 1080p, off | on | 4K, off | on |
+|---|---|---|---|---|
+| `pan24` | 5.78 | 2.62 | 16.6 | 8.3 |
+| `push20` | 4.03 | 3.99 | 11.0 | 8.5 |
+| `push8` | 1.17 | 0.99 | 3.45 | 2.59 |
+| `painted` | 1.56 | 1.16 | 3.67 | 2.74 |
+| `orbits` | 4.88 | 4.64 | 12.7 | 11.5 |
+| `raindrop`, `pan`, `illustration`: keep nothing | 2.50, 1.42, 0.307 | 2.58, 1.43, 0.315 | | |
+| `hub_gear` last: lit 3D, keeps nothing | | | 71.4 | 71.9 |
 
-- **The daemon holds** 16.0 to 16.6 GiB at the most for 13.0 without layers.
-- **The two limits do the same:** both films read less than 768 MB in every frame. The differences between them are the scatter; the graphics clock was not held.
-- So the older finding that a 4K video is slower with layers no longer stands for these films.
+- **Alone in a daemon** at 1080p `painted` takes 0.94 s the first time and 0.58 to 0.78 after that, for 1.49 to 1.59; `orbits` 3.5 to 4.4 for 4.6 to 4.9. In the table their parts share the store with the other films'.
+- **What it cured:** as measured before the two changes, `push20` took 5.7 to 7.9 s at 1080p for 3.9, and 24 to 26 s at 4K for 10.4. A limit of 2 GB counted the new way still took 6.9 s at 1080p.
+- **The daemon holds** at most 15.8 to 16.6 GiB for 12.8 to 14.1 without layers, and gives it up to a film that asks: `hub_gear` at 4K gave the same file each time, right after the others.
+- The graphics clock was not held.
 
 ## What is worth keeping (2026-12-25)
 
