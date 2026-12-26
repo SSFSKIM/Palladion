@@ -336,7 +336,8 @@ class Facts:
     def _give_order(self, old: list, new: list) -> None:
         """What takes another's place lies where it was told to, unless told itself (`named_order`)."""
         def its(h):
-            return None if h.node is None else said(self.state.state(h).node)
+            node = None if h.node is None else self.state.state(h).node  # None: a play made a group of it
+            return None if node is None else said(node)
 
         for m, to in zip(new, old if len(old) == len(new) else (old[0] for _ in new)):
             if m.node is not None and (word := its(to)) is not None and its(m) is None:
