@@ -48,5 +48,12 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     "thing": RecipeSpec(2, "solid", {"mesh": ("solid", 1, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
     # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s.
+    # A person from the mesh of the whole figure and, for a face that holds near, that of the head with the shoulders (``near``): a face that
+    # acts laid on the generated one, eyes, a mouth inside, hands, bones; the two joined at the neck, thinned and fitted. The pictures say the colours.
+    #   turned "0"      degrees about up that the file stands turned.
+    "person": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1), "near": ("solid", 0, 1), "picture": ("picture", 0, 1), "near_picture": ("picture", 0, 1)},
+                         {"turned": "decimal"}),
+    # The head with the shoulders cut out of a picture of a whole person, large, for a drawer that follows it. ``wide``: how many faces high the cut is.
+    "near": RecipeSpec(1, "picture", {"picture": ("picture", 1, 1)}, {"wide": "decimal"}, form=False),
     "figure": RecipeSpec(1, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string"}),
 })

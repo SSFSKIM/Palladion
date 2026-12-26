@@ -60,7 +60,7 @@ class Recipes:
             if item.whole:
                 main = files.lay_out(item.whole, self.store, at)
             else:
-                main = at / ("mesh.glb" if item.role == "mesh" else "picture.png")
+                main = at / ("mesh.glb" if self.recipes[call.spec["recipe"]["name"]].inputs[item.role][0] == "solid" else "picture.png")
                 main.symlink_to(self.store.check(item.sent).resolve())
             inputs.append([item.role, str(main.relative_to(folder))])
         job = {"recipe": call.spec["recipe"], "form": call.spec["form"], "inputs": inputs}
