@@ -37,6 +37,7 @@ class Form:
     gone: np.ndarray
     low: float
     high: float
+    apart: np.ndarray | None = None  # of a sheet that hangs, what hangs by itself
 
 
 @dataclass
@@ -377,7 +378,7 @@ def caped(L: Levels, mine: np.ndarray) -> Form:
     near[i[:, 0], i[:, 1], i[:, 2]] = True
     body = _lumps(body & ~ndimage.binary_dilation(near, ball(2.3)))
     z = P[np.unique(G)][:, 2]
-    return Form(cells, filled, mine, body, np.zeros(len(mine), bool), (votes > 0) | mine, float(z.min()), float(z.max()))
+    return Form(cells, filled, mine, body, np.zeros(len(mine), bool), (votes > 0) | mine, float(z.min()), float(z.max()), votes > 0)
 
 
 def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tuple[np.ndarray, np.ndarray]:
