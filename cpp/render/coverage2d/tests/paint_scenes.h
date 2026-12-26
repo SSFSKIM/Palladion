@@ -85,6 +85,56 @@ struct PaintScene {
   int width, height;
 };
 
+// A shape as wide as anything here, painted by a form of about `size` whose lamps light it in strokes, and which other forms shade.
+// Its strokes are of about a unit, three or nine; torn or not; its shadows hard, soft or softer with distance; and in half of the
+// variants, 0 to 17, the strokes lie on a net that bends.
+inline scene::Draw2 lit_strokes(uint32_t variant, double size) {
+  using Shape = scene::FormPiece::Shape;
+  const uint32_t strokes = variant % 3, torn = variant / 3 % 3;
+  const auto capsule = [&](std::array<double, 4> a, std::array<double, 4> b, double flat) {
+    scene::FormPiece p;
+    p.shape = Shape::Capsule, p.flat = flat;
+    for (size_t k = 0; k < 4; ++k) p.from[k] = size * a[k], p.to[k] = size * b[k];
+    return p;
+  };
+  const auto stops = [](std::array<float, 4> a, std::array<float, 4> b) { return scene::make_stop_list({{0, a}, {1, b}}, schema::Interpolation::Encoded, false); };
+  scene::FormUse f;
+  f.form = scene::make_form(.1 * size, {capsule({-.8, -.3, 0, .4}, {.5, .3, .1, .3}, .8), capsule({.4, -.5, 0, .35}, {.4, -.5, 0, .35}, 1)});
+  f.place = {.96, .28, -.28, .96, 3, -2}, f.base = {.45f, .3f, .25f, 1};
+  scene::FormLight sun, lamp;
+  sun.stops = stops({.95f, .8f, .55f, 0}, {.95f, .8f, .55f, .9f}), sun.far = true, sun.lamp = {.5, .6, .62}, sun.at = .3, sun.softness = .12, sun.grain = .8, sun.shadowed = 1;
+  lamp.stops = stops({.2f, .35f, .6f, 0}, {.2f, .35f, .6f, .6f}), lamp.lamp = {-size, .7 * size, 1.1 * size}, lamp.at = .55, lamp.softness = .3, lamp.reach = 3 * size, lamp.gain = 1.4, lamp.add = true, lamp.grain = .3,
+  lamp.shadowed = .7;
+  f.lights = {sun, lamp};
+  const double g = std::array{1., 3., 9.}[strokes];
+  f.strokes = scene_image(6), f.strokes_u = f.strokes_v = schema::Spread::Repeat, f.strokes_place = {g, 0, .2 * g, -g, 5, 7};
+  f.stroke_reach = 2 * g, f.stroke_share = .5, f.torn = std::array{0., .6, 1.}[torn];
+  f.casters.push_back({scene::make_form(0, {capsule({-.5, .5, .75, .12}, {.7, .1, .6, .16}, 1)}), {1, 0, 0, 1, 0, 0}, 0, 1});
+  f.casters.push_back({scene::make_form(0, {capsule({0, -.4, .6, .1}, {.1, -.9, .7, .1}, .7)}), {.8, .3, -.3, .8, 0, 0}, .1 * size, .6});
+  f.shadow_reach = variant % 2 ? 2 * size : 0, f.shadow_softness = torn == 1 ? 0 : .04 * size, f.shadow_spread = variant % 4 ? .2 : 0, f.shadow_lift = .02 * size;
+  scene::Draw2 d;
+  const float w = 1000;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-w, -w}, {w, -w}, {w, w}, {-w, w}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = 3;
+  d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+  if (variant >= 9) {
+    constexpr uint32_t n = 24;
+    const double wide = 6 * size;
+    std::vector<scene::Vec2> rest, now;
+    std::vector<uint32_t> triangles;
+    for (uint32_t j = 0; j <= n; ++j)
+      for (uint32_t i = 0; i <= n; ++i) {
+        const double u = wide * (2. * i / n - 1), v = wide * (2. * j / n - 1);
+        rest.push_back({float(u), float(v)}), now.push_back({float(u + .1 * size * std::sin(2 * v / size)), float(v * 1.15 + .1 * size * std::sin(1.5 * u / size))});
+        if (i == n || j == n) continue;
+        const uint32_t a = j * (n + 1) + i, b = a + 1, c = a + n + 1, e = c + 1;
+        for (const uint32_t t : {a, b, c, b, e, c}) triangles.push_back(t);
+      }
+    d.rest = scene::make_rest(scene::make_rest_net(std::move(rest), std::move(triangles)), std::move(now), scene::Affine2d{1, 0, 0, 1, 0, 0});
+  }
+  return d;
+}
+
 class PaintScenes {
  public:
   explicit PaintScenes(uint32_t seed) : rng_(seed) {}

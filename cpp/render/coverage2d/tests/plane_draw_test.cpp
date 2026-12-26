@@ -235,67 +235,102 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
   EXPECT_GT(shown, 200);
 }
 
-// Random drawings of every paint, soft edge and net, seen at an angle, against many places of each pixel looked up in the
-// flat drawing. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
+// A drawing laid flat, and seen from a plane that leans by `pitch`.
+struct Leaning {
+  static constexpr uint32_t W = 200, H = 120, kFlat = 480, kFine = 3, kEach = 8;
+  std::shared_ptr<const scene::PictureContent> content;
+  SoftStore soft;
+  Cells flat;
+  static std::span<const uint8_t> images(const ir::Hash& h) { return testing::scene_images(h); }
+
+  explicit Leaning(std::span<const scene::Draw2> draws) {
+    auto made = std::make_shared<scene::PictureContent>();
+    auto ground = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
+    ground.color = {.4f, .3f, .6f, 1};
+    made->draws.push_back(ground);
+    made->draws.insert(made->draws.end(), draws.begin(), draws.end());
+    made->hash = scene::card_content_hash(made->draws, {});
+    content = std::move(made);
+    flat = draw_cells({content, {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
+  }
+  // How far it is, rms in 255ths, from many places of each pixel looked up in the flat drawing; `far`: the share of the pixels that
+  // are off by more than 6. Values are of encoded colours here; the kernels mix what a pixel's edges part in light.
+  double off(double pitch, const std::string& name, double& far) {
+    // The plane goes through the eye's axis at a distance where it is seen at its own size there.
+    const double f = 1.2 * W, c = std::cos(pitch), s = std::sin(pitch), turn = .3;
+    const PlaneMap::Row X{std::cos(turn), -std::sin(turn), 0}, Y{c * std::sin(turn), c * std::cos(turn), 0}, Z{-s * std::sin(turn), -s * std::cos(turn), -f};
+    PlaneMap map;
+    for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
+    map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
+    const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
+    EXPECT_TRUE(drawing);
+    if (!drawing) return INFINITY;
+    const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
+    double square = 0;
+    int many = 0;
+    std::vector<uint8_t> pic;
+    for (uint32_t y = 0; y < H; ++y)
+      for (uint32_t x = 0; x < W; ++x) {
+        std::array<double, 3> sum{};
+        for (uint32_t i = 0; i < kEach * kEach; ++i) {
+          const double u = x + (i % kEach + .5) / kEach, v = y + (i / kEach + .5) / kEach;
+          const PlaneMap::Row a{map.x[0] - u * map.w[0], map.x[1] - u * map.w[1], map.x[2] - u * map.w[2]}, b{map.y[0] - v * map.w[0], map.y[1] - v * map.w[1], map.y[2] - v * map.w[2]};
+          const double det = a[0] * b[1] - a[1] * b[0], px = (a[1] * b[2] - a[2] * b[1]) / det, py = (a[2] * b[0] - a[0] * b[2]) / det;
+          const auto at = [](double p) { return uint32_t(std::clamp(kFine * (.5 * kFlat + p), 0., double(kFlat * kFine - 1))); };
+          for (uint32_t q = 0; q < 3; ++q) sum[q] += flat.at(at(px), at(-py), q);
+        }
+        double most = 0;
+        for (uint32_t q = 0; q < 3; ++q) {
+          const double by = (got.at(x, y, q) - sum[q] / (kEach * kEach)) / 257;
+          square += by * by, most = std::max(most, std::fabs(by));
+        }
+        many += most > 6;
+        for (uint32_t q = 0; q < 6; ++q) pic.push_back(uint8_t(q < 3 ? got.at(x, y, q) / 257 : sum[q - 3] / (kEach * kEach) / 257));
+      }
+    if (const char* to = std::getenv("PLD_PLANE_OUT"))
+      if (FILE* f = std::fopen((std::string(to) + "/plane-" + name + "-" + std::to_string(int(pitch * 100)) + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6 %u %u 255\n", 2 * W, H);
+        for (uint32_t y = 0; y < H; ++y)
+          for (const size_t half : {size_t(0), size_t(3)})
+            for (uint32_t x = 0; x < W; ++x) std::fwrite(pic.data() + 6 * (size_t(y) * W + x) + half, 1, 3, f);
+        std::fclose(f);
+      }
+    far = double(many) / (W * H);
+    return std::sqrt(square / (3 * W * H));
+  }
+};
+
+// Random drawings of every paint, soft edge and net, seen at an angle, against the flat drawing.
 TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
-  constexpr uint32_t W = 200, H = 120, kFlat = 480, kFine = 3, kEach = 8;
-  const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
   for (uint32_t k = 0; k < 21; ++k) {
     static constexpr std::array names{"gradients", "blurs", "images", "fields", "forms", "edges", "bent"};
     testing::PaintScenes make(900 + k);
     const uint32_t kind = k % 7;
-    const auto scene = make.scene("", W, H, 7, false, false, kind == 1 || kind == 5, kind == 2 || kind >= 5, kind == 3 || kind >= 5, kind == 6, kind >= 4, kind == 5);
-    auto content = std::make_shared<scene::PictureContent>();
-    auto ground = fill({0, 1, 1, 1}, {{-900, -900}, {900, -900}, {900, 900}, {-900, 900}});
-    ground.color = {.4f, .3f, .6f, 1};
-    content->draws.push_back(ground);
-    for (const scene::Draw2* d : scene.frame->overlay[0]->draws) content->draws.push_back(*d);
-    content->hash = scene::card_content_hash(content->draws, {});
-    SoftStore soft;
-    const Cells flat = draw_cells({content, {double(kFine), 0, 0, -double(kFine), .5 * kFlat * kFine, .5 * kFlat * kFine}, kFlat * kFine, kFlat * kFine, {true, false, 0}, {}, {}}, images, soft);
+    const auto scene = make.scene("", Leaning::W, Leaning::H, 7, false, false, kind == 1 || kind == 5, kind == 2 || kind >= 5, kind == 3 || kind >= 5, kind == 6, kind >= 4, kind == 5);
+    std::vector<scene::Draw2> draws;
+    for (const scene::Draw2* d : scene.frame->overlay[0]->draws) draws.push_back(*d);
+    Leaning is(draws);
     double level = 0;  // what of it is the flat drawing's, whose pixels are smaller: that of the plane that doesn't lean
     for (const double pitch : {0., .8, 1.15}) {
-      // The plane goes through the eye's axis at a distance where it is seen at its own size there.
-      const double f = 1.2 * W, c = std::cos(pitch), s = std::sin(pitch), turn = .3;
-      const PlaneMap::Row X{std::cos(turn), -std::sin(turn), 0}, Y{c * std::sin(turn), c * std::cos(turn), 0}, Z{-s * std::sin(turn), -s * std::cos(turn), -f};
-      PlaneMap map;
-      for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
-      map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
-      const auto drawing = plane_drawing(*content, map, {0, 0, W, H}, images);
-      ASSERT_TRUE(drawing);
-      const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
-      double square = 0;
-      int far = 0;
-      std::vector<uint8_t> pic;
-      for (uint32_t y = 0; y < H; ++y)
-        for (uint32_t x = 0; x < W; ++x) {
-          std::array<double, 3> sum{};
-          for (uint32_t i = 0; i < kEach * kEach; ++i) {
-            const double u = x + (i % kEach + .5) / kEach, v = y + (i / kEach + .5) / kEach;
-            const PlaneMap::Row a{map.x[0] - u * map.w[0], map.x[1] - u * map.w[1], map.x[2] - u * map.w[2]}, b{map.y[0] - v * map.w[0], map.y[1] - v * map.w[1], map.y[2] - v * map.w[2]};
-            const double det = a[0] * b[1] - a[1] * b[0], px = (a[1] * b[2] - a[2] * b[1]) / det, py = (a[2] * b[0] - a[0] * b[2]) / det;
-            const auto at = [](double p) { return uint32_t(std::clamp(kFine * (.5 * kFlat + p), 0., double(kFlat * kFine - 1))); };
-            for (uint32_t q = 0; q < 3; ++q) sum[q] += flat.at(at(px), at(-py), q);
-          }
-          double most = 0;
-          for (uint32_t q = 0; q < 3; ++q) {
-            const double off = (got.at(x, y, q) - sum[q] / (kEach * kEach)) / 257;
-            square += off * off, most = std::max(most, std::fabs(off));
-          }
-          far += most > 6;
-          for (uint32_t q = 0; q < 6; ++q) pic.push_back(uint8_t(q < 3 ? got.at(x, y, q) / 257 : sum[q - 3] / (kEach * kEach) / 257));
-        }
-      const double rms = std::sqrt(square / (3 * W * H));
-      if (const char* to = std::getenv("PLD_PLANE_OUT"))
-        if (FILE* f = std::fopen((std::string(to) + "/plane-" + names[kind] + "-" + std::to_string(k / 7) + "-" + std::to_string(int(pitch * 100)) + ".ppm").c_str(), "wb")) {
-          std::fprintf(f, "P6 %u %u 255\n", 2 * W, H);
-          for (uint32_t y = 0; y < H; ++y)
-            for (const size_t half : {size_t(0), size_t(3)})
-              for (uint32_t x = 0; x < W; ++x) std::fwrite(pic.data() + 6 * (size_t(y) * W + x) + half, 1, 3, f);
-          std::fclose(f);
-        }
+      double far = 0;
+      const double rms = is.off(pitch, std::string(names[kind]) + "-" + std::to_string(k / 7), far);
       if (pitch == 0) level = rms;
-      EXPECT_LT(rms, 1.3 * level + (kind == 4 ? 3.5 : .7)) << names[kind] << " " << k / 7 << " at " << pitch << ": " << 100. * far / (W * H) << " % are off by more than 6 of 255";
+      EXPECT_LT(rms, 1.3 * level + (kind == 4 ? 3.5 : .7)) << names[kind] << " " << k / 7 << " at " << pitch << ": " << 100 * far << " % are off by more than 6 of 255";
+    }
+  }
+}
+
+// Light on strokes, and what throws a shadow on them, is averaged over what a pixel spans of the plane.
+TEST(PlaneDraw, LitStrokesAreThoseOfThePlaceThatIsSeen) {
+  for (uint32_t variant = 0; variant < 18; ++variant) {
+    Leaning is(std::array{testing::lit_strokes(variant, 50)});
+    double level = 0;
+    for (const double pitch : {0., .8, 1.15}) {
+      double far = 0;
+      const double rms = is.off(pitch, "strokes-" + std::to_string(variant), far);
+      if (pitch == 0) level = rms;
+      std::printf("[strokes] %2u at %.2f: %.3f of 255 rms, %.1f %% off by more than 6\n", variant, pitch, rms, 100 * far);
+      EXPECT_LT(rms, 1.3 * level + 3.5) << variant << " at " << pitch;
     }
   }
 }

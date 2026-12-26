@@ -235,6 +235,43 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A form's light on strokes and the shadows of others on it, where the card leans: what the card's kernels draw is what the 2D
+// function's own reader has for the same drawing laid on the frame's pixels, and is the light that the flat drawing has there.
+TEST(PaintedGpu, LitStrokesOnALeaningCardAreTheCpus) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
+  constexpr U kFine = 4, kWide = 3 * W + 32;
+  for (U variant = 0; variant < 18; ++variant) {
+    Drawing d{"strokes " + std::to_string(variant)};
+    if (!only(d.name)) continue;
+    SCOPED_TRACE(d.name);
+    d.content->draws = {c2::testing::lit_strokes(variant, 40)}, d.content->hash = scene::card_content_hash(d.content->draws, {});
+    const c2::Cells all = flat(d, kWide, kWide, kFine, images);
+    for (const Pose& p : {Pose{40, 12}, Pose{62, -20}}) {
+      const auto frame = describe(d, p);
+      const auto cards = card_pictures(*frame, W, H, images, std::make_shared<c2::LayerCells>());
+      ASSERT_TRUE(cards && cards->drawn && cards->drawn->cards().size() == 1);
+      const c2::DrawnCard& card = cards->drawn->cards()[0];
+      ASSERT_TRUE(card.light && card.rows.empty());
+      c2::SoftStore soft;
+      const c2::Cells cells = c2::drawn_cells({card.content, card.to, W, H, {true, false, 0}, {}, {}}, images, soft);
+      std::vector<double> same(3 * W * H), want = seen(all, kFine, p);
+      for (std::size_t i = 0; i < same.size(); ++i) same[i] = cells.at(U(i / 3 % W), U(i / 3 / W), U(i % 3)) / 257.;
+      for (double& v : want) v = 255 * shown(v);
+      std::vector<std::uint8_t> got;
+      ASSERT_NO_FATAL_FAILURE(draw(frame, got));
+      const std::string name = d.name + " " + std::to_string(int(p.lean));
+      const Off cpu = off(name + " cpu", got, same), light = off(name, got, want);
+      std::printf("[painted] %-14s: %.3f of 255 rms, %.1f at %u,%u to the CPU; %.3f rms to the flat drawing\n", name.c_str(), cpu.rms, cpu.most, cpu.x, cpu.y, light.rms);
+      EXPECT_LE(cpu.most, 1.1);  // nothing here covers a pixel in part
+      EXPECT_LT(light.rms, 5);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // What has no other form than a picture is one wherever it is: standing on a floor, through another, beside the camera, edge
 // on, or out of sight; and with a shutter it is the mean of its moments.
 TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {

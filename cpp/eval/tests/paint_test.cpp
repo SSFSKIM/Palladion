@@ -763,6 +763,45 @@ TEST(Pictures, OnACardAPictureOfWhatStandsOffItHasItsPlaceInTheScene) {
   }
 }
 
+// So with what lights a form there and what shades it, off the card or on another one, which has its place on that.
+TEST(Forms, OnACardWhatStandsOffItHasItsPlaceInTheScene) {
+  Package s;
+  const auto stage = s.group(), card = s.group(stage, S::Embedding::PlanarInWorld), other = s.group(stage, S::Embedding::PlanarInWorld);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto user = square(s, card), off = s.group(stage), there = s.group(other), late = square(s);
+  s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  s.base(card, P::Translation, constant({50, 60, 7})), s.base(other, P::Translation, constant({-50, 60, 9}));  // no part of it
+  s.base(user, P::Translation, constant({1, 0, 0})), s.base(user, P::Scale, constant({2, 2, 1}));
+  s.base(off, P::Translation, constant({0, 2, 0.5})), s.base(there, P::Translation, constant({3, 1, 0.25}));
+  s.pkg->composition->nodes[stage]->properties.clear();
+  s.base(stage, P::Translation, expr({read(s, late, C::AnchorBox, 3).id, zero.id, zero.id}));
+  const auto bones = s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  for (const auto by : {off, there}) {
+    s.base(s.form_light(paint, s.form_lamp({0, 0, 2}, by), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    s.cast(paint, by, bones);
+  }
+  s.paint_with(user, true, paint);
+  s.t().root = s.frames(2);
+  s.tween(late, P::Translation, s.frames(1), constant({0, 0, 0}), constant({7, 0, 0}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 1}) {
+    const auto scene = e->evaluate(frame * s.frame);
+    const auto& f = *scene.nodes[user].paints->fill->form;
+    ASSERT_TRUE(f.casters.size() == 2 && f.lights.size() == 2) << frame;
+    const std::array<std::array<double, 3>, 2> want{{{((frame ? 8 : 1) - 1) / 2., 1, 0.25}, {1, 0.5, 0.125}}};
+    for (std::size_t k = 0; k < 2; ++k) {
+      EXPECT_NEAR(f.casters[k].place[4], want[k][0], 1e-12) << frame << ", " << k;
+      EXPECT_NEAR(f.casters[k].place[5], want[k][1], 1e-12) << frame << ", " << k;
+      EXPECT_NEAR(f.casters[k].rise, want[k][2], 1e-12) << frame << ", " << k;
+      for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(f.lights[k].lamp[c], want[k][c] + (c == 2 ? 1 : 0), 1e-12) << frame << ", " << k;
+    }
+  }
+}
+
 // Its own transform moves it from there in the user's coordinates, and may change while neither of them does: a shadow
 // that grows as the lamp comes nearer.
 TEST(Pictures, APictureMovesByItself) {
