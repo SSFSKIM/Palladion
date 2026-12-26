@@ -596,9 +596,6 @@ class Projection(object):
 # it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
 # piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
 # the Point is nothing; in any other the drawing is.
-# Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
-# shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
-# shader lets through.
 class DensityKind(object):
     Ball = 0
     Halo = 1
