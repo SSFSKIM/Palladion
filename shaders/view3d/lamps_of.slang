@@ -49,6 +49,16 @@ struct LitMirror {
     uint room, pad0, pad1, pad2;
 };
 
+// The matte light with its shadows that what glows gives a surface (cpp/render/glow), as a white one sends it back, `scale` over what is
+// kept of it.
+struct LitGlow {
+    uint2* rest;   // 0: nothing here glows
+    DescriptorHandle<Texture2D<float4>> first;
+    uint room;
+    float scale;
+    uint pad0, pad1;
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -67,6 +77,7 @@ struct Lit {
     uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
     ThroughEntry* throughEntries;  // entries and
     uint4* throughLooks;    // a record for each
+    LitGlow glow;           // the light that what glows gives
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -99,6 +110,13 @@ float4 mirrorIn(LitMirror at, int2 p, Surface s) {
     return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
+float3 glowIn(LitGlow at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    if (s.index == kFirstSurface) return at.first.Load(int3(p, 0)).rgb * at.scale;
+    if (s.index >= at.room) return 0.0;
+    const uint2 w = at.rest[s.index];
+    return float3(f16tof32(w.x & 0xffffu), f16tof32(w.x >> 16), f16tof32(w.y & 0xffffu)) * at.scale;
+}
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
 // The nearest transparent surfaces and what arrives at them, by a draw's class: 1 for one of glass (kFlagGlass). Lies before
 // the Lit where that has either's bit.
@@ -107,6 +125,7 @@ struct FrontLit {
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
+    LitGlow glow[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
@@ -157,6 +176,7 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
     float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
+    float3 glow(Lit* lit);    // what a white matte surface sends back of the light of what glows
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
@@ -165,6 +185,7 @@ interface IArriving {
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
     float2 share(uint lamp) { return 1.0; }
+    float3 glow(Lit* lit) { return 0.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -335,6 +356,11 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+#ifdef VIEW_LAYERS
+    light += lobe.matte * arriving.glow(lit) * over.under;
+#else
+    light += lobe.matte * arriving.glow(lit);
+#endif
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     uint2 mine = arriving.lamps() & lampsFor(lit, thing);
     mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);

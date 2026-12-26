@@ -2,7 +2,7 @@
 add_library(pld_glow_layout INTERFACE)
 target_include_directories(pld_glow_layout INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(pld_glow_layout INTERFACE pld_cells_layout)
-pld_library(pld_render_glow SOURCES src/shining.cpp src/node.cpp
+pld_library(pld_render_glow SOURCES src/shining.cpp src/node.cpp src/light.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_render_cells pld_render_rays pld_view3d pld_glow_layout DEPS pld_glow_shaders pld_exprnodes_layout pld_render_context pld_rows pld_shapes pld_ir)
 # The same cells on the processor, which the kernels are held to.
 pld_library(pld_glow_testing SOURCES testing/cells.cpp PUBLIC_DEPS pld_glow_layout DEPS pld_ir)

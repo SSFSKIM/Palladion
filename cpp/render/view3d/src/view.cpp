@@ -2365,8 +2365,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
-                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kGlowLightForm}, {kMirrorForm},
+                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm, kGlowLightForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   ensure_bodies_form(r);
   i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 2u : U(lit_step::Materials)) : kPicturePort + 1);

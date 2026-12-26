@@ -248,6 +248,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // shutter; the light from all round as the view's own step has it.
   // `taken`: where a pair's first view leaves what its second one takes from.
   using First = std::optional<TodayRoots::FirstView>;
+  std::vector<NodeRef> unsaid;  // the surfaces of which nothing says what arrives from all round, though what glows may
   const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, First* taken = nullptr, std::optional<float> nearest = {}) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
     const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
@@ -256,12 +257,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));
+    if (out.second.empty() && roots.mirrored) unsaid.push_back(seen);
+    if (roots.glows)
+      if (const auto n = roots.glows(b, seen, step)) out.second.push_back(Input::of(*n));
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
   const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
     std::vector<Input> out;
-    if (!around.empty() && roots.mirrored)
+    if (!around.empty() && roots.mirrored && !std::ranges::contains(unsaid, seen))
       if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };

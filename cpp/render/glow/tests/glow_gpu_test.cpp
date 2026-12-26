@@ -86,8 +86,8 @@ struct Fixture {
     w.picture = [&](GraphBuilder& b) { return b.add(kBack, {}, {{Input::of(add(b, *shining))}}); };
     w.produce = [&](regions::Producers& p) {
       p.view = view;
-      auto rays = std::make_shared<const rays::FrameData>(std::vector{shining->casters}, view->residents(), [&](U draw) { const auto m = view->mesh(draw); return rays::FrameData::Mesh{m, m.place}; });
-      p.rays = rays, p.glow = std::make_shared<const FrameData>(FrameData{shining, view, rays});
+      p.rays = std::make_shared<const rays::FrameData>(std::vector{shining->casters}, view->residents(), [&](U draw) { const auto m = view->mesh(draw); return rays::FrameData::Mesh{m, m.place}; });
+      p.glow = std::make_shared<const FrameData>(FrameData{shining, view});
     };
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), rays::test::formulas(d)));
     ASSERT_EQ(back.size(), *bytes);
@@ -199,7 +199,11 @@ void expect_as_the_oracle(const Fixture& f, const std::vector<std::array<V, 3>>&
     if (c) ASSERT_EQ(tree_cells[c].first, tree_cells[c - 1].first + tree_cells[c - 1].count);
     ASSERT_GE(tree_cells[c].count, 1u);
     ASSERT_LE(tree_cells[c].count, 8u);
-    for (U k = 0; k < tree_cells[c].count; ++k, next += leaves[tree_cells[c].first + k].count) ASSERT_EQ(std::array({leaves[tree_cells[c].first + k].first, leaves[tree_cells[c].first + k].cell}), std::array({next, c}));
+    for (U k = 0; k < tree_cells[c].count; ++k, next += leaves[tree_cells[c].first + k].count) {
+      const auto& leaf = leaves[tree_cells[c].first + k];
+      ASSERT_EQ(leaf.first, next);
+      ASSERT_EQ(leaf.cell, c);
+    }
   }
   ASSERT_EQ(next, head.items);
 

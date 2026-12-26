@@ -94,6 +94,9 @@ struct TodayRoots {
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
+  /// And where `lit`: adds the node that says what light the frame's glowing things give there (cpp/render/glow), of the same view. It
+  /// goes to the readers of `around`, after what that adds.
+  std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step)> glows{};
   /// And where painted surfaces' shaders state places for their light: how those are asked, for the last parameters of the nodes that
   /// make their looks (view3d::PlacedBits), and the nodes of what casts, for those nodes' port. Nothing where no shader does.
   struct Placed {

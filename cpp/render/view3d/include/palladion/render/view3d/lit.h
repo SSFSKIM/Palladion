@@ -54,6 +54,15 @@ constexpr std::uint64_t knots_bytes(std::uint64_t width, std::uint64_t height) {
   return 16 * ((((width + 7) / 8) * ((height + 7) / 8) + 1) / 2 + ((width - 1) / kKnotsApart + 1) * ((height - 1) / kKnotsApart + 1));
 }
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
+/// The light that what glows gives a surface with its shadows (cpp/render/glow), as what a white matte one sends back of it. A product
+/// in it is the last of the port that takes the light from all round, by itself or after that.
+///   light  RGBA16Float  a pixel's first surface; where it shows nothing, 0
+///   rest   8 bytes      the other surfaces', three halves, by Surface::index
+/// Both are times glow_scale, a power of two near the exposure, so that halves hold them.
+inline constexpr char kGlowLightForm[] = "glow_light.v1";
+enum GlowLightComponent : std::uint32_t { GlowLightPart, GlowLightRest };
+inline constexpr std::uint32_t kGlowLightBytes = 8;
+float glow_scale(const scene::View&);
 /// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
 /// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
 /// asked.

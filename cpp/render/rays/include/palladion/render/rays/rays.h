@@ -171,6 +171,7 @@ struct Casters {
   std::vector<CopiesOf> copies;  // their instances come after `placed`
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // of the copies: each a node's product (engine.rows)
   std::uint32_t instances = 0;   // of all
+  bool marked = false;           // by Choice::marks: its masks are of no moments, nor its places the frame's where it has an origin of its own
   /// By draw, the one after it in the structure that a hit's instance names by its first: none is ~0. So a hit of geometry g
   /// is of the g'th after that.
   std::vector<std::uint32_t> next;

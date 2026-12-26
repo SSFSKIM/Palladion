@@ -84,6 +84,7 @@ struct Shining {
   std::vector<std::uint32_t> surfaces;                      // of graph::formula_surfaces
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // each a product of engine.rows
   std::shared_ptr<const rays::Casters> casters;             // the bodies, by their masks, and what stands against them, by bit 0
+  std::shared_ptr<const rays::Casters> seen;                // and all that is opaque, by the same masks, for a view: counted from the scene's origin. In no hash here
   scene::Vec3d anchor{};
   ir::Hash hash;  // of all but the products that it reads
   std::shared_ptr<const scene::FrameDescription> description;
@@ -95,14 +96,20 @@ struct Shining {
 
 graph::NodeRef add(graph::GraphBuilder&, const Shining&);
 
-/// The frame's data for the node (regions::Producers::glow). `rays`: of `shining->casters`.
+/// What it gives the surfaces of a view (shaders/glow/light.slang), in form view3d::kGlowLightForm, for the port of a lit view that
+/// takes the light from all round, after that: matte light alone, with its shadows, by rays to the cells. Of the view of shutter
+/// step `step`. `cells`: add's; `scene`: that of Shining::seen (rays::add_scene), or none.
+inline constexpr char kGlowLight[] = "engine.glow_light";
+graph::NodeRef add_light(graph::GraphBuilder&, const Shining&, graph::NodeRef cells, std::optional<graph::NodeRef> scene, graph::NodeRef surfaces, std::uint32_t step);
+
+/// The frame's data for the nodes (regions::Producers::glow). Both scenes for rays are to be among those of the frame's `rays`.
 struct FrameData {
   std::shared_ptr<const Shining> shining;
   std::shared_ptr<const view3d::FrameData> view;
-  std::shared_ptr<const rays::FrameData> rays;
 };
 
 void ensure_form(graph::Registry&);
 void register_glow(graph::Registry&);
+void register_glow_light(graph::Registry&);  // after the lit views' kinds
 
 }  // namespace palladion::render::glow

@@ -219,7 +219,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   if (!choice.marks.empty() && (choice.marks.size() != draws.size() || moments != 1)) throw std::invalid_argument("rays: marks of other draws than the frame's, or with moments");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
-  out->moments = moments;
+  out->moments = moments, out->marked = !choice.marks.empty();
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
   const auto takes = [&](std::uint32_t i) {
@@ -531,6 +531,7 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
   constexpr float kFar = 1e30f;
   for (regions::Box* box : {&translucent_, &moving_}) box->lo.fill(kFar), box->hi.fill(-kFar);
   for (const auto& c : scenes) {
+    if (c->marked) continue;
     const auto opaque = [&](std::uint32_t what) { return c->parts[c->structures[what & 0xffffff].part].opaque; };
     const auto moves = [](std::uint32_t index) { return index >> 24 != 0xff; };  // it is there at some moments alone
     for (const CopiesOf& at : c->copies) {  // where they are is the GPU's to know

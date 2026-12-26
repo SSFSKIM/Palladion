@@ -249,6 +249,9 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
   rays::Casters::Choice choice;
   choice.between = true, choice.only = only, choice.marks = marks, choice.origin = out->anchor, choice.bytes = bytes;
   out->casters = rays::Casters::of(d, steps, 1, choice);
+  s.each_draw([&](U i, const Draw3& w) { only[i] = rays::Casters::blocks(w), marks[i] = std::max<std::uint8_t>(marks[i], 1); });
+  choice.origin.reset(), choice.kind = rays::Casters::Kind::Opaque;
+  out->seen = rays::Casters::of(d, steps, 1, choice);
 
   e.u32(out->triangles).u32(out->key_bits).u32(out->room.items).u32(out->room.cells).u32(out->room.leaves).u32(out->room.bits);
   for (const Shine& x : out->shines) {
