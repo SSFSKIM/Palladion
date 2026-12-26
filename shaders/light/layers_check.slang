@@ -43,7 +43,7 @@ void csLayers(uint3 t : SV_DispatchThreadID) {
     const float3 n = normalize(c.normal);
     Layers y;
     y.coat = c.coat, y.coatRoughness = c.coatRoughness, y.coatNormal = normalize(c.coatNormal);
-    y.sheen = c.sheen, y.sheenRoughness = c.sheenRoughness, y.anisotropy = c.anisotropy, y.turns = 0.0;
+    y.sheen = c.sheen, y.sheenRoughness = c.sheenRoughness, y.anisotropy = c.anisotropy, y.turns = 0.0, y.apart = 0.0;
     y.along = normalize(c.along - n * dot(n, c.along));
     const Scattering s = drawnOut(metalRough(c.base, c.metal, c.roughness, float3(0.0), c.position, n, normalize(c.eye - c.position), 1.0), y);
     Lobe lobe = lobeOf(s, table);

@@ -63,6 +63,7 @@ static LayersHere sLayers = {};
 // Held, for a surface shaded with `normal`; `turned`: its normal as an image or its corners have it was turned about for that.
 Layers layersHeld(float3 normal, float3 own, bool turned) {
     Layers o;
+    o.apart = 0.0;
     o.coat = saturate(sLayers.coat), o.coatRoughness = saturate(sLayers.coatRoughness);
     o.sheen = saturate(sLayers.sheen), o.sheenRoughness = clamp(sLayers.sheenRoughness, 0.01, 1.0);
     o.coatNormal = own;
@@ -126,6 +127,13 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
     const float3 w = n * s;
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
+}
+// How far the smooth normal turns over a pixel, as widthInPixel asks it.
+PER_PIXEL float turnsInPixel(Corners t, Placed place, float2 at, float2 size) {
+    float3 wx, wy, w = sharesAt(t, at, size, wx, wy);
+    const float3 n = place.normal(t.normal(w)), x = place.normal(t.normal(wx)), y = place.normal(t.normal(wy));
+    const float one = 1.0 / max(dot(n, n), 1e-30), xn = dot(x, n), yn = dot(y, n);
+    return 0.31830989 * one * max(dot(x, x) + dot(y, y) - (xn * xn + yn * yn) * one, 0.0);
 }
 // The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
 // pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of

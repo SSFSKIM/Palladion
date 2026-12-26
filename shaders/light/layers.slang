@@ -18,6 +18,7 @@ struct Layers {
     float sheenRoughness;       // 0.01 to 1
     float anisotropy;           // 0 to 1
     float3 along;               // the way in which its gloss is drawn out: unit, in the surface as it is shaded
+    float apart;                // how far the pixel's normals lie apart (widthInPixel)
     float turns;                // of that way over the pixel: the mean of the square of its angle's sine, to a half
     [ForceInline] bool any() { return coat > 0.0 || sheen.x > 0.0 || sheen.y > 0.0 || sheen.z > 0.0; }
 };
@@ -68,7 +69,7 @@ Lobe drawnLobe(Scattering s, DrawnCell* table) {
     MirrorShares shares;
     shares.whole = x[8], shares.edge = x[9];
     Lobe o = (Lobe)0;
-    o.reflected = mirroredOnce(shares, s.f0, s.f90);
+    o.reflected = mirroredOnce(shares, s.f0, s.f90), o.whole = shares.whole;
     o.bounces = manyBounces(shares, s.f0);
     o.matte = matteShare(s.diffuse, o.reflected);
     // The lobe's middle, the two ways the half vector leans into, as the reflection turns them there, and the lobe's half
@@ -160,7 +161,7 @@ Over layersOver(Scattering s, Layers y) {
     o.coat.nv = viewCosine(y.coatNormal, o.coat.toEye);
     o.coat.diffuse = o.coat.emitted = 0.0, o.coat.widthAlong = 0.0;
     o.coat.f0 = 0.04, o.coat.f90 = 1.0;
-    o.coat.width = max(y.coatRoughness * y.coatRoughness, 0.002);
+    o.coat.width = widthInPixel(max(y.coatRoughness * y.coatRoughness, 0.002), y.apart, 0.0);
     o.coatLobe = lobeOf(o.coat);
     o.coated = y.coat;
     o.between = o.under = 1.0;
@@ -194,7 +195,9 @@ float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pi
             one = rectangleLight(bare, o.fibres, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
         } else if (isLamp<KINDS>(lamp, kLampSphere)) {
             BallSeen ball;
-            if (seesBall(s, lamp, pixel, ball)) one.mirrored = o.fibres.reflected * lobeOverBall(o.fibres, ball, 1.0), one.light = ball.light, one.cosine = 1.0;
+            float3 w;
+            float held;
+            if (seesBall(s, lamp, pixel, ball)) one.mirrored = o.fibres.reflected * lobeOverBall(o.fibres, ball, 1.0, w, held), one.light = ball.light, one.cosine = 1.0;
         }
         light += one.mirroredPart() * ((lamp.flags & kLampLessMirrored) != 0u ? lamp.less : 1.0);
     }
