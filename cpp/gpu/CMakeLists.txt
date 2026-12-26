@@ -2,19 +2,21 @@
 # cpp/rhi and linking nothing of it, with its Metal and Vulkan backends (metal/, vulkan/).
 find_package(blake3 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(zstd CONFIG REQUIRED)  # the kernels' code is packed (packed_module.h)
 
 # Diagnostics (__FILE__ in assertions and checks) name paths relative to the checkout: the repository is public.
 set(_pld_gpu_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The backends (M2): Vulkan everywhere (KosmicKrisp on macOS), Metal 4 on macOS.
 find_package(Vulkan REQUIRED)
-set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/cache_file.cpp vulkan/device_vk.cpp)
+set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/cache_file.cpp src/packed_module.cpp
+    vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pld_gpu_sources metal/device_mtl.mm)
 endif()
 pld_library(pld_gpu
   SOURCES ${_pld_gpu_sources}
-  DEPS BLAKE3::blake3 Vulkan::Vulkan
+  DEPS BLAKE3::blake3 Vulkan::Vulkan zstd::libzstd_static
   PUBLIC_DEPS Threads::Threads)
 target_compile_options(pld_gpu PRIVATE ${_pld_gpu_prefix_map})
 # Vulkan structures are initialised as {sType} with the rest zeroed.

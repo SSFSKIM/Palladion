@@ -76,7 +76,8 @@ def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladi
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
     out = tmp_path / "out"
-    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract)
+    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract,
+                               "cat")  # in place of pld-pack, whose work cpp/gpu/tests/packed_module_test.cpp checks
     return out, (out / f"{name}.gen.cpp").read_text()
 
 
@@ -97,10 +98,10 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     # The bytes a caller pushes: gMix's 24 bytes of values and three 8-byte handles; gOther's 12 padded to 16.
     assert entries_of(cpp) == [("csMix", "Compute", (64, 1, 1), 0, 0b11, 48),
                                ("csOther", "Compute", (32, 2, 1), 1, 0b11, 16)]
-    assert 'm->id = "palladion::gpu::test::mod";' in cpp
+    assert 'unpackedModule("palladion::gpu::test::mod", kSpirv, kMsl);' in cpp
     assert "m->noContract = false;" in cpp and "m->mutationSafe = false;" in cpp
     assert "bind" not in cpp.lower().replace("binding", "")  # no layout of any kind
-    assert '#include "palladion/gpu/gpu.h"' in cpp and "palladion/rhi" not in cpp
+    assert '#include "palladion/gpu/packed_module.h"' in cpp and "palladion/rhi" not in cpp
     # The module's SPIR-V declares only Slang's DescriptorHandle heaps.
     sets = re.findall(r"OpDecorate %(\w+) DescriptorSet (\d+)", dis(out / "mod.spv"))
     assert sets and all(n.startswith("__slang_resource_heap") and s == "0" for n, s in sets)
@@ -175,7 +176,6 @@ def test_no_contract_decorates_every_float_arithmetic_result_and_pins_metal(tmp_
     arith = {r for r, op in ops.items() if op in covered}
     assert arith and arith == decorated
     assert (out / "mod.metal").read_text().startswith("#pragma METAL fp contract(off)\n")
-    assert "#pragma METAL fp contract(off)" in cpp
     # Without the flag: no decoration, no pragma.
     (tmp_path / "plain").mkdir()
     out2, cpp2 = gpu_compile(tmp_path / "plain", KERNELS)
@@ -211,7 +211,7 @@ void cs(uint3 t : SV_DispatchThreadID) { g.out[t.x] = bumpTakeGuarded(g.c, 3u); 
     s.write_text(src)
     out = tmp_path / "out"
     shaderc.compile_gpu_module(s, out, "palladion::gpu::test", [str(HERE.parents[2] / "shaders" / "gpu")], SLANGC,
-                               SPIRV_VAL, str(tmp_path / "guarded.d"), False)
+                               SPIRV_VAL, str(tmp_path / "guarded.d"), False, "cat")
     text = dis(out / "guarded.spv")
     consts = dict(re.findall(r"%(\w+) = OpConstant %uint (\d+)", text))
     loads = re.findall(r"= OpAtomicLoad %uint %\w+ %(\w+) %(\w+)", text)
