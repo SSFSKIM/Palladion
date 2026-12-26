@@ -57,7 +57,7 @@ def test_a_lamp_that_the_scene_lacks_is_named():
         s.to_wire()
 
 
-@pytest.mark.parametrize("lamps, says", [(sun("fill"), "a light from all round"), (pl.Dot(), "a sun or a rectangle"), ([sun() for _ in range(5)], "up to four")])
+@pytest.mark.parametrize("lamps, says", [(sun("fill"), "a light from all round"), (pl.Dot(), "a sun, a rectangle or a ball"), ([sun() for _ in range(5)], "up to four")])
 def test_what_is_no_lamp_to_follow(lamps, says):
     with pytest.raises((TypeError, ValueError), match=says):
         pl.PaintedMaterial(pl.RED, lamp=lamps)

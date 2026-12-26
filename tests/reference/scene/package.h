@@ -23,6 +23,8 @@ struct Reading {
   std::size_t formulas = 0;
   /// The 2D over the view, or none; the same one as an instant before that shows the same.
   std::shared_ptr<const Over> overlay;
+  /// And with Choices::finished what of it is fixed to the frame, over the finished picture.
+  std::shared_ptr<const Over> fixed;
   /// Of the cards: how far the chords of their curves lie from them at the most, in pixels.
   double chords = 0;
   /// Of the 2D: the curves that the evaluator gives as chords of its own, and how far those lie from them at the most, in
@@ -31,6 +33,12 @@ struct Reading {
   double traced_departure = 0;
   /// With Choices::all_light, the fills that the author stated, which are left out.
   std::vector<std::string> stated_fills;
+  /// Of the surfaces whose look the package's own code says: the types' names, the module that they are written against, and what
+  /// of that module they use beyond what the page states, which this renderer then shares with what it judges.
+  struct Shaders {
+    std::set<std::string> types, shared;
+    std::string module;  // its hash
+  } shaders;
 };
 
 struct Choices {
@@ -39,6 +47,7 @@ struct Choices {
   bool fill_whole = false;  // Fill::whole
   double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
+  Primaries primaries = Primaries::Srgb;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
@@ -50,11 +59,22 @@ struct Choices {
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
+  /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
+  bool cards_mirror = false;
+  /// The frame's finish is laid on by whoever asked (finish_of), so it is not among what isn't drawn.
+  bool finished = false;
+  /// And that finish changes something in this frame: what is fixed to the frame then comes by itself, and what lies under the
+  /// finish may be brighter than white.
+  bool under_finish = false;
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and
 /// needs no camera.
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times);
+
+/// The finish of a frame that starts at `opens`, or none where it changes nothing. One that changes nothing itself stands for the bend
+/// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish.
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq = false);
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.
 class Reader {

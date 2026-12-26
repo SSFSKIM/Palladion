@@ -26,7 +26,7 @@
 // zero for every other field, since no camera is observable. An empty overlay is
 // present with one step and no draws. Every struct, sub-table and
 // union field below is required too, except Draw2D.stroke, whose absence means a
-// fill, LampValue.place, and Tier1Section's sky and fill, absent where they give no light:
+// fill, LampValue.place and at, and Tier1Section's sky and fill, absent where they give no light:
 // an absent field would encode the same pixels as some present value. Absent
 // scalars, strings and vectors need no rule: the canonical encoding already reads
 // them as their default and as empty. These are not `(required)` attributes, since
@@ -122,10 +122,17 @@ table LampValue {
   /// lengths of the first two columns, which are at right angles.
   place:Mat4f (id: 1);
   color:Vec3f (id: 2);          // linear
-  strength:float (id: 3);       // lux of a Directional, lumens of a Rectangle
+  strength:float (id: 3);       // lux of a Directional, lumens of a Rectangle or a Ball
+  /// Ball, and only there: its middle, view-relative. Its light is held to a cone about -direction, whose whole opening is
+  /// `angle` and which falls off over the share `softness` of that; where `angle` is 2 pi and `softness` 0 there is none, and
+  /// `direction` is zero.
+  at:Vec3f (id: 4);
+  radius:float (id: 5);         // metres, in the world
+  angle:float (id: 6);          // radians, above 0
+  softness:float (id: 7);
 }
 
-/// A Directional or a Rectangle light (common.fbs LightKind, package.fbs Light).
+/// A Directional, a Rectangle or a Ball light (common.fbs LightKind, package.fbs Light).
 table Lamp {
   kind:LightKind (id: 0);
   angular_size:float (id: 1);   // radians; zero but for a Directional
@@ -135,7 +142,13 @@ table Lamp {
   casts_shadows:bool (id: 5);
   values:[LampValue] (id: 6);
   steps:[ushort] (id: 7);
+  /// Ball: the draws, by their place in Tier1Section.draws, ascending, that are not in the way of its light.
+  stands_in:[uint] (id: 8);
 }
+
+/// Which of the section's lamps light a thing, matte and mirrored, and which have it in their way: a bit a lamp, by its place
+/// in Tier1Section.lamps.
+struct DrawLamps { lights:ulong; casts:ulong; }
 
 /// Scene-linear radiance overhead, at the horizon and from below it; the same three for a constant environment.
 struct SkyValue { overhead:Vec3f; horizon:Vec3f; ground:Vec3f; }
@@ -226,6 +239,8 @@ table Tier1Draw {
   casts_shadows:bool (id: 8);
   /// Of a translucent scene-referred one: at no time in the whole scene is it opaque. False for one that only fades now.
   glass:bool (id: 9);
+  /// Which lamps it has to do with: 0, all of them, or 1 + its place in Tier1Section.draw_lamps.
+  lamps:ushort (id: 10);
 }
 
 /// A path resource (PathData) in its local units.
@@ -308,6 +323,7 @@ table InWorldCard {
   plane:[Mat4f] (id: 1);
   domain:RadiometricDomain (id: 2);
   draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
+  lamps:ushort (id: 4);         // as Tier1Draw's
 }
 
 /// The Tier-1 section, always present. A frame whose section has no draws and no
@@ -319,6 +335,9 @@ table Tier1Section {
   draws:[Tier1Draw] (id: 2);
   cards:[InWorldCard] (id: 3);
   fill:FillLight (id: 4);
+  /// By the first draw, then card, that has each: no two alike and none of all lamps. A bit past the lamps is 0; the `casts`
+  /// bit is 1 of a lamp that casts no shadows, and all of them are of what throws none; likewise `lights` of what is unlit.
+  draw_lamps:[DrawLamps] (id: 5);
 }
 
 /// A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
