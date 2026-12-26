@@ -48,7 +48,7 @@ girl.set_light(sun, dusk)
 
 ## The words
 
-- **Lit surfaces give light back by themselves** to what else is lit in the same room: `gives=1`, on what is lit or on a part of it afterwards, as `share=` is said; a number or something that follows a value; 0 for none. 1 is not what a surface of that colour would give back of the light *as it is drawn*: a drawing holds the sun's patch under white, where in a real room it is ten times and more too bright for the eye that sees the corner. With the drawn light alone the glow is hardly seen (trial: a wall goes from .038 to .045). So 1 stands for eight times that, a number for palladion-architecture-design's eye beside 1, 4 and 16.
+- **Lit surfaces give light back by themselves** to what else is lit in the same room: `gives=1`, on what is lit or on a part of it afterwards, as `share=` is said; a number or something that follows a value; 0 for none. 1 is not what a surface of that colour would give back of the light *as it is drawn*: a drawing holds the sun's patch under white, where in a real room it is ten times and more too bright for the eye that sees the corner. With the drawn light alone the glow is hardly seen (trial: a wall goes from .038 to .045). So 1 stands for four times that (palladion-architecture-design, of 1, 4, 8 and 16; to be looked at once more in a room with a wooden floor and no rug, and 6 if 4 is hardly seen there).
 - **A room is a `P.Ground`** with its walls and levels: what is lit on these, who stands on it, and whoever else is lit by a lamp that lights them, by the rule by which a window's light finds him already. Another ground is another room, a copy of a room too.
 - **What isn't drawn** of a room gives light too: the walls beside us and behind us, the ceiling. `P.Ground(closed=.5)` says how much of the light they send back, from every way in which nothing drawn stands; by itself .5 for a ground on one of whose walls something is lit in the film, 0 for one without, as a field. It is one number for the whole film, so nothing jumps as a wall fades in. It is what lights the floor beside the patch.
 - **`P.Lamp(picture=screen)`**: a lamp that is what is drawn there, with its colours, its size and its place, now and as they change. It is `strength` times as bright as it is drawn, and shines alike to all sides, as a flame, a sign and a window do in a drawing: so a man who is drawn beside a fire has its light on that side though both are drawn at one distance. It stands in the picture's plane, `front` before it, on the ground it is said to stand on (`stand_on`), or in a surface (`away=`). The word is kept free for a panel of solids that shows a picture (C3's class).
@@ -69,11 +69,11 @@ girl.set_light(sun, dusk)
 
 - *how much is there*;
 - *its own colours*, each lit form in it by the surface under its lights, before a shade is put on it;
-- *what its lamps give it*: at each lit form `max(lit - unlit, 0)`, a channel at a time, times eight and `gives`. A red lamp over a blue shade takes blue away and gives none.
+- *what its lamps give it*: at each lit form `max(lit - unlit, 0)`, a channel at a time, times four and `gives`. A red lamp over a blue shade takes blue away and gives none.
 
 **The order, which has no circle [binding].** (1) The frame's values, forms and places. (2) The pictures above and those that shine, *drawn as if no `WideLight` were there*, and so in every picture, mask, blur and layer inside them, which are other pictures than the film's own and are kept apart by that. (3) Light goes on, a fixed number of times. (4) The fields. (5) The film. So a screen that shows a boy whom it lights shows him to the room without that light.
 
-**What goes on.** At a surface, `sent = given + gives' x own colour x arrived`, `gives' = min(gives, 1)`, `arrived` at first from what shines and from the sky, then from what the other surfaces sent the time before, three times over (the fourth added .5 % in the trial). The eight is in `given` alone, once.
+**What goes on.** At a surface, `sent = given + gives' x own colour x arrived`, `gives' = min(gives, 1)`, `arrived` at first from what shines and from the sky, then from what the other surfaces sent the time before, three times over (the fourth added .5 % in the trial). The four is in `given` alone, once.
 
 **What arrives at a place `P`** is a sum over all ways, and each way is filled by the first of: a stopper or a surface, as far as it is there; what shines; the sky and the unseen room, whose light is `closed` times `U`, and the sky's times `1 - closed`:
 
@@ -95,7 +95,7 @@ seen from the place before the horizon on the picture's plane. That is finite fo
 - The light is the same with the floor in one path or in a hundred, with a clear part added to a surface, and with another room beside it; and it goes on evenly as a surface, a screen or a walker fades, and as one walks past before and behind a sign.
 - A man under a sky alone has form; the ground under his shoes is darker, and under a box that lies on it.
 - A film with no lit ground, no such lamp, has the same bytes and the same time. A room as in script 1 costs no more than .3 ms at 4K on the L4 over the same without.
-- palladion-architecture-design has the pictures and the say on the eight, on `closed` and on the default being on.
+- palladion-architecture-design has the pictures and agrees to `closed` and to the default being on, and has the say on the four.
 
 ## Left for later, and kept possible
 
