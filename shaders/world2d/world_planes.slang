@@ -313,10 +313,12 @@ struct Planes {
     uint first[kItems];   // and that one's first cell; or halves, what the layer covers on its own side of the plane and on the other
     float4 ways[kItems];  // of a plane that moves
     float3 past[kItems];  // what the looks saw of each,
-    float sum[kItems];    // and what it covers in them
+    float sum[kItems];    // and what it covers in them;
+    float3 shone[kItems], all[kItems];  // and the same of its light
     float e[kItems];      // in one look: how much it covers,
     float near[kItems];
     uint edge[kItems];    // halves, where that grows,
+    uint2 lit[kItems];    // halves, its light,
     float seen[kItems];   // and how much of it is seen
     uint order[kItems];   // from the front
 
@@ -432,7 +434,7 @@ struct Planes {
     [mutating] bool opens() {
         bool looks = false;
         for (uint i = 0u; i < many; ++i) {
-            kinds[i] = kNone, first[i] = 0u, past[i] = float3(0.0f), sum[i] = 0.0f, ways[i] = float4(0.0f);
+            kinds[i] = kNone, first[i] = 0u, past[i] = float3(0.0f), sum[i] = 0.0f, shone[i] = all[i] = float3(0.0f), ways[i] = float4(0.0f);
             const bool layer = items[i].mask != 0u, part = any(items[i].covers > 1e-3f && items[i].covers < 1.0f - 1e-3f);
             for (uint j = 0u; j < many; ++j) {
                 const bool other = items[j].mask != 0u;
@@ -476,7 +478,19 @@ struct Planes {
             // Cells about as wide as the looks lie apart.
             const float wide = max(0.35f * min(abs(linear(disc.xyz, q)), disc.w), (1.0f / 48.0f) * length(ways[i].zw - ways[i].xy));
             kinds[i] = min(uint(log2(max(wide, 1.0f))), sharp.y);
-            first[i] = ((flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u ? levelFirst(where.zw, sharp.y + 1u) : 0u) + levelFirst(where.zw, kinds[i]);
+        }
+        // Edges that share a line close where both are read by cells as large.
+        for (uint i = 0u; i < many; ++i) {
+            if (items[i].mask != 0u) continue;
+            bool finer = false;
+            for (uint j = 0u; j < many; ++j) finer = finer || (items[j].mask == 0u && kinds[j] + 1u == kinds[i]);
+            first[i] = kinds[i] - (finer ? 1u : 0u);
+        }
+        for (uint i = 0u; i < many; ++i) {
+            if (items[i].mask != 0u) continue;
+            kinds[i] = first[i];
+            uint4* P = planeOf(items[i].which);
+            first[i] = levelFirst(P[PLANE_SHARP_CORNER / 4].zw, kinds[i]);
         }
     }
     // How much a plane covers in a look, where that grows, and how near it is there.
@@ -497,15 +511,18 @@ struct Planes {
         const int2 c = int2(low);
         const bool coloured = (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u;
         uint2* cells = planeCells((uint*)g.products[sharp.x], where.zw) + first[i];
+        const uint covers = coloured ? levelFirst(where.zw, sharp.y + 1u) : 0u;  // from a cell's light to what it covers of each colour
         float v = 0.0f;
         float2 grows = float2(0.0f);
+        float3 light = float3(0.0f);
         [ForceUnroll] for (uint k = 0u; k < 5u; ++k) {  // itself, left, right, above, below
             const int2 to = int2(k == 1u ? -1 : k == 2u ? 1 : 0, k == 3u ? -1 : k == 4u ? 1 : 0), one = c + to;
             if (any(one < 0) || any(one >= int2(size))) continue;
-            const uint2 word = cells[uint(one.y) * size.x + uint(one.x)];
+            const uint cell = uint(one.y) * size.x + uint(one.x);
+            const uint2 word = cells[covers + cell];
             const float2 last = unpackHalf2(word.y), two = unpackHalf2(word.x);
             const float is = coloured ? (1.0f / 3.0f) * (two.x + two.y + last.x) : last.y;
-            if (k == 0u) v = is;
+            if (k == 0u) v = is, light = halves4(coloured ? cells[cell] : word).xyz;
             else grows += 0.5f * is * float2(to);
         }
         const float steep = length(grows), room = max(min(v, 1.0f - v), 0.0f);
@@ -513,7 +530,9 @@ struct Planes {
         // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
         const float2 n = steep > 1e-4f ? grows * (saturate(steep / max(room, 1e-3f)) / steep) : float2(0.0f);
         edge[i] = packHalf2(n.x, n.y);
+        shines(i, light * (v > 0.0f ? e[i] / v : 1.0f));
     }
+    [mutating] void shines(uint i, float3 light) { lit[i] = uint2(packHalf2(light.x, light.y), packHalf2(light.z, 0.0f)); }
     // One look: how much of what each covers there is seen. `only`: of those, a bit each, that no look has met.
     [mutating] void meet(uint only) {
         uint count = 0u;
@@ -532,8 +551,9 @@ struct Planes {
                 const uint j = order[b];
                 if (items[j].mask != 0u && items[j].name() == items[i].name() && any(items[j].covers > 0.0f)) free *= 1.0f - e[j];
             }
-            if ((only & (1u << i)) != 0u) sum[i] += e[i] * (1.0f - free);  // and is not seen
-            e[i] *= free;
+            const float3 light = halves4(lit[i]).xyz;
+            if ((only & (1u << i)) != 0u) sum[i] += e[i] * (1.0f - free), all[i] += (1.0f - free) * light;  // and is not seen
+            e[i] *= free, shines(i, free * light);
         }
         float3 taken = float3(0.0f);
         for (uint b = 0u; b < count; ++b) {
@@ -561,7 +581,10 @@ struct Planes {
             v = saturate(select(each > 1e-4f, v * saturate(free) / max(each, 1e-4f), v));
             seen[i] = own * (1.0f / 3.0f) * (v.x + v.y + v.z);
             if (!bare) taken += covers * (3.0f / max(covers.x + covers.y + covers.z, 1e-9f)) * own * v;
-            if ((only & (1u << i)) != 0u) past[i] += own * v, sum[i] += own;
+            if ((only & (1u << i)) != 0u) {
+                const float3 light = halves4(lit[i]).xyz;
+                past[i] += own * v, sum[i] += own, shone[i] += light * v, all[i] += light;
+            }
         }
     }
     // Lays all that is open.
@@ -575,7 +598,7 @@ struct Planes {
                 only = 0u;
                 for (uint i = 0u; i < many; ++i) only |= sum[i] > 0.0f ? 0u : 1u << i;
                 if (only == 0u) break;
-                for (uint i = 0u; i < many; ++i) e[i] = covered(i), near[i] = items[i].near, edge[i] = 0u;
+                for (uint i = 0u; i < many; ++i) e[i] = covered(i), near[i] = items[i].near, edge[i] = 0u, shines(i, items[i].light);
             } else {
                 const PixelLook look = pixelLook(l);
                 for (uint i = 0u; i < many; ++i)
@@ -588,6 +611,7 @@ struct Planes {
                         const float2 side = unpackHalf2(first[i]);
                         e[i] = near[kinds[i]] > near[i] ? side.y : side.x;
                     }
+                    shines(i, items[i].light * (covered(i) > 0.0f ? e[i] / covered(i) : 1.0f));
                 }
             }
             meet(only);
@@ -595,7 +619,8 @@ struct Planes {
         float3 light = float3(0.0f), shown = float3(0.0f);
         for (uint i = 0u; i < many; ++i) {
             const float3 is = sum[i] > 0.0f ? past[i] * (1.0f / sum[i]) : float3(1.0f);
-            light += items[i].light * is, shown += items[i].covers * is;
+            // Its light where it is seen, which may be of another colour than where it isn't.
+            light += items[i].light * select(all[i] > 1e-9f, shone[i] / max(all[i], 1e-9f), is), shown += items[i].covers * is;
         }
         s.light += s.mean * s.left * light;
         s.left *= saturate(1.0f - shown);
