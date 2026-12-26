@@ -57,7 +57,7 @@ ONE_STEP, FIRST_STEP, ONE_OVER = .42, .21, .58
 #: How high a foot is lifted for that at most, in legs, how far its tip hangs, in radians, how far the hips go over the foot that stays and how far down.
 STEP_UP, TIP_HANGS, OVER_IT, DOWN_FOR_IT = .095, .38, .66, .022
 #: How an arm that hangs comes after its body, and a limb of a figure's own.
-ARM_SWINGS = Spring(.95, .32, limit=.6, inertia=1.8)
+ARM_SWINGS = Spring(.95, .32, limit=.45, inertia=1.4)
 #: How much further a head comes round, as a share of its share, to a thing that it goes on looking at, and in how many seconds: at first a look is the eyes'.
 STAYS_ON, STAYS_IN = .5, 1.4
 #: How much shorter than it hangs an arm is that is held in, and where the hand goes then: forward and out, in arms.
@@ -239,6 +239,9 @@ class Figure:
                 values[b] = np.maximum(full(values.get(b, 0.0)), values["gaze", "down"])
         self._head(out, head, n)
         if looks:
+            for k in "xy":  # a walk may look back at where it is to sit
+                if ("eyes", k) in steps:
+                    values["face", ("number", f"look {k}")] = values.get(("face", ("number", f"look {k}")), 0.0) + steps["eyes", k]
             for k, v in self._look(out, values, n).items():
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         for name, v in face_of(values, self._controls).items():

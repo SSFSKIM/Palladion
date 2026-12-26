@@ -71,8 +71,8 @@ ROOM, APART = .45, 1.15
 BEFORE = .46
 #: How much further off it stops than that and turns, in legs, so that no knee is in the seat: with its back to it, it comes back the rest of the way as it turns.
 CLEAR = .24
-#: How far a head goes round to look back at the seat, in radians, and how far it looks down there.
-LOOKS_BACK = 1.05, .32
+#: How far head and chest go round to look back at the seat, in radians, how far the head bows for it, and how far the eyes go on aside and down, of what they reach.
+LOOKS_BACK = 1.15, .32, .30, (.95, -.6)
 #: How many times its gait's stride a step may be, in a walk of one gait, and how long the one that arrives is against the others.
 EVEN, ARRIVES = 1.06, .80
 #: While one rises a walk may begin: as this much of it is on the seat at most, and by how many seconds later none.
@@ -327,6 +327,7 @@ class Way:
         round_ = turns[0] if abs(turns[0]) > .3 else 0.0
         gaits = [gaits[0].but(lift=FIRST * gaits[0].lift), *gaits[1:]] if gaits and not n0 else gaits
         still = lambda g: g.but(**{k: much * getattr(g, k) for k, much in STILL.items()})  # noqa: E731
+        self.turns_away = n1
         self.walk = G.Walk(self.side, None, [still(how[0])] * n0 + gaits + [still(how[-1])] * n1, falls=falls, sole=sole, facing="right", ground=ground, first=first or (None if not round_ else SIDES[round_ < 0]))
         part = self.walk.parts[-1]
         long, n = np.r_[np.abs(np.diff(np.r_[0.0, falls])), 0.0], len(falls)
@@ -446,10 +447,13 @@ class Way:
             to = end + BEFORE * self.leg * _ahead(np.array(goes)) - place
             round_ = np.unwrap(np.arctan2(to[:, 0], -to[:, 1]) - turn)
             round_ += _wrapped(round_[0]) - round_[0]
-            looks = G._smooth((q - part.steps + 2.4) / 1.2) * G._smooth((part.closed + .25 - q) / .9)
+            looks = G._smooth((q - part.steps + self.turns_away + .5) / .9) * G._smooth((part.closed + .25 - q) / .9)
             on_it = LOOKS_BACK[0] * np.tanh(round_ / LOOKS_BACK[0])
             out["head", "turn"] = out["head", "turn"] + looks * (on_it - out["head", "turn"])
-            out["head", "nod"] = out["head", "nod"] - looks * LOOKS_BACK[1]
+            out["head", "nod"] = out["head", "nod"] - looks * LOOKS_BACK[2]
+            much = looks * np.tanh(round_ / LOOKS_BACK[0])
+            out["chest", "turn"] = out["chest", "turn"] + LOOKS_BACK[1] * much
+            out |= {("eyes", "x"): LOOKS_BACK[3][0] * much, ("eyes", "y"): LOOKS_BACK[3][1] * looks}
         settle = up[-1] * G._smooth((q - part.closed) / (part.end - part.closed)) + up[0] * (1 - G._smooth(q / .5))
         out |= {("hips", "x"): aside, ("hips", "y"): -ON * self.leg * on, ("hips", "z"): up - settle, ("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high, ("place", "turn"): turn,
                 ("held", ""): G._smooth(q / .2) * G._smooth((part.end - q) / .5)}
