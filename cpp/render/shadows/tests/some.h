@@ -112,7 +112,7 @@ inline void register_some_kept(graph::Registry& r, std::shared_ptr<const Left> l
     std::vector<A> bytes(kept::kKeptComponents, 16);
     bytes[kept::KeptAsked] = kept::asked_of_round(c.width, c.height, nodes);
     bytes[kept::KeptShares] = kept::shares_of_node(c.width, c.height, nodes), bytes[kept::KeptSharesRest] = 4 * room(c) * nodes;
-    return std::vector{bytes};
+    return std::vector<std::vector<A>>{bytes};
   };
   x.sizes = [](const SizeContext& c) {
     Sizes s;
