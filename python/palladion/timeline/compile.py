@@ -796,6 +796,8 @@ class Compiler(PresenceMixin):
             from palladion.rig import holding
 
             holding.place(self)
+        if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
+            between.place_round(self.core)
         place(self)
 
     def _root_children(self) -> tuple[list, set]:

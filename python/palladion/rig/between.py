@@ -1,10 +1,11 @@
-"""Where what a drawn hand holds is painted: in the hand, over its palm and under the thumb and the fingers that close on it, and so under a coat or
-before it as the arm is.
+"""Where what a drawn hand is closed on is painted: in the hand, over its palm and under the thumb and the fingers that close on it, and so under a coat
+or before it as the arm is. That is what the hand holds and what it is `round`, a rope, a rail, another's wrist.
 
 A thing keeps its own place in the picture while no hand is near. From when one comes for it, before the two meet, until that has let go and gone, it is
 painted at the hand's place (`Node.order_by`), wherever that is painted then: so it goes with an arm that comes to lie before the body, and it is
 in every picture that the hand is in, faded, clipped and shaded with it. **Of several hands on one thing the one painted last has it**, and the others'
-thumbs are painted right after it, so each hand holds it.
+thumbs, or of a hand that says none the whole of it, are painted right after it, so each hand holds it. **Where the script itself says what the thing lies
+beside** (`x.set_order(in_front_of=coat)`) it lies there, and the fingers come to it.
 
 Beside what a node is painted is an entry of that node, and entries may make no circle, so a hand's place is a node that draws nothing (`_mark`), put
 before what lies over the thing. All of this is made for one compile, as the groups are that hold what is held (`holding.place`)."""
@@ -22,6 +23,8 @@ from palladion.mobject import membership
 from . import holding
 from .places import Follow
 
+ROUND = [False]  # whether a pose of this process has ever had a hand round something
+
 
 class _Hand(NamedTuple):
     """A hand that is on a thing at some time. `rank`: when it is painted among all there is; `n`: its number, if it ever has the thing."""
@@ -34,51 +37,120 @@ class _Hand(NamedTuple):
 
 def place(of: holding.Held, node, core) -> None:
     """Has what is held, in its group `node`, painted in the hands of the drawn figures of a scene."""
-    hands = _hands(of, core)
-    if not hands or _stands_in_the_world(node) or not _may_leave(node, core.root):
+    hands = _hands(of.thing(), of, core)
+    if not hands:
         return
-    it, middle = X, of.seen(of.lies())
+    middle = of.seen(of.lies())
     has, had = of.kept[holding.WHO, 0].node.read("value", 0), of.kept[holding.HAD, 0].node.read("value", 0)
     near = {}
     for h in hands:
         close = _close(h, middle, of.size)
-        mine = _reaches_for(h, of) & close
+        mine = _reaches_for(h, of) & close | _round(h, of.thing())
         if h.n is not None:
             mine = mine | X.eq(has, float(h.n)) | (X.eq(has, 0.0) & X.eq(had, float(h.n)) & close)
         near[h] = mine
-    order, over = X.lift(0.0), {}
-    for h in hands:  # the later one goes over those before it
-        lies = h.figure._says(h.name, "lies")
-        within = _mark(h, node)
-        at = float(within[-1][1])
-        for when, k in reversed(within[:-1]):
-            at = float(k) if when is None else it.where(when, float(k), at)
-        whole = h.figure._drawn_hand(h.name)
-        at = it.where(lies > .5, float(node.beside(whole)), it.where(lies < -.5, float(node.beside(_before(whole), behind=False)), at))
-        order = it.where(near[h], at, order)
-        over[h] = lies
-    node.paint_order = order
-    for h in hands:
-        later = [near[g] for g in hands if g.rank > h.rank]
-        parts = [n for part in h.figure._grips[h.name].over for n in _nodes(part)] if h.name in h.figure._grips else []
-        if not later or not parts:
+    _paint([node], hands, near, core)
+
+
+def place_round(core) -> None:
+    """And what hands are round that none of them holds."""
+    things = {c[1][1]: None for f in holding._FIGURES for c in getattr(f, "_said", ()) if c[1][0] == "round"}
+    for what in things:
+        if what is None or (of := what.of.__dict__.get("_lent")) is not None and of.hands:
             continue
-        other = later[0]
-        for more in later[1:]:
-            other = other | more
-        for n in parts:
-            n.paint_order = it.where(near[h] & other & (abs(over[h]) < .5), float(n.beside(node)), 0.0)
+        nodes = [n for n in _nodes(what.of) if core.root in _above(n)]
+        if nodes and (hands := _hands(what.of, None, core)):
+            _paint(nodes, hands, {h: _round(h, what.of) for h in hands}, core)
 
 
-def _hands(of, core) -> list[_Hand]:
-    """The hands of drawn figures that are ever on it, in the order in which they are painted."""
+def _paint(nodes: list[Node], hands: list[_Hand], near: dict, core) -> None:
+    """Has `nodes`, which are one thing, painted in the hands at the times when they are on it (`near`)."""
+    if any(_stands_in_the_world(n) or not _may_leave(n, core.root) for n in nodes):
+        return
+    it, painted = X, _painted(core.root)
+    for node in nodes:
+        lies = [n for n in _within(node) if n.order_by]
+        for n in lies:  # where the script says
+            for h in hands:
+                over = sum((it.where(X.eq(_order(n), float(k)), 1.0, 0.0) for k, (host, _) in enumerate(n.order_by, 1) if painted.get(id(host), -1) > h.rank), X.lift(0.0))
+                _after(n, h, near[h] & (over > .5))
+        if lies:
+            continue
+        order = X.lift(0.0)
+        for h in hands:  # the later one goes over those before it
+            lies = h.figure._says(h.name, "lies")
+            within = _mark(h, node)
+            at = float(within[-1][1])
+            for when, k in reversed(within[:-1]):
+                at = float(k) if when is None else it.where(when, float(k), at)
+            whole = h.figure._drawn_hand(h.name)
+            at = it.where(lies > .5, float(node.beside(whole)), it.where(lies < -.5, float(node.beside(_before(whole), behind=False)), at))
+            order = it.where(near[h], at, order)
+        node.paint_order = order
+    last = nodes[-1]
+    for h in hands if last.order_by and all(n.order_by for n in nodes) else ():
+        later = [near[g] for g in hands if g.rank > h.rank]
+        if later:
+            other = later[0]
+            for more in later[1:]:
+                other = other | more
+            _after(last, h, near[h] & other)
+
+
+def _after(node: Node, h: _Hand, when) -> None:
+    """Has what of a hand lies over what it is on painted right after that, at the times `when`: what its figure says, or of a hand that says nothing
+    all of it."""
+    grip = h.figure._grips.get(h.name)
+    parts = [n for part in grip.over for n in _nodes(part)] if grip is not None and grip.over else [h.figure._drawn_hand(h.name)]
+    for n in parts:
+        if not _goes_by(node, n):
+            was = n.base("paint_order") if n.order_by else 0.0
+            n.paint_order = X.where(when & (abs(h.figure._says(h.name, "lies")) < .5), float(n.beside(node)), was)
+
+
+def _order(n: Node):
+    return n.read("paint_order") if n.clips("paint_order") else n.base("paint_order")
+
+
+def _goes_by(n: Node, other: Node) -> bool:
+    """Whether where `n` is painted goes by where `other` is."""
+    stack, seen = [n], set()
+    while stack:
+        if (m := stack.pop()) is other:
+            return True
+        if id(m) not in seen:
+            seen.add(id(m))
+            stack += [host for host, _ in m.order_by] + ([m.parent] if m.parent is not None else [])
+    return False
+
+
+def _above(n: Node) -> list[Node]:
+    out = []
+    while (n := n.parent) is not None:
+        out.append(n)
+    return out
+
+
+def _within(node: Node) -> list[Node]:
+    """It, or, of a group that holds what is held, what lies in that."""
+    return [node, *node.children] if node.type_name == "Held" else [node]
+
+
+def _round(h: _Hand, thing):
+    """Whether its poses have the hand round a thing."""
+    return X.lift(h.figure._says(h.name, "round", holding.Thing(thing))) > .02
+
+
+def _hands(thing, of, core) -> list[_Hand]:
+    """The hands of drawn figures that are ever on a thing, in the order in which they are painted."""
     from .hands import DrawnHands
 
-    out = {(id(f()), name): (f(), name, n) for n, (f, name) in enumerate(of.hands, 1) if isinstance(f(), DrawnHands)}
+    out = {} if of is None else {(id(f()), name): (f(), name, n) for n, (f, name) in enumerate(of.hands, 1) if isinstance(f(), DrawnHands)}
     for f in holding._FIGURES:
         if isinstance(f, DrawnHands):
             for name, what in f._said:
-                if isinstance(what, tuple) and what[0] == "on" and isinstance(what[1], Follow) and holding.of_point(what[1].point) is of:
+                if isinstance(what, tuple) and (what[0] == "on" and of is not None and isinstance(what[1], Follow) and holding.of_point(what[1].point) is of
+                                                or what[0] == "round" and what[1] == holding.Thing(thing)):
                     out.setdefault((id(f), name), (f, name, None))
     painted = _painted(core.root)
     hands = [_Hand(painted[id(w)], f, name, n) for f, name, n in out.values() if name in f.skeleton.rest and id(w := f._drawn_hand(name)) in painted]
@@ -174,4 +246,4 @@ def _may_leave(node: Node, root: Node) -> bool:
     return True
 
 
-__all__ = ["place"]
+__all__ = ["place", "place_round"]

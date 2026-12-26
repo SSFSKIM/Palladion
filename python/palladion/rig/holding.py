@@ -76,6 +76,10 @@ class Thing:
     def __repr__(self) -> str:
         return repr(self.of)
 
+    @property
+    def box(self) -> tuple | None:
+        return _box(self.of)
+
 
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
 

@@ -275,3 +275,57 @@ def test_a_second_hand_closes_on_the_tray_too(film) -> None:
     of = "tray", "g r palm", "g r thumb", "g l palm", "g l thumb", "g r flat", "g l flat"
     assert painted(draws, 34, *of) == "g r palm g l palm tray g r thumb g l thumb"
     assert painted(draws, 52, *of) == "g r palm tray g r thumb g l flat"
+
+
+# -- what a hand is round and doesn't carry -----------------------------------------------------------------
+def pulling(**more):
+    """A rope that hangs from a wheel to a hand's palm, and goes with it."""
+    s, g = P.Scene(fps=FPS), with_thumbs("g", **more)
+    wheel = P.Circle(.2, key="wheel").move_to((-1.6, 4, 0))
+    rope = P.Line(wheel.get_right(), g["right palm"].live.get_center(), key="rope")
+    s.add(rope, wheel, g)
+    return s, g, rope
+
+
+def test_a_rope_lies_in_the_hand_that_is_round_it(film) -> None:
+    s, g, rope = pulling(drawings=True)
+    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
+    s.play(P.Act(g, {.6: {R: {"at": (-1.2, 2.6), "round": None}}, 1.4: {R: {"at": None}}}))
+    draws, of = film(s), ("rope", "coat", "g r flat", "g r palm", "g r thumb")
+    assert painted(draws, 2, *of) == painted(draws, 65, *of) == "rope coat g r flat"
+    seen = {k: painted(draws, k, *of) for k in range(20, 46)}
+    assert {k for k, p in seen.items() if p != "coat g r palm rope g r thumb"} == set()  # and stays so through poses that don't speak of it
+
+
+@pytest.mark.parametrize("both", (True, False))
+def test_both_hands_are_round_a_rope(film, both) -> None:
+    s, g, rope = pulling(thumbs=(R, L) if both else (R,))
+    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}, L: {"at": (-1.35, 3.5), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
+    draws, of = film(s), ("rope", "coat", "g r palm", "g r thumb", "g l palm", "g l thumb")
+    assert painted(draws, 0, *of) == "rope coat g r palm g r thumb g l palm g l thumb"
+    # A hand of which nobody says what lies over the rope is over it whole.
+    assert painted(draws, 30, *of) == ("coat g r palm g l palm rope g r thumb g l thumb" if both else "coat g r palm rope g r thumb g l palm g l thumb")
+
+
+def test_the_fingers_come_to_a_thing_that_the_script_puts_somewhere(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    rail, front = (P.Rectangle(width=3, height=.1, key=k, fill_opacity=1).move_to((0, y, 0)) for k, y in (("rail", 2.4), ("front", 1)))
+    s.add(rail, g, front)
+    rail.set_order(in_front_of=front)
+    s.play(P.Act(g, {.8: {R: {"at": rail, "by": (-.6, 0), "round": rail}}, 1.6: {R: {"at": None, "round": None}}}))
+    draws, of = film(s), ("rail", "front", "coat", "g r palm", "g r thumb")
+    assert painted(draws, 0, *of) == painted(draws, 50, *of) == "coat g r palm g r thumb front rail"
+    assert painted(draws, 22, *of) == "coat g r palm front rail g r thumb"
+
+
+def test_a_thing_lies_between_two_parts_of_a_figure(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    sword = P.Rectangle(width=1.6, height=.1, key="sword", fill_opacity=1).move_to((0, 2.2, 0))
+    s.add(sword, g)
+    s.wait(.5)
+    sword.set_order(in_front_of=g["body"])
+    s.play(P.Act(g, {.5: {"chest": .1}}), run_time=.5)
+    sword.set_order()
+    s.wait(.5)
+    draws, of = film(s), ("sword", "coat", "g r palm")
+    assert [painted(draws, k, *of) for k in (3, 20, 30)] == ["sword coat g r palm", "coat sword g r palm", "sword coat g r palm"]

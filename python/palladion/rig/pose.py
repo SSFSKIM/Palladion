@@ -23,7 +23,7 @@ from .skeleton import SIDES, Skeleton, _list, _near
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
 #: What a pose says of a hand besides its place and its drawing (`Controls._held`).
-HELD = ("holds", "lies", "with", "fingers")
+HELD = ("holds", "round", "lies", "with", "fingers")
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
@@ -163,6 +163,7 @@ class Controls:
 
     def _held(self, name: str, says: Mapping) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
+        from . import between
         from .grips import GRIPS as PARTS
         from .hands import LIES
         from .holding import Thing
@@ -181,6 +182,12 @@ class Controls:
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
+        if "round" in says:
+            thing = says["round"]
+            if thing is not None and not hasattr(thing, "live"):
+                raise ValueError(f"{name!r}: what it closes round is a thing of the scene, or None for nothing any longer, not {thing!r}")
+            between.ROUND[0] = True
+            out[name, ("round", None if thing is None else Thing(thing))] = 1.0
         if "lies" in says:
             if says["lies"] not in LIES:
                 raise ValueError(f"{name!r}: a thing lies {_list(LIES)} the drawing of the hand that is on it, not {says['lies']!r}")
@@ -318,7 +325,7 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
-        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "curl"):
+        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
             return 0.0
         if isinstance(what, str):
             return _REST[what]
@@ -372,7 +379,7 @@ class Pose(_Mapping):
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "curl") else (self.of.drawings,)
+            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl") else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
