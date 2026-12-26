@@ -7,7 +7,7 @@ pld_library(pld_eval
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
-          src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
+          src/loose_curves.cpp src/path_ops.cpp src/outline_capture.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
           src/own_time.cpp
@@ -45,16 +45,18 @@ pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_t
   tests/curve_trim_test.cpp tests/loose_curves_test.cpp tests/paint_test.cpp tests/paint_order_test.cpp tests/color_by_test.cpp tests/surface_maps_test.cpp tests/lights_test.cpp tests/density_test.cpp tests/shaders_test.cpp tests/finish_test.cpp tests/tables_test.cpp tests/copies_test.cpp tests/fields_test.cpp tests/field_leaf_test.cpp tests/scales_test.cpp tests/group_test.cpp
   tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp tests/world_layers_test.cpp tests/layer_scene_test.cpp tests/own_time_test.cpp DEPS pld_ir_build)
 
-# C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
+# C3 V2's path operations, and glyph nodes on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
-          tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
+          tests/warp_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
           tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp tests/view_group_test.cpp
           tests/scene_map_test.cpp tests/redraw_slot_test.cpp tests/linear_path_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim.
 pld_source_paths(tests/path_ops_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
 pld_source_paths(tests/warp_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
-pld_source_paths(tests/morph_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+
+# A change of shape inside the object: captured outlines, by hand and against their rule.
+pld_test(pld_eval_outlines_test SOURCES tests/outline_capture_test.cpp DEPS pld_ir_build)
 
 # C3 V1's view group through the build job's layout stage (the avoidance pass, K9's and V8's).
 pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp DEPS pld_daemon_build pld_ir_build)

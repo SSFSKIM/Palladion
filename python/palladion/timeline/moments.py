@@ -118,6 +118,18 @@ def settle(compiler) -> None:
 _TIMES = "shown_frame", "own_time"
 
 
+def written(compiler):
+    """What writes one value of a node out as `settle` does, once every clip is written: for what is decided of a whole scene
+    before the rest of it is left out (`core.lighting.WRITTEN`)."""
+    moments = _Moments(compiler)
+
+    def write(e, node):
+        moments.reader = node
+        return moments.at(e, None)
+
+    return write
+
+
 def _tree(root) -> list:
     out, stack = [], [root]
     while stack:
@@ -469,7 +481,7 @@ class _Moments:
 
 
 _KINDS = {"step": "a function run at every frame (an updater)", "spring": "a spring", "warp": "a warp"}
-_SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "morph_progress", "choice", "geometry"})
+_SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "choice", "geometry"})
 
 
 def _own_times(node) -> list:

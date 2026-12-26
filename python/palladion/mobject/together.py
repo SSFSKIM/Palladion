@@ -81,7 +81,7 @@ class Followers:
                  for m in (*carriers, *moved)}
         acts = [not (_is(x, 0.0) if L is None else k) for x, k in zip((1.0,) * 3 if v is None else v, same or (False,) * 3)]
         goes_along = Along(moves, lambda node, name: node.current(name))
-        tries = [_Moved(moves, lambda node, name: node.current(name), lambda r: [r.node], (), seed) for seed in range(2)]
+        tries = [_Moved(moves, lambda node, name: node.current(name), (), seed) for seed in range(2)]
         for m in carriers:
             if _reads_another(m):
                 goes = {p: _goes_along(m.node, p, tries) for p in props}

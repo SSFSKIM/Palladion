@@ -31,6 +31,11 @@
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
 # C5 read (schema 55): a snapshot refuses copies by name, and holds none; what an ancestor's copies vary by is varies.cpp's own.
+# C3 (the change of shape; N1's read of it is owed): Morph is gone, and with it a style from a bake. A PathSwitch and a Glyph
+# draw one of several sources, each with a look of its own: the writers, the memo's key and the reach of a stroke take the
+# drawn one's (SourcePrep, NodePrep::drawn). A box of one drawing (Read.drawing) waits for what that drawing reads. After its
+# span a change reruns nothing in the evaluator, where varies.cpp still runs its geometry step, whose memo gives the held
+# path. Whether a plot is cut to the view is a question of the instant (NodePrep::clipped, which both writers ask).
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
@@ -63,16 +68,16 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # C3 (schema 70; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
-frame_snapshot.cpp	5e319107b4af70cde950f4223675a986
+frame_snapshot.cpp	092c1154745241c57a7917286219f7bf
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	b8fe5aea455c8547b44299b728fbde20
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+static_path.cpp	74a7ef22566fb040a364ee72202e19cc
+read_dependencies	9ab71ee33a5af37b70e9ce6b6be8d92f
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	96f52c4618a2869465d7f670be122c69
+facts_through_reads	e1a097c9c51038fe063c24a2966c4dcb
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 # C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
@@ -93,8 +98,8 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # shader that reads one does by the list of its fields'.
 # C3 (schema 70; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
-read_graph	a3e6b63dc038e826763fec9719815c59
-point_frames	9627fd6f8811129b3784611e7effeac3
+read_graph	50ab8518ac37c2f5765c31eb6b1d5b20
+point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
@@ -119,6 +124,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # for them at it.
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
-run_geometry	ac5cead816e11b8ff351704594d401a1
-run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
+run_geometry	fac5d3dae493d0ba2767d45a2e7ebbec
+run_step's geometry case	8b8fae8d898d6e481e8efb55e61c7756
 warp	4f932bc16783ca59422dd96c69fcdee8

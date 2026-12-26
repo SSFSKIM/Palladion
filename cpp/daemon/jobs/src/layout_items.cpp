@@ -238,12 +238,16 @@ Items::Affine Items::transform(std::uint32_t node, bool translation, ir::Diagnos
   return a;
 }
 
-const S::PathData* Items::path_data(const S::Node& n) const {
+const S::PathData* Items::path_data(std::uint32_t node, ir::Diagnostics& d) {
+  const S::Node& n = *pkg_.composition()->nodes()->Get(node);
   const S::Path2D* p = n.kind_as_Path2D();
-  if (!p || !p->source_as_PathResource() || !p->source_as_PathResource()->data()) return nullptr;
-  const std::uint32_t r = p->source_as_PathResource()->data()->index();
-  if (r >= build_.resource_count()) return nullptr;
-  return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
+  if (!p) return nullptr;
+  const S::PathResource* source = p->source_as_PathResource();
+  if (p->source_as_PathSwitch())  // one of several: the one its base Choice picks, whatever it becomes later
+    if (const auto* one = eval::alternate_of(n, eval::drawing_of(n, base(node, S::PropertyId::Choice, d)[0])))
+      source = one->source_as_PathResource();
+  if (!source || !source->data() || source->data()->index() >= build_.resource_count()) return nullptr;
+  return flatbuffers::GetRoot<S::PathData>(build_.resource(source->data()->index()).data());
 }
 
 // A glyph's whole transform in its typeset, for what is beneath it: T(origin) * local * L of its
@@ -333,7 +337,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
       break;
     case S::NodeKind::Path2D:
       if (n.kind_as_Path2D()->source_type() == S::PathSource::NONE) break;  // a whole SoftPicture: no box
-      if (const S::PathData* data = path_data(n)) {
+      if (n.kind_as_Path2D()->source_type() == S::PathSource::PathSwitch &&
+          !eval::alternate_of(n, eval::drawing_of(n, base(node, S::PropertyId::Choice, d)[0])))
+        break;  // at rest it draws nothing: a change of shape draws there while it plays
+      if (const S::PathData* data = path_data(node, d)) {
         if (data->points())
           for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
             b.add(to_item, data->points()->Get(k), data->points()->Get(k + 1));
@@ -448,7 +455,7 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
     if (upright) e.scale = *s;
     return e;
   }
-  if (const S::PathData* data = path_data(n)) {
+  if (const S::PathData* data = path_data(node, d)) {
     Bounds b;
     if (data->points())
       for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)

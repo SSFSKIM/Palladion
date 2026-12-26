@@ -43,22 +43,8 @@ std::uint32_t panel(et::Package& p, double x, double y, double w, double h) {
   return n;
 }
 
-// A path that becomes `target` over `during` and stands for it from then on.
-std::uint32_t morph(et::Package& p, std::uint32_t target, std::uint32_t during) {
-  const std::uint32_t from = p.path(0, et::unit_square());
-  S::MorphT m;
-  m.source = from;
-  m.target = target;
-  m.interval = during;
-  S::Path2DT path;
-  path.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  const std::uint32_t n = p.add(std::move(k), 0, "Morph");
-  p.base(from, P::Visible, constant({0}));
-  p.tween(n, P::MorphProgress, during, constant({0}), constant({1}));
-  return n;
-}
+using End = et::Package::End;
+constexpr End kGone{palladion::eval::kNone, palladion::eval::kNone, false, true};
 
 // The texts of the only picture of a scene that stands still for two seconds, after `lead`.
 std::string only_picture(et::Package& p, const et::HandEquation& h, std::uint32_t lead) {
@@ -150,21 +136,68 @@ TEST(Storyboard, ATextNobodySeesIsNotOnScreen) {
 
 TEST(Storyboard, APathThatBecameOneLetterIsPartOfTheText) {
   // Of three letters, how many a path has become, and whether the others stand there themselves.
-  auto shows = [](std::size_t become, bool others, bool covered) {
+  auto shows = [](std::size_t becomes, bool others, bool covered) {
     et::Package p;
     const et::HandEquation h = abc(p);
     const std::uint32_t go = p.frames(30);
+    std::vector<std::uint32_t> now;
     for (std::size_t k = 0; k < 3; ++k) {
-      if (k < become) morph(p, h.glyphs[k], go);
-      if (k < become || !others) p.base(h.glyphs[k], P::Visible, constant({0}));
+      if (k < becomes) now.push_back(p.become(panel(p, 0, 3, 1, 1), {h.glyphs[k], 0}, go));
+      if (k < becomes || !others) p.base(h.glyphs[k], P::Visible, constant({0}));
     }
     if (covered) panel(p, 0, 0, 10, 4);
-    return only_picture(p, h, go);
+    return only_picture(p, h, p.seq({p.par(now), go}));
   };
   EXPECT_EQ(shows(1, false, false), "abc (part)");
   EXPECT_EQ(shows(1, true, false), "abc");
   EXPECT_EQ(shows(3, false, false), "abc");
   EXPECT_EQ(shows(3, false, true), "");
+}
+
+TEST(Storyboard, ATextThatBecameAnotherIsThatOneAndOneThatBecameAShapeIsNone) {
+  // The letters of "abc" become, each in itself, those of a hidden "xyz" and are listed as it, on their way and after; or
+  // a panel, whose words are none; or a point; and back to the letters they were.
+  enum Into { Text, Panel, Nothing, Back };
+  const auto listed = [](Into into) {
+    et::Package p;
+    const et::HandEquation h = abc(p), other = et::three_items(p, true);
+    p.pkg->composition->nodes[other.node]->kind.AsEquation()->source = "xyz";
+    p.base(other.node, P::Visible, constant({0}));
+    p.base(other.node, P::Translation, constant({0, 1, 0}));
+    const std::uint32_t card = panel(p, 0, 0, 1, 1);
+    p.base(card, P::Visible, constant({0}));
+    const std::uint32_t go = p.frames(30, "Transform"), again = p.frames(30, "Transform"), rest = p.frames(2 * kSecond);
+    p.t().intervals[go]->provenance = et::at_line(42);
+    std::vector<std::uint32_t> now, then;
+    for (std::size_t k = 0; k < 3; ++k) {
+      now.push_back(p.become(h.glyphs[k], into == Panel ? End{card} : into == Nothing ? kGone : End{other.glyphs[k], 0}, go));
+      if (into == Back) {
+        p.pkg->composition->nodes[h.glyphs[k]]->kind.AsGlyph()->outlines.push_back(std::make_unique<S::PathAlternateT>());
+        auto& back = *p.pkg->composition->nodes[h.glyphs[k]]->kind.AsGlyph()->outlines[1];
+        const auto one = p.b.constant(1), zero = p.b.constant(0);
+        back.source = p.captured({h.glyphs[k], 1}, {h.glyphs[k], 0}, again, {zero, zero, zero, zero, one, zero, zero, one});
+        then.push_back(p.frames(0));
+        p.tween(h.glyphs[k], P::Choice, then.back(), constant({2}), constant({2}));
+      }
+    }
+    p.t().root = then.empty() ? p.seq({p.frames(kSecond), p.par(now), go, again, rest})
+                              : p.seq({p.frames(kSecond), p.par(now), go, p.par(then), again, rest});
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { h.typeset(pb), other.typeset(pb); });
+    if (!built) return std::string();
+    const auto e = et::evaluator(*built);
+    return lint::storyboard(*built->container, *e).markdown;
+  };
+  const std::string text = listed(Text), card = listed(Panel), point = listed(Nothing), back = listed(Back);
+  EXPECT_TRUE(has(text, "s | abc |  |\n")) << text;
+  EXPECT_TRUE(has(text, "s | xyz | abc |\n")) << text;
+  // One row for the three letters, and none for the instants at which they turn.
+  EXPECT_TRUE(has(text, "| 60 | 0:01.0 | 0.5 s | Transform | scene.py:42 | MathTex \"abc\" |  |")) << text;
+  EXPECT_FALSE(has(text, "| 0.0 s |")) << text;
+  for (const std::string& md : {card, point}) {
+    EXPECT_TRUE(has(md, "| abc |\n")) << md;
+    EXPECT_FALSE(has(md, "s | xyz")) << md;
+  }
+  EXPECT_TRUE(has(back, "s | abc |  |\n") && has(back, "s |  |  |\n")) << back;  // it is there again
 }
 
 TEST(Storyboard, TextsAreListedByRowsFromTheLeft) {
@@ -362,9 +395,7 @@ TEST(Storyboard, WhatBecameSomethingElseIsStillSeenAndFiguresSaidWithoutAClaimAr
   et::Package p;
   const std::uint32_t to = panel(p, 0, 0, 1, 1), grow = p.frames(kSecond), voice = p.fixed(3 * palladion::eval::kFlicksPerSecond, "voice");
   p.base(to, P::Visible, constant({0}));
-  const std::uint32_t drawn = morph(p, to, grow);
-  p.base(drawn, P::FillOpacity, constant({1}));
-  p.t().root = p.seq({grow, voice});
+  p.t().root = p.seq({p.become(panel(p, 0, 0, 2, 1), {to}, grow), grow, voice});
   auto one = std::make_unique<S::ClaimT>();
   one->says = "It becomes this.", one->grounds = S::Grounds::Staged;
   one->about.push_back(std::make_unique<S::ClaimSubjectT>()), one->about.back()->node = to;
@@ -406,25 +437,9 @@ TEST(Storyboard, AThingTransformedTwiceIsStillSeenAndItsClaimsAreItsOwn) {
   et::Package p;
   const std::uint32_t dot = panel(p, 0, 0, 1, 1), square = panel(p, 0, 0, 2, 2), circle = panel(p, 0, 0, 3, 3), other = panel(p, 5, 0, 1, 1);
   const std::uint32_t rest = p.frames(2 * kSecond), first = p.frames(kSecond), still = p.frames(2 * kSecond), second = p.frames(kSecond), end = p.frames(2 * kSecond);
-  p.t().root = p.seq({rest, first, still, second, end});
-  auto becomes = [&](std::uint32_t from, std::uint32_t to, std::uint32_t during) {
-    S::MorphT m;
-    m.source = from, m.target = to, m.interval = during;
-    S::Path2DT path;
-    path.source.Set(std::move(m));
-    S::NodeKindUnion k;
-    k.Set(std::move(path));
-    const std::uint32_t n = p.add(std::move(k), 0, "Morph");
-    p.base(n, P::FillOpacity, constant({1}));
-    p.base(n, P::Visible, constant({0}));
-    p.tween(n, P::MorphProgress, during, constant({0}), constant({1}));
-    p.tween(n, P::Visible, during, constant({1}), constant({1}));
-    p.tween(from, P::Visible, during, constant({0}), constant({0}));
-    return n;
-  };
   for (const std::uint32_t n : {square, circle}) p.base(n, P::Visible, constant({0}));
-  const std::uint32_t morphed = becomes(dot, square, first);
-  becomes(morphed, circle, second);
+  const std::uint32_t now = p.become(dot, {square}, first), later = p.become(dot, {circle}, second);
+  p.t().root = p.seq({rest, now, first, still, later, second, end});
   for (const std::uint32_t n : {dot, other}) {  // two of one name, as a loop makes them
     p.pkg->composition->nodes[n]->provenance->line = 7;
     auto c = std::make_unique<S::ClaimT>();

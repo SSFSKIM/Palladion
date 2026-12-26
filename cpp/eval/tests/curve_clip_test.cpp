@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <cstdio>
 #include <cstring>
@@ -1503,8 +1504,7 @@ TEST(CurveClip, TheSnapshotLeavesOutASegmentFloat32CannotHold) {
 TEST(CurveClip, ASampledPlotReachesTheClipWithFinitePointsOnly) {
   // What can bring a point that is not finite to the clip, by source (curve_clip.h): a
   // ParametricCurve's sampling and a SampledCurve's resource are both written through
-  // PolylineWriter (scene.cpp), which drops such a point and starts a new run; a morph is
-  // never clipped (scene.cpp clips_curve's sources). A warp can
+  // PolylineWriter (scene.cpp), which drops such a point and starts a new run. A warp can
   // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
   Package s;
   const E t = s.b.param(0);
@@ -2077,6 +2077,11 @@ std::shared_ptr<const EvaluatedPath> drawn(const SceneEvaluator& e, const Evalua
   return drawn_path(impl_of(e), sc.nodes[node], node, draw_scene_map(sc.nodes[node].world, nullptr));
 }
 
+/// The evaluator with `node`'s curve drawn as it is, never cut to the box.
+void draw_whole(SceneEvaluator& e, std::uint32_t node) {
+  const_cast<SceneEvaluator::Impl&>(impl_of(e)).nodes[node].clipped_curve = false;
+}
+
 /// The largest |x| and |y| of a path's points through a world matrix's 2D affine.
 std::array<double, 2> world_reach(const EvaluatedPath& p, const Mat4& m) {
   std::array<double, 2> r{0, 0};
@@ -2536,7 +2541,7 @@ TEST(CurveClip, ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrim
 
 TEST(CurveClip, AClippedCurveTrimmedToAPointKeepsItsRoundCapDot) {
   // V1's case: a SampledCurve with round caps and equal trim ends, inside the box, draws as the same
-  // curve left whole (a FillOpacity track keeps it so). Its trimmed path is a MoveTo and coincident
+  // curve left whole. Its trimmed path is a MoveTo and coincident
   // LineTos, which the stroker draws as a round dot; a path inside the box is returned whole, so the
   // dot survives the clip.
   auto snapshot = [](bool clipped) {
@@ -2548,12 +2553,12 @@ TEST(CurveClip, AClippedCurveTrimmedToAPointKeepsItsRoundCapDot) {
     s.pkg->composition->nodes[plot]->kind.AsPath2D()->cap = S::LineCap::Round;
     s.base(plot, P::TrimStart, constant({0.4}));
     s.base(plot, P::TrimEnd, constant({0.4}));
-    if (!clipped) s.tween(plot, P::FillOpacity, iv, constant({0}), constant({0}));
     auto b = build(s);
     EXPECT_TRUE(b);
     auto e = evaluator(*b);
     EXPECT_TRUE(e);
-    EXPECT_EQ(impl_of(*e).nodes[plot].clipped_curve, clipped);
+    EXPECT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+    if (!clipped) draw_whole(*e, plot);
     const EvaluatedScene sc = e->evaluate(0);
     const EvaluatedPath& path = *sc.nodes[plot].geometry.path;
     EXPECT_GE(path.verbs.size(), 2u);
@@ -3598,7 +3603,7 @@ struct FarSquare {
   }
 };
 
-TEST(CurveClip, ACurveThatCanShowAFillKeepsItsWholePolyline) {
+TEST(CurveClip, ACurveKeepsItsWholePolylineWhileItShowsAFill) {
   {  // No fill: every side lies outside the box, so nothing is left to draw.
     FarSquare f;
     EXPECT_EQ(f.verbs_at(0), 0u);
@@ -3608,17 +3613,17 @@ TEST(CurveClip, ACurveThatCanShowAFillKeepsItsWholePolyline) {
     f.s.base(f.node, P::FillOpacity, constant({0.5}));
     EXPECT_EQ(f.verbs_at(0), 5u);
   }
-  {  // A base that is an expression, even one that is 0.
+  for (const double opacity : {0.0, 0.5}) {  // a base that is an expression, by its value
     FarSquare f;
-    f.s.base(f.node, P::FillOpacity, expr({(f.s.b.time() * 0.0).id}));
-    EXPECT_EQ(f.verbs_at(0), 5u);
+    f.s.base(f.node, P::FillOpacity, expr({(f.s.b.time() * 0.0 + opacity).id}));
+    EXPECT_EQ(f.verbs_at(0), opacity > 0 ? 5u : 0u);
   }
-  // A writer of any kind on FillOpacity, later in the scene, the base 0: every clip
-  // kind lives in the property's track.
+  // A writer of any kind on FillOpacity, later in the scene, the base 0: cut until the fill begins to show, whole while it
+  // does, and cut again once it is gone.
   for (int kind = 0; kind < 6; ++kind) {
     FarSquare f;
-    const auto first = f.s.frames(10), second = f.s.frames(10), step = f.s.frames(0);
-    f.s.t().root = f.s.seq({first, second, step});
+    const auto first = f.s.frames(10), second = f.s.frames(10), step = f.s.frames(0), last = f.s.frames(4);
+    f.s.t().root = f.s.seq({first, second, step, last});
     switch (kind) {
       case 0:  // a tween to a fill
         f.s.tween(f.node, P::FillOpacity, second, constant({0}), constant({0.5}));
@@ -3639,7 +3644,9 @@ TEST(CurveClip, ACurveThatCanShowAFillKeepsItsWholePolyline) {
         f.s.spring(f.node, P::FillOpacity, second, constant({0.5}), 120, 22);
         break;
     }
-    EXPECT_EQ(f.verbs_at(0), 5u) << kind;
+    EXPECT_EQ(f.verbs_at(0), 0u) << kind;
+    EXPECT_EQ(f.verbs_at(kind == 2 ? 21 : 15), 5u) << kind;
+    if (kind == 1 || kind == 2) EXPECT_EQ(f.verbs_at(kind == 1 ? 21 : 15), 0u) << kind;
   }
 }
 
@@ -3690,12 +3697,69 @@ std::uint32_t tracker(Package& s) {
   return s.add(std::move(k), 0, "Tracker");
 }
 
-TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
+TEST(CurveClip, APlotIsCutWhereverItsOwnDrawingIsDrawnBesideAChangeOfShape) {
+  // Over frames 3 to 7 one `1/x` becomes a line in place, and a line another `1/x`. Wherever a plot's own drawing is the
+  // chosen one, before the one change and after the other, it is drawn cut to the box, and the scene keeps the curve whole.
+  // While a change runs, what is drawn was made of the whole curve and is drawn as it is. The same at any instant whatever
+  // was asked before.
+  Package s;
+  const auto now = s.frames(0), during = s.frames(4), then = s.frames(0);
+  s.t().root = s.seq({s.frames(3), now, during, then, s.frames(4)});
+  const E t = s.b.param(0), zero = s.b.constant(0);
+  const auto line = s.path(0, path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 1}));
+  const auto changing = [&](bool into) {
+    const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+    const E a = read(s, n, S::ReadChannel::Property, 0, false, P::Value);
+    S::ParametricCurveT c;
+    c.x = (t * (12.0 / 14.0)).id, c.y = ((1.0 / t) * 0.75).id, c.t_min = -7, c.t_max = 7;
+    std::vector<S::PathSourceUnion> k(1);
+    k[0].Set(std::move(c));
+    const Package::End plot{n, 1}, other{line};
+    k.push_back(s.captured(into ? other : plot, into ? plot : other, during, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+    s.path_switch(0, std::move(k));
+    s.base(n, P::Choice, constant({into ? 0.0 : 1.0}));
+    s.tween(n, P::Choice, now, constant({2}), constant({2}));
+    if (into) s.tween(n, P::Choice, then, constant({1}), constant({1}));
+    s.tween(n, P::Value, during, constant({0, 0}), constant({1, 0}));
+    k5d_clip_detail::stroke(s, n);
+    return n;
+  };
+  const auto from = changing(false), into = changing(true);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  std::map<std::pair<std::uint32_t, std::int64_t>, std::vector<double>> seen;
+  for (const std::int64_t frame : {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 8, 7, 6, 4, 3, 2, 0}) {
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+    for (const auto n : {from, into}) {
+      SCOPED_TRACE(testing::Message() << (n == into ? "into" : "from") << " at " << frame);
+      const auto& whole = sc.nodes[n].geometry.path;
+      if (n == into && frame < 3) {
+        EXPECT_FALSE(whole && whole->drawable());
+        continue;
+      }
+      ASSERT_TRUE(whole);
+      const auto held = drawn(*e, sc, n);
+      ASSERT_TRUE(held);
+      const auto [first, fresh] = seen.try_emplace({n, frame}, held->points);
+      EXPECT_EQ(first->second, held->points) << fresh;
+      if (n == into ? frame >= 7 : frame < 3) {
+        EXPECT_GT(world_reach(*whole, sc.nodes[n].world)[1], 1e6);
+        EXPECT_EQ(world_reach(*held, sc.nodes[n].world)[1], 128 * 8.0);
+      } else {
+        EXPECT_EQ(held, whole);
+        if (frame > 3 && frame < 7) EXPECT_GT(world_reach(*held, sc.nodes[n].world)[1], 1e4);
+      }
+    }
+  }
+}
+
+TEST(CurveClip, AnOutlineBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
   // Nothing that reads a clipped plot's geometry sees the cut (curve_clip.h). Two unfilled
   // stroked segments, y from -1 to 1 at x = -10000 and x = 10000, beyond the box of 2^7
-  // frames: drawn, each is cut to nothing; a morph from one to the other is baked from
-  // their whole curves (morph_bake.cpp, through evaluate_in), so halfway it draws the
-  // segment through the origin.
+  // frames: drawn, each is cut to nothing; an outline from one to the other is baked
+  // from their whole curves, so halfway it draws the segment through the origin.
   Package s;
   const auto iv = s.frames(10);
   s.t().root = s.seq({iv});
@@ -3705,25 +3769,17 @@ TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
     s.base(n, P::StrokeWidth, constant({0.04}));
     s.base(n, P::StrokeOpacity, constant({1}));
   }
-  S::MorphT m;
-  m.source = from;
-  m.target = to;
-  m.interval = iv;
-  S::Path2DT path;
-  path.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  const auto morph = s.add(std::move(k), 0, "Morph");
-  s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto between = s.mixture(0, from, to, iv);
+  s.tween(between, P::Value, iv, constant({0, 0}), constant({1, 0}));
   auto b = build(s);
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const std::int64_t frame = 5;  // progress 0.5
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
-  ASSERT_EQ(sc.nodes[morph][P::MorphProgress][0], 0.5);
+  ASSERT_EQ(sc.nodes[between][P::Value][0], 0.5);
   for (std::uint32_t n : {from, to}) EXPECT_TRUE(drawn(*e, sc, n)->verbs.empty()) << n;
-  const auto held = drawn(*e, sc, morph);
+  const auto held = drawn(*e, sc, between);
   const auto& middle = *held;
   ASSERT_FALSE(middle.points.empty());
   double lo = INFINITY, hi = -INFINITY;
@@ -3735,7 +3791,7 @@ TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
   EXPECT_EQ(lo, -1.0);
   EXPECT_EQ(hi, 1.0);
   const auto bytes = snapshot_of(*e, frame);
-  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the morph's stroke alone
+  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the outline's stroke alone
 }
 
 TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
@@ -3889,7 +3945,7 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
   // parent of XY scale 2^17 and StrokeScale 2^17, StrokeWidth 1/32: its centerline lies at
   // world y 1536, beyond the 2^7-frame box (1024), and its stroke, 4096 frame units wide
   // (a width is written in frame units), covers the frame. It draws what the same segment
-  // draws unclipped (FillOpacity tracked, so clips_curve leaves it whole). So does it with
+  // draws unclipped. So does it with
   // a miter limit of 1e306, whose reach the writer caps where it caps the limit (float32's
   // largest), so the box grows rather than overflowing back to 2^7 frames.
   const std::array<double, 2> frame{8.0 * 16 / 9, 8};
@@ -3916,12 +3972,12 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
     s.pkg->composition->nodes[line]->kind.AsPath2D()->miter_limit = miter_limit;
     s.base(line, P::StrokeWidth, constant({1.0 / 32}));
     s.base(line, P::StrokeOpacity, constant({1}));
-    if (!clipped) s.tween(line, P::FillOpacity, iv, constant({0}), constant({0}));
     auto b = build(s);
     EXPECT_TRUE(b);
     auto e = evaluator(*b);
     EXPECT_TRUE(e);
-    EXPECT_EQ(impl_of(*e).nodes[line].clipped_curve, clipped);
+    EXPECT_TRUE(impl_of(*e).nodes[line].clipped_curve);
+    if (!clipped) draw_whole(*e, line);
     const std::uint64_t before = clip_entries();
     auto bytes = snapshot_of(*e, 5, 8);
     return std::pair{std::move(bytes), clip_entries() - before};

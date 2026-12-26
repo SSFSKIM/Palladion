@@ -11,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
@@ -238,33 +239,23 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
         refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
                " resource " + p);
     };
+    // A source of the node's own, or one of its alternates: as evaluation words it, the key in the name.
+    const auto source = [&](const auto& p, const std::string& kind, const std::string& which, const S::OutlineBake* bake) {
+      std::string why;
+      if (const auto* e = p.source_as_ExprPath()) why = expr_path_refusal(*e, count, resource);
+      if (const auto* l = p.source_as_LinearPath()) why = linear_path_refusal(*l, bake, count, resource);
+      if (!why.empty())
+        refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+               " (node " + std::to_string(i) + ")" + which + ": " + why);
+      if (const auto* r = p.source_as_PathResource()) check(r->data(), (kind + "path").c_str(), path_data_problem);
+      if (const auto* c = p.source_as_SampledCurve())
+        check(c->data(), (kind + "sampled function").c_str(), sampled_function_problem);
+    };
+    if (const auto* alternates = alternates_of(n))
+      for (std::uint32_t k = 0; k < alternates->size(); ++k)
+        source(*alternates->Get(k), "alternate ", "'s alternate " + std::to_string(k + 1), outline_bake(package, i, k));
     if (const S::Path2D* path = n.kind_as_Path2D()) {
-      if (const auto* r = path->source_as_PathResource()) check(r->data(), "path", path_data_problem);
-      if (const auto* e = path->source_as_ExprPath())  // as evaluation words it (expr_path.h), the key in the name
-        if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + "): " + why);
-      const auto linear = [&](const S::LinearPath* l, const std::string& which) {
-        if (!l) return;
-        if (auto why = linear_path_refusal(*l, count, resource); !why.empty())
-          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                 " (node " + std::to_string(i) + ")" + which + ": " + why);
-      };
-      linear(path->source_as_LinearPath(), "");
-      if (const auto* s = path->source_as_PathSwitch(); s && s->alternates())
-        for (std::uint32_t k = 0; k < s->alternates()->size(); ++k) {
-          const S::PathAlternate& a = *s->alternates()->Get(k);
-          const std::string which = "'s alternate " + std::to_string(k + 1);
-          linear(a.source_as_LinearPath(), which);
-          if (const auto* e = a.source_as_ExprPath())
-            if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
-              refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
-                     " (node " + std::to_string(i) + ")" + which + ": " + why);
-          if (const auto* r = a.source_as_PathResource()) check(r->data(), "alternate path", path_data_problem);
-          if (const auto* c = a.source_as_SampledCurve())
-            check(c->data(), "alternate sampled function", sampled_function_problem);
-        }
-      if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
+      source(*path, "", "", nullptr);
       if (const auto* c = path->source_as_PathChoice(); c && c->alternates()) {  // a redraw slot's (C3's redraw floor)
         if (alternate_ok.empty()) alternate_ok.assign(count, 0);
         for (const S::PathAlt* a : *c->alternates()) {

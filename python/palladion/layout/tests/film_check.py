@@ -159,7 +159,7 @@ class Node:
     line: int
     text: int = -1         # the index of the text this node draws for, or -1
     flat: bool = True      # 2D on the screen
-    morph: tuple = ()      # a morph's (source, target) nodes
+    changes: dict = field(default_factory=dict)  # its Choice -> a change of shape: (start, end) in Flicks, its two ends' nodes
 
 
 @dataclass
@@ -169,7 +169,7 @@ class Item:
     ink: bytes             # names its outline, placed (Film.boxes, for all of them)
     alpha: float
     line: float            # stroke width, 0 for none
-    state: tuple           # trim and morph progress: a change is a change of appearance
+    state: tuple           # its trim and how far it is into another shape: a change is a change of appearance
     flying: bool           # in the middle of a morph
 
 
@@ -184,7 +184,7 @@ class Frame:
 
 
 def read_nodes(dump: dict) -> list[Node]:
-    nodes = []
+    nodes, solved = [], dump["baked"]["solved"]
     for i, n in enumerate(dump["composition"]["nodes"]):
         kind, value = n["kind"]["type"], n["kind"]["value"]
         source = value.get("source")
@@ -197,11 +197,18 @@ def read_nodes(dump: dict) -> list[Node]:
             node.text = above.text
         embedding = n.get("embedding", 0)
         node.flat = embedding == 1 or embedding == 0 and (above is None or above.flat)
-        if isinstance(source, dict) and source["type"] == "Morph":
-            node.morph = source["value"]["source"], source["value"]["target"]
+        first, drawings = 1, []
+        if kind == "Glyph":
+            first, drawings = 1 + len(value.get("alternates") or ()), value.get("outlines") or ()
+        elif isinstance(source, dict) and source["type"] == "PathSwitch":
+            drawings = source["value"]["alternates"]
+        for k, d in enumerate(drawings, first):
+            if (captured := d["source"]["value"].get("captured")) is not None:
+                span = solved[captured["interval"]]
+                node.changes[k] = (span["start"], span["end"]), (captured["source"]["node"], captured["target"]["node"])
         nodes.append(node)
-    for node in nodes:  # a morph's ends may come after it
-        if node.morph and any(nodes[k].text >= 0 for k in node.morph):
+    for node in nodes:  # what an outline changes into may come after it
+        if node.text < 0 and any(k < len(nodes) and nodes[k].text >= 0 for _, ends in node.changes.values() for k in ends):
             node.text = node.parent if node.parent > 0 else nodes.index(node)
     return nodes
 
@@ -214,11 +221,11 @@ class Reader:
     """Evaluated frames, one at a time. Most nodes repeat their last frame byte for byte, so
     what was read of a node is kept by its text."""
 
-    def __init__(self, path: str, nodes: list[Node], pairs=(), view: int | None = None, limit: float = 0.0):
+    def __init__(self, path: str, nodes: list[Node], pairs=(), view: int | None = None, limit: float = 0.0, fps: float = 1.0):
         from palladion.ir import container
         from palladion.ir import schema_fb as fb
 
-        self.fb, self.nodes, self.view, self.limit = fb, nodes, view, limit
+        self.fb, self.nodes, self.view, self.limit, self.frame_flicks = fb, nodes, view, limit, 705_600_000 / fps
         self.index = {n.id.encode(): i for i, n in enumerate(nodes)}
         self.resources = {h.hex(): d for h, d in container.read(Path(path).read_bytes()).resources}
         self.pairs = pairs
@@ -233,7 +240,7 @@ class Reader:
         p, g = e["properties"], e["geometry"]
         one = {k: float.fromhex(p[k][0]) for k in (
             "fill_opacity", "stroke_opacity", "stroke_width", "stroke_scale", "trim_start", "trim_end",
-            "morph_progress", "z_index", "paint_rank")}
+            "choice", "z_index", "paint_rank")}
         w = _floats(e["world"])
         world = w[0], w[4], w[12], w[1], w[5], w[13]  # rows of x and y; column-major
         order = one["z_index"], one["paint_rank"], i
@@ -267,9 +274,8 @@ class Reader:
         width = one["stroke_width"] * one["stroke_scale"] if one["stroke_opacity"] > 0 else 0.0
         fill, stroke = opacity * one["fill_opacity"], opacity * one["stroke_opacity"] * (width > 0)
         text = self.nodes[i].text >= 0
-        progress = one["morph_progress"] if self.nodes[i].morph else 0.0
         item = Item(i, ink, max(fill, stroke) if text or not stroke else stroke, width if stroke else 0.0,
-                    (trim, progress), 0 < progress < 1)
+                    (trim, int(one["choice"])), False)
         # A stroke cannot hide a text; a fill hides what is behind it when opaque.
         return order, world, item if item.alpha > 0 and ink in self.boxes else None, fill
 
@@ -277,6 +283,7 @@ class Reader:
         marks = list(NODE.finditer(line))
         ends = [m.start() - 1 for m in marks[1:]] + [len(line.rstrip()) - 2]
         order, items, covers, view = {-1: ()}, [], [], None
+        index = int(re.match(rb'\{"frame":(\d+)', line).group(1))
         for m, end in zip(marks, ends, strict=True):
             i, raw = self.index[m.group(1)], line[m.end() - 9:end]
             slot = i, raw
@@ -291,6 +298,10 @@ class Reader:
             if i == self.view and max(abs(a - b) for a, b in zip(world, (1, 0, 0, 0, 1, 0), strict=True)) > 1e-9:
                 view = world
             if item is not None:
+                if (change := self.nodes[i].changes.get(item.state[1])) is not None:
+                    start, end = change[0]
+                    share = min(max((index * self.frame_flicks - start) / max(end - start, 1), 0.0), 1.0)
+                    item = replace(item, state=(*item.state, share), flying=0 < share < 1)
                 items.append(item)
                 if fill > 0.98 and self.nodes[i].text < 0:
                     covers.append(item)
@@ -309,7 +320,7 @@ class Reader:
             items = [it for it in items if id(it) not in hidden]
         still = {it.node for it in items if self.before.get(it.node) == it.ink}
         lines = [it for it in items if it.line and self.nodes[it.node].text < 0 and it.alpha > SEEN]
-        out = Frame(int(re.match(rb'\{"frame":(\d+)', line).group(1)), items, self.touching(texts),
+        out = Frame(index, items, self.touching(texts),
                     self.over([it for it in lines if it.node in still], [t for t in texts if t.node in still],
                               covers, order),
                     self.crossing([it for it in lines if it.node in still]), view)
@@ -384,8 +395,8 @@ class Reader:
 
 
 def _read_part(job: tuple):
-    exe, path, first, last, every, nodes, pairs, view, limit = job
-    reader = Reader(path, nodes, pairs, view, limit)
+    exe, path, first, last, every, nodes, pairs, view, limit, fps = job
+    reader = Reader(path, nodes, pairs, view, limit, fps)
     warm = max(first - every, 0)  # a line at rest is known from the frame before
     run = subprocess.Popen([exe, "evaluate", path, "--frames", f"{warm}:{last}"], stdout=subprocess.PIPE)
     frames = []
@@ -456,7 +467,7 @@ class Film:
         total = max(1, max(span["end"] for span in dump["baked"]["solved"]))
         jobs = jobs or min(8, os.cpu_count() or 1)
         cut = np.linspace(0, math.ceil(total / every), min(jobs, max(1, total // 60)) + 1).astype(int) * every
-        parts = [(exe, path, int(a), min(int(b), total), every, nodes, named, view, size[1] / 1080)
+        parts = [(exe, path, int(a), min(int(b), total), every, nodes, named, view, size[1] / 1080, fps)
                  for a, b in zip(cut, cut[1:]) if a < b]
         if len(parts) == 1:
             done = [_read_part(parts[0])]
@@ -474,9 +485,9 @@ class Film:
     def says(self, i: int) -> str:
         """What the text drawn by node `i` says, shortened."""
         n = self.nodes[i]
-        if n.morph:
-            ends = [self.nodes[self.nodes[k].text].source for k in n.morph if self.nodes[k].text >= 0]
-            return ends[-1] if ends else ""
+        for _, (_, target) in reversed(n.changes.values()):  # what it is now
+            if target < len(self.nodes) and self.nodes[target].text >= 0:
+                return self.nodes[self.nodes[target].text].source
         return n.source or (self.nodes[n.text].source if n.text >= 0 else "")
 
     def name(self, i: int) -> str:

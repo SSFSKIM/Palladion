@@ -18,16 +18,16 @@ clean-up: `test_scenelist` and `test_owners` compare the model's scene list, for
 list and the members of every named group (and of TransformMatchingShapes' groups) with
 the record at both. Where a state names an object whose members the record does not
 hold, that boundary takes the model's replay of the case instead (`Unheld`; `sources`
-says which). A shape the play moves through a node of its own on the SDK side (a subject
-or a target of an animation other than `Indicate`, `FadeOut` and `Wait`) is left out on
-both sides at that play's start: Manim names it, the SDK draws its morph.
+says which). A shape a play brings, takes or changes (a subject or a target of an animation
+other than `Indicate`, `FadeOut` and `Wait`) is left out on both sides at that play's start: for a
+ReplacementTransform Manim names the source, and the SDK draws the target from there on.
 
 Each play's start is read one frame in; a play one frame long is read at its end, the
 next play's start. A case `solve` cannot lay out (a constraint to a cue or to the
 scene's start; a `Parallel` the model splits into several plays, so the root's parts are
 not the plays) is `unsolved` in the ratchet, not read.
 
-What this does not see: frames inside a play, what a morph draws, opacity, and what the
+What this does not see: frames inside a play, the outlines drawn, opacity, and what the
 engine rejects; the ratchet's engine run (`reading`'s `build`) builds every case.
 """
 
@@ -204,7 +204,7 @@ def manim_boundaries(case: dict, holders: list | None = None) -> tuple[list, lis
                 return
             if isinstance(a, (SL.Indicate, SL.FadeOut, SL.Wait)):
                 return
-            for h in (getattr(a, "mobject", None), getattr(a, "target_mobject", None)):
+            for h in (getattr(a, n, None) for n in ("mobject", "source", "target_mobject", "to_add")):
                 if h is not None:
                     out.update(n for n in (rp.names.get(id(x)) for x in scene.get_family(h)) if n in leaves)
         for a in play.animations:
