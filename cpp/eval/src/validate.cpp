@@ -435,10 +435,10 @@ bool is_switch(const schema::Node& n) {
   return p && p->source_type() == schema::PathSource::PathSwitch;
 }
 
-/// Whether a node of this kind draws in 2D, or holds nodes that may: what can show as one (package.fbs Node.blend).
+/// Whether a node of this kind draws in 2D, or holds or copies nodes that may: what can show as one (package.fbs Node.blend).
 bool shows_in_2d(schema::NodeKind kind) {
   using K = schema::NodeKind;
-  return kind == K::Group || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
+  return kind == K::Group || kind == K::Copies || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
          kind == K::Text || kind == K::Equation || kind == K::Glyph;
 }
 
@@ -1149,7 +1149,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int64_t up = parent(i);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
-    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
+    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && kind(i) != K::Copies && shows_in_2d(kind(i)))) {
       solid_in[i] = i;
       if (!solid) solid = i;
     }
@@ -2579,9 +2579,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
   // 2D draws, trackers (V3's compile hangs a scene's read trackers at its root) and layout
   // containers, whose stage works in the container's own coordinates and reads no ancestor of it
-  // (V8). A 2D camera moves nothing through the world.
+  // (V8), and copies of 2D nodes. A 2D camera moves nothing through the world.
+  const std::vector<char> flat = flat_copies(*comp);
   for (std::uint32_t i = 0; i < count; ++i) {
-    if (!below[i]) continue;
+    if (!below[i] || flat[i]) continue;
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
     switch (kind) {
       case schema::NodeKind::Group:
@@ -2616,7 +2617,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         break;
       default:
         fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
-                    ", which holds groups, trackers, layout containers and Screen 2D draws only");
+                    ", which holds groups, trackers, layout containers and Screen 2D draws only" +
+                    (kind == schema::NodeKind::Copies ? ", with copies of them" : ""));
         continue;
     }
     if (embedding[i] != schema::Embedding::Screen)

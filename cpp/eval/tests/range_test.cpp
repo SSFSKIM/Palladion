@@ -29,6 +29,7 @@
 #include "../src/scene_impl.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
+#include "table_build.h"
 #include "view_group_scene.h"
 
 namespace palladion::eval {
@@ -1375,6 +1376,30 @@ TEST(RangeRefusals, AStepClipInTheChainIsNamedWithTheChain) {
                     "read 0 (the property of Path (node 1))"}))
       << messages(d);
   EXPECT_EQ(messages(d).find("a clip kind this file does not know"), std::string::npos) << messages(d);
+}
+
+TEST(RangeRefusals, WhatIsCopiedForTheRowsOfATableIsNamed) {
+  // The rows place the copies where no range says yet: the Copies' own box and a group's over it are refused, not answered
+  // with the copied path's own place. The copied path, and a neighbour, are answered.
+  Rows s;
+  const auto g = s.group();
+  const auto table = s.table(3);
+  s.formula(table, "at", {s.b.param(0) + s.b.time(), s.b.constant(0)}, Kind::Place);
+  S::CopiesT c;
+  c.table = table, c.place = 0;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto copies = s.add(std::move(k), g, "Copies");
+  const auto mark = s.path(copies, unit_square()), beside = s.path(0, unit_square());
+  s.t().root = s.seq({s.frames(5)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  for (const auto n : {copies, g}) {
+    const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(n, 0, s.frame, d)); });
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Copies (node", "a copy for each row of a table"})) << messages(d);
+  }
+  ir::Diagnostics d;
+  EXPECT_TRUE(t.r->box(mark, 0, s.frame, d) && t.r->box(beside, 0, s.frame, d)) << messages(d);
 }
 
 TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {

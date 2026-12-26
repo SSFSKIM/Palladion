@@ -666,6 +666,7 @@ class Compiler(PresenceMixin):
             self._check_conditioning()
             self.still_order()
             self._stand()
+            self._flows()
             own_time.lower(self)  # what stands on the layer itself is outside its time
             self.trackers()
             if self.s._sounds:
@@ -769,6 +770,7 @@ class Compiler(PresenceMixin):
         self._walk_presence(root, None)
         self.presence()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
+        self._flows()  # after presence, which says when one is there, and before a trail, which may be of one of them
         stepped.emit(self)
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
@@ -805,6 +807,12 @@ class Compiler(PresenceMixin):
 
         place(self)
         light.stand(self)
+
+    def _flows(self) -> None:
+        """How far what flows along a line has gone, once every clip is written (`flow/settle.py`)."""
+        from palladion.flow.settle import settle
+
+        settle(self)
 
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and

@@ -141,6 +141,7 @@ class Curve3D(SurfaceHandle):
             return self._through(_numbers(fn, np.linspace(low, high, n + 1)), r, False, look, what)
         away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
+        self._curve = traced, low, high  # what goes along it (`flow/ways.py`) reads
         self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
         return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
                        double_sided=False, **look)

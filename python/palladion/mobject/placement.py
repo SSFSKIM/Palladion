@@ -516,6 +516,20 @@ class Placement:
     def proportion_from_point(self, point):
         raise NotImplementedError("Please override in a child class.")
 
+    def at(self, *, share=None, distance=None):
+        """A place along the line this draws: `road.at(share=.5)`, from 0 at its start to 1 at its end, or `road.at(distance=2)`,
+        scene units from its start, on a closed line round and round. Of it `.place`, the point; `.turn`, by which a thing that
+        points right points along the line; `.beside(.3)`, a point so far to its left.
+
+            car.always.move_to(road.live.at(distance=1.5*P.expr.time()).place)
+
+        A share's place is Manim's `point_from_proportion`: within one curve of the path it goes by the curve's parameter, so what
+        moves evenly along a bent one goes by `distance`. `road.at` is of the line as it is at this line of the script and
+        `road.live.at` of it at every moment. In a function of a row (`P.Rows`) it takes what the row says."""
+        from palladion.flow.spot import spot
+
+        return spot(self, share, distance)
+
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
         call = CALL.get() if _IN_CALL else None
@@ -1211,6 +1225,8 @@ class Placement:
 
     def set(self, **kwargs) -> Placement:
         light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
+        if "opacity" in kwargs and not hasattr(self, "opacity"):  # which an attribute of that name would not change
+            self.set_opacity(kwargs.pop("opacity"))
         for attr, value in kwargs.items():
             setattr(self, attr, value)
         if light:  # together, in whatever order they are written

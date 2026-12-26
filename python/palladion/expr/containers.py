@@ -24,6 +24,8 @@ def expressions(v, out: list) -> list:
     elif isinstance(v, np.ndarray) and v.dtype == object:
         for x in v.flat:
             expressions(x, out)
+    elif (stands := getattr(type(v), "_stands_for", None)) is not None:  # one of many copies: the point where it is
+        expressions(stands(v), out)
     return out
 
 
@@ -62,4 +64,7 @@ def _mapped(v, new, memo):
             out.flat[i] = y = mapped(x, new, memo)
             changed = changed or y is not x
         return out if changed else v
+    if (stands := getattr(type(v), "_stands_for", None)) is not None:
+        at = stands(v)
+        return v if (now := mapped(at, new, memo)) is at else now
     return v

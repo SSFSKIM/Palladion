@@ -849,6 +849,9 @@ class RoleBox(ReadTarget):
         return stood[self.epoch] if self.epoch < len(stood) else self.role
 
 
+FLOWS = [False]  # whether this process has made a `Flow`: until then nothing is searched for one
+
+
 class _Views:
     """The views of one `.animate` chain (reads captured when it starts, edits recorded)
     or of `mob.live` (reads of the engine's state at each instant, no edits): one view
@@ -1209,6 +1212,8 @@ class _View:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits, its own and the
         moves of the owners it is drawn inside, in the order written."""
+        if (course := self._real.node.__dict__.get("course")) is not None:  # what flows along a line is where that is
+            return course.box(self, which)
         ops = self._edits_so_far()
         lo, hi = self._turned_box(which, ops) if self._turned else self._edited_box(which, ops, role)
         for d, middle in (self._where_followed(which) if ops else ()):
@@ -1308,6 +1313,9 @@ class _View:
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
+        for h in self._flows() if node.children else ():  # and the lines of what flows in it, which the engine's box goes by things of
+            low, high = self._vs.view(h)._box(which)
+            lo, hi = [lin_reduce([a, b], True) for a, b in zip(lo, low, strict=True)], [lin_reduce([a, b], False) for a, b in zip(hi, high, strict=True)]
         for op in ops:
             if op[0] in _ENDS:
                 raise _after_ends(self)
@@ -1326,6 +1334,10 @@ class _View:
                 else:
                     lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
         return lo, hi
+
+    def _flows(self) -> list:
+        """What flows along a line in what this owner draws."""
+        return [] if not FLOWS[0] else [h for h in self._real.get_family() if h.node is not None and h.node is not self._real.node and "course" in h.node.__dict__]
 
     def _owner_views(self) -> list:
         """The chain's views of the owners above this one: by the scene's tree, and by the

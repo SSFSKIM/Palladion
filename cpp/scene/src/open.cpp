@@ -105,7 +105,7 @@ class Skeleton {
     std::vector<std::uint32_t> constant;
     const std::size_t first = o_.movers.size();
     for (std::uint32_t i : siblings) {
-      if (nodes_[i].part == schema::Part::Source) continue;  // no frame paints it
+      if (nodes_[i].part == schema::Part::Source || nodes_[i].sourced) continue;  // no frame paints it, but where it is shown or copied
       if (moves_[i]) {
         set_aside(i);
       } else if (!away_[i]) {
@@ -365,10 +365,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
-  const bool contents = e.pictures || !e.layers.empty();
+  const bool contents = e.pictures || !e.layers.empty() || std::ranges::any_of(e.nodes, &eval::NodePrep::flat_copies);
   if (contents) o.picture_slot.assign(count, -1);
   for (std::uint32_t i = 0; contents && i < count; ++i)
-    if (e.nodes[i].pictured || e.nodes[i].layered) o.picture_slot[i] = std::int32_t(o.picture_slots++);
+    if (e.nodes[i].pictured || e.nodes[i].layered || e.nodes[i].flat_copies()) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   for (const eval::NodePrep& p : e.nodes) {
     if (!p.net || o.nets.contains(p.net)) continue;
     const auto& xy = *p.net->places();
@@ -380,7 +380,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   bool overlay_resident = o.order_static && e.layers.empty();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!p.draws_2d()) continue;
+    if (!p.paints_2d()) continue;
     const std::int32_t g = geometry_step[i];
     const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
     // A geometry step whose sources N1 states an input list for goes through the worker's memo
@@ -446,7 +446,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       o.above_view[std::size_t(m)] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const eval::NodePrep& p = e.nodes[i];
-      if (!p.draws_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
+      if (!p.paints_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
         continue;
       bool still = true;  // no layout pose or travel from the node up to just below the group
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
@@ -494,7 +494,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
         if (x == sg.end) break;
         const std::uint32_t i = list[x].node;
         const eval::NodePrep& p = e.nodes[i];
-        const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        const bool draws = p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (visibility_varies[i]) {
           flush(run_at);
           open_checks.emplace_back(list[x].end, o.walk.size());
@@ -536,7 +536,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (const Impl::Walk& w : o.walk) {
         const eval::NodePrep& p = e.nodes[w.index];
         const bool member = w.kind != Impl::Walk::Kind::Run && o.inexact[w.index] && !o.record_resident[w.index] &&
-                            p.draws_2d() && p.embedding == schema::Embedding::Screen;
+                            p.paints_2d() && p.embedding == schema::Embedding::Screen;
         if (!member) {
           close();
           continue;

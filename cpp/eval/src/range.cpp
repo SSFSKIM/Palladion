@@ -1076,12 +1076,14 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
     case S::NodeKind::Footage:
-    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
     case S::NodeKind::Density:
       p.geo = Geo::None;
       return;
+    case S::NodeKind::Copies:
+      return refused(ir::code("LAYOUT_UNSUPPORTED"), "it draws a copy for each row of a table, and where the rows move them is not enclosed "
+                                                     "yet: keep clear of a shape that holds them all instead, such as the path they go along");
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       // Match PathOpsPrep::any: a mode chooses how to cut, but alone makes no cut.

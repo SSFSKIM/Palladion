@@ -541,6 +541,7 @@ struct Worker::State {
     }
     if (step.kind == eval::EvalStep::Kind::Content) {  // the picture of the node shows something else now
       clock.content_at[std::size_t(o.picture_slot[i])] = clock.advance;
+      if (const std::int32_t d = o.draw_slot[i]; d >= 0 && o.e->nodes[i].flat_copies()) clock.changed_at[std::size_t(d)] = clock.advance;  // its draws are its copies'
       return;
     }
     // Nor does a fade of what a node draws as one: the step's groups hold it, made again at every walk.

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/paint_order.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
@@ -39,7 +40,7 @@ struct Elements {
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
   std::vector<eval::Ordered> ordered;  // the nodes that may be ordered by another
-  std::vector<char> unpainted;  // is, or lies in, one of those: it shows in what it does to others
+  std::vector<char> unpainted;  // is, or lies in, one of those, or in what is copied: it shows in what it does to others, or as its copies
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
   std::vector<std::int32_t> whole; // the same, and for a box a text was given that text
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
@@ -57,11 +58,14 @@ struct Elements {
     axes.assign(n, -1);
     grid.assign(n, 0);
     helper.assign(n, 0);
+    // What is copied in 2D stands nowhere itself, and where its copies do is not looked at.
+    const std::vector<char> copies = eval::flat_copies(c);
     for (std::uint32_t i = 0; i < n; ++i) {
       const S::Node& x = *nodes[i];
       const std::int32_t up = x.parent();
-      unpainted[i] = x.part() != S::Part::Content || (up >= 0 && unpainted[std::size_t(up)]);
-      if (x.part() == S::Part::Content) up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
+      const bool copied = up >= 0 && copies[std::size_t(up)];
+      unpainted[i] = x.part() != S::Part::Content || copied || (up >= 0 && unpainted[std::size_t(up)]);
+      if (x.part() == S::Part::Content && !copied) up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
       const std::string_view type = x.type_name() ? x.type_name()->string_view() : "";
       if (up >= 0) text[i] = text[std::size_t(up)], axes[i] = axes[std::size_t(up)];
       // A number is a group of digits, a paragraph a group of lines: the outermost is the text.

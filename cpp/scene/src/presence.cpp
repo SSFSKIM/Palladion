@@ -480,7 +480,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
                         p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Density &&
-                        !eval::is_shader(p.kind) && !p.copies && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && !above[n] &&
+                        !eval::is_shader(p.kind) && (!p.copies || p.flat_copies()) && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
       need[j] = all;
@@ -504,7 +504,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];
     if (p.fades && opacity_of[j] >= 0) join(need[std::size_t(opacity_of[j])], present_[n]);  // its group's
-    if (p.draws_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
+    if (p.paints_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
   }
 
   // 4. Closed under what a step reads: an item's need joined into each item it reads, until nothing grows (latest

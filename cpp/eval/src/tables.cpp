@@ -722,6 +722,33 @@ void RowTable::value(std::uint32_t column, std::uint32_t row, Moment m, std::spa
   for (std::uint32_t j = 0; j < c.width; ++j) out[j] = x[j];
 }
 
+void RowTable::values(std::uint32_t column, Moment m, std::span<double> out) const {
+  const Column& c = columns_[column];
+  const std::size_t w = c.width, n = std::size_t(rows_) * w;
+  const bool mixes = c.sampled != kNone && m.share > 0 && c.kind != S::ColumnKind::Whole && m.k + 1 < samples_;
+  const bool every = samples_ == 0 || (entry(m.k).all && (!mixes || entry(m.k + 1).all));
+  if (every && c.kind != S::ColumnKind::Turn && !(mixes && (c.rate != kNone || c.kind == S::ColumnKind::Light))) {
+    const auto widen = [&](const Numbers& v, double* to) {
+      if (v.f) std::copy_n(v.f, n, to);
+      else if (v.d) std::copy_n(v.d, n, to);
+      else for (std::size_t j = 0; j < n; ++j) to[j] = v[j];
+    };
+    widen(sample(column, m.k), out.data());
+    if (!mixes) return;
+    const Numbers after = sample(column, m.k + 1);
+    for (std::size_t row = 0; row < n; row += w) {
+      double y[4], *x = out.data() + row;
+      bool still = true;  // what stands still has one value all the way, to the last bit (value())
+      for (std::size_t j = 0; j < w; ++j) y[j] = after[row + j], still = still && x[j] == y[j];
+      for (std::size_t j = 0; !still && j < w; ++j) x[j] = between(x[j], y[j], m.share);
+    }
+    return;
+  }
+  for (std::uint32_t row = 0; row < rows_; ++row)
+    if (const auto to = out.subspan(row * w, w); there(row, m)) value(column, row, m, to);
+    else std::ranges::fill(to, NAN);
+}
+
 RowTable::Slice RowTable::slice(const Column& c, std::uint32_t k) const {
   const std::pair at{c.sampled, k};
   {
@@ -833,8 +860,8 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         case ExprOp::Time: break;
         case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
         case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
-        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
-        case ExprOp::Field: leaf = {Leaf::Kind::Table, 0, graph.fields.at(n.index)->key()}; break;  // the program is compiled
+        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, n.resource, ir::blake3(resources.bytes(n.resource))}; break;
+        case ExprOp::Field: leaf = {Leaf::Kind::Table, n.index, graph.fields.at(n.index)->key()}; break;  // the program is compiled
         default: return;
       }
       (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
@@ -889,17 +916,17 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       if (x.source() == S::ColumnSource::Formula && !work_out(formula, *x.formula(), 2)) return std::nullopt;
     }
   }
-  // What a copied surface has by the row: one more column each, after the table's own.
+  // What a copied node has by the row: one more column each, after the table's own.
   std::vector<std::int32_t> over(size_of(nodes), -1);
   for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
     const std::int32_t up = nodes->Get(i)->parent();
     if (up >= 0 && up < std::int32_t(i)) over[i] = nodes->Get(std::uint32_t(up))->kind_as_Copies() ? up : over[std::size_t(up)];
-    if (over[i] < 0 || !nodes->Get(i)->kind_as_Surface()) continue;
+    if (over[i] < 0) continue;
     const std::uint32_t table = nodes->Get(std::uint32_t(over[i]))->kind_as_Copies()->table();
     for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
       const S::Property& p = *nodes->Get(i)->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
-      if (!own_of_each_copy(p.id()) || !e || !e->outputs() || !of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) continue;
+      if (!own_of_each_copy(nodes->Get(i)->kind_type(), p.id()) || !e || !e->outputs() || !of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) continue;
       Held& held = out.tables_.at(table);
       out.own_[{i, p.id()}] = std::uint32_t(held.formulas.size());
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
@@ -935,11 +962,11 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
   for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
     below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
-    if (!below[i] || !nodes[i]->kind_as_Surface()) continue;
+    if (!below[i]) continue;
     for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
       const S::Property& p = *nodes[i]->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
-      if (own_of_each_copy(p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
+      if (own_of_each_copy(nodes[i]->kind_type(), p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
   }
   while (!todo.empty()) {
@@ -986,6 +1013,13 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
     for (std::uint32_t j = 0; j < 4; ++j) out[j] /= l;  // none of length 0: not a number, as any other that is not finite
   }
   return true;
+}
+
+void RowTables::values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const {
+  Working w{at, {}, {}, {}};
+  const std::size_t width = tables_.at(node).widths[column];
+  for (std::uint32_t row = 0; row < tables_.at(node).rows->rows(); ++row)
+    if (const auto to = out.subspan(row * width, width); !value(node, column, row, w, to)) std::ranges::fill(to, NAN);
 }
 
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant& at) const {

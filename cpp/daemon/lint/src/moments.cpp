@@ -7,6 +7,7 @@
 #include <set>
 
 #include "ink.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "sweep.h"
@@ -128,6 +129,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
   std::vector<std::uint32_t> roots, view;  // `view`: what every solid's picture depends on
   std::vector<std::uint32_t> acts;          // the nodes that are, or lie in, a clip or a mask, or fade what they draw as one
   std::vector<char> in_part(n, 0), fades(n, 0);
+  const std::vector<char> copies = eval::flat_copies(c);
   if (const auto* tracks = c.tracks())
     for (const S::Track* t : *tracks)
       if (t->property() == P::LayerOpacity && t->node() < n) fades[t->node()] = 1;
@@ -135,8 +137,8 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     const std::int32_t up = nodes[i]->parent();
     if (up >= 0) below[std::size_t(up)].push_back(i);
     in_part[i] = !eval::takes_room(nodes[i]->part()) || (up >= 0 && in_part[std::size_t(up)]);
-    if (nodes[i]->part() == S::Part::Source) {
-      // no frame paints it: a change of it shows in what the pictures of it paint
+    if (nodes[i]->part() == S::Part::Source || (up >= 0 && copies[std::size_t(up)])) {
+      // no frame paints it: a change of it shows in what the pictures of it paint, or in its copies
     } else if (up < 0)
       roots.push_back(i);
     else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
@@ -190,6 +192,18 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
     for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
+      if (nodes[i]->kind_as_Copies() && x.visible && eval::opacity_shows(x.opacity)) {  // by its rows, and what they copy
+        std::uint64_t w[4], h = mix(std::uint64_t(1), x.opacity);
+        const ir::Hash rows = evaluator.copied_rows(i, s);
+        static_assert(sizeof rows.bytes == sizeof w);
+        std::memcpy(w, rows.bytes.data(), sizeof w);
+        for (std::uint64_t v : w) h = mix(h, v);
+        for (double v : x.world) h = mix(h, v);
+        for (const std::uint32_t m : eval::may_hold(i, below, {})) h = mix(h, look(s.nodes[m]));
+        if (!effect.empty()) h = mix(h, effect[i]);
+        out[i] = h | 1;
+        continue;
+      }
       std::uint64_t h = look(x);
       if (!h) continue;
       if (!effect.empty() && effect[i]) h = mix(h, effect[i]) | 1;

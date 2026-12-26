@@ -861,7 +861,12 @@ def _stands(name: str):
     return item
 
 
-_NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
+def _leaving(says: bool):
+    """`flow.stop()` and `flow.start()`: an animation's `start` is a moment of it, so a chain says them by what they set."""
+    return lambda h: h.animate(run_time=0).set(leaving=says) if hasattr(type(h), "leaving") else None
+
+
+_NAMED = {"start": _leaving(True), "stop": _leaving(False), "become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
           "resume_updating": _updaters("ResumeUpdating"), **{name: _stands(name) for name in _STANDS}}

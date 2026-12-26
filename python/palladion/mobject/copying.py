@@ -97,8 +97,9 @@ def _authors(cls) -> bool:
         c is object or c.__module__ in ("typing", "abc") or _author_class(c) for c in cls.__mro__)
 
 
-# In a copy's memo: the ids of what is copied, and what the copies share (`_note_shared`), by id.
-_FAMILY, _SHARED = "family", "shared"
+# In a copy's memo: the ids of what is copied, what the copies share (`_note_shared`), by id, and the script state at the line of
+# an author's copy, or None (`plain_reads.deepcopy_at_line`).
+_FAMILY, _SHARED, LINE = "family", "shared", "line"
 
 
 @functools.lru_cache(maxsize=None)
@@ -222,6 +223,8 @@ def _name(memo: dict) -> None:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
             if not SHADOW[0] and (named := said(n)) is not None:
                 setattr(n, HELD, named.in_copy(memo))
+            if (course := n.__dict__.get("course")) is not None:
+                course.copied(n, memo)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -483,9 +486,10 @@ def _as_posed(v, poses: dict):
     return {k: _as_posed(x, poses) for k, x in v.items()} if type(v) is dict else v
 
 
-def read_in_copy(memo: dict):
+def read_in_copy(memo: dict, kept: bool = False):
     """For `expr.replace_leaves`: what stands in the copy for a read of something copied. A read names both a physical node
-    and, for a live box, the role that a Transform follows; both are the copy's."""
+    and, for a live box, the role that a Transform follows; both are the copy's. `kept`: the copies are of nodes alone, kept off
+    stage as a line of the script finds them (`timeline/mapped.py`), whose paths have the points that the originals are proved to have."""
     from dataclasses import replace
 
     from palladion import expr as X
@@ -516,7 +520,7 @@ def read_in_copy(memo: dict):
         r = e.owner
         node = memo.get(id(r.node), r.node)
         frame = memo.get(id(r.frame), r.frame)
-        if r.channel == "world" and node is not r.node and id(node) not in proved:
+        if r.channel == "world" and not kept and node is not r.node and id(node) not in proved:
             from .constant_points import copy_world_reads
 
             copy_world_reads(r.node, node, memo)

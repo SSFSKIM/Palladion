@@ -42,6 +42,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/footage.h"
+#include "row_columns.h"
 
 namespace palladion::eval {
 
@@ -544,6 +545,25 @@ struct NodePrep : SourcePrep {
     /// surface's property.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    /// Of 2D nodes (copies.h flat_copies): its rows are worked out here and each copy's draws written one after another, so it
+    /// has neither `places` nor `looks`, but `rows`, whose wanted columns these are (kNone for none), the row itself where one
+    /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
+    /// has `rows` too, of where the copies stand, where something reads a box that holds them.
+    bool flat = false;
+    std::shared_ptr<const RowColumns> rows;
+    std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
+    struct Own {
+      std::uint32_t node;
+      S::PropertyId property;
+      std::uint32_t column;  // of `rows`
+    };
+    std::vector<Own> own;
+    std::vector<std::uint32_t> columns;  // of either kind: every column of the table that it takes
+    std::uint32_t own_column(std::uint32_t node, S::PropertyId property) const {
+      for (const Own& o : own)
+        if (o.node == node && o.property == property) return o.column;
+      return kNone;
+    }
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
     std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
@@ -794,7 +814,8 @@ struct NodePrep : SourcePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
-  /// A Group that isolates or has a blend mode: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// A Group, or a Copies of 2D nodes, that isolates or has a blend mode: its Opacity, and what reaches it from above, fades
+  /// its picture and not each draw of it.
   /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
   /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
   bool fades = false, mixes = false;
@@ -830,6 +851,9 @@ struct NodePrep : SourcePrep {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
            kind == S::NodeKind::Glyph;
   }
+  bool flat_copies() const { return copies && copies->flat; }
+  /// Whether the 2D paint order gives it draws of its own: a Copies of 2D nodes has those of all its copies.
+  bool paints_2d() const { return draws_2d() || flat_copies(); }
 };
 
 /// Whether a node's Gradient step follows something that varies: its geometry where a use lies in its box, and the
@@ -1186,6 +1210,8 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
+  /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
+  std::vector<std::vector<std::uint32_t>> uncopied;
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;

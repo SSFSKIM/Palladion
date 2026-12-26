@@ -286,6 +286,11 @@ severity = "error"
 summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
 fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."
 
+[FLOW_INVALID]
+severity = "error"
+summary = "Things cannot flow along a line as stated (P.Flow): what is given as the line draws none, or an animation changes its shape; where they begin, how fast they go or how wide the way is has no value they could have; or they would lie on one another. The message names what was given."
+fix = "Give a line, a shape, a plotted function, a Curve3D, a list of them or points; a speed in scene units a second, whose change by place, by row and by time are factors of one product; and fewer or smaller things where they are placed at random."
+
 # -- One scale from value to colour (package.fbs ColorScale).
 
 [SCALE_INVALID]
