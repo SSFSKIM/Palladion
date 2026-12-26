@@ -103,7 +103,7 @@ panel.mirror_in(face, distance=3)                               # stands where t
 - `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
 - **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends: "Shapes by samples", below.
 
-**What gives light, and lines in space** (2026-12-25, from an author's Earth shot; not built, for the 51st or after).
+**What gives light, and lines in space** (2026-12-25, from an author's Earth shot; `emission=` and `unlit=` are built, for the 52nd; the lines come there too, on Linux first).
 
 ```python
 wire = P.Curve3D(f, color=P.BLACK, emission=P.YELLOW, emission_strength=4)   # light of its own; a picture too
@@ -271,9 +271,9 @@ trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # up
 studs = P.Rows.on(ring, 300, offset=.02, size=lambda r: .7 + .6 * r.chance) # off it along the normal; both grow with the thing
 ```
 
-A row has `place`, `turn`, `normal`, `uv`, `chance`, `grown`, and the thing's own `value` and `color` there; a stated column takes the place of ours and may read it. The first ones of a larger count are the same, so a film tried with 300 keeps its look with 60,000. Later: lines and rims, a drawing's filled area, `P.Rows.inside(body, n)`.
+A row has `place`, `turn`, `normal`, `uv`, `chance`, `grown`, and the thing's own `value` and `color` there; a stated column takes the place of ours and may read it. The first ones of a larger count are the same, so a film tried with 300 keeps its look with 60,000. Places of one's own need no count: `at=points` takes the nearest on the thing to points of the scene, `uv=pairs` places by the surface's own u and v, as `r.uv` has them. `side=scene.camera` (or a lamp, a thing, a point): of a sheet seen from both sides, the rows stand on the side that one is on. `along=` is the way each one's x lies: `"u"` or `"v"` for the surface's own, or a direction, which is laid in as the thing stands at that line and goes with it, for a grain belongs to the wood. `up=P.OUT` stays the scene's, for a tree belongs to gravity. Later: lines and rims, a drawing's filled area, `P.Rows.inside(body, n)`.
 
-**One scale from value to colour** (2026-12-25; not built). One colour, one meaning, across a film: the scale is a thing of its own, called like a function, and handed on where a palette goes.
+**One scale from value to colour** (built, for the 52nd). One colour, one meaning, across a film: the scale is a thing of its own, called like a function, and handed on where a palette goes.
 
 ```python
 heat = P.ColorScale("inferno", (0, 40))                      # a palette's name, colours, or colours with their values
@@ -286,9 +286,9 @@ kind = P.ColorScale({"ill": P.RED, "well": P.BLUE})          # names in place of
 
 `missing=` is the colour of what has no value; `log=True` spaces it by ratio. `palette=` with `color_range=` stays for one thing alone.
 
-**Light into colour** (2026-12-25; not built). `P.color_of(wavelength=532)` in nanometres, `P.color_of(temperature=3200)` in kelvin, `P.color_of(spectrum=values, wavelengths=(380, 780))`, by the eye's own curves; any number may be a value that changes. It gives light: it can be brighter than white and lie outside sRGB, and goes wherever a colour goes, `P.Lamp(color=...)` and `emission=` above all.
+**Light into colour** (built, for the 52nd). `P.color_of(wavelength=532)` in nanometres, `P.color_of(temperature=3200)` in kelvin, `P.color_of(spectrum=values, wavelengths=(380, 780))`, by the eye's own curves; any number may be a value that changes. It gives light: it can be brighter than white and lie outside sRGB, and goes wherever a colour goes, `P.Lamp(color=...)` and `emission=` above all.
 
-**Chance in a formula** (2026-12-25; not built). `X.random(seed, r.number)` is a number from 0 to 1 that holds still, the same function under the same name as in an author's shader. Where the numbers don't depend on a formula, a column by `np.random.default_rng(4)` does as well today.
+**Chance in a formula** (built, for the 52nd). `X.random(seed, r.number)` is a number from 0 to 1 that holds still, the same function under the same name as in an author's shader. Where the numbers don't depend on a formula, a column by `np.random.default_rng(4)` does as well today.
 
 `unlit=` takes a share from 0 to 1 and is animated, once it is drawn: from lit to its own colour.
 
@@ -358,6 +358,8 @@ steps = P.Copies(P.Mark(sole, on=sand), prints)
 **A point of light** (2026-12-25, for C4's glare; not built). `P.PointSource(at, strength=1, color=)`, in space and on drawings: a star, a far lamp, a spark, a welding arc. It is as bright in the picture however near the camera is. `strength=1` is the brightest that stays a point, above that the camera's glare shows; `color=P.color_of(temperature=5800)` goes there. It lights nothing: a lamp stands beside it. `P.Star` is Manim's shape.
 
 **A value through stops** (built, for the 52nd, from C5-cinematic-3d's first form). `view.distance = P.stops({0: 42, 1.2: 43, 3.2: 82, 8: 53}, ratio=True)` is what a shot is, second by second: a value for whatever takes one, copies' formulas included; numbers, points and colours. It never swings past a stop, starts and ends at rest, and a stop outside the shot makes it begin or end in motion. Seconds are the film's, as in `.at(...)`, and a stop may be a moment of the script, `{0: 1, voice.cue("two"): 3, go.end + .5: 5}`; `time=` is another clock, `X.time() - row.late` for copies one after another. `ratio=True` goes by equal factors, for a distance or a size.
+
+**One shape into another** (2026-12-26). `P.Transform(a, b)` is a change inside the object (built, for the 52nd): while it goes on, `a` can be moved, turned and painted, a second change of its shape may begin, and what follows `a` goes by the outline as it is. `a.animate.become(b, match_center=True)` changes the shape where `a` stands (53rd). `P.Transform(a, b, as_one=True)` takes two drawings of many parts as one picture, and `same=[(place, place), "hand"]` says which places are the same in both, by points or by a name that both have; a picture on either side is taken so by itself. That holds for the whole family (`ReplacementTransform`, `Restore`, `.animate.become`). C2-shapes-svg builds it, for the 53rd or later. `P.GrowFromEdge(bar, P.DOWN, stretch=True)` grows a thing in that one direction only.
 
 **Axes, ticks, grids and curves in space** (2026-12-26). `P.ThreeDAxes(stroke_width=2.5)` and `P.Curve3D(f, stroke_width=3)` are drawn as lines, as wide on the screen from near and far, ticks square to the axis as it is seen; `thickness=.014` makes lit rods and tubes. `grid=True` or `("xy", "xz")`, then `ax.grid`; `smears=False` keeps a moving line sharp. The owner chose lines as what they are without a word: that is turned on in the landing whose Macs draw them (they are Vulkan's alone in the 52nd), and until then they are rods.
 
