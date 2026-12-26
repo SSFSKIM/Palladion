@@ -11,7 +11,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, Op, _Eval
+from palladion.expr import _EVAL, Expr, Op, _Eval, _sampled_value
 from palladion.ir import schema_fb as fb
 
 # The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
@@ -152,22 +152,25 @@ class _Start(_Eval):
 
     def at_start(self, e: Expr) -> np.float64:
         """`e`, its operands before it, so that a long sum is not a deep recursion."""
+        if (known := self.memo.get(id(e))) is not None:
+            return known
         done, stack = set(), [e]
-        while stack:
-            x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
-            if left:
-                stack.extend(left)
-                continue
-            done.add(id(x))
-            stack.pop()
-            if x.has_loop or id(x) in self.memo or id(x) in self.unknown:
-                continue
-            try:
-                self.value(x, None)
-            except _Unknown:  # which an arm not taken may be
-                self.unknown.add(id(x))
-        return self.value(e, None)
+        with np.errstate(all="ignore"):  # as the engine has it: no number, or without end
+            while stack:
+                x = stack[-1]
+                left = [a for a in x.args if id(a) not in done and id(a) not in self.memo and id(a) not in self.unknown]
+                if left:
+                    stack.extend(left)
+                    continue
+                done.add(id(x))
+                stack.pop()
+                if x.has_loop or id(x) in self.memo or id(x) in self.unknown:
+                    continue
+                try:
+                    self.value(x, None)
+                except _Unknown:  # which an arm not taken may be
+                    self.unknown.add(id(x))
+            return self.value(e, None)
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Time:
@@ -331,6 +334,15 @@ class _OfRow(_Start):
     def __init__(self, table, row: int) -> None:
         super().__init__()
         self.table, self.row = table, row
+        self.others: dict[tuple[int, int], _OfRow] = {(id(table), row): self}
+        self.known: dict[tuple[int, int], np.float64] = {}  # of its columns, by component, where they were worked out for all rows
+
+    def beside(self, table, row: int) -> _OfRow:
+        """Another row, or that of another table, which keeps what it has worked out as this one does."""
+        if (one := self.others.get((id(table), row))) is None:
+            one = self.others[id(table), row] = _OfRow(table, row)
+            one.others = self.others
+        return one
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Param and id(e) not in self.unknown:
@@ -339,8 +351,8 @@ class _OfRow(_Start):
             return super().value(e, frame)
         if e.args:
             at = self.value(e.args[0], frame)
-            return _OfRow(e.owner.table, int(np.clip(np.floor(at + 0.5), 0, e.owner.table.rows - 1))).read(e.owner.column, e.owner.component)
-        return (self if e.owner.table is self.table else _OfRow(e.owner.table, self.row)).read(e.owner.column, e.owner.component)
+            return self.beside(e.owner.table, int(np.clip(np.floor(at + 0.5), 0, e.owner.table.rows - 1))).read(e.owner.column, e.owner.component)
+        return self.beside(e.owner.table, self.row).read(e.owner.column, e.owner.component)
 
     def number(self) -> int:
         return self.row if self.table.numbers is None else int(self.table.numbers[self.row])
@@ -348,11 +360,13 @@ class _OfRow(_Start):
     def read(self, column: int, component: int) -> np.float64:
         if component in (ROW, NUMBER):
             return np.float64(self.row if component == ROW else self.number())
+        if (known := self.known.get((column, component))) is not None:
+            return known
         c = self.table.columns[column]
         if c.values is not None:
             return np.float64(c.values[self.row, component])
         if c.formula is not None:
-            return _OfRow(self.table, self.row).at_start(c.formula[component])
+            return self.at_start(c.formula[component])
         return np.float64(self.sampled(c)[component])
 
     def there(self) -> bool:
@@ -379,6 +393,62 @@ class _OfRow(_Start):
         return s.values[c.name][at * there + k]
 
 
+# What NumPy works out for many numbers at once to the same bits as for one.
+_AT_ONCE = {
+    Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: np.true_divide, Op.Neg: np.negative, Op.Sqrt: np.sqrt, Op.Abs: np.fabs,
+    Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Lt: lambda a, b: (a < b) * 1.0, Op.Le: lambda a, b: (a <= b) * 1.0, Op.Eq: lambda a, b: (a == b) * 1.0,
+    Op.Not: lambda a: (a == 0) * 1.0, Op.And: lambda a, b: ((a != 0) & (b != 0)) * 1.0, Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0,
+    Op.Select: lambda c, a, b: np.where(c != 0, a, b),
+}
+
+
+class _OfRows(_Start):
+    """`_OfRow` of many rows of a table at once: each value is an array of theirs, or one number that is the same for all. It raises
+    `_Unknown` where one of them alone would have to be asked."""
+
+    def __init__(self, rows: list[_OfRow]) -> None:
+        super().__init__()
+        self.rows, self.table = rows, rows[0].table
+
+    def value(self, e: Expr, frame) -> np.ndarray:
+        if id(e) in self.unknown:
+            raise _Unknown
+        if e.op == Op.Param:
+            return np.array([r.row if e.index == 0 else r.number() for r in self.rows], float)
+        if e.op == Op.Column:
+            if e.args or e.owner.table is not self.table:
+                raise _Unknown
+            return self.read(e.owner.column, e.owner.component)
+        if e.has_loop or e.op in (Op.LoopResult, Op.Field):
+            raise _Unknown
+        if e.op in (Op.Const, Op.Time, Op.Read):
+            return super().value(e, frame)
+        if (v := self.memo.get(id(e))) is None:
+            given = [self.value(a, None) for a in e.args]
+            if (rule := _AT_ONCE.get(e.op)) is not None:
+                v = rule(*given)
+            else:
+                one = (lambda x, e=e: _sampled_value(e.owner, e.index, x)) if e.op == Op.Sampled else _EVAL[e.op]
+                v = np.array([one(*row) for row in zip(*np.broadcast_arrays(*map(np.atleast_1d, given)))], float)
+                v = v if any(np.ndim(a) for a in given) else v[0]
+            self.memo[id(e)] = v
+        return v
+
+    def read(self, column: int, component: int) -> np.ndarray:
+        if component in (ROW, NUMBER) or self.table.columns[column].formula is None:
+            return np.array([r.read(column, component) if r.there() else np.nan for r in self.rows], float)
+        return self.at_start(self.table.columns[column].formula[component])
+
+    def tell(self, column: int, component: int) -> None:
+        """Has each row know its value of a formula's column, where they can be worked out at once."""
+        try:
+            values = np.broadcast_to(self.read(column, component), len(self.rows))
+        except (_Unknown, RecursionError):
+            return
+        for r, v in zip(self.rows, values):
+            r.known[column, component] = np.float64(v)
+
+
 class _Rows:
     """The rows that a child of a Copies is drawn for as the scene starts, some of many: of each its values, how much larger a
     surface is there, and the way it stands, or None where the authored values do not say. `over`: where the Copies does."""
@@ -391,8 +461,14 @@ class _Rows:
         self.rows: list[tuple[_OfRow, float]] = []
         self.stand: list[np.ndarray | None] = []
         self.over = over
-        for r in some:
-            of = _OfRow(table, int(r))
+        every = [_OfRow(table, int(r)) for r in some]
+        if len(every) > 1:
+            many = _OfRows(every)
+            for at in sorted({names.index(by[word]) for word in ("shown", "which", "size", "turn", "place") if by[word] is not None}):
+                if table.columns[at].formula is not None:
+                    for k in range(table.columns[at].width):
+                        many.tell(at, k)
+        for of in every:
 
             def value(word: str, otherwise: tuple) -> list[float]:
                 if by[word] is None:

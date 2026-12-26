@@ -56,6 +56,11 @@ class Package {
     std::shared_ptr<const expr::Lowered> lowered;
     std::uint32_t structure = 0;  // its place in structures()
     std::uint64_t operations = 0;
+    // Its constants and, from word `headers` on, the headers of the sampled functions it reads (expr/columns.h), whose samples
+    // these are, one copy for all of the package's formulas.
+    std::vector<std::uint32_t> constants;
+    std::uint32_t headers = 0;
+    std::vector<std::shared_ptr<const std::vector<std::uint32_t>>> functions;
     std::string error;            // it cannot be lowered: a node that needs it refuses by this
   };
   static std::shared_ptr<const Package> open(std::span<const std::shared_ptr<const eval::RowAsk>> asks);
