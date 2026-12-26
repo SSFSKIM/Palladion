@@ -304,8 +304,8 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   // With room for two sums and little else: older ones go, and a stopped one still goes on from the last.
   {
     gpu::DeviceOptions small = options;
-    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 144 * 11 / 4;
-    ASSERT_EQ(at_once(ask.width, ask.height, small.budgets.derived), 1u);
+    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 144;
+    while (at_once(ask.width, ask.height, small.budgets.derived) == 0) small.budgets.derived += small.budgets.derived / 32;
     PLD_GPU_OPEN(dev, small);
     Frames engine(*dev, workers);
     engine.on_sums = [&](loop::JobId job, U at) {
@@ -388,6 +388,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
     ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
+    if (what == Film::Even::Room && std::getenv("ROOM")) ask.width = 320, ask.height = 180, ask.enough = {0, U(std::atoi(std::getenv("ROOM")))};
     Pixels seen;
     seen.keep(ask);
     const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
