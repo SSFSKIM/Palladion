@@ -194,21 +194,21 @@ uint writeWhile(ShareChanges* c, uint* points, uint* first, inout Arriving light
         if (all > 0.0) {
             uint place;
             InterlockedAdd(c->taken[0], 1u, place);
-            if (place >= c->furtherRoom) return next;  // the frame is drawn again
+            all += lasts;
+            if (place >= c->furtherRoom) continue;  // the frame is drawn again, with room for all that ask, so every one is counted
             const uint word = c->further + place * kFurtherStride;
             to = points + (word + 1u);
-            points[word] = asuint(lasts / (all + lasts));
+            points[word] = asuint(lasts / all);
             writeArriving(to, now, 0u);
             for (uint j = 0u; j < 4u * lamps; ++j) to[kArrivingWords + j] = first[kArrivingWords + j];
             if (last != 0u) points[last + 1u + kNextWord] = word;
             else next = word;
             last = word;
         } else {
-            light = now;
+            light = now, all = lasts;
         }
         [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
             if (j < lamps && (named >> (8u * j) & 255u) == v.lamp) writeArrivingShare(to, j, share);
-        all += lasts;
     }
     return next;
 }

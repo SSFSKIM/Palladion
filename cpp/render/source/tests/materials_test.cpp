@@ -896,6 +896,35 @@ TEST_F(Materials, AShadowThatGoesPastIsSmearedInItsOwnTones) {
   EXPECT_LT(between, smeared / 50);
 }
 
+TEST_F(Materials, AShadowThatHardlyMovesIsDrawnAsOneThatStands) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  // The wide soft shadow of a card that goes a third of a pixel within the shutter. What few rays tell of so small a change differs from a
+  // pixel to the next, and must not tear the edges between the colours.
+  std::array<Pictures, 2> out;
+  for (const bool moves : {false, true}) {
+    Ask ask{.moves = true, .steps = moves ? 4u : 1u, .frames = 1, .two_views = moves};
+    ask.more = [&](eval::test::Package& s, U hills, U card) {
+      const double way = moves ? 0.04 : 0;
+      const U sun = in_soft_shadow(s, {-0.6, -0.8, 1.6}), over = U(s.pkg->composition->nodes.size()) - 1;
+      s.tween(over, P::Translation, s.t().root, constant({-0.6 - way / 2, -0.8, 1.6}), constant({-0.6 + way / 2, -0.8, 1.6}));
+      const U shader = s.shader(At::PaintedSurface, "Halves", kLook);
+      s.shader_of(shader).lamps = {sun};
+      s.shader_value(shader, "least", {0.35});
+      for (const U n : {hills, card}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    };
+    ASSERT_NO_FATAL_FAILURE(draw(ask, out[moves]));
+  }
+  std::size_t edge = 0, other = 0;
+  for (std::size_t k = 0, each = out[0].at(0).size() / (kWide * kHigh); k + 2 < out[0][0].size(); k += each) {
+    const std::uint8_t *a = out[0][0].data() + k, *b = out[1].at(0).data() + k;
+    const int off = std::max({std::abs(int(a[0]) - int(b[0])), std::abs(int(a[1]) - int(b[1])), std::abs(int(a[2]) - int(b[2]))});
+    edge += a[2] > 40 && a[2] < 215, other += off > 100;
+  }
+  std::printf("[materials] %zu pixels at the edges, %zu of another colour under a shadow that hardly moves\n", edge, other);
+  EXPECT_GT(edge, 40u);
+  EXPECT_LE(other, 8u);
+}
+
 TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
   if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
   for (const bool two_views : {false, true}) {

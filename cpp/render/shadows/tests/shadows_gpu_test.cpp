@@ -891,8 +891,8 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
     const CastLamp l = cast_lamp(lamps[0], 0);
     double most = 0, mean = 0, over = 0;
     U changing = 0, wrong = 0, still = 0, unseen = 0;
-    for (U y = 2; y < 360; y += 5)
-      for (U x = 2; x < 640; x += 5) {
+    for (U y = 7; y < 355; y += 5)
+      for (U x = 7; x < 635; x += 5) {
         const std::size_t k = std::size_t(y) * 640 + x;
         const auto at = place(*w.ask, x, y);
         if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;  // a plate
@@ -911,10 +911,20 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
         unseen += missed;
         if (missed) continue;
         ++changing;
-        const U word = w.changed[2 * k];
-        const double least = word >> 19 & 1 ? 0 : sum - (word & 127) / 127., most_of_it = word >> 20 & 1 ? 1 : sum + (word >> 7 & 127) / 127.;
-        const double turning = (word >> 14 & 31) / 31.;
-        const double off = std::max(std::abs(low - least), std::abs(high - most_of_it));
+        // What much goes past is told by the pixel itself; of the rest its neighbours' mean, as who reads it has it (painted_points.slang, Goes).
+        double down = 0, up = 0, turning = 0;
+        bool none = false, all = false;
+        for (int n = 0; n < 9; ++n) {
+          const U word = w.changed[2 * (k + std::size_t(n % 3 - 1) * 3 + std::size_t(n / 3 - 1) * 3 * 640)];
+          const double d = (word & 127) / 127., u = (word >> 7 & 127) / 127.;
+          if (n == 4 && d + u >= .5) {
+            down = d, up = u, turning = (word >> 14 & 31) / 31., none = word >> 19 & 1, all = word >> 20 & 1;
+            break;
+          }
+          down += d / 9, up += u / 9, turning += (word >> 14 & 31) / 31. * (d + u) / 9;
+          if (n == 8) turning /= std::max(down + up, 1e-6);
+        }
+        const double off = std::max(std::abs(low - (none ? 0 : sum - down)), std::abs(high - (all ? 1 : sum + up)));
         mean += off, most = std::max(most, off), wrong += off > .15;
         over += std::abs(std::clamp(6 * ((low + high) * sum - squares - low * high) / ((high - low) * (high - low)), 0., 1.) - turning);
       }
