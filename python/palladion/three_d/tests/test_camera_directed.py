@@ -235,3 +235,27 @@ def test_who_asks_for_a_lens_over_solids_is_told_what_to_do_instead() -> None:
         said(s.camera)
         with pytest.raises(DiagnosticError, match="have no lens yet. Put a picture that is soft already behind them"):
             s.to_wire()
+
+
+@pytest.mark.parametrize("over", [(0, 1, .4), (0, .2, 1), (.05, 0, 1)])
+def test_a_turn_is_the_same_however_far_the_things_are(poses, over) -> None:
+    """From one direction to another only those count, straight overhead too, where the way that is up turns with it."""
+    def frames(a, b):
+        s = P.Scene(fps=10)
+        s.add(P.Sphere(radius=.1).shift((3, 0, 0)))
+        s.camera.set(at=(0, 0, 0), look_at=tuple(a * v for v in over))
+        s.play(s.camera.animate(run_time=2, rate_func=P.linear).set(look_at=(.03 * b, -b, .9 * b)))
+        s.wait(.2)
+        return poses(s, 0, 4, 8, 10, 12, 16, 20)[1]
+
+    even = frames(5 / np.linalg.norm(over), 5 / np.hypot(np.hypot(.03, 1), .9))
+    assert frames(200, .01) == pytest.approx(even, abs=2e-3)
+
+
+def test_a_turn_to_the_other_side_goes_through_the_camera_however_near_that_is() -> None:
+    s = P.Scene(fps=10)
+    s.add(P.Sphere(radius=.1).shift((3, 0, 0)))
+    s.camera.set(at=(0, 0, 0), look_at=(0, 200, 0))
+    s.play(s.camera.animate.set(look_at=(0, -.01, 0)))
+    with pytest.raises(DiagnosticError, match="straight through"):
+        s.to_wire()
