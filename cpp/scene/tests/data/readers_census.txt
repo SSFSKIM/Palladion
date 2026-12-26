@@ -7,6 +7,8 @@
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 # C3 names: names.cpp and sight.cpp read the world transforms of the camera, of surfaces and of what a name leads to, at the build alone, from
 # evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there.
+# C5 (schema 68): the camera's world and a surface's, as W9 has them, for whether the camera is in what shuts a space in; writer.cpp's
+# two are fields of a Closed3, which keeps one.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
 cpp/eval/src/color_range.cpp 0
@@ -19,7 +21,7 @@ cpp/eval/src/expr_path.cpp 0
 cpp/eval/src/expr_program.cpp 0
 cpp/eval/src/finish.cpp 1
 cpp/eval/src/frame_of.cpp 0
-cpp/eval/src/frame_snapshot.cpp 41
+cpp/eval/src/frame_snapshot.cpp 43
 cpp/eval/src/glyph_nodes.cpp 0
 cpp/eval/src/lattice_lines.cpp 0
 cpp/eval/src/lights.cpp 2
@@ -67,5 +69,5 @@ cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
 cpp/scene/src/view_forms.cpp 15
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 49
+cpp/scene/src/writer.cpp 51
 cpp/scene/src/writer.h 0

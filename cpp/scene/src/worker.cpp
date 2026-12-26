@@ -180,6 +180,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
       (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
        !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
     return "trail";
+  if (!same(a.geometry.along, b.geometry.along)) return "samples";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -348,6 +349,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (!same(x.geometry.along, y.geometry.along)) return at + "samples";
     if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
         (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
          x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
@@ -455,6 +457,7 @@ struct Worker::State {
   bool stretch_bound = true;
   bool formulas = true;
   bool memo_gate = true;
+  bool all_light = false;
   double layer_least = 0;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
@@ -479,7 +482,7 @@ struct Worker::State {
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
         time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
-        memo_gate(options.memo_gate), layer_least(options.layer_least) {
+        memo_gate(options.memo_gate), all_light(options.all_light), layer_least(options.layer_least) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -867,7 +870,7 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop) + (s_->opening_run.capacity() + s_->joined.capacity()) * sizeof(std::uint32_t);
-  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(h->held3[0]) + h->inside3.capacity() * sizeof(h->inside3[0]) + h->held_cards.capacity() * sizeof(h->held_cards[0]);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
   if (s_->layers) out.fixed += s_->layers->bytes();
   if (s_->cards) out.fixed += s_->cards->bytes();
@@ -911,6 +914,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
+  ctx.all_light = all_light;
   if (stand.any()) ctx.stand = &stand;
   ctx.opens = opens;
   ctx.opening = [&] { return &opening_view; };
@@ -1067,6 +1071,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.held3 = hold->held3;
+    ctx.inside3 = hold->inside3;
     ctx.held_cards = hold->held_cards;
     ctx.resident_view = &resident;
     ctx.kept = kept;
@@ -1079,6 +1084,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;
     ctx.stretch_bound = s.stretch_bound;
+    ctx.all_light = s.all_light;
     ctx.full = full;
     ctx.clock = &s.clock;
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);

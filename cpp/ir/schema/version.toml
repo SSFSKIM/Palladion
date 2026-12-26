@@ -75,5 +75,8 @@
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 # 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
 #     BakedTrackData.first and jumps.
-version = 73
-fingerprint = "2bbad7df34d44c515d1562426d014d7b02fc56f3bf04e5867abf868bca591d2e"
+# 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
+#     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
+#     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
+version = 74
+fingerprint = "698b61354546f150968803160af8a36adde83398c74c54d719dda28a9ef6019d"

@@ -6,6 +6,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/inside.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -505,7 +506,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     for (const std::uint32_t i : *scene.effects())
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
-  std::size_t automatic_node = 0;
+  std::size_t automatic_node = 0, camera_node = 0;
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   std::vector<char> opened(nodes.size(), 0);   // under a node that names a Cutter
@@ -519,7 +520,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
     const Place place = Place::of(e.world);
     if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
-      has_camera = true;
+      has_camera = true, camera_node = i;
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
       Camera& c = world.camera;
       c.place = place;
@@ -749,6 +750,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  for (Body& body : world.bodies) {  // one that shuts the camera in is seen from within
+    const eval::EvaluatedNode &e = now.nodes[body.node], &c = now.nodes[camera_node];
+    const schema::Surface& surface = *nodes.Get(body.node)->kind_as_Surface();
+    eval::Bounds box = e.local_bounds;
+    if (surface.closed_box() && surface.closed_box()->size())
+      for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = surface.closed_box()->Get(k), box.max[k] = surface.closed_box()->Get(k + 3);
+    if (!body.double_sided && surface.closed())
+      body.double_sided = eval::holds_eye(box, e.world, eval::eye_box(c, c.world, nodes.Get(std::uint32_t(camera_node))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()}));
+  }
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();

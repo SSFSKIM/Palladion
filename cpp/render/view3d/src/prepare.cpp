@@ -374,9 +374,10 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
-                   uint32_t width, uint32_t height, bool darkened) {
+                   uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
-  const bool around = darkened || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool apart = lit_apart(s);
+  const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -389,7 +390,15 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
     }
+    a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);
+    if (!apart) continue;
+    for (size_t c = 0; c < 3; ++c) {
+      if (sky.apart != 0)
+        for (auto [to, k] : {std::pair{a.overhead, 0}, {a.horizon, 1}, {a.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
+      if (fill.apart != 0) a.fill[c] = float(double(fill.mirrored[c]) * exposure);
+    }
+    p.glints.push_back(a);
   }
   const uint32_t cards = uint32_t(s.cards.size());
   p.record_count = p.planes() + cards + uint32_t(p.glyphs.size());
@@ -559,14 +568,15 @@ void add_mean_light(PreparedView& p) {
         break;
       }
   p.steps.push_back(mean);
-  if (!p.around.empty()) {
+  for (std::vector<AroundLight>* of : {&p.around, &p.glints}) {
+    if (of->empty()) continue;
     using Words = std::array<float, sizeof(AroundLight) / 4>;
     std::array<double, sizeof(AroundLight) / 4> sum{};
-    for (const AroundLight& a : p.around)
+    for (const AroundLight& a : *of)
       for (size_t k = 0; k < sum.size(); ++k) sum[k] += std::bit_cast<Words>(a)[k];
     Words all;
     for (size_t k = 0; k < sum.size(); ++k) all[k] = float(sum[k] / p.steps3d);
-    p.around.push_back(std::bit_cast<AroundLight>(all));
+    of->push_back(std::bit_cast<AroundLight>(all));
   }
   p.records.resize(p.records.size() + p.record_count);
   std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
@@ -592,7 +602,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draw) p.entities.push_back(0);
   write_surfaces(p, s, kept);
-  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around != nullptr);
+  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around.get());
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
 }
@@ -758,6 +768,11 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool lit_apart(const scene::Scene3& s) {
+  const auto apart = [](const auto& v) { return v.apart != 0; };
+  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
+}
+
 abi::Place place_of(const scene::Pose& pose) {
   abi::Place p{};
   for (int c = 0; c < 3; ++c)
@@ -770,7 +785,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
-  for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
+  for (const scene::SurfaceMap& m : d.maps)
+    if (m.kind <= schema::SurfaceMapKind::Cut) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
@@ -788,8 +804,9 @@ abi::Look look_of(const scene::Draw3& d) {
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
-  l.params[0] = mat.metalness;
+  l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
+  l.meta[1] = d.casts_shadows ? kCasts : 0;
   return l;
 }
 
@@ -924,7 +941,7 @@ Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t h
 
 std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uint32_t steps3d) {
   std::vector<Surface> out;
-  if (std::ranges::none_of(s.runs, [](const scene::Scene3::Placed& p) { return p.run->formula; })) return out;
+  if (std::ranges::none_of(s.runs, [](const scene::Scene3::Placed& p) { return p.run->formula || p.run->sampled; })) return out;
   uint32_t group = 0;
   for (const exprnodes::Group& g : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : g.members) {
@@ -937,6 +954,15 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
     }
     ++group;
   }
+  for (const shapes::Group& g : shapes::groups_of(s)) {
+    for (const shapes::Member& m : g.members) {
+      const scene::Shape& of = *s.draw(m.draw).shape;
+      if (m.layout.steps != 1 && m.layout.steps != steps3d) throw std::invalid_argument("tier1.draws[" + std::to_string(m.draw) + "]: the mesh's moments disagree with the shutter's steps");
+      if (of.triangles > UINT32_MAX / 3) throw std::invalid_argument("tier1.draws[" + std::to_string(m.draw) + "]: more triangles than are numbered");
+      out.push_back({m.draw, {}, group, m.offset, m.layout, of.mesh, 3 * of.triangles});
+    }
+    ++group;
+  }
   std::ranges::sort(out, {}, &Surface::draw);
   return out;
 }
@@ -946,7 +972,8 @@ bool DrawList::takes_films(const scene::Scene3& s) {
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;
-  const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1);
+  const bool still = d.model.size() == 1 && (d.kind != scene::Draw3::Kind::Kernel || exprnodes::leaf_steps(d.kernel) == 1) &&
+                     (d.kind != scene::Draw3::Kind::Shape || shapes::steps_of(*d.shape) == 1);
   const bool film = films_taken && still && !d.shader && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
   if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return film ? Part::OtherFilm : Part::Others;
   return d.glass ? film ? Part::GlassFilm : Part::Glass : film ? Part::FadingFilm : Part::Fading;
@@ -973,8 +1000,8 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
   for (const Surface& surface : l.surfaces) l.surface_groups = std::max(l.surface_groups, surface.group + 1);
   std::array<std::vector<uint32_t>, size_t(Part::OtherFilm) + 1> parts;
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
-    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
-    l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
+    const bool made = d.kind != scene::Draw3::Kind::Mesh;  // its vertices are, for this frame
+    l.meshes.push_back(made ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
     l.parts_.push_back(l.part(d)), l.flags.push_back(chunk_flags(d));
     if ((l.flags.back() & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
@@ -982,7 +1009,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
       using Kind = Copied::Kind;
       l.rows_.resize(s.draw_count), l.rows_[i] = rows;
       l.copied.push_back({i, rows, d.translucent ? (d.glass ? Kind::Glass : Kind::Fading) : l.images(i) == Images::Holes ? Kind::Holes : Kind::Opaque});
-    } else if (!d.copied && (!formula || l.surface(i))) {
+    } else if (!d.copied && (!made || l.surface(i))) {
       parts[size_t(l.parts_.back())].push_back(i);
     }
   });
@@ -1001,7 +1028,7 @@ bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws) const 
     const uint32_t draw = first + uint32_t(i);
     if (rows_of(d) != (rows_.empty() ? 0 : rows_[draw])) return false;
     if (part(d) != parts_[draw] || chunk_flags(d) != flags[draw] || d.entity != entities[draw]) return false;
-    if (d.kind == scene::Draw3::Kind::Kernel ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
+    if (d.kind != scene::Draw3::Kind::Mesh ? meshes[draw] != ir::Hash{} : d.mesh != meshes[draw]) return false;
   }
   return true;
 }
@@ -1039,6 +1066,8 @@ namespace {
 // How long one of the camera's own units is along its axis, in the scene's.
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
+
+double unit_ahead(const scene::CameraStep& c) { return unit_ahead(inverse(of(c.view_from_world))); }
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
   const M4 inv = inverse(of(c.view_from_world));

@@ -132,8 +132,15 @@ class RenderSettings(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # RenderSettings
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def RenderSettingsStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -164,6 +171,9 @@ def RenderSettingsAddMovingPlaces(builder, movingPlaces):
 
 def RenderSettingsAddEdges(builder, edges):
     builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(edges), 0)
+
+def RenderSettingsAddLightSamples(builder, lightSamples):
+    builder.PrependUint32Slot(10, lightSamples, 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()

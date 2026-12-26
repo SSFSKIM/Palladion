@@ -49,6 +49,9 @@ table RenderSettings {
   // empty, a picture of a master preset has "every", and videos and all other pictures "samples": who looks at a film sees its own
   // edges. Vulkan's frame loop alone knows them.
   edges: string;
+  // Not 0: a 3D picture with all of its light, each way of it followed to its end, by so many samples a pixel (cpp/render/traced).
+  // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
+  light_samples: uint;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.

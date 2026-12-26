@@ -24,6 +24,7 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -102,6 +103,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);
@@ -415,7 +417,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
     for (const char* kind : {kSurfaces, kDrawnSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
@@ -428,7 +430,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
     capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
-    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
+    capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }
 
@@ -462,6 +464,8 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+  const scene::Scene3* scene = desc->scene3.get();
+  if (auto samples = scene ? shapes::Residents::of(store, {&scene, 1}, resources, meshes.blobs, false) : nullptr) producers.shapes = shapes::FrameData::make(*scene, std::move(samples));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);
 }
