@@ -20,7 +20,7 @@
 //   csTogether        all of them in one, as a stored view
 //
 // A pixel asks few places, and those of 4 x 4 pixels together are an even set (Lens's `where`): what is soft is the mean of the
-// pixels about, which has all of them. That mean makes a disc wider, so the view keeps discs that are smaller by as much (keptOf).
+// pixels about, which has all of them. That mean makes a disc wider, so the places are spread over one that is smaller by as much (lensOf).
 // What is in focus has discs of a few pixels at most, too small for such a mean, and a pixel's own places are too few for a thin
 // bright line: they'd be other ones in each pixel, and the line a comb. So there it goes the other way round: each pixel of the
 // view gives its light to the pixels that its small disc and its short way while the shutter is open cover, by how much of each,
@@ -133,14 +133,12 @@ int2 boundsAt(uint l) { const uint h = whole().y; return int2(0, h - (h >> (l - 
 
 // ---- how soft ----
 // The mean over 4 x 4 pixels makes a disc wider: its square by 6, or less where the thing is nearly sharp and the mean is of
-// fewer. The view keeps discs less that, and the thing itself has `wholeOf` it. A mean of every 2nd or 4th pixel adds more yet.
+// fewer. So the places lie on a disc less that. A mean of every 2nd or 4th pixel adds more yet.
 static const float kLeast = 0.3;
 static const float kLess[3] = { 0.0, 21.0, 101.0 };
-float wholeOf(float c) { return c * sqrt(1.0 + 6.0 / (c * c + kLeast)); }
 float keptOf(float c) { const float a = c * c, b = a - kLeast - 6.0; return sign(c) * sqrt(max(0.5 * (b + sqrt(b * b + 4.0 * kLeast * a)), 0.0)); }
 float tight<let step : uint>(float c) { if (step == 0u) return c; const float s = sqrt(max(c * c - kLess[step], 0.0)); return c < 0.0 ? -s : s; }
-float4 tight<let step : uint>(float4 c) { if (step == 0u) return c; return sign(c) * sqrt(max(c * c - kLess[step], 0.0)); }
-float loose<let step : uint>(float c) { return step == 0u ? c : sign(c) * sqrt(c * c + kLess[step]); }
+float lensOf<let step : uint>(float c) { return tight<step>(keptOf(c)); }
 float discAt(float distance) { return discOf(float2(lens()->kr, lens()->focus), distance); }
 
 // ---- from a place of the lens and a moment ----
@@ -173,10 +171,12 @@ float4 wayAt(uint2 at, uint layer) {
     const uint3 w = refs()->ways[layer * lens()->size.x * lens()->size.y + at.y * lens()->size.x + at.x].packed;
     return float4(unpackHalf2(w.x), unpackHalf2(w.y));
 }
-// The same over the discs that the view keeps: what the lens does goes by the kept disc, and what the motion does by the thing's own
-// place, which for what stands about `mid` is so much farther on.
-float farther<let step : uint>(float c) { return wholeOf(loose<step>(c)) - c; }
-Line keptLine<let step : uint>(Line l, float2 o, float mid) { l.a += (l.b - o) * farther<step>(mid); return l; }
+// The places lie on a smaller disc than the thing's (lensOf), and the line is one of true discs, for by those its things stand where they stand, however
+// far they go for a px of disc. So the lens's part of it is too long, which for what stands about `mid` is as much everywhere, and is put right where
+// something is met (putRight).
+float2 tooFar<let step : uint>(float2 o, float c) { return o * (c - lensOf<step>(c)); }
+Line shorter<let step : uint>(Line l, float2 o, float mid) { l.a -= tooFar<step>(o, mid); return l; }
+float2 putRight<let step : uint>(float2 at, float2 o, float c, float mid) { return clamp(at + tooFar<step>(o, mid) - tooFar<step>(o, c), 0.01, float2(lens()->size) - 0.01); }
 
 // ---- the view as the walk reads it ----
 static const float kNone = 0.004;  // of a pixel: as good as none of it
@@ -191,7 +191,7 @@ void put(int2 at, float4 near, float4 far, float2 discs, uint2 sets, float4 mirr
     written()->near.Store(at, near);
     written()->far.Store(at, far);
     if (lens()->drawn != 0u) { written()->near.Store(at + below().xy, nearDrawn); written()->far.Store(at + below().xy, farDrawn); }
-    written()->discs.Store(at, float4(keptOf(near.a > kNone ? discs.x : discs.y), keptOf(discs.y), near.a, apart ? mirrored.a : 0.0));
+    written()->discs.Store(at, float4(near.a > kNone ? discs.x : discs.y, discs.y, near.a, apart ? mirrored.a : 0.0));
     written()->sets.Store(at, near.a > kNone ? sets : sets.yy);
 }
 uint setOf(uint triangle) { return setsOf(refs()->posed)[drawIn(refs()->chunks, triangle)]; }
@@ -460,7 +460,7 @@ void csTakePane(uint3 i : SV_DispatchThreadID) {
             drawn.a -= light.a; light.a = takes;
         }
         if ((r->panes & kPaneMirrors) != 0u) light.rgb = max(light.rgb + turnedMean<true>(at), 0.0);
-        disc = keptOf(lens()->middle.x * depthOf(near.x, r->posed->range) + lens()->middle.y);
+        disc = lens()->middle.x * depthOf(near.x, r->posed->range) + lens()->middle.y;
         set = setsOf(r->posed)[drawOf(near.y)];
         there = 1.0;
         if ((r->panes & kPaneThings) != 0u && r->paneWhose.Load(at) >> 16u == drawOf(near.y) + 1u) mirrors = 1.0;
@@ -516,8 +516,8 @@ void csOwn(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint k : SV_
         const float4 d = r->discs.Load(int3(i.xy, 0));
         float least = 1e4, most = 0.0, shows = 1e4, focus = -1.0;
         if (d.z > kNone) {
-            const float size = abs(wholeOf(d.x));
-            if (size > kSharp) least = most = abs(d.x);
+            const float size = abs(d.x);
+            if (size > kSharp) least = most = abs(keptOf(d.x));
             if (size < kSoft) focus = size;
             shows = d.x;
         }
@@ -529,10 +529,10 @@ void csOwn(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint k : SV_
         }
         if (g.pane != 0u) {}
         else {
-            const float size = abs(wholeOf(d.y));
+            const float size = abs(d.y), kept_ = abs(keptOf(d.y));
             if (size < kSoft) focus = max(focus, size);
-            if (d.z < 0.996) { shows = min(shows, d.y); if (size > kSharp) { least = min(least, abs(d.y)); most = max(most, abs(d.y)); } }
-            else if (size > kSharp) InterlockedMin(sharedHidden, keyOf(abs(d.y)));
+            if (d.z < 0.996) { shows = min(shows, d.y); if (size > kSharp) { least = min(least, kept_); most = max(most, kept_); } }
+            else if (size > kSharp) InterlockedMin(sharedHidden, keyOf(kept_));
         }
         InterlockedMax(sharedFocus, keyOf(focus));
         InterlockedMin(sharedLeast, keyOf(least));
@@ -592,18 +592,21 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
     for (uint j = 0; j < n; ++j) {
         Go go = own[j];
         go.first += 0.3; go.last -= 0.3;
-        const uint moments = bends(go.set) ? 5u : clamp(posesIn(go.set) == 0u ? 1u : posesIn(go.set), 1u, 9u);
-        float2 lo = 1e6, hi = -1e6;
-        for (uint m = 0; m < max(moments, 2u); ++m) {
+        const uint moments = bends(go.set) ? 5u : clamp(posesIn(go.set), 1u, 9u);
+        float2 lo = 0.0, hi = 0.0, turns = 0.0;  // the last: how much farther another place of the tile goes
+        for (uint m = 0; m < moments; ++m) {
             const float t = float(m) / float(max(moments, 2u) - 1u);
-            Line l;
-            if (bends(go.set)) l = bentLine(go.way, t, middle, float2(0)); else l = lineOf(go.set, t, middle, float2(0));
+            if (bends(go.set)) { const float2 by = onWay(go.way.xy, go.way.zw, 2.0 * t - 1.0); lo = min(lo, by); hi = max(hi, by); continue; }
+            if (moments == 1u) break;
+            const PoseRows r = poseAt(rowsOf(refs()->posed), go.set, t);
+            turns = max(turns, 0.5 * float(kTile) * float2(abs(r.x.x) + abs(r.x.y), abs(r.y.x) + abs(r.y.y)));
             for (uint e = 0; e < 2u; ++e) {
-                const float2 by = clamp(middle - (l.a + l.b * wholeOf(clamp(e == 0u ? go.first : go.last, -400.0, 400.0))), -8192.0, 8192.0);
+                const float deep = lens()->depth.x + lens()->depth.y * (clamp(e == 0u ? go.first : go.last, -400.0, 400.0) / lens()->kr + lens()->focus);
+                const float2 by = clamp(goes(r, middle, deep).xy - middle, -8192.0, 8192.0);
                 lo = min(lo, by); hi = max(hi, by);
             }
         }
-        const float2 more = 0.1 * (abs(lo) + abs(hi)) + (bends(go.set) ? kAlike : 0.0), far = max(abs(lo - more), abs(hi + more));
+        const float2 more = 0.02 * (hi - lo) + turns + (bends(go.set) ? kAlike : 0.0), far = max(abs(lo - more), abs(hi + more));
         go.box = float4(lo - more, hi + more);
         go.moves = length(hi - lo);
         reach = max(reach, max(abs(go.first), abs(go.last)) + max(far.x, far.y));
@@ -613,7 +616,7 @@ void csGoes(uint3 i : SV_DispatchThreadID) {
     InterlockedMax(r->state->reach, asuint(reach));
 }
 // How far anything is looked for, px.
-static const float kReach = 256.0;
+static const float kReach = 512.0;
 // A small disc over the pixels, by its size: a pixel d away from its middle has as much of it as saturate(x + 0.5 - |d|) y. And a way's length there.
 float2 smallOf(float size) {
     const float at = min(size / kSmallMost, 1.0) * float(kSmall - 1u);
@@ -771,7 +774,7 @@ static const float kSlack = 0.25;  // of a cell: how far from the line a thing m
 // The next thing that the line meets beyond `c`, by cells, large ones first; what lies nearer than `gone` has been counted. At the last
 // level a cell's bounds are its own two discs.
 static uint gSteps = 0u, gWalks = 0u;  // trial
-bool next<let step : uint>(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone, float stop, out Met m) {
+bool next(In4 discs, In4 bounds, Way w, inout float c, inout uint l, float gone, float stop, out Met m) {
     m = {};
     ++gWalks;
     const bool2 right = w.o > 0.0;  // as c falls, the place moves against o
@@ -783,7 +786,7 @@ bool next<let step : uint>(In4 discs, In4 bounds, Way w, inout float c, inout ui
         const int2 at = int2(floor((w.px + w.o * c - back) / size));
         const float2 to = ((float2(at) + half) * size - w.px) * w.per;  // where the way leaves the cell
         const float end = min(max(to.x, to.y), c) - w.eps, slack = kSlack * 1.4 * least + 0.3;
-        const float4 x = leaf ? discs.Load(int3(levelAt(l) + at, 0)) : bounds.Load(int3(boundsAt(l) + at, 0)), b = tight<step>(leaf ? x.xxyy : x);
+        const float4 x = leaf ? discs.Load(int3(levelAt(l) + at, 0)) : bounds.Load(int3(boundsAt(l) + at, 0)), b = leaf ? x.xxyy : x;
         const bool near = b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far = b.z >= end && b.w <= c + slack;
         if (near || far) {
             if (leaf) { m = { at, l, near, near ? b.x : b.z, near ? x.z : 1.0, end }; return true; }
@@ -804,14 +807,14 @@ float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, 
     Refs* r = refs();
     const bool mirrors = things && (r->panes & kThings) != 0u;
     apart = 0.0; drawn = 0.0;
-    const uint l = uint(clamp(int(0.5 + log2(max(spread * abs(c), 1.0))), 0, int(kLevels) - 2));
+    const uint l = uint(clamp(int(0.5 + log2(max(spread * abs(lensOf<step>(c)), 1.0))), 0, int(kLevels) - 2));
     const float size = float(1u << l), slack = kSlack * size + 0.3;
     if (near) {
         const uint2 all = whole();
         const float2 on = float2(levelAt(l)) + clamp(at / size, float2(0.5), float2(all >> l) - 0.5), uv = on / float2(all.x + all.x / 2u, all.y);
         const SamplerState between = r->between;
         const float4 v = r->discs.SampleLevel(between, uv, 0.0);
-        if (abs(tight<step>(v.x) - c) < slack) {
+        if (abs(v.x - c) < slack) {
             const float by = 1.0 / max(v.z, 1e-3);
             if (mirrors && v.w > kApart) apart = float4(r->apart.SampleLevel(between, uv, 0.0).rgb * by, v.w);
             if (shown) drawn = r->near.SampleLevel(between, (on + float2(below().xy)) / sheet(), 0.0) * by;
@@ -829,14 +832,14 @@ float4 lightOf<let step : uint, let things : bool, let shown : bool>(bool near, 
     return float4(n.rgb / max(n.a, 1e-3), 1.0);
 }
 // What bends, met on its group's way at `at`: where the line meets it on its own, or false: it isn't there.
-bool bent(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack) {
+bool bent<let step : uint>(uint set, float2 px, float2 o, float moment, uint layer, DescriptorHandle<Texture2D<uint2>> sets, In4 discs, inout Met m, inout float2 at, float slack) {
     const float2 size = float2(lens()->size);
     for (uint turn = 0; turn < 3u; ++turn) {
         const float2 q = clamp(at, 0.01, size - 0.01);
         const int3 on = int3(int2(q), 0);
         if (sets.Load(on).x != set) return m.l > 0u && turn == 0u;  // a smaller copy's cell may hold it beside the pixel
         const float4 way = wayAt(uint2(on.xy), layer);
-        const float2 to = px + o * m.hit - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
+        const float2 to = px + o * lensOf<step>(m.hit) - onWay(way.xy, way.zw, 2.0 * moment - 1.0);
         if (all(abs(to - q) < 0.5)) {
             if (turn > 0u) {
                 const int3 cell = int3(levelAt(m.l) + (int2(q) >> m.l), 0);
@@ -883,7 +886,7 @@ bool mirroredAt<let step : uint, let pane : bool>(float2 h, float2 px, float2 o,
         if (k > 0u && (any(at < 0.0) || any(at >= size) || !alike(whose.Load(t), mine))) { lost = true; return false; }
         const uint4 w = places.Load(t);
         u = unpackHalf2(w.x); v = unpackHalf2(w.y); from = unpackHalf2(w.z); to = unpackHalf2(w.w);
-        const float wide = sqrt(max(abs(u.x * v.y - u.y * v.x), 0.01)), less = abs(tight<step>(keptOf(wide))) / wide;
+        const float wide = sqrt(max(abs(u.x * v.y - u.y * v.x), 0.01)), less = abs(lensOf<step>(wide)) / wide;
         const float2 goes = (u * o.x + v * o.y) * less - onWay(from, to, 2.0 * moment - 1.0), off = px + goes - at;
         if (k == 0u) {
             if (dot(off, off) < 0.09 * cell * cell) return false;
@@ -936,26 +939,26 @@ float4 paneOf<let step : uint, let things : bool, let shows : bool>(uint tile, f
     const float2 o = place.xy;
     bool lost = false;
     for (uint j = 0; j < n; ++j) {
-        const float first = tight<step>(come->its[j].first), final = tight<step>(come->its[j].last);
+        const float first = come->its[j].first, final = come->its[j].last;
         if (first < max(shut, disc)) break;
         const uint set = come->its[j].set;
         const float about = clamp(0.5 * (first + final), -200.0, 200.0);
         Line line;
         if (bends(set)) line = bentLine(r->paneOwn[come->its[j].whose >> 3u].go[come->its[j].whose & 7u].way, place.z, px, o); else line = lineOf(set, place.z, px, o);
         float in, out_;
-        const Way w = wayOf(keptLine<step>(line, o, about), spread, in, out_);
+        const Way w = wayOf(shorter<step>(line, o, about), spread, in, out_);
         float c = min(first + 0.01, in);
         const float stop = max(max(max(shut, disc), final - 1.0), out_);
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u && c >= stop; ++turns) {
-            if (!next<step>(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) break;
+            if (!next(r->paneDiscs, r->paneBounds, w, c, l, 1e9, stop, m)) break;
             if (r->paneSets.Load(int3(levelAt(m.l) + m.at, 0)).x != set) { c = m.end; l = min(m.l + 1u, kLevels - 1u); continue; }
             disc = m.hit;
             moves = come->its[j].moves;
             const uint2 all = whole();
-            const uint level = uint(clamp(int(0.5 + log2(max(spread * abs(m.hit), 1.0))), 0, int(kLevels) - 2));
-            const float2 at = clamp(w.px + w.o * m.hit + (w.o - o) * (farther<step>(m.hit) - farther<step>(about)), 0.01, float2(lens()->size) - 0.01);
+            const uint level = uint(clamp(int(0.5 + log2(max(spread * abs(lensOf<step>(m.hit)), 1.0))), 0, int(kLevels) - 2));
+            const float2 at = putRight<step>(w.px + w.o * m.hit, o, m.hit, about);
             const float2 on = float2(levelAt(level)) + clamp(at / float(1u << level), float2(0.5), float2(all >> level) - 0.5);
             const SamplerState between = r->between;
             seen = r->pane.SampleLevel(between, on / sheet(), 0.0);
@@ -976,7 +979,7 @@ struct Sum {
     // What is mirrored in a thing of disc c, as soft as the softer of the two where that can be shared. `by`: how much of the place the thing is.
     [mutating] void mirror<let step : uint>(float c, float moves, Mirrored m, float by) {
         const float3 y = m.light * by;
-        const float soft = smoothstep(kSharp, kSoft, abs(wholeOf(loose<step>(c)))), softer = max(smoothstep(kSharp, kSoft, m.wide), smoothstep(1.0, 2.5, m.moves));
+        const float soft = smoothstep(kSharp, kSoft, abs(c)), softer = max(smoothstep(kSharp, kSoft, m.wide), smoothstep(1.0, 2.5, m.moves));
         if (step > 0u) { if (c > 0.0) near.rgb += y * soft; else far.rgb += y * soft; return; }
         const float both = min(soft, softer), only = max(softer - soft, 0.0), rest = 1.0 - both - only;
         if (c > 0.0) near.rgb += y * both; else far.rgb += y * both;
@@ -985,7 +988,7 @@ struct Sum {
     }
     // What is in focus is csFocus's.
     [mutating] void add<let step : uint>(float c, float4 y, float z, float4 drawn) {
-        const float soft = smoothstep(kSharp, kSoft, abs(wholeOf(loose<step>(c))));
+        const float soft = smoothstep(kSharp, kSoft, abs(c));
         if (c > 0.0) { near += y * soft; nearDrawn += drawn * soft; } else { far += y * soft; none.x += z * soft; farDrawn += drawn * soft; }
     }
 };
@@ -1000,14 +1003,14 @@ Seen first<let step : uint>(Come* come, uint poses, float4 place, float2 px, flo
     best.c = last - 1.0;
     for (uint j = 0; j < poses; ++j) {
         const Comer its = come->its[j];
-        const float first = tight<step>(its.first), final = tight<step>(its.last);
+        const float first = its.first, final = its.last;
         if (first < best.c) break;
         const float about = clamp(0.5 * (first + final), -200.0, 200.0);
         const bool bend = bends(its.set);
         Line line;
         if (bend) line = bentLine(r->own[its.whose >> 3u].go[its.whose & 7u].way, place.z, px, place.xy); else line = lineOf(its.set, place.z, px, place.xy);
         float in, out_;
-        const Way w = wayOf(keptLine<step>(line, place.xy, about), spread, in, out_);
+        const Way w = wayOf(shorter<step>(line, place.xy, about), spread, in, out_);
         float c = min(min(first + 0.01, in), gone - w.eps);
         const float stop = max(max(best.c, final - 1.0), out_);
         if (c < stop) continue;
@@ -1015,14 +1018,14 @@ Seen first<let step : uint>(Come* come, uint poses, float4 place, float2 px, flo
         uint l = startOf(length(w.o) * (c - stop));
         Met m;
         for (uint turns = 0; turns < 8u; ++turns) {
-            if (!next<step>(discs, bounds, w, c, l, its.set == whom ? gone : 1e9, stop, m)) break;
+            if (!next(discs, bounds, w, c, l, its.set == whom ? gone : 1e9, stop, m)) break;
             float2 on = w.px + w.o * m.hit;
             bool there = true;
             if (poses > 1u) { const uint2 of = sets.Load(int3(levelAt(m.l) + m.at, 0)); there = (m.near ? of.x : of.y) == its.set; }
-            if (there && bend && m.near) there = bent(its.set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3);
+            if (there && bend && m.near) there = bent<step>(its.set, px, place.xy, place.z, 0u, sets, discs, m, on, kSlack * 1.4 * float(1u << m.l) + 0.3);
             if (there) {
                 best.c = m.hit; best.moves = its.moves; best.a = m.a > 0.98 ? 1.0 : m.a; best.cell = m.at; best.l = m.l; best.near = m.near; best.set = its.set; best.some = true;
-                best.at = clamp(on + (w.o - place.xy) * (farther<step>(m.hit) - farther<step>(about)), 0.01, float2(lens()->size) - 0.01);
+                best.at = putRight<step>(on, place.xy, m.hit, about);
                 break;
             }
             c = m.end; l = min(m.l + 1u, kLevels - 1u);  // it goes elsewhere
@@ -1050,7 +1053,7 @@ void asks<let step : uint, let under : bool, let things : bool, let shown : bool
         const float2 px = (float2(at) + 0.5) * float(1u << step) + float(p->margin);
         const uint2 e = (at ^ uint2(at.y, 0u)) & 3u;
         const uint turn = (e.x & 1u) | (at.y & 1u) << 1u | (e.x & 2u) << 1u | (at.y & 2u) << 2u;  // each 2 x 2 has places that lie apart
-        const float last = tight<step>(t.last), spread = sqrt(kPi / float(16u * n));
+        const float last = t.last, spread = sqrt(kPi / float(16u * n));
         const bool mirrors = (r->panes & kMirrors) != 0u;
         for (uint k = 0; k < n; ++k) {
             const float4 place = few ? p->fewer[n * turn + k] : p->where[n * turn + k];
@@ -1188,69 +1191,82 @@ float covers(float2 d, float radius, float2 a, float2 b) {
 }
 // The area that a small disc (smallOf) covers which goes `way` px.
 float swept(float way, float2 small) { return way * (small.x < 0.5 ? (small.x + 0.5) * (small.x + 0.5) : 2.0 * small.x) + 1.0 / small.y; }
+// Where a place lies in the view that something shows here at the moment `t`: of pose `set` at the disc c, or on the way `way` of what bends. From here.
+float2 cameFrom(uint set, float4 way, float t, float2 px, float c) {
+    if (bends(set)) return -onWay(way.xy, way.zw, 2.0 * t - 1.0);
+    const Line l = lineOf(set, t, px, float2(0));
+    return l.a + l.b * c - px;
+}
+static const uint kParts = 12u, kSteps = 256u;  // a way that turns is followed in so many straight parts at most, and all of it in so many steps
 void along<let shown : bool>(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j) {
     Refs* r = refs();
     Lens* p = lens();
     const uint set = come->its[j].set;
     const float2 px = float2(at) + 0.5 + float(p->margin);
-    const float first = min(come->its[j].first, kSoft), last = max(come->its[j].last, -kSoft);
+    const float first = min(come->its[j].first, kSoft), last = max(come->its[j].last, -kSoft), c = 0.5 * (first + last);
     if (first < last) return;
-    float2 a, b;
-    if (bends(set)) { const float4 way = r->own[come->its[j].whose >> 3u].go[come->its[j].whose & 7u].way; a = -way.xy; b = -way.zw; }
-    else {
-        const Line opens = lineOf(set, 0.0, px, float2(0)), closes = lineOf(set, 1.0, px, float2(0));
-        const float c = 0.5 * (first + last);
-        a = opens.a + opens.b * c - px; b = closes.a + closes.b * c - px;
-    }
-    if (any(abs(a) > 2.0 * kReach) || any(abs(b) > 2.0 * kReach)) return;
-    const uint x = abs(b.x - a.x) >= abs(b.y - a.y) ? 0u : 1u, y = 1u - x;
-    const float2 way = b - a;
-    const float slope = abs(way[x]) > 1e-3 ? way[y] / way[x] : 0.0;
-    const float most = smallOf(max(abs(first), abs(last))).x, least = smallOf(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last))).x, wide = most + 0.5, aside = wide * sqrt(1.0 + slope * slope);
-    const int from = int(ceil(min(a[x], b[x]) - wide)), to = int(floor(max(a[x], b[x]) + wide)), step = max((to - from) / 64, 1);
-    float2 all = 0.0;  // of the least and the widest disc: what a surface that goes on all about has
     const bool bend = bends(set);
-    for (int u = from; u <= to && !bend; u += step) {
-        const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
-        for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
-            const float2 d = x == 0u ? float2(u, v) : float2(v, u);
-            all += float2(covers(d, least, a, b), covers(d, most, a, b));
-        }
-    }
+    float4 way_ = 0.0;
+    if (bend) way_ = r->own[come->its[j].whose >> 3u].go[come->its[j].whose & 7u].way;
+    float2 a = cameFrom(set, way_, 0.0, px, c), b = cameFrom(set, way_, 1.0, px, c);
+    if (any(abs(a) > 2.0 * kReach) || any(abs(b) > 2.0 * kReach)) return;
+    uint parts = 1u;
+    if (bend || !goesStraight(set)) parts = clamp(uint(ceil(sqrt(length(cameFrom(set, way_, 0.5, px, c) - 0.5 * (a + b)) / 0.2))), 1u, kParts);
+    const float most = smallOf(max(abs(first), abs(last))).x, least = smallOf(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last))).x, wide = most + 0.5;
     // What bends is drawn out or pressed together as it goes, and so its pixels lie closer here or farther apart than they do in the view: `lies`, of one
     // that goes on all about, has its ways from the nearest that is known.
     Layer its[2u * kDeep];
     for (uint k = 0; k < 2u * kDeep; ++k) its[k] = {};
     float lies = 0.0;
-    float2 from_ = a, to_ = b, around = smallOf(max(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last)), 0.0));
-    [loop] for (int u = from; u <= to; u += step) {
-        const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
-        [loop] for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
-            const int2 d = x == 0u ? int2(u, v) : int2(v, u);
-            const int3 q = int3(clamp(int2(at + p->margin) + d, int2(0), int2(p->size) - 1), 0);
-            const uint2 sets = r->sets.Load(q);
-            const bool some = sets.x == set || sets.y == set;
-            if (!some && !bend) continue;
-            const float4 discs = some ? r->discs.Load(q) : float4(0);
-            const bool near = sets.x == set && discs.z > kNone, far = sets.y == set && (discs.z < 0.996 || discs.x != discs.y || sets.x != sets.y);
-            if (bend) {
-                if (sets.x == set) { const float4 own = wayAt(uint2(q.xy), 0u); from_ = -own.xy; to_ = -own.zw; }
-                if (near && abs(wholeOf(discs.x)) < kSoft) around = smallOf(abs(wholeOf(discs.x)));
-                lies += covers(float2(d), around.x, from_, to_) / swept(length(to_ - from_), around);
+    float4 own = way_;
+    float2 around = smallOf(max(first > 0.0 && last < 0.0 ? 0.0 : min(abs(first), abs(last)), 0.0));
+    [loop] for (uint part = 0; part < parts; ++part) {
+        const float2 when = float2(part, part + 1u) / float(parts);
+        if (part > 0u) a = b;
+        if (parts > 1u) b = cameFrom(set, way_, when.y, px, c);
+        const uint x = abs(b.x - a.x) >= abs(b.y - a.y) ? 0u : 1u, y = 1u - x;
+        const float2 way = b - a;
+        const float slope = abs(way[x]) > 1e-3 ? way[y] / way[x] : 0.0, aside = wide * sqrt(1.0 + slope * slope);
+        const int from = int(ceil(min(a[x], b[x]) - wide)), to = int(floor(max(a[x], b[x]) + wide)), step = max((to - from) / int(kSteps / parts), 1);
+        float2 all = 0.0;  // of the least and the widest disc: what a surface that goes on all about has
+        for (int u = from; u <= to && !bend; u += step) {
+            const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
+            for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
+                const float2 d = x == 0u ? float2(u, v) : float2(v, u);
+                all += float2(covers(d, least, a, b), covers(d, most, a, b));
             }
-            for (uint e = 0; e < 2u; ++e) if (e == 0u ? near : far) {
-                const float c = wholeOf(e == 0u ? discs.x : discs.y);
-                if (abs(c) >= kSoft) continue;
-                const float2 small = smallOf(abs(c));
-                const float w = covers(float2(d), small.x, from_, to_) / (bend ? swept(length(to_ - from_), small) : max(lerp(all.x, all.y, saturate((small.x - least) / max(most - least, 1e-3))), 0.25));
-                if (w <= 0.0) continue;
-                float4 drawn = 0.0;
-                if (shown) drawn = e == 0u ? r->near.Load(q + below()) : r->far.Load(q + below());
-                its[layerOf(c, e)].add(c, e == 0u ? r->near.Load(q) : r->far.Load(q), e, w, drawn);
+        }
+        [loop] for (int u = from; u <= to; u += step) {
+            const float middle = a[y] + (clamp(float(u), min(a[x], b[x]), max(a[x], b[x])) - a[x]) * slope;
+            [loop] for (int v = int(ceil(middle - aside)); v <= int(floor(middle + aside)); ++v) {
+                const int2 d = x == 0u ? int2(u, v) : int2(v, u);
+                const int3 q = int3(clamp(int2(at + p->margin) + d, int2(0), int2(p->size) - 1), 0);
+                const uint2 sets = r->sets.Load(q);
+                const bool some = sets.x == set || sets.y == set;
+                if (!some && !bend) continue;
+                const float4 discs = some ? r->discs.Load(q) : float4(0);
+                const bool near = sets.x == set && discs.z > kNone, far = sets.y == set && (discs.z < 0.996 || discs.x != discs.y || sets.x != sets.y);
+                float2 from_ = a, to_ = b;
+                if (bend) {
+                    if (sets.x == set) own = wayAt(uint2(q.xy), 0u);
+                    from_ = -onWay(own.xy, own.zw, 2.0 * when.x - 1.0); to_ = -onWay(own.xy, own.zw, 2.0 * when.y - 1.0);
+                    if (near && abs(discs.x) < kSoft) around = smallOf(abs(discs.x));
+                    lies += covers(float2(d), around.x, from_, to_) / swept(length(to_ - from_), around);
+                }
+                for (uint e = 0; e < 2u; ++e) if (e == 0u ? near : far) {
+                    const float disc = e == 0u ? discs.x : discs.y;
+                    if (abs(disc) >= kSoft) continue;
+                    const float2 small = smallOf(abs(disc));
+                    const float w = covers(float2(d), small.x, from_, to_) / (bend ? swept(length(to_ - from_), small) : max(lerp(all.x, all.y, saturate((small.x - least) / max(most - least, 1e-3))), 0.25));
+                    if (w <= 0.0) continue;
+                    float4 drawn = 0.0;
+                    if (shown) drawn = e == 0u ? r->near.Load(q + below()) : r->far.Load(q + below());
+                    its[layerOf(disc, e)].add(disc, e == 0u ? r->near.Load(q) : r->far.Load(q), e, w, drawn);
+                }
             }
         }
     }
-    const float by = bend ? 1.0 / max(lies, 0.25) : 1.0;
+    const float by = 1.0 / (bend ? max(lies, 0.25 * float(parts)) : float(parts));
     for (uint k = 0; k < 2u * kDeep; ++k) { layers[k].light += its[k].light * by; if (shown) layers[k].drawn += its[k].drawn * by; layers[k].more += its[k].more * by; layers[k].all += its[k].all * by; layers[k].empty += its[k].empty * by; }
 }
 void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) {
@@ -1266,7 +1282,7 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
         const int3 q = int3(clamp(from + on, int2(0), int2(p->size) - 1), 0);
         const float4 d = r->discs.Load(q);
         const uint2 sets = r->sets.Load(q);
-        float2 c = float2(wholeOf(d.x), wholeOf(d.y)), way = 0.0, farWay = 0.0, weight = 0.0;
+        float2 c = d.xy, way = 0.0, farWay = 0.0, weight = 0.0;
         const bool near = d.z > kNone, far = d.z < 0.996 || d.x != d.y || sets.x != sets.y;
         if (moves) {
             const float2 go = r->motion.Load(q);
@@ -1285,7 +1301,7 @@ void focus<let ways : bool, let shown : bool>(uint2 tile, uint thread, uint2 i) 
         if (panes) {
             const float4 e = r->paneDiscs.Load(q);
             float4 pane = 0.0;
-            float its = wholeOf(e.x);
+            float its = e.x;
             float2 paneWay = 0.0;
             if (e.z > 0.0 && abs(its) < kSoft) {
                 const uint set = r->paneSets.Load(q).x;
@@ -1506,7 +1522,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
     }
     if (p->trial == 40u) {
         const uint2 w = ((uint2*)(p + 1))[i.y * p->picture.x + i.x];
-        o.rgb = float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
+        o.rgb = max(float3(unpackHalf2(w.x), unpackHalf2(w.y).x) - (p->background.rgb * saturate(o.w) + shown.rgb), 0.0);
         asItIs = false;
     }
     if (p->trial != 0u && p->trial != 40u) {
