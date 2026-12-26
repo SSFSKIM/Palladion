@@ -82,7 +82,7 @@ def place_of(name):
 
 
 # -- the well ------------------------------------------------------------------------------------------
-def round_wall(file, size, radius, top, height, sides, far, brightness):
+def round_wall(square, file, size, radius, top, height, sides, far, brightness):
     """A painting that goes round the well, on as many upright planes as it has sides; only those the camera can see."""
     wide, high = size
     out, edges = [], [round(wide * i / sides) for i in range(sides + 1)]
@@ -95,20 +95,8 @@ def round_wall(file, size, radius, top, height, sides, far, brightness):
         side = P.ImageMobject(str(ART / "well" / file), width=2.004 * radius * np.sin(P.PI / sides), crop=(edges[i], 0, edges[i + 1] - edges[i], high))
         side.stretch_to_fit_height(height)
         side.set_brightness(brightness)
-        out.append(at_place(side, side.get_top(), (x, z), top).rotate(a, axis=P.UP))
+        out.append(side.stand_on(square, at=(x, z), foot=side.get_top(), above=top).rotate(a, axis=P.UP))
     return out
-
-
-def at_place(thing, point, at, y=0.0, **how):
-    """`thing`, drawn in metres, with `point` of it at a place of the world: `at` as `place_of` gives it, y above the square."""
-    x, z = at(0.0) if callable(at) else at
-    k = HOME.ahead / z
-    thing.scale(k, about_point=point)
-    thing.shift(np.array([x * k, (y - HOME.eye) * k + HOME.horizon, 0]) - point)
-    if not callable(at):
-        return thing.at_distance(z, **how)
-    x1, z1 = at(X.time())
-    return thing.at_distance(z1, **how).shift(((x1 - x) * k, 0, 0))
 
 
 class HOME:
@@ -132,7 +120,7 @@ def build():
         mpp = 1 / 46 if name == "ground-wide" else 1 / 190
         (w, h), (fx, fy) = of["size"], of["foot"]
         sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp, (fy - h / 2) * mpp, 0))
-        paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp, at=sheet.get_center())
+        paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp)
         ground = P.Difference(sheet, hole, fill_color=paint, **FLAT)
         grounds.append(ground.set_brightness(of["peak"]))
     square, near = grounds
@@ -142,8 +130,8 @@ def build():
 
     # The well, from the inside out.
     lit = PLACES["well"]
-    inside = round_wall("inner.png", (1950, 506), WELL["inner"], WELL["rim"], WELL["deep"], 48, True, lit["inner"])
-    outside = round_wall("wall.png", (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
+    inside = round_wall(square, "inner.png", (1950, 506), WELL["inner"], WELL["rim"], WELL["deep"], 48, True, lit["inner"])
+    outside = round_wall(square, "wall.png", (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
     ring = P.Annulus(inner_radius=WELL["inner"], outer_radius=WELL["outer"], fill_opacity=1, stroke_width=2.5, stroke_color="#2b1a14",
                      fill_color=P.ImagePaint(str(ART / "well" / "rim.png"), width=2 * WELL["outer"]))
     rim = ring.move_to((WELL["x"], WELL["z"], 0)).lay_flat(below=HOME.eye - WELL["rim"], near=WELL["z"] - WELL["outer"])
@@ -157,7 +145,7 @@ def build():
         thing, at = painting(name), place_of(name)
         still = dict(motion_blur=False) if of["figure"] else {}
         if name in ("well-far", "well-left", "well-right") or filled(of["depth"])[0] > 40:
-            at_place(thing, P.ORIGIN, at, **still)
+            thing.stand_on(square, at=at, foot=P.ORIGIN, above=0, **still)
         else:
             thing.stand_on(square, at=at, foot=P.ORIGIN, **still)
         things[name] = thing

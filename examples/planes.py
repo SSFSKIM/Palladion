@@ -48,6 +48,10 @@ def _about(axis, angle):
     return tuple(s * a for a in axis) + (math.cos(angle / 2),)
 
 
+def _first(value):
+    return float(fold(value))
+
+
 def lay_flat(h, below=None, above=None, near=0.0, motion_blur=None):
     if (below is None) == (above is None):
         raise ValueError("lay_flat(below=1.6) for a floor, or lay_flat(above=3) for a ceiling: how far from the eye it is")
@@ -69,9 +73,10 @@ def lay_on(h, ground, motion_blur=None):
     return h
 
 
-def stand_on(h, ground, at=None, foot=None, motion_blur=None):
-    """`at` may be a function of the seconds, for one who walks. `foot`: the point of the drawing that is on the ground, its
-    bottom where nothing is said."""
+def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None):
+    """`at` may be a function of the seconds, for one who walks, and so may `above`. `foot`: the point of the drawing that is
+    on the ground, its bottom where nothing is said. `above=1.4`: it doesn't stand there but is that high over the place, a
+    lamp or a bird, in its own size too."""
     g, (K, hx, hy) = ground._plane, _eye()
     foot = (h.get_bottom() if foot is None else foot)[:2]
     if at is None:
@@ -79,17 +84,22 @@ def stand_on(h, ground, at=None, foot=None, motion_blur=None):
         if ahead <= 0:
             raise ValueError("stand_on: the foot is above the horizon, where there is no ground")
         _plain["at_distance"](h, ahead, motion_blur=motion_blur)
+        h._plane = Plane(on=ground)
+        return h
+    x, y = map(_first, at(0.0) if callable(at) else at)
+    up = 0.0 if above is None else _first(above(0.0) if callable(above) else above)
+    ahead = g.ahead + y
+    k = K / ahead
+    here = x * k + hx, (g.height + up) * k + hy
+    h.scale(k, about_point=(*foot, 0)).shift((here[0] - foot[0], here[1] - foot[1], 0))
+    if callable(at) or callable(above):
+        xt, yt = at(X.time()) if callable(at) else at
+        ut = above(X.time()) if callable(above) else up
+        _plain["at_distance"](h, g.ahead + yt, motion_blur=motion_blur)
+        h.shift(((xt - x) * k, (ut - up) * k, 0))
     else:
-        x, y = at(0.0) if callable(at) else at
-        ahead = g.ahead + y
-        h.scale(K / ahead, about_point=(*foot, 0)).shift((x * K / ahead + hx - foot[0], g.height * K / ahead + hy - foot[1], 0))
-        if callable(at):
-            xt, yt = at(X.time())
-            _plain["at_distance"](h, g.ahead + yt, motion_blur=motion_blur)
-            h.shift(((xt - x) * K / ahead, 0, 0))
-        else:
-            _plain["at_distance"](h, ahead, motion_blur=motion_blur)
-    h._plane = Plane(on=ground, anchor=(x * K / ahead + hx, g.height * K / ahead + hy) if at is not None else None)
+        _plain["at_distance"](h, ahead, motion_blur=motion_blur)
+    h._plane = Plane(on=ground if above is None else None, anchor=here)
     return h
 
 
@@ -124,7 +134,8 @@ def at_distance(h, distance=None, *args, left=None, right=None, bottom=None, top
 def rotate(h, angle, axis=P.OUT, **how):
     if h.__dict__.get("_distance") is None or abs(axis[2]) > .5:
         return _plain["rotate"](h, angle, axis=axis, **how)
-    x, y = h.get_center()[:2]
+    was = h.__dict__.get("_plane")  # it turns about the point it stands by, else about its middle
+    x, y = was.anchor if was is not None and was.anchor is not None else h.get_center()[:2]
     h._plane = Plane("in_plan", _about(tuple(map(float, axis)), float(angle)), anchor=(float(x), float(y)))
     return h
 
