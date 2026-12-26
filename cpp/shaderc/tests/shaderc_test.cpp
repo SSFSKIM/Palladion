@@ -735,6 +735,20 @@ TEST(ShadercTables, EveryKindOfEntryIsReadWhereItLies) {
   EXPECT_EQ(value(3), 0.375f);
 }
 
+TEST(ShadercTables, AMatrixIsGivenByItsRowsWhateverItsNumbers) {
+  // Every entry says which it is. One that said another would give a root of -1.
+  for (const auto& [type, rows, columns] : {std::tuple{"int", 2, 3}, {"uint", 3, 2}, {"int", 4, 4}, {"float", 2, 3}}) {
+    const std::string r = std::to_string(rows), c = std::to_string(columns), of = type + r + "x" + c;
+    std::vector<std::uint32_t> words;
+    for (int i = 0; i < 9 * rows * columns; ++i) words.push_back(type == std::string("float") ? bits(float(i)) : std::uint32_t(i));
+    EXPECT_EQ(checked_says(effect("const int k = at.pixel.x % 9;\n bool good = true;\n for (int a = 0; a < " + r + "; ++a) for (int b = 0; b < " + c + "; ++b) good = good && int(p.m[k][a][b]) == (k * " + r + " + a) * " + c +
+                                      " + b;\n return c * sqrt(good ? 1.0 : -1.0);",
+                                  of + " m[9];"),
+                           words),
+              "") << of;
+  }
+}
+
 TEST(ShadercTables, WhatIsWrongWithOneIsToldAsOfAnyArray) {
   const std::string fields = "float x; float4 rows[100]; [Range(0, 9)] int kinds[50];";
   std::vector<std::uint32_t> words(1 + 400 + 50, bits(0.5f));

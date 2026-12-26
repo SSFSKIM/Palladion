@@ -31,6 +31,7 @@ struct FramesAsk {
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
+  bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -46,6 +47,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
+  if (ask.pictures) parts.overlay = "coverage2d";
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);

@@ -233,7 +233,8 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
-// After a resolve that knows of no cards, engine.lit3d's: over what it has stored of each pixel without a list.
+// After a resolve that knows of no cards, engine.lit3d's, and the edges cleaned: over what is stored of each pixel without a list.
+// What a cleaned one shows besides its mean light (regions/place_picture.slang's gapWords) is below 0 where a C would be, and goes.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCardsOver(uint3 t : SV_DispatchThreadID) {

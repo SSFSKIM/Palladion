@@ -77,6 +77,13 @@ double shown(double v) { return v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 
 
 constexpr U kWidth = 320, kHeight = 176, kFine = 8;
 
+// To look at: $PLD_KEEP/<which>.rgba.
+void keep(const Picture& p, const std::string& name) {
+  const char* to = std::getenv("PLD_KEEP");
+  std::FILE* f = to ? std::fopen((std::string(to) + "/" + name + ".rgba").c_str(), "wb") : nullptr;
+  if (f) std::fwrite(p.data(), 1, p.size(), f), std::fclose(f);
+}
+
 class Edges : public ::testing::Test {
  protected:
   void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const gpu::DeviceOptions& options, sky::test::FramesAsk ask, const std::vector<std::int64_t>& frames,
@@ -143,12 +150,6 @@ TEST_F(Edges, AreAsExactAsManySamples) {
       }
     e.rms = std::sqrt(sum / std::max(e.pixels, 1u));
     return e;
-  };
-  // To look at: $PLD_KEEP/<which>.rgba, the truth too.
-  const auto keep = [](const Picture& p, const std::string& name) {
-    const char* to = std::getenv("PLD_KEEP");
-    std::FILE* f = to ? std::fopen((std::string(to) + "/" + name + ".rgba").c_str(), "wb") : nullptr;
-    if (f) std::fwrite(p.data(), 1, p.size(), f), std::fclose(f);
   };
   keep(fine[0], "truth");
   std::vector<Error> got;
@@ -255,6 +256,58 @@ TEST_F(Edges, TheSameBytesWhoeverDraws) {
         poisoned.poison = true, poisoned.poisonPattern = pattern;
         ASSERT_NO_FATAL_FAILURE(same("poisoned", poisoned, order, 0, 0));
       }
+    }
+  }
+}
+
+// A card that hides them, over many outlines that cross its border: a pixel wholly under it shows it alone, one beside it what
+// is there without it, and one on its border as much of each as it has of them.
+TEST_F(Edges, ACardTakesNoLightFromWhatItHides) {
+  const double w = 100.1, h = 60.1;  // half its sides in pixels: a tenth of one more than whole ones
+  const auto drawn = [&](bool with, float contrast, Picture& out) {
+    Things t;
+    t.eye();
+    t.domain = S::RadiometricDomain::SceneReferred;
+    t.base(t.light(), P::Illuminance, constant({4}));
+    for (int k = 0; k < 60; ++k) t.sheet({-7. + .23 * k, -4, 0}, {.11, .013 * (k % 7), 0}, {1.1 - .037 * k, 8, 0}, {.95, .95, .95});
+    if (with) {
+      const double px = 8 * 2 * std::tan(.5 * 45 * M_PI / 180) / kHeight;  // at z = 1
+      const U card = t.group(0, S::Embedding::PlanarInWorld), square = t.path(card, eval::test::unit_square());
+      t.base(square, P::FillOpacity, constant({1})), t.base(square, P::StrokeOpacity, constant({0}));
+      t.base(square, P::FillColor, constant({1, 0, 0}));
+      t.base(card, P::Translation, constant({0, 0, 1})), t.base(card, P::Scale, constant({w * px, h * px, 1}));
+    }
+    t.t().root = t.frames(1);
+    const auto scene = t.open();
+    ASSERT_TRUE(scene);
+    std::vector<Picture> now;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, tk::options(), {.width = kWidth, .height = kHeight, .edges = contrast, .pictures = true}, {0}, now, true));
+    out = std::move(now[0]);
+    keep(out, (with ? "card." : "none.") + edge_group(contrast));
+  };
+  const auto cover = [](U at, U all, double half) { return std::clamp(half + .5 - std::abs(at + .5 - all / 2.), 0., 1.); };
+  for (const float contrast : {16.f, 2.f}) {
+    Picture card, none;
+    ASSERT_NO_FATAL_FAILURE(drawn(true, contrast, card));
+    if (IsSkipped()) return;
+    ASSERT_NO_FATAL_FAILURE(drawn(false, contrast, none));
+    struct { double most = 0; U x = 0, y = 0, off = 0; } of[3];  // beside the card, on its border and under it
+    for (U y = 0; y < kHeight; ++y)
+      for (U x = 0; x < kWidth; ++x) {
+        const double a = cover(x, kWidth, w) * cover(y, kHeight, h);
+        auto& its = of[a == 0 ? 0 : a < 1 ? 1 : 2];
+        double by = 0;
+        for (U c = 0; c < 3; ++c) {
+          const std::size_t at = (std::size_t(y) * kWidth + x) * 4 + c;
+          by = std::max(by, std::abs(card[at] - 255 * shown(a * (c == 0) + (1 - a) * light(none[at] / 255.))));
+        }
+        its.off += by > 8;
+        if (by > its.most) its.most = by, its.x = x, its.y = y;
+      }
+    for (U k = 0; k < 3; ++k) {
+      const char* where = std::array{"beside", "on the border of", "under"}[k];
+      std::printf("[edges] %-9s %s a card: %u pixels off, at most %.0f of 255 at (%u, %u)\n", edge_group(contrast).c_str(), where, of[k].off, of[k].most, of[k].x, of[k].y);
+      EXPECT_EQ(of[k].off, 0u) << where << ", " << edge_group(contrast);
     }
   }
 }
