@@ -82,6 +82,11 @@ float modValue(float a, float b, out float k) {
     return r == 0.0 ? (signbit_(b) ? -0.0 : 0.0) : r;
 }
 
+// sin, tan and sinh, which are x itself where that is small, and nearer to it than the card's own (codegen.cpp's odd_value).
+float sinValue(float x) { return abs(x) < 0x1p-8 ? x : sin(x); }
+float tanValue(float x) { return abs(x) < 0x1p-8 ? x : tan(x); }
+float sinhValue(float x) { return abs(x) < 0x1p-8 ? x : sinh(x); }
+
 // tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
 // cannot make it NaN; a signed zero and NaN pass through.
 float tanhValue(float x) { return (isnan(x) || x == 0.0) ? x : tanh(clamp(x, -10.0, 10.0)); }
@@ -231,9 +236,9 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
             float kb = r == 0.0 ? 0.0 : r * log(av);
             ov = r; oa = tm(ka, aa) + tm(kb, ba); ob = tm(ka, ab) + tm(kb, bb);
         } break;
-        case OpSin: { float f = cos(av); ov = sin(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpCos: { float f = -sin(av); ov = cos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpTan: { float r = tan(av); float f = 1.0 + r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpSin: { float f = cos(av); ov = sinValue(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpCos: { float f = -sinValue(av); ov = cos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpTan: { float r = tanValue(av); float f = 1.0 + r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAsin: { float f = 1.0 / sqrt(1.0 - av * av); ov = asin(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAcos: { float f = -(1.0 / sqrt(1.0 - av * av)); ov = acos(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpAtan: { float f = 1.0 / (1.0 + av * av); ov = atan(av); oa = tm(f, aa); ob = tm(f, ab); } break;
@@ -243,8 +248,8 @@ void tapeAt(Sample sm, out float3 P, out float3 Pu, out float3 Pv) {
             oa = tq(tm(bv, aa) - tm(av, ba), s2);
             ob = tq(tm(bv, ab) - tm(av, bb), s2);
         } break;
-        case OpSinh: { float f = cosh(av); ov = sinh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpCosh: { float f = sinh(av); ov = cosh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpSinh: { float f = cosh(av); ov = sinhValue(av); oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpCosh: { float f = sinhValue(av); ov = cosh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpTanh: { float r = tanhValue(av); float f = 1.0 - r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpExp: { float r = exp(av); ov = r; oa = tm(r, aa); ob = tm(r, ab); } break;
         case OpLog: { float f = 1.0 / av; ov = log(av); oa = tm(f, aa); ob = tm(f, ab); } break;

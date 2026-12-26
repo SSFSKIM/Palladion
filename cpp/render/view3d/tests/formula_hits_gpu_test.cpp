@@ -222,6 +222,51 @@ TEST(FormulaPlaceGpu, BothEvaluatorsAnswerWithTheFormulasPlaceAndSlopes) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Functions that are their argument, but for its third power, where that is small: `sin(r) / r` reads them at the middle of a
+// ripple. Without codegen.cpp's odd_value and the interpreter's this fails on NVIDIA alone (an L4 with driver 615.71): its sine,
+// tangent and sinh are 0 below 4e-7 and off by 3e-3 at 4e-5; the others are right there. lavapipe passes either way; its tanh
+// alone is off, which NVIDIA's isn't, so that is the driver's still, and not asked for here.
+TEST(FormulaPlaceGpu, ASmallArgumentsSineIsThatArgument) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "for engine.surfaces, which is Vulkan's";
+  using Op = eval::ExprOp;
+  std::vector<float> places;
+  for (double x = 1e-2; x > 1e-21; x /= 4) places.push_back(float(x)), places.push_back(0), places.push_back(-float(x)), places.push_back(0);
+  const U count = U(places.size() / 2);
+  struct Row {
+    const char* name;
+    std::function<eval::E(eval::Builder&, eval::E)> of;
+    double (*want)(double);
+    int slope;  // 0: the value, 1: how it changes with u
+  };
+  const auto call = [](Op op) { return [op](eval::Builder& b, eval::E x) { return b.op(op, x); }; };
+  const Row rows[] = {
+      {"sin", call(Op::Sin), [](double x) { return std::sin(x); }, 0},
+      {"the slope of cos", call(Op::Cos), [](double x) { return -std::sin(x); }, 1},
+      {"tan", call(Op::Tan), [](double x) { return std::tan(x); }, 0},
+      {"asin", call(Op::Asin), [](double x) { return std::asin(x); }, 0},
+      {"atan", call(Op::Atan), [](double x) { return std::atan(x); }, 0},
+      {"atan2", [](eval::Builder& b, eval::E x) { return b.op(Op::Atan2, x, b.constant(1)); }, [](double x) { return std::atan(x); }, 0},
+      {"sinh", call(Op::Sinh), [](double x) { return std::sinh(x); }, 0},
+      {"the slope of cosh", call(Op::Cosh), [](double x) { return std::sinh(x); }, 1},
+  };
+  for (const Row& r : rows) {
+    eval::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    const std::array<U, 3> out{r.of(b, u).id, v.id, u.id};
+    const Answers a(en::test::make_case(r.name, std::move(b), out, 4, 4, {-1, 1, 0, 1}, {}));
+    for (const bool tape : {true, false}) {
+      const auto got = as<float>(Bench{*dev}(a.module(tape), "csPlaces", {bytes_of(places), std::vector<std::byte>(16), a.aux(tape)}, count * 36,
+                                             [&](std::span<const A> at, A told) { return Push{0, at[0], 0, at[1], at[2], 0, told, count, 0}; }, (count + 63) / 64));
+      for (U i = 0; i < count; ++i) {
+        const double x = places[2 * i];
+        EXPECT_NEAR(got[9 * i + 3 * r.slope] / r.want(x), 1, 1e-4) << r.name << (tape ? ", tape" : ", kernel") << " at " << x;
+      }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A sheet in waves that travel, over a square of 2 metres, and the same in double.
 en::test::SurfaceCase waves() {
   eval::Builder b;
