@@ -1363,20 +1363,16 @@ You have no model of a kettle, a heron, a nurse? Say what it is and how large. I
 ```python
 import palladion as P
 
-class Ward(P.Scene):
-    def construct(self):
-        self.set_camera(P.Camera(look_at=(0, 0, .8), distance=5))
-        kettle = self.thing("kettle", "an old cream enamel kettle, chipped at the spout", size=(.26, .18, .22), front="spout", parts=("lid",), made_of="enamel")
-        table = P.Box(1.2, .7, .06, color="#7a5a3c").shift((0, 0, .75))
-        pot = P.Model(kettle).shift((0, 0, .78))
-        self.add(table, pot)
-        self.play(pot["lid"].animate.shift((0, 0, .1)))
-
-P.run(Ward())
+scene = P.Scene(camera=P.Camera(look_at=(0, 0, .8), distance=5))
+kettle = scene.thing("kettle", "an old cream enamel kettle, chipped at the spout", size=(.26, .18, .22), front="spout", parts=("lid",), made_of="enamel")
+pot = P.Model(kettle).shift((0, 0, .78))
+scene.add(P.Box(1.2, .7, .06, color="#7a5a3c").shift((0, 0, .75)), pot)
+scene.play(pot["lid"].animate.shift((0, 0, .1)))
+P.run(scene)
 ```
 
 - **Which way for what.** What is turned, sawn or bolted, a table, a telescope, a tap, you write as solids: it is exact, light and yours to take apart. What is grown, worn or sculpted, a face, a rabbit, a loaf, a coat, you ask for by words. A GLB file that you have is `P.Model("jug.glb")`, or `mesh="jug.glb"` in a `thing`, if it is to be mended, sized and shared with other scenes.
-- `self.thing(...)` goes where a file goes: `P.Model(kettle)`, as often as you like. `self.person("nurse", "a night nurse of fifty with tired, kind eyes, grey bun, blue scrubs", height=1.68)` and `self.creature("heron", "a grey heron", body="bird", height=.95)` act: `P.Figure(nurse)` ([a solid figure that acts](#a-solid-figure-that-acts)). Describe who or what it is and what it wears, not a pose, a place or a light: those are the scene's.
+- `scene.thing(...)` goes where a file goes: `P.Model(kettle)`, as often as you like. `scene.person("nurse", "a night nurse of fifty with tired, kind eyes, grey bun, blue scrubs", height=1.68)` and `scene.creature("heron", "a grey heron", body="bird", height=.95)` act: `P.Figure(nurse)` ([a solid figure that acts](#a-solid-figure-that-acts)). Describe who or what it is and what it wears, not a pose, a place or a light: those are the scene's.
 - **How large.** `size=(width, depth, height)`, in metres, is the room that it is to fit into, and nothing shifts when it comes. `height=1.68` is met exactly; the other sides are then a guess until it is there. It stands on the ground (`origin="ground"`) or hangs from its `"top"`, and looks to -y.
 - **What is moved by itself is a part**, `parts=("lid",)`, or better a thing of its own: a boat and its oars are two. `places={"hook": (0, 0, .3)}` is a point of it that something hangs on.
 - **How near the camera comes** decides how fine it has to be: `near=.4` for a close-up at 40 centimetres.
