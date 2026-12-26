@@ -237,14 +237,13 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 8. The guide lacks: a lamp that burns in the scene, dims and follows a thing; a sky behind solids; how long a play lasts with a walk or a far look in it; beginning a scene as the last one ended; lifting what lies on its side; `--size`; `P.Group` for solids; a table with pictures of `by`, `with`, `palm`, `fingers`; how a hand's own directions lie; where a figure's parts are at rest and how far a limb reaches. `unlit=True` is taken by `set` and refused by the solids themselves; `"blink": False` wants a gaze.
 9. `P.Copies` by the ten thousand before a low camera can hold a shared card too long (the run ends with "failed" alone).
 
-**How it moves, from a judge who didn't know which version was which** (2026-12-26; one waits and hears something, one walks, sits, rises and leaves): 3.5 and 4.5 of 10 against finished studio work, both better than before. What costs most, in this order:
+**How it moves, from judges who didn't know which version was which** (2026-12-26; two wait and hear something; one walks, sits, rises and leaves). The first judge gave 3.5 and 4.5 of 10 against finished studio work. After a stance on one leg, turns by steps, arms that come after, and one movement that goes into the next, a second judge gave the wait 4.8 against 3.5 for the version before, 88 % sure, and the walk 4.3 against 3.8, 62 % sure. Different judges, so only the pairs compare. Answered since, and not judged yet: a turn of up to 40 degrees is one step that opens the feet and not two that close them, a turn at a seat begins with the foot on that side so that no ankles cross, weight goes over more often, arms hang longer and a big arm is thrown further, a walk lifts its knees less. Left, in this order:
 
-1. A wait is dead: hips level, arms alike, both knees straight. One stands on one leg, the free foot set a little ahead and turned out, and changes with a step.
-2. Who turns where it stands spins both feet on the floor. The one foot is lifted and lands, then the other, with the weight over the one that stands.
-3. Arms, a pack, a big arm turn as if welded to the chest. They leave later, swing past and settle.
-4. Looks are the eyes' for too long: a head that has looked at a thing for a second has turned to it.
-5. Steps to a thing are even and shorter as one comes to it; before a seat one stops further off, turns by steps, looks back at it and goes down out of the turn; who rises tips into the first step.
-6. Fingers of a hand that hangs never move.
+1. Nobody is startled: the noise turns a head and no body gives way first. A word for it: shoulders up, head down, knees give, a tenth of a second before the eyes go.
+2. A big arm costs the body nothing: who carries one leans against it as it swings.
+3. A hand is at a chin in a third of a second while the last foot still closes; it waits for the weight to settle, and takes twice that.
+4. Who rises shows no reason in the body: hands press the thighs, a foot draws back before the lean. Who sets out has the hips over the standing foot first.
+5. Before a decision nothing but the head moves in one who sits; chest and breath come along.
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.

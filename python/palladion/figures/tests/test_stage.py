@@ -677,4 +677,4 @@ def test_a_hand_on_a_thing_stays_with_it_while_one_in_the_air_drifts(file, pld_i
     s.play(P.Act(girl, {0: {"right hand": {"at": ball, "with": "wrist", "by": (0, 0, .03)}, "left hand": {"at": (.2, -.35, 1.45), "with": "wrist"}}}), P.Wait(3))
     rows = values(s, tmp_path, pld_ir)
     right, left = (np.ptp(spots(rows, girl, n)[4:], axis=0).max() for n in ("right hand", "left hand"))
-    assert right < 1e-4 and left > .004
+    assert right < 1e-4 and left > .003

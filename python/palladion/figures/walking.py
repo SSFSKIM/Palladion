@@ -45,7 +45,9 @@ OVER, HANGS = .75, .055
 #: How far the head nods after the body as that goes up and down, in radians for each leg's length in a step.
 NODS = 4.0
 #: How much of a way of walking is left in a step on the spot.
-STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3}
+STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3, "pace": 1.2}
+#: How much of a drawn figure's a walk has that is seen from everywhere: what reads as spring in a drawing is a march in the round.
+SOLID = {"lift": .75, "bounce": .75}
 #: How much of a drawn figure's swing an arm has that is seen from everywhere, and how much of its way forward: seen from the side a hand far before the body reaches for something.
 ARMS, FORWARD = {"arm": 1.0, "elbow": .6, "hand": 1.5}, .7
 #: How the hips go over a leg that carries: where in a step they are lowest and highest, how far a gait's `bounce` brings them below where they are as the foot
@@ -296,9 +298,14 @@ class Way:
         begins, last = (float(self.path.turn(0.0)), float(self.path.turn(by))) if by > 0 else (0.0, 0.0)
         if not by:
             begins, last = 0.0, 0.0
+        how = [g.but(**{k: much * getattr(g, k) for k, much in SOLID.items()}) for g in how]
         on_spot = lambda a: 0 if abs(a) <= ALONG else math.ceil((abs(a) - .5 * ALONG) / ON_SPOT)  # noqa: E731
         more = self.ends - last
         n0, n1 = 0 if abs(begins) <= SETS_OUT else on_spot(begins), on_spot(more)
+        # The foot on the side that it turns to at last is the first that steps there, since the other one would cross it.
+        opens = first or (SIDES[begins < 0] if n0 or abs(begins) > .3 else None)
+        turns_to = SIDES[more < 0] if n1 and abs(more) > .3 else None
+        fits = lambda steps: turns_to is None or opens is None or ((n0 + steps) % 2 == 0) == (opens == turns_to)  # noqa: E731
         if by:
             limbs = G.Limbs(self.side)
             clear = CLEAR * self.leg * min(1.0, abs(more) / 2) if self.seat and n1 and by > 3 * CLEAR * self.leg else 0.0
@@ -308,6 +315,7 @@ class Way:
                 strides = (abs(by) - clear) / (gaits[0].stride * limbs.leg)
                 many = max(1, round(strides), math.ceil(strides / G.LONGEST - 1e-9))
                 gaits = gaits * (many if many == 1 else max(many, math.ceil(strides / EVEN + short + (1 - ARRIVES) - 1e-9)))  # none is a lunge
+                gaits = gaits if fits(len(gaits)) else [*gaits, gaits[-1]]
             strides = np.array([g.stride for g in gaits], float)
             if len(strides) > 1:
                 strides[0] *= 1 - short
@@ -316,6 +324,8 @@ class Way:
             falls = (by - clear) * share / share[-1]
         else:
             gaits, falls, n1, clear = [], np.zeros(0), max(n1, 1), 0.0
+        if turns_to and opens is None:
+            first = turns_to if (n0 + len(gaits)) % 2 == 0 else SIDES[1 - SIDES.index(turns_to)]
         falls = np.r_[np.zeros(n0), falls, by - clear * (1 - np.arange(1, n1 + 1) / max(n1, 1))]
         turns = [begins * k / (n0 + .6) for k in range(1, n0 + 1)] + [float(self.path.turn(s)) if by > 0 else 0.0 for s in falls[n0:len(falls) - n1]]
         if not n0 and by and len(turns) > 1 and abs(begins) > .5 * ALONG:  # it goes into its way over two steps

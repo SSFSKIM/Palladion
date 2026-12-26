@@ -16,7 +16,7 @@ from palladion.rig.looks import smooth
 #: How long a round takes and how finely it is told, in seconds and in rows a second.
 LONG, RATE = 61.0, 30
 #: How far apart the changes are: at least, and how much more in the middle.
-APART, MORE = 4.0, 2.6
+APART, MORE = 2.6, 1.9
 #: Where a foot that carries nothing stands, over where it does at rest: further out, ahead, in legs, and turned out, in radians; from the least to the most.
 OUT, AHEAD, TURNED = (.010, .045), (.035, .115), (.10, .30)
 #: How high it comes on the way, in legs.
@@ -36,7 +36,7 @@ def table(seed: int) -> X.SampledTable:
     """The round of one: `NAMES` at each moment. The weight is 1 on the left leg and -1 on the right one."""
     rng = np.random.default_rng(seed + 61)
     at = [float(rng.uniform(1.2, 1.2 + APART))]
-    while at[-1] + 2 * APART + 1.5 < LONG:
+    while at[-1] + APART + 2.5 < LONG:
         at.append(at[-1] + APART + float(rng.gamma(2.0, MORE / 2)))
     at = [s for s in at if s < LONG - 1.6]
     at = at[:len(at) - len(at) % 2]  # it ends on the leg that it began on

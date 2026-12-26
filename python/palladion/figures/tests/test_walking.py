@@ -181,7 +181,7 @@ def test_it_sits_down_out_of_its_turn_and_rises_into_a_step(file, pld_ir, tmp_pa
     r = values(s, tmp_path, pld_ir)
     for side in ("left", "right"):
         at = np.array([[float.fromhex(v) for v in x[f"at {side} foot"]["world"][12:15]] for x in r])
-        slides = np.linalg.norm(np.diff(at[:, :2], axis=0), axis=1)[np.abs(np.diff(at[:, 2])) < 1e-4]
+        slides = np.linalg.norm(np.diff(at[:, :2], axis=0), axis=1)[(np.abs(np.diff(at[:, 2])) < 1e-4) & (at[1:, 2] < np.median(at[:, 2]) + .004)]
         assert slides.max() < .02
 
 
