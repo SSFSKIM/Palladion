@@ -223,6 +223,7 @@ struct Lamp {
   // light's way, and it stands for what they send of themselves.
   double radius = 0, angle = 2 * kPi, softness = 0;
   std::vector<std::uint32_t> stands_in;
+  bool housed = false;  // it is said to stand in something, also where that isn't there now or is of the air
   std::vector<std::uint32_t> stands_in_air;  // and of World::air, sorted: no mist of these is in its way
   /// What its cone leaves of its light at a place.
   double cone(const Vec& at) const;
@@ -479,8 +480,12 @@ class Stage {
     bool lamps = true;   // it takes with it what lamps send on at its faces
     bool back = false;   // of the first face, a sheet, the mirrored part alone
     const Spot* from = nullptr;  // or it is a surface's, whose own share of the lamps' light comes straight to it
+    int lamp = -1;  // of World::lamps: it is for this one alone, and what stands in none of its light's way isn't there
   };
   /// On from `first`, a face that `ray`, of unit length, meets; or from where it begins.
+  /// What lamps, in whose light's way not every clear body stands, send along `ray` from a spot by the faces of those that do: each by a way
+  /// of its own, to which the others are nothing. The spot's other ways leave that out.
+  Vec lamps_by_themselves(const Spot& spot, const Ray& ray, const Eye& eye, const Point& point, std::uint32_t pair) const;
   void track(const Ray& ray, const Face* first, const Eye& eye, const Asked& asked, const Point& point, std::uint32_t pair, Track& out) const;
   struct Draws;
   struct Lamplit;

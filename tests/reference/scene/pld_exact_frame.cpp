@@ -554,7 +554,10 @@ int run(int argc, char** argv) {
     again("mirror_steps", instants, further);
   }
 
-  if (!flat && !unchecked && std::ranges::any_of(all.stages.front()->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); })) {
+  const auto has_clear = [&] {  // at any instant
+    return std::ranges::any_of(all.stages, [](const auto& stage) { return std::ranges::any_of(stage->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); }); });
+  };
+  if (!flat && !unchecked && has_clear()) {
     // Light that is thrown is told by its mean about a place: over half as far, by as many ways for each.
     const scene::World::Thrown was = thrown;
     thrown.radius /= 2, thrown.many *= 4;
@@ -677,7 +680,7 @@ int run(int argc, char** argv) {
     if (ask.places.empty()) j.kv("pixel", "whole");
     else j.kv("pixel", std::to_string(ask.places.size()) + " places");
     j.kv("least", int(ask.least) * scene::kBatches);
-    if (!flat && std::ranges::any_of(all.stages.front()->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); }))
+    if (!flat && has_clear())
       j.key("thrown_light").obj().kv("ways", (unsigned long long)thrown.many).kv("over_pixels", thrown.radius).end();
     // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
     // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.

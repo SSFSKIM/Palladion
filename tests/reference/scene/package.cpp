@@ -1490,7 +1490,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::Light& light = *lamps[k];
     Lamp& lamp = world.lamps[k];
     if (light.lights()) lamp.lights = things(*light.lights());
-    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights;
+    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights, lamp.housed = light.stands_in() != UINT32_MAX;
     for (std::uint32_t b = 0; b < of_node.size() && light.stands_in() != UINT32_MAX; ++b)
       if (below_of(of_node[b], light.stands_in())) lamp.stands_in.push_back(b);
     for (std::uint32_t a = 0; a < world.air.size() && light.stands_in() != UINT32_MAX; ++a)
@@ -1521,6 +1521,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     for (const Line& l : world.lines) out.undrawn["line beside a clear body"].push_back(l.name);
     for (const Density& d : world.air)
       if (d.spreads()) out.undrawn["mist that spreads light beside a clear body"].push_back(d.name);
+    // No mist is in a clear body, and a way through one that doesn't turn it isn't asked where it is in that.
+    for (const Body& b : world.bodies)
+      if (!world.air.empty() && b.clear && !b.clear->thin && std::fabs(b.clear->index - 1) < 1e-6) out.undrawn["clear body that bends nothing, in a mist"].push_back(b.name);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
   if (!choices.all_light && (choices.mirror_steps > 0 || clears)) world.open = World::Open{sky_mirrored, {.radiance = fill_mirrored, .lean = world.fill.lean}};
