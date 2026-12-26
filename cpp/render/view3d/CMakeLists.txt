@@ -43,7 +43,7 @@ pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_rast
 # Every paint, blend and group on a card, against the same drawing flat.
 pld_test(pld_view3d_painted_gpu_test SOURCES tests/painted_gpu_test.cpp DEPS ${_raster_deps} pld_coverage2d_node LABELS gpu)
 # Edges by the area of each surface, through the frame loop.
-pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine
+pld_test(pld_view3d_edges_gpu_test SOURCES tests/edges_gpu_test.cpp DEPS pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine
   pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_view3d_edges_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 set_tests_properties(pld_view3d_edges_gpu_test PROPERTIES TIMEOUT 600)
