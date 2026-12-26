@@ -18,6 +18,7 @@
 #include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -293,7 +294,7 @@ void put(const CpuContext& c) {
   const auto table = light::lobe_table();
   std::memcpy(to + at.lobes, table.data(), table.size_bytes());
   f.lobes = U(at.lobes / 4);
-  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) taken_by(s).put(&view, steps[steps.size() / 2], to, at.takes), f.takes = U(at.takes / 4);
   if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
   if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);
@@ -402,8 +403,9 @@ std::string refusal(const scene::FrameDescription& d) {
   has(s.picture.has_value(), "a sky that is a picture");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
+  has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");
   has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
-  has(some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; }), "a surface that changes its shape while the shutter is open");
+  has(some([](const scene::Draw3& w) { return (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) || (w.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*w.shape) > 1); }), "a surface that changes its shape while the shutter is open");
   has(d.overlay.size() > 1 && steps_of(d).size() > 1, "drawings that move over 3D that moves, while the shutter is open");  // one view stands under all of the overlay's steps
   if (what.empty()) return "";
   std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";

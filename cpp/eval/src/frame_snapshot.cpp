@@ -108,12 +108,14 @@
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "frame_light.h"
+#include "lens.h"
 #include "frame_layers.h"
 #include "groups.h"
 #include "scene_impl.h"
@@ -439,6 +441,14 @@ class Realizer {
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
   std::uint64_t switched_count() const { return switched_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is, or nothing.
+  std::string frame_size_fault() const {
+    std::string why;
+    for (std::size_t k = 0; e_.view_group != kWorldFrame && k < steps_.size() && why.empty(); ++k)
+      why = eval::frame_size_fault(e_, steps_.node(k, e_.view_group)[S::PropertyId::Scale][0]);
+    return why;
+  }
+
   /// The frame's object tree, written into `frame`'s.
   void run(FrameObjects& frame) const {
     S::FrameSnapshotT& s = frame.tree();
@@ -494,7 +504,7 @@ class Realizer {
                    [&](std::uint32_t i) {
                      if (!at(i).visible) return false;
                      if (!layers_.apart(i)) return true;
-                     apart(i);  // nothing is ordered beside it, or beside what it holds from outside (check_layers)
+                     apart(i);  // nothing outside it is ordered beside what it holds (check_layers)
                      return false;
                    },
                    emit);
@@ -607,12 +617,12 @@ class Realizer {
   std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map,
                                                   Bounds* bounds = nullptr,
                                                   const std::vector<CutSeam>** seams = nullptr) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) {
+    if (!prep(i).clipped(n) || !g_clip_reuse.load(std::memory_order_relaxed)) {
       if (seams) *seams = &seams_;
       return drawn_path(e_, n, i, map, bounds, seams ? &seams_ : nullptr);
     }
     Cut& c = cuts_[i];
-    const std::array<double, 2> half = drawn_half_extents(e_, n, i);
+    const std::array<double, 2> half = drawn_half_extents(e_, n, prep(i).drawn(n));
     if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
           same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
       c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}, {}};
@@ -703,10 +713,9 @@ class Realizer {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
-      d->stroke->join = prep(i).join;
-      d->stroke->cap = prep(i).cap;
-      if (prep(i).join == S::LineJoin::Miter)
-        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+      d->stroke->join = prep(i).drawn(n).join;
+      d->stroke->cap = prep(i).drawn(n).cap;
+      d->stroke->miter_limit = prep(i).drawn(n).written_miter();
       out.push_back(std::move(d));
     }
   }
@@ -723,7 +732,7 @@ class Realizer {
     in.to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));  // the view map, every call
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
-      if (prep(i).clipped_curve) {
+      if (prep(i).clipped(n)) {
         const std::vector<CutSeam>* seams = nullptr;  // the cut's, held with it
         cut = drawn_once(n, i, map, &in.bounds, &seams);
         if (!cut) return false;
@@ -757,7 +766,7 @@ class Realizer {
     in.world = affine2(transform);
     in.fill = fill.has_value();
     in.stroke = stroke.has_value();
-    in.reach = stroke ? stroke_reach(e_, n, i) : 0;
+    in.reach = stroke ? stroke_reach(n, prep(i).drawn(n)) : 0;
     in.frame_size = e_.frame_size;
     in.form = form_;
     RebaseDecision d = decide_rebase(in);
@@ -777,15 +786,14 @@ class Realizer {
       r->scene_map = affine2f(rebased_affine(to_scene, draw.q0));
       r->opacity = opacity;
       if (is_fill) {
-        r->fill_rule = prep(i).fill_rule;
+        r->fill_rule = prep(i).drawn(n).fill_rule;
       } else {
         r->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
         r->stroke = std::make_unique<S::StrokeT>();
         r->stroke->width = width;
-        r->stroke->join = prep(i).join;
-        r->stroke->cap = prep(i).cap;
-        if (prep(i).join == S::LineJoin::Miter)
-          r->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+        r->stroke->join = prep(i).drawn(n).join;
+        r->stroke->cap = prep(i).drawn(n).cap;
+        r->stroke->miter_limit = prep(i).drawn(n).written_miter();
       }
       out.push_back(std::move(r));
       ++rebased_;
@@ -802,7 +810,7 @@ class Realizer {
   bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const Mat4& t) const {
     switch (n.geometry.kind) {
       case NodeGeometry::Kind::Path:
-        if (prep(i).clipped_curve) return false;
+        if (prep(i).clipped(n)) return false;
         break;
       case NodeGeometry::Kind::PathResource:
       case NodeGeometry::Kind::Trail: break;
@@ -879,9 +887,9 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
+    if (fills) {  // the one fill test: a curve is not clipped where it holds (NodePrep::clipped)
       if (auto d = make(S::PropertyId::FillColor, fill)) {
-        d->fill_rule = prep(i).fill_rule;
+        d->fill_rule = prep(i).drawn(n).fill_rule;
         out.push_back(std::move(d));
       }
     }
@@ -889,13 +897,9 @@ class Realizer {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = width;
-      d->stroke->join = prep(i).join;
-      d->stroke->cap = prep(i).cap;
-      // The limit is read only by a Miter join, and holds its default otherwise
-      // (snapshot.fbs), so a limit no join reads changes no byte. A limit past float's
-      // range is written as float's largest, which bevels the same corners.
-      if (prep(i).join == S::LineJoin::Miter)
-        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+      d->stroke->join = prep(i).drawn(n).join;
+      d->stroke->cap = prep(i).drawn(n).cap;
+      d->stroke->miter_limit = prep(i).drawn(n).written_miter();
       out.push_back(std::move(d));
     }
   }
@@ -1036,8 +1040,9 @@ class Realizer {
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
     LightSteps steps(e_, lights);
+    steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
     for (std::size_t k = 0; k < steps_.size(); ++k)
-      steps.add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+      steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
                 [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
     const FrameLight light = steps.done();
     const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
@@ -1081,10 +1086,9 @@ class Realizer {
     if (!light.fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
       for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
-      if (std::ranges::any_of(light.fill.values, [](const auto& v) { return v.lean != std::array<float, 3>{}; }))
-        for (const auto& v : light.fill.values) t->fill->lean.push_back(vec(v.lean));
       t->fill->steps = light.fill.steps;
     }
+    if (!light.sent.places.empty()) t->sent = ir::sent_table(light.sent);
     return t;
   }
 
@@ -1152,10 +1156,20 @@ class Realizer {
       d->material->roughness = 0;
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
-    d->double_sided = p.double_sided;
+    d->double_sided = p.double_sided || (p.closed && holds_camera(i));
     d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
     d->glass = d->translucent && d->domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
     return d;
+  }
+
+  /// Whether the camera is in the box round node i at a step of the frame (inside.h).
+  bool holds_camera(std::uint32_t i) const {
+    const std::uint32_t cam = std::uint32_t(e_.camera);
+    for (std::size_t k = 0; k < steps_.size(); ++k) {
+      const EvaluatedNode &n = steps_.node(k, i), &c = steps_.node(k, cam);
+      if (holds_eye(prep(i).closed_in(n), n.world, eye_box(c, c.world, prep(cam).projection, e_.frame_size))) return true;
+    }
+    return false;
   }
 
   /// Node i's transform at the opening in the frame of its ancestor `root`: the local transforms
@@ -1218,6 +1232,9 @@ class Realizer {
         step->ortho_height = f32(n[S::PropertyId::OrthoHeight][0]);
       step->near = f32(n[S::PropertyId::NearClip][0]);
       step->far = f32(n[S::PropertyId::FarClip][0]);
+      const Lens lens = lens_of(p.projection, n, e_.frame_size[1]);
+      if (lens.shift != std::array<float, 2>{}) step->shift = std::make_unique<S::Vec2f>(lens.shift[0], lens.shift[1]);
+      if (lens.aperture != 0) step->aperture = lens.aperture, step->focus = lens.focus;
       steps.push_back(std::move(step));
     }
     auto equal = [](const S::CameraStepT& a, const S::CameraStepT& b) {
@@ -1228,7 +1245,9 @@ class Realizer {
       };
       return same(*a.view_from_world, *b.view_from_world) && a.projection == b.projection &&
              bits(a.vertical_fov) == bits(b.vertical_fov) && bits(a.ortho_height) == bits(b.ortho_height) &&
-             bits(a.near) == bits(b.near) && bits(a.far) == bits(b.far);
+             bits(a.near) == bits(b.near) && bits(a.far) == bits(b.far) && !a.shift == !b.shift &&
+             (!a.shift || (bits(a.shift->x()) == bits(b.shift->x()) && bits(a.shift->y()) == bits(b.shift->y()))) &&
+             bits(a.aperture.value_or(0)) == bits(b.aperture.value_or(0)) && bits(a.focus.value_or(0)) == bits(b.focus.value_or(0));
     };
     if (std::all_of(steps.begin(), steps.end(), [&](const auto& s) { return equal(*s, *steps[0]); })) steps.resize(1);
     v->steps = std::move(steps);
@@ -1288,6 +1307,7 @@ struct Realized {
   std::vector<IncompleteDraw> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
   std::uint64_t switched = 0;                       // Realizer::switched_count
+  std::string no_frame;                             // Realizer::frame_size_fault
   std::vector<std::pair<std::uint32_t, std::string>> faults;  // FrameLayers::faults: no bytes then
   bool blends = false;  // a flat drawing blends with a world that is behind it as light
   bool operator==(const Realized& o) const { return bytes == o.bytes && unresolved == o.unresolved && faults == o.faults && blends == o.blends; }
@@ -1334,6 +1354,11 @@ Realized realize(const SceneEvaluator::Impl& e, FrameLayers& layers, bool refere
   FrameSteps none;
   if (!reference) lease.emplace(e);
   const Realizer realizer(e, layers, reference, lease ? **lease : none);
+  if (std::string why = realizer.frame_size_fault(); !why.empty()) {
+    Realized refused;
+    refused.no_frame = std::move(why);
+    return refused;
+  }
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -1384,13 +1409,22 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
     const EvaluatedScene at = e.evaluate(layers.opens());
     n = finish_at([&](S::PropertyId id, std::size_t x) { return at.nodes[std::size_t(e.finish)][id][x]; }, starts, &fault);
   }
-  if (!n && !e.above_white) return bytes;
+  const bool rests = !n && fault.empty() && e.captions_over() && (!e.fixed_entity.empty() || (layers.any() && !e.fixes_entity.empty()));
+  if (!n && !rests && !e.above_white) return bytes;
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
+  if (rests) {  // where it changes nothing it is there for what lies over it, if something does
+    const S::OverlayStepT none, &step = s->overlay->steps.empty() ? none : *s->overlay->steps[s->overlay->steps.size() / 2];
+    if (over_finish(step.draws.size(), [&](std::size_t i) { return layers.fixed(step.draws[i]->entity); }, [&](const auto& group) {
+          for (const S::DrawGroup& g : step.groups) group(g.first(), g.last());
+        }) < step.draws.size()) n.emplace();
+    else if (!e.above_white) return bytes;
+  }
   s->finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s->finish;
-  const FinishNumbers v = n.value_or(FinishNumbers{});
+  FinishNumbers v = n.value_or(FinishNumbers{});
+  if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
-  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation;
+  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
   f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
@@ -1602,21 +1636,21 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
                                                 std::vector<CutSeam>* seams) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
-  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
+  if (!e.nodes[i].clipped(n) || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
     if (bounds) *bounds = n.local_bounds;
     if (seams) seams->clear();
     return n.geometry.path;
   }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, i), nullptr,
-                    bounds, seams);
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, e.nodes[i].drawn(n)),
+                    nullptr, bounds, seams);
 }
 
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
-  return curve_clip_half_extents(e.frame_size, stroke_reach(e, s, i));
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, const SourcePrep& drawn) {
+  return curve_clip_half_extents(e.frame_size, stroke_reach(s, drawn));
 }
 
-double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
+double stroke_reach(const StrokeValues& s, const SourcePrep& drawn) {
   // The reach of the stroke as `draws` writes it: its width as float32 (in frame units after
   // the transform, snapshot.fbs Stroke, so in the box's units whatever the node's matrix)
   // and a Miter join's limit capped at float32's largest, both promoted to double. A Miter
@@ -1625,12 +1659,11 @@ double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::u
   // float32 writes as infinite is taken at float32's largest, so the reach stays under
   // about 2^255.
   constexpr double kFloatMax = std::numeric_limits<float>::max();
-  const NodePrep& p = e.nodes[i];
   const double written = std::abs(double(f32(stroke_width(s))));
   const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
-  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
-  if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
-  return width / 2 * factor * p.widest;
+  double factor = drawn.join == S::LineJoin::Miter ? std::max(1.0, double(drawn.written_miter())) : 1.0;
+  if (drawn.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
+  return width / 2 * factor * drawn.widest;
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
@@ -1777,6 +1810,21 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no Density; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
+  if (impl_->space_lines) {
+    diagnostics.add(ir::code("LINES_INVALID"),
+                    "a FrameSnapshot holds no Lines; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->scales) {
+    diagnostics.add(ir::code("SCALE_INVALID"),
+                    "a FrameSnapshot holds no colours by a ColorScale; the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
+  if (impl_->planes) {
+    diagnostics.add(ir::code("LAYER_UNSUPPORTED"),
+                    "a FrameSnapshot holds no layer on a plane (WorldLayer.plane); the frame program (cpp/scene) describes this package's frames");
+    return std::nullopt;
+  }
   if (impl_->rows) {
     diagnostics.add(ir::code("COPIES_INVALID"),
                     "a FrameSnapshot holds no copies; the frame program (cpp/scene) describes this package's frames");
@@ -1787,7 +1835,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
-  // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
+  // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;
   FrameLayers layers(*impl_, frame, shutter);
@@ -1807,6 +1855,10 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                    static_cast<long long>(frame), shutter.steps);
       std::abort();
     }
+  }
+  if (!r.no_frame.empty()) {
+    frame_size_refused(*impl_, frame, r.no_frame, diagnostics);
+    return std::nullopt;
   }
   if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   layer_faults(frame, r.faults, r.blends, diagnostics);

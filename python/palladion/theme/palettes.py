@@ -1,12 +1,14 @@
 """Palettes: colours in order, for a surface coloured by value and for a gradient (C5, C2).
 
 A palette is a tuple of `(colour, place)` stops, sRGB-encoded colours at places that rise from 0 to 1; between two stops
-colours mix in OKLab. `viridis`, `magma` and `coolwarm` are Matplotlib's maps of those names, by nine of their colours
-(viridis and magma: CC0; coolwarm: Kenneth Moreland's diverging map)."""
+colours mix in OKLab. `viridis`, `magma`, `inferno`, `plasma`, `cividis` and `coolwarm` are Matplotlib's maps of those names,
+by nine of their colours (coolwarm: Kenneth Moreland's diverging map; the others: CC0)."""
 
 from __future__ import annotations
 
-from .colors import Color, color
+import numpy as np
+
+from .colors import Color, color, linear_to_srgb, srgb_to_linear
 
 DEFAULT_PALETTE = "lagoon"
 
@@ -22,6 +24,9 @@ PALETTES: dict[str, tuple[tuple[Color, float], ...]] = {
     # Even steps of lightness: for values to be compared.
     "viridis": _even("#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c", "#28ae80", "#5ec962", "#addc30", "#fde725"),
     "magma": _even("#000004", "#1d1147", "#51127c", "#832681", "#b73779", "#e75263", "#fc8961", "#fec488", "#fcfdbf"),
+    "inferno": _even("#000004", "#210c4a", "#57106d", "#89226a", "#bb3755", "#e35932", "#f98d0a", "#f9ca32", "#fcffa4"),
+    "plasma": _even("#0d0887", "#4c02a1", "#7e03a8", "#a92396", "#cb4778", "#e66c5c", "#f89441", "#fdc328", "#f0f921"),
+    "cividis": _even("#00224e", "#1a386f", "#434e6c", "#61656f", "#7c7b78", "#9b9376", "#bbad6c", "#ddc958", "#fee838"),
     # Two ways from a neutral middle: for values on either side of one.
     "coolwarm": _even("#3b4cc0", "#6282ea", "#8db0fe", "#b9d0f9", "#dddcdc", "#f5c4ac", "#f4987a", "#dd5f4b", "#b40426"),
     "grey": _even("#262626", "#f2f2f2"),
@@ -55,4 +60,27 @@ def palette_stops(palette) -> tuple[tuple[tuple[Color, float], ...], bool]:
     return tuple((c, k / max(len(colors) - 1, 1)) for k, c in enumerate(colors)), False
 
 
-__all__ = ["DEFAULT_PALETTE", "PALETTES", "palette_stops"]
+_LMS = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
+_LAB = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]])
+
+
+def oklab_mix(a, b, t: float) -> tuple:
+    """Two linear colours mixed in OKLab."""
+    def lab(c):
+        return _LAB @ np.cbrt(_LMS @ np.array(c, float))
+    m = lab(a) + (lab(b) - lab(a)) * t
+    return tuple(np.clip(np.linalg.solve(_LMS, np.linalg.solve(_LAB, m) ** 3), 0, 1).tolist())
+
+
+def mixed(t: float, stops):
+    """The colour at `t` of a palette's stops, mixed in OKLab; past its ends the end's."""
+    t = min(max(t, stops[0][1]), stops[-1][1])
+    for (a, p), (b, q) in zip(stops, stops[1:]):
+        if t in (p, q):
+            return a if t == p else b
+        if t < q:
+            return linear_to_srgb(oklab_mix(srgb_to_linear(a), srgb_to_linear(b), (t - p) / ((q - p) or 1.0)))
+    return stops[-1][0]
+
+
+__all__ = ["DEFAULT_PALETTE", "PALETTES", "mixed", "oklab_mix", "palette_stops"]

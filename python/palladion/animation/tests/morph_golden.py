@@ -6,9 +6,8 @@ M3; the Manim side is `tests/parity/generators/_v5_morph.py`).
 (`golden.Evaluated`) and compares, within `golden.TOL`:
 
 - while the play runs (frame 1 + k is Manim's `interpolate(k / frames)`), each aligned
-  member's points and paint with the morph node that draws it: `play.morph` where there
-  is one pair, else `play.morph.<i>` under the group node `play.morph`; the drawn node
-  on screen then, and off before and after;
+  member's points and paint with the node that draws it then (`golden.drawers`), on
+  screen;
 - after it, the members of the case's `after` names with their own nodes, on screen;
 - the run time, rate function and lag ratio, which are Manim's as executed.
 """
@@ -22,16 +21,10 @@ from palladion.timeline import Scene, Sequential, Wait
 from . import golden
 
 
-def drawn_keys(case: dict, key: str = "play") -> list[str]:
-    n = case["pairs"]
-    return [f"{key}.morph"] if n == 1 else [f"{key}.morph.{i}" for i in range(n)]
-
-
 def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golden.TOL) -> None:
     """Fill and stroke as drawn; a stroke whose width is 0 to within `tol` on both sides
-    draws nothing, so its alpha is not compared (the morph may leave it out of its opacity:
-    `Morphing._opacity_plan`'s `dropped`); one drawn with a width where the release's has
-    none is compared, alpha and width."""
+    draws nothing, so its alpha is not compared; one drawn with a width where the release's
+    has none is compared, alpha and width."""
     seen = [3] if want[8] <= tol and got[8] <= tol else [3, 7]
     np.testing.assert_allclose(got[seen], want[seen], rtol=0, atol=tol, err_msg=f"{at}: opacity")
     if want[3] > 0:
@@ -42,6 +35,23 @@ def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golde
         np.testing.assert_allclose(got[8], want[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
 
 
+def shows(style, tol: float = golden.TOL) -> bool:
+    """Whether what is painted so (`Evaluated.style`, or a row of a golden's) is seen."""
+    return bool(style[3] > tol or style[7] > tol and style[8] > tol)
+
+
+def seen(ev, frame: int) -> set:
+    """The nodes whose outlines `frame` shows, by their place in the package."""
+    out, up = set(), {-1: True}
+    for i, n in enumerate(ev.nodes):
+        f = ev.frames[frame][str(n["id"])]
+        up[i] = f["visible"] and up[n["parent"]]
+        if up[i] and (f.get("geometry") or {}).get("kind") in ("Path", "PathResource") and shows(ev.style_of(f)) \
+                and len(ev.points_of(f)):
+            out.add(i)
+    return out
+
+
 def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=None, first: int = 1,
             gone=(), after=None, stays=(), drawers=None, gone_after=()) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the
@@ -50,7 +60,7 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     be off screen from the play's start on (a replaced source), `gone_after` handles off
     screen once it has ended, `stays` handles on screen throughout; `after` names on this side what is compared with the case's `after`
     (where Manim's `Transform` leaves its source wearing the target's shape and here the
-    target takes its place). `drawers(objs)`, where no morph node draws the aligned
+    target takes its place). `drawers(objs)`, where no change of shape draws the aligned
     members, gives the handle whose own node draws each (or that node's key, for a node
     the animation makes), or None for a member Manim draws at opacity 0 throughout (a
     faded copy), which is not drawn here."""
@@ -81,10 +91,8 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     ev = golden.Evaluated(pld_ir, scene, tmp)
     style = golden.decode(case["style"])
     if drawers is None:
-        keys = drawn_keys(case)
-        stand = "play.morph"
-        assert not ev.visible(stand, first - 1), "the morph is on screen before the play"
-        assert not ev.visible(stand, first + frames), "the morph is on screen after the play"
+        keys = golden.drawers(anim)
+        assert len(keys) == case["pairs"], f"{len(keys)} pairs, Manim's {case['pairs']}"
     else:
         keys = [h if h is None or isinstance(h, str) else h.node.key for h in handles]
         for i, h in enumerate(handles):
@@ -96,7 +104,7 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
         expected = golden.decode(case["points"][i])
         for k in range(frames):
             at = f"{case['name']}: pair {i}, frame {k}"
-            assert ev.visible(stand if drawers is None else key, first + k), f"{at}: off screen"
+            assert ev.visible(key, first + k), f"{at}: off screen"
             got = ev.points(key, first + k)
             assert got.shape == expected[k].shape, f"{at}: {len(got)} points, Manim's {len(expected[k])}"
             np.testing.assert_allclose(got, expected[k], rtol=0, atol=golden.TOL, err_msg=at)

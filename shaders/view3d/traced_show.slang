@@ -7,12 +7,13 @@
 // that its neighbours don't have. Such a pixel, whose light fewer than kCarried of its samples brought, is shown no brighter than
 // the brightest beside it that isn't one. So a picture leaves out what light it found by mere chance; the sum has it all, and as more
 // samples find it, so has the picture. A lamp of one pixel's size is found by every sample, and stays.
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/light_colour.slang"
 #include "view3d/traced_state.slang"
 struct Show {
     Quarters* light;
-    Quarters* shown;     // 0: beside light there is only the background
+    [MayBeNull] Quarters* shown;     // 0: beside light there is only the background
     float* squares;
     Patch* places;
     uint* store;         // sixteen words a pixel, each pixel's own place

@@ -10,6 +10,7 @@
 //
 // A thread has one pixel and follows its samples one after another: as one path ends, the next begins, and the threads beside it
 // need not wait for the longest path of each sample.
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -56,16 +57,16 @@ struct Traced {
     TracedFrame* frame;
     Shaded* shaded;
     Quarters* light;
-    Quarters* shown;
+    [MayBeNull] Quarters* shown;  // with `has` & 4
     float* squares;        // of each pixel's samples' brightness, summed
     More* more;            // the samples there are to follow
     float* pieces;         // what is summed in pieces
     Work* work;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
-    uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
+    [MayBeNull] uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
     Heard* heard;          // what the paths are told, for the next node's
-    Cell* cells;           // what those before were; null: there were none
+    [MayBeNull] Cell* cells;           // what those before were; null: there were none
     uint dispatch;         // which of kDispatches
     uint pad;
 };
@@ -101,7 +102,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -140,7 +141,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif

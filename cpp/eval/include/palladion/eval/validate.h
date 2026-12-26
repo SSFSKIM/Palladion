@@ -64,7 +64,7 @@ ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::
                    schema::PropertyId property, std::uint32_t frame);
 
 /// Adds PACKAGE_INVALID or SCHEMA_MEMBER_UNIMPLEMENTED diagnostics, and MORPH_ENDPOINT for a
-/// Morph on the other side of the view group from its source or its target
+/// node that draws a captured outline on the other side of the view group from one of its ends
 /// (Composition.view_group); true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
@@ -161,8 +161,8 @@ std::vector<std::string> baked_sink_fields();
 // member is evaluated, the validation stage refuses every use of it by
 // SCHEMA_MEMBER_UNIMPLEMENTED, naming it, so a package that uses one never renders
 // wrong. V1's members are all evaluated now, and so are V2's (trim, dash and warps;
-// morphs; glyph nodes): validate_expressions calls V2's checks (check_path_ops,
-// check_morphs, check_glyph_nodes in their own headers).
+// captured outlines; glyph nodes): validate_expressions calls V2's checks (check_path_ops,
+// check_outlines, check_glyph_nodes in their own headers).
 
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
@@ -170,8 +170,7 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 /// What a PathSwitch refuses (package.fbs), and C3's redraw floor (PathChoice, SampleMode): what PathChoice refuses, PACKAGE_INVALID naming
 /// the slot: an alternate whose PathData has no points; a value that is not finite in an alternate's place or
 /// points; on the Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its
-/// default, or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip; a Morph whose source or target
-/// is a slot; on a slot's Choice a clip that is not a StepClip, and a StepClip sample (Baked.tracks) that is
+/// default, or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip; on a slot's Choice a clip that is not a StepClip, and a StepClip sample (Baked.tracks) that is
 /// not an integer from 0 to the number of alternates. A StepClip whose sample_mode SampleMode does not declare
 /// is PACKAGE_INVALID too (the container's load refuses it first). What reads points or samples runs where
 /// `resources` is given. Every boundary a package crosses into a reader runs it: validate_expressions (the

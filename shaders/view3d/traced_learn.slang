@@ -3,12 +3,13 @@
 //   csRecall  what the nodes before were told, as this one's beginning: half of it, as what they were told lacks the light that met
 //             more things than there were nodes
 //   csLearn   how the ways of each cell are to lie
+import palladion.gpu.push;
 #include "common/palladion/even_numbers.slang"
 #include "light/lamps.slang"
 #include "view3d/traced_learned.slang"
 
 struct Learn {
-    Heard* before;         // null: there is no node before
+    [MayBeNull] Heard* before;         // null: there is no node before
     Heard* now;
     Cell* cells;
     uint part;             // which node of the picture it is

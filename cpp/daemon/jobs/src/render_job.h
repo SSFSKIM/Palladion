@@ -50,6 +50,14 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// The folder where this user's daemons keep the pipelines they made, of every project and build
+// (gpu.h, DeviceOptions::pipelineCache): ${XDG_CACHE_HOME:-~/.cache}/palladion/pipelines, made here. "" where there is none,
+// and on a Mac, whose system keeps a program's by itself.
+std::string kept_pipelines();
+// Takes away the files below it that were longest not used, once they are more than `most` bytes in all, down to three
+// quarters of that.
+void let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;
@@ -60,10 +68,12 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
+  std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
-/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is loop_request.cpp's.
+/// The present renderer's device, created by the first job that needs it. The frame loop's is loop_request.cpp's.
 Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
 /// nothing. False where it keeps none.
@@ -98,6 +108,7 @@ std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty wh
 /// How good a picture with all of its light is to be; false: without that.
 render::traced::Enough all_light(const W::RenderSettings* s);
 inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
+bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
@@ -107,6 +118,8 @@ inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of where what moves is developed place by place, where the request says it.
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// `opening`: with one step, whatever shutter the request has.
@@ -173,7 +186,7 @@ dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& e
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
 /// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
-bool loop_traces_rays(const std::filesystem::path& cache_root);
+bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
@@ -181,8 +194,7 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+/// The format of a video of `rate` at the settings' output size. JobError when no stream can carry it.
 media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
 /// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
 std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
@@ -191,8 +203,7 @@ std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 /// uploaded first.
 class SinkFeed {
  public:
-  /// `last_words` runs before the process ends, should the device be left with an open encoder nothing can end.
-  SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words = {});
+  SinkFeed(Gpu& g, const media::VideoFormat& format);
   ~SinkFeed() { release(); }
   SinkFeed(const SinkFeed&) = delete;
   SinkFeed& operator=(const SinkFeed&) = delete;
@@ -204,7 +215,6 @@ class SinkFeed {
  private:
   Gpu& g_;
   media::VideoFormat format_;
-  std::function<void()> last_words_;
   rhi::Texture* upload_ = nullptr;
   std::optional<ir::Hash> upload_holds_;  // the render key of the frame in `upload_`
 };

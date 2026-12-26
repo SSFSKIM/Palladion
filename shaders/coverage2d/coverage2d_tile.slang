@@ -536,7 +536,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         colour = partly(d,colour,v&0x1ffffu);
         points = v>>17;
       }
-      if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
+      if (points != 0u) entity = gDraws[sEnt[s].x+15u];
       const float f = d.keep.x;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);

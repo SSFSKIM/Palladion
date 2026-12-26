@@ -44,6 +44,12 @@ Opens opensAlong(float3 w) {  // in those axes
     o.b = float4(.77254840 * (w.x * w.x - w.y * w.y), 1.5450968 * w.x * w.y, float2(.64636036 * (5.0 * w.z * w.z - 1.0)) * w.xy);
     return o;
 }
+// By which way a surface gets even light: its normal, less what is shut by where that lies, so that it is the normal where all is
+// open. Told by the functions above to 1 in 40.
+float3 openToward(Opens o, float3 normal) {
+    return mul(float3(.2591 * o.a.yz + .1616 * o.b.zw, .39893 * o.a.x + .35681 * o.a.w), openFrame(normal));
+}
+float evenlyOpen(Opens o) { return .39893 * o.a.x + .22301 * o.a.w; }
 // Eight bytes: the first as a half, which has no sign, and the others over it, seven bits each. Over it, because in a dark
 // room a hundredth of the half sphere is open and all of the light: what isn't told to a hundredth of that shows.
 static const float kOpenWide = 4.6;  // what lets light through along one way has its sums over the first from -2.3 to 2.3
@@ -108,5 +114,14 @@ struct Knots {
             const Opens o = opensOf(v.zw);
             part += aroundOf(v.xy) * share, opens.a += o.a * share, opens.b += o.b * share;
         }
+    }
+    // The first alone, each of its numbers so many times: and how that changes to the next pixel across and down.
+    float3 between(int2 p, float4 times) {
+        const uint2 low = uint2(p) / kKnotsApart;
+        const float2 on = float2(uint2(p) - low * kKnotsApart) / float(kKnotsApart);
+        float4 v;
+        [ForceUnroll] for (uint c = 0; c < 4; ++c) v[c] = dot(aroundOf(knot(low + uint2(c & 1u, c >> 1)).xy), times);
+        const float2 across = lerp(v.xy, v.zw, on.y), down = lerp(v.xz, v.yw, on.x);
+        return float3(lerp(across.x, across.y, on.x), float2(across.y - across.x, down.y - down.x) / float(kKnotsApart));
     }
 };

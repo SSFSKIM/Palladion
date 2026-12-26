@@ -19,21 +19,22 @@
 //   csLevel    the sum's numbers, and the level for the node after this one
 //
 // The list's order is the card's and changes no byte: a place's samples hang on nothing but its own number, and are added in their order.
+import palladion.gpu.push;
 #include "palladion/looks.slang"
 #include "common/palladion/even_numbers.slang"
 #include "view3d/traced_state.slang"
 
 struct Sums {
     Quarters* light;
-    Quarters* shown;       // null: beside light there is only the background
+    [MayBeNull] Quarters* shown;       // null: beside light there is only the background
     float* squares;
     Patch* places;
     State* state;
-    Quarters* beforeLight; // null, and all of these: there is no sum before
-    Quarters* beforeShown;
-    float* beforeSquares;
-    Patch* beforePlaces;
-    State* beforeState;
+    [MayBeNull] Quarters* beforeLight; // null, and all of these: there is no sum before
+    [MayBeNull] Quarters* beforeShown;
+    [MayBeNull] float* beforeSquares;
+    [MayBeNull] Patch* beforePlaces;
+    [MayBeNull] State* beforeState;
     Pieces* inPieces;      // of each place; after them the list
     float* pieces;         // what is summed in pieces
     Work* work;
