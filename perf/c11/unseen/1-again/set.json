@@ -1,0 +1,26 @@
+{
+ "tree": "4b3ac101a749d363127ad0e3eb64d250e6eeca5e",
+ "again": "1",
+ "shots": {
+  "saddle": {
+   "family": "3D with light",
+   "topic": "why a saddle is not a peak",
+   "maker": "Claude Opus"
+  },
+  "hub_gear": {
+   "family": "3D with light",
+   "topic": "a bicycle's hub gear",
+   "maker": "Claude Opus"
+  },
+  "reading_room": {
+   "family": "3D with light",
+   "topic": "a reading room at night",
+   "maker": "Claude Opus"
+  },
+  "container_port": {
+   "family": "3D with light",
+   "topic": "a container port",
+   "maker": "Claude Opus"
+  }
+ }
+}

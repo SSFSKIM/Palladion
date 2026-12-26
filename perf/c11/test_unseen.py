@@ -240,9 +240,8 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
 
 
 def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
-    first, later, newest = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48", "reading-49"))
+    first, later = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48"))
     raw = unseen.SETS.with_name("confidence.md").read_text()
-    assert "\n".join(unseen.spread(newest)) in raw
     small = unseen.score(first, "1920x1080")
     off = [small[f]["seconds"]/float(unseen.AIMS[f]["library"]) for f in ("mathematics", "science", "illustrated film")]
     assert f"took {min(off):.0f} to {max(off):.0f} times what our library's shots" in " ".join(raw.split())

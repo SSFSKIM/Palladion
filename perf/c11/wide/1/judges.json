@@ -1,0 +1,394 @@
+[
+ {
+  "judge": 1,
+  "field": "history",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The boat in the foreground isn't in the water: in A3 it has no reflection, no wake and no broken light under its white hull, and the rowers' arms merge into their coats without reaching the oars; cut a dark reflection under the keel, rings at the blades, and two clear forearms per man.",
+   "best": "the whole night cut in engraver's lines, with the lantern's orange as the only colour, doubled in the water"
+  },
+  "The American Revolution  - OverSimplified (Part 1)": {
+   "lacks": "There is no one hand behind it: a glossy game-map with stock portraits and 'NEED HELP!!!' in B1, a cut-out oil head on a cartoon coat in B2, thick-outline dolls in B3; choose the drawn style of B3 and redraw the map and Patrick Henry in it.",
+   "best": "Washington's sour sideways look at the faceless officer over the map in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "medicine",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The lower half of A3 is a crush of glowing red rings, white smears and antibodies all equally loud, so the turn from red to blue has no place to look at; take out half the rings and the white veils, darken the foreground, and keep one binding antibody sharp at the border.",
+   "best": "the antibody standing on two receptors in A2 as they turn blue, sharp in front of a deep soft field"
+  },
+  "Breast Cancer Treatment": {
+   "lacks": "The cancer cells in B2 and B3 look like varnished chestnuts lying on a heap of eggs, with one hard window highlight and blotchy skin; give them translucent flesh, a membrane and contact with the tissue, and get the label out from under the lettering in B2.",
+   "best": "the clear fan of lobes and ducts with the one dark tumour in B1"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "animals_and_people",
+  "rather": "ours",
+  "other": "clearly",
+  "How A Whale And A Bear Beat The System": {
+   "lacks": "A3 puts two pies, gravediggers, tombstones, two badges, a bear, a whale, a bear cub and a thinking woman on bare white at one size and weight; show one pie at a time, large, and let the animals be the slices.",
+   "best": "the worried whale reading a menu while the net closes in, in A2"
+  },
+  "ours": {
+   "lacks": "The bear is a stuffed toy: in B1 it hangs upright in the net with ball-ended arms, no elbows, no claws and a face without expression; give it real paws, weight in the shoulders and hips, wet streaming fur, and a pose that says it wants to get through.",
+   "best": "the bear riding the leaping whale before the huge sun, already over the net's line, in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "buildings_and_cities",
+  "rather": "ours",
+  "other": "clearly",
+  "What's inside the Statue of Liberty?": {
+   "lacks": "The world behind the statue is a placeholder: flat pure-green land and flat blue water without waves, haze or light in A2, red and green plastic ground in A3; give it a graded sky, real water and muted ground so that the good statue stands somewhere.",
+   "best": "the well-modelled, stern head with its weathered copper streaks in A2"
+  },
+  "ours": {
+   "lacks": "The face in B1 is melted soap: eyes without lids, a nose that dents into a smeared mouth, and sleeve folds like stacked sausages; resculpt the head and drapery from the real statue before anyone comes this close.",
+   "best": "the copper skin flown off in pieces, green outside and red inside, baring the tower and double stair, in B2"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "food",
+  "rather": "ours",
+  "other": "clearly",
+  "Why Some Fruits Won’t Ripen On Your Counter": {
+   "lacks": "A1 is a phone snapshot of a kitchen counter, flat light, coffee machine, wall switch and a black clock-hand stuck on a melon, and has nothing to do with the drawn A2 and A3; light and frame the bowl as a still life with a clean wall, or draw it.",
+   "best": "the Venn diagram of two overlapping fruits, readable at a glance, in A3"
+  },
+  "ours": {
+   "lacks": "The tomato vine is a loose rod lying in the air: in B1 and B3 its cut ends hang over nothing, and the tomatoes behind don't join it; attach every stalk to the stem, let it sag between them and rest its end on the table.",
+   "best": "the pale strawberry sharp in front in B3, unchanged while everything behind it has ripened"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "drawn_and_strange",
+  "rather": "Animation vs. Minecraft (original)",
+  "other": "nearly",
+  "The Dolphin Kingdom - Animation vs. Minecraft Shorts Ep. 13": {
+   "lacks": "A3 gives a quarter of the film's end to a man before a stained grey-beige wall with a list of names in a novelty typeface; take it out, or run those names over the coral reef in the film's own pixel lettering.",
+   "best": "the four in turtle helmets before the crowned dolphins' court, with shoals above, in A2"
+  },
+  "Animation vs. Minecraft (original)": {
+   "lacks": "In B2 the fight is lost: turquoise armour, bows and limbs tangle into one lump in front of file names and icons on white, with two inventory bars across the top; pull the figures apart into clear silhouettes and fade the icons and bars behind them.",
+   "best": "figures told by posture alone: the climb to the beacon with the friends lounging on the right, in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "earth_and_weather",
+  "rather": "ours",
+  "other": "clearly",
+  "Gravitational Waves: Ripples In Space-Time": {
+   "lacks": "All three moments are the same woman in the same chair, and the wave she shapes with her hands in A2 and A3 is never shown; cut to a picture of it there, and keep her for the opening and one return.",
+   "best": "warm light on a lively face, cleanly parted from the soft galaxy screens"
+  },
+  "ours": {
+   "lacks": "In B1 and B2 two equal holes side by side at one height read as a pair of made-up eyes staring out of a face; make one clearly larger, put it nearer and lower, and swing the camera so that the orbit is seen and not a mask.",
+   "best": "the ripples rolling out in rings from the merged hole towards an Earth just entering the frame, in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "language_and_letters",
+  "rather": "ours",
+  "other": "clearly",
+  "Reliving the history of writing - History of Writing Systems #12 (Recap)": {
+   "lacks": "A3 is caught in a grey fog of half-dissolved figures over bare, untextured blocks, the hut, ground and sky all one beige; finish the set with material and a key light, and cut from hut to scribe instead of laying one over the other.",
+   "best": "the angry sheet of paper with a pencil in its fist, being the title itself, in A2"
+  },
+  "ours": {
+   "lacks": "The Roman A in B2 isn't cut to the end: an orange, blurred patch closes its apex and the right-hand edge runs in saw teeth, so that the stone turns to paper; carve the apex as a clean V with the same light as the stems.",
+   "best": "the old ox-head sign cut in sandstone by raking light with the chips still flying, in B1"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "drawn_and_strange",
+  "rather": "2008 - Big Buck Bunny - by Blender Institute",
+  "other": "clearly",
+  "2008 - Big Buck Bunny - by Blender Institute": {
+   "lacks": "The rabbit in A1 is soft and flat: low contrast between grey fur and pale sky, smeared detail in the face, a meadow of streaks; give him a rim light and a sharp muzzle so that he stands up to the squirrels of A2 and A3.",
+   "best": "the squirrel's face filling the frame, with pin-prick pupils in enormous eyes, in A3"
+  },
+  "ours": {
+   "lacks": "The face is a smooth plastic mask set into a furry body, with a mouth that is a thin line drawn over the muzzle and teeth stuck across it (B1, B2); carry the fur over the face, cut a real mouth with lips and corners, and bend the ears.",
+   "best": "the idea that the seeds settle on his back as spines, lit by the low sun, in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "language_and_letters",
+  "rather": "The Languages of Africa",
+  "other": "nearly",
+  "The Languages of Africa": {
+   "lacks": "A3 lies half dissolved over a statue, two drawn men, a photograph of dignitaries and a parasol, so the language map, the one thing to read there, can't be read; clear everything behind it, name the colours, and shrink the red dots.",
+   "best": "the brushed hand-lettering with a question mark made of African pattern, in A2"
+  },
+  "The Tribe That Cursed Too Much - the linguistics behind Oceanic taboos": {
+   "lacks": "The islanders are one bald doll with black alien eyes and loose mitten hands, dressed three ways with grass and teeth (B1, B2), a costume-shop joke about the people it is about; design individual faces with whites in the eyes, hair and arms, and dress them from photographs.",
+   "best": "three clean silhouettes, evenly spaced, against a soft green village, in B2"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "mathematics_in_space",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The finished dragon in A3 is less than what came before it: small in a large empty floor, its red and blue paper gone to brown wire, and a lamp that burns out one tip and leaves the rest dull; go closer and lower, and rake the light so that both colours and the shadows return.",
+   "best": "the gold-edged strip of wave-patterned paper opening like a lacquer box in lamplight, in A1"
+  },
+  "Unfolding The Dragon | Fractal Curve |": {
+   "lacks": "There is no light on anything: a black strip on mud-brown in B1, dark grey on the same brown in B2 where the curve sinks into the ground; light the strip from one side, give it a colour and a real shadow, and lift it off the ground by two stops.",
+   "best": "the shrinking frames that show the same dragon again and again, in B2"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "astronomy",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The astronaut is a shop-window dummy: in A2 and A3 the hair starts in a hard cap edge at the temple, the cheek is bare brown wax, and a white patch sits on the nose like tape; break up the hairline, give the skin pores and red in the ear, and soften that light.",
+   "best": "the ringed basin standing up in low sun along the terminator while the Earth sets behind the limb, in A2"
+  },
+  "How Astronauts Will Observe the Moon with Artemis II": {
+   "lacks": "At a quarter, half and three quarters it is the same frame of the same interview, and the Moon hangs behind her on a television with a glittering, broken edge; go to the Moon itself full-frame when she says what the crew will look for.",
+   "best": "her easy, quick face and chestnut hair against the deep blue room, in B2"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "music",
+  "rather": "ours",
+  "other": "level",
+  "Brahms, Romanze (opus 118 no. 5)": {
+   "lacks": "The coming notes on the right are three or five thin wedges running off the edge of an empty black field (A1, A3), so half the picture says nothing; fade them in later and let the field breathe a dark colour that turns with the harmony.",
+   "best": "the three upper voices swelling and climbing together like one breath, in A1"
+  },
+  "ours": {
+   "lacks": "In B2 the sounding strings, the only thing that is music, are four short grey dashes lost in blur and brown; put the focus on them, let them glow along their whole length and light the dampers beside them, and keep all else darker.",
+   "best": "the view down the golden frame under the lid, with the strings lit and lamps far off in the dark, in B3"
+  }
+ },
+ {
+  "judge": 1,
+  "field": "life_and_the_body",
+  "rather": "This Virus Shouldn't Exist (But it Does)",
+  "other": "level",
+  "ours": {
+   "lacks": "The small viruses in A2 and A3 are strewn like confetti, the same four models at the same brightness out to every edge, and they pull at the giant; take away two thirds, sink the rest in haze by distance, and leave one near for scale.",
+   "best": "the star-shaped door open in the violet fur and the hot light falling out of it, in A3"
+  },
+  "This Virus Shouldn't Exist (But it Does)": {
+   "lacks": "B3 is a character on an empty pastel gradient with a label over it, after two full worlds; put the armed virus into the sea of B2, facing the giant that it fights.",
+   "best": "the two birds with their model on the coffee table, every shape and colour chosen, in B1"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "history",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "In A1 the sky's wavy lines round the moon are as thick and as bright as the drawing of the ship, so masts, yards and rigging drown in them; cut the sky behind the ship with thinner, wider-spaced lines and keep the strong ones for the cloud edges.",
+   "best": "the one warm colour in a blue engraving, one lantern in A2 and two in A3, each lying down the water towards the boat"
+  },
+  "The American Revolution  - OverSimplified (Part 1)": {
+   "lacks": "Three pictures from three different films: B2 sets a cut-out oil-painting head on a cartoon coat before stock speed streaks, while B3 has a drawn Washington facing a bare egg with two dots; choose one way to draw a head and redraw Patrick Henry and the officer on the right in it.",
+   "best": "Washington's sidelong, sour look over the map in B3"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "medicine",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The lower half of A3 is a red glow full of blurred lumps and identical halo rings where no single receptor can be made out; take the glow down by half, drop most of the rings and bring one antibody on its receptor into focus there.",
+   "best": "the antibody in A2 standing with both arms on two receptors that turn blue, the whole mechanism in one picture"
+  },
+  "Breast Cancer Treatment": {
+   "lacks": "The cancer cells in B2 and B3 are polished chestnuts on a bed of buns, with nothing on their surface for a targeted therapy to aim at; give them a translucent skin, a nucleus and visible receptors.",
+   "best": "the lobes, ducts and green lymph vessels in B1, clear at once with the small tumour in the duct"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "animals_and_people",
+  "rather": "ours",
+  "other": "clearly",
+  "How A Whale And A Bear Beat The System": {
+   "lacks": "A3 hangs a stick bear, two pies with gravediggers, a sign, a thinking woman and a badged bear and whale all in one white frame at one strength; show one pie at a time, large, with its animal, and clear the rest away.",
+   "best": "the worried whale in A2 reading a menu while the net comes in from the right"
+  },
+  "ours": {
+   "lacks": "The bear is a plush toy without weight: in B3 it only touches the whale's back with one toe while its arms are thrown up, and in B1 its paws are round knobs; plant both feet with bent knees and flattened fur, and model paws with pads and claws.",
+   "best": "the leap across the low sun in B3, with the barrier running to the horizon, which tells the title without a word"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "buildings_and_cities",
+  "rather": "ours",
+  "other": "nearly",
+  "What's inside the Statue of Liberty?": {
+   "lacks": "In A2 and A3 a well-weathered statue stands before flat poster-green land, plain blue water and untextured white boxes, like a model left in the viewport; give water, lawn and paving real surfaces, haze and one sun that also falls on the statue.",
+   "best": "the copper-coloured head in A1, a real portrait with cleanly lit planes"
+  },
+  "ours": {
+   "lacks": "The face in B1 is melted soap, a lump for a mouth and no eyelids or brows, and she is the one face that everybody knows; sculpt the head again with the stern brow, the straight nose and the parted hair before any panel flies.",
+   "best": "the skin lifted off in curved plates, green outside and copper inside, with tiny people on the double spiral stair for scale in B2"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "food",
+  "rather": "ours",
+  "other": "clearly",
+  "Why Some Fruits Won’t Ripen On Your Counter": {
+   "lacks": "A1 is a kitchen snapshot, with coffee machine, wall switch and plant all as sharp as the fruit and black smileys stuck on top; clear the counter, light the bowl from one side and draw the faces to follow the curve of each fruit.",
+   "best": "the chart in A3 whose two circles are themselves fruits, good enough to pin on the fridge"
+  },
+  "ours": {
+   "lacks": "B2 is so dark that wood, tiles and avocado sink into one grey-blue murk just while the colours turn; make the night with a cool rim light and a readable table instead of turning everything down.",
+   "best": "the strawberry still pale in front while everything behind it has turned red and yellow in B3, the answer in one look"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "drawn_and_strange",
+  "rather": "Animation vs. Minecraft (original)",
+  "other": "nearly",
+  "The Dolphin Kingdom - Animation vs. Minecraft Shorts Ep. 13": {
+   "lacks": "In A1 four inventory bars, each overlapping the next, take the middle of the picture and outweigh the four swimmers; shrink them, fade them to a third or hang each one over its owner's head.",
+   "best": "the procession in A2, four coloured figures below a sea full of fish before two crowned dolphins on their thrones"
+  },
+  "Animation vs. Minecraft (original)": {
+   "lacks": "In B2 the fighters in turquoise armour are a knot of loose plates over file names and icons, and nobody can tell whose arm is whose; pull the two apart until each has a clear outline and blur the desktop behind them.",
+   "best": "the staging in B1, one figure frozen on the bed with the pickaxe while the green one leans in through the wall"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "earth_and_weather",
+  "rather": "ours",
+  "other": "clearly",
+  "Gravitational Waves: Ripples In Space-Time": {
+   "lacks": "All three moments are the same woman in the same chair, and in A2 and A3 her hands have to do the waves; cut away from her there and show what her hands describe, two bodies circling and the ripple running out.",
+   "best": "a warm, alert face, well lit against a soft galaxy in A1"
+  },
+  "ours": {
+   "lacks": "In B1 and B2 the two black holes sit side by side at the same size, over a dip that curves like a mouth, and look at us like an owl's face; turn the camera so that one stands well behind and above the other, and make one of them smaller.",
+   "best": "the rings of raised grid rolling out of the merged hole towards the small Earth at the edge in B3"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "language_and_letters",
+  "rather": "ours",
+  "other": "clearly",
+  "Reliving the history of writing - History of Writing Systems #12 (Recap)": {
+   "lacks": "A3 lets two scenes lie over each other in the same grey-beige, so that a ghost scribe floats across the hut and neither can be read; cut hard, or give each period a colour and an empty ground of its own.",
+   "best": "the glaring sheet of paper with its pencil and its mixture of old types in A2"
+  },
+  "ours": {
+   "lacks": "In B1 the chips thrown up by the chisel are small dark cubes of one size, hanging evenly over the stone, and the fresh stroke has a regular herringbone like a tyre track; break them into flakes and dust of many sizes that fly away from the tool, and make the cuts irregular.",
+   "best": "the cleanly cut Roman A in low light in B2, with the older forms still faint in the stone beneath"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "drawn_and_strange",
+  "rather": "2008 - Big Buck Bunny - by Blender Institute",
+  "other": "clearly",
+  "2008 - Big Buck Bunny - by Blender Institute": {
+   "lacks": "In A1 the rabbit's face is grey on grey and smeared, with no light to part muzzle, cheeks and chest; put a warm edge light on him from the side of the sun and a shadow under the chin, and hold the head still for the look.",
+   "best": "three rascals in one frame in A2, each with a thought of his own in his eyes"
+  },
+  "ours": {
+   "lacks": "The face is stuck on: in B1 the mouth is a thin black line ruled right across a smooth plastic mask, with the teeth hung beneath it, while the body has fur; carry short fur over the face and sculpt a mouth with lips and corners that push up the cheeks.",
+   "best": "the hedgehog back full of dandelion seeds against the low sun in B3, a lovely idea seen at once"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "language_and_letters",
+  "rather": "The Languages of Africa",
+  "other": "clearly",
+  "The Languages of Africa": {
+   "lacks": "In A3 the map of Africa lies half transparent over a statue, two drawn men and two painted dignitaries, so that an eye looks out of the Congo and nothing can be read; clear the people away before the map comes, and explain its colours at the edge.",
+   "best": "the brushed lettering in A2 with its patterned question mark"
+  },
+  "The Tribe That Cursed Too Much - the linguistics behind Oceanic taboos": {
+   "lacks": "The people in B1 and B2 are one brown doll with black insect eyes and egg hands, told apart only by grass skirts and spears; give each a face, an age and hands of their own, drawn from photographs of real people from the place.",
+   "best": "one steady recipe, outlined figures before a softly blurred real place, which keeps B2 clear at first glance"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "mathematics_in_space",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "In A2 the camera is so low and so close, with the left half smeared and out of focus, that the unfolding is a heap of boxes and no dragon; raise it by some thirty degrees, stop the lens down and let both halves and the hinge between them be seen.",
+   "best": "the strip as a lacquered paper screen in A1, wave pattern, gilt edge, red outside and blue inside, so one sees what folds"
+  },
+  "Unfolding The Dragon | Fractal Curve |": {
+   "lacks": "In B2 a dark grey dragon lies on a brown-grey ground without light or shadow, and its finest part turns into a moire; lift the curve off the ground with a pale or warm colour, one raking light and a cast shadow.",
+   "best": "the pink frames in B2 that show the same shape again, smaller and turned"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "astronomy",
+  "rather": "ours",
+  "other": "clearly",
+  "ours": {
+   "lacks": "The woman is a shop-window doll: in A2 and A3 the hair lies on the skull like a painted cap, the skin is hard brown plastic and the mouth hangs without expression; give her a hairline with loose strands, softer skin lit by the moon and a look that reacts to what she sees.",
+   "best": "the moon in A2 filling the window, with the ringed basin at the edge of the shadow and the Earth just behind the rim"
+  },
+  "How Astronauts Will Observe the Moon with Artemis II": {
+   "lacks": "Three times the same chair and the same screen, and never a window, a camera or a crater although the title promises how they will observe; from B2 on lay pictures over her voice, first of all the view from the capsule with the thing to look for marked.",
+   "best": "the good humour in her face in B1, cleanly lit before a deep blue room"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "music",
+  "rather": "ours",
+  "other": "level",
+  "Brahms, Romanze (opus 118 no. 5)": {
+   "lacks": "In A3 half of the frame is empty black and what is still to come is a bundle of hair-thin lines, all with the same factory glow in unrelated colours; give each voice one colour for the whole piece and make the melody visibly brighter and thicker than what accompanies it.",
+   "best": "the three voices in A1 swelling and passing from note to note, so that one sees the phrase breathe"
+  },
+  "ours": {
+   "lacks": "In B1 the foreground is a blurred row of black blocks and the only thing that sounds, two groups of strings, is painted an even flat white-blue; let the struck strings tremble and fade along their length, and show the hammer or the damper that sets them off.",
+   "best": "the view down the whole instrument in B3, gold plate, copper strings and the raised lid mirroring them in the dark"
+  }
+ },
+ {
+  "judge": 2,
+  "field": "life_and_the_body",
+  "rather": "This Virus Shouldn't Exist (But it Does)",
+  "other": "nearly",
+  "ours": {
+   "lacks": "In A3 the climax is muddled: two flaps stand open, the other three points of the star are just gone, and a small phage hangs in front of the hole with no hint whether it goes in or comes out; open all five flaps alike and give the phage a clear path into the light.",
+   "best": "the giant in A2, furry, five-cornered and with the star on its face, so large among the crumbs of other viruses that the title is believed"
+  },
+  "This Virus Shouldn't Exist (But it Does)": {
+   "lacks": "In B3 the villain stands alone on an empty pale gradient with a name plate, like a card from a slide show, after the rich rooms of B1; put him into the dark water of B2, beside the giant that he robs, so that his size and his purpose are seen.",
+   "best": "the two professors in B1, whole characters made of a few flat shapes, and funny before anyone speaks"
+  }
+ }
+]

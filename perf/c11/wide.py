@@ -1,11 +1,16 @@
 """The wide set: is what our authors can make as good as the films people watch, in every field? See wide.md.
 
     python3 -B -m perf.c11.wide pool TITLES                        # once: from each channel's list of films, FIELD.CHANNEL.tsv: id, seconds, views, title
-    python3 -B -m perf.c11.wide pairs ROUND_DIRECTORY OURS JUDGES    # OURS/FIELD-{1,2,3}.png are a quarter, half and three quarters through each author's shot
+    python3 -B -m perf.c11.wide moments READINGS OURS              # from the finished files, READINGS/**/FIELD/master.mp4: OURS/FIELD-{1,2,3}.png, a quarter, half and three quarters through
+                                                                  # each author's shot, and OURS/strips/FIELD-{1,2}.jpg, eight neighbouring frames where the picture changes most
+    python3 -B -m perf.c11.wide pairs ROUND_DIRECTORY OURS JUDGES    # what the judges of pictures see
+    python3 -B -m perf.c11.wide best ROUND_DIRECTORY OURS THEIRS JUDGES    # from the second round on: ours beside eight seconds of free films at their best, in motion too. OURS and THEIRS
+                                                                         # are `moments --slow` of ours and of the cuts that free.json names, FIELD-1 and FIELD-2
     python3 -B -m perf.c11.wide draw TREE DIRECTORY --hosts HOST ... [--count 12] [--kept ROUND]    # the films of a round, and a directory for each author
 
 A round lies in wide/ROUND/ once it is read: round.json, and for each film its author's script and report. Until then nobody who builds hears its films."""
 import argparse
+from fractions import Fraction
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -134,6 +139,39 @@ Look at every picture (open each with Read, all six of a pair before you write a
 - "A_best", "B_best": the best thing in each. Half a sentence.
 Be as strict as with a film that has your name on it. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
 
+MOVEMENT = """You finish films for a living: the last pass over every shot, frame by frame, before it goes out. Below {dir} are strips of {count} short shots, SUBJECT-1.jpg and SUBJECT-2.jpg of each. A strip is eight neighbouring frames of a finished video at 60 frames a second, in reading order (two across, four down), at half size: the eight in which the picture changes most in the shot's first half, and in its second. The shutter is open for half of each frame's time, so what moves is meant to be smeared a little.
+
+Open each with Read, and compare each frame with the one before it, place by place; cut a strip up and enlarge parts with ffmpeg or Python if it helps (into a directory of your own, {dir}-notes). Then write {out}, a JSON list with one object for each shot:
+- "shot": its subject
+- "ship": true if you would let the movement go out as it is
+- "first": the first thing about its movement that you would send back: what, where in the frame, in which of the eight frames. For example something that jumps, flickers, pops in, slides, stands still where it should move, separate steps where there should be a smear, a line that crawls. "" if nothing.
+- "others": a list of further ones, at most three, each one sentence.
+- "good": what in its movement works. Half a sentence.
+Say only what you can point at in these frames, and say when you can't tell from eight. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
+
+
+def moments(readings, ours, slow=False):
+    """What the judges see of each finished video: three pictures, and two strips where it moves most. `slow`: the strip's pictures a thirtieth of a second apart or the film's own
+    step, whichever is longer, so that a film of 60 a second lies fairly beside one of 24."""
+    import numpy as np
+    ff = lambda *c, **k: subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *map(str, c)], check=True, **k)
+    rgb = "scale=in_color_matrix=bt709:in_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=rgb24"
+    (ours/"strips").mkdir(parents=True, exist_ok=True)
+    for movie in sorted(readings.glob("**/master.mp4")):
+        name, step = movie.parent.name, 1
+        if slow:
+            rate = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", movie], check=True, capture_output=True, text=True).stdout
+            step = max(1, round(Fraction(rate.strip().strip(","))/30))
+        small = np.frombuffer(ff("-i", movie, "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-", stdout=subprocess.PIPE).stdout, "u1").reshape(-1, 90, 160).astype(float)
+        for k in (1, 2, 3):
+            ff("-i", movie, "-vf", f"select=eq(n\\,{len(small)*k//4}),{rgb}", "-frames:v", "1", ours/f"{name}-{k}.png")
+        run = np.convolve(np.abs(np.diff(small, axis=0)).mean((1, 2)), np.ones(7*step+1), "valid")
+        half = len(run)//2
+        starts = int(run[:half].argmax()), half+int(run[half:].argmax())
+        for k, n in enumerate(starts, 1):
+            ff("-i", movie, "-vf", f"select=between(n\\,{n}\\,{n+7*step})*not(mod(n-{n}\\,{step})),{rgb},scale=960:-2:flags=area,tile=2x4:padding=6", "-frames:v", "1", "-q:v", "2", ours/"strips"/f"{name}-{k}.jpg")
+        print(name, len(small), "frames, strips from", *starts, flush=True)
+
 
 def real(film, to):
     """Three moments of a public film, as its page has them: a quarter, half and three quarters through."""
@@ -185,6 +223,44 @@ def pairs(directory, ours, judges, more=2):
     return key
 
 
+BEST = """Thirty years of films for people who want to understand or enjoy something: you have made them, and you have hired the people who make them. Below {dir} are {count} pairs of short films, eight seconds each, by their field. Of each film you see three moments, a quarter, half and three quarters through (pair-NN/A1.jpg to A3.jpg of the one, B1.jpg to B3.jpg of the other), and how it moves: A-moves-1.jpg and A-moves-2.jpg, B-moves-1.jpg and B-moves-2.jpg are strips of eight neighbouring pictures in reading order (two across, four down), about a thirtieth of a second apart, where the film changes most in its first half and in its second. subjects.txt says the field of each pair. The two films of a pair needn't show the same thing. You may recognise a film; judge by what you see, and guess at nobody's origin.
+
+Look at every picture (open each with Read, all ten of a pair before you write about it). Then write {out}, a JSON list with one object for each pair:
+- "pair": its number
+- "rather": "A" or "B", the one you would rather have made
+- "other": how far the other one is behind it: "level" (as good, another taste), "nearly" (a day's work would do), "clearly"
+- "moves": "A", "B" or "level": whose movement is better, by the strips alone
+- "A_lacks", "B_lacks": for each the first thing that you would send its makers back for, concrete enough to act on: what, and where in which picture. One sentence.
+- "A_best", "B_best": the best thing in each. Half a sentence.
+Be as strict as with a film that has your name on it. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
+
+
+def best(directory, ours, theirs, judges, more=2):
+    """JUDGES/pair-NN: ours beside a free film of its field, one of two by lot, and `more` pairs of two free films. Every picture 1280 across and as strongly compressed."""
+    said = json.loads((directory/"round.json").read_text())
+    tree, fields = said["tree"], [f for f in said["films"] if (theirs/f"{f}-1-1.png").exists()]
+    lots = lambda *a: int(lot(tree, "best", *a), 16)
+    has = lambda f, k: (theirs/f"{f}-{k}-1.png").exists()
+    rows = [((ours, f), (theirs, f"{f}-{1+lots(f) % 2 if has(f, 2) else 1}")) for f in fields]
+    rows += [((theirs, f"{f}-1"), (theirs, f"{f}-2")) for f in sorted((f for f in fields if has(f, 2)), key=lambda f: lots("two free ones", f))[:more]]
+    rows.sort(key=lambda r: lots("order", r[0][1], str(r[0][0] == ours)))
+    judges.mkdir(parents=True)
+    key, subjects = [], []
+    for n, two in enumerate(rows, 1):
+        at = judges/f"pair-{n:02}"
+        at.mkdir()
+        two = two[::-1] if lots("side", str(n)) % 2 else two
+        for side, (whose, name) in zip("AB", two):
+            for a, b in [(whose/f"{name}-{k}.png", f"{side}{k}.jpg") for k in (1, 2, 3)]+[(whose/"strips"/f"{name}-{k}.jpg", f"{side}-moves-{k}.jpg") for k in (1, 2)]:
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", a, "-vf", "scale=1280:-2:flags=area" if "moves" not in b else "null", "-q:v", "3", "-pix_fmt", "yuvj420p", at/b], check=True)
+        field = min((name for _, name in two), key=len).removesuffix("-1").removesuffix("-2")
+        key.append(dict(pair=n, field=field, **{side: "ours" if whose == ours else name for side, (whose, name) in zip("AB", two)}))
+        subjects.append(f"{n:02}  {field.replace('_', ' ')}")
+    (judges/"subjects.txt").write_text("\n".join(subjects)+"\n")
+    judges.with_name(judges.name+"-key.json").write_text(json.dumps(key, indent=1)+"\n")
+    return key
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     do = p.add_subparsers(dest="do", required=True)
@@ -192,6 +268,13 @@ if __name__ == "__main__":
     j = do.add_parser("pairs")
     for name in ("directory", "ours", "judges"):
         j.add_argument(name, type=Path)
+    m = do.add_parser("moments")
+    for name in ("readings", "ours"):
+        m.add_argument(name, type=Path)
+    m.add_argument("--slow", action="store_true", help="for `best`")
+    b = do.add_parser("best")
+    for name in ("directory", "ours", "theirs", "judges"):
+        b.add_argument(name, type=Path)
     d = do.add_parser("draw")
     d.add_argument("tree")
     d.add_argument("directory", type=Path)
@@ -204,6 +287,10 @@ if __name__ == "__main__":
         pool = films(a.titles)
         (HERE/"pool.json").write_text(json.dumps(pool, indent=0, ensure_ascii=False)+"\n")
         print(*(f"{f}: {len(r)}" for f, r in pool.items()), sep="\n")
+    elif a.do == "moments":
+        moments(a.readings, a.ours, a.slow)
+    elif a.do == "best":
+        print(len(best(a.directory, a.ours, a.theirs, a.judges)), "pairs")
     elif a.do == "pairs":
         print(len(pairs(a.directory, a.ours, a.judges)), "pairs")
     else:

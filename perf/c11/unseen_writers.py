@@ -3,8 +3,8 @@
     python3 -B -m perf.c11.unseen_writers TREE DIRECTORY --hosts HOST ... --used 1
 
 TREE is the frozen commit, whole. Each host has it built in ~/c1/c11-unseen-tree. DIRECTORY stays outside the repository, and nobody
-who works on the renderer or the SDK hears what is in it until the set is read. It gets NAME/{run, brief.txt, then.txt} for each shot and
-set.json, which goes into unseen/SET/ with the scripts afterwards."""
+who works on the renderer or the SDK hears what is in it until the set is read. It gets NAME/{run, brief.txt} for each shot,
+then.json, the second request to each, which stays out of its sight until its first script is done, and set.json, which goes into unseen/SET/ with the scripts afterwards."""
 import argparse
 import json
 from pathlib import Path
@@ -96,13 +96,15 @@ def stage(tree, directory, hosts, used=()):
             require(name(topic) not in shots, f"two shots named {name(topic)}")
             shots[name(topic)] = dict(family=family, topic=topic, maker=MAKERS["other" if k % 2 or family == "illustrated film" else "ours"])
     directory.mkdir(parents=True)
+    later = {}
     for k, (shot, about) in enumerate(shots.items()):
         at = directory/shot
         at.mkdir()
-        brief, then = briefs(at, about["family"], about["topic"])
-        for file, said in (("brief.txt", brief), ("then.txt", then), (".host", hosts[k % len(hosts)]), ("run", RUN)):
+        brief, later[shot] = briefs(at, about["family"], about["topic"])
+        for file, said in (("brief.txt", brief), (".host", hosts[k % len(hosts)]), ("run", RUN)):
             (at/file).write_text(said.rstrip("\n")+"\n")
         (at/"run").chmod(0o755)
+    (directory/"then.json").write_text(json.dumps(later, indent=1) + "\n")
     (directory/"set.json").write_text(json.dumps(dict(tree=tree, shots=shots), indent=1) + "\n")
     return shots
 
