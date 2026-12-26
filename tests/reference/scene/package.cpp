@@ -12,6 +12,7 @@
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
@@ -273,6 +274,7 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::CoatNormal: out.kind = Kind::CoatNormal; break;
     case schema::SurfaceMapKind::Anisotropy: out.kind = Kind::Anisotropy; break;
     case schema::SurfaceMapKind::Sheen: out.kind = Kind::Sheen; break;
+    case schema::SurfaceMapKind::Inside: throw Refused("an image of where on its skin light goes into a body");
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -332,6 +334,35 @@ struct Shaders {
     if (point != schema::ShaderPoint::PaintedSurface && point != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is no material");
     return code(node).with(values(node));
   }
+  /// What `node`, a Matter, says a body is made of. `matter` lacks the time and the seed.
+  std::shared_ptr<const Written> made_of(std::uint32_t node, Matter matter) {
+    const schema::Shader& s = shader(node);
+    if (s.point() != schema::ShaderPoint::Matter) throw Refused("a body whose inside is a shader of another kind");
+    if (built(s).reads() & eval::kGivesWay) throw Refused("a body that is seen into, by a shader that says how far light goes in it");
+    const auto& all = *package.composition()->nodes();
+    for (std::uint32_t i = node + 1; i < all.size(); ++i)
+      if (const schema::ShaderValue* v = all.Get(i)->kind_as_ShaderValue(); v && all.Get(i)->parent() == std::int64_t(node) && v->field()->str() == "at.seconds") matter.seconds = nodes[i][PropertyId::ShaderElement][0];
+    matter.seed = seed(s);
+    return code(node).with(values(node), matter);
+  }
+
+  bool gives_way(std::uint32_t node) { return built(shader(node)).reads() & eval::kGivesWay; }
+  bool asks_depth(std::uint32_t node) { return built(shader(node)).reads() & eval::kReadsDepth; }
+
+  /// One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
+  std::uint32_t seed(const schema::Shader& s) const {
+    std::vector<std::uint8_t> bytes;
+    const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
+    const auto word = [&](const std::string& what) {
+      for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
+      put(what);
+    };
+    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
+    const ir::Hash hash = ir::blake3(bytes);
+    std::uint32_t seed = 0;
+    for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
+    return seed;
+  }
 
   const Code& code(std::uint32_t node) {
     const schema::Shader& s = shader(node);
@@ -349,6 +380,7 @@ struct Shaders {
     std::vector<Code::Field> fields;
     if (b.fields())
       for (const schema::ShaderField* f : *b.fields()) {
+        if (f->name()->str().find('.') != std::string::npos) continue;  // of a Matter: what it looks at beside its Params
         unsigned axes = 0;
         const Type is = [&] {
           switch (f->type()) {
@@ -371,6 +403,7 @@ struct Shaders {
     Kind kind = Kind::Material;
     Code::Texel texel;
     if (s.point() == schema::ShaderPoint::PaintedSurface) kind = Kind::Painted;
+    if (s.point() == schema::ShaderPoint::Matter) kind = Kind::Matter;
     if (s.point() == schema::ShaderPoint::DataTexel) {
       kind = b.passes() ? Kind::Passes : Kind::Texel;
       texel = texel_of(s.format());
@@ -407,18 +440,7 @@ struct Shaders {
     const bool grids = !v.grids.empty();  // a grid's moment is not looked into
     Kept::Made& at = kept.made[node];
     if (at.texture && !grids && at.by == by) return at.texture;
-    // One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
-    std::vector<std::uint8_t> bytes;
-    const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
-    const auto word = [&](const std::string& what) {
-      for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
-      put(what);
-    };
-    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
-    const ir::Hash hash = ir::blake3(bytes);
-    std::uint32_t seed = 0;
-    for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
-    at = {std::move(by), std::move(of), code(node).make(std::move(v), seed, s.width(), s.height(), threads)};
+    at = {std::move(by), std::move(of), code(node).make(std::move(v), seed(s), s.width(), s.height(), threads)};
     return at.texture;
   }
 
@@ -461,6 +483,7 @@ struct Shaders {
     if (!b.fields()) return values;
     for (const schema::ShaderField* f : *b.fields()) {
       const std::string name = f->name()->str();
+      if (name.find('.') != std::string::npos) continue;
       const bool on_grid = f->type() == schema::ShaderFieldType::Field1 || f->type() == schema::ShaderFieldType::Field2 || f->type() == schema::ShaderFieldType::Field3;
       if (on_grid || f->type() == schema::ShaderFieldType::Texture || f->type() == schema::ShaderFieldType::TextureUint) {
         const schema::ShaderTexture* texture = nullptr;
@@ -526,6 +549,37 @@ struct Shaders {
     return {.image = {}, .numbers = numbers};
   }
 };
+
+/// What makes it clear, of a package that knows such surfaces (ClearBody).
+template <class Surface>
+std::optional<Body::Clear> clear_of(const Surface& surface) {
+  if constexpr (requires { surface.clear(); })
+    if (const auto* c = surface.clear()) return Body::Clear{c->ior(), c->depth(), c->thin()};
+  return {};
+}
+/// From a surface's own space to that of its body at rest, in metres.
+Place at_rest(const schema::Surface& surface, const eval::EvaluatedNode& node) {
+  const Vec size = vec(node[PropertyId::RestSize]);
+  Place out{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}};
+  if (surface.at_rest()) {
+    const auto& r = *surface.at_rest();
+    const auto column = [&](std::uint32_t k) { return Vec{r.Get(k), r.Get(k + 1), r.Get(k + 2)}; };
+    out = {column(0), column(3), column(6), column(9)};
+  }
+  for (Vec* v : {&out.x, &out.y, &out.z, &out.at}) *v = *v * size;
+  return out;
+}
+
+/// The mean over a whole image, as light and weighted by its alpha.
+Vec mean_of(const Image& image) {
+  Vec sum;
+  double weight = 0;
+  for (std::size_t i = 0; i + 3 < image.texels.size(); i += 4) {
+    const double a = image.texels[i + 3] / 255.0;
+    sum += decode(Vec{double(image.texels[i]), double(image.texels[i + 1]), double(image.texels[i + 2])} / 255) * a, weight += a;
+  }
+  return weight > 0 ? sum / weight : Vec{};
+}
 
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
   Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
@@ -829,6 +883,12 @@ struct Reader::Kept {
   std::map<std::int64_t, eval::EvaluatedScene> moments;  // of the frame's shutter, which held lines are asked at
   std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
+  struct Skinned {
+    std::vector<std::pair<std::shared_ptr<const Shape>, Place>> of;
+    std::shared_ptr<const Skin> skin;
+  };
+  std::map<std::shared_ptr<const Shape>, bool> closed;  // of clear bodies
+  std::map<std::uint32_t, Skinned> skins;  // by the first node that bounds the body
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
   std::shared_ptr<const Laid> overlay, fixed;
 };
@@ -866,6 +926,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (scene.generated() && scene.generated()->size()) out.undrawn["generated-video"].push_back("the composition's generated clips");
 
   std::vector<std::pair<std::uint32_t, std::size_t>> formulas;  // the node, and which body
+  std::vector<std::size_t> deep;                                // bodies on whose faces it is asked how deep they lie
   std::vector<const schema::Light*> lamps;                      // by World::lamps
   std::vector<std::uint32_t> of_node;                           // by World::bodies: the surface's
   // What surfaces mirror of the light from all round, beside World's sky and fill, which are what their matte parts are given.
@@ -942,16 +1003,46 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   };
   std::vector<std::uint32_t> lined;  // Lines that show
   const eval::RowTables::Instant instant{flicks, now.reads}, opened{opening.value_or(flicks), opening ? std::span<const double>(kept_->held.reads) : std::span<const double>(now.reads)};
+  // What takes parts of solids away: by its node, its place among the world's, or none where it takes nothing.
+  std::map<std::uint32_t, std::uint32_t> cutters;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const schema::Cutter* c = nodes.Get(i)->kind_as_Cutter(); c && now.nodes[i].visible) {
+      const Place place = Place::of(now.nodes[i].world);
+      if (!(std::fabs(place.determinant()) > 0)) continue;
+      using Of = Cutter::Shape;
+      const Of shape = c->shape() == schema::CutterShape::HalfSpace ? Of::HalfSpace
+                       : c->shape() == schema::CutterShape::Box     ? Of::Box
+                       : c->shape() == schema::CutterShape::Ball    ? Of::Ball
+                                                                    : Of::Cylinder;
+      cutters[i] = std::uint32_t(world.cutters.size()), world.cutters.push_back({shape, place});
+    }
+  std::vector<std::set<std::uint32_t>> cut_by(nodes.size());  // of these, by a node and all above it
+  std::map<std::uint32_t, int> body_of;                      // by the node of a body's first surface, of the world's: that which its faces look like
+  std::map<std::uint32_t, std::vector<std::size_t>> faded;   // likewise: of its sides that have faded away before one was drawn
+  std::set<std::uint32_t> together;                          // the nodes that others bound a body with
+  for (const schema::Node* n : nodes)
+    if (const schema::Surface* s = n->kind_as_Surface(); s && s->body_with() != 0xFFFFFFFFu) together.insert(s->body_with());
+  const auto states = [&](std::uint32_t i, PropertyId id) {
+    if (nodes.Get(i)->properties())
+      for (const schema::Property* p : *nodes.Get(i)->properties())
+        if (p->id() == id) return true;
+    if (scene.tracks())
+      for (const schema::Track* t : *scene.tracks())
+        if (t->node() == i && t->property() == id) return true;
+    return false;
+  };
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
-  std::vector<char> cut_open(nodes.size(), 0);  // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
-    cut_open[i] = (node.parent() >= 0 && cut_open[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
+    if (node.parent() >= 0) cut_by[i] = cut_by[std::size_t(node.parent())];
+    if (node.cut_by())
+      for (const std::uint32_t c : *node.cut_by())
+        if (const auto of = cutters.find(c); of != cutters.end()) cut_by[i].insert(of->second);
     const Place place = Place::of(e.world);
     if (node.kind_type() == schema::NodeKind::Camera && std::int32_t(i) == eye) {
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
@@ -994,6 +1085,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Cutter:
+      case schema::NodeKind::Inside:
       case schema::NodeKind::Rig:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
@@ -1091,7 +1183,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const eval::EvaluatedNode& m = then[i];  // its material
         // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
         const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
-        if (!eval::opacity_shows(surface.lines() ? fade : m.opacity)) break;
+        // One that has faded away still bounds the body that it is a side of, where that is cut.
+        const bool gone = !eval::opacity_shows(surface.lines() ? fade : m.opacity);
+        // The first of those that bound a body together; the first of them that is drawn stands for it.
+        const std::uint32_t leader = surface.body() ? i : surface.body_with();
+        if (gone && (cut_by[i].empty() || !together.contains(leader))) break;
         if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
           out.undrawn["fading-lines"].push_back(name);
           break;
@@ -1099,7 +1195,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
-        if (cut_open[i]) not_drawn("surface that a cutter cuts open");
+        if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
         if (surface.source_type() == schema::SurfaceSource::SampledMesh) not_drawn("mesh that changes over time");
         if (surface.source_type() > schema::SurfaceSource::SampledMesh) not_drawn("surface of a kind this renderer does not know");
         if (surface.color_by() && by_scale(*surface.color_by())) not_drawn("surface coloured by a scale");
@@ -1113,6 +1209,19 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         }
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
         if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
+        if (surface.inside() != 0xFFFFFFFFu && !gone) {  // by its skin already, cut or not
+          const schema::Inside& inside = *nodes.Get(surface.inside())->kind_as_Inside();
+          bool way = false;
+          if (inside.shader() != 0xFFFFFFFFu) try {
+              way = Shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.gives_way(inside.shader());
+            } catch (const Refused& e) {
+              not_drawn(e.what());
+            }
+          for (std::uint32_t k = surface.inside() + 1; k < nodes.size(); ++k)
+            if (const schema::ShaderValue* v = nodes.Get(k)->kind_as_ShaderValue(); v && nodes.Get(k)->parent() == std::int64_t(surface.inside()) && v->field()->str() == "way")
+              way = way || largest(vec(then[k][PropertyId::ShaderElement])) > 0;
+          if (way) not_drawn("body that is seen into");
+        }
         if (layered && surface.shader() != UINT32_MAX) not_drawn("coat, sheen, drawn-out gloss or hair of a material that is a package's shader");
         if (!drawn) break;
         Body body{.name = name,
@@ -1131,24 +1240,78 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         body.strand = surface.strand(), body.scale_tilt = surface.scale_tilt();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
+        body.rest = at_rest(surface, m);
+        bool asks_depth = false;
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         if (surface.shader() != UINT32_MAX) {
           try {
-            body.written = Shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads}.written(surface.shader());
+            Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+            const schema::Shader& shader = shaders.shader(surface.shader());
+            body.looks_at_base = shaders.built(shader).reads() & eval::kUsesBase;
+            if (shader.point() == schema::ShaderPoint::Matter) {
+              const bool on_faces = !cut_by[i].empty() && leader != 0xFFFFFFFFu && (body.looks_at_base || !(states(i, PropertyId::CutColor) || surface.inside() != 0xFFFFFFFFu));
+              body.written = shaders.made_of(surface.shader(), {.rest = body.rest, .light = body.emission, .metalness = body.metalness, .roughness = body.roughness});
+              asks_depth = on_faces && shaders.asks_depth(surface.shader());
+            } else body.written = shaders.written(surface.shader());
           } catch (const Refused& e) {
             out.undrawn[e.what()].push_back(name);
             break;
           }
         }
+        body.clear = clear_of(surface);
+        if (body.clear && !cut_by[i].empty()) not_drawn("clear body that a cutter cuts open");
+        if (body.clear && grouped[i]) not_drawn("clear body in a group that shows as one picture");
+        if (!drawn) break;
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
+        body.cut_by.assign(cut_by[i].begin(), cut_by[i].end()), body.solid = leader != 0xFFFFFFFFu && !gone && !body_of.contains(leader);
+        if (const auto first = body_of.find(leader); first != body_of.end()) body.with = first->second;
+        else if (gone) faded[leader].push_back(world.bodies.size());
+        if (body.solid) {
+          Vec colors{1, 1, 1}, glows{1, 1, 1};
+          for (const SurfaceImage& image : body.images) {
+            if (image.kind == SurfaceImage::Kind::Color) colors = mean_of(*image.image);
+            if (image.kind == SurfaceImage::Kind::Emission) glows = mean_of(*image.image);
+          }
+          body.cut_color = body.color * colors, body.cut_emission = body.emission * glows;
+          const auto stated = [&](const Vec& c) { body.cut_color = c, body.cut_emission = c * largest(body.cut_emission), body.cut_stated = true; };
+          if (states(i, PropertyId::CutColor)) stated(vec(m[PropertyId::CutColor]));
+          if (surface.inside() != 0xFFFFFFFFu && !body.cut_by.empty()) {
+            const schema::Inside& inside = *nodes.Get(surface.inside())->kind_as_Inside();
+            std::optional<Vec> light;
+            for (std::uint32_t k = surface.inside() + 1; k < nodes.size(); ++k) {
+              const schema::ShaderValue* v = nodes.Get(k)->kind_as_ShaderValue();
+              if (!v || nodes.Get(k)->parent() != std::int64_t(surface.inside())) continue;
+              const Vec value = vec(then[k][PropertyId::ShaderElement]);
+              if (v->field()->str() == "color") stated(value);
+              else if (v->field()->str() == "light") light = value;
+              else if (v->field()->str() != "way") throw std::runtime_error(name + ": an inside's value of a name that there is none of: " + v->field()->str());
+            }
+            if (inside.shader() != 0xFFFFFFFFu) {
+              const bool by_image = std::any_of(body.images.begin(), body.images.end(), [](const SurfaceImage& of) { return of.kind == SurfaceImage::Kind::Emission; });
+              try {
+                Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
+                asks_depth = asks_depth || shaders.asks_depth(inside.shader());
+                body.matter = shaders.made_of(
+                    inside.shader(), {.rest = body.rest, .light = light ? *light : by_image || body.written ? Vec{} : body.emission, .metalness = body.metalness, .roughness = body.roughness});
+              } catch (const Refused& e) {
+                not_drawn(e.what());
+              }
+            } else if (light) body.cut_emission = body.inside_light = *light;
+            if (!drawn) break;
+          }
+          body_of[leader] = int(world.bodies.size());
+          if (asks_depth) deep.push_back(world.bodies.size());
+          for (const std::size_t k : faded[leader]) world.bodies[k].with = body_of[leader];
+        }
         if (const schema::SurfaceLines* l = surface.lines(); l && formula) {
           if (choices.grid) throw Refused("--grid, of a surface with lines");
           const double height = scene.frame_size()->y();
           body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
                                     .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
         }
+        if (gone) body.opacity = 0, body.lines.reset();
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
@@ -1310,10 +1473,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
+    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
     for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
-      if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light)) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      if (!choices.cards_mirror && mirrors) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
-      if (!(seen > 0) || !std::isfinite(seen)) continue;
+      if (!(seen > 0) || !std::isfinite(seen)) {
+        // Mirrors may show what the camera doesn't: as finely as any is drawn.
+        if (mirrors) scales[std::exp2(std::floor(std::log2(8192 / (std::max(c.box[2] - c.box[0], c.box[3] - c.box[1]) + 1))))].push_back(c.node);
+        continue;
+      }
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
         out.traced += c.picture.traced.size();  // each within that share of the frame's height, in metres of the world
         out.traced_departure = std::max(out.traced_departure, scene.frame_size()->y() * 0x1p-16 * seen / unit);
@@ -1350,7 +1518,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light))
+    if (!choices.cards_mirror && mirrors)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   // One that shuts the camera in is seen from within.
@@ -1565,6 +1733,29 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
+  for (const std::size_t first : deep) {
+    Reader::Kept::Skinned made;
+    for (std::size_t k = 0; k < world.bodies.size(); ++k)
+      if (k == first || world.bodies[k].with == int(first)) made.of.push_back({world.bodies[k].shape, world.bodies[k].rest});
+    Reader::Kept::Skinned& kept = kept_->skins[world.bodies[first].node];
+    if (!kept.skin || kept.of != made.of) {
+      std::vector<Triangle> all;
+      for (const auto& [shape, rest] : made.of) {
+        const bool turned = rest.determinant() < 0;  // its front stays its front
+        for (const auto& t : shape->triangles) {
+          const Vec a = rest.point(shape->points[t[0]]), b = rest.point(shape->points[t[1]]), c = rest.point(shape->points[t[2]]);
+          all.push_back({a, turned ? c : b, turned ? b : c, 0, std::uint32_t(all.size())});
+        }
+      }
+      try {
+        made.skin = std::make_shared<const Skin>(std::move(all), choices.threads);
+      } catch (const std::runtime_error& e) {
+        throw Refused(world.bodies[first].name + ": how deep a place lies in " + e.what());
+      }
+      kept = std::move(made);
+    }
+    world.bodies[first].skin = kept.skin;
+  }
   // Whether a node is `above`, or lies below it.
   const auto below_of = [&](std::uint32_t node, std::uint32_t above) {
     for (std::int64_t k = node; k >= 0; k = nodes.Get(std::uint32_t(k))->parent())
@@ -1597,11 +1788,29 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const schema::Light& light = *lamps[k];
     Lamp& lamp = world.lamps[k];
     if (light.lights()) lamp.lights = things(*light.lights());
-    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights;
+    lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights, lamp.housed = light.stands_in() != UINT32_MAX;
     for (std::uint32_t b = 0; b < of_node.size() && light.stands_in() != UINT32_MAX; ++b)
       if (below_of(of_node[b], light.stands_in())) lamp.stands_in.push_back(b);
     for (std::uint32_t a = 0; a < world.air.size() && light.stands_in() != UINT32_MAX; ++a)
       if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
+  }
+  // What is not drawn beside a clear body, and what no clear body is.
+  const bool clears = std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+  if (clears) {
+    for (const Body& b : world.bodies) {
+      if (b.strand) out.undrawn["hair beside a clear body"].push_back(b.name);
+      if (b.written && b.written->painted()) out.undrawn["painted surface beside a clear body"].push_back(b.name);
+      if (!b.clear || b.clear->thin) continue;
+      const auto [it, first] = kept_->closed.try_emplace(b.shape, true);
+      if (first) it->second = closed(*b.shape);
+      if (!it->second) out.undrawn["clear body with an open edge, and not thin"].push_back(b.name);
+    }
+    for (const Line& l : world.lines) out.undrawn["line beside a clear body"].push_back(l.name);
+    for (const Density& d : world.air)
+      if (d.spreads()) out.undrawn["mist that spreads light beside a clear body"].push_back(d.name);
+    // No mist is in a clear body, and a way through one that doesn't turn it isn't asked where it is in that.
+    for (const Body& b : world.bodies)
+      if (!world.air.empty() && b.clear && !b.clear->thin && std::fabs(b.clear->index - 1) < 1e-6) out.undrawn["clear body that bends nothing, in a mist"].push_back(b.name);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
   // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an

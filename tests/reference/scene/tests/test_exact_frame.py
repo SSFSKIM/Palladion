@@ -312,6 +312,21 @@ def test_what_a_surface_mirrors(tmp_path):
     assert run.returncode == 3 and "mirrored-card" in run.stderr
 
 
+def test_the_sky_in_a_mirror_is_the_whole_sky(tmp_path):
+    # A mirror that faces a sky black overhead and white below: without mirrored ways what the sky sends on stands for the light of
+    # things and comes from every side; along an open mirrored way comes the sky alone.
+    def content():
+        s = sheet("floor")
+        s.base_color, s.metalness, s.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
+        sky = Light(kind="sky", key="sky")
+        sky.color, sky.horizon, sky.ground, sky.illuminance = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 1.0
+        return s, sky, camera()
+
+    exact = ("--surface", "defined", "--tolerance", "0.5")
+    assert draw(tmp_path, *content(), options=exact)[1].min() > 0.1
+    assert draw(tmp_path, *content(), options=(*exact, "--mirror", "neighbours"))[1].max() < 0.02
+
+
 def test_all_the_light(tmp_path):
     # Between a grey floor and a glowing grey ceiling 5 metres above it, wide enough to have no sides to speak of, the floor
     # sends (0.5 e) / (1 - 0.25); the fill that is stated counts for nothing, and is named.
@@ -435,6 +450,28 @@ def test_looks_and_primaries(tmp_path):
     alone = np.fromfile(tmp_path / "out" / "film" / "picture.f32", "f4")
     draw(tmp_path, paint(), sun(), camera(), options=("--look", "film"))
     assert np.allclose(np.fromfile(tmp_path / "out" / "picture.f32", "f4"), alone, atol=2e-4)
+
+
+def test_solids_cut_open(tmp_path):
+    # A ball about a smaller one, cut by the half space towards the camera: each shows its own face, the outer one the colour
+    # it states, the inner one what its image's mean makes of its own. The cutter is a child of the ball, and moves with it.
+    import palladion as P
+
+    def balls(smaller_last):
+        pixels = np.zeros((2, 4, 4), np.uint8)
+        pixels[..., 3], pixels[:, :2, 1] = 255, 255  # half of it green, half black
+        outer, inner = P.Sphere(radius=1.2, color="#ffffff", inside="#ff0000"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
+        group = P.Group(*((outer, inner) if smaller_last else (inner, outer))).shift(0.2 * P.RIGHT)
+        outer.cut_by(P.HalfSpace(P.OUT))
+        inner.cut_by(P.HalfSpace(P.OUT))
+        return group
+
+    lit = 2 / math.pi
+    for smaller_last in (True, False):  # in either order: the two half spaces lie alike
+        _, picture, record = draw(tmp_path, balls(smaller_last), sun(), camera(), size=(64, 64), options=("--leave-out", "overlay"))
+        middle, ring = picture[32, 32 + 5], picture[32, 32 + 25]
+        assert np.allclose(middle, [0, encoded(0.5 * lit), 0], atol=2e-3), (smaller_last, middle)
+        assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), (smaller_last, ring)
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
@@ -747,6 +784,88 @@ P.run(scene)
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_what_a_body_is_made_of_inside(tmp_path):
+    # Layers along x in metres of the body as it was made: on a cut face, on the skin of what is carved out of them, and by a
+    # surface's own shader that knows where it is cut.
+    (tmp_path / "ground.slang").write_text("""
+import palladion.shader;
+struct Ground : IMatter {
+    struct Params { [Color] float3 low, high; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        return Matter(at.place.x < 0.1 ? p.low : p.high * float3(1.0, at.seconds, at.width < 0.001 ? 1.0 : 0.0));
+    }
+};
+struct Glow : IMatter {
+    struct Params { float much; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        Matter m;
+        m.color = float3(0.0, 1.0, 0.0), m.light = float3(p.much, 0.0, 0.0);
+        return m;
+    }
+};
+struct Rind : IMatter {
+    struct Params { [Color] float3 rind, core; float thick; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(at.depth < p.thick ? p.rind : p.core); }
+};
+struct Fruit : ISurfaceMaterial {
+    struct Params { [Color] float3 skin; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        return metalRough(at.cut ? (at.own.y < 0.0 ? at.base : float3(0.0, 0.0, 1.0)) : p.skin, 0.0, 1.0);
+    }
+};
+""")
+    scene = """
+import math
+import palladion as P
+from palladion.core import Light
+ground = P.ShaderMatter("ground.slang", "Ground", low="#ff0000", high="#ffffff")
+sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
+sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
+scene = P.Scene(fps=60, background="#000000")
+scene.camera.finish = None
+ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((-0.5, 0, 0))
+box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
+fruit = P.Sphere(radius=0.4, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside="#00ff00").move_to((0.5, -0.4, 0))
+lit = P.Sphere(radius=0.2, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside=P.ShaderMatter("ground.slang", "Glow", much=0.3)).move_to((-0.5, 0.7, 0))
+rind = P.Box(0.3, 0.2, 0.3, color="#808080", inside=P.ShaderMatter("ground.slang", "Rind", rind="#ff0000", core="#0000ff", thick=0.05)).scale(2).move_to((-0.5, -0.75, 0))
+for one in (ball, fruit, lit, rind): one.cut_by(P.HalfSpace(P.OUT))
+scene.add(ball, box, fruit, lit, rind, P.Mobject(sun))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+"""
+    def drawn(name, scene, refused=None):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ground.slang").write_text((tmp_path / "ground.slang").read_text())
+        out = tmp_path / name / "out"
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
+                             capture_output=True, text=True)
+        if refused:
+            assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
+            return None
+        assert run.returncode == 0, run.stderr
+        return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
+
+    picture, lit = drawn("all", scene), 2 / math.pi / 1.2
+    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit, rind,", "scene.add(ball,"))  # nothing beside it wears a shader
+    # Said to be closed, and without one of its sides: how deep a place lies in it, nobody can say.
+    drawn("open", scene.replace("rind = P.Box(0.3, 0.2, 0.3, ", "rind = P.Mesh([(-.2, -.2, -.2), (.2, -.2, -.2), (0, .2, -.2), (0, 0, .2)], [(0, 2, 1), (0, 1, 3), (1, 2, 3)], closed=True, key='bowl', "),
+          refused=("bowl", "a body whose surfaces are not closed"))
+    half = float(encoded(np.array(0.5 * lit)))
+    full = float(encoded(np.array(lit)))
+    shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says
+    # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
+    red, late = (full, 0, 0), (full, half, full)
+    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full), (-0.5, 0.6): (shines, full, 0), (-0.5, 0.8): (shines, 0, full),
+                          (-0.5, -0.75): (0, 0, full), (-0.5, -0.83): (0, 0, full), (-0.5, -0.9): red, (-0.75, -0.75): red, (-0.68, -0.83): (0, 0, full)}.items():
+        got = picture[int((1 - y) * 40), int((1 + x) * 40)]
+        assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
+        if y == 0.02:
+            assert np.allclose(alone[int((1 - y) * 40), int((1 + x) * 40)], color, atol=5e-3), (x, y)
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_what_a_shader_makes_and_numbers_on_a_grid(tmp_path):
     # A strip 8 texels wide that is made in three passes, and in it a number for a shader; and a grid that moves.
     (tmp_path / "look.slang").write_text("""
@@ -1049,9 +1168,9 @@ def test_the_finish(tmp_path):
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"
-    # One that begins within the shutter: this frame has none.
+    # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "none"
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
@@ -1070,6 +1189,10 @@ def test_the_finish(tmp_path):
     caption = lambda: square((0.2, 0.6, 0.4)).fix_in_frame()
     seen, _, _ = drawn(caption, exposure=-3)
     assert np.allclose(seen[9, 16], [.2, .6, .4], atol=1e-5) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
+    # Half a black that is fixed to the frame, over a lamp of four times white: over the bend in a scene that has a finish at some time, also as it begins.
+    dark = lambda: P.VGroup(square((1, 1, 1)).set_brightness(4), square((0, 0, 0), .5, "dark").fix_in_frame())
+    assert np.allclose(drawn(dark, comes={"saturation": 1.5})[0][9, 16], .5, atol=1e-3)  # as it begins
+    assert np.allclose(drawn(dark, saturation=1.0001)[0][9, 16], .5, atol=1e-3)
     # A frame in two parts, finished together: the same as whole, as far as the points of the two are the same.
     whole, _, _ = drawn(caption, bloom=1, bloom_from=.1, halation=1)
     parts = []
@@ -1083,6 +1206,13 @@ def test_the_finish(tmp_path):
         (both / name).write_bytes(data if name == "about.txt" else data + parts[1][name])
     subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
+    # Parts whose numbers mean something else, by their form's number, are not finished.
+    said = (both / "about.txt").read_text()
+    for other, why in ((said.replace("parts 2", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
+        (both / "about.txt").write_text(other)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True, text=True)
+        assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
+    (both / "about.txt").write_text(said)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
 
