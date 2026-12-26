@@ -140,6 +140,8 @@ class _Looking:
 
 
 _LIDS = ("gaze", "down")
+#: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
+BOTH_HOLD = .16
 #: What a part's twins are called (`Figure._part`).
 _STILL = {False: "", "looks": ", but for looks", True: ", still", "built": ", as built"}
 
@@ -603,7 +605,8 @@ class Figure(Hands, Posable, SpaceHandle):
                 for u in [u for u, what in lost if t <= u < after and (what is None or what is has)]:
                     if fitted and (has is not None or not u):  # another has it now, and this one opens behind it
                         has, fitted = None, False
-                        v = u + min(.4, .9 * (after - u))
+                        u = u + min(BOTH_HOLD, .3 * (after - u)) if u else u  # once the other's fingers are round it
+                        v = u + min(.35, .9 * (after - u))
                         plain[u] = {**now_, **plain.get(u, {})}
                         plain[v] = {**loose, **plain.get(v, {})}
 
@@ -644,9 +647,10 @@ class Figure(Hands, Posable, SpaceHandle):
         if on is not None and hand in wants:
             by = np.array([values.get((hand, ("by", g, i)), 0.0) for g in [next((w[1][1] for w in values if w[0] == hand and isinstance(w[1], tuple) and w[1][0] == "on" and values[w] > .5), None)] for i in range(3)], float).ravel()
             about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0]
-            at = (there + about @ by - np.asarray(wants[hand], float)[0]) @ turn
+            at, aside = (there - np.asarray(wants[hand], float)[0]) @ turn, about @ by @ turn
             if chain is not None:  # its end is put there, and not what closes
-                at = at + (end := (np.asarray(chain.end, float) - shape.wrist) @ shape.frame)
+                end = (np.asarray(chain.end, float) - shape.wrist) @ shape.frame
+                at, aside = at + end, aside - end
         else:
             on, at = None, (there - M[:3, 3]) @ turn
         elbow = F.elbow_at(S, shape.side)
@@ -660,7 +664,7 @@ class Figure(Hands, Posable, SpaceHandle):
             return None
         at, angles = got
         if on is not None:
-            says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ (at if chain is None else at - end)).tolist(), 1.0))}
+            says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ (at + aside)).tolist(), 1.0))}
             says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", on)}
         if lies:
             return None

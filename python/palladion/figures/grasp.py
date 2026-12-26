@@ -136,7 +136,7 @@ def pinched(field, hand, at, elbow=None) -> tuple | None:
         inside = sum(np.maximum(-d[f][:, k], 0.0) for f in j for k in range(d[f].shape[1])) / long
         deep = _deep(field, rest, p, .5 * r["index"]) / long + 3.0 * _deep(field, arm, p, THICK * long) / long
         middle = field((ends["index"] + ends["thumb"]) / 2 - p) / long  # what is between them is the thing
-        cost = 1.2 * (1 - faces) + 14 * miss + 10 * inside + 2.0 * deep + 8 * np.maximum(middle, 0.0) + .9 * np.linalg.norm(s, axis=1) / long + 3 * (far < r["index"] + r["thumb"])
+        cost = 2.6 * (1 - faces) + 14 * miss + 10 * inside + 2.0 * deep + 8 * np.maximum(middle, 0.0) + .9 * np.linalg.norm(s, axis=1) / long + 3 * (far < r["index"] + r["thumb"])
         order = np.argsort(cost, kind="stable")
         if best is None or cost[order[0]] < best[0]:
             i = order[0]
@@ -151,7 +151,7 @@ def pinched(field, hand, at, elbow=None) -> tuple | None:
         off = np.stack(np.meshgrid(*[np.linspace(-1, 1, 5)] * 3, indexing="ij"), -1).reshape(-1, 3) * step * 1.25
         s = np.concatenate([s[k] + off for k in near])
     cost, shift, met, faces, miss, inside, deep = best
-    if faces < .35 or miss > .03:
+    if faces < .4 or miss > .03:
         return None
     return shift, _others(field, hand, (at + shift)[None], met, "pinch"), best
 
@@ -188,7 +188,11 @@ def held(field, hand, at, still=False, elbow=None, flat=None) -> tuple:
     p, touch, angles = at + s, 0.0, {}
     for f in (f for f in hand.bones if f != "thumb"):
         n = len(hand.bones[f])
-        angles[f], d, _ = closes(field, hand, f, _row("flat", f, n), PAST * _row("fist", f, n), p)
+        begin = np.broadcast_to(_row("flat", f, n), (len(p), n)).copy()
+        for _ in range(3):  # straight it is in the thing: it lies back under it
+            deep = closes(field, hand, f, begin, begin, p)[1].min(1) < -.1 * hand.flesh[f][1]
+            begin[deep] -= np.r_[.16, np.full(n - 1, .05)]
+        angles[f], d, _ = closes(field, hand, f, begin, PAST * _row("fist", f, n), p)
         touch = touch + _touches(hand, f, d)
     if "thumb" in hand.bones:  # it comes from as far over the palm as is best, over what is there and onto the fingers
         n, m = len(p), len(THUMB)
