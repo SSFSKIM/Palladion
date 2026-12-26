@@ -4262,6 +4262,12 @@ def FormPaintEnd(builder):
 # that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 # marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 # both ends does not go through the middle.
+# What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
+# its shadow's edge is. It lies `height` over the node's plane, in the node's units, or where it `lies` that high over each place that it
+# shades, as hair does over a brow. A place takes what the picture has where the way from there to the lamp goes through it, less towards
+# the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to it, and nothing past that. What is
+# thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its shadow goes no farther than `far` along
+# the form, in the node's units (0: as far as the lamp has it go), and grows to that as the lamp goes down. A leaf, a railing, a fringe.
 class FormCaster(object):
     __slots__ = ['_tab']
 
@@ -4319,8 +4325,29 @@ class FormCaster(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FormCaster
+    def Picture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FormCaster
+    def Far(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def FormCasterStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(8)
 
 def FormCasterAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -4336,6 +4363,15 @@ def FormCasterAddFilled(builder, filled):
 
 def FormCasterAddLies(builder, lies):
     builder.PrependBoolSlot(4, lies, 0)
+
+def FormCasterAddPicture(builder, picture):
+    builder.PrependUint32Slot(5, picture, 4294967295)
+
+def FormCasterAddHeight(builder, height):
+    builder.PrependFloat64Slot(6, height, 0.0)
+
+def FormCasterAddFar(builder, far):
+    builder.PrependFloat64Slot(7, far, 0.0)
 
 def FormCasterEnd(builder):
     return builder.EndObject()

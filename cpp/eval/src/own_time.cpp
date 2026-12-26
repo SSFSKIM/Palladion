@@ -286,6 +286,12 @@ bool SceneEvaluator::Impl::prepare_domains(
           under->seen_from = c, under->further_in = in;
           other->base = std::move(under);
         }
+        for (PaintPrep::CasterPrep& caster : other->casters)
+          if (caster.picture) {
+            auto by = std::make_shared<PaintPrep>(*caster.picture);
+            by->seen_from = c, by->further_in = in;
+            caster.picture = std::move(by);
+          }
         own = std::move(other);
       }
       made_of.emplace_back(use, own);

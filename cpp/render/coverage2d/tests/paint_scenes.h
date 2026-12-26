@@ -298,6 +298,20 @@ class PaintScenes {
       if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
     }
     if (!f.strokes.is_zero() && pick(2)) f.torn = pick(3) ? unit() : 1;
+    if (!f.lights.empty() && !pick(3)) {  // what is flat
+      if (f.casters.empty()) f.shadow_reach = pick(3) ? 3 * unit_ * unit() : 0, f.shadow_softness = .1 * unit_ * unit(), f.lights.front().shadowed = 1;
+      for (uint32_t k = 1 + pick(3); k; --k) {
+        const uint32_t entities = entity_;
+        scene::Draw2 by = d;
+        soften(by, half_width, 1);
+        entity_ = entities;
+        auto shown = std::make_shared<scene::PictureUse>(*by.picture);
+        if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        const double a = unit() * 6, g = std::exp2(signed_(1));
+        const bool lies = pick(2);
+        f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies, pick(2) ? .5 * unit_ * unit() : 0});
+      }
+    }
     rng_ = kept;
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }

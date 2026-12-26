@@ -195,7 +195,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 56
+#define FORM_HEADER 60
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -225,6 +225,8 @@
 #define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
 #define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
 #define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
+#define FORM_FLATS 56     // the flat things that shade it, a whole four of words, and
+#define FORM_FLAT_COUNT 57  // how many
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
 // neither takes more than so much of it.
@@ -257,6 +259,15 @@
 #define CAST_HIGH 13      // what z gains by a height of the form's
 #define CAST_ALPHA 14     // how much of it is there
 #define CAST_SPREAD 15    // what the width of its shadow's edge gains by a unit of the way, in FORM_CAST's softnesses
+// A flat thing that shades it: a blurred picture's cells (PICTURE_SIZE, its first address) in a plane.
+#define FLAT_WORDS 12
+#define FLAT_TURN 0       // what u, then v, in cells, gain by the form's x, then by its y
+#define FLAT_FROM 4       // u and v where the form's x and y are 0, less a cell and a half as a blurred picture's
+#define FLAT_HIGH 6       // how high it lies,
+#define FLAT_STANDS 7     // 1: over the form's plane, 0: over the place that it shades
+#define FLAT_ALPHA 8      // how much of it is there
+#define FLAT_PICTURE 9    // whole: its place in fours of words
+#define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
 // A light.
 #define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z

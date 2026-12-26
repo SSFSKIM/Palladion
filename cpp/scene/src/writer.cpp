@@ -198,7 +198,9 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
       for (const FormCaster& c : f.casters)
-        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise)) return false;
+        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise) || !within(c.far) ||
+            (c.picture && (!std::all_of(c.picture->place.begin(), c.picture->place.end(), within) || !within(c.picture->soft->sigma[0]) || !within(c.picture->soft->sigma[1]) || !finite_draws(c.picture->soft->content->draws))))
+          return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
       if (f.surface) {
         const Draw2 under = surface_draw(*f.surface, {});
@@ -350,12 +352,18 @@ void Writer::gather(std::size_t from, const Scene& sc) {
     const std::size_t none = incomplete_.size();
     if (n.geometry.path && !n.geometry.path->complete) incomplete_.push_back(eval::IncompleteDraw::of(i, time, *n.geometry.path));
     if (n.paints)
-      for (const auto* use : {&n.paints->fill, &n.paints->stroke})
-        if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft)
-          for (eval::IncompleteDraw y : content_of((*use)->source, sc, kept_picture((*use)->source))->loose) {
+      for (const auto* use : {&n.paints->fill, &n.paints->stroke}) {
+        const auto shown = [&](const eval::EvaluatedPaint& soft) {
+          for (eval::IncompleteDraw y : content_of(soft.source, sc, kept_picture(soft.source))->loose) {
             y.time = time;
             incomplete_.push_back(y);
           }
+        };
+        if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) shown(**use);
+        if (*use && (*use)->form)
+          for (const auto& c : (*use)->form->casters)
+            if (c.picture) shown(*c.picture);
+      }
     if (incomplete_.size() == none) incomplete_.push_back({.node = i, .time = time});
   }
 }
@@ -1122,11 +1130,16 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     }
     if (std::any_of(f.lights.begin(), f.lights.end(), [](const FormLight& l) { return l.shadowed > 0; }))
       for (const auto& c : from.casters) {
+        if (c.picture) {
+          Draw2 by;
+          if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far});
+          continue;
+        }
         std::vector<FormPiece> bodies;
         for (const auto& q : *c.pieces)
           if (q.shape == S::FormShape::Capsule && q.there(c.marks->points))
             bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
-        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha});
+        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha, nullptr, false, 0});
       }
     if (f.casters.empty())
       for (FormLight& l : f.lights) l.shadowed = 0;

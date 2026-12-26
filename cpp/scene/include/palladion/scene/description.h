@@ -270,11 +270,16 @@ struct FormLight {
 };
 /// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
 /// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
-/// more. `alpha`: how much of it is there.
+/// more. `alpha`: how much of it is there. Or in place of a form a `picture`, blurred and tinted, no inverse, whose own place comes
+/// before that: what it covers takes a lamp where the way there goes through the plane at the height `rise`, which where it `lies` is
+/// counted from the place on the form that the way begins at; `far` where that isn't 0: the farthest that its shadow goes.
 struct FormCaster {
   std::shared_ptr<const Form> form;
   Affine2d place{1, 0, 0, 1, 0, 0};
   double rise = 0, alpha = 1;
+  std::shared_ptr<const PictureUse> picture;
+  bool lies = false;
+  double far = 0;
 };
 /// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field or one
 /// colour, as a Draw2 has them, with a draw's colour and alpha for it. `at_rest`: it lies on the draw's net.

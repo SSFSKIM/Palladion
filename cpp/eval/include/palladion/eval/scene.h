@@ -289,11 +289,16 @@ struct EvaluatedPaint {
   };
   /// What shades it: a form, its capsules alone, as its marks stand. `place` takes its space to that of the form it shades,
   /// where a height is the square root of that map's area times as much and `rise` more; `alpha` is how much of it is there.
+  /// Or in place of a form the `picture` of a node, a Soft paint, that lies `rise` over that form's plane, or where it `lies` over each
+  /// place of the form, with a shadow no longer than `far` where that isn't 0.
   struct FormCaster {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     double rise = 0, alpha = 1;
+    std::shared_ptr<const EvaluatedPaint> picture;
+    bool lies = false;
+    double far = 0;
   };
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }

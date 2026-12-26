@@ -391,6 +391,23 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
   says("as far as its fill is there, and that is no path", [&](Pkg& s, const Made& m) { by(s, m, 0, m.form).filled = true; });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
+  const auto flat = [&](Pkg& s, const Made& m, std::uint32_t node, bool tinted = true, bool inverse = false) -> S::FormCasterT& {
+    auto& c = by(s, m, node);
+    c.picture = s.soft_picture(m.user, {0.1, 0.1}, tinted, inverse), c.height = 0.5;
+    return c;
+  };
+  says("", [&](Pkg& s, const Made& m) {
+    const auto leaf = square(s, s.group());
+    by(s, m, leaf).picture = s.soft_picture(leaf, {0.1, 0.1}, true);
+  });
+  says("holds a path painted with it", [&](Pkg& s, const Made& m) { flat(s, m, m.user); });  // itself
+  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, square(s, s.group())); });
+  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false); });
+  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
+  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
+  says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
+  says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
+  says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
   says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
   says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
@@ -434,6 +451,47 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   EXPECT_EQ(f.lights[1].shadowed, 0);
   EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
   EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
+}
+
+// What is flat lies at a height of its own, in its own units, as wide and as blurred as it is there, and swings with what holds it.
+TEST(Forms, WhatIsFlatShadesThemByItsPicture) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto part = s.group(), hair = s.group();
+  s.base(part, P::Scale, constant({2, 2, 1})), s.base(hair, P::Translation, expr({(s.b.time() * 3.0).id, one.id, zero.id})), s.base(hair, P::Opacity, constant({0.5}));
+  const auto n = square(s, part), lock = square(s, hair, 0.6);
+  s.base(lock, P::Scale, constant({3, 3, 1}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0}), soft = s.soft_picture(lock, {0.1, 0.2}, true);
+  s.base(soft, P::Translation, constant({0.5, 0, 0}));
+  s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+  for (const bool lies : {false, true}) {
+    auto& c = s.cast(paint, lock, 0xFFFFFFFFu, 0.25);
+    c.picture = soft, c.height = 0.5, c.lies = lies, c.far = lies ? 0.2 : 0;
+  }
+  s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+  s.t().root = s.frames(120);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {0, 60}) {
+    const auto sc = e->evaluate(frame * s.frame);
+    const auto& f = *sc.nodes[n].paints->fill->form;
+    ASSERT_EQ(f.casters.size(), 2u);
+    for (std::size_t k = 0; k < 2; ++k) {
+      const auto& c = f.casters[k];
+      ASSERT_TRUE(c.picture);
+      EXPECT_EQ(c.picture->sigma, (std::array<double, 2>{0.1, 0.2}));
+      EXPECT_EQ(c.picture->source, lock);
+      // 3 of the lock's to a unit of the scene, half of one of the part's and as much of the form's again
+      const std::array<double, 6> want{3, 0, 0, 3, 1.5 + 3. * double(frame) / 60 - 0.2, 1};
+      for (std::size_t i = 0; i < 6; ++i) EXPECT_NEAR(c.place[i], want[i], 1e-12) << frame << ' ' << i;
+      EXPECT_NEAR(c.rise, 0.25 + 0.5 * 3, 1e-12);
+      EXPECT_NEAR(c.alpha, 0.5, 1e-12);
+      EXPECT_EQ(c.lies, k == 1);
+      EXPECT_NEAR(c.far, k ? 0.6 : 0, 1e-12);
+    }
+  }
 }
 
 // A limb whose shadow ends before what is painted counts as far as a stroke looks for it, the whole way to its middle where it is torn.
