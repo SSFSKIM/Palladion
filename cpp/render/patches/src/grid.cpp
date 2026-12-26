@@ -46,24 +46,25 @@ void Bounds::make(U j, std::span<const At> tiles, Tile* out) const {
         off = std::max(off, std::sqrt(at(0) * at(0) + at(1) * at(1) + at(2) * at(2)));
         if (n > 3) number = std::max(number, at(3));
       }
-      out[t].off[std::size_t(k)] = off, out[t].number[std::size_t(k)] = number;
+      out[t].off[std::size_t(k)] = std::log2(std::max(off, 1e-30f)), out[t].number[std::size_t(k)] = std::log2(std::max(number, 1e-30f));
     }
+  for (std::size_t t = 0; t < tiles.size(); ++t)
+    for (auto* const y : {&out[t].off, &out[t].number})
+      for (std::size_t k = W - 1; k-- > 0;) (*y)[k] = std::max((*y)[k], (*y)[k + 1] + .5f);
+}
+const std::vector<Bounds::Tile>& Bounds::first() {
+  std::call_once(once_, [&] {
+    std::vector<At> all;
+    for (U b = 0; b < range.bases[1] << q; ++b)
+      for (U a = 0; a < range.bases[0] << q; ++a) all.push_back({a, b});
+    first_.resize(all.size());
+    make(0, all, first_.data());
+  });
+  return first_;
 }
 
 void Bounds::of(U j, std::span<const At> tiles, std::vector<Tile>& out) {
   out.resize(tiles.size());
-  const U across = range.bases[0] << q;
-  if (j == 0) {
-    std::call_once(once_, [&] {
-      std::vector<At> all;
-      for (U b = 0; b < range.bases[1] << q; ++b)
-        for (U a = 0; a < across; ++a) all.push_back({a, b});
-      first_.resize(all.size());
-      make(0, all, first_.data());
-    });
-    for (std::size_t i = 0; i < tiles.size(); ++i) out[i] = first_[std::size_t(tiles[i].b) * across + tiles[i].a];
-    return;
-  }
   const auto name = [&](const At& t) { return std::uint64_t(j) << 58 | std::uint64_t(t.a) << 29 | t.b; };
   std::vector<At> missing;
   std::vector<std::size_t> where;
@@ -91,6 +92,7 @@ class Maker {
       : m_(m), now_(now), bounds_(bounds), stand_(stand), eye_(eye), rule_(rule), numbers_(numbers), scale_(eval::longest(stand)) {
     out_.range = bounds.range;
     out_.across = bounds.range.bases[0] << bounds.q, out_.down = bounds.range.bases[1] << bounds.q, out_.shift = kUnit - bounds.q;
+    row_ = out_.across + (bounds.range.closed[0] ? 0 : 1), rows_ = out_.down + (bounds.range.closed[1] ? 0 : 1);
   }
 
   Grid grid(double smallest) {
@@ -132,6 +134,8 @@ class Maker {
     if (bounds_.range.closed[1] && p.b == down(j)) p.b = 0;
     return p;
   }
+  /// Among the points: of the first table in rows.
+  U name(U j, At p) const { return j ? names_.at(key(p.a, p.b)) : p.b * row_ + p.a; }
   /// The place or tile `by` further on, past an end that closes from the other one; false where there is none. `n`: how many.
   static bool step(U& x, int by, U n, bool closed, bool points) {
     const std::int64_t to = std::int64_t(x) + by, last = std::int64_t(n) - (points ? 0 : 1);
@@ -143,7 +147,7 @@ class Maker {
   void corners(U j, At t, Grid::Tile& to) const {
     for (U k = 0; k < 4; ++k) {
       const At p = held(j, {t.a + (k & 1), t.b + (k >> 1)});
-      to.corner[k] = names_.at(key(p.a, p.b));
+      to.corner[k] = name(j, p);
     }
   }
 
@@ -153,20 +157,25 @@ class Maker {
     std::vector<At> points;
     const U before = U(out_.points.size());
     for (const At& t : tiles)
-      for (U k = 0; k < 4; ++k) {
+      for (U k = 0; j && k < 4; ++k) {
         const At p = held(j, {t.a + (k & 1), t.b + (k >> 1)});
         if (names_.try_emplace(key(p.a, p.b), before + U(points.size())).second) points.push_back(p);
       }
+    if (!j)
+      for (U b = 0; b < rows_; ++b)
+        for (U a = 0; a < row_; ++a) points.push_back({a, b});
     // Where they and the ones beside them are.
     std::unordered_map<std::uint64_t, U> placed;
     std::vector<double> uv;
     const double w = std::ldexp(1., -int(bounds_.q + j));
     const Range& r = bounds_.range;
+    const auto ask = [&](const At& p) { uv.push_back(std::lerp(r.domain[0], r.domain[1], w * p.a / r.bases[0])), uv.push_back(std::lerp(r.domain[2], r.domain[3], w * p.b / r.bases[1])); };
+    if (!j)
+      for (const At& p : points) ask(p);  // all that there are, by their own numbers
     const auto place = [&](const At& p) {
+      if (!j) return name(j, p);
       const auto [it, fresh] = placed.try_emplace(key(p.a, p.b), U(placed.size()));
-      if (fresh) {
-        uv.push_back(std::lerp(r.domain[0], r.domain[1], w * p.a / r.bases[0])), uv.push_back(std::lerp(r.domain[2], r.domain[3], w * p.b / r.bases[1]));
-      }
+      if (fresh) ask(p);
       return it->second;
     };
     constexpr U kNo = ~0u;
@@ -196,12 +205,19 @@ class Maker {
       for (int k = 0; k < 4 * ring * ring; ++k) {
         At t = points[i];
         if (!step(t.a, k % (2 * ring) - ring, across(j), r.closed[0], false) || !step(t.b, k / (2 * ring) - ring, down(j), r.closed[1], false)) continue;
+        U& to = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
+        if (!j) {
+          to = t.b * out_.across + t.a;
+          continue;
+        }
         const auto [it, fresh] = asked.try_emplace(key(t.a, t.b), U(wanted.size()));
         if (fresh) wanted.push_back(t);
-        of[i * std::size_t(4 * ring * ring) + std::size_t(k)] = it->second;
+        to = it->second;
       }
-    bounds_.of(j, wanted, curves_);
+    if (j) bounds_.of(j, wanted, curves_);
+    const std::vector<Bounds::Tile>& curves = j ? curves_ : bounds_.first();
 
+    const double number = numbers_ > 0 ? std::log2(rule_.number * numbers_) : 0;
     std::vector<double> width(points.size());  // the widest cell, in bases
     std::vector<float> wide(points.size());    // how much too wide the tiles are for their distance
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -224,14 +240,15 @@ class Maker {
       }
       const double pixel = eye_.pixel * (eye_.perspective ? far : 1) * grown;
       const double tolerance = rule_.tolerance * pixel, least = smallest_ * pixel / std::max(small, 1e-30) * w;
+      const double may = std::log2(std::max(tolerance / scale_, 1e-30));
       double h = INFINITY;
       for (int k = 0; k < 4 * ring * ring; ++k) {
         const U t = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
         if (t == kNo) continue;
         const int x = k % (2 * ring) - ring, y = k / (2 * ring) - ring;
         const double away = (x < -1 || x > 0 || y < -1 || y > 0) ? rule_.grade * w : 0;
-        double cell = widest(curves_[t].off, tolerance / scale_, w);
-        if (numbers_ > 0) cell = std::min(cell, widest(curves_[t].number, rule_.number * numbers_, w));
+        double cell = widest(curves[t].off, may, w);
+        if (numbers_ > 0) cell = std::min(cell, widest(curves[t].number, number, w));
         h = std::min(h, cell + away);
       }
       width[i] = std::max(h, least);
@@ -246,43 +263,35 @@ class Maker {
     }
   }
 
-  // The widest cell, in bases, that misses no more than `may`: between two widths by even steps of the logarithms.
-  static double widest(const std::array<float, W>& e, double may, double w) {
-    double y[W];
-    // A wider one never misses less.
-    y[W - 1] = std::log2(std::max(double(e[W - 1]), 1e-30));
-    for (int k = W - 2; k >= 0; --k) y[k] = std::max(std::log2(std::max(double(e[std::size_t(k)]), 1e-30)), y[k + 1] + .5);
-    const double x = std::log2(std::max(may, 1e-30)), first = std::log2(4 * w);
-    if (x >= y[0]) return std::exp2(first + (std::isfinite(x) ? x - y[0] : 60));
-    for (int k = 1; k < W; ++k)
-      if (x >= y[k]) return std::exp2(std::isfinite(y[k - 1]) ? first - k + (x - y[k]) / (y[k - 1] - y[k]) : first - k);
+  // The widest cell, in bases, that misses no more than 2^x: between two widths by even steps of the logarithms.
+  static double widest(const std::array<float, W>& y, double x, double w) {
+    const double first = std::log2(4 * w);
+    if (x >= y[0]) return std::exp2(first + std::min(x - y[0], 60.));
+    for (std::size_t k = 1; k < W; ++k)
+      if (x >= y[k]) return std::exp2(first - double(k) + (std::isfinite(y[k - 1]) ? (x - y[k]) / (y[k - 1] - y[k]) : 0));
     return std::isfinite(y[W - 1]) ? std::exp2(first - (W - 1) - (y[W - 1] - x)) : 1e-30;
   }
 
   // Of the first table: no cell is wider than another by over the grade's part of the way between them, however far.
   void graded(std::vector<double>& h, double w) const {
     const Range& r = bounds_.range;
-    const U nx = across(0) + (r.closed[0] ? 0 : 1), ny = down(0) + (r.closed[1] ? 0 : 1);
+    const U nx = row_, ny = rows_;
     const double by = rule_.grade * w;
-    const auto at = [&](U a, U b) -> double& { return h[names_.at(key(a, b)) - 0]; };
-    std::vector<double*> grid(std::size_t(nx) * ny);
-    for (U b = 0; b < ny; ++b)
-      for (U a = 0; a < nx; ++a) grid[std::size_t(b) * nx + a] = &at(a, b);
     // Round an end that closes a second time.
     const auto near = [&](std::int64_t a, std::int64_t b, double& to) {
       if (r.closed[0]) a = (a + nx) % nx;
       if (r.closed[1]) b = (b + ny) % ny;
-      if (a >= 0 && b >= 0 && a < nx && b < ny) to = std::min(to, *grid[std::size_t(b) * nx + std::size_t(a)] + by);
+      if (a >= 0 && b >= 0 && a < nx && b < ny) to = std::min(to, h[std::size_t(b) * nx + std::size_t(a)] + by);
     };
     for (int round = 0; round < (r.closed[0] || r.closed[1] ? 2 : 1); ++round) {
       for (std::int64_t b = 0; b < ny; ++b)
         for (std::int64_t a = 0; a < nx; ++a) {
-          double& x = *grid[std::size_t(b) * nx + std::size_t(a)];
+          double& x = h[std::size_t(b) * nx + std::size_t(a)];
           near(a - 1, b, x), near(a - 1, b - 1, x), near(a, b - 1, x), near(a + 1, b - 1, x);
         }
       for (std::int64_t b = ny - 1; b >= 0; --b)
         for (std::int64_t a = nx - 1; a >= 0; --a) {
-          double& x = *grid[std::size_t(b) * nx + std::size_t(a)];
+          double& x = h[std::size_t(b) * nx + std::size_t(a)];
           near(a + 1, b, x), near(a + 1, b + 1, x), near(a, b + 1, x), near(a - 1, b + 1, x);
         }
     }
@@ -362,6 +371,7 @@ class Maker {
   const Rule& rule_;
   const double numbers_, scale_;
   double smallest_ = 0;
+  U row_ = 0, rows_ = 0;  // points of the first table in a row, and rows
   Grid out_;
   std::unordered_map<std::uint64_t, U> names_;  // of a table's points, their entries
   std::vector<Bounds::Tile> curves_;

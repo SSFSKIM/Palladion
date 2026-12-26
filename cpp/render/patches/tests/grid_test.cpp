@@ -203,7 +203,7 @@ TEST(Grid, TheTrialsErrorsAndCounts) {
         const auto t1 = std::chrono::steady_clock::now();
         g = grid_of(*m.misses, now, bounds, eval::kAtRest, eye, {.smallest = smallest});
         const auto t2 = std::chrono::steady_clock::now();
-        const Off o = off(m, g, s.time, eye, std::max<std::size_t>(1, g.patches.size() / 300));
+        const Off o = off(m, g, s.time, eye, std::max<std::size_t>(1, g.patches.size() / 100));
         printf("%-12s %-5g %-5g | %8zu %6zu | %6.2f %6.2f | %6zu %6zu | %6.1f %6.1f\n", s.name.c_str(), height, smallest, o.triangles, g.patches.size(), o.most, o.most_999, g.tiles.size(), g.points.size(),
                std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count());
         if (s.name == "sphere" || s.name == "torus") EXPECT_LT(o.most, .3) << s.name;

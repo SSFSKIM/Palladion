@@ -67,14 +67,16 @@ class Bounds {
   /// `now`: an instant or a stretch of time. The first three outputs are the surface; a fourth is a number that its colour follows.
   Bounds(std::shared_ptr<const eval::Misses> m, eval::Misses::Instant now, const Range& range);
   /// Of a tile what its longest edges miss at most, over the ways and over x, y and z together, and the number's the same: of
-  /// an edge of four tiles, two, and so on.
+  /// an edge of four tiles, two, and so on, as logarithms to base 2. A wider one never misses less.
   struct Tile {
     std::array<float, kWidths> off, number;
   };
   struct At {
     U a, b;
   };
-  /// The tiles of one table: `j` times parted. `out` in their order.
+  /// The tiles of the first table, in rows.
+  const std::vector<Tile>& first();
+  /// Those of one `j` times parted, 1 at least. `out` in their order.
   void of(U j, std::span<const At> tiles, std::vector<Tile>& out);
   const Range range;
   const U q;  // a base has 2^q tiles each way in the first table
