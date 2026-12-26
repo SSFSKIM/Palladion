@@ -126,7 +126,7 @@ TEST(SceneRaysGpu, RaysMeetASurfaceCutByThePicture) {
       draws.push_back(grids->scene3->draw(i));
       if (draws.back().kind == scene::Draw3::Kind::Kernel) draws.back().kernel.bases = {4, 1};
     }
-    for (const std::uint32_t height : {200u, 2000u}) {
+    for (const std::uint32_t height : {40u, 2000u}) {
       const auto d = patches::by_the_picture(frame(draws), resources(), {height});
       std::vector<Sheet> sheets;
       for (const auto& p : Casters::of(d, steps)->parts) sheets.insert(sheets.end(), p.sheets.begin(), p.sheets.end());
