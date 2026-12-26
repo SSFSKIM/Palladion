@@ -443,3 +443,66 @@ def test_a_strokes_widths_go_with_its_points_into_an_even_stroke(film, release, 
     data = next(x for x in read.resources[bake.Verbs().Index()] if isinstance(x, (bytes, bytearray, memoryview)) and len(x) > 40)
     verbs = fb.PathVerbs.GetRootAs(data, 0)
     assert np.allclose(verbs.WidthsAsNumpy()[::3], [0., .5, 1., .5]) and np.allclose(verbs.WidthsToAsNumpy(), 1.)
+
+
+# -- an accent over a change, two of them, gradients ---------------------------------------------------
+def fills(ev, f) -> np.ndarray:
+    return np.array([look[:4] for _, _, look in ink(ev, f)])
+
+
+def two(accent):
+    a = sq(0., color=P.RED, fill_opacity=1)
+    t = P.Transform(a, ci(0., color=P.BLUE, fill_opacity=1), rate_func=linear)
+    u = P.Transform(a, P.Triangle(color=P.GREEN, fill_opacity=1), rate_func=linear)
+    return a, t, u, P.Indicate(a, run_time=.6, rate_func=lambda p: 4 * p * (1 - p)) if accent else None
+
+
+@pytest.mark.parametrize("second, begins", ((.7, .5), (.5, .8), (.3, .1), (1., .7), (1.2, .6)))
+def test_an_accent_plays_on_what_two_changes_of_shape_make_of_the_paint(film, second, begins) -> None:
+    """It mixes its colour with the paint that is there without it, and leaves that, whichever change it lies on."""
+    def scene(accent):
+        a, t, u, i = two(accent)
+        s = P.Scene(fps=10)
+        s.add(a)
+        s.play(t, u.at(t.start + second), *([i.at(t.start + begins)] if accent else ()))
+        return film(s)
+
+    plain, ev = scene(False), scene(True)
+    first = round(begins * 10)
+    for f in range(last(ev) + 1):
+        p = min(max((f - first) / 6, 0.), 1.)
+        r, want = 4 * p * (1 - p), fills(plain, f)
+        want[:, :3] = (1 - r) * want[:, :3] + r * np.array(rgb(P.PURE_YELLOW))
+        assert np.allclose(fills(ev, f), want, atol=1e-6), f
+
+
+def stops(ev, f) -> np.ndarray:
+    return np.array([[float.fromhex(v) for v in ev.frames[f][str(n["id"])]["properties"]["fill_color"]] for n in ev.nodes
+                     if n["type_name"] == "GradientStop"])
+
+
+@pytest.mark.parametrize("a, b", (([P.RED, P.GREEN], [P.BLUE, P.WHITE]), (P.RED, [P.BLUE, P.WHITE]), ([P.RED, P.GREEN], P.BLUE)))
+@pytest.mark.parametrize("begins", (0., .3))
+def test_an_accent_leaves_a_gradient_what_the_change_makes_of_it(film, a, b, begins) -> None:
+    got = []
+    for accent in (False, True):
+        s = P.Scene(fps=10)
+        s.add(x := P.Square(fill_opacity=1, stroke_width=0, fill_color=a))
+        t = P.Transform(x, P.Circle(fill_opacity=1, stroke_width=0, fill_color=b), rate_func=linear)
+        s.play(t, *([P.Indicate(x, run_time=.5).at(t.start + begins)] if accent else ()))
+        ev = film(s)
+        got.append([stops(ev, f) for f in (round(10 * begins) + 5, last(ev))])
+    assert len(got[0][1]) and np.allclose(got[0], got[1], atol=1e-6)
+
+
+def test_two_paints_that_overlap_are_one_on_a_part_with_no_partner_too(film) -> None:
+    s = P.Scene(fps=10)
+    s.add(a := sq(0., color=P.RED, fill_opacity=1))
+    s.play(P.Transform(a, P.VGroup(ci(0., color=P.BLUE, fill_opacity=1), ci(1., color=P.WHITE, fill_opacity=1))), run_time=.2)
+    g = a.animate(run_time=.6, rate_func=linear).set_color(P.GREEN)
+    s.play(g, a.animate(run_time=.6, rate_func=linear).set_color(P.YELLOW).at(g.start + .3))
+    ev = film(s)
+    then = (fills(ev, 2)[:, :3] + rgb(P.GREEN)) / 2  # where the second begins, from what it finds
+    for f in range(5, last(ev) + 1):
+        r = min((f - 5) / 6, 1.)
+        assert np.allclose(fills(ev, f)[:, :3], (1 - r) * then + r * np.array(rgb(P.YELLOW)), atol=1e-6), f

@@ -521,7 +521,7 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
   return true;
 }
 
-// The list of the video's frames, as the encode job writes one; a frame of a chunk made before has the source "chunk".
+// The list of the video's frames, with where each came from: "chunk" for one of a chunk made before.
 // Frames count from the video's first; a film's list says which frames are whose, and which a passage's, by the names of
 // both its shots.
 std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, const std::string& sink) {

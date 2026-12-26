@@ -42,6 +42,7 @@ struct ResourceSlot {
   Hash hash;
   std::uint64_t offset = 0;
   std::uint64_t size = 0;
+  const std::uint8_t* apart = nullptr;  // its bytes, of a package that is no file yet (PackageBuild::standing); offset is then 0
 };
 
 enum class Verify {
@@ -49,7 +50,7 @@ enum class Verify {
   Full,       // also every resource's hash and the package hash (built packages)
 };
 
-/// A container parsed over bytes it does not own.
+/// A container parsed over bytes it does not own; or a package that a build has so far, which is laid out nowhere.
 struct Container {
   std::span<const std::uint8_t> file;
   std::uint32_t flags = 0;
@@ -62,7 +63,8 @@ struct Container {
 
   bool built() const { return (flags & kFlagBuilt) != 0; }
   std::span<const std::uint8_t> resource(std::size_t i) const {
-    return file.subspan(resources[i].offset, resources[i].size);
+    const ResourceSlot& r = resources[i];
+    return r.apart ? std::span(r.apart, r.size) : file.subspan(r.offset, r.size);
   }
   const schema::ScenePackage* package() const { return schema::GetScenePackage(ir.data()); }
 };

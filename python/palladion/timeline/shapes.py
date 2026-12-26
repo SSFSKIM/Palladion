@@ -140,6 +140,18 @@ class Shape:
         return {k for k, x in enumerate(apart or ()) if isinstance(x, Expr) or abs(x) > NOWHERE}
 
 
+@dataclass(eq=False)
+class _Course:
+    """What a change of shape by itself makes of a property: `value(its progress, what it finds)`. `beside`: the accents that
+    play meanwhile, which have no part in what it finds (`Shapes._stood`)."""
+
+    shape: Shape
+    value: object
+    beside: tuple
+    own: tuple | None = None
+    known: bool = False
+
+
 @dataclass(frozen=True, eq=False)
 class _Version:
     """What an object is made of once `shape` has begun: `points`, whether it draws an outline of its own, and
@@ -202,6 +214,9 @@ class Shapes:
         self.ways: dict[int, Tracker] = {}  # what holds the way of those whose length the build finds, by its id
         self.round: set[int] = set()  # the intervals of those whose ends go by what they change (`_comes_round`)
         self._begins: set[int] = set()  # the instants at which a child takes the paint it begins with
+        self._courses: dict[tuple, list[_Course]] = {}  # (node id, property) -> what changes of shape make of it, in time
+        self._plays: dict[int, tuple] = {}  # id of an accent's clip -> (it, the one it was, what it plays on)
+        self._kept: dict[tuple, tuple] = {}  # (id(shape), id(a read of its start)) -> (the read, what holds it)
         self._order: dict[tuple, bool] = {}
         self._aside: dict[int, bool] = {}  # id(a replacement) -> whether its target is in sight (`beside`)
         self._aims: list[tuple] = []  # (the clip, who plays it, its interval) of what may go to where a target will stand
@@ -559,7 +574,7 @@ class Shapes:
                     return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
                 for n in nodes:
-                    self._put(shape, n, prop, value, None if shape.stays else lambda cur: cur)
+                    self._put(shape, n, prop, value, None if shape.stays else lambda cur: cur, plays=not live)
 
     @staticmethod
     def _beside(shape: Shape, tree) -> None:
@@ -900,7 +915,7 @@ class Shapes:
         from palladion.mobject.animate import fills
 
         c, taken = self.compiler, self._written
-        self._written = []
+        self._written, had = [], set(c.properties.written)
         for its in self._parts.values():
             for pair in its:  # as many colours in a gradient as the leaf's
                 if len(pair.leaves) == 1 and gradients.takes_gradients(pair.leaves[0]):
@@ -928,6 +943,7 @@ class Shapes:
                 elif prop == "fill_opacity" and "_unfilled" in view:
                     filled[id(pair)] = not view["_unfilled"]
                 again(on)
+        c.properties.make_one(c, but=had)
         self._stay_behind()
         c.current = None
 
@@ -1062,13 +1078,6 @@ class Shapes:
         has without this change is known."""
         c = self.compiler
         accents = self._accents(shape, node, prop) if plays else []
-        own = accents and self._held(node, prop, shape.item, tuple(c.item_of[id(clip.interval)] for *_, clip in accents))
-        if accents and not own:
-            w = c.item_of[id(accents[0][2].interval)]
-            raise DiagnosticError(
-                "MANIM_FORM_UNSUPPORTED",
-                f"{_said(w)} plays on the {prop} of {_name(node)} while {_said(shape.item)} changes it, from what only the "
-                "build knows here: start it after the change, or give the object that paint by a number before", *w.site[:2])
         during = shape.clock.interval if prop == "translation" else self._until(
             shape, node, prop, leaf or node, [clip for *_, clip in accents])
         if during is None:
@@ -1078,22 +1087,83 @@ class Shapes:
                 c.change(Change(node, prop, lambda p, cur: value(0.0, cur)), step)
             return
         whole = during is shape.clock.interval
-
-        def at(p, cur):
-            return value(shape.clock.progress(p) if whole else shape.moving, cur)
-
+        if accents:
+            start, stop = c._solved_pair(during, during)[0]
+            accents = [x for x in accents if x[0] < stop]  # one that comes later plays on what comes then
+        its = tuple(c.item_of[id(clip.interval)] for *_, clip in accents)
+        course = _Course(shape, lambda p, cur: self._from_start(shape, value(p, cur)), its)
+        if plays:
+            self._courses.setdefault((id(node), prop), []).append(course)
         if not accents:
+            def at(p, cur):
+                return value(shape.clock.progress(p) if whole else shape.moving, cur)
+
             c.change(Change(node, prop, at, finish=finish if whole else None, **kw), during)
             return
-        start, stop = c._solved_pair(during, during)[0]
+        if (own := self._stood(course, node, prop)) is None:
+            raise DiagnosticError(
+                "MANIM_FORM_UNSUPPORTED",
+                f"{_said(its[0])} plays on the {prop} of {_name(node)} while {_said(shape.item)} changes it, from what only the "
+                "build knows here: start it after the change, or give the object that paint by a number before", *its[0].site[:2])
         here, point = start, during.start
         for a, b, clip in accents:
-            if here < a and here < stop:
-                self._piece(shape, node, prop, value, own, point, clip.interval.start, (here, min(a, stop)))
+            if here < a:
+                self._piece(shape, node, prop, course.value, own, point, clip.interval.start, (here, a))
             here, point = max(here, b), clip.interval.end
-            self._rebase(node, clip, value(shape.moving, own), value(1.0, own) if b >= stop else None)
+            self._rebase(shape, node, clip, course.value(shape.moving, own),
+                         course.value(self._gone_by(shape, stop), own) if b >= stop else None)
         if here < stop:
-            self._piece(shape, node, prop, value, own, point, during.end, (here, stop))
+            self._piece(shape, node, prop, course.value, own, point, during.end, (here, stop))
+
+    def _gone_by(self, shape: Shape, frame: int) -> float:
+        """The progress of `shape` as `frame` begins."""
+        clock = shape.clock
+        a, b = self.compiler._solved_pair(clock.interval, clock.interval)[0]
+        return float(clock.progress(1.0 if frame >= b else max(0.0, (frame - a) / (b - a))))
+
+    def _stood(self, course: _Course, node, prop: str) -> tuple | None:
+        """What `node.prop` is as the change of `course` begins, without the accents that play then: numbers, or what an earlier
+        change makes of it by then; None where that is not known here."""
+        if not course.known:
+            course.known = True
+            course.own = self._held(node, prop, course.shape.item, course.beside) or self._amid(course, node, prop)
+        return course.own
+
+    def _amid(self, course: _Course, node, prop: str) -> tuple | None:
+        """The same where the last to change it is an earlier change of shape, on its way still or ended under an accent."""
+        c, its = self.compiler, self._courses[id(node), prop]
+        if not (k := its.index(course)) or (id(node), prop) in c.__dict__.get("_stepped", ()):
+            return None
+        last, whole = its[k - 1], its[k - 1].shape.clock.interval
+        if (got := c._solved_pair(whole, course.shape.clock.interval)) is None:
+            return None
+        (start, _), (at, _) = got
+        for clip in node.clips(prop):
+            if id(clip) in self._plays or c.item_of.get(id(clip.interval)) is last.shape.item or clip.interval is whole:
+                continue
+            span = c._interval_frames(clip.interval, c._solved)
+            if span is None or start <= span[0] < at and not _comes_back(clip):
+                return None  # what came after it has the property
+        if (own := self._stood(last, node, prop)) is None:
+            return None
+        return tuple(last.value(self._gone_by(last.shape, at), own))
+
+    def _from_start(self, shape: Shape, values) -> tuple:
+        """`values` with what they read as `shape` begins held from there, for a clip that starts later or before."""
+        c = self.compiler
+
+        def leaf(e):
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            if (got := self._kept.get((id(shape), id(e)))) is None:
+                t = Tracker(type_name="Paint")
+                t.site = shape.item.site
+                c.change(Change(t, "value", lambda p, cur: (e, 0.0), by=(shape.item,)), self._instant(shape))
+                c.moves.trackers.append(t)
+                got = self._kept[id(shape), id(e)] = e, t
+            return got[1].read("value", 0)
+
+        return tuple(X.replace_leaves(values, leaf)) if any(isinstance(v, Expr) for v in values) else tuple(values)
 
     def _begun_with(self, shape: Shape, node, prop: str) -> bool:
         """Whether another animation of `node.prop` starts on the frame where `shape` does."""
@@ -1111,7 +1181,7 @@ class Shapes:
                     or (got := c._solved_pair(whole, clip.interval)) is None:
                 continue
             (start, end), (a, b) = got
-            if a < end and start < b and a < b and _comes_back(clip):
+            if a < end and start < b and a < b and (id(clip) in self._plays or _comes_back(clip)):
                 out.append((a, b, clip))
         return sorted(out, key=lambda x: x[0])
 
@@ -1125,28 +1195,35 @@ class Shapes:
         c.item_of[id(during)] = shape.item
         c.change(Change(node, prop, lambda p, cur: value(shape.moving, cur if own is None else own)), during)
 
-    def _rebase(self, node, clip, base: tuple, last: tuple | None) -> None:
-        """Plays the accent `clip` on `base` where it played on the value it found, and leaves `last`, where that is known."""
-        if clip.kind == "tween":
-            ends = clip.end if isinstance(clip.end, tuple) else (clip.end,)
+    def _rebase(self, shape: Shape, node, clip, base: tuple, last: tuple | None) -> None:
+        """Plays the accent `clip` on `base` where it played on the value it found, from where `shape` begins, and leaves
+        `last`, where that is known."""
+        was = clip
+        if id(clip) in self._plays:  # what an earlier change of shape makes of it until this one begins
+            _, was, before = self._plays.pop(id(clip))
+            base = tuple(X.where(shape.moving > 0.0, v, x) for v, x in zip(base, before, strict=True))
+        if was.kind == "tween":
+            ends = was.end if isinstance(was.end, tuple) else (was.end,)
 
             def fn(p, *cur):
-                r = p if clip.rate is None else X.substitute((X.lift(clip.rate),), {0: p})[0]
+                r = p if was.rate is None else X.substitute((X.lift(was.rate),), {0: p})[0]
                 return tuple((1.0 - r) * b + r * x for b, x in zip(base, ends, strict=True))
         else:
             def fn(p, *cur):
-                return X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: b for i, b in enumerate(base)}})
+                return X.substitute(tuple(map(X.lift, was.expr)), {0: p, **{i + 1: b for i, b in enumerate(base)}})
 
-        self._rewrite(node, clip, fn, last)
+        new = self._rewrite(node, clip, fn, last)
+        self._plays[id(new)] = new, was, base
 
-    def _rewrite(self, node, clip, fn, last: tuple | None) -> None:
-        """`fn` in the place of what the animation of `clip` writes, which leaves `last`, where that is known."""
+    def _rewrite(self, node, clip, fn, last: tuple | None):
+        """`fn` in the place of what the animation of `clip` writes, which leaves `last`, where that is known; the clip of it."""
         c, name = self.compiler, clip.prop.name
         n = node.clips(name).index(clip)
         c._exprs(node.progress(name, fn, during=clip.interval, site=clip.site))
         node.put_clip_for(clip)
         rec = c.written[id(node), name]
         rec[n] = (*rec[n][:2], None if last is None else lambda cur: last, None)
+        return node.clips(name)[n]
 
     def _goes(self, shape: Shape, pair: Pair, prop: str) -> bool:
         """The opacity `prop` of a part with no partner, which is gone at the end, where other animations have a hand in it:
@@ -1524,7 +1601,8 @@ class Shapes:
                     a, b = (cur if v is None else v for v in at)
                     return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
-                self._put(shape, n, prop, mixed, None if shape.stays or not pair.own else lambda cur: cur, leaf=pair.node)
+                self._put(shape, n, prop, mixed, None if shape.stays or not pair.own else lambda cur: cur, leaf=pair.node,
+                          plays=not live)
 
     def _begin(self, shape: Shape, node, prop: str, number, value) -> None:
         """A child's paint as the change begins, before any other animation of it."""
