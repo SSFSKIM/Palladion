@@ -43,6 +43,108 @@ def test_a_thing_that_has_been_carried_is_where_the_script_has_it(file):
     assert np.allclose(skin.of(ball).reshape(-1, 3).mean(0), ball.get_center(), atol=1e-3) and ball.get_center()[2] > 1.25
 
 
+def test_what_is_mirrored_has_its_inside_inside_and_threads_are_skin_too():
+    ball = lambda: P.Sphere(radius=.05).shift((.1, 0, 0))  # noqa: E731
+    for thing in (P.Group(ball()).stretch(-1, 0, about_point=P.ORIGIN), ball().stretch(-1, 0, about_point=P.ORIGIN)):
+        assert _field(thing)(np.array([-.1, 0, 0])) < -.04
+    bucket = P.Group(P.Cylinder(radius=.05, height=.1), P.Line((0, 0, .05), (0, 0, .2)))
+    assert skin.of(bucket)[..., 2].max() == pytest.approx(.2, abs=.002) and _field(bucket)(np.array([0, 0, .15])) < .002
+    assert skin.of(P.Group(bucket).shift((1, 0, 0)))[..., 0].min() == pytest.approx(.95, abs=.002)
+
+
+def test_a_skin_of_very_many_pieces_is_taken_as_it_is():
+    ball = _field(P.Sphere(radius=.05, resolution=(384, 384)))
+    assert ball(np.zeros(3)) < -.04
+
+
+def test_the_nearest_place_of_a_piece():
+    tri = np.array([[[0, 0, 0], [1.0, 0, 0], [0, 1.0, 0]]])
+    for p, q in (((.2, .2, .5), (.2, .2, 0)), ((-1, -1, 0), (0, 0, 0)), ((1, 1, 1), (.5, .5, 0)), ((.5, -1, 0), (.5, 0, 0))):
+        assert np.allclose(skin.nearest(tri, np.array(p, float)), q)
+
+
+def test_a_hoop_larger_than_the_hand_is_taken_by_its_rim(file):
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    hoop = P.Torus(.3, .008).move_to((-.12, -.35, 1.1))
+    s.add(girl, hoop)
+    s.play(P.Act(girl, {1.0: {"right hand": {"at": hoop, "holds": hoop}}}))
+    hand, S = girl.plain.hand("right"), girl._state_now()
+    M = S.matrix(girl.plain.card.side(girl.plain.card.body["hand"], "right"))[0] @ np.linalg.inv(girl.plain.rig.bones[girl.plain.card.side(girl.plain.card.body["hand"], "right")]["rest"])
+    palm = (M @ np.r_[hand.wrist + hand.frame @ hand.grip("palm", None), 1])[:3]
+    assert float(skin.Field(skin.of(hoop), palm, .4)(palm)) < .05
+
+
+def test_a_hand_is_on_a_member_and_goes_on_being_on_it(file):
+    s, girl, boy = P.Scene(), P.Figure(file, alive=0), P.Figure(file, alive=0).shift((0, 1, 0))
+    lamp = P.Group(P.Cylinder(radius=.05, height=.1), P.Torus(.03, .005).rotate(P.PI / 2, axis=P.RIGHT).shift((0, 0, .09))).move_to((-.2, -.35, 1.1))
+    s.add(girl, boy, lamp)
+    where = lambda: np.subtract(lamp[1].get_center(), girl._part_now("right hand"))  # noqa: E731
+    s.play(P.Act(girl, {.8: {"right hand": {"at": lamp[1], "holds": lamp, "with": "pinch"}}}))
+    took = where()
+    assert np.linalg.norm(took) < .2
+    s.play(P.Act(girl, {.5: {"left hand": {"at": lamp[1]}}}))
+    assert np.linalg.norm(where()) == pytest.approx(np.linalg.norm(took), abs=.004)  # she leans, and it with her
+    assert np.linalg.norm(np.subtract(lamp[1].get_center(), girl._part_now("left hand"))) < np.linalg.norm(np.subtract(lamp[0].get_center(), girl._part_now("left hand")))
+
+
+def _bend(arm, bone):
+    M = arm._state_now().matrix(bone)[0] @ np.linalg.inv(arm.plain.rig.bones[bone]["rest"])
+    return M[:3, :3]
+
+
+def test_a_pose_that_is_set_closes_a_claw_as_an_act_does():
+    got = []
+    for plays in (True, False):
+        s, arm, ring = P.Scene(), claw(), P.Torus(.05, .012).move_to((.3, -.5, .3))
+        s.add(arm, ring)
+        takes = {"claw": {"at": ring, "holds": ring}}
+        s.play(P.Act(arm, {1.0: takes})) if plays else arm.set_pose(takes)
+        got.append(_bend(arm, "claw").T @ _bend(arm, "f 3"))
+    assert np.allclose(*got, atol=.02) and np.trace(got[0]) < 2.9
+
+
+@pytest.mark.parametrize("fingers", [{"thumb": 1, "index": 1}, {"thumb": 2, "index": 4}, {"b": 2, "a": 3, "c": 2}, {"thumb": 1, "index": 2, "middle": 2}])
+def test_grabbers_of_any_number_of_joints_close(fingers):
+    def made(names, arm=("boom", "stick", "wrist")):
+        at = {"boom": (0, 0, .6), "stick": (0, -.45, 1.0), "wrist": (0, -.9, .8)}
+        bones, parts, up = {}, {}, None
+        for b in arm:
+            bones[b], up = at[b] if up is None else (up, at[b]), b
+        for i, f in enumerate(sorted(fingers)):
+            way = np.array([.05 * np.cos(2.1 * i), 0, .05 * np.sin(2.1 * i)]) if f != "thumb" else np.array([.05, 0, 0])
+            way = -way if f == "index" and "middle" not in fingers else way if f == "thumb" else way - np.array([.1, 0, 0]) * ("middle" in fingers)
+            up, p = "wrist", np.array([0, -.95, .8]) + way
+            for k in range(fingers[f]):
+                q = p + (0, -.12 / fingers[f], 0)
+                bones[f"{f} {k}"], up = (up, tuple(p)), f"{f} {k}"
+                parts[up] = P.Line3D(p, q, thickness=.014)
+                p = q
+        limb = {"bones": arm, "to": (0, -1.03, .8), "fingers": {f: [f"{f} {k}" for k in range(fingers[f])] for f in names}}
+        return P.Figure.made("grabber", bones, parts=parts, limbs={"grab": limb})
+
+    ways = [made(names).plain.hand("grab") for names in (list(fingers), list(fingers)[::-1])]
+    assert np.allclose(ways[0].palm, ways[1].palm)
+    for arm in (("boom", "stick", "wrist"), ("wrist",)):
+        s, grab = P.Scene(), made(list(fingers), arm)
+        ball = P.Sphere(radius=.02).move_to((.1, -1.0, .7) if len(arm) == 1 else (.2, -.6, .5))
+        s.add(grab, ball)
+        s.play(P.Act(grab, {1.0: {"grab": {"at": ball, "holds": ball}}}))
+        assert max(3 - np.trace(_bend(grab, "wrist").T @ _bend(grab, f"{f} {n - 1}")) for f, n in fingers.items()) > .02
+
+
+def test_a_book_that_was_turned_on_its_way_is_taken_as_it_then_is(file):
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    book = P.Box(.12, .2, .02).move_to((.1, -.35, 1.1))
+    s.add(girl, book)
+    s.play(P.Act(girl, {.6: {"left hand": {"at": book, "holds": book, "palm": "up", "fingers": "forward"}}, 1.2: {"left hand": {"at": (0, -.35, 1.2), "palm": "in", "fingers": "forward"}},
+                        2.0: {"right hand": {"at": book, "holds": book, "palm": "in", "fingers": "forward"}}}))
+    F, S = girl.plain, girl._state_now()
+    hand, where = F.hand("right"), skin.Field(skin.of(book), book.get_center(), .4)
+    M = S.matrix(F.card.side(F.card.body["hand"], "right"))[0] @ np.linalg.inv(F.rig.bones[F.card.side(F.card.body["hand"], "right")]["rest"])
+    palm = (hand.wrist + hand.inside @ hand.frame.T) @ M[:3, :3].T + M[:3, 3]
+    assert float(where(palm).min()) == pytest.approx(0, abs=.012)
+
+
 def claw():
     """An arm of a machine whose end is a thumb and a finger."""
     bones = {"post": (0, 0, 0), "boom": ("post", (0, 0, .6)), "stick": ("boom", (0, -.45, 1.0)), "claw": ("stick", (0, -.9, .8)),

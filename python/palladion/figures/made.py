@@ -102,33 +102,33 @@ def _placed(node, top=None):
     return P @ M[:3, :3].T + M[:3, 3], None if N is None else T.unit(N @ np.linalg.inv(M[:3, :3])), tris, uv
 
 
-def _threads(thing) -> list:
-    """Of what is drawn of lines, words and curves, thin rods along them: rehearsal shows where they are."""
+def _threads(thing, placed=True) -> list:
+    """Of what is drawn of lines, words and curves in a thing itself, not in its members, thin rods along them: rehearsal shows where they are. Not
+    `placed`: in the space of what it is in."""
     from palladion.mobject.typeset import MeasureProviderUnset, TypesetMeasureError
     from palladion.three_d.coloring import SpaceHandle
 
+    if isinstance(thing, SpaceHandle) or not thing._has_own_points():
+        return []
+    M = np.eye(4) if thing.node.parent is None or not placed else _world(thing.node.parent)
+    try:
+        groups = thing._point_groups(True)
+    except (MeasureProviderUnset, TypesetMeasureError):  # words whose size nobody knows yet: they are in the film
+        return []
     out = []
-    for h in thing.get_family():
-        if isinstance(h, SpaceHandle) or not h._has_own_points():
+    for points, *_ in groups:
+        P = np.asarray(points, object)
+        if len(P) < 2 or any(not isinstance(v, (int, float, np.number)) for v in P.ravel()):
             continue
-        M = np.eye(4) if h.node.parent is None else _world(h.node.parent)
-        try:
-            groups = h._point_groups(True)
-        except (MeasureProviderUnset, TypesetMeasureError):  # words whose size nobody knows yet: they are in the film
+        P = P.astype(float) @ M[:3, :3].T + M[:3, 3]
+        P = P[np.r_[True, np.linalg.norm(np.diff(P, axis=0), axis=1) > 1e-6]]
+        if len(P) < 2:
             continue
-        for points, *_ in groups:
-            P = np.asarray(points, object)
-            if len(P) < 2 or any(not isinstance(v, (int, float, np.number)) for v in P.ravel()):
-                continue
-            P = P.astype(float) @ M[:3, :3].T + M[:3, 3]
-            P = P[np.r_[True, np.linalg.norm(np.diff(P, axis=0), axis=1) > 1e-6]]
-            if len(P) < 2:
-                continue
-            d = T.unit(np.gradient(P, axis=0) + 1e-12)
-            x = T.unit(np.cross(d, np.where(np.abs(d[:, 2:]) < .9, [[0, 0, 1.0]], [[1.0, 0, 0]])))
-            y, thick = np.cross(d, x), .004 * max(float(np.ptp(P, 0).max()), .05)
-            ring = np.stack([P + thick * (np.cos(a) * x + np.sin(a) * y) for a in np.arange(4) * 2 * np.pi / 3], 1).reshape(-1, 3)
-            out.append((ring, None, lattice(len(P), 4), np.zeros((len(ring), 2))))
+        d = T.unit(np.gradient(P, axis=0) + 1e-12)
+        x = T.unit(np.cross(d, np.where(np.abs(d[:, 2:]) < .9, [[0, 0, 1.0]], [[1.0, 0, 0]])))
+        y, thick = np.cross(d, x), .004 * max(float(np.ptp(P, 0).max()), .05)
+        ring = np.stack([P + thick * (np.cos(a) * x + np.sin(a) * y) for a in np.arange(4) * 2 * np.pi / 3], 1).reshape(-1, 3)
+        out.append((ring, None, lattice(len(P), 4), np.zeros((len(ring), 2))))
     return out
 
 
@@ -210,7 +210,7 @@ class Made(files.Record):
         self.looks, self.pictures, self.worn, apart, meshes = {}, {}, {}, [], {}
         for b, things in self.parts.items():
             rows = [(node.key or node.type_name, *_placed(node), self._look(node)) for t in things for node in _nodes(t.node) if isinstance(node, Surface)]
-            rows += [("line", *of, dict(color=[.8, .8, .8])) for t in things for of in _threads(t)]
+            rows += [("line", *of, dict(color=[.8, .8, .8])) for t in things for h in t.get_family() for of in _threads(h)]
             for called, P, N, tris, uv, look in rows:
                 n = _new(f"{b}: {called}", meshes)
                 meshes[n] = _one(*_faced(P, N, tris, uv), np.full((tris.size if N is None else len(P), 1), names.index(b)), np.ones((tris.size if N is None else len(P), 1)), []), False

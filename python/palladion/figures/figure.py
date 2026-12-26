@@ -1043,7 +1043,8 @@ class Figure:
         """Where an elbow is of a rig that stands so, for one moment; None where the card says nothing of the arm."""
         body = self.card.body
         if side in self.chains:
-            return S.matrix(self.chains[side].limb.bones[-2])[0, :3, 3]
+            bones = self.chains[side].limb.bones
+            return S.matrix(bones[-2])[0, :3, 3] if len(bones) > 1 else None
         if (low := body.get("forearm")) is not None:
             return S.matrix(self.card.side(low, side))[0, :3, 3]
         if not {"arm", "elbow"} <= set(body):
@@ -1777,7 +1778,7 @@ class _Hand:
         at = lambda b: B[b]["rest"][:3, 3]  # noqa: E731
         self.wrist = wrist = at(c.side(c.body["hand"], side) if limb is None else limb.bones[-1])
         first = {f: at(bs[0]) for f, bs in self.bones.items()}
-        row = [f for f in first if f != "thumb"] or list(first)  # the fingers side by side, from the one next to the thumb
+        row = [f for f in _FOUR if f in first] + sorted(set(first) - {"thumb", *_FOUR}) or list(first)  # the fingers side by side, from the one next to the thumb
         self.knuckles = (first[row[0]] + first[row[-1]]) / 2
         self.along = along = T.unit(self.knuckles - wrist)
         self.x = x = (1 if side == "left" else -1) if limb is None else (1 if wrist[0] >= 0 else -1)
@@ -1789,8 +1790,12 @@ class _Hand:
         P = numpy.concatenate([figure.file.skins.points(m, figure.rig({}, 1), "skin")[0] for m in figure.file.skins.meshes if m not in c.hidden])
         self.skin = P[numpy.linalg.norm(P - self.knuckles, axis=1) < 3 * numpy.linalg.norm(self.knuckles - self.wrist)]
         self.wraps = len(first) == 1  # one that goes round a thing to any side
+        self.swings = len(row) > 1 and len(self.bones.get("thumb", ())) > 1  # its thumb goes over the palm before it closes
         if len(row) > 1:
             palm = T.unit(np.cross(along, T.unit(first[row[0]] - first[row[-1]]))) * x  # of a left hand that points left with its thumb forward: down
+            if limb is not None and not {row[0], row[-1]} <= set(_FOUR):  # what isn't built as a hand: to where its fingers are bent, or its thumb is
+                bent = sum(p[-1] - (first[f] + (p[-1] - first[f]) @ along * along) for f, p in self.joints.items() if f != "thumb") + (first["thumb"] - self.knuckles if "thumb" in first else 0.0)
+                palm = palm * (-1 if bent @ palm < -1e-6 * numpy.linalg.norm(self.knuckles - wrist) else 1)
         else:  # to the thumb of a claw; else to where it is bent
             palm = first["thumb"] - first[row[0]] if len(first) > 1 else self.joints[row[0]][-1] - wrist
             palm = palm - (palm @ along) * along
@@ -1804,10 +1809,12 @@ class _Hand:
         along, x = self.along, self.x
         self.palm, self.across = palm, T.unit(np.cross(palm, along)) * x
         self.frame = _frame(along, palm)
-        # About what each joint curls. The thumb swings round the hand's length over the palm, then its two joints curl toward the fingers' tips.
+        # About what each joint curls. The thumb swings round the hand's length over the palm, then its other joints curl toward the fingers' tips.
         self.axes = {f: [T.unit(np.cross(d, self.palm)) for d in ways] for f, ways in self.ways.items() if f != "thumb"}
         if "thumb" in self.ways:
-            self.axes["thumb"] = [along * x, *(T.unit(np.cross(d, T.unit(palm * .5 - self.across))) for d in self.ways["thumb"][1:])]
+            over = T.unit(palm * .5 - self.across) if self.swings else T.unit((self.knuckles - self.joints["thumb"][0]) + 1e-3 * palm)  # a claw's comes from the other side
+            curls = [T.unit(np.cross(d, over)) for d in self.ways["thumb"]]
+            self.axes["thumb"] = [along * x, *curls[1:]] if self.swings else curls
         self.inside = self._inside(self.skin)
 
     def beside(self, angle: float) -> "_Hand":

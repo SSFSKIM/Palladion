@@ -14,24 +14,33 @@ CELLS, MOST, SAME = 44, 30000, 1e-5
 
 
 def _cut(tris, middle, reach, fine):
-    """The triangles near a place, cut until none is longer than `fine`."""
-    out, count = [], 0
-    while len(tris):
-        c = tris.mean(1)
-        far = np.linalg.norm(tris - c[:, None], axis=2).max(1)
-        tris, far = (a[np.linalg.norm(c - middle, axis=1) - far <= reach] for a in (tris, far))
-        out.append(tris[far <= .6 * fine])
-        count += len(out[-1])
-        a, b, c = tris[far > .6 * fine].transpose(1, 0, 2)
-        if count + 4 * len(a) > 4 * MOST:
-            return _cut(np.concatenate([*out, np.stack([a, b, c], 1)]), middle, reach, 1.6 * fine)
-        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
-        tris = np.concatenate([np.stack(t, 1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
-    return np.concatenate(out) if out else np.zeros((0, 3, 3))
+    """The triangles near a place, cut until none is longer than `fine`, or, where that would be too many, a little more than that."""
+    def near(t):
+        c = t.mean(1)
+        far = np.linalg.norm(t - c[:, None], axis=2).max(1)
+        here = np.linalg.norm(c - middle, axis=1) - far <= reach
+        return t[here], far[here]
+
+    tris, far = near(tris)
+    most = max(4 * MOST, 2 * len(tris))
+    while True:
+        out, t, f, count = [], tris, far, 0
+        while len(t):
+            out.append(t[f <= .6 * fine])
+            count += len(out[-1])
+            a, b, c = t[f > .6 * fine].transpose(1, 0, 2)
+            if len(a) and count + 4 * len(a) > most:
+                break
+            ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+            t, f = near(np.concatenate([np.stack(k, 1) for k in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))]))
+        else:
+            return np.concatenate(out) if out else np.zeros((0, 3, 3))
+        fine *= 1.6
 
 
 def _bodies(tris) -> list:
-    """The triangles by the bodies they are of, those that share corners, and whether each is closed: `[(triangles, closed)]`, the open ones as one."""
+    """The triangles by the bodies they are of, those that share corners, and whether each is closed: `[(triangles, closed)]`, the open ones as one. A closed
+    one's go round the way that has its inside inside, whatever mirrors it is seen through."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -47,7 +56,11 @@ def _bodies(tris) -> list:
     alone = np.bincount(np.tile(body, 3), (many[which.ravel()] < 2).astype(float), body.max() + 1 if len(body) else 0)
     all_ = np.bincount(body, minlength=len(alone))
     closed = alone <= .02 * all_
-    out = [(tris[body == k], True) for k in np.nonzero(closed & (all_ > 0))[0]]
+    out = []
+    for k in np.nonzero(closed & (all_ > 0))[0]:
+        t = tris[body == k]
+        a, b, c = (t - t.reshape(-1, 3).mean(0)).transpose(1, 0, 2)
+        out.append((t if (a * np.cross(b, c)).sum() >= 0 else t[:, ::-1], True))
     if len(out) > 40:  # crumbs on it: the smallest are only there
         out.sort(key=lambda b: -np.ptp(b[0].reshape(-1, 3), 0).max())
         out, crumbs = out[:40], [b[0] for b in out[40:]]
@@ -136,8 +149,24 @@ def of_box(half) -> np.ndarray:
     return tris[np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1) > 1e-16]
 
 
+def nearest(tris, place) -> np.ndarray:
+    """The nearest place of each triangle to one."""
+    corners = (tris - place).transpose(1, 0, 2)
+    a, b, c = corners
+    n = np.cross(b - a, c - a)
+    wide = (n * n).sum(1)
+    flat = n * ((a * n).sum(1) / np.maximum(wide, 1e-30))[:, None]  # laid on its plane, if that is within it; else on one of its edges
+    sides = [(corners[k], corners[(k + 1) % 3] - corners[k]) for k in range(3)]
+    within = np.all([(np.cross(d, flat - p) * n).sum(1) >= 0 for p, d in sides], 0) & (wide > 1e-30)
+    at = np.stack([flat, *(p + d * np.clip(-(p * d).sum(1) / np.maximum((d * d).sum(1), 1e-30), 0.0, 1.0)[:, None] for p, d in sides)])
+    far = (at * at).sum(2)
+    far[0] = np.where(within, far[0], np.inf)
+    return at[far.argmin(0), np.arange(len(tris))] + place
+
+
 def of(thing) -> np.ndarray | None:
-    """The triangles of a thing in the scene, where this line of the script has it, in a hand too; None of what has none."""
+    """The triangles of a thing in the scene, where this line of the script has it, in a hand too, and of what is drawn of lines thin rods along them;
+    None of what has none."""
     from palladion.core.nodes import Surface
     from palladion.mobject.membership import scene_affine
     from palladion.rig.reads import _script, now
@@ -154,18 +183,15 @@ def of(thing) -> np.ndarray | None:
                     seen.add(id(n))
                     P, _, tris, _ = _placed(n, h.node)
                     got.append(P[tris])
+            above = scene_affine(h)
+            got += [P[tris] for P, _, tris, _ in _threads(h, above is None)]
             if not got:
                 continue
             got = np.concatenate(got)
-            if (above := scene_affine(h)) is not None:
+            if above is not None:
                 A, b = (now(np.ravel(v).tolist(), "where a thing is") for v in above)
                 got = got @ np.reshape(A, (3, 3)).T + b
             out.append(got)
-        if not out:
-            out = [P[tris] for P, _, tris, _ in _threads(it)]
-        if not out:
-            return None
-        got = np.concatenate(out)
-        return np.asarray(got, float)
+        return np.asarray(np.concatenate(out), float) if out else None
     except (TypeError, ValueError, NotImplementedError):  # a shape that goes by the time
         return None

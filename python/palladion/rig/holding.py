@@ -344,8 +344,8 @@ class Held:
         return tuple(got[:3]), tuple(got[3:])
 
     def seen(self, how: tuple, point=None) -> tuple:
-        """Where its middle is, being moved so, or a point of it: an expression."""
-        middle = tuple(self.thing().live.get_center() if point is None else (*point, 0.0))[:3]
+        """Where its middle is, being moved so, or that of a member of it, or a point: an expression."""
+        middle = tuple((self.thing() if point is None else point).live.get_center() if point is None or hasattr(point, "get_center") else (*point, 0.0))[:3]
 
         def inside(e):
             t = e.owner if e.op == X.Op.Read else None
@@ -366,9 +366,9 @@ class Held:
         finally:
             self.asked.discard(still)
 
-    def middle(self) -> np.ndarray:
-        """Where its middle is at this line of the script in its own place, whatever hand has it."""
-        return self.own(self.thing().get_center)
+    def middle(self, member=None) -> np.ndarray:
+        """Where its middle is, or that of a member of it, at this line of the script in its own place, whatever hand has it."""
+        return self.own((self.thing() if member is None else member).get_center)
 
     def own(self, point) -> np.ndarray:
         """The same of a point of it, or of what gives one."""
@@ -451,6 +451,10 @@ class Hands:
     def _gripped(self, stands, hand: str, what, of: "Held", hand_at: tuple, there: tuple) -> list:
         """How a hand has a thing that it takes, as it `stands` and the thing lies `there`: the numbers `GRIP`."""
         raise NotImplementedError
+
+    def _fits_there(self, plain: Mapping, hand: str, t: float, there: tuple) -> bool:
+        """Has a hand that takes a thing at a second close on it as that then is, moved so; whether it is held in another way for it."""
+        return False
 
     def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float) -> None:
         """Has the poses of `plain` after a second and until another say how the hand is held that has the thing."""
@@ -582,6 +586,7 @@ class Hands:
             of.takings[when].setdefault(n, []).append(number)
             if (other := next((h for h, o in has.items() if o is of), None)) is not None:  # out of its other hand
                 there = on(ahead.at(other, stands), pose(value(of, other, IN)))
+                self._fits_there(plain, hand, t, there)
                 stands = ahead.then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
                 del has[other]
             else:
@@ -590,7 +595,10 @@ class Hands:
                     there = next((got for _, _, where in sorted(of_others(of), key=lambda e: -e[1]) if (got := where(comes)) is not None), None)
                     if there is not None:
                         stands = ahead.then(comes, {**lies, (of, hand): there})
-                there = there or of.now()
+                if there is None:
+                    there = of.now()
+                elif self._fits_there(plain, hand, t, there):
+                    stands = ahead.then(comes, {**lies, (of, hand): there})
             hand_at = ahead.at(hand, stands)
             step(comes, of, hand, IN, [x for v in on(back(hand_at), there) for x in v])
             step(comes, of, hand, AT, [x for v in there for x in v])
