@@ -3,8 +3,11 @@
 // structure key.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <set>
@@ -253,4 +256,86 @@ TEST(Lowering, RefusesWhatThePrepassCannotRun) {
   const auto c = pe::lt(u, b.constant(1));
   EXPECT_FALSE(lower(b.graph, std::vector<std::uint32_t>{u.id, c.id, u.id}, 1, err));
   EXPECT_FALSE(lower(b.graph, std::vector<std::uint32_t>{u.id, u.id}, 1, err));
+}
+
+// The sum of so many waves, each of which moves x, y and z: all of x first, and then of y and of z, as a script's formula is
+// written down. `halves`: each sum by halves, and those by theirs.
+Lowered waves(int many, bool halves = false) {
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1), t = b.time();
+  const auto angle = [&](int k) { return u * (.31 * k) + v * (.17 * k) - t * (.7 * k); };
+  const std::function<pe::E(int, int, const std::function<pe::E(int)>&)> sum = [&](int from, int to, const std::function<pe::E(int)>& one) {
+    if (to - from == 1) return one(from);
+    const int mid = halves ? (from + to) / 2 : to - 1;
+    const auto before = sum(from, mid, one);
+    return before + sum(mid, to, one);
+  };
+  const auto x = u - sum(1, many + 1, [&](int k) { return pe::sin(angle(k)) * (.01 / k); });
+  const auto y = v - sum(1, many + 1, [&](int k) { return pe::sin(angle(k)) * (.02 / k); });
+  const auto z = sum(1, many + 1, [&](int k) { return pe::cos(angle(k)) * (.03 / k); });
+  std::string err;
+  auto l = lower(b.graph, std::vector<std::uint32_t>{x.id, y.id, z.id}, 2, err);
+  EXPECT_TRUE(l) << err;
+  return std::move(*l);
+}
+
+TEST(Order, WhatIsHeldAtOnceDoesNotGrowWithASum) {
+  const auto as_written = [](Lowered l) {
+    std::ranges::sort(l.scopes[0].nodes);
+    return held_at_once(l, 0);
+  };
+  EXPECT_GT(as_written(waves(96)), 500u);
+  EXPECT_LE(held_at_once(waves(24), 0), 30u);
+  EXPECT_EQ(held_at_once(waves(1000), 0), held_at_once(waves(24), 0));
+  // By halves, x, y and z do not meet at each wave, and no order is known to hold few: it is still lighter than as written.
+  for (const int many : {24, 1000}) EXPECT_LT(held_at_once(waves(many, true), 0), as_written(waves(many, true)) * 2 / 3);
+}
+
+TEST(Order, ANodeComesAfterWhatItReads) {
+  auto all = pe::testing::reference_expressions();
+  for (const auto& e : all) {
+    const Lowered l = must_lower(e);
+    for (std::uint32_t s = 0; s < l.scopes.size(); ++s) {
+      const auto& nodes = l.scopes[s].nodes;
+      std::vector<std::uint32_t> at(l.graph.nodes.size(), kNone);
+      for (std::uint32_t k = 0; k < nodes.size(); ++k) {
+        EXPECT_EQ(at[nodes[k]], kNone) << e.id;
+        at[nodes[k]] = k;
+      }
+      std::uint32_t members = 0;
+      for (const auto m : l.scopes[s].member) members += m;
+      EXPECT_EQ(nodes.size(), members) << e.id;
+      // `of` is worked out in scope `in`, at the k-th place of this one: itself, or within a loop there.
+      const std::function<void(std::uint32_t, std::uint32_t, std::uint32_t)> check = [&](std::uint32_t in, std::uint32_t of, std::uint32_t k) {
+        for (const std::uint32_t o : l.graph.nodes[of].operands())
+          if (l.home(in, o) == s && at[o] != kNone) EXPECT_LT(at[o], k) << e.id;
+        if (l.graph.nodes[of].op != ExprOp::Loop) return;
+        const std::uint32_t body = l.scopes[in].body[of];
+        for (const std::uint32_t x : l.scopes[body].nodes) check(body, x, k);
+      };
+      for (std::uint32_t k = 0; k < nodes.size(); ++k) check(s, nodes[k], k);
+    }
+  }
+}
+
+// A kernel is named by its structure and kept by it, so every build has to write the same one: the order depends on the graph
+// alone. The number is what the first build gave; another rule of ordering changes it, an address or a table's order must not.
+TEST(Order, IsTheGraphsAlone) {
+  std::vector<std::uint8_t> all;
+  const auto put = [&](const Lowered& l) {
+    for (const auto& s : l.scopes)
+      for (const std::uint32_t x : s.nodes)
+        for (int k = 0; k < 4; ++k) all.push_back(std::uint8_t(x >> 8 * k));
+  };
+  put(waves(40)), put(waves(40, true));
+  for (const auto& e : pe::testing::reference_expressions()) put(must_lower(e));
+  EXPECT_EQ(palladion::ir::blake3(all).hex().substr(0, 16), "0");
+}
+
+TEST(Order, OfAFormulaOfTwentyThousandNodes) {
+  const Lowered l = waves(1500);
+  EXPECT_GT(l.scopes[0].nodes.size(), 10000u);
+  const auto t = std::chrono::steady_clock::now();
+  EXPECT_EQ(lightest_order(l, 0).size(), l.scopes[0].nodes.size());
+  std::printf("[order] %zu nodes in %.2f ms\n", l.scopes[0].nodes.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
 }

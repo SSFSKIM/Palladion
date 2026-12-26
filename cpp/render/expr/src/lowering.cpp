@@ -379,6 +379,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   }
   for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
+  for (std::uint32_t s = 0; s < out.scopes.size(); ++s) out.scopes[s].nodes = lightest_order(out, s);
   return out;
 }
 
