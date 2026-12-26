@@ -37,7 +37,7 @@ constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16, kKeeps = 20;  // word
 constexpr A kAlone = 20;  // bytes of a surface that asks for itself: itself, and a turn for each of its lamps
 
 // What a pass uses, by Push's field or the product's component.
-enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Blocks, Report, K, S, More, Others, Scene, Glass, Light, Rest, KeptAsked, KeptShares, KeptRest };
+enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Blocks, Report, Sizes, K, S, More, Others, Scene, Glass, Light, Rest, KeptAsked, KeptShares, KeptRest };
 struct Used {
   Of what;
   gpu::Access access;
@@ -71,7 +71,8 @@ const std::vector<Step>& steps() {
         {"gather", "csGather", 64, {{Values, Read}, {Tiles, ReadWrite}, {Spare, Write}}, false, Step::GoesOn},
         // Of what it writes each thread reads again what it wrote itself, and no more.
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Blocks, Write}, {Light, Write}, {Rest, Write}}), false, Step::Whole},
-        {"first", "csFirst", kList + 20, with(seen, {{Tiles, ReadWrite, true}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}, {Blocks, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, Step::GoesOn},
+        {"sizes", "", 0, {{Tiles, Read}, {Sizes, Write}}, false, Step::GoesOn},  // whoever reads its own size there writes nothing there
+        {"first", "csFirst", kList + 20, with(seen, {{Sizes, Read, true}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}, {Blocks, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, Step::GoesOn},
         {"few", "csFew", kList + 28, with(seen, few), false, Step::GoesOn},
         {"few_through", "csFew", kList + 28, with(seen, few), true, Step::GoesOn},
         {"few_known", "csFewKnown", kList + 24, {{Values, Read}, {Tiles, Read, true}, {Spare, Read}, {Blocks, ReadWrite}}, false, Step::GoesOn},
@@ -167,6 +168,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   f.cpu = true;
   f.slots = slots();
   const bool goes = goes_on(nodes[0]);
+  if (goes) f.slots.push_back({"sizes"});
   const auto pass = [&](const char* name, gpu::PassKind kind, std::vector<UseTemplate> uses) {
     PassTemplate p;
     p.name = name_of(goes, name), p.kind = kind, p.uses = std::move(uses);
@@ -266,6 +268,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const bool goes = goes_on(*c.nodes[0]);
   s.slots = {values_room(*c.nodes[0], c.frame), goes ? left_at(c.width, c.height) + kept::asked_bytes(c.width, c.height, kept::kBitsOfLamps) : kTileHead + 5 * 4 * tiles, kOwnHead + kAlone * own,
              12 * rest + 4 * own + lets + (goes ? 64 * tiles : 0), 0, 0, 0, kOwnHead};
+  if (goes) s.slots.push_back(kTileHead);
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
@@ -359,7 +362,8 @@ void record(RecordContext& c) {
     else if (what == Of::KeptRest) {
       const A each = 4 * kept::shares_room(bytes_of(0), U(view3d::share_nodes(*regions::FrameContext::from(c.frame).description->scene3).size()));
       if (const A many = std::min(each, bytes_of(1))) c.list.copy(c.pass, node * each, 0, many);
-    } else c.list.fill(c.pass, 0, what == Of::Own ? kOwnHead : kTileHead, 0);
+    } else if (s.uses.size() == 2) c.list.copy(c.pass, 0, 0, kTileHead);
+    else c.list.fill(c.pass, 0, what == Of::Own ? kOwnHead : kTileHead, 0);
     return;
   }
   // Where what is translucent isn't clear, one kernel asks all of the single places' rays, and else two.
@@ -380,7 +384,7 @@ void record(RecordContext& c) {
       case Of::Between: p.between = e->handle(at[0]); break;
       case Of::Width: p.width = e->handle(at[0]); break;
       case Of::Blocks: p.blocks = e->handle(at[0]); break;
-      case Of::Report: break;
+      case Of::Report: case Of::Sizes: break;
       case Of::K: p.k = e->handle(at[0]); break;
       case Of::S: p.s = e->handle(at[0]); break;
       case Of::More: p.more = e->handle(at[0]); break;
