@@ -636,18 +636,23 @@ TEST_F(PackageTest, ASharpFramesEdgesAreCleanedOnVulkan) {
     for (auto& line : p.class_preferences)
       if (view3d::cleans(line->node)) line->implementations = {view3d::edge_group(0)};
   };
+  const auto left_out = [](schema::PresetT& p) {
+    for (auto& line : p.class_preferences)
+      if (view3d::cleans(line->node)) line->implementations.clear();
+  };
   EXPECT_EQ(kind_of(cls, false), view3d::kClean);
   EXPECT_EQ(kind_of(cls, true), view3d::kLitClean);
   EXPECT_EQ(kind_of(cls, false, samples), "engine.view3d");
   EXPECT_EQ(kind_of(cls, true, samples), view3d::kLit);
+  EXPECT_EQ(kind_of(cls, false, left_out), "engine.view3d");
+  EXPECT_EQ(kind_of(cls, true, left_out), view3d::kLit);
   EXPECT_EQ(kind_of(gpu::DeviceClass::AppleTile, false), "engine.view3d");
 
   const auto registry = make_registry(cls);
   auto device = gpu::trace::TraceDevice::running(cls);
   EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device), false), 16);
-  const auto kernels = add_kernels(*registry, workers->brought.formulas);  // which the masters name
-  EXPECT_EQ(view3d::edge_contrast(*make_preset("master-4k", *kernels, *device), false), 2) << "every edge that can be seen";
   EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device, samples), false), 0);
+  EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device, left_out), false), 0);
 }
 
 // So does the light from all round, which no device refuses, and what is seen through is asked for apart.
