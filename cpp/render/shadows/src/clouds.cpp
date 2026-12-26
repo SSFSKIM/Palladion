@@ -227,6 +227,7 @@ std::vector<NodeRef> add_clouds(GraphBuilder& b, const scene::FrameDescription& 
 }
 
 void register_clouds(Registry& r) {
+  view3d::ensure_cloud_shade_form(r);
   add_kind<false>(r);
   add_kind<true>(r);
 }
