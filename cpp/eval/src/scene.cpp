@@ -239,16 +239,28 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
   return b;
 }
 
-/// Where a bend takes a box.
+/// Where a bend takes a box: about where it takes each of its eighths, which is closer than about the whole at once, where the
+/// bend reads a coordinate more than once.
 Bounds bent_bounds(const Program& bend, const Bounds& b, double seconds, std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
   thread_local std::vector<Interval> points;
   if (points.size() < reads.size()) points.resize(reads.size());
   for (std::uint32_t r : named) points[r] = Interval::point(reads[r]);
-  const Interval at[3] = {Interval::of(b.min[0], b.max[0]), Interval::of(b.min[1], b.max[1]), Interval::of(b.min[2], b.max[2])};
-  Interval to[3];
-  bend.evaluate(Box{Interval::point(seconds), at, std::span(points).first(reads.size())}, std::span<Interval>(to, 3));
+  const std::span<const Interval> rd = std::span(points).first(reads.size());
   Bounds out;
-  if (!to[0].empty() && !to[1].empty() && !to[2].empty()) out.min = {to[0].lo, to[1].lo, to[2].lo}, out.max = {to[0].hi, to[1].hi, to[2].hi};
+  if (b.empty()) return out;
+  for (int part = 0; part < 8; ++part) {
+    Interval at[3], to[3];
+    bool again = false;  // along a side of no length there is one half
+    for (int k = 0; k < 3; ++k) {
+      const double middle = b.min[k] + (b.max[k] - b.min[k]) / 2;
+      again |= (part >> k & 1) != 0 && !(b.max[k] > b.min[k]);
+      at[k] = b.max[k] > b.min[k] ? (part >> k & 1) != 0 ? Interval::of(middle, b.max[k]) : Interval::of(b.min[k], middle) : Interval::of(b.min[k], b.max[k]);
+    }
+    if (again) continue;
+    bend.evaluate(Box{Interval::point(seconds), at, rd}, std::span<Interval>(to, 3));
+    if (to[0].empty() || to[1].empty() || to[2].empty()) continue;
+    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], to[k].lo), out.max[k] = std::max(out.max[k], to[k].hi);
+  }
   return out;
 }
 

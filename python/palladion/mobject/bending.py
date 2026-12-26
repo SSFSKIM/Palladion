@@ -523,7 +523,8 @@ class _Placing:
             p = tuple(map(X.lift, _at(there, at)))
             to = X.substitute(act.map, dict(enumerate(p)))
             if is_expr(act.share) or act.share != 1:
-                to = tuple(add(a, mul(act.share, b - a)) for a, b in zip(p, to, strict=True))
+                # Not a + share (b - a), whose bounds over a box count a's width three times.
+                to = tuple(add(mul(add(1.0, mul(-1.0, act.share)), a), mul(act.share, b)) for a, b in zip(p, to, strict=True))
             at = tuple(map(X.lift, _at(back, to)))
         return at
 
