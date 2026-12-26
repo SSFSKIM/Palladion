@@ -261,7 +261,8 @@ struct FrameSetup {
              std::shared_ptr<const scene::FrameDescription> desc, std::shared_ptr<const Package> pkg,
              std::uint32_t steps = 1, graph::Answer answer = graph::Answer::Keep,
              std::shared_ptr<const graph::Pipelines> warmed = {},
-             std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, graph::LocalResolver* shared = nullptr)
+             std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, graph::LocalResolver* shared = nullptr,
+             std::shared_ptr<const package::FrameData> shaders = {})
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
     pipelines = warmed ? std::move(warmed) : graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
@@ -284,8 +285,9 @@ struct FrameSetup {
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
     data = FrameData::make(*d, std::move(pkg));
-    ctx = std::make_unique<regions::FrameContext>(d, settings, regions::ResourceFn{},
-                                                  regions::Producers{nullptr, data, nullptr});
+    regions::Producers producers;
+    producers.expressions = data, producers.shaders = std::move(shaders);
+    ctx = std::make_unique<regions::FrameContext>(d, settings, regions::ResourceFn{}, std::move(producers));
     graph::GraphBuilder b(*reg);
     std::vector<graph::NodeRef> caps;
     std::vector<graph::Input> list;

@@ -123,6 +123,7 @@ const char* operand_name(ev::Operand o) {
 
 int ops() {
   for (const ev::OpRow& r : ev::op_table()) {
+    if (r.flags & ev::kOfKernel) continue;  // no operation of a package
     std::string flags;
     for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
                              {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}, {ev::kOfGrid, "of_grid"}})
@@ -423,7 +424,11 @@ int evaluate(int argc, char** argv) {
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Shape:
-          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_float(n.geometry.along);
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_floats(&n.geometry.along, 1);
+          if (n.geometry.bent) {
+            const std::vector<double> bent(n.geometry.bent->begin(), n.geometry.bent->end());
+            line += ",\"bent\":" + hex_floats(bent, bent.size());
+          }
           break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
@@ -476,6 +481,8 @@ int light(const char* path, unsigned threads) {
   std::printf("%s", ev::wants_sent_light(*package->package()) ? "" : "(its build doesn't measure it) ");
   std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
               t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
+  const std::span numbers(reinterpret_cast<const std::uint8_t*>(sent->numbers.data()), sent->numbers.size() * sizeof(sent->numbers[0]));
+  std::printf(" its numbers' hash %s\n", ir::blake3(numbers).hex().substr(0, 16).c_str());
   std::printf(" near %.3g of %.3g:", sent->near, t.middle);
   for (const double l : t.nears) std::printf(" %.1f", l);
   std::printf("; places");

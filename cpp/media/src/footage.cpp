@@ -27,19 +27,34 @@ public:
         : names(std::move(names)), placed_(std::move(c)), blobs_(std::move(blobs)) {}
 
     const ir::FootageClip names;  // its `file` and `clip` are the package's, and not read here
-    uint32_t width() const { return placed_.width; }
-    uint32_t height() const { return placed_.height; }
+    uint32_t width() const { return placed_.turned & 1 ? placed_.height : placed_.width; }  // of the picture as it is shown
+    uint32_t height() const { return placed_.turned & 1 ? placed_.width : placed_.height; }
 
     std::shared_ptr<const std::vector<uint8_t>> pixels(int64_t n) {
         std::call_once(opened_, [&] { open(); });
         if (!file_) throw std::runtime_error(error_);
-        const ClipFrame f = frame(n);
+        const ClipFrame f = frame(fileFrame(placed_, *file_, n));
         auto out = std::make_shared<std::vector<uint8_t>>(size_t(width()) * height() * 4);
         toRgba(f.planes, placed_.colour, match_, out->data());
-        return out;
+        return placed_.turned ? upright(*out) : out;
     }
 
 private:
+    // The picture after its quarter turns, block by block, since a turned row goes down the other's columns.
+    std::shared_ptr<const std::vector<uint8_t>> upright(const std::vector<uint8_t>& from) const {
+        const size_t w = placed_.width, h = placed_.height, to = width();
+        auto out = std::make_shared<std::vector<uint8_t>>(from.size());
+        constexpr size_t kBlock = 32;
+        for (size_t top = 0; top < h; top += kBlock)
+            for (size_t left = 0; left < w; left += kBlock)
+                for (size_t y = top; y < std::min(top + kBlock, h); ++y)
+                    for (size_t x = left; x < std::min(left + kBlock, w); ++x) {
+                        const size_t at = placed_.turned == 1 ? x * to + (h - 1 - y) : placed_.turned == 2 ? (h - 1 - y) * to + (w - 1 - x) : (w - 1 - x) * to + y;
+                        std::memcpy(out->data() + 4 * at, from.data() + 4 * (y * w + x), 4);
+                    }
+        return out;
+    }
+
     // One decoder and the frames it gave last. Whoever wants a frame of it reads on to it, the others wait.
     struct Stretch {
         explicit Stretch(const ClipFile& f) : cursor(f) {}
