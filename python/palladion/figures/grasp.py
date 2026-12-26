@@ -148,12 +148,15 @@ class Task:
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
     later: np.ndarray | None = None  # where the hand brings it: a row of 15 for each place, all as the thing is turned: from its own place the shoulder, the way the elbow goes out, from its place the head, which way is up; and how long upper and lower arm are, and how much room a head takes
 
+    stays: bool = False  # nobody carries it: it bears the hand, wherever that has hold of it
+    other: tuple | None = None  # another hand has it from the other side: a place and the way through that by which the two mirror each other
+
     def leant(self, L) -> "Task":
         """The same for a hand that is another way round."""
         turned = lambda f: None if f is None else f.turned(L)  # noqa: E731
         return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.told, self.away,
                     None if self.reach is None else (*(np.asarray(self.reach[:3], float) @ L), self.reach[3]),
-                    None if self.later is None else np.concatenate([(self.later[:, :12].reshape(-1, 4, 3) @ L).reshape(-1, 12), self.later[:, 12:]], 1))
+                    None if self.later is None else np.concatenate([(self.later[:, :12].reshape(-1, 4, 3) @ L).reshape(-1, 12), self.later[:, 12:]], 1), self.stays, None if self.other is None else tuple(v @ L for v in self.other))
 
     def arm(self, L) -> np.ndarray | None:
         """Spots of the lower arm next to the hand, for its turns: they are no more in a thing than the hand is."""
@@ -448,6 +451,10 @@ def effort(task, one, hand, angles: dict) -> tuple:
         return 1.0, False
     if len(x) > 14:  # as good as all of them
         x, n, wide, dear = (v[np.round(np.linspace(0, len(x) - 1, 14)).astype(int)] for v in (x, n, wide, dear))
+    weight = x.mean(0) if task.stays else task.weight
+    if task.other is not None:
+        c, m = task.other
+        x, n, wide, dear = np.concatenate([x, x - 2 * ((x - c) @ m)[:, None] * m]), np.concatenate([n, n - 2 * (n @ m)[:, None] * m]), np.tile(wide, 2), np.tile(dear, 2)
     t = T.unit(np.cross(n, np.where(np.abs(n[:, 2:]) < .8, [[0, 0, 1.0]], [[1.0, 0, 0]])))
     b, far, F, M = np.cross(n, t), .6 * _long(hand), [], []
     for u, v in ((t, b), (b, t)):
@@ -455,12 +462,12 @@ def effort(task, one, hand, angles: dict) -> tuple:
             for way in (1, -1):
                 f = -n + RUBS * way * v
                 F.append(f)
-                M.append(np.cross(x + side * wide[:, None] * u - task.weight, f) / far)
+                M.append(np.cross(x + side * wide[:, None] * u - weight, f) / far)
     A = np.concatenate([np.concatenate(F).T, np.concatenate(M).T, task.heavy * EFFORT * np.tile(dear, 8)[None]])
     up = -task.down
     push, much = nnls(A, np.r_[up, 0, 0, 0, 0])
     borne = push.reshape(8, -1).sum(0)
-    if borne.sum() > 0 and (borne @ x / borne.sum() - task.weight) @ up > HANGS * _long(hand):  # its weight is below what it hangs by: as the hand tips it swings, and bones carry it more than what bends them
+    if not task.stays and borne.sum() > 0 and (borne @ x / borne.sum() - task.weight) @ up > HANGS * _long(hand):  # its weight is below what it hangs by: as the hand tips it swings, and bones carry it more than what bends them
         return .75 * float(min(much, 1.2)), True
     side = T.unit(np.cross(up, (1.0, 0, 0) if abs(up[0]) < .8 else (0, 1.0, 0))[None])[0]
     other = np.cross(up, side)
@@ -611,10 +618,10 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     return one.at[0], angles, v, cost, clear_of(task, one, hand, angles)
 
 
-def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None) -> tuple | None:
+def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None) -> tuple | None:
     """How a hand has a thing by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm): the
     new place, the fingers' joints and the hand's own turn. `still`: the hand is not on it, and only its fingers go there; "kept", they do and the thing stays where it is in the hand. `flat`: how much of which drawings a hand is held in that
-    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place (`Task.later`)."""
+    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place (`Task.later`). `stays`, `other`: as a `Task` has them."""
     long, palm = _long(hand), hand.grip("palm", None)  # of a limb of its own too
     start = np.asarray(at, float) if at is not None else palm
     off = skin.nearest(tris, palm - start) - (palm - start)
@@ -632,7 +639,7 @@ def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: f
     near = None if beside is None or flat else field(beside)
     task = Task(field(tris), start + middle, weight - middle, down, elbow, near if near is not None and len(near.near) else None, heavy, away > .15, away,
                 None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]),
-                None if later is None else later - np.r_[middle, 0.0, 0.0, 0.0, middle, np.zeros(6)])
+                None if later is None else later - np.r_[middle, 0.0, 0.0, 0.0, middle, np.zeros(6)], stays, None if other is None else (other[0] - middle, other[1]))
     if flat:
         if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
             return on_it - middle, {}, nothing

@@ -605,6 +605,24 @@ class Figure:
         return chest
 
     @staticmethod
+    def _goes_round(limb, goals, total, values, n):
+        """How a limb that has hold of what it is on is turned with that since it took hold of it: a hand on a steering wheel, on the handle of a door. Which way two of the thing's own ways
+        go is told as three more numbers each of its place, and as they went then by the pose, `("was", goal, i)`; None where it has hold of nothing."""
+        out = 0.0
+        for g, v in goals:
+            if (limb, ("along", g)) not in values or ("place", (g, 3)) not in values:
+                continue
+            full = lambda c: np.broadcast_to(np.asarray(values.get(c, 0.0), float), (n,))  # noqa: E731
+            now_, was = (_frame(np.stack([full(c(i)) for i in range(3)], 1) + 1e-9 * np.array([1.0, 0, 0]), np.stack([full(c(i)) for i in range(3, 6)], 1) + 1e-9 * np.array([0, 0, 1.0]))
+                         for c in (lambda i: ("place", (g, 3 + i)), lambda i: (limb, ("was", g, i))))  # noqa: B023
+            much = np.clip(full((limb, ("along", g))), 0.0, 1.0) * np.asarray(v, float) / np.maximum(total, 1e-9)
+            out = out + much[:, None, None] * (now_ @ np.swapaxes(was, 1, 2) - np.eye(3))
+        if np.ndim(out) == 0:
+            return None
+        R = np.eye(3) + out
+        return _frame(R[:, :, 0], R[:, :, 2])
+
+    @staticmethod
     def _hanging(x):
         """Where a hand hangs by itself, from the shoulder and in lengths of the arm: `x` 1 for the left one."""
         by = np.array([.17 * x, -.10, -.97])
@@ -640,6 +658,7 @@ class Figure:
             about = None  # a turn of the hand, with what it holds, about what it is on
             if any((limb, k) in values for k in ("turn", "nod", "tilt")):
                 about = turned(*(np.broadcast_to(np.asarray(values.get((limb, k), 0.0), float), (n,)) for k in ("turn", "nod", "tilt")))
+            round_ = self._goes_round(limb, goals, total, values, n)
             if kind == "hand":
                 by_with = [(w[1], np.asarray(v, float)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "with" and np.any(v)]
             for g, v in goals:
@@ -647,6 +666,8 @@ class Figure:
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
                 if about is not None and not isinstance(g.at, str):
                     by = np.einsum("nij,nj->ni", about, by)
+                if round_ is not None and (limb, ("along", g)) in values:
+                    by = np.einsum("nij,nj->ni", round_, by)
                 if (limb, ("half", g, 0)) in values:
                     half = half + share * np.stack([np.broadcast_to(np.asarray(values[limb, ("half", g, i)], float), (n,)) for i in range(3)], 1)
                 if (limb, ("held", g, 0)) in values:  # not the hand, what is in it goes there
@@ -737,6 +758,8 @@ class Figure:
                 F = _frame(f, p)
                 if about is not None:
                     F = about @ F
+                if round_ is not None:
+                    F = round_ @ F
                 if (limb, ("leans", 0)) in values:  # by itself, to have a thing better
                     F = F @ _rolled(np.stack([np.broadcast_to(np.asarray(values.get((limb, ("leans", i)), 0.0), float), (n,)) for i in range(3)], 1))
                 if trails is not None:  # the wrist goes first, and the hand after it
@@ -943,7 +966,8 @@ class Figure:
                     p = own
                     if g is not None:
                         by = np.stack([full(values.get((name, ("by", g, i)), 0.0)) for i in range(3)], 1)
-                        p = self.where(g, S, values) + (by if about is None else np.einsum("nij,nj->ni", about, by))
+                        by = by if about is None else np.einsum("nij,nj->ni", about, by)
+                        p = self.where(g, S, values) + (by if round_ is None or (name, ("along", g)) not in values else np.einsum("nij,nj->ni", round_, by))
                         half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
                         if limb.stands and not isinstance(g.at, str):
                             high = float(chain.end[2]) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
@@ -961,6 +985,8 @@ class Figure:
 
             wrist = self.hand(name) if name in self.wrists and any((name, (k, 0)) in values for k in ("fingers", "palm")) else None
 
+            round_ = self._goes_round(name, goals, np.maximum(total, 1.0), values, n)
+
             def held(E):
                 """How its hand is turned, by itself so, as far as a pose says where fingers and palm go."""
                 if wrist is None:
@@ -969,7 +995,8 @@ class Figure:
                 F = E @ wrist.frame
                 flat = np.clip(np.linalg.norm(p, axis=1), 0.0, 1.0) * (1 - np.clip(np.linalg.norm(f, axis=1), 0.0, 1.0))
                 f, p = _else(f, F[:, :, 0]), _else(p, F[:, :, 2])
-                return _frame(f - p * (flat * (f * p).sum(-1))[:, None] * .999, p) @ wrist.frame.T
+                E = _frame(f - p * (flat * (f * p).sum(-1))[:, None] * .999, p) @ wrist.frame.T
+                return E if round_ is None else round_ @ E
 
             E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else _upright(body) if limb.level and not limb.stands else np.repeat(np.eye(3)[None], n, 0)
             if limb.level and not limb.stands and not walks:  # as far as nothing is said of it, upright as its own bones turn it
@@ -2493,7 +2520,7 @@ class Acting:
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
             what = c[1]
-            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted", "joint", "leans") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "along", "was", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted", "joint", "leans") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
                 part = "" if c[0] == "face" else c[0] + " "
                 out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
             elif abs(x - y) > .02 and what[0] != "drawing":
