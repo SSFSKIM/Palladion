@@ -121,20 +121,23 @@ TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
       }
 }
 
-// Parts::mirrors: without, what is polished has no node that finds the things beside it, as on a Mac, and nothing else goes.
+// Parts::mirrors: without, what is polished has no node that finds the things beside it, and nothing else goes.
 TEST(PackageRegistry, WhatIsMirroredMayBeLeftOut) {
-  Parts parts{.rays = true};
-  const auto whole = make_registry(gpu::DeviceClass::VulkanCore, parts), mac = make_registry(gpu::DeviceClass::AppleTile, parts);
-  parts.mirrors = false;
-  const auto without = make_registry(gpu::DeviceClass::VulkanCore, parts), mac_without = make_registry(gpu::DeviceClass::AppleTile, parts);
-  EXPECT_NE(whole->kind(sky::kSkyMirror), nullptr);
-  EXPECT_EQ(mac->kind(sky::kSkyMirror), nullptr);
-  EXPECT_NE(whole->content_hash(), without->content_hash());
-  EXPECT_EQ(mac->content_hash(), mac_without->content_hash());
-  for (const auto& registry : {without, add_layers(*without), add_two_views(*without), add_world(*without), add_all_light(*without)}) {
-    ASSERT_TRUE(registry);
-    EXPECT_EQ(registry->kind(sky::kSkyMirror), nullptr);
-    EXPECT_NE(registry->kind(sky::kSkyLight), nullptr);
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    SCOPED_TRACE(c == gpu::DeviceClass::AppleTile ? "Metal" : "Vulkan");
+    Parts parts{.rays = true};
+    const auto whole = make_registry(c, parts);
+    parts.mirrors = false;
+    const auto without = make_registry(c, parts);
+    EXPECT_NE(whole->kind(sky::kSkyMirror), nullptr);
+    EXPECT_NE(whole->content_hash(), without->content_hash());
+    std::vector sets{without};
+    if (c == gpu::DeviceClass::VulkanCore) sets.insert(sets.end(), {add_layers(*without), add_two_views(*without), add_world(*without), add_all_light(*without)});
+    for (const auto& registry : sets) {
+      ASSERT_TRUE(registry);
+      EXPECT_EQ(registry->kind(sky::kSkyMirror), nullptr);
+      EXPECT_NE(registry->kind(sky::kSkyLight), nullptr);
+    }
   }
 }
 
