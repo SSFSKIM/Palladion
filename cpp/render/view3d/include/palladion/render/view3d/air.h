@@ -43,15 +43,19 @@ inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
 /// whoever reads what that left.
+inline constexpr std::uint32_t kBodyClouds = 32;  // that one walk tells apart: a bit each
 struct BodyArea {
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   bool covers = true;
   const scene::Density* shader = nullptr;  // what a shader draws; null: clouds
+  std::vector<const scene::Density*> clouds;  // these, at most kBodyClouds
   std::uint32_t divide = 1;            // pixels a texel, along a side
+  float shown = 1;                     // of clouds, how much of their picture there is to see
   std::uint32_t width = 0, height = 0; // texels
   std::uint32_t across = 0, tiles = 0; // tiles of kBodySide texels: in a row, and in all
   std::vector<std::uint32_t> list;     // first `walked` that may show it, then those around them, which are nothing
   std::uint32_t walked = 0;
+  bool nothing = false;                // of it is in the picture of its walk, which goes through one tile all the same
   float near = 0, far = 0;             // along the view; near > 0
   std::vector<bool> shows;             // the air's tiles (abi::kAirTile) that ask it
   /// A walk serves several steps of the shutter where it may: that of `step`, whose picture is `wide` times as wide and high as
@@ -65,7 +69,7 @@ struct BodyArea {
   float octaves() const;               // of each of the 65535 steps from near to far
 };
 /// Of a frame, an element for each of a view's bodies; of the clouds, those that are light in the scene before those that are
-/// shown as they are, and then each thing that a shader draws.
+/// shown as they are, each kind apart by how much of its clouds' picture shows, and then each thing that a shader draws.
 std::uint32_t body_count(const scene::Scene3&);
 /// Of a body, by its place among them: the step whose walk this one reads.
 std::uint32_t walk_of(const scene::FrameDescription&, std::uint32_t body, std::uint32_t step);
