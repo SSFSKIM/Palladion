@@ -4566,7 +4566,8 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   auto ev = [&](const Event& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
-                std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26 | std::uint64_t(e.holdRefused) << 27);
+                std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26 | std::uint64_t(e.holdRefused) << 27 |
+                std::uint64_t(e.over) << 28);
     R(e.req);
     w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
     w.push_back(e.serial);

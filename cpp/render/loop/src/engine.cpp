@@ -3159,10 +3159,10 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
           std::lock_guard l(eM_);
           jobs_.at(e.job)->picks[{e.stream, e.pos}].all = true;
         }
-        resolver->restart(e.req);
-        made = graph::instantiate(ctx);
+        made = instantiate(e, ctx, *resolver);
+        d.over = !resolver->walk.error && later();
       }
-      if (made.instance && !resolver->walk.error && !made.instance->units.back().products.empty() &&
+      if (made.instance && !d.over && !resolver->walk.error && !made.instance->units.back().products.empty() &&
           made.instance->units.back().kind == graph::Unit::Kind::Frame && !fitsAFrame(*made.instance, e.job)) {
         made = {};
         {
@@ -3175,7 +3175,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       }
       // The last ask: whichever asks for the least, the frame made as its other asks were, with all in it that it may
       // write itself, seen before or not, or with units of their own for all, whose scratch lies beside its own.
-      if (e.lastAsk && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
+      if (e.lastAsk && !d.over && options_.core.mutation != Mutation::LastAskHostsAsSeen) {
         constexpr std::uint64_t kNever = ~0ull;
         const auto asks = [&] {
           if (!made.instance || resolver->walk.error) return kNever;
