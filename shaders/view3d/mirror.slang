@@ -93,7 +93,7 @@ struct MirrorTable {
     LampShares shares;   // how much of each lamp arrives in the view; where `where` is 0 there are none
     Record* record;      // what csTell writes
     DescriptorHandle<WTexture2D<float>> near;
-    Record* of[5];       // what csFind reads
+    Record* of[6];       // what csFind reads: this view's own, where it has one, and the frame's and its neighbours'
     // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
     uint4* materialRest;
     DescriptorHandle<Texture2D<uint4>> materialFirst;
@@ -814,7 +814,7 @@ struct Sought {
     float3 position, way;  // the place, and where from there what it mirrors lies
     float near;            // one over how far off that stands; less than 0 where the record is to say it
     float within;          // the square of how far aside may lie what is taken for the same; as `near`
-    float grey, unsure;    // how much light the place has heard of, and the square of what that may be off by; less than 0 as `near`
+    float grey, unsure;    // how much light the place has heard of, and the square of what that may be off by; less than 0: it isn't known
 };
 // How far what a record's pixel mirrors lies aside of what a place does, about, over how far off it stands. It tells whether the
 // pixel has heard anything. `apart`: the same for how unlike the two are told that that stands off, which nothing aligns.
@@ -869,7 +869,7 @@ void findIn(inout Found o, Record* r, inout Sought s, float width, bool beside) 
         at = float2(q) + clamp(step, -kAbout, kAbout);
         if (dot(here, here) < .1 * within) break;
     }
-    if (s.unsure < 0.0) {
+    if (!beside) {
         // Of the pixels about it: one whose rays have all missed what is bright does not know so.
         const int2 all = int2(v.width, v.height), mid = clamp(int2(floor(at + .5)), 0, all - 1);
         const Told own = told[uint(mid.y) * v.width + uint(mid.x)];
@@ -879,7 +879,7 @@ void findIn(inout Found o, Record* r, inout Sought s, float width, bool beside) 
                 const int2 near = clamp(mid + int2(x, y), 0, all - 1);
                 const Told t = told[uint(near.y) * v.width + uint(near.x)];
                 const float3 lean = fromOctahedral(t.normal, 16) - fromOctahedral(own.normal, 16);
-                if (t.width <= 0.0 || dot(lean, lean) > .04) continue;
+                if (own.width <= 0.0 || t.width <= 0.0 || dot(lean, lean) > .04) continue;  // one that asks nothing says no more than that
                 const float2 e = unpackHalf2(t.heard.off);
                 errors += e.x * e.x, count += e.y, light += unpackHalf2(t.heard.other.y).y, seen += 1.0;
             }
