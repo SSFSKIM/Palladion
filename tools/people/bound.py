@@ -1,12 +1,13 @@
-"""Which bone each point of a generated figure goes with: that of our body next to it, but told along its surface, not through the air: a sleeve that
-hangs beside the chest is the arm's. Braids and long locks get bones of their own that swing."""
+"""Which bone each point of a generated figure goes with: that of our body next to it, but told through the figure's inside, not through the air: a
+sleeve that hangs beside the chest is the arm's, the flank of a thick suit the trunk's. Braids get bones of their own that swing."""
 from __future__ import annotations
 
 import re
 
 import numpy as np
 from scipy.sparse import coo_matrix, diags
-from scipy.sparse.csgraph import connected_components
+from scipy.ndimage import label
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
@@ -26,8 +27,56 @@ def part_of(bone):
     return "head" if stem in ("head", "eye") else "trunk"
 
 
-def by_surface(m, P, T, W0, names, other=None):
-    """The bones of a mesh's points from our body `(P, T)` with weights `W0`. `other`: points that bones of their own have, how much of each."""
+class Inside:
+    """The room that a closed mesh fills, as small cubes, `tall` over 300 wide: how far it is from one place of it to another without leaving it."""
+
+    def __init__(self, m, tall):
+        self.a = a = tall / 300
+        T = S.triangles(m)[0]
+        self.low = m.P.min(0) - 3 * a
+        n = np.ceil((m.P.max(0) + 3 * a - self.low) / a).astype(int)
+        A, B, C = (m.P[T[:, i]] for i in range(3))
+        k = np.ceil(np.maximum(np.linalg.norm(B - A, axis=1), np.linalg.norm(C - A, axis=1)) / (.5 * a)).astype(int) + 1
+        wall = np.zeros(n, bool)
+        for q in np.unique(k):
+            i = np.nonzero(k == q)[0]
+            u, v = (x.ravel() for x in np.meshgrid(np.arange(q + 1) / q, np.arange(q + 1) / q))
+            u, v = u[u + v <= 1 + 1e-9], v[u + v <= 1 + 1e-9]
+            for j in np.array_split(i, max(1, len(i) * len(u) // 4_000_000)):
+                X = A[j][:, None] + (B - A)[j][:, None] * u[:, None] + (C - A)[j][:, None] * v[:, None]
+                wall[tuple(((X.reshape(-1, 3) - self.low) / a).astype(int).T)] = True
+        of, _ = label(~wall)
+        room = (of != of[0, 0, 0]) & ~wall
+        at = np.full(n, -1)
+        self.at = np.argwhere(room)
+        at[room] = np.arange(len(self.at))
+        self.tree = cKDTree(self.low + (self.at + .5) * a)
+        i, j, w = [], [], []
+        for d in ((x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) > (0, 0, 0)):
+            q = at[tuple((self.at + d).T)]
+            i.append(np.nonzero(q >= 0)[0]), j.append(q[q >= 0]), w.append(np.full((q >= 0).sum(), a * np.linalg.norm(d)))
+        self.ways = tuple(np.concatenate(x) for x in (i, j, w))
+
+    def far(self, X, groups, most):
+        """How far each place of `X` is from each of `groups` of places, through the inside; infinite where nothing leads there within `most`."""
+        n, (i, j, w) = len(self.at), self.ways
+        I, J, D = [i, j], [j, i], [w, w]
+        for k, Y in enumerate(groups):
+            d, q = self.tree.query(Y)
+            ok = d < .05 * 300 * self.a
+            least = np.full(n, np.inf)
+            np.minimum.at(least, q[ok], d[ok])
+            q = np.nonzero(np.isfinite(least))[0]
+            I.append(np.full(len(q), n + k)), J.append(q), D.append(least[q] + 1e-6)
+        G = coo_matrix((np.concatenate(D), (np.concatenate(I), np.concatenate(J))), (n + len(groups),) * 2).tocsr()
+        d, q = self.tree.query(X)
+        out = np.stack([dijkstra(G, indices=n + k, limit=most)[q] + d for k in range(len(groups))], 1)
+        out[d > 4 * self.a] = np.inf
+        return out
+
+
+def by_surface(m, P, T, W0, names, inside=None):
+    """The bones of a mesh's points from our body `(P, T)` with weights `W0`."""
     parts = sorted({part_of(n) for n in names})
     of = np.array([parts.index(part_of(n)) for n in names])
     share = np.stack([W0[:, of == i].sum(1) for i in range(len(parts))], 1)
@@ -35,24 +84,22 @@ def by_surface(m, P, T, W0, names, other=None):
     used = np.unique(T)
     N, Tm = S.normals(P, T), S.triangles(m)[0]
     n = S.normals(m.P, Tm)
-    near = np.full((len(m.P), len(parts)), np.inf)
-    X = np.zeros((len(m.P), W0.shape[1]))
-    for i in range(len(parts)):
-        q = used[main[used] == i]
-        if len(q) < 8:
-            continue
+    near, by = np.full((len(m.P), len(parts)), np.inf), np.zeros((len(m.P), len(parts), W0.shape[1]), np.float32)
+    lots = [used[main[used] == i] for i in range(len(parts))]
+    for i, q in enumerate(lots):
         d, j = cKDTree(P[q]).query(m.P, 6)
         turned = np.einsum("nkj,nj->nk", N[q[j]], n) < 0
         d = d * np.where(turned, 1.6, 1.0) + 1e-6  # what faces the other way is the other side of something
         near[:, i] = d.min(1)
         w = 1 / d ** 2
-        mine = ((W0[q[j]] * w[..., None]).sum(1) / w.sum(1)[:, None])
-        first = near[:, i] <= near[:, :i + 1].min(1)
-        X[first] = mine[first]
+        by[:, i] = (W0[q[j]] * w[..., None]).sum(1) / w.sum(1)[:, None]
+    if inside is not None:
+        far = inside.far(m.P, [P[q] for q in lots], 90 * inside.a)
+        led = np.isfinite(far).any(1)
+        near[led] = far[led]
+    X = by[np.arange(len(m.P)), near.argmin(1)].astype(float)
     two = np.sort(near, 1)[:, :2]
     sure = np.clip(1.25 - 1.5 * two[:, 0] / two[:, 1], 0, 1)
-    if other is not None:
-        sure = sure * (1 - np.clip(other * 2, 0, 1))
     E = np.unique(np.sort(np.concatenate([Tm[:, [0, 1]], Tm[:, [1, 2]], Tm[:, [2, 0]]]), 1), axis=0)
     E = E[E[:, 0] != E[:, 1]]
     w = 1 / np.maximum(np.linalg.norm(m.P[E[:, 0]] - m.P[E[:, 1]], axis=1), 1e-5)
@@ -69,43 +116,238 @@ def by_surface(m, P, T, W0, names, other=None):
     return X / np.maximum(X.sum(1, keepdims=True), 1e-9)
 
 
+def _joined(m):
+    """Each point's neighbours along the faces, and their mean as a matrix."""
+    T = S.triangles(m)[0]
+    E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    E = np.unique(np.sort(E[E[:, 0] != E[:, 1]], 1), axis=0)
+    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (len(m.P),) * 2).tocsr()
+    return A, diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+
+
+class Braid:
+    """Hair that hangs at a side in one strand from the ear's height: its line, and what of a mesh is of it. Its points go with the head and with its
+    own three bones by their place along it alone, so two meshes that share it share its weights."""
+
+    def __init__(self, side, line, wide):
+        self.side, self.line, self.wide = side, line, wide
+        self.tree = cKDTree(line)
+        self.at = line[[0, len(line) // 3, 2 * len(line) // 3, -1]]
+        self.names = [f"lock.{side}.{i}" for i in (1, 2, 3)]
+
+    def along(self, X):
+        d, i = self.tree.query(X)
+        return i / (len(self.line) - 1) * 3, d
+
+    def weights(self, X):
+        """For the head and the three bones."""
+        u, _ = self.along(X)
+        step = lambda a, b: (t := np.clip((u - a) / (b - a), 0, 1)) * t * (3 - 2 * t)  # noqa: E731
+        s = [np.ones(len(X)), step(.05, .6), step(.6, 1.4), step(1.6, 2.4), np.zeros(len(X))]
+        return np.stack([s[i] - s[i + 1] for i in range(4)], 1)
+
+    def of(self, m, hair):
+        """Which points of a mesh are of it: hair near its line, with what lies in it (a tie), without specks."""
+        A, mean = _joined(m)
+        near = (self.along(m.P)[1] < 1.7 * self.wide) & (m.P[:, 2] < self.line[0, 2] + .5 * self.wide)
+        x = hair.copy()
+        for _ in range(4):
+            x = .5 * x + .5 * (mean @ x)
+        on = near & (x > .4)
+        for this, least in ((True, 150), (False, 250)):
+            k = np.nonzero((on == this) & near)[0]
+            _, of = connected_components(A[k][:, k], directed=False)
+            n = np.bincount(of)
+            edge = np.zeros(len(n), bool)  # what goes on beyond the line's neighbourhood isn't an island in it
+            if not this:
+                edge[of[np.asarray(A[k][:, np.nonzero(~near)[0]].sum(1)).ravel() > 0]] = True
+            on[k[(n[of] < least) & ~edge[of]]] = not this
+        return on
+
+
 def braids(meshes, hair, chin, ear, tall, log=print):
-    """Hair that hangs below the chin at a side: `(bones, weights)`, three bones a lock from the ear's height down. `meshes` with `hair`, how much of
-    hair each point is."""
-    bones, out = [], [np.zeros((len(m.P), 0)) for m in meshes]
+    """The braids and long tails that hang at the sides of a head, from two meshes that share them. `hair`: how much each point is of hair."""
+    out = []
     for side, x in (("L", 1), ("R", -1)):
-        mine = []
+        Y = []
         for m, h in zip(meshes, hair):
-            T = S.triangles(m)[0]
-            on = (h > .35) & (m.P[:, 0] * x > .012 * tall) & (m.P[:, 2] < ear[2])
-            k = on[T].all(1)
-            _, of = connected_components(coo_matrix((np.ones(2 * k.sum()), (np.r_[T[k, 0], T[k, 1]], np.r_[T[k, 1], T[k, 2]])), (len(m.P),) * 2), directed=False)
-            n = np.bincount(of[on], minlength=of.max() + 1)
-            high = np.full(of.max() + 1, -np.inf)
-            np.maximum.at(high, of[on], m.P[on, 2])  # it comes down from the head: a brown shoe is no hair
-            mine.append(on & (n[of] > 80) & (high[of] > chin[2] - .09 * tall) & (m.P[:, 2] < chin[2] + .3 * (ear[2] - chin[2])))
-        Y = np.concatenate([m.P[k] for m, k in zip(meshes, mine)])
-        if len(Y) < 250 or (low := np.percentile(Y[:, 2], 1)) > chin[2] - .08 * tall or low < chin[2] - .5 * tall:
+            on = np.nonzero((h > .35) & (m.P[:, 0] * x > .012 * tall) & (m.P[:, 2] < ear[2]))[0]
+            _, of = connected_components(_joined(m)[0][on][:, on], directed=False)
+            n = np.bincount(of)
+            high = np.full(len(n), -np.inf)
+            np.maximum.at(high, of, m.P[on, 2])  # it comes down from the head: a brown shoe is no hair
+            Y.append(m.P[on[(n[of] > 80) & (high[of] > chin[2] - .09 * tall)]])
+        Y = np.concatenate(Y)
+        if len(Y) < 250 or (low := np.percentile(Y[:, 2], .5)) > chin[2] - .08 * tall or low < chin[2] - .5 * tall:
             continue
-        top = Y[:, 2].max()
-        at = [np.median(Y[np.abs(Y[:, 2] - z) < .12 * (top - low)], 0) for z in np.linspace(top, low, 4)]
-        first = len(bones)
-        for i in range(3):
-            bones.append((f"lock.{side}.{i + 1}", "head" if i == 0 else f"lock.{side}.{i}", at[i]))
-        bones_end = at[3]
-        for q, (m, h) in enumerate(zip(meshes, hair)):
-            u = (top - m.P[:, 2]) / (top - low) * 3
-            share = np.stack([np.clip(1 - np.abs(np.clip(u, .5, 2.5) - (i + .5)), 0, 1) for i in range(3)], 1)
-            on = np.clip(mine[q] * 1.0, 0, 1)
-            T = S.triangles(m)[0]
-            E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
-            A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (len(m.P),) * 2).tocsr()
-            A = diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
-            for _ in range(3):  # what a face of the lock hangs on goes along, and a tie round it
-                on = np.maximum(on, np.where(A @ on > .55, 1.0, 0))
-            fade = np.clip(u / .5, 0, 1)
-            out[q] = np.concatenate([out[q], share * (on * fade)[:, None]], 1)
-        bones[-1] = (*bones[-1], bones_end)
-        log(f"a lock hangs at the {'left' if side == 'L' else 'right'}, {top - low:.2f} m: three bones of its own")
-        assert len(bones) == first + 3
-    return bones, out
+        z = np.linspace(ear[2], low, 13)
+        half, line, wide = .6 * (z[0] - z[1]), [], []
+        for q in z:
+            k = Y[np.abs(Y[:, 2] - q) < half]
+            if q > chin[2]:  # above it other hair is beside it: what hangs straight above its middle part
+                k = k[np.linalg.norm(k[:, :2] - np.median(Y[np.abs(Y[:, 2] - chin[2]) < 2 * half][:, :2], 0), axis=1) < .03 * tall]
+            if len(k) < 8:
+                k = np.array([line[-1]]) if line else Y[np.abs(Y[:, 2] - q).argsort()[:40]]
+            a, b = np.percentile(k[:, :2], (6, 94), axis=0)
+            line.append(np.r_[(a + b) / 2, q]), wide.append(np.linalg.norm(b - a) / 2 / 2 ** .5)
+        line, wide = np.array(line), float(np.median(wide[3:]))
+        for _ in range(2):
+            line[1:-1, :2] = .5 * line[1:-1, :2] + .25 * (line[:-2, :2] + line[2:, :2])
+        t = np.linspace(0, 12, 241)
+        out.append(Braid(side, np.stack([np.interp(t, np.arange(13), line[:, i]) for i in range(3)], 1), wide))
+        log(f"a braid hangs at the {'left' if side == 'L' else 'right'}, {z[0] - low:.2f} m long and {2 * wide * 100:.0f} cm wide: three bones of its own")
+    return out
+
+
+def _rings(F, at):
+    """The closed rings that the edges `at` (face, corner) make, each a list of (point, face, corner)."""
+    a, b = F[at[:, 0], at[:, 1]], F[at[:, 0], (at[:, 1] + 1) % 3]
+    out, left = [], {}
+    for i, p in enumerate(a):
+        left.setdefault(int(p), []).append(i)
+    while left:
+        way, seen = [], {}
+        p = next(iter(left))
+        while p in left:
+            i = left[p].pop()
+            if not left[p]:
+                del left[p]
+            seen[p] = len(way)
+            way.append(i)
+            p = int(b[i])
+            if p in seen:  # a ring is closed; what led to it goes on
+                k = seen[p]
+                if len(way) - k > 2:
+                    out.append(way[k:])
+                for q in way[k:]:
+                    seen.pop(int(a[q]), None)
+                way = way[:k]
+    return [at[r] for r in out]
+
+
+def _sheet(X):
+    """Triangles of the least area over a ring of points."""
+    n = len(X)
+    best, cut = np.zeros((n, n)), np.zeros((n, n), int)
+    for s in range(2, n):
+        i = np.arange(n - s)
+        j = i + s
+        k = i[:, None] + np.arange(1, s)
+        area = np.linalg.norm(np.cross(X[k] - X[i][:, None], X[j][:, None] - X[i][:, None]), axis=2)
+        c = best[i[:, None], k] + best[k, j[:, None]] + area
+        q = c.argmin(1)
+        best[i, j], cut[i, j] = c[i, q], k[i, q]
+    out, todo = [], [(0, n - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i > 1:
+            k = cut[i, j]
+            out.append((i, k, j))
+            todo += [(i, k), (k, j)]
+    return np.array(out)
+
+
+def _finer(X, t, rounds=3):
+    """A sheet over a ring of points `X` with points of its own in it, drawn smooth from the ring: its points, its triangles, and the ring's shares in
+    each point."""
+    n, w = len(X), np.eye(len(X))
+    ring = {(i, (i + 1) % n) for i in range(n)} | {((i + 1) % n, i) for i in range(n)}
+    step = 1.5 * np.median(np.linalg.norm(X - np.roll(X, 1, 0), axis=1))
+    for _ in range(rounds):
+        E, back = np.unique(np.sort(t[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1), axis=0, return_inverse=True)
+        Q = w @ X
+        split = np.array([(int(a), int(b)) not in ring for a, b in E]) & (np.linalg.norm(Q[E[:, 0]] - Q[E[:, 1]], axis=1) > step)
+        if not split.any() or len(t) > 6000:
+            break
+        at = np.where(split, len(w) + np.cumsum(split) - 1, -1)
+        w = np.concatenate([w, w[E[split]].mean(1)])
+        out = []
+        for (a, b, c), (x, y, z) in zip(t, at[back.reshape(-1, 3)]):
+            for _ in range(3):  # turned until the first side is split and, of two, the last isn't
+                if x >= 0 and not (y < 0 <= z):
+                    break
+                a, b, c, x, y, z = b, c, a, y, z, x
+            k = int(x >= 0) + int(y >= 0) + int(z >= 0)
+            out += [(a, b, c)] if k == 0 else [(a, x, c), (x, b, c)] if k == 1 else [(a, x, c), (x, y, c), (x, b, y)] if k == 2 else [(a, x, z), (x, b, y), (z, y, c), (x, y, z)]
+        t = np.array(out)
+    if len(w) > n:
+        E = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+        A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (len(w),) * 2).tocsr()[n:]
+        s = np.asarray(A.sum(1)).ravel()
+        w[n:] = splu((diags(s) - A[:, n:]).tocsc()).solve(A[:, :n].toarray())
+    return w @ X, t, w
+
+
+def cut_loose(m, on, braid, hair, number, top):
+    """Takes a braid off the cloth that a generated mesh melts it into: each gets the faces between them, the cloth is closed where the braid lay on
+    it, and the braid at its back. `m.W` holds arrays by point, "#bones" and "#on"; `top`: which bones are the head's and the neck's."""
+    from people import Mesh
+
+    F, uv = m.F[:, :3], m.uv[:, :3]
+    on = on & (braid.weights(m.P)[:, 0] < .85)  # near its root it goes with the head as the hair beside it does
+    mine = on[F]
+    k = mine.sum(1)
+    mixed = (k > 0) & (k < 3)
+    _, mean = _joined(m)
+    P, W, faces, uvs, n = [m.P], {k: [v] for k, v in m.W.items()}, [F[~mixed]], [uv[~mixed]], len(m.P)
+    holes = 0
+    # What a sheet under a braid is coloured as: cloth so far from the braid that nothing of the hair's colour has run into it.
+    by = on.astype(float)
+    for _ in range(4):
+        by = np.maximum(by, (mean @ by > 0) * 1.0)
+    clean = ~on & (by == 0) & (hair < .15) & (m.W["#skin"] < .4)
+    f, c = np.nonzero(clean[F])
+    q, i = np.unique(F[f, c], return_index=True)
+    cloth = (cKDTree(m.P[q]), uv[f[i], c[i]]) if len(q) > 50 else None
+    for own, sign in ((on, 1), (~on, -1)):
+        # This side's faces up to the last that has a point of it; the points beyond are its own again, drawn in half way and coloured as it is.
+        f, u = F[mixed], uv[mixed]
+        kk = own[f]
+        ids = np.unique(f[~kk])
+        A = mean[ids].multiply(own[None].astype(float)).tocsr()
+        w = np.maximum(np.asarray(A.sum(1)).ravel(), 1e-9)[:, None]
+        P.append(.5 * m.P[ids] + .5 * (A @ m.P) / w)
+        W["#hair"].append((A @ m.W["#hair"][:, None])[:, 0] / w[:, 0])
+        W["#bones"].append((A @ m.W["#bones"]) / w)
+        W["#skin"].append(np.asarray(A @ m.W["#skin"][:, None])[:, 0] / w[:, 0])
+        W["#on"].append(np.full(len(ids), number if sign > 0 else -1))
+        back = np.full(len(m.P), -1)
+        back[ids] = n + np.arange(len(ids))
+        n += len(ids)
+        g = np.where(kk, f, back[f])
+        c = np.where(kk[..., None], u, u[np.arange(len(f)), kk.argmax(1)][:, None])
+        faces.append(g), uvs.append(c)
+        # And a sheet over each hole.
+        E = g[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+        new = (E >= len(m.P)).all(1)
+        key = {(int(a), int(b)) for a, b in E[new]}
+        at = np.argwhere(np.array([(int(b), int(a)) not in key for a, b in E]).reshape(-1, 3) & new.reshape(-1, 3))
+        soft = np.concatenate(W["#hair"]) < .5
+        X = np.concatenate(P)
+        for r in _rings(g, at):
+            if not 3 <= len(r) <= 900:
+                continue
+            if sign < 0:  # what hair is in the ring is stepped over: the cloth goes on under it
+                r = r[soft[g[r[:, 0], r[:, 1]]]]
+                if len(r) < 3:
+                    continue
+            p = g[r[:, 0], r[:, 1]]
+            t, tone = _sheet(X[p])[:, ::-1], c[r[:, 0], r[:, 1]]
+            bones = np.concatenate(W["#bones"])[p]
+            if sign < 0:  # no web from the hair to the cloth, none from the head to a shoulder
+                far = np.ptp(bones[:, top].sum(1)[t], axis=1)
+                t = t[far < .35]
+                if not len(t):
+                    continue
+            q, t, w = _finer(X[p], t)
+            P.append(q[len(p):]), W["#bones"].append((w @ bones)[len(p):])
+            new = len(q) - len(p)
+            W["#hair"].append(np.full(new, float(sign > 0))), W["#on"].append(np.full(new, number if sign > 0 else -1)), W["#skin"].append(np.zeros(new))
+            mid = q[t].mean(1)
+            look = tone[cKDTree(X[p]).query(mid)[1]] if sign > 0 or cloth is None else cloth[1][cloth[0].query(mid)[1]]
+            faces.append(np.r_[p, n + np.arange(new)][t]), uvs.append(np.repeat(look[:, None], 3, 1))
+            n += new
+            holes += 1
+    F, uv = np.concatenate(faces), np.concatenate(uvs)
+    out = Mesh(np.concatenate(P), np.c_[F, F[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), {k: np.concatenate(v) for k, v in W.items()}, {}, m.look, m.pictures, m.divide)
+    return out, int(mixed.sum()), holes

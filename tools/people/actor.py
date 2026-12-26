@@ -437,9 +437,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         return np.maximum((R - np.linalg.norm(X - base, axis=1)) / (.3 * half), (f - .5) / .3)
     log(f"head and body meet {R * 100:.0f} cm round the neck")
     HM = without(face.mesh, h.gone)
-    fH, fM = of_top(HM.P, of_head(HM.P)), of_top(M.P, fM)
-    HM, fH = without_too(HM, fH[HM.F[:, :3]].max(1) < 0, fH)
-    body = pieces(without(M, fM[M.F[:, :3]].min(1) > .06), 60)
+    fH = of_top(HM.P, of_head(HM.P))
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
     t = t * t * (3 - 2 * t)
     c, s = W.nearest(M.P, TM, HM.P)
@@ -447,35 +445,48 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     ok = np.linalg.norm(there - HM.P, axis=1) < .035 * height
     HM.P = HM.P + (there - HM.P) * (t * ok)[:, None]
     paint.led_into(HM, t * ok, M, TM)
-    HM = pieces(HM, 60)
-    # Hair has the head's bones and its own, the rest that of our body by its surface.
-    keys = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}
+    # Hair has the head's bones and its own, the rest that of our body as far as the figure's inside leads to it; where head and body meet they go alike.
     tone = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
-    likes = [np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - tone) / (30, 14, 14), axis=1), 0, 1) if tone is not None else np.zeros(len(m.P)) for m in (HM, body)]
-    ear = face.at[[234, 454]].mean(0)
-    more, share = bound.braids((HM, body), likes, face.at[152], ear, height, log)
-    for i, (m, kk) in enumerate(((HM, keys), (body, {}))):
-        own = share[i].sum(1)
-        bones = bound.by_surface(m, Q, W.skin_triangles(), D, names, own) * (1 - own)[:, None]
-        _, moves = carried_to(m, Q, W.skin_faces(), D[:, :1], kk, .12 * face.wide)
-        m.W = {n: bones[:, i] for i, n in enumerate(names) if bones[:, i].max() > 1e-3} | {b[0]: share[i][:, j] for j, b in enumerate(more)}
-        m.keys = moves
+    like = lambda m: np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - tone) / (30, 14, 14), axis=1), 0, 1) if tone is not None else np.zeros(len(m.P))  # noqa: E731
+    more = bound.braids((HM, M), (like(HM), like(M)), face.at[152], face.at[[234, 454]].mean(0), height, log)
+    bare = np.median(W._lab(h.face.pictures["skin"][::64, ::64].reshape(-1, 3) / 255.0), 0)
+    inside = bound.Inside(M, height)
+    for m in (M, HM):
+        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside), "#hair": like(m), "#skin": np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - bare) / (40, 11, 11), axis=1), 0, 1), "#on": np.full(len(m.P), -1)}
+        for j, b in enumerate(more):
+            m.W["#on"][b.of(m, m.W["#hair"])] = j
+    k = (t * ok)[:, None]
+    HM.W["#bones"] = HM.W["#bones"] * (1 - k) + (M.W["#bones"][c] * s[..., None]).sum(1) * k
+    HM.W["#on"] = np.where(k[:, 0] > .5, M.W["#on"][c[np.arange(len(c)), s.argmax(1)]], HM.W["#on"])
+    top = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
+    for j, b in enumerate(more):
+        HM, *a = bound.cut_loose(HM, HM.W["#on"] == j, b, HM.W["#hair"], j, top)
+        M, *c = bound.cut_loose(M, M.W["#on"] == j, b, M.W["#hair"], j, top)
+        log(f"the {b.side} braid taken off along {a[0] + c[0]} faces, {a[1] + c[1]} holes closed")
+    fH, fM = of_top(HM.P, of_head(HM.P)), of_top(M.P, of_head(M.P))
+    HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < 0), 60), pieces(without(M, fM[M.F[:, :3]].min(1) > .06), 60)
+    keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
+    for m, kk in ((HM, keys), (body, {})):
+        on, bones = m.W["#on"], m.W["#bones"] * (m.W["#on"] < 0)[:, None]
+        likes.append((m.W["#hair"], m.W["#skin"]))
+        m.W = {}
+        for j, b in enumerate(more):
+            w = b.weights(m.P) * (on == j)[:, None]
+            bones[:, at["head"]] += w[:, 0]
+            m.W |= {n: w[:, i + 1] for i, n in enumerate(b.names)}
+        m.W |= {n: bones[:, i] for i, n in enumerate(names) if bones[:, i].max() > 1e-3}
+        _, m.keys = carried_to(m, Q, W.skin_faces(), D[:, :1], kk, .12 * face.wide)
     names, ups, heads = list(names), list(ups), [joints[n] for n in names]
-    for n, up, at_, *_ in more:
-        names.append(n), ups.append(names.index(up)), heads.append(at_)
-    p.__dict__["rig"] = names, ups, W.THEIRS(np.array(heads)), np.concatenate([D, np.zeros((len(D), len(more)))], 1)
+    for b in more:
+        for n, up, x in zip(b.names, ["head", *b.names], b.at):
+            names.append(n), ups.append(names.index(up)), heads.append(x)
+    p.__dict__["rig"] = names, ups, W.THEIRS(np.array(heads)), np.concatenate([D, np.zeros((len(D), 3 * len(more)))], 1)
     p.hangs = {}
-    for side, word in (("L", "left"), ("R", "right")):
-        mine = [b for b in more if b[0].startswith(f"lock.{side}")]
-        if mine:
-            away = lambda b, r: [b, *map(float, joints[b]), r]  # noqa: E731
-            p.hangs[f"{word} braid"] = dict(bones=[b[0] for b in mine], gives=[.25, .45, .6], swings=[1.9, .3], falls=0, to=[float(x) for x in mine[-1][3]], before=[away("spine01", .8 * half), away("spine03", .8 * half)])
-    for m, like in zip((HM, body), likes):
-        f = object.__new__(W.Face)
-        f.mesh, f.at = m, face.at
-        c = W._lab(f.colours)
-        tone_ = np.median(W._lab(h.face.pictures["skin"][::64, ::64].reshape(-1, 3) / 255.0), 0)
-        paint.stuffs(m, np.clip(1.6 - np.linalg.norm((c - tone_) / (22, 11, 11), axis=1), 0, 1), like)
+    away = lambda b, r: [b, *map(float, joints[b]), r]  # noqa: E731
+    for b in more:
+        p.hangs[("left" if b.side == "L" else "right") + " braid"] = dict(bones=b.names, gives=[.25, .45, .6], swings=[1.9, .3], falls=0, to=[float(x) for x in b.at[3]], before=[away("spine01", .8 * half), away("spine03", .8 * half)])
+    for m, (hair, skin) in zip((HM, body), likes):
+        paint.stuffs(m, skin, hair)
     paint.skin_of_face(h.face, face)
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
