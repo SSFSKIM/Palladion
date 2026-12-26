@@ -1136,13 +1136,14 @@ class Pipelines {
   /// take a good part of a second over each. Where the host has no more threads to give, fewer make them all. The set is
   /// the one a single thread makes. A refusal still names the first in the registry's order; once it is seen no more are
   /// started, but those under way are finished, so the device may have counted more than one incident. What a creation
-  /// throws comes out of this call.
+  /// throws comes out of this call. 0: as many as PALLADION_WARM_THREADS says, and the caller alone where it says nothing. The
+  /// GPU suites are started with it (ci/jobs.d/k0.toml): each makes all of its registry's, for half an hour where one thread does.
   /// `preset`, resolved against this registry: only what it can choose, the members of its groups and the fused forms of
   /// them. An instance of another preset may then lack a set's pipelines, and is refused by name. So is, by this call, a
   /// preset resolved for another device class.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
                                                const Pipelines* base = nullptr, std::string* error = nullptr,
-                                               std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
+                                               std::uint32_t threads = 0, const ResolvedPreset* preset = nullptr);
   /// The same set, given at once and made beside its frames. A frame waits for the pipelines it uses and for no other
   /// (first; unmade in instance.h), and is never drawn with another in their place. The rest are made by up to `threads`
   /// threads, and none of them is started while a frame waits for one, while any are to be made for a later frame

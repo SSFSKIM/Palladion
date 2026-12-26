@@ -42,12 +42,22 @@ class ResourceFn {
 
   Bytes operator()(const Hash& id) const { return bytes_(id); }
   explicit operator bool() const { return bool(bytes_); }
+  /// The same pictures beside bytes that `bytes` looks up: for whoever hands on more resources than it was given.
+  template <class F>
+  ResourceFn with_bytes(F&& bytes) const { return {std::forward<F>(bytes), pictures_}; }
+  /// As a plain function it would lose its pictures, so it becomes one only for whoever asks for the bytes alone.
+  using Plain = std::function<Bytes(const Hash&)>;
+  const Plain& bytes() const { return bytes_; }
+  operator Plain() & = delete;
+  operator Plain() const& = delete;
+  operator Plain() && = delete;
+  operator Plain() const&& = delete;
   /// The picture's size where `id` is one that is made.
   std::optional<PictureSource::Extent> made(const Hash& id) const { return pictures_ ? pictures_->extent(id) : std::nullopt; }
   std::shared_ptr<const std::vector<std::uint8_t>> pixels(const Hash& id) const { return pictures_->pixels(id); }
 
  private:
-  std::function<Bytes(const Hash&)> bytes_;
+  Plain bytes_;
   std::shared_ptr<const PictureSource> pictures_;
 };
 
