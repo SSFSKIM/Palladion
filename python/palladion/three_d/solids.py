@@ -80,7 +80,7 @@ def _direction(direction, what: str):
 def _see_through(node, opacity) -> None:
     """Where a closed thing lets light through, its far side shows, so that side is drawn too."""
     v = fold(opacity)
-    if (is_expr(v) or 0 < v < 1) and not node.sides_stated:
+    if isinstance(node, Surface) and (is_expr(v) or 0 < v < 1) and not node.sides_stated:
         node.double_sided = True
 
 
