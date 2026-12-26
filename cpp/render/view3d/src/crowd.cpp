@@ -99,12 +99,17 @@ std::optional<scene::FlatPicture> flat_mesh(const schema::MeshData& m) {
 // What an image shows with its opacity: the largest of those, and how large a square of texels may be over which it runs
 // straight, 0 where it is cut off at an edge.
 struct Shown {
-  float most = 0, soft = 0;
+  float most = 0, soft = 0, own = 0;  // and the mean of them, each by itself
 };
 Shown measured(U width, U height, std::span<const std::uint8_t> pixels) {
   Shown out;
   bool edge = false;
-  for (std::size_t i = 3; i < pixels.size(); i += 4) out.most = std::max(out.most, float(pixels[i]) / 255);
+  double sum = 0, squares = 0;
+  for (std::size_t i = 3; i < pixels.size(); i += 4) {
+    const double a = pixels[i] / 255.;
+    out.most = std::max(out.most, float(a)), sum += a, squares += a * a;
+  }
+  out.own = sum > 0 ? float(squares / sum) : 0;
   const auto alpha = [&](U x, U y) { return pixels[(std::size_t(y) * width + x) * 4 + 3]; };
   constexpr std::uint8_t kNone = 2;
   for (U x = 0; x < width; ++x) edge = edge || alpha(x, 0) > kNone || alpha(x, height - 1) > kNone;
@@ -260,11 +265,11 @@ std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d
     if (bytes.size() >= 8 && v.VerifyBuffer<schema::ImageData>(nullptr))
       if (const auto& i = *flatbuffers::GetRoot<schema::ImageData>(bytes.data()); i.pixels() && i.width() && i.height() && i.pixels()->size() == Bytes(i.width()) * i.height() * 4) {
         const Shown s = measured(i.width(), i.height(), {i.pixels()->data(), i.pixels()->size()});
-        image->second = Facts{s.most, s.soft};
+        image->second = Facts{s.most, s.soft, s.own};
       }
   }
   if (!image->second) return nullptr;
-  out->most = image->second->most;
+  out->most = image->second->most, out->own = image->second->own;
   // A part of an image has edges that the whole has not, and another image may be finer.
   const auto& uv = out->uv[colour->uv_set ? 1 : 0];
   const auto& t = colour->to_image;
@@ -343,7 +348,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
   const auto time = [&](U pose) { return h.poses == 1 ? 8. : 16. * pose / (h.poses - 1); };
   for (U p = 0; p < h.poses; ++p) eyes.push_back(Eye(d, time(p), f.height, focal).from_scene);
   Bytes units = 0;
-  double lit = 0, own = 0;
+  double count[2] = {}, own[2] = {};  // of those of light, and of those shown
   s.each_draw([&](U i, const scene::Draw3& draw) {
     if (!draw.flat) return;
     const scene::FlatPicture& flat = *draw.flat;
@@ -365,7 +370,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
     std::ranges::copy(look.base, c.base), std::ranges::copy(look.emission, c.emission), std::ranges::copy(look.params, c.params);
     const bool display = draw.domain == schema::RadiometricDomain::DisplayReferred;
     (display ? out->shown : out->light) = true;
-    if (!display) lit += l.rows, own += double(l.rows) * look.base[3] * flat.most;
+    count[display] += l.rows, own[display] += double(l.rows) * look.base[3] * flat.own;
     for (U p = 0; p < h.poses; ++p) {
       abi::CrowdPose& pose = out->poses.emplace_back();
       const Bracket at = bracket(draw.model.size(), s.middle, time(p));
@@ -387,7 +392,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
     }
   });
   h.holds = (out->light ? abi::kHoldsLight : 0) | (out->shown ? abi::kHoldsShown : 0) | (plan.more ? abi::kHoldsSecond : 0);
-  h.own = lit > 0 ? float(own / lit) : 0;
+  h.own = count[0] > 0 ? float(own[0] / count[0]) : 0, h.own_shown = count[1] > 0 ? float(own[1] / count[1]) : 0;
   h.draws = U(out->draws.size()), h.units = U(units), h.rows = U(units) * kRows;
   return out;
 }

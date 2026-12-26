@@ -25,8 +25,8 @@ struct CrowdHead {
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
     float dense;                       // so many screens they cover before they are drawn in parts
     uint holds;                        // kHolds...
-    float own;                         // the opacity of those of light, about
-    uint empty, pad, pad2;
+    float own, ownShown;               // the opacity of those of light, about, and of those that are shown as they are
+    uint pad, pad2;
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     DescriptorHandle<SamplerState> between, unused;
 };

@@ -6,10 +6,12 @@
 // (crowdLight), and where nothing moves behind them the shutter's mean on that (crowdStill). With glass, a card or whatever else
 // lets them through there are two at a pixel, of the copies behind that and before it.
 //
-// place_picture.slang asks beside the light for C, so that what stands somewhere for a part of the time is no thinner thing: at each
-// instant the scene's cover times the light. Of copies that part within the slice the second slab has it, the light times the
-// opacity of the copy that sent it. Of copies one behind another more is covered than each covers, but by no less than the
-// slab covers altogether: so the opacity counts where it is more. Where nothing moves the slab's cover is the opacity.
+// place_picture.slang asks beside the light for C, at each instant the scene's cover times its light, so that what stands somewhere for
+// a part of the time is no thinner thing. A copy that is shown as it is dims both of what it stands before: of a still one C is
+// left the square of what comes through. Of copies that part within the slice it counts with what opacity each one stood there:
+// of light the second slab has it, the light times that opacity, and of shown ones the frame does (CrowdHead::ownShown). Of copies
+// one behind another more is covered than each covers, but by no less than the slab covers altogether: so the opacity counts
+// where it is more. Where nothing moves the slab's cover is the opacity.
 #include "../view3d/crowd_over.slang"
 
 struct CrowdRef {
@@ -22,26 +24,30 @@ struct CrowdRef {
 static const uint kCrowdLow = 1u, kCrowdParted = 2u;
 CrowdRef* crowdRef() { return (CrowdRef*)((uint4*)(g.overlays + kOverlays) + 1); }  // behind the Filter
 
-// What a slab does to whatever is behind it, as the picture asks for it (Parts). Films add up as long as what is behind them stays.
+// What a slab does to whatever is behind it, as the picture asks for it (Parts): each of what comes out goes straight with each
+// of what goes in. Films add up as long as what is behind them stays.
 struct Film {
     float4 ow;      // what of it shows without the view, and how much its light covers
-    float4 s;       // its light, and that times the opacity at which it was sent
-    float through;  // what comes through
-    float beside;   // of light behind it that nothing covers, what its cover adds to C
+    float4 s;       // its light, and its C, that times the opacity at which it was sent
+    float through;  // what comes through,
+    float beside;   // of the light behind it what its own cover makes of that for C, for as much as nothing covers there,
+    float dim;      // and what C loses because what is shown takes from the light and from its cover
+    float left() { return through - beside - dim; }  // of the C behind it
 };
-static const Film kNoFilm = { float4(0), float4(0), 1.0, 0.0 };
+static const Film kNoFilm = { float4(0), float4(0), 1.0, 0.0, 0.0 }, kNothingYet = { float4(0), float4(0), 0.0, 0.0, 0.0 };
 Parts lay(Film f, Parts p) {
     Parts q;
+    const float light = luminanceOf(f.s.xyz);
     q.ow = f.through * p.ow + f.ow;
     q.s.xyz = f.through * p.s.xyz + f.s.xyz;
-    q.s.w = f.through * p.s.w + f.s.w + p.ow.w * (luminanceOf(f.s.xyz) - f.s.w) + f.beside * (1.0 - p.ow.w) * luminanceOf(p.s.xyz);
+    q.s.w = f.s.w + f.left() * p.s.w + f.beside * luminanceOf(p.s.xyz) + p.ow.w * max((f.through + f.ow.w) * light - f.s.w, 0.0);
     return q;
 }
-float besideOf(float cover, float light, float sent) { return cover * (1.0 - (light > 0.0 ? saturate(sent / light) : cover)); }
-// Two as one, `f` before `b`. On what covers all and on what covers nothing it is the two in turn.
+// Two as one, `f` before `b`: on whatever lies behind it is the two in turn.
 Film lay(Film f, Film b) {
     const Parts behind = { b.ow, b.s }, q = lay(f, behind);
-    const Film to = { q.ow, q.s, f.through * b.through, besideOf(q.ow.w, luminanceOf(q.s.xyz), q.s.w) };
+    Film to = { q.ow, q.s, f.through * b.through, f.beside * b.through + f.left() * b.beside, 0.0 };
+    to.dim = to.through - to.beside - f.left() * b.left();
     return to;
 }
 Places lay(Film f, Places p) {
@@ -55,18 +61,23 @@ void gather(inout Film to, Film f, float share) {
     to.s += share * f.s;
     to.through += share * f.through;
     to.beside += share * f.beside;
+    to.dim += share * f.dim;
 }
 // `own`: the copies' opacity where no slab has it.
-Film filmOf(float4 slab, float4 second, uint holds, bool still, float own) {
-    const float cover = 1.0 - slab.a;
-    Film f = { float4(slab.rgb, 0), float4(0), slab.a, 0.0 };
-    if ((holds & kHoldsLight) == 0u) return f;
+Film filmOf(float4 slab, float4 second, uint holds, bool still, CrowdHead* head) {
+    const float cover = 1.0 - slab.a, shown = still ? cover : max(head->ownShown, cover);
+    Film f = { float4(slab.rgb, 0), float4(0), slab.a, 0.0, 0.0 };
+    if ((holds & kHoldsLight) == 0u) {
+        f.dim = cover * (1.0 - shown);
+        return f;
+    }
     const float light = luminanceOf(slab.rgb);
-    float w = cover, sent = still ? cover : max(own, cover);
+    float w = cover, sent = still ? cover : max(head->own, cover);
     f.ow.xyz = float3(0);
     if ((holds & kHoldsShown) != 0u) {
         f.ow.xyz = second.rgb;
         w *= light / max(light + luminanceOf(second.rgb), 1e-9);
+        f.dim = (cover - w) * (1.0 - shown);
     } else if ((holds & kHoldsSecond) != 0u && !still) sent = max(luminanceOf(second.rgb) / max(light, 1e-9), cover);
     sent = min(sent, 1.0);
     f.ow.w = w;
@@ -77,7 +88,7 @@ Film filmOf(float4 slab, float4 second, uint holds, bool still, float own) {
 // The transparent layer at an instant.
 Film filmOf(Layer l) {
     const float light = luminanceOf(l.s);
-    const Film f = { l.ow, float4(l.s, l.ow.w * light), l.through, l.ow.w * (1.0 - l.ow.w) };
+    const Film f = { l.ow, float4(l.s, l.ow.w * light), l.through, l.ow.w * l.through, max(1.0 - l.through - l.ow.w, 0.0) * l.through };
     return f;
 }
 
@@ -91,7 +102,7 @@ struct Crowd {
 };
 static Crowd gCrowd;
 static Film gBehind = kNoFilm;            // at the moment that is looked up, and
-static float2 gPane = float2(1.0, 0.0);   // what the transparent layer lets through then, and how much its light covers
+static float3 gPane = float3(1.0, 0.0, 0.0);  // what the transparent layer lets through then, how much its light covers, and that light
 
 // Adds what the coarse layer shows before something solid, `share` of the pixel's: before whatever lets it through, and behind that.
 void addLow(CrowdRef ref, float2 at, float solid, float pane, float share, inout Film before, inout Film behind) {
@@ -99,8 +110,8 @@ void addLow(CrowdRef ref, float2 at, float solid, float pane, float share, inout
     const uint holds = head->holds & ~kHoldsSecond;
     const bool still = head->poses < 2u;
     const float far = solid > 0.0 ? crowdDistance(head, solid) : 1e30, near = pane > 0.0 ? min(crowdDistance(head, pane), far) : far;
-    gather(before, filmOf(crowdLow(head, ref.low, at, near), float4(0), holds, still, head->own), share);
-    if (pane > 0.0) gather(behind, filmOf(crowdLowBetween(head, ref.low, at, near, far), float4(0), holds, still, head->own), share);
+    gather(before, filmOf(crowdLow(head, ref.low, at, near), float4(0), holds, still, head), share);
+    if (pane > 0.0) gather(behind, filmOf(crowdLowBetween(head, ref.low, at, near, far), float4(0), holds, still, head), share);
     else gather(behind, kNoFilm, share);
 }
 void crowdAt<let glass : bool>(uint2 xy) {
@@ -114,7 +125,7 @@ void crowdAt<let glass : bool>(uint2 xy) {
     if (glass && parted) pane = g.views[0].near1.Load(int3(xy, 0)).x;
     Film low = kNoFilm, lowBehind = kNoFilm;
     if ((ref.flags & kCrowdLow) != 0u && still) {
-        low = lowBehind = { float4(0), float4(0), 0.0, 0.0 };
+        low = lowBehind = kNothingYet;
         const uint2 own = posedOf(0).shown.Load(int3(xy, 0));
         const float share = own.y == kNothing ? 1.0 : 0.25 * float(countbits(own.x & 15u));
         addLow(ref, at, shownDepth(own), pane, share, low, lowBehind);
@@ -135,7 +146,7 @@ void crowdAt<let glass : bool>(uint2 xy) {
             const float2 solid = ref.then.Load(int3(int2(out + head->size * uint2(i & 1u, i >> 1u)), 0));
             float parts = 0.0;
             if (glass && parted) parts = ref.then.Load(int3(int2(out + head->size * uint2(i >> 1u, 2u)), 0))[i & 1u];
-            low = lowBehind = { float4(0), float4(0), 0.0, 0.0 };
+            low = lowBehind = kNothingYet;
             const bool one = solid.x == solid.y;
             addLow(ref, at, solid.x, parts, one ? 1.0 : 0.5, low, lowBehind);
             if (!one) addLow(ref, at, solid.y, parts, 0.5, low, lowBehind);
@@ -147,13 +158,13 @@ void crowdAt<let glass : bool>(uint2 xy) {
             gCrowd.touched = saturate(1.0 - second.a);
             if (gCrowd.touched > 0.0) slab = float4(slab.rgb / gCrowd.touched, saturate(1.0 - (1.0 - slab.a) / gCrowd.touched));
         }
-        Film f = filmOf(slab, second, holds, still, head->own);
+        Film f = filmOf(slab, second, holds, still, head);
         if ((ref.flags & kCrowdLow) != 0u) f = lay(f, low);
         if (parted) {
             second = float4(0);
             if ((holds & kHoldsSecond) != 0u) second = ref.underSecond.Load(on);
             slab = ref.under.Load(on);
-            Film b = filmOf(slab, second, holds, still, head->own);
+            Film b = filmOf(slab, second, holds, still, head);
             if ((ref.flags & kCrowdLow) != 0u) b = lay(b, lowBehind);
             if (b.through < 1.0 || any(slab.rgb > 0.0)) {
                 if (glass) {
@@ -174,7 +185,7 @@ float shareOf(uint i, float from, float to) {
     return max(min(to * n, float(i + 1u)) - max(from * n, float(i)), 0.0) / ((to - from) * n);
 }
 Film crowdFrom<let behind : bool>(float from, float to) {
-    Film sum = { float4(0), float4(0), 0.0, 0.0 };
+    Film sum = kNothingYet;
     [ForceUnroll] for (uint i = 0; i < 4u; ++i)
         if (i < gCrowd.slices) gather(sum, behind ? gCrowd.behind[i] : gCrowd.before[i], shareOf(i, from, to));
     return sum;
@@ -194,23 +205,24 @@ bool crowdLight<let kind : uint, let again : bool>(uint k, uint tile, float2 at,
     return found;
 }
 bool crowdBehind() { return gCrowd.any; }
-// What an instant's light, W and all, has more of C than W times its luminance: from the copies behind the layer, where that lets them
-// through and nothing solid stands behind them.
-float sentBehind(float W) {
-    const float cover = gBehind.ow.w, light = luminanceOf(gBehind.s.xyz), more = gBehind.s.w - cover * light, through = gPane.x * gBehind.through;
-    if (more <= 0.0) return 0.0;
-    const float solid = through > 1e-3 ? saturate(((W - gPane.y) / gPane.x - cover) / gBehind.through) : 1.0;
-    return gPane.x * (1.0 - solid) * more;
+// What an instant has more of C than its cover `W` times its light: the copies behind the layer stood there for a part of the slice.
+// What of the two is the solid thing's behind them follows from what they and the layer let through.
+float sentBehind(float W, float light) {
+    const bool seen = gPane.x * gBehind.through > 1e-3;
+    const float solid = seen ? saturate(((W - gPane.y) / gPane.x - gBehind.ow.w) / gBehind.through) : 0.0;
+    const float its = seen ? max((light - gPane.z) / gPane.x - luminanceOf(gBehind.s.xyz), 0.0) / gBehind.through : 0.0;
+    const Parts behind = { float4(0, 0, 0, solid), float4(its, its, its, solid * its) }, all = lay(gBehind, behind);
+    return gPane.x * gPane.x * (all.s.w - all.ow.w * luminanceOf(all.s.xyz));
 }
-float2 paneAt(ViewRef r, Middle m) {
-    if (m.over == Over.Found) return float2(m.layer.through, m.layer.ow.w);
+float3 paneAt(ViewRef r, Middle m) {
+    if (m.over == Over.Found) return float3(m.layer.through, m.layer.ow.w, luminanceOf(m.layer.s));
     const int3 on = clamped(m.hit.at);
     const float its = r.near1.Load(on).x;
-    if (m.over != Over.Own || its <= 0.0 || its >= m.near) return float2(1.0, 0.0);
+    if (m.over != Over.Own || its <= 0.0 || its >= m.near) return float3(1.0, 0.0, 0.0);
     float4 display = float4(0);
     if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
     const Layer l = layerOf(r.glass.Load(on), display);
-    return float2(l.through, l.ow.w);
+    return float3(l.through, l.ow.w, luminanceOf(l.s));
 }
 
 // A pixel over which nothing moves but the copies: the view's samples, and with copies behind it its glass by itself.
@@ -229,7 +241,7 @@ Rest crowdRest<let glass : bool>(uint2 xy) {
 }
 // `on`: where some sharp copy stands, else where none does.
 Places crowdOver(Rest rest, float from, float to, bool on) {
-    Film sum = { float4(0), float4(0), 0.0, 0.0 };
+    Film sum = kNothingYet;
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
         if (i >= gCrowd.slices) continue;
         Film f = gCrowd.before[i];

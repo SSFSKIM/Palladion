@@ -432,6 +432,8 @@ struct FlatPicture {
   /// Of the image that says how much is seen through it: the largest of its alphas, and the side in texels of a square under
   /// which it has nothing finer, 0 for one with an edge.
   float most = 1, soft = 0;
+  /// And their mean where it is seen, each by itself: the opacity at which what is seen of it mostly is.
+  float own = 1;
 };
 
 struct Draw3 {

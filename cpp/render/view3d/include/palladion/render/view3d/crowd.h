@@ -82,8 +82,8 @@ struct CrowdHead {
   std::uint32_t low[2], low_beside[2];
   float dense;
   std::uint32_t holds;
-  float own;
-  std::uint32_t empty, pad[2];
+  float own, own_shown;
+  std::uint32_t pad[2];
   float scene[3][4];
   std::uint64_t between, unused;
 };
@@ -130,7 +130,7 @@ class FlatPictures {
 
  private:
   struct Facts {
-    float most = 1, soft = 0;
+    float most = 1, soft = 0, own = 1;
   };
   std::mutex m_;
   std::map<ir::Hash, std::optional<scene::FlatPicture>> meshes_;

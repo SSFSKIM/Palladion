@@ -560,7 +560,7 @@ struct Moment { float share; float through; float2 way; float2 motion; float gon
 Parts placeFrom(float4 c, float3 d, float through, bool parted) {
     if (!parted) apart(c, d);
 #ifdef CROWD
-    if (parted) return placeWith(c, d, c.w * luminanceOf(d) + sentBehind(c.w));
+    if (parted) return placeWith(c, d, c.w * luminanceOf(d) + sentBehind(c.w, luminanceOf(d)));
 #endif
     return placeWith(through * c, through * d);
 }
