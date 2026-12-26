@@ -452,7 +452,7 @@ def test_a_copy_of_an_item_is_a_new_item_on_the_same_mobjects() -> None:
 def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> None:
     outside = Wait(3)
     a = Wait(1)
-    g = Sequential(a, Wait(2).at(a.end), Wait(1).at(outside.start))
+    g = Sequential(a, Wait(2).at(a.end), Wait(1).at(outside.start + 6))
     c = g.copy()
     assert c.items[1]._at.item is c.items[0] and c.items[1]._at.which == "end"
     assert c.items[2]._at.item is outside

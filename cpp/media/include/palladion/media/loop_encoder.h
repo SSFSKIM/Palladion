@@ -73,14 +73,15 @@ struct LoopEncoderOptions {
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
     // run, and a commit whose rows are those of the commit before (Output::rows).
+    // (NVENC in 10 bits encodes one of them more, finer, once the picture has stood for a fifth of a second.)
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
-    // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
-    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 1,080 lines or more, from commits that say
-    // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
-    // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
-    // NVENC only: VideoToolbox encodes whole pictures and says so in stripsRefused.
-    bool strips = false;
+    // Encode only the cells of a picture that changed, cut around what moves in each part of a stream where that is worth
+    // it (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md): for a picture of 1,080 lines or more, from commits that say
+    // what they show (Output::rows). A stream without them is the whole pictures' with more picture parameter sets. It
+    // wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
+    // NVENC only: VideoToolbox encodes whole pictures and says so in cellsRefused.
+    bool cells = false;
     std::shared_ptr<LoopEncoderHost> host;  // the device's; null: one of the encoder's own
 };
 
@@ -98,7 +99,7 @@ public:
     // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
     virtual std::string opened() = 0;
     virtual bool ready() const = 0;  // whether opened() would answer at once
-    // Waits for nothing: a refusal known by now, of the session or of the strips' sessions. Another encoder may be luckier.
+    // Waits for nothing: a refusal known by now, of the session or of the cells' sessions. Another encoder may be luckier.
     virtual std::string refused() const = 0;
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
@@ -124,11 +125,14 @@ struct LoopEncoderStats {
     uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
-    uint64_t inStrips = 0;        // of `coded`, those made of strips
-    uint64_t strips = 0;          // the strips encoded for them
-    std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
-    uint64_t stripsOpenNs = 0;    // opening those sessions, behind the first one on the encoder's opening thread
-    uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
+    uint64_t inCells = 0;         // of `coded`, those made of cells
+    uint64_t inHalves = 0;        // and those made of the picture's two halves, where no cells were chosen
+    uint64_t cells = 0;           // the cells encoded for them
+    uint64_t rested = 0;          // of the cells and halves, those encoded once more because they had come to rest
+    std::string cellsRefused;     // why the cells' sessions could not be had: from there on the pictures are whole
+    uint64_t cellsOpenNs = 0;     // opening those sessions, behind the first one on the encoder's opening thread
+    uint64_t cellsWaitNs = 0;     // the commits that needed them, waiting
+    uint64_t cellsMoveNs = 0;     // giving each part's cells to the sessions, inside submitNs
 };
 
 class LoopEncoderSink : public render::loop::Sink {

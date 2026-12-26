@@ -52,8 +52,8 @@ struct ColourTags {
     // The matrix's luma weights, which the GPU conversion applies to the encoded R'G'B'.
     double kr, kb;
 };
-// Chroma is a 2x2 box average, so sited at the centre of its four luma samples (type 1), but for PQ, whose standard asks
-// for the place of the top left one (type 2).
+// Of a video of 8 bits a chroma sample is the mean of its 2x2 block, and so sits at the centre of its four luma samples
+// (type 1). PQ's standard asks for the place of the top left one (type 2). Of 10 bits the others have it at the block's left.
 inline constexpr ColourTags kColourTags[] = {
     {1, 13, 1, false, 1, "bt709", "iec61966-2-1", "bt709", "tv", "center", 0.2126, 0.0722},            // sRGB
     {1, 1, 1, false, 1, "bt709", "bt709", "bt709", "tv", "center", 0.2126, 0.0722},                    // Rec.709
@@ -61,6 +61,14 @@ inline constexpr ColourTags kColourTags[] = {
     {9, 16, 9, false, 2, "bt2020", "smpte2084", "bt2020nc", "tv", "topleft", 0.2627, 0.0593},          // PQ
 };
 constexpr const ColourTags& videoTags(ir::OutputTransform t) { return kColourTags[size_t(t)]; }
+// The tags of a video whose samples have `bits`. Those of 10 have chroma at the left of its block, between the two rows
+// (type 0), where a player takes it to be that reads no tag (H.265, E.3.1, of a stream that has none); PQ keeps its place.
+constexpr ColourTags videoTags(ir::OutputTransform output, uint32_t bits) {
+    ColourTags t = videoTags(output);
+    if (bits == 10 && t.chromaLocation == 1) t.chromaLocation = 0, t.chromaLocationName = "left";
+    return t;
+}
+constexpr ColourTags videoTags(const VideoFormat& f) { return videoTags(f.output, f.bits); }
 
 // What a stream's settings (streamSettings) say of its output, " PQ" for one: nothing for sRGB, whose chunks keep their keys.
 std::string outputSettings(const VideoFormat&);

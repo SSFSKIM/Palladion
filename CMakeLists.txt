@@ -59,6 +59,7 @@ set(PALLADION_DIRECTORIES
   shaders/sky                                       # C5 light from all round
   shaders/light                                     # C5 lamps
   shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/formula                                   # a formula's arithmetic, for kernels and the processor (N1)
   shaders/coverage2d                                # N5 2D function (C12)
   shaders/world2d                                   # layers in the world (C4)
   shaders/loop                                      # N4 frame loop (C12)
