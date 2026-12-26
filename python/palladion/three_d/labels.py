@@ -67,11 +67,13 @@ def point_at(thing, at) -> Spot:
     p = [fold(v) for v in as_point(at, "a point of a thing")]
     if any(map(is_expr, p)):
         _refuse(f"{type(thing).__name__}.point_at(...): a point of the thing itself, which stays on it: three numbers")
-    return _spot_on(vars(thing).get("_real", thing), p)
+    thing = vars(thing).get("_real", thing)
+    return _spot_on(thing, thing._made_at(p))
 
 
-def _spot_on(thing, p) -> Spot:
-    own, node = tuple(map(fold, thing._made_at(p))), thing.node
+def _spot_on(thing, own) -> Spot:
+    """The point `own` in the space of `thing`'s node."""
+    own, node = tuple(map(fold, own)), thing.node
     made = Spot([functools.reduce(add, [mul(node.read_world(4 * c + r), own[c]) for c in range(3) if is_expr(own[c]) or own[c]] + [node.read_world(12 + r)])
                  for r in range(3)])
     made._on = thing, own

@@ -361,7 +361,8 @@ class Line3D(LineHandle, _Rod):
             points = np.linspace((0., 0., 0.), (0., 0., 1.), PIECES)
             self._draw(table_of(points), color=color, default=WHITE, stroke_width=stroke_width, blend=blend, motion_blur=motion_blur,
                        smears=smears, cap_style=cap_style, resolution=resolution, **kwargs)
-            self.node.translation, self.node.rotation, self.node.scale = tuple(a), tuple(turn), (1., 1., length)
+            self._made = self._stood = tuple(a), tuple(turn), (1., 1., length)
+            self.node.translation, self.node.rotation, self.node.scale = self._stood
             self._HULL = Hull(((0., 0., 0.), (1., 0., 0.)))
             return
         refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, smears=smears, cap_style=cap_style)
