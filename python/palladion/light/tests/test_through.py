@@ -16,7 +16,15 @@ def shaded(monkeypatch):
     """What stands between the lamps and each of some shapes, as the package is written."""
     def of(scene, *shapes) -> list[tuple[FormCaster, ...]]:
         seen, settle = [], module.settle
-        monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend(h.node.fill_paint.node.casters for h in shapes)))
+        def also(*a) -> None:
+            settle(*a)
+            for h in shapes:
+                seen.append(h.node.fill_paint.node.casters)
+                for by in seen[-1]:
+                    if by.picture is not None:  # before the scene is put back as the script left it
+                        by.picture.was = tuple(by.picture.base(name) for name in ("translation", "scale", "blur_sigma"))
+
+        monkeypatch.setattr(module, "settle", also)
         scene.to_wire()
         return seen
     return of
@@ -30,7 +38,7 @@ def throws(by: FormCaster, lamp: tuple, far: bool, at: tuple) -> np.ndarray:
     """Which place of the drawing a caster's picture has between a place of the page and the lamp."""
     toward = np.array(lamp[:2]) - (0 if far else np.array(at))
     way = np.array(at) + toward * by.height / lamp[2]
-    (x, y, _), (w, h, *_) = by.picture.base("translation"), by.picture.base("scale")
+    (x, y, _), (w, h, *_), _ = by.picture.was
     return (way - (x, y)) / (w, h)
 
 
@@ -47,7 +55,7 @@ def test_a_window_is_drawn_where_its_light_falls(shaded) -> None:
     assert window.height == 2 and bars.height == .5  # as far as it is wide; as it was said
     for at in ((0, 0), (1.3, -.4), (-5, 2)):
         assert np.allclose(throws(window, (-.6, 0, .8), True, at), at) and np.allclose(throws(bars, (2, 1, 2), False, at), at)
-    assert np.isclose(bars.picture.base("blur_sigma")[0], .2 * 2 * .5 * 3 / 3.5)  # .4 of how thick a bar is, of which a Gaussian's width is half
+    assert np.isclose(bars.picture.was[2][0], .2 * 2 * .5 * 3 / 3.5)  # .4 of how thick a bar is, of which a Gaussian's width is half
     assert far.through.get_center()[0] == 1 and far.behind is None and len(near.behind) == 2
 
 
