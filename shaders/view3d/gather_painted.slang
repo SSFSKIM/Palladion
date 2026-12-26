@@ -10,6 +10,7 @@
 // VIEW_THROUGH: of a view's see-through fragments.
 import palladion.shader;
 import palladion.graph.material_points;
+import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
@@ -34,8 +35,8 @@ struct Gather {
     Slab* fit;             // csFitted's
     uint* fits;            // where in `points` each of its points is
     ThroughEntry* entries; // VIEW_THROUGH
-    PlacedLight placed;    // where some of them state places
-    uint* changes;         // ShareChanges, of a blurred frame, else 0
+    [MayBeNull] PlacedLight placed;  // where some of them state places: read for an ask that names one
+    [MayBeNull] uint* changes;       // ShareChanges, of a blurred frame, else 0
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
