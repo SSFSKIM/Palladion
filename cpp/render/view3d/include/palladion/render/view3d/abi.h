@@ -217,8 +217,9 @@ static_assert(sizeof(Resolve) == 128);
 // lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
 struct LinesSeen {
   std::uint64_t light[2], more[2];  // handles
-  std::uint32_t pictures, pad;      // a bit for each that there is
+  std::uint32_t pictures, pad;      // a bit for each that there is; kLinesLater: the pass that lays cards over a lit view lays them too
 };
+inline constexpr std::uint32_t kLinesLater = 4;
 static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
