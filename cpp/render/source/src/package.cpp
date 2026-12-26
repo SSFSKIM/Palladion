@@ -801,7 +801,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   if (keys && lit_ && (lit || !casters.empty())) {
     try {
       const auto& of = *preset_->table.settings;
-      keyed = Keyed::of(*keys, *lit_, of.shutter_steps > 1 ? view3d::most_margin(of.output_height) : 0, resources, brought);
+      const std::uint32_t past = of.shutter_steps > 1 ? view3d::most_margin(of.output_height) : 0;
+      const std::uint64_t bytes = Keyed::bytes_of(of.output_width, of.output_height, past, std::uint32_t(casters.size()));
+      keyed = Keyed::of(*keys, *lit_, past, Keyed::levels_for(bytes, store_->shared_limit()), resources, brought);
     } catch (const std::exception&) {
       // It finds all of its light itself, and says itself what is wrong with the scene.
     }

@@ -1,6 +1,7 @@
 #include "keyed.h"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -54,9 +55,20 @@ Keyed::Of Keyed::data_of(const scene::LightKeysOf& of, const LitScenes& lit, std
   return out;
 }
 
-std::unique_ptr<Keyed> Keyed::of(const KeySource& from, const LitScenes& lit, std::uint32_t margin, const regions::ResourceFn& resources, const Brought& brought) {
+std::uint64_t Keyed::bytes_of(std::uint32_t width, std::uint32_t height, std::uint32_t margin, std::uint32_t nodes) {
+  return 16 * std::uint64_t(1 + kept::stride_of(nodes)) * (width + 2 * margin) * (height + 2 * margin);
+}
+std::uint32_t Keyed::levels_for(std::uint64_t key_bytes, std::uint64_t shared_limit) {
+  constexpr std::array<std::uint64_t, scene::kLightLevels> kAtOnce{3, 5, 8};  // by the finest level read; the rest is others'
+  std::uint32_t out = 0;
+  while (out < kAtOnce.size() && kAtOnce[out] * key_bytes <= shared_limit / 3 * 2) ++out;
+  return out;
+}
+
+std::unique_ptr<Keyed> Keyed::of(const KeySource& from, const LitScenes& lit, std::uint32_t margin, std::uint32_t levels, const regions::ResourceFn& resources, const Brought& brought) {
   if (!from.scenes) return nullptr;
-  const scene::LightKeysOf keys = from.scenes->keys().of(from.frame);
+  scene::LightKeysOf keys = from.scenes->keys().of(from.frame);
+  keys.levels = std::min(keys.levels, levels);
   if (!keys.levels) return nullptr;
   std::unique_ptr<Keyed> out(new Keyed);
   out->scenes_ = from.scenes;
