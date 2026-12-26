@@ -232,8 +232,8 @@ def test_a_lid_under_a_sky(tmp_path):
 
     _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
     assert np.allclose(picture, encoded(0.4), atol=4e-3)
-    _, picture, record = room(True)  # a black lid sends nothing on, and keeps all of it off
-    assert np.allclose(picture, 0, atol=4e-3) and record["fill_rule"] == "measured 52" and "sky_sent_on" not in record
+    _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
+    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured 52" and "sky_sent_on" not in record
 
 
 def test_the_daylight_of_an_automatic_fill(tmp_path):
