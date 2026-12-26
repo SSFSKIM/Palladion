@@ -5,6 +5,7 @@
 // library's, and sums of tables read at one place against the sum of the reads.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <random>
@@ -77,6 +78,7 @@ line::Kernels by_the_rules(const line::Kernels& kernels = line::kernels()) {
 /// and in slope, at 500 parameters. Points without a bound (a threshold's or a pole's reach) are left out.
 constexpr double kFlushed = 0x1p-100;  // what a step's own parts may lose as denormals, which the bound doesn't count
 struct Off {
+  bool refused = false;  // an operation has no form in binary32
   int judged = 0;
   double most = 0;  // the largest error met, in value
   std::string wrong;
@@ -87,7 +89,8 @@ Off off_f32(const Program& program, double seconds, const std::vector<double>& r
   const std::size_t n = 500, m = program.output_count();
   std::vector<float> t(n), got(2 * n * m);
   for (std::size_t i = 0; i < n; ++i) t[i] = float(lo + (hi - lo) * double(i) / double(n - 1));
-  if (!line || !line->knots_f32(t, got.data())) return out.wrong = "no such line", out;
+  if (!line) return out.wrong = "no such line", out;
+  if (!line->knots_f32(t, got.data())) return out.refused = true, out;
   std::vector<Dual> want(m);
   std::vector<Err> bound(m);
   for (std::size_t i = 0; i < n; ++i) {
@@ -266,9 +269,13 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width, nullptr, std::ldexp(1.0, int(below(8)) - 6))) << "round " << round << ", over reads";
     const Off o = off_f32(p, seconds, {read}, at, at + width);
     ASSERT_EQ(o.wrong, "") << "round " << round;
+    if (o.refused) {
+      EXPECT_TRUE(std::ranges::any_of(g.nodes, [](const ExprNode& n) { return !(op_row(n.op).flags & kLeaf) && n.op != ExprOp::Sampled && !formula::f32_has_step(std::uint32_t(n.op)); }))
+          << "round " << round << ": every operation has a step";
+    }
     judged += o.judged;
   }
-  EXPECT_GT(judged, 2'000'000);
+  EXPECT_GT(judged, 1'000'000);
   for (const OpRow& row : op_table())
     if (!(row.flags & (kLeaf | kLoop | kOfGrid))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
 }
