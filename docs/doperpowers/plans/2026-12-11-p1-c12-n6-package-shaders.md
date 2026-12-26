@@ -35,6 +35,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-26) M11 on `c12/n6-one-walk`: one walk through a body for a blurred frame, clouds and gases alike.
 - [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; Metal; `P.ShaderSolid`.
 - [x] (2026-12-25) From a film's author, on `c12/n6-tables`. Compile and trial of an effect that loops over `float4 rows[N]`, both targets, on a busy 16-core machine: 24 rows 0.18 s, 240 rows 0.18 s (41 s before, so out of its time), 1000 rows 0.34 s (out of its time before). The trial meets what a value is while it is animated. A `Tex2D` takes an array of floats, exact: a constant column of a `SampledField` with two axes, so no change of the schema's records.
+- [x] (2026-12-26) On `c12/n6-shader-colours`, over 3d-light's measured light: what surfaces send on has the colours, the metal and the light that their shaders give. Below, "Shaders and measured light".
 - [ ] Left of the tables: a timed row on an NVIDIA GPU and a run on Metal.
 - [ ] Left of M8: Metal (in the mini's queue), and the leaf in a surface's kernel (Fetch, below).
 
@@ -258,7 +259,7 @@ The price is writing and reading about 50 to 70 bytes for a surface that wears o
 
 **Decided while building:**
 - *An author's values reach a surface through its gradient step*, which every surface already has for a formula of its look; so a value that moves needs nothing new in the scene.
-- *What a ray, the fill and the default lamps see of it is one plain colour*, the surface's own `BaseColor`: `color=` where the author states it, else the linear mean of the colours given to the material, else grey 0.5. This replaces the mean of the checker's samples: it is known when the scene is written, it follows the author's colours from the first frame, and the author can state it.
+- *What a ray, the fill and the default lamps see of it is one plain colour* (measured light asks the shader since 2026-12-26: "Shaders and measured light"), the surface's own `BaseColor`: `color=` where the author states it, else the linear mean of the colours given to the material, else grey 0.5. This replaces the mean of the checker's samples: it is known when the scene is written, it follows the author's colours from the first frame, and the author can state it.
 - *`own` is the mesh's own coordinates, before the object's scale*, so a pattern keeps its place in a thing that grows. `docs/authoring.md` says so.
 - *Emitted light is given in cd/m2* and pre-exposed in the wrapper, by the view's exposure.
 - *Beside a material*, `color_by`, a palette, images, metalness, roughness and a normal map are refused in Python, as is `set_color`: two owners of one look.
@@ -377,6 +378,33 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - **A second record** (`3d-light`): where a shadow goes past within the shutter, what arrives is told twice, at the lamp's least share and at its greatest, with how long it gives which. The wrapper asks the author's code once more there and mixes the two answers (`mixedAnswers`): a drawn edge of light and shade that sweeps over a surface is then the mean of two colours of the author's, and no third one that was never there. Everywhere else a word of zero is read and nothing more. A mark with a place of its own is told its mean.
 - **Words by use:** a point has room for what its shader looks at of `Arriving` and for no more; the compiler tells (bits 16 to 22 of `reads`), and links the kernel that is shipped after it knows (`arrivingWords(told)`, `painted_surface.v3`). A mark with one lamp and a place of its own takes 9 words beside its point and not 14.
 - **The review found** (mended, with tests): copies that rest beside something that moves were looked up in a table which was not there; a mark that another see-through surface lies over was lit as if nothing stood in its way; a place for each pixel at 4K was more than the 4 million there could be, and the frame ended without a reason (16 million now, and past them it says so); a place that is no number in one coordinate alone.
+
+## Shaders and measured light
+
+What surfaces send on to each other is measured as a package is built, on the processor (`cpp/eval/src/sent_light.cpp`, 3d-light's). Of a surface that wears a shader it now has what the shader answers (`c12/n6-shader-colours`, 2026-12-26). This replaces M7's "the fill sees one plain colour" wherever light is measured; what a ray meets in a frame, and a fill that is not measured, see `BaseColor` as before.
+
+- **The interface** is `eval::SurfaceAnswers` (`palladion/eval/surface_answers.h`): for a surface at a moment a `Call`, which has a hash of all that it follows and answers at so many points, from any thread, with what is sent on matte, what is mirrored, light of its own, roughness and opacity. `cpp/eval` neither links nor names the compiler. The build gives it `ShaderStage::answers()` (`cpp/daemon/jobs/src/shader_answers.cpp`), which runs the examined code (`shaderc::surface_answers`, in a library without a compiler) with the numbers that a frame would give it, a copy's own among them, the scene's tables and grids, its images, and textures made by other shaders, by those. The checker and this share one class (`cpp/shaderc/src/shader_run.h`).
+- **The build's order:** the light is measured last, in a stage of its own (`ir::light_stage`), after the compile, which goes on beside the other stages as it did. Nothing between them reads the light.
+- **Where it is asked.** The light's rays meet surfaces millions of times. So 1024 rays with two bounces first find where that is, 512 more points are spread evenly over what wears a shader, and those places are divided into at most 512 cells of as many places each (`answer_cells.h`), by where they lie and by which way they face. One point of each cell is asked, seen from square on, with a pixel as wide as the cell: a pattern that fades with distance gives its mean, and a picture is read from a small copy. A hit takes the answer of its cell.
+- **A dear shader** is asked at fewer points. A scene has 32 million steps of the runner (0.45 s of one processor), of which a moment may take a quarter of what is left; four cells is the least, and with nothing left a surface keeps what it said the moment before. Steps are counted, not timed, so the bytes do not hang on the machine.
+- **A painted surface** has no matte colour. It is asked in white light from square on, in quarters from a little to all. Of a shown colour its light-weighted mean is taken: a flat one gives itself, and of five tones the lighter ones count most, as most light goes out where most comes in. The shade's colour is no light of its own: a drawing has it in the dark too, and would light a dark room by it. Of an answer that is light (`asLight`) the way that it grows is the matte colour, exactly so for a matte rule, and what it gives in the dark is light of its own.
+- **Light of its own** joins the light of what shines (`Glow`), and is asked for by its strength as a lamp is. A scene in which nothing else asks for measured light, but a shader gives some, has it measured, as one with an `Emission` has.
+- **What has no answer** (a clip's pictures, a number that is none, an end not reached within a million steps) is `BaseColor`, all over and matte.
+- **Reproducible.** The runner is IEEE by step but for sin, pow, exp and their like, which are the C library's. They are worked out in doubles now and rounded once: two libraries then differ in about one float of some hundred millions. The rest of the measuring uses the C library's floats itself (3d-light's), so across machines that is what is left.
+- **Keys.** Nothing keeps a measured light apart from the package: a build measures it, and frames hash its numbers. Within a build a moment counts as another where the hash of a call differs, which has the code, the numbers, the tables and the images in it.
+
+Measured on palladion-eng1 (16 processors, at a load of 40 to 75 from others' work), the asking alone, of the light's whole stage:
+
+| Scene | Points | Steps, millions | Asked | On one thread | The stage |
+|---|---|---|---|---|---|
+| A room with three stones, `look/stone.slang` | 500 | 0.08 | 8 to 12 ms | 2.4 ms | 0.9 s |
+| A sea of seven octaves of noise that moves, nine moments, a painted ball | 4591 | 7.0 | 87 to 100 ms | 130 ms | 1.0 s |
+| The same sea at rest | 514 | 0.8 | 10 to 12 ms | | 0.7 s |
+| `C5-cinematic-3d`'s second shot: 5.7 million triangles, materials with pictures | 1117 | 5.4 | 59 to 66 ms | | 3.4 s |
+
+In that shot what comes back of a unit of the strongest lamp, in red, green and blue, was .045 .050 .063 with one colour a material and is .019 .014 .008 now; and what its shaders give of their own came to .045 .025 .012 where .002 .002 .003 was counted. A floor by a wall that a shader paints red gets the light of a floor by a red wall within 1%.
+
+**Left:** the answers are for one way of looking, so a shader that changes with `toEye` (a film of oil) counts as it is from the front. Light of its own past 65,408 cd/m2 is cut there, as the material's record is. `pld-ir light` has no code to run and takes `BaseColor`.
 
 ## A table along a surface
 
