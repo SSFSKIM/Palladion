@@ -75,5 +75,35 @@
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 # 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
 #     BakedTrackData.first and jumps.
-version = 73
-fingerprint = "2bbad7df34d44c515d1562426d014d7b02fc56f3bf04e5867abf868bca591d2e"
+# 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
+#     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
+#     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
+#     of light: DensityKind.Point.
+# 76: the 52nd's drawings. The shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
+#     The W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color, Luminosity and PlusLighter.
+#     A figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+#     A fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader. An outline whose points go through one formula of
+#     numbers they bring (MappedPath).
+#     Which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+#     A video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+#     SoundClip.from, duration, levels (SoundLevel) and with_picture.
+#     A view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
+#     Seen read, Composition.camera and laid_for (Eye).
+#     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+#     (CameraStep.shift, aperture, focus).
+# 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 78: a shape that turns into another inside the object, an outline the build captures and pairs
+#     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
+#     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
+#     One scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+# 79: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur. The rows of its table are taken where
+#     the table stands, as a Copies' are.
+# 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
+#     greatest.
+version = 80
+fingerprint = "a636972a588efa19ccc4518537d1f3c98af48ef79d695263a0cff4c3e5d5a166"

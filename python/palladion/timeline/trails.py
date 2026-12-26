@@ -48,7 +48,7 @@ from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
-_SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
+_SHAPE = ("geometry", "trim_start", "trim_end", "choice")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _BOXES = ("anchor_box", "points_box")
 
@@ -122,6 +122,39 @@ def _on_scene(compiler, node) -> bool:
     return node is compiler.core.root
 
 
+def _frame(compiler, solved, interval, which: str):
+    return None if solved is None else compiler._interval_frames(interval, solved)[0 if which == "start" else 1]
+
+
+def entrance(compiler, node, solved):
+    """`((point, offset), frame)` of where `node` and every owner that draws it are first shown together; None where they never are.
+    The frame is None without a solve."""
+    return next(((at, frame) for at, frame, shown in showings(compiler, node, solved) if shown), None)
+
+
+def showings(compiler, node, solved):
+    """Whether `node` and every owner that draws it are shown together, from the scene's start and from each later moment at which
+    presence changes one of them: `((point, offset), frame, shown)`."""
+    edges, core = compiler.__dict__.get("_presence_edges", {}), compiler.core
+    shown, events = {}, []
+    n = node
+    while n is not core.root:
+        mine = edges.get(id(n), ())
+        shown[id(n)] = id(n) in compiler.present if mine or id(n) in compiler.present else n.base("visible") != 0.0
+        events += [(id(n), ev) for ev in mine]
+        n = n.parent
+    yield (core.timeline.start, 0), 0 if solved is not None else None, all(shown.values())
+    if solved is None and len({compiler.canonical(ev) for _, ev in events}) > 1:
+        compiler.require_solve()  # says that there is no solver
+    frame = lambda ev: _frame(compiler, solved, ev.interval, ev.which)  # noqa: E731
+    events.sort(key=lambda e: (frame(e[1]) or 0, e[1].order))
+    for k, (nid, ev) in enumerate(events):
+        shown[nid] = bool(ev.value)
+        at = frame(ev)
+        if k + 1 == len(events) or at is None or frame(events[k + 1][1]) != at:
+            yield (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at, all(shown.values())
+
+
 class _Tracing:
     """One trail's intervals and clips."""
 
@@ -171,10 +204,7 @@ class _Tracing:
         return start, end
 
     def _frame(self, interval, which: str):
-        if self.solved is None:
-            return None
-        got = self.c._interval_frames(interval, self.solved)
-        return got[0 if which == "start" else 1]
+        return _frame(self.c, self.solved, interval, which)
 
     def _frame_of(self, point, offset):
         """The solved frame of `point`, `offset` after its anchor (`Compiler.point`)."""
@@ -189,27 +219,7 @@ class _Tracing:
         return self.c.solved_frame(point.narration, "start") + int(offset) // self.c.core.frame
 
     def _entrance(self):
-        """Where the trail and every owner that draws it are first shown together."""
-        edges, core = self.c.__dict__.get("_presence_edges", {}), self.c.core
-        shown, events = {}, []
-        n = self.node
-        while n is not core.root:
-            mine = edges.get(id(n), ())
-            shown[id(n)] = id(n) in self.c.present if mine or id(n) in self.c.present else n.base("visible") != 0.0
-            events += [(id(n), ev) for ev in mine]
-            n = n.parent
-        if all(shown.values()):
-            return (core.timeline.start, 0), 0 if self.solved is not None else None
-        if self.solved is None and len({self.c.canonical(ev) for _, ev in events}) > 1:
-            self.c.require_solve()  # says that there is no solver
-        events.sort(key=lambda e: (self._frame(e[1].interval, e[1].which) or 0, e[1].order))
-        for k, (nid, ev) in enumerate(events):
-            shown[nid] = bool(ev.value)
-            at = self._frame(ev.interval, ev.which)
-            if all(shown.values()) and (k + 1 == len(events) or at is None
-                                        or self._frame(events[k + 1][1].interval, events[k + 1][1].which) != at):
-                return (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at
-        return None
+        return entrance(self.c, self.node, self.solved)
 
     def _cuts(self, reads, first, last) -> tuple:
         """The instants strictly inside the trace at which something `reads` answer may be put
@@ -217,7 +227,7 @@ class _Tracing:
         if self.solved is None:
             return [], True
         found, sharp = {}, True
-        clips, _, _, rows = _reached(self.c, reads)
+        clips, _, rows = _reached(reads)
         jumps = [(clip.interval, not _carries_on(clip, 0.0), clip.release and not _carries_on(clip, 1.0))
                  for clip in clips]
         for pose in self.c.core._layout_poses:  # a row laid out anew moves its items, and those of the rows around it
@@ -348,13 +358,11 @@ def _carries_on(clip, p: float) -> bool:
     return True
 
 
-def _reached(compiler, reads, captured: bool = False) -> tuple:
-    """`(clips, morphs, seen, rows)`: the clips the values of `reads` come from, each once, through
-    every value they read live (those a change captures at its start too, with `captured`), the
-    morphs whose box they take, every read met, by its key, and what a layout places of those whose
+def _reached(reads, captured: bool = False) -> tuple:
+    """`(clips, seen, rows)`: the clips the values of `reads` come from, each once, through
+    every value they read live (those a change captures at its start too, with `captured`), every read met, by its key, and what a layout places of those whose
     place they take: the outermost container of each item, and each that keeps clear of others."""
-    out, morphs, rows, seen, stack, met = {}, {}, {}, set(), list(reads), set()
-    lens = compiler.__dict__.get("lens") if compiler is not None else None
+    out, rows, seen, stack, met = {}, {}, set(), list(reads), set()
 
     def take(node, props) -> None:
         names = node.property_names().values()
@@ -392,18 +400,12 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
         if row is not None:
             rows[id(row)] = row
         if r.channel in _BOXES:
-            for d in lens.box_drawings(r) if lens is not None else [r.node]:
-                for m in _tree(d):
-                    if isinstance(m, N.Morph):
-                        morphs[id(m)] = m
-                    take(m, PLACING + _SHAPE)
-                    stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
-    return list(out.values()), list(morphs.values()), met, list(rows.values())
-
-
-def _exprs_of(node, name) -> tuple:
-    v = getattr(node, name, ())
-    return v if isinstance(v, tuple) else ()
+            for m in _tree(r.node):
+                take(m, PLACING + _SHAPE)
+                if (id(m), "outline") not in seen:
+                    seen.add((id(m), "outline"))
+                    stack.extend(_reads(N.outline_exprs(m)))
+    return list(out.values()), met, list(rows.values())
 
 
 # -- what a trail refuses ---------------------------------------------------------------------
@@ -425,19 +427,6 @@ def _check(compiler, h) -> None:
         if r.channel in _BOXES and any(m is node for m in _tree(r.node)):
             refuse(site, f"{h!r} traces the centre of a group that holds it, which moves as the trail grows: trace the "
                          "member that moves, `TracedPath(dot)`")
-    reads = _reads(node.components)
-    for morphs, why, write in (
-            (_reached(compiler, reads)[1], "its point comes from the box of a shape that {} changes",
-             "Move the shape with `.animate` in place of the morph, or trace another point that moves the same way"),
-            (_reached(compiler, [*reads, *_reads(_world(node, (0, 12)))], captured=True)[1],
-             "a change of its place starts from a box that holds a shape {} changes",
-             "Give that change a fixed point (`group.animate.scale(.5, about_point=ORIGIN)`), or morph with "
-             "`ReplacementTransform(a, b)` and put `b` in the group")):
-        if morphs:
-            play = _play_of(compiler, morphs[0])
-            refuse(play.site if play is not None else site,
-                   f"{h!r}: {why.format(type(play).__name__ if play is not None else 'a morph')}, and a trail is "
-                   f"sampled before morphs are made. {write}")
     for prop in ("trim_start", "trim_end", "dash_offset", "geometry"):
         if node.clips(prop):
             by = compiler.leaf_writers.get((id(node), prop), [None])[0]
@@ -450,19 +439,9 @@ def _check(compiler, h) -> None:
                                                                   for m in x.get_family()):
             refuse(item.site, f"{type(item).__name__} of {h!r}: a trail cannot be undrawn from its end. Write "
                               f"`FadeOut(...)` of it in place of `{type(item).__name__}(...)`")
-    for m in _tree(compiler.core.root):
-        if isinstance(m, N.Morph) and any(x is node for end in (m.source, m.target) for x in _tree(end)):
-            refuse(getattr(_play_of(compiler, m), "site", site), f"a morph from or to {h!r}: its line is sampled as the scene plays, so it has no points to "
-                           "match with another shape's. Write `FadeOut` of the trail and `FadeIn` of the other shape")
-
-
-def _play_of(compiler, morph):
-    lens = compiler.__dict__.get("lens")
-    for versions in lens._versions.values() if lens is not None else ():
-        for v in versions:
-            if any(d.node is morph for d in v.drawings):
-                return v.play
-    return None
+    if (play := compiler.shapes.of_end(node)) is not None:
+        refuse(play.site, f"a morph from or to {h!r}: its line is sampled as the scene plays, so it has no points to "
+                          "match with another shape's. Write `FadeOut` of the trail and `FadeIn` of the other shape")
 
 
 # -- the box ------------------------------------------------------------------------------------
@@ -485,7 +464,7 @@ def bind_boxes(root) -> None:
             over[id(n)] = n
             n = n.parent
     steps = [e for n in _tree(root) for c in n.clips() if c.kind == "step" for e in c.expr]
-    waits = _reached(None, _reads(steps), captured=True)[2]
+    waits = _reached(_reads(steps), captured=True)[1]
 
     def leaf(e):
         r = e.owner

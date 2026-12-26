@@ -1,5 +1,6 @@
 // Y10 and overlay producers for the N4 motion slice, not an implementation of either rasterizer.
 #include "overlay_tiles_check.slang"
+#include "beside.slang"
 
 struct ViewPush {
     uint4* store;
@@ -101,4 +102,32 @@ void csCapture(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= c.extent)) return;
     uint2 p = c.origin + t.xy;
     c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
+}
+
+// What the folds over several passes do with their second store (compose_common.slang): three sums of 32 bytes for each thread.
+struct BesidePush {
+    uint4* runs;
+    uint4* out;
+    uint rest;
+    uint count;
+};
+[[vk::push_constant]] ConstantBuffer<BesidePush> b;
+struct Sums { float4 ow; float4 s; };
+Sums* restOf(uint slot) { return (Sums*)beside(uint64_t(b.runs), b.rest) + 3u * slot; }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBesideWrite(uint i : SV_DispatchThreadID) {
+    if (i >= b.count) return;
+    b.runs[i] = uint4(i);
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) restOf(i)[j] = { float4(i, j, 1, 0), float4(i, j, 2, 0) };
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBesideRead(uint i : SV_DispatchThreadID) {
+    if (i >= b.count) return;
+    [ForceUnroll] for (uint j = 0; j < 3; ++j) {
+        const Sums at = restOf(i)[j];
+        b.out[6u * i + 2u * j] = asuint(at.ow);
+        b.out[6u * i + 2u * j + 1u] = asuint(at.s);
+    }
 }

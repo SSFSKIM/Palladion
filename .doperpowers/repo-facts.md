@@ -87,10 +87,16 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_REQUIRE_GPU=1` on every GPU suite run by hand: without it a suite whose device doesn't open skips all of its
+    tests and exits 0. On Metal validation is asked for unless told otherwise, and then needs `MTL_DEBUG_LAYER=1` and
+    `MTL_SHADER_VALIDATION=1`; with `PALLADION_GPU_API_VALIDATION_ONLY=1` the first alone, which the lit view needs, since
+    the shader validation doubles a kernel's threadgroup memory past what Metal allows.
   - `PALLADION_MARKS=1`, for a hung GPU on Vulkan (`cpp/gpu`; Metal ignores it): as the stall watchdog
     ends the process it first prints, for each submission outstanding on the device, the dispatch, draw,
     copy or fill the device had not finished and its neighbours. Each of them then writes a timestamp, so
     set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
+  - `PALLADION_GPU_FIGURES=1`, for a slow kernel on Vulkan: a line for each pipeline built, with its registers
+    and what the driver spilled. `docs/gpu-figures.md` says how to read them and what to try.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -121,7 +127,8 @@ requirements and never relaxes a plan.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
   - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
-    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
+    (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
     `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
   - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
@@ -400,6 +407,11 @@ requirements and never relaxes a plan.
   directly. A benchmark that submits single GPU passes and waits between them adds `--hold-clocks`
   on an NVIDIA host: the driver lowers an idle GPU's clocks, and such passes then time up to ten
   times too slow.
+- A film's frames follow one another without a pause, and then the L4 meets its power limit (some
+  70 W) and lowers its clock to about 1.4 GHz whatever was asked for. So a film can take half again
+  as long as its single frames say, and a pass that does less work gains more there than one that
+  does the same work more at once. A claim about films comes from a whole film, with the card's
+  load, clock and power beside it.
 - A GPU job that is not timed goes to the L4 kept for those (`MACHINES.md`, above), through
   `~/bin/l4-run` there. It runs jobs side by side by the cores and memory they state, tells
   afterwards what a job used, and exits 75 when the card failed meanwhile, whosever program did

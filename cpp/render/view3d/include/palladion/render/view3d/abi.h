@@ -133,21 +133,34 @@ struct Addresses {  // addresses.slang's
 static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
-// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
+// images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
+// then its images in the order of their kinds, then its lines.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
-                                 // the shapes of those that take part of the draw away, with as many CutterPlaces
-  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
-  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
-  float scale, shift;            // which make its place in the colours of it
-  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
+  std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
+  std::uint32_t value;           // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
+  std::uint32_t bits;            // kHead...
+  std::uint32_t place[2];        // of the number, as floats: times the first and the second added is its place in the colours of it. Or,
+                                 // with kHeadScale, first the first record of a scale's colours; without a `value` the stride is then the
+                                 // coordinate before the model that it takes for its number
 };
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
+// take part of the draw away, whose shapes come after those with as many CutterPlaces; whether a scale gives its colour; from kHeadStride on how many words the
+// numbers are apart; and from kHeadLater on, 1 for the first kind of image after Cut, those of its images whose kind a look's flags
+// have no room for.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadStride = 8, kHeadLater = 16;
+inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
   std::uint64_t image, sampler;  // handles
+};
+struct SurfaceLayers {  // scene::SurfaceLayers, the sheen's colour as it is stated
+  float coat, coat_roughness, anisotropy, turn;
+  float sheen[3], sheen_roughness;
+  std::uint32_t pad[4];
 };
 struct SurfaceLines {  // after the images'
   float color[3], opacity;  // in linear light
@@ -168,7 +181,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);
@@ -195,11 +208,18 @@ inline constexpr std::uint32_t kPixelsSide = 8;
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
+  std::uint64_t lines;  // a LinesSeen, or 0
   std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
   std::uint64_t ow, s, edge, entity;
   std::uint64_t opaque_depth;  // where cards are read as pictures
 };
-static_assert(sizeof(Resolve) == 120);
+static_assert(sizeof(Resolve) == 128);
+// lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
+struct LinesSeen {
+  std::uint64_t light[2], more[2];  // handles
+  std::uint32_t pictures, pad;      // a bit for each that there is
+};
+static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
 // then an EdgeRing for each mesh and each formula's surface, and the tables of the look.

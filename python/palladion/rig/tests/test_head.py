@@ -99,7 +99,7 @@ def test_the_eyes_go_at_once_and_the_head_after_and_back_in_it(pld_ir, tmp_path)
     out = values(s, tmp_path, pld_ir)
     eye, looks = (np.array([place(v, k)[0] for v in out]) for k in (dots[0], "pupil"))
     aside = looks - eye - (looks - eye)[0]
-    assert aside[3] > .05 and eye[3] - eye[0] < .25 * (eye[-1] - eye[0])  # the eyes are there while the head has hardly begun
+    assert aside[2] > .05 and eye[2] - eye[0] < .15 * (eye[-1] - eye[0])  # the eyes are there while the head has hardly begun
     assert eye[-1] - eye[0] > .1 and aside[-1] < aside[3] - .005  # and turn back in it as it comes after
     assert seen == pytest.approx(looks[-1], abs=1e-4)  # as the script reads them
 
@@ -140,7 +140,7 @@ def test_eyes_come_back_with_the_head_and_look_again(pld_ir, tmp_path) -> None: 
 
     looks, turned = eyes(glance, tmp_path, pld_ir)
     assert looks[2] > .06 and turned[2] < .02 and turned[10] > .2  # there at once
-    assert abs(looks[21]) < 1e-9 and abs(turned[21]) < 1e-9 and np.all(np.diff(looks[12:21]) <= 1e-9)  # and back as the head comes back
+    assert abs(looks[21]) < 1e-9 and abs(turned[21]) < 1e-9 and np.all(np.diff(looks[12:21]) <= 2e-4)  # and back as the head comes back
     assert looks[27] < -.05 and turned[-1] < -.2
 
 

@@ -116,14 +116,14 @@ def pictured(scene, monkeypatch) -> list:
 
 
 def test_it_goes_on_with_what_the_object_turns_into(monkeypatch) -> None:
-    for turn, then in ((P.Transform, []), (P.ReplacementTransform, ["Circle"])):
+    for turn, then in ((P.Transform, []), (P.ReplacementTransform, ["Circle"])):  # a `Transform` changes the man himself
         scene, man, other = P.Scene(), P.Square(1, fill_opacity=1), P.Circle(1)
         shadow = P.CastShadow(man, P.ORIGIN)
         scene.add(shadow, man)
         scene.play(turn(man, other))
         scene.play((man if turn is P.Transform else other).animate.shift(P.LEFT), shadow.animate.set_color(P.RED))
         once = pictured(scene, monkeypatch)
-        assert sorted(once) == sorted(["Square", "Morph", *then] * 2)
+        assert sorted(once) == sorted(["Square", *then] * 2)
         assert len(shadow.node.children) == 2 and scene.to_wire() == scene.to_wire()
     scene, man = P.Scene(), P.Square(1, fill_opacity=1)
     scene.add(P.CastShadow(man, P.ORIGIN), man)

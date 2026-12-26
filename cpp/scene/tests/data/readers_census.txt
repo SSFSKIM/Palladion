@@ -3,10 +3,16 @@
 # hashes.cpp, bridge.cpp, finish.cpp and validate.cpp `.world` and `.world()` are the layers in the world, and read no node; so they are in frame_snapshot.cpp's run()
 # and in open.cpp (FrameLayers::world), and compare.cpp's are FrameDescription::world, compared for its entities. captures.cpp reads the view group's world and stroke scale, and the camera's
 # world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world. compose.cpp's are an OverlayHeader's, a step's and a layer's (laid_flat).
+# C3 (the change of shape): what makes a captured outline without its bake reads worlds (outline_capture.cpp, scene.cpp
+# place_of), and only an evaluator of the build does: a built package holds every bake. A warp's capture still reads none (E6).
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
+# C12 (lines in space): writer.cpp's Writer::lines reads stroke_width as W9 does a surface's, at the opening.
+# sent_light.cpp places every surface, lamp and camera of the scene itself, at the build alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 # C3 names: names.cpp and sight.cpp read the world transforms of the camera, of surfaces and of what a name leads to, at the build alone, from
-# evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there.
+# evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there. on_screen.cpp's two are the frame's camera and the view group, for what of a thing is on the screen.
+# C5 (schema 68): the camera's world and a surface's, as W9 has them, for whether the camera is in what shuts a space in; writer.cpp's
+# two are fields of a Closed3, which keeps one.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
 cpp/eval/src/color_range.cpp 0
@@ -19,12 +25,13 @@ cpp/eval/src/expr_path.cpp 0
 cpp/eval/src/expr_program.cpp 0
 cpp/eval/src/finish.cpp 1
 cpp/eval/src/frame_of.cpp 0
-cpp/eval/src/frame_snapshot.cpp 41
+cpp/eval/src/frame_snapshot.cpp 43
 cpp/eval/src/glyph_nodes.cpp 0
 cpp/eval/src/lattice_lines.cpp 0
 cpp/eval/src/lights.cpp 2
-cpp/eval/src/morph_bake.cpp 4
 cpp/eval/src/names.cpp 1
+cpp/eval/src/on_screen.cpp 2
+cpp/eval/src/outline_capture.cpp 2
 cpp/eval/src/path_ops.cpp 0
 cpp/eval/src/plot.cpp 0
 cpp/eval/src/polyline.h 0
@@ -32,8 +39,9 @@ cpp/eval/src/properties.cpp 1
 cpp/eval/src/range.cpp 25
 cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
-cpp/eval/src/scene.cpp 24
+cpp/eval/src/scene.cpp 28
 cpp/eval/src/scene_impl.h 3
+cpp/eval/src/sent_light.cpp 20
 cpp/eval/src/shown.h 1
 cpp/eval/src/sight.cpp 22
 cpp/eval/src/sight.h 0
@@ -45,13 +53,14 @@ cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
 cpp/eval/src/validate.cpp 12
+cpp/eval/src/view_scene.cpp 3
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 10
 cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 9
 cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 2
-cpp/scene/src/description.cpp 10
+cpp/scene/src/description.cpp 13
 cpp/scene/src/hashes.cpp 2
 cpp/scene/src/layers.cpp 3
 cpp/scene/src/leaf4.cpp 0
@@ -67,5 +76,5 @@ cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
 cpp/scene/src/view_forms.cpp 15
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 49
+cpp/scene/src/writer.cpp 53
 cpp/scene/src/writer.h 0

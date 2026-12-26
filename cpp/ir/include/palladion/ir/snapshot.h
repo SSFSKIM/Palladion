@@ -8,6 +8,7 @@
 #include <span>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::ir {
@@ -63,5 +64,7 @@ SnapshotChecks producer_snapshot_checks();
 /// radiance on all sides.
 std::unique_ptr<schema::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux);
 std::unique_ptr<schema::SkyLightT> even_sky(const std::array<float, 3>& radiance);
+/// What surfaces send on, as a snapshot has it.
+std::unique_ptr<schema::SentAroundT> sent_table(const SentAround& sent);
 
 }  // namespace palladion::ir

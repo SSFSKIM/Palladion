@@ -18,6 +18,7 @@
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
+//  - A build says what it would advise of a shader. A file that has a line `// advice: off` is as its author wants it.
 module shader;
 #include "palladion/light_colour.slang"
 
@@ -95,6 +96,11 @@ public float3 linear(float3 encoded) {
 // at(place) takes a place in the axes' own units, metres or degrees as the scene has them, and mixes the samples round it;
 // past the ends it goes on as the scene says. sample(index) is a sample itself. Both are of the frame's own moment. What
 // is steep (a colour, how much a gas glows) is worked out from the mixed numbers, not mixed itself.
+//
+// mean(place, width) is the mean over a cell that wide, in the axes' units: what a pixel wants that covers many places, or
+// they glitter as the camera moves. mean(place, right, down) takes the two sides of a cell that is longer than wide, as a
+// pixel of a floor far away is: how the place changes to the next pixel to the right and to the next one below. A field that
+// a shader makes has smaller copies of itself for it; of any other a few places are read, enough for a cell of four by four of them.
 public interface IFieldValue { static This of(float4 v); }
 public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
 public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
@@ -106,6 +112,7 @@ public struct Field1<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
     public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
     public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
+    public T mean(float place, float width) { return T.of(grid.mean<1>(float2(place, 0.0), float2(width, 0.0), float2(0.0))); }
     public property int count { get { return grid.count.x; } }
     public property float first { get { return grid.first.x; } }  // the place of sample 0
     public property float step { get { return grid.step.x; } }    // from one to the next
@@ -115,6 +122,8 @@ public struct Field2<T : IFieldValue> {
     public __init(FieldGrid grid) { this.grid = grid; }
     public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
     public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
+    public T mean(float2 place, float width) { return T.of(grid.mean<2>(place, float2(width, 0.0), float2(0.0, width))); }
+    public T mean(float2 place, float2 right, float2 down) { return T.of(grid.mean<2>(place, right, down)); }
     public property int2 count { get { return grid.count.xy; } }
     public property float2 first { get { return grid.first.xy; } }
     public property float2 step { get { return grid.step.xy; } }
@@ -154,7 +163,7 @@ public struct FieldGrid {
     }
 
     static const uint kMixed = 1u, kCubic = 2u, kFollowed = 3u;  // of the two lowest bits
-    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u;
+    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u, kCopied = 1u << 11;
     static const uint kNumbers = 0u;
 
     // Sample `i` of `n` along an axis, whose ends are the scene's to say: 0 keeps the end's, 1 runs back, 2 starts again.
@@ -197,6 +206,54 @@ public struct FieldGrid {
         }
         return o;
     }
+    // The same in level `l` of a texture's smaller copies (cpp/eval's tables.h GridCopies), 0 the numbers themselves.
+    static int before(int n, int l) {
+        const int whole = 2 << int(firstbithigh(uint(max(n - 1, 1))));
+        return whole - (2 * whole >> l);
+    }
+    float4 copied<let D : int>(Tex2D t, float2 place, uint kind, int l) {
+        const int2 n = ((count.xy - 1) >> l) + 1;
+        const int2 corner = l == 0 ? int2(0) : count.x >= count.y ? int2(before(count.x, l), count.y) : int2(count.x, before(count.y, l));
+        const float2 q = (clamp(place, -1e9, 1e9) + 0.5) / float(1 << l) - 0.5;
+        const float2 low = floor((kind & kNearest) != 0u ? q + 0.5 : q), w = q - low;
+        const uint pastX = form >> 5 & 3u, pastY = form >> 7 & 3u;
+        const int2 a = corner + int2(within(int(low.x), n.x, pastX), D > 1 ? within(int(low.y), n.y, pastY) : 0);
+        const float4 v = weighed(t.Load(int3(a, 0)), kind);
+        if ((kind & kNearest) != 0u) return v;
+        const int2 b = corner + int2(within(int(low.x) + 1, n.x, pastX), D > 1 ? within(int(low.y) + 1, n.y, pastY) : 0);
+        float4 o = between(v, weighed(t.Load(int3(b.x, a.y, 0)), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(t.Load(int3(a.x, b.y, 0)), kind), weighed(t.Load(int3(b, 0)), kind), w.x), w.y);
+        return o;
+    }
+    static const int kMostProbes = 8, kSide = 4;
+    [ForceInline] float4 mean<let D : int>(float2 place, float2 right, float2 down) {
+        const float2 q = (place - first.xy) / step.xy, r = right / step.xy, d = down / step.xy;
+        const float x = length(r), y = length(d), longer = max(x, y);
+        if (!(longer > 1.0)) return at<D>(float3(place, 0.0));
+        float4 all = 0.0;
+        if ((form & kCopied) == 0u) {
+            const int across = clamp(int(ceil(x)), 1, kSide), below = clamp(int(ceil(y)), 1, kSide);
+            for (int j = 0; j < kSide && j < below; ++j)
+                for (int i = 0; i < kSide && i < across; ++i)
+                    all += weighed(atSamples<D>(float3(q + r * ((float(i) + 0.5) / float(across) - 0.5) + d * ((float(j) + 0.5) / float(below) - 0.5), 0.0)), form);
+            all /= float(across * below);
+            if ((form & kLight) != 0u) all.rgb /= all.a > 0.0 ? all.a : 1.0;
+            return all;
+        }
+        // Probes one after another along the longer side, each as wide as the other.
+        const float shorter = D > 1 ? max(min(x, y), 1.0) : longer;
+        const float2 along = x >= y ? r : d;
+        const int probes = clamp(int(ceil(longer / shorter - 0.1)), 1, kMostProbes);
+        const int last = int(firstbithigh(uint(max(count.x, count.y) - 1))) + 1;
+        const float level = clamp(log2(max(shorter, longer / float(probes))), 0.0, float(last));
+        const int low = min(int(level), last - 1);
+        const float w = (form & kNearest) != 0u ? floor(level - float(low) + 0.5) : level - float(low);
+        for (int i = 0; i < kMostProbes && i < probes; ++i) {
+            const float2 p = q + along * ((float(i) + 0.5) / float(probes) - 0.5);
+            all += between(copied<D>(now, p, form, low), copied<D>(now, p, form, low + 1), w);
+        }
+        return told(all / float(probes));
+    }
     float4 told(float4 v) {
         if ((form & kLight) != 0u) v.rgb /= v.a > 0.0 ? v.a : 1.0;
         if ((form & kEncoded) != 0u) v.rgb = linear(v.rgb);
@@ -228,11 +285,19 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
-            const float4 y = weighed(load<D>(next, i), form);
-            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+            float4 y = weighed(load<D>(next, i), form);
+            float4 a = 0.0, b = 0.0;
+            if (mode != kMixed) {
+                a = load<D>(from, i);
+                b = load<D>(to, i);
+            }
+            if (mode == kFollowed) {
+                v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);
+                y = mixed<D>(next, float3(i) + b.xyz * ((1.0 - share) * seconds) / step, form);
+            }
+            v = mode == kCubic ? curved(v, y, a, b) : between(v, y, share);
         }
         return told(v);
     }
@@ -423,6 +488,21 @@ public struct PaintPoint {
     public float along, length, width, across;
     public float2 alongStep, acrossStep;
 
+    // For the engine: of a fill.
+    public __init(float2 position, float2 positionX, float2 positionY, float2 box, float2 boxX, float2 boxY) {
+        this.position = position;
+        this.positionX = positionX;
+        this.positionY = positionY;
+        this.box = box;
+        this.boxX = boxX;
+        this.boxY = boxY;
+        this.along = this.length = this.width = this.across = 0.0;
+        this.alongStep = this.acrossStep = float2(0.0);
+    }
+    // The side of the area that a pixel covers, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    public property float step {
+        get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); }  // `length` is a stroke's here
+    }
     // A picture that fills the box upright, filtered to what the pixel covers.
     public float4 sample(Tex2D texture, Sampler sampler) {
         return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
@@ -430,8 +510,9 @@ public struct PaintPoint {
 }
 public static const uint kReadsStroke = 16u;
 
-// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
-// kReadsStroke or 0.
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. [Color] fields arrive
+// sRGB-encoded too, and so do a [Color] Tex2D's and a column's of colours: linear() and encoded() lead to light and back.
+// `reads` is kReadsStroke or 0; a paint that asks for the first is refused until strokes tell it.
 public interface IPaint {
     associatedtype Params;
     static const uint reads;
@@ -472,7 +553,7 @@ public struct MaterialPoint {
     public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
                                                    // width that is a share of it looks alike near and far, in a preview and a master
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
-    // mirrors; a hand of 0 where the mesh has none.
+    // mirrors; its triangle's own where the mesh has none, and a hand of 0 where its (u, v) say no way.
     public float4 tangent;
     public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
                                                    // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
@@ -489,22 +570,11 @@ public struct MaterialPoint {
         return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
-    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
     // its strength. The map belongs to the front: from behind, what rises there sinks.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
-        float3 t = tangent.xyz, b;
-        if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
-        else {
-            // As a mesh's tangents are made (MikkTSpace): t where u alone rises, b square to it on falling v's side.
-            const float turn = uvX.x * uvY.y - uvX.y * uvY.x < 0.0 ? -1.0 : 1.0;
-            t = (positionX * uvY.y - positionY * uvX.y) * turn;
-            t -= normal * dot(normal, t);
-            const float size = dot(t, t);
-            t *= size > 0.0 ? rsqrt(size) : 0.0;
-            b = cross(normal, t);
-            if (dot(b, positionY * uvX.x - positionX * uvY.x) * turn > 0.0) b = -b;
-        }
+        const float3 t = tangent.xyz, b = cross(normal * side, t) * tangent.w;
         SpreadNormal o;
         const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;
         o.direction = dot(turned, turned) > 1e-12 ? turned : normal;
