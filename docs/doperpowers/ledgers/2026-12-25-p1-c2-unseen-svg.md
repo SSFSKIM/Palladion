@@ -6,7 +6,9 @@
 
 **Answer, first round.** 23 of 30 are the picture the browser shows. Two are not because of a thing the importer refuses (u06, u17), and five because their text is in another typeface (u07, u10, u13, u21, u27).
 
-**Build judged.** `origin/c2/freeze`, 70fcff0cc3, on Vulkan (an NVIDIA L4). The browser's pictures are Chrome's, on `mini`.
+**Answer, second round.** 29 of 30. The seven that failed pass, and so do six of the seven new files in their places. The seventh, s11, is not the same picture: its glow, `mix-blend-mode: plus-lighter`, is missing over the white page.
+
+**Builds judged.** First round: `origin/c2/freeze`, 70fcff0cc3. Second round: `origin/c2/joined`, 4a9dde6e49. Both on Vulkan (an NVIDIA L4). The browser's pictures are Chrome's, on `mini`.
 
 ## The files
 
@@ -115,9 +117,45 @@ Fixed, with their digests, before the first of them went through the importer (t
 
 - **u06, a filter in a mask.** Illustrator writes an opacity mask as an image whose colours a `feColorMatrix` turns to their negatives. The filter is refused, and the ring behind the mask comes out even and in full.
 - **u17, `mix-blend-mode: color`.** The refused group is a pale blue at 0.6 over the whole globe.
-- **u07, u10, u13, u21, u27, the typeface.** None of these files holds its typeface and neither side has it, so each takes another. Chrome takes Times where the file names nothing else (u07, u10, u13, u27) and Helvetica for `sans-serif` (u21). The importer goes by the name (`fonts.rs`): an unknown one is Noto Sans, or Noto Serif or Noto Sans Mono if a word in it says so. "Libertine" says nothing to it, though it is a face with serifs (u10). Noto Sans is wider than what either the file or the browser uses, so labels overrun their boxes (u21, u27). An author who has the face installed sees a third picture, which neither side shows.
+- **u07, u10, u13, u21, u27, the typeface.** None of these files holds its typeface and neither side has it, so each takes another. Chrome takes Times where the file names nothing else (u07, u10, u13, u27) and Helvetica for `sans-serif` (u21). The importer goes by the name (`fonts.rs`): an unknown one is Noto Sans, or Noto Serif or Noto Sans Mono if a word in it says so. "Libertine" says nothing to it, though it is a face with serifs (u10, "inkscape.org"; the "1.3" is in Foxlite Script). Noto Sans is wider than what either the file or the browser uses, so labels overrun their boxes (u21, u27). An author who has the face installed sees a third picture, which neither side shows.
 
 ### Not the importer's
 
 - The film keeps colour at half the resolution, so a coloured line one pixel wide has a faint fringe when enlarged (u03, u28). Lightness agrees to within a pixel everywhere outside text.
 - In u10 the words "inkscape.org", 5 % off white on white, are smeared past reading by the film's compression at `master-1080p`. In Chrome they are barely visible.
+
+## Second round: 4a9dde6e49
+
+**How.** As in the first round, all on one build: the seven that failed, the next unseen files in their places, and the other 23. A typeface that is neither in the file nor on the machine is a named limit (the design session's ruling): a file whose only difference is that passes if no text runs over anything and the importer says which face it put for which.
+
+**Drawn on the card.** The encoder's report now says how many frames and draws the processor did (`processor_frames`, `processor_draws`): none, in all 38 films.
+
+**Seconds** are higher than in the first round because the machine did other sessions' work beside it. u06 ran first, on a cold build.
+
+| file | is it the same picture? | what the importer said it could not carry | shapes | seconds | script | encoding |
+|---|---|---|---|---|---|---|
+| u06-archaea-cell | same: the halo fades to white and the ring inside the wall is white; tones within 3 of 255 | Times New Roman set in Liberation Serif; metadata | 422 | 22.5 | 8.25 | 12.43 |
+| u07-population-pyramid | passes under the limit: the title is Liberation Sans, in Chrome Times; it runs over nothing | Virgil set in Liberation Sans; `@font-face` from outside | 54 | 7.1 | 3.76 | 2.21 |
+| u10-about-screen | passes under the limit: "1.3" is Liberation Sans, in Chrome Times; it runs over nothing | Foxlite Script set in Liberation Sans, Linux Libertine Display O in Liberation Serif; mesh gradients and their script, as before | 295 | 6.8 | 4.98 | 0.17 |
+| u13-runner | passes under the limit: labels are DejaVu Sans, which is as wide as the face named, and numbers DejaVu Sans Mono, which is the face named; in Chrome Times | Bitstream Vera Sans set in DejaVu Sans | 357 | 7.0 | 5.13 | 0.1 |
+| u17-globe | same: the land is within 4 of 255 |  | 20 | 5.0 | 3.77 | 0.08 |
+| u21-microbit | same: every label begins and ends where it does in Chrome | GT Walsheim and Helvetica set in Liberation Sans; `flowRoot`, `shape-inside` | 203 | 6.2 | 4.63 | 0.09 |
+| u27-cpu-cluster | passes under the limit: the labels are Carlito, which is as wide as the face named, and fit their boxes; in Chrome Times, whose "Control-Status" touches its box | Calibri set in Carlito | 124 | 5.0 | 3.72 | 0.1 |
+| s04-animal-cell | same (for u06) | Times New Roman set in Liberation Serif; metadata | 849 | 11.4 | 9.29 | 0.18 |
+| s05-dna-coil | same (for u07) |  | 349 | 4.9 | 3.56 | 0.06 |
+| s01-creature | same (for u10) |  | 40 | 4.6 | 3.4 | 0.05 |
+| s09-warships | same but for the labels' typeface, DejaVu Sans, which is as wide as the face named; in Chrome Times (for u13). The small dark fish in the seas are fainter: that is the film's compression, not the drawing (below) | Bitstream Vera Sans set in DejaVu Sans; gradients that paint nothing | 2,175 | 15.0 | 10.26 | 0.71 |
+| s11-dots | **not the same: the glow over the horizon is missing** (for u17). In Chrome it lies as a rosy veil over the whole width, (209, 188, 177) at its left; here the page shows through white, (255, 246, 235) | `plus-lighter` on a group (line 302): “adds light, and no alpha where nothing lies below” | 292 | 5.6 | 3.84 | 0.19 |
+| s13-vectors | same (for u21) |  | 59 | 4.7 | 3.43 | 0.05 |
+| s02-pied-piper | same (for u27) |  | 3,138 | 6.6 | 4.68 | 0.14 |
+| s12-crossing | same (for s11, once that is mended). Chrome shows pale hairlines between touching shapes, Palladion none |  | 622 | 1.8 | 0.75 | 0.59 |
+
+**The other 23** are the same pictures as in the first round. The upper half of every frame is identical to the bit. The lower half is only compressed anew, because the encoder now makes a frame in two parts: it is as close to Chrome's as before, and where the parts meet (line 576) nothing shows.
+
+### What is wrong
+
+- **s11, `mix-blend-mode: plus-lighter`.** The group adds its light, but not its alpha, where the file has drawn nothing yet. A browser adds both, so over an empty part of the page the group is an ordinary half-transparent veil. Here it is light added to the white behind the drawing, which can't get lighter.
+
+### Not the importer's
+
+- In s09, small dark fish come out 7 of 255 below the water around them, and faint edges in the seas go soft. An uncompressed picture of the same frame (`--at 0`) has them at 9 (in Chrome 10). The film stands still, and its last frame is no better than its first: 64 kB go to the first frame and 52 bytes to each later one. So `master-1080p` leaves a picture that stands still as soft as its first frame came out. The same smears "inkscape.org" in u10.

@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import palladion as pl
+from palladion.core import Light
 from palladion.core.shaders import source_bytes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -287,3 +288,48 @@ def test_a_source_has_the_bytes_the_daemon_writes_for_a_file_that_was_saved():
     files = (("look.slang", "import noise.cells;\n"), ("noise/cells.slang", "// \u00e9\n"))
     assert hashlib.sha256(source_bytes(files)).hexdigest() == \
         "bf4aab87885ee8cce308861d0a9f48c4d987b7d9bc0c70abb2048b6a0ad51e1d"
+
+
+NAMED = """import palladion.shader;
+struct Other : IFrameEffect { struct Params { float reach_unit; }; };
+struct Look : %s {
+    // float key;
+    struct Params {
+        [Color] float3 ink; [Range(0.0, 2.0)] float %s;  // lamps
+    };
+};
+"""
+
+
+@pytest.mark.parametrize("make, point, words", [
+    (pl.ShaderEffect, "IFrameFilter", ["reach", "reach_unit", "key"]), (pl.ShaderMaterial, "IPaintedSurface", ["lamps", "key"]),
+    (pl.ShaderTexture, "IDataTexel", ["key"])])
+def test_a_field_may_bear_the_name_of_a_word_of_the_engines(tmp_path, make, point, words):
+    size = {"size": (8, 8)} if make is pl.ShaderTexture else {}
+    for word in words:
+        file = tmp_path / f"{word}.slang"
+        file.write_text(NAMED % (point, f"{word}[2]" if word == "lamps" else word))
+        value = (.25, .5) if word == "lamps" else .25
+        it = make(file, "Look", ink=pl.RED, **size, **{word: value})
+        held = lambda of: tuple(of.fields[word][0].node.base("value"))[:2]  # noqa: E731
+        first = value if word == "lamps" else (value, 0)
+        assert set(it.fields) == {"ink", word} and held(it) == first and it.node.key is None and not getattr(it.node, "lamps", ())
+        # Beside a field that `values` gives, the word is the engine's.
+        ours = {"reach": 2, "reach_unit": "pixels", "key": "wall", "lamps": Light(kind="directional")}[word]
+        both = make(file, "Look", ink=pl.RED, values={word: value}, **size, **{word: ours})
+        assert held(both) == first
+        assert {"reach": lambda: both._reaches and not it._reaches, "reach_unit": lambda: both.node.reach_unit != it.node.reach_unit, "key": lambda: both.node.key == "wall",
+                "lamps": lambda: both.node.lamps == (ours,)}[word]()
+
+
+def test_a_word_that_is_no_field_stays_the_engines_and_the_two_are_told_apart(tmp_path):
+    file = tmp_path / "look.slang"
+    file.write_text(NAMED % ("IPaintedSurface", "lamps"))
+    sun = Light(kind="directional")
+    with pytest.raises(TypeError, match=r"declares a field `lamps` of its own.*values=\{'lamps': ...\}"):
+        pl.ShaderMaterial(file, "Look", ink=pl.RED, lamps=sun)
+    assert pl.ShaderMaterial(file, "Look", ink=pl.RED, lamps=.5, key="wall").node.key == "wall"  # a comment declares nothing
+    file.write_text(NAMED % ("IDataTexel", "size"))
+    with pytest.raises(ValueError, match="declares a field `size` too"):
+        pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED)
+    assert pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED, values={"size": .5}).node.size == (8, 8)

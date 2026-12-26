@@ -1,6 +1,6 @@
 # What is inside a body
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **settled in its shape: `C5-cut-open`, `C12-package-shaders`, `C12-densities` and `3d-light` have agreed. The words are `C3`'s, to come. `C5-cut-open` takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **settled in its shape: `C5-cut-open`, `C12-package-shaders`, `C12-densities` and `3d-light` have agreed. The words are `C3`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): `inside=`, `P.Matter`, `P.ShaderMatter`, `depth_at`. `C5-cut-open` takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
 
 ## What it is for
 
@@ -38,16 +38,18 @@ One author said every hollow twice, as a shape and as a distance. A leaf answers
 ```
 // Surface: inside:uint = 4294967295        // an Inside; of a surface that states `body`
 
-/// What a body is made of, by place. A definition. Formulas of Param 0 to 2, the place in the body's own space at rest, or a
-/// Shader of point Matter in place of them all.
+/// What a body is made of, by place. A definition. The three values hold for the whole body and may change in time;
+/// by place they come from a Shader of point Matter, and what that does not give stays as it is stated here.
 table Inside {
-  color:ExprRef (id: 0);     // 3, linear; absent: CutColor, or the skin's BaseColor
+  color:ExprRef (id: 0);     // 3, linear, of time and reads, as the next two; absent: CutColor, or the skin's BaseColor
   way:ExprRef (id: 1);       // 1 or 3, metres of the body at rest; absent: 0, opaque
   light:ExprRef (id: 2);     // 3: with a way, sent by each metre at rest; opaque: as Emission
   shader:uint = 4294967295 (id: 3);
   forward:double = 0 (id: 4);  // how far what is thrown on keeps its direction, the light page's g: 0 to all sides alike; a cloud or
                              // milk .84, tissue .8 where its way is given as measured. One for the body: it decides how far light
                              // gets in (`C12-densities`)
+  finest:double = 0 (id: 5);   // with a shader of the author's own: the shortest way, in metres of the body at rest, on which what it
+                             // says changes; 0: a 64th of the body's longest side. Of a formula never stated: its ranges say it
 }
 // ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
                             // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
@@ -55,16 +57,20 @@ table Inside {
 // ExprOp Depth             // `index`: which body; `args`: the place
 ```
 
+**One form for whoever asks** (`C5-cut-open`, 2026-12-26). A cut face, a march, wandering light and a clear solid all call one function, a type of point `Matter`; none of them has a second road for formulas. A formula of the place is a type too: the engine brings one `Matter` whose colour, way and light are [formulas handed to a shader](2026-12-25-data-from-data.md#a-rule-said-once), and `inside=lambda x, y, z: ...` names it. The formula stays in the package as the expression that it is, and the build writes its Slang, by the same rules as for a surface's kernel. So no second translator of formulas stands in the SDK, whose numbers could differ from the first one's; and the processor still reads the formula, which is asked for by the exact renderer, by the bounds of the way that a march steps by, and by whoever has to know whether an inside changes in time. A leaf `Depth` of the body itself is `at.depth` there.
+
 *An author gets words and no arithmetic.* "This tint after this length" is colour 0 and way −t / ln T; a cloudy glass is said by what a metre swallows and what it turns aside; skin, wax, milk and jade are named materials that carry their colour, way and `forward`. The SDK works the numbers out. (A field for how cloudy a thing is stood here first. Beside the colour it broke what the colour promises for every value but 1: `3d-light`.)
 
 *`Matter` is a function that others are compiled with* and no kernel of its own, since four kernels ask it; whoever asks passes the width. `at.depth` costs nothing to a type that doesn't read it, so rust or wax states no hollow a second time in Slang (`C12-package-shaders`).
+
+*A march steps by half of `finest`,* or by what a pixel sees where that is larger, and finds nothing finer: a thin layer that nobody announced is met in one pixel and missed in the next (`C12-densities`, 2026-12-26). It stands beside the shader and not among its `Params`, which are the author's own. How much light a metre takes at the most is not asked for: the march has it from its own steps, and a shader that is empty in most places is given a smaller body. A cut face and the exact line, which ask at places and not along a way, don't read it.
 
 *Which place is at rest.* Of a body that moves as one, or is moved by a [bending](2026-12-25-bending.md), it is known everywhere. Of one whose skin alone is posed (a figure, samples), it is known for a cutter that goes along with it: the cut is made at rest, and the face is posed with the skin. For a cutter that stands in the scene and sweeps through such a body, `C5-cut-open` proposes (2026-12-25, tried in step 2, judged in motion): every point of the cut's outline lies on an edge of the skin, whose two ends say its place at rest, and the places inside the face are filled in smoothly from the outline. In a stiff pose that is exact, and where the body bends the natural guess. If it doesn't hold up, the face takes the place now, and the build says so.
 
 ## In steps
 
-1. **A cut face wears its body's own material** at its own place, and the material is told that this is a cut (`at.cut`): layers of rock, wood, marble, a skin over flesh, from an author's shader as it is today. No record. `C5-cut-open`.
-2. `Inside` for opaque bodies, by formula and shader, and `Depth`. `C5-cut-open`, the shader's point `C12-package-shaders`.
+1. (built on `c5/inside`, 2026-12-26) **A cut face wears its body's own material** at its own place, and the material is told that this is a cut (`at.cut`): layers of rock, wood, marble, a skin over flesh, from an author's shader as it is today. No record. `C5-cut-open`.
+2. `Inside` for opaque bodies: values for the whole body and an author's shader first, by formula as soon as a shader's field may be one; and `Depth`. `C5-cut-open`; the point `Matter` and a formula as a field, `C12-package-shaders`.
 3. The march between a mesh's skins, with whatever stands inside: `C12-densities`, on the form that clouds and authors' bodies have.
 4. Light that wanders, and clear solids, by place: `3d-light`. Until then they take the numbers of the place that is seen. The scatter study's fields become `Inside`.
 

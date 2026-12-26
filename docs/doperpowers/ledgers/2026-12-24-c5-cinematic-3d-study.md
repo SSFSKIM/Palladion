@@ -128,7 +128,7 @@ Milliseconds of GPU a frame on an L4 at 1080p with blur unless said otherwise. *
 | **The Earth**, one call a frame | under 1 s, 45 to 160 ms of it drawing, L40S (S) | |
 | **The clock**, `main` / with soft shadows | 212 / 177 to 254 (S) | |
 | **The apprentice**, 5 M triangles of hair and cloth | 600, L40S (S) | |
-| **The storm**, 3.8 M triangles anew each frame | 6,300; 900 with one shutter step, L40S (S). Found since: the processor read whole tables to bound the shape, and eight copies didn't fit the card. A stand-in with 8.3 M triangles then takes 49 with the shutter open (`gpu-driven-rendering`, `c12/n4-dense-shapes`). The storm itself is drawn there with two moments in place of eight: in motion they can't be told apart; its time on an L4 is still to be taken | 30 (A) |
+| **The storm**, 3.8 M triangles anew each frame | 6,300; 900 with one shutter step, L40S (S). Found since: the processor read whole tables to bound the shape, and eight copies didn't fit the card. A stand-in with 8.3 M triangles then takes 49 with the shutter open (`gpu-driven-rendering`, `c12/n4-dense-shapes`). The storm itself is drawn there with two moments in place of eight: in motion they can't be told apart. On an L4 with nothing beside it (M), 1080p: **253 for the large still, 194 a frame in the clip with the shutter open, 130 and 99 with one step**; of the 253 the lamps take 136, the sky's light 44, the sea's shape 27 | 30 (A) |
 | The same five as targets in Cycles, L40S | 8,000 to 50,000 (S) | |
 
 ## What to build, in this order

@@ -386,6 +386,37 @@ TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
   found(checked_says(effect("const float v = sqrt(-p.x);\n return v > 0.5 ? c : c * 0.5;")), "compares or clamps what is no number", 6);
 }
 
+TEST(Shaderc, AValueNeverSetIsRefusedWhereAnythingHangsOnIt) {
+  const std::string never = "reads a value that was never set", always = never + ", wherever it comes to this line\n", once = never + " (at pixel 320, 180 of 640 x 360, on the colour (0, 0, 0, 1))\n";
+  // Two parts of a colour are used, and the compiler leaves the third unset: through a function of the shader's, and the bool3
+  // that linear() and encoded() choose by.
+  const std::string part = "float4 part(float4 c, float x) {\n float4 d = saturate(c);\n d.rgb += clamp(x, -0.05, 0.05);\n return float4(saturate(d.rgb), d.a);\n}\n";
+  EXPECT_EQ(checked_says(effect("const float3 e = encoded(linear(part(c, p.x).rgb));\n return float4(e.r, e.g, 0.0, 1.0);", "float x;", part)), "");
+  // The shader's own vector, whose blue is set for some pixels or none.
+  const std::string half = "float3 part(float x, bool blue) {\n float3 v;\n v.x = x;\n v.y = x * 0.5;\n if (blue) v.z = 0.1;\n return v * 0.5;\n}\n";
+  const auto says = [&](const std::string& body, const std::string& outside = "") { return checked_says(effect(body, "float x; Tex2D t; Sampler s;", outside)); };
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, false));\n return float4(e.rg, 0.0, 1.0);", half), "");
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, at.pixel.x < 300));\n return float4(e.rg, 0.0, 1.0);", half), "");
+  // Blue is used: told in the function, where it is first computed with, and not where the result is returned.
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, false));\n return float4(e, 1.0);", half), "does not compile: look.slang:7: " + always);
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, at.pixel.x < 300));\n return float4(e, 1.0);", half), "look.slang:7: " + once);
+  // What is returned, a branch, an element's number, a place in a texture.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(v, 1.0);"), "does not compile: look.slang:7: " + always);
+  EXPECT_EQ(says("float v; if (at.pixel.x < 300) v = p.x;\n return float4(v);"), "look.slang:6: " + once);
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n if (v.y > 0.5) return c * 0.5;\n return c;"), "does not compile: look.slang:6: " + always);
+  EXPECT_EQ(says("float2 v; v.x = p.x;\n return p.t.SampleLevel(p.s, v, 0.0);"), "does not compile: look.slang:6: " + always);
+  const std::string element = says("const float w[2] = { 0.1, p.x }; int k[2]; k[0] = 1; if (at.pixel.x < 300) k[1] = 0;\n return c * w[k[at.pixel.y % 2]];");
+  EXPECT_TRUE(element.starts_with("look.slang:6: " + never + " (at pixel ")) << element;
+  // All of a vector is in its length, and not in each part of a cross product.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(saturate(cross(v, c.rgb).z), 0.0, 0.0, 1.0);"), "");
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(normalize(v).x, 0.0, 0.0, 1.0);"), "does not compile: look.slang:7: " + always);
+  // A truth that settles it without the others; where none does, it hangs on them.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return any(v > p.x - 1.0) ? c : c * 0.5;"), "");
+  const std::string every = says("float3 v; v.x = p.x;\n v.y = c.x;\n return all(v > p.x - 1.0) ? c : c * 0.5;");
+  EXPECT_TRUE(every.starts_with("look.slang:7: " + never + " (at pixel 0, 0 of 640 x 360, on the colour (1, 1, 1, 1))")) << every;
+  EXPECT_EQ(says("float3 v; const bool set = at.pixel.x < 300; if (set) v = c.rgb * p.x;\n return set && v.x > 0.5 ? c : c * 0.5;"), "");
+}
+
 TEST(Shaderc, AFileIsToldByItsPath) {
   // Two files of one name, and one named as the engine's module is.
   wire::RequestT q = compile("import palladion.shader;\nimport a.shader;\nimport b.shader;\nstruct E : IFrameEffect {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return first(c) * second(p.x); }\n};\n", "E");
