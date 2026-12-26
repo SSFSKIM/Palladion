@@ -39,7 +39,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader"}},
-      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high", "scale"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
@@ -66,7 +66,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish", "ColorScale",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
@@ -78,7 +78,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
         "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime", "Strength", "Shade",
-        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure"}},
+        "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure", "ScaleRange"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }

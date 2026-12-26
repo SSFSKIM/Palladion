@@ -1930,7 +1930,7 @@ bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
     const auto f32s = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     out->interpolation = scale->interpolation();
     for (const ColourScale::Stop& s : scale->stops()) out->stops.push_back({float(s.place), f32s(s.colour)});
-    out->scale.emplace(scale->spacing() == S::ScaleSpacing::Ratio, scale->none() ? std::optional(f32s(*scale->none())) : std::nullopt);
+    out->scale = scale;
   }
   for (std::uint32_t k = 0; c.palette() && k < c.palette()->size(); ++k)
     if (const S::PaletteStop* s = c.palette()->Get(k)) out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});

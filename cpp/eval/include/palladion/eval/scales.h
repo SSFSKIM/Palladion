@@ -33,8 +33,19 @@ class ColourScale {
   /// The colour where a value has none; nothing where such a value has no colour either.
   const std::optional<std::array<double, 3>>& none() const { return none_; }
 
-  /// How far `v` lies from `low` to `high`, from 0 to 1; not a number where that is none.
+  /// Whether numbers have a place in the range from `low` to `high`: its ends are numbers, and by ratio on one side of 0.
+  bool spans(double low, double high) const;
+  /// How far `v` lies from `low` to `high`, from 0 to 1; not a number where that is none, or `v` larger than kMost.
   double place(double v, double low, double high) const;
+  /// The number that `stop` is at where the range is from `low` to `high`, in the 32 bits that every reader of a scale
+  /// compares numbers in. A number there belongs to the side of the greater ones: it has reached the stop, with the range
+  /// rising, where in 32 bits it is that or more, and with the range falling where it is less. So a number that an author
+  /// puts a colour at has that colour whoever reads it, and none works out the comparison along another way, whose last bit
+  /// may differ.
+  float edge(std::size_t stop, double low, double high) const;
+  /// The colour of a number and its opacity, as at() has them, by the last stop it has reached.
+  std::array<double, 4> colour(double v, double low, double high, std::array<double, 4>* slope = nullptr) const;
+  static constexpr double kMost = 1e30;  // a number larger than this is none
   /// The colour at a place, encoded, and its opacity: not a number and 0 where the place is none and the scale has no
   /// colour for that. With `slope`, how fast the colour changes with the place, after a place that two colours meet at.
   std::array<double, 4> at(double place, std::array<double, 4>* slope = nullptr) const;
@@ -42,6 +53,9 @@ class ColourScale {
   const ir::Hash& key() const { return key_; }
 
  private:
+  std::array<double, 4> part(std::size_t stop, double t, std::array<double, 4>* slope) const;
+  std::array<double, 4> of_none() const;
+
   std::vector<Stop> stops_;
   std::vector<StopColours> between_;  // from each stop to the one after it, the last to itself
   schema::Interpolation interpolation_;
@@ -61,7 +75,9 @@ struct ScaleReading {
 bool check_scales(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// `graph` with every ScaleColor written out in operations that read nothing, `outputs` renumbered in it: what a kernel
-/// runs, which has no scales. The same values as the leaf's, but for the last bits.
-Graph without_scales(const Graph& graph, std::span<std::uint32_t> outputs);
+/// runs, which has no scales. The same values as the leaf's, but for the last bits. `ahead` gets the nodes of the result
+/// that say where a scale's edges lie at the moment, which its range decides alone: worked out in 64 bits and handed to the
+/// kernel, whose own 32 would miss the numbers that an author puts them at.
+Graph without_scales(const Graph& graph, std::span<std::uint32_t> outputs, std::vector<std::uint32_t>* ahead = nullptr);
 
 }  // namespace palladion::eval

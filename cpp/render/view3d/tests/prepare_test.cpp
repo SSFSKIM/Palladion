@@ -150,9 +150,9 @@ TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
   scene::Draw3 d;
   d.model = {identity};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
-  d.color_by->scale = scene::ValueColor::Scale{};
+  d.color_by->scale = scene::ValueColor::Scale{false, false, {}, {-2, 2, 6}};
   b.draw3(d);
-  d.color_by->value = schema::SurfaceValue::X, d.color_by->high = 9;  // another range: the same colours
+  d.color_by->value = schema::SurfaceValue::X;  // another number: the same colours
   b.draw3(d);
   d.color_by->scale->none = {1, 0, 1};
   b.draw3(d);
@@ -168,7 +168,7 @@ TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
   for (uint32_t i = 0; i < 3; ++i) EXPECT_FALSE(p.list->flags[i] & kFlagColoured) << i;
   const auto entry = [&](uint32_t e) { return std::span(p.records[p.images[0].scale + e / 4].mvp + 4 * (e % 4), 4); };
   EXPECT_EQ(entry(0)[0], 3);
-  EXPECT_EQ(entry(4)[0], .5f);
+  EXPECT_EQ(entry(4)[0], 2);
   EXPECT_EQ(entry(4)[2], 1);
 }
 

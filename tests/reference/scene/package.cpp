@@ -549,6 +549,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
@@ -613,6 +614,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
+        if (surface.color_by() && surface.color_by()->scale() != UINT32_MAX) not_drawn("surface with the colours of a scale");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;

@@ -995,11 +995,13 @@ TEST(SceneHashes, AScalesReadingIsHashed) {
   World w;
   Draw3 d = w.k;
   d.color_by = ValueColor{S::SurfaceValue::X, 1, 10, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false)};
-  Draw3 even = d, ratio = d, other = d;
-  even.color_by->scale = ValueColor::Scale{};
-  ratio.color_by->scale = ValueColor::Scale{true, {}};
-  other.color_by->scale = ValueColor::Scale{false, {1, 0, 0}};
-  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other)};
+  Draw3 even = d, ratio = d, other = d, falls = d, moved = d;
+  even.color_by->scale = ValueColor::Scale{false, false, {}, {1, 10}};
+  ratio.color_by->scale = ValueColor::Scale{true, false, {}, {1, 10}};
+  other.color_by->scale = ValueColor::Scale{false, false, {1, 0, 0}, {1, 10}};
+  falls.color_by->scale = ValueColor::Scale{false, true, {}, {1, 10}};
+  moved.color_by->scale = ValueColor::Scale{false, false, {}, {1, 11}};
+  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other), draw3_hash(falls), draw3_hash(moved)};
   for (std::size_t i = 0; i < all.size(); ++i)
     for (std::size_t k = 0; k < i; ++k) EXPECT_NE(all[i], all[k]) << i << " " << k;
 }

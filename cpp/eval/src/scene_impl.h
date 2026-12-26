@@ -38,6 +38,7 @@
 #include "palladion/eval/plot.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/scales.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
@@ -546,12 +547,8 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
     std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
-    /// Of a ColorScale: `low` and `high` are then its ScaleRange now, by NodePrep::shader_values.
-    struct Scale {
-      bool ratio = false;
-      std::optional<std::array<float, 3>> none;  // sRGB-encoded, of what has no value; nothing for the surface's own
-    };
-    std::optional<Scale> scale;
+    /// Its ColorScale, or none: `low` and `high` are then the scale's ScaleRange now, by NodePrep::shader_values.
+    std::shared_ptr<const ColourScale> scale;
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex

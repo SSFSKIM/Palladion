@@ -110,7 +110,7 @@ Hash stop_list_hash(const StopList& l, Bytes* preimage) {
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;
   if (d.kind != Draw3::Kind::Mesh) n += 8 + 4 * d.kernel.outputs.size() + 4 + 8 + 4 * d.kernel.params.size() + 8 + 16;
-  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0) + (d.color_by->scale ? 1 + 12 : 0);
+  if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0) + (d.color_by->scale ? 2 + 12 + 8 + 4 * d.color_by->scale->edges.size() : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (d.shader) n += 32;
@@ -145,7 +145,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (const auto& c = d.color_by) {
     byte(unsigned(c->value) | (c->scale ? 16u : 0u)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
     if (c->value == schema::SurfaceValue::Formula) put(c->output);
-    if (c->scale) byte(c->scale->ratio), put(c->scale->none);
+    if (c->scale) byte(c->scale->ratio), byte(c->scale->falls), put(c->scale->none), vec(c->scale->edges);
   }
   if (!d.maps.empty()) {
     put(std::uint64_t(d.maps.size())), put(d.cut);

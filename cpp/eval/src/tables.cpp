@@ -841,7 +841,31 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       formula->leaves.push_back(leaf);
     });
     part.scales = graph.scales;  // by the package's numbers, which go with the leaves: a kernel and a key have the colours
-    part = without_scales(part, formula->outputs);
+    std::vector<std::uint32_t> ahead;
+    part = without_scales(part, formula->outputs, &ahead);
+    if (!ahead.empty()) {
+      std::vector<std::uint32_t> outputs;
+      const Graph alone = part_of(part, ahead, outputs, [&](ExprNode& n) {
+        if (n.op == ExprOp::Read) n.index = formula->leaves[n.index].index;
+      });
+      auto program = Program::compile(alone, outputs, 0, error);
+      if (!program) return false;
+      formula->ahead = std::make_shared<const Program>(std::move(*program));
+      const std::vector<std::uint32_t> of = formula->outputs;
+      const std::vector<Leaf> had = std::exchange(formula->leaves, {});
+      const auto leaf = [&](ExprNode& n) {
+        if (n.op != ExprOp::Time && n.op != ExprOp::Read && n.op != ExprOp::Column && n.op != ExprOp::Sampled && n.op != ExprOp::Field) return;
+        std::uint32_t& at = n.op == ExprOp::Sampled ? n.resource : n.index;
+        formula->leaves.push_back(had[at]);
+        at = std::uint32_t(formula->leaves.size() - 1);
+      };
+      part = part_of(part, of, formula->outputs, leaf, [&](std::uint32_t x) -> std::optional<ExprNode> {
+        const auto k = std::find(ahead.begin(), ahead.end(), x);
+        if (k == ahead.end()) return std::nullopt;
+        formula->leaves.push_back({Leaf::Kind::Ahead, std::uint32_t(k - ahead.begin()), {}});
+        return ExprNode{.op = ExprOp::Read, .type = ExprType::F64, .index = std::uint32_t(formula->leaves.size() - 1)};
+      });
+    }
     Preimage whole("palladion.table.formula");
     for (std::uint32_t o : formula->outputs) whole.u32(o);
     formula->graph = whole.hash(ir::blake3(serialize(part))).done();
@@ -977,12 +1001,15 @@ ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, Working& w) co
   Preimage p("palladion.table.worked_out");
   p.u32(t.rows->rows()).u32(std::uint32_t(t.kinds[column])).u32(t.widths[column]).hash(f.graph);
   if (f.numbers) p.hash(t.rows->numbers_key());
+  std::vector<double> ahead(f.ahead ? f.ahead->output_count() : 0);
+  if (f.ahead) f.ahead->evaluate(Point{.time = FrameGrid::seconds(w.at.flicks), .reads = w.at.reads}, ahead);
   for (const Leaf& leaf : f.leaves) {
     p.u32(std::uint32_t(leaf.kind));
     switch (leaf.kind) {
       case Leaf::Kind::Time: p.f64(FrameGrid::seconds(w.at.flicks)); break;
       case Leaf::Kind::Read: p.f64(w.at.reads[leaf.index]); break;
       case Leaf::Kind::Table: p.hash(leaf.hash); break;
+      case Leaf::Kind::Ahead: p.f64(ahead[leaf.index]); break;
       case Leaf::Kind::Column: {
         const S::ColumnReadT& r = reads_[leaf.index];
         const RowTable& of = *tables_.at(r.table).rows;
@@ -1018,7 +1045,7 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
     if (of == Of::Stored) v.width = t.widths[column], v.kind = t.kinds[column];
     if (of == Of::Formula) {
       const Formula& f = *t.formulas[column];
-      v.width = t.widths[column], v.kind = t.kinds[column], v.outputs = f.outputs;
+      v.width = t.widths[column], v.kind = t.kinds[column], v.outputs = f.outputs, v.ahead = f.ahead;
       auto graph = std::make_shared<Graph>(*f.part);
       const auto use = [&](std::uint32_t made, std::uint32_t component) {
         const RowPlan::Value::Use u{made, component};
@@ -1034,7 +1061,8 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
           n.index = 0;
           if (!t.rows->numbers().empty()) n.op = ExprOp::Column, n.index = use(value(Of::Number, table, 0), 0);
         } else if (n.op == ExprOp::Time || n.op == ExprOp::Read) {
-          v.leaves.push_back(n.op == ExprOp::Time ? kNone : f.leaves[n.index].index);
+          const Leaf& leaf = f.leaves[n.index];
+          v.leaves.push_back(leaf.kind == Leaf::Kind::Time ? kNone : leaf.kind == Leaf::Kind::Ahead ? RowPlan::Value::kAhead | leaf.index : leaf.index);
         } else if (n.op == ExprOp::Column) {
           const S::ColumnReadT& r = reads_[f.leaves[n.index].index];
           const bool itself = r.component == kRowItself, number = r.component == kRowNumber;
@@ -1107,8 +1135,13 @@ void RowWorking::step(const RowTables::Instant& at) {
   }
   keys_.push_back(p.done());
   for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
-  for (const RowPlan::Value& v : plan.values)
-    for (const std::uint32_t leaf : v.leaves) made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : at.reads[leaf]));
+  std::vector<double> ahead;
+  for (const RowPlan::Value& v : plan.values) {
+    ahead.resize(v.ahead ? v.ahead->output_count() : 0);
+    if (v.ahead) v.ahead->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .reads = at.reads}, ahead);
+    for (const std::uint32_t leaf : v.leaves)
+      made_.leaves.push_back(float(leaf == kNone ? FrameGrid::seconds(at.flicks) : leaf & RowPlan::Value::kAhead ? ahead[leaf & ~RowPlan::Value::kAhead] : at.reads[leaf]));
+  }
 }
 
 RowWork RowWorking::done() {

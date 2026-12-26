@@ -604,10 +604,13 @@ enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
 /// One colour for one number, for everything that names it: a definition, as a gradient is. The colour of a value v is its
 /// StopList's at the place
 ///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
-/// low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. At a place where two stops lie it is
-/// the second's. Where t is no number it is the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no
-/// colour, and what has no other is not drawn there. ScaleRange alone may move: the stops and the scale's own colour are
-/// constants, and refused otherwise.
+/// low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. Where two stops lie at one place
+/// the number there, low + t (high - low) or low (high / low)^t in 64 bits brought to 32, is told from v in 32 bits, and has
+/// the colour on the side of the greater ones: the second's, or in a range that falls the first's.
+/// There is no t where v is no number or one larger than 1e30, where the range has such an end, and with Ratio where the two
+/// ends, or v and they, lie on two sides of 0 or an end is 0; a v of 0 lies beyond the end that is nearer to it. The colour
+/// is then the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no colour, and what has no other is not
+/// drawn there. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
 ///
 /// Who has one value reads it by a ScaleColor leaf (expr.fbs). Who mixes between places, a surface (ColorBy.scale), mixes the
 /// numbers and names the scale, since the way from one colour to another leads through colours that aren't on it.
