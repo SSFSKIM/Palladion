@@ -55,7 +55,7 @@ struct Member {
   // The cards' own slots, moment_step's and then the tiles' kinds with them; and their pipelines.
   U cards_slots() const { return codes_slots() + (bits ? codes_step::kSlots : 0); }
   U kinds_slot() const { return cards_slots() + moment_step::kSlots; }
-  U cards_pipelines() const { return codes_pipelines() + (bits ? codes_step::kPipelines : 0); }
+  U cards_pipelines() const { return codes_pipelines() + (bits ? codes_step::pipelines(2) : 0); }
 };
 struct Asked {
   bool below, glass, shapes, codes, cards;
