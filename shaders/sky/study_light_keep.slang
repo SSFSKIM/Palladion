@@ -106,8 +106,9 @@ uint keep(int2 p, uint level, uint first, uint second, uint before) {
             const Arrives b = readKey(f, second, g.planeB, g.sharesB, g.roundB, draw, at, s.flat);
             if (a.weight > 0.0 && b.weight > 0.0) {
                 const float t = f->level[level].x;
-                off |= apart(a, b, f->threshold);
-                passed |= apart(a, b, f->least);
+                const uint parts = uint(f->level[7].y);  // that are looked at
+                off |= apart(a, b, f->threshold) & parts;
+                passed |= apart(a, b, f->least) & parts;
                 if (off != 0u) continue;
                 [ForceUnroll] for (uint k = 0; k < 9; ++k) a.share[k] = lerp(a.share[k], b.share[k], t);
                 a.part = lerp(a.part, b.part, t);

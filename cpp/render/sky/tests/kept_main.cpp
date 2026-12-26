@@ -12,9 +12,11 @@
 //   PLD_CLOSE=8,4,2    by level, over how many tiles of 8 a gap between places that differ is closed (light alone); PLD_GROW=1: and one tile more
 //   PLD_SEED=.1        by how much two keys differ where an edge went by, in PLD_SEEDS=2 pixels of a tile
 //   PLD_LONE=2         the first of the levels at which one key alone may speak for a place
+//   PLD_PARTS=512      only these parts are held against each other, for counting: a bit a lamp, 512 the light from all round
 //   PLD_PATTERN=none|all|tiles/8|pixels/8   the light's alone: asks nothing, everything, a tile of 8 x 8 or a pixel in 8, whatever
 //                      the keys say, to learn what the passes cost by themselves; the picture is then wrong
 //   PLD_KEY_MARGIN=128 pixels that a key has more on every side than the picture, in the picture's size; the light's alone
+//   PLD_LEAN=1|2       a key of 20 or 16 bytes a pixel in place of 40, for the time that reading takes; right for a matte surface under three lamps with 1
 //   PLD_KEY_SIZE=2     the keys' sides, in the picture's     PLD_KEY_RAYS=fine|frame
 //   PLD_SHARP=0|1      by sixteen texels                     PLD_THRESHOLD=2   PLD_SHOW=1: what is taken in green
 //   PLD_PICTURES=DIR   writes DIR/N.ppm                      PLD_RAYS=fine|frame, PLD_VIEWS=each: for a picture to compare with
@@ -75,7 +77,7 @@ struct Trial {
   U key_height() const { return (height + 2 * key_margin) * key_size; }
   bool sharp = false, show = false, mask = true, count = false, light = false, lists = false;
   float threshold = 2, witness = 0;
-  U reach = 1, quorum = 1, lone = 0, grow = 0, seeds = 2;
+  U reach = 1, quorum = 1, lone = 0, grow = 0, seeds = 2, parts = 1023;
   float seed = .1f;
   std::vector<U> close;
   std::map<std::int64_t, Key> keys;
@@ -89,7 +91,8 @@ struct Trial {
       return U(all.size() - 1);
     };
     for (const std::int64_t L : levels) {
-      const std::int64_t a = f / L * L, b = f == a ? a : std::min(a + L, last);
+      // A key's one step stands at its frame's start, the light of a blurred frame a quarter of a frame later, so one on a key reads two as well.
+      const std::int64_t a = f / L * L, b = std::min(a + L, last);
       const U i = place(a), j = place(b);
       if (pairs) pairs->push_back({i, j});
     }
@@ -197,6 +200,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       of->camera = view3d::surface_camera(cameras[std::min<std::size_t>(step, cameras.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
       of->width = c.width, of->height = c.height, of->draws = s.draw_count, of->sharp = t->light ? t->seeds : U(t->sharp), of->threshold = t->threshold, of->least = t->light ? t->seed : .25f;
       of->chunks_at = sizeof(KeepFrame) / 4, of->matrices_at = of->chunks_at + U((chunks.size() + 3) / 4 * 4);
+      of->level[7][1] = float(t->parts);
       // Both views are lit as at the shutter's middle.
       for (std::size_t l = 0; l < pairs.size(); ++l) {
         const double a = double(keys[pairs[l][0]]), b = double(keys[pairs[l][1]]);
@@ -428,10 +432,13 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
   }
 
   // ---- The light alone.
-  ASSERT_TRUE(r.add_form({kLightKeyForm, {texture("plane", gpu::Format::RG32Uint), texture("shares", gpu::Format::RGBA32Uint), texture("round", gpu::Format::RGBA32Uint)}, ""}, &why)) << why;
+  // What a pixel's words beyond those of a narrower format say is lost, and reads as nothing: three lamps, and no directions of the sky.
+  const int lean = std::getenv("PLD_LEAN") ? std::atoi(std::getenv("PLD_LEAN")) : 0;
+  const gpu::Format shares_format = lean ? gpu::Format::R32Uint : gpu::Format::RGBA32Uint, round_format = lean > 1 ? gpu::Format::R32Uint : lean ? gpu::Format::RG32Uint : gpu::Format::RGBA32Uint;
+  ASSERT_TRUE(r.add_form({kLightKeyForm, {texture("plane", gpu::Format::RG32Uint), texture("shares", shares_format), texture("round", round_format)}, ""}, &why)) << why;
   Component rest;
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 32;
-  ASSERT_TRUE(r.add_form({kLightKeptForm, {texture("kept", gpu::Format::RGBA16Float), texture("shares", gpu::Format::RGBA32Uint), texture("round", gpu::Format::RGBA32Uint), rest}, ""}, &why)) << why;
+  ASSERT_TRUE(r.add_form({kLightKeptForm, {texture("kept", gpu::Format::RGBA16Float), texture("shares", shares_format), texture("round", round_format), rest}, ""}, &why)) << why;
   words.record_bytes = 48;
   ASSERT_TRUE(r.add_form({kLightTakeForm, {words}, ""}, &why)) << why;
   const auto light_module = check::study_light_keep();
@@ -694,7 +701,7 @@ TEST(Package, Kept) {
   t->lists = !lists.empty();
   t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
   t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
-  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0")));
+  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0"))); t->parts = U(std::stoul(text("PLD_PARTS", "1023")));
   t->seed = std::stof(text("PLD_SEED", ".1")), t->seeds = U(std::stoul(text("PLD_SEEDS", "2")));
   {
     std::stringstream list(text("PLD_CLOSE", ""));
