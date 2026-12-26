@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "form.h"
+#include "reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
@@ -132,6 +133,39 @@ struct OnPlane {
 
 uint32_t word(double v) { return std::bit_cast<uint32_t>(float(v)); }
 bool fits(uint32_t w) { return std::fabs(std::bit_cast<float>(w)) < 0x1p30f; }
+// A far lamp on a plane has one normal and no change of direction over the whole drawing. Without strokes
+// or a base paint the list gives it the same colour everywhere. Only its transmission varies (shadow, glass).
+// Use the packed floats, including the small non-zero width that length(0,0) gives form_at.
+bool daylight(PlacedForm& f) {
+  auto& w = f.words;
+  const auto at = [&](size_t i) { return std::bit_cast<float>(w[i]); };
+  const auto plane = w[FORM_PLANE];
+  if (!plane) return false;
+  // Keep the general path for extreme projections: the dot products of the projected derivatives must be
+  // finite before multiplication by zero. Even at the horizon (1/d < 2^20), these bounds keep them below 2^125.
+  for (size_t k = 0; k < 4; ++k) if (std::abs(at(FORM_TURN + k)) > 256.f) return false;
+  for (size_t k = 0; k < 3; ++k) if (std::abs(at(plane + k)) > 2.f) return false;
+  if (std::abs(at(plane + PIECE_BY + 2)) > 2.f) return false;
+  bool even = true;
+  for (size_t i = 0; i < f.lists.size(); ++i) {
+    const size_t l = w[FORM_LIGHTS] + i * LIGHT_WORDS;
+    const auto v = [&](size_t k) { return at(l + k); };
+    if (!(w[l + LIGHT_WHAT] & LIGHT_FAR) || std::max({std::abs(v(0)), std::abs(v(1)), std::abs(v(2))}) > 2.f) {
+      even = false;
+      continue;
+    }
+    if (w[l + LIGHT_WHAT] & LIGHT_SHADED) even = false;
+    const float q = (at(plane) * v(0) + at(plane + 1) * v(1)) + at(plane + 2) * v(2);
+    const float slope = reads::length(0, 0), by = reads::inverse(std::max(v(LIGHT_SOFTNESS), 0x1p-20f));
+    const float t = std::clamp((v(LIGHT_AT) - q) * by, -0x1p20f, 0x1p20f);
+    const auto& colours = *f.lists[i];
+    const reads::List list{colours.words.data(), colours.entries(), colours.bits};
+    const auto one = reads::edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, t, slope * by, 0.f);
+    for (size_t k = 0; k < 4; ++k) w[l + LIGHT_FACTOR + k] = std::bit_cast<uint32_t>(one[k]);
+    w[l + LIGHT_WHAT] |= LIGHT_PREPARED;
+  }
+  return even;
+}
 }  // namespace
 
 Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, SoftStore& store,
@@ -529,6 +563,10 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (!fine) return fail();
   p.gradient = uint32_t(to.forms.size());
   p.what |= PAINT_FORM | PAINT_RARE | ((out.under ? out.under->opaque() : f.base[3] == 1) && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
+  if (!net && !out.under && !w[FORM_STROKES]) {
+    p.what |= FORM_SIMPLE;
+    if (DIRECT_FORM(p.what) && daylight(out)) p.what |= FORM_EVEN;
+  } else if (!out.under && std::ranges::none_of(casts_at, [](uint32_t x) { return x != 0; })) p.what |= FORM_BRUSH;
   to.forms.push_back(std::move(out));
   return p;
 }

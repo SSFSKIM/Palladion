@@ -1025,7 +1025,7 @@ FlatValue composite_solids(Record entries, const Paints& paints) {
       continue;
     }
     const uint32_t at = e & kIndexMask;
-    if (e & kEdged || at >= paints.size() || paints[at].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
+    if (e & kEdged || at >= paints.size() || !EVEN_PAINT(paints[at].what)) throw std::invalid_argument("coverage2d: not a single colour");
     walk.area(walk_paint(paints[at], paints, 0, 0), 65536, 15);
   }
   return {pack(walk.color(), walk.keep(), paints.above), walk.entity()};

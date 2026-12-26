@@ -53,6 +53,36 @@ Points nobody() {
 // Where a kept layer shows nothing it is not picked either.
 bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
 
+// One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
+// the sole entry itself in the list (from the far end), skipping the record and a dependent load.
+void litTile<let DIRECT : uint>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    const uint at = g.edged == 0u ? g.list - 2u * slot : g.list + 2u * (g.begin + slot);
+    const uint tile = g.tiles[at];
+    const uint second = g.tiles[at + 1u], entry = g.edged == 0u ? second : g.words[second + 2u];
+    const uint2 p = pixelOf(tile, q);
+    if (inside(p)) {
+        const Row row = rowOf(entry);
+        RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+        if (DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u)
+            rest = restAt(g.paints + netOf(g.paints, g.places, row, PAINT_FORM), p);
+        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        store<true>(tile, q, p, recordOf(c, float4(0.0f)), row.entity(), based() || (entry >> 30) == 1u);
+    }
+#ifdef COVERAGE2D_FOUND
+    if (q < 8u) g.found[8u * tile + q] = q == 0u ? 1u : 0u;
+#endif
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_SIMPLE>(group, q); }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
+
 struct Simple {
     uint4 color;
     Points at;
