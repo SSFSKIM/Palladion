@@ -1,0 +1,41 @@
+// What a sum of light holds beside the light, by places of eight by eight pixels (cpp/render/traced/src/traced.cpp has the same).
+#pragma once
+#include "palladion/light_colour.slang"
+static const uint kDispatches = 4u;      // that a node's samples are made in
+static const uint kGroupsAcross = 256u;  // of each of them
+// What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
+float brightness(float3 light, float3 shown) { return lightLuminance(light) + dot(shown, float3(0.2126, 0.7152, 0.0722)); }
+// A sum over a pixel's samples, whose quarters take turns.
+struct Quarters {
+    float4 of[4];          // light, and how many samples have met some; or what is shown as written
+};
+struct Place {
+    float off;             // by how many codes of 255 a pixel here may be off, the root of the mean square; 0: by none
+    float round;           // the most that it is here and in the eight places round it
+    uint samples;          // that each of its pixels has
+};
+struct State {
+    float level;           // to how many codes the next node's samples bring the places that are further off
+    float worst;           // more than this one place in a thousand is off, of those that are at all
+    float whole;           // and the root of the mean square over these
+    uint places;           // how many these are
+    uint low, high;        // samples of all pixels together
+    uint parts;            // nodes so far
+    uint pad;
+    float after[1];        // `worst` after each of them
+};
+// Places by how far off they are: so many bins to a doubling, from a 32nd of a code on.
+static const uint kBins = 256u, kBinsEach = 16u;
+uint binOf(float off) { return uint(clamp((log2(off) + 5.0) * float(kBinsEach), 0.0, float(kBins - 1u))); }
+float binTop(uint bin) { return exp2(float(bin + 1u) / float(kBinsEach) - 5.0); }
+struct More {              // a place that gets samples
+    uint place, first, count, pad;
+};
+struct Work {
+    uint count;            // of the places that get some
+    uint pad[3];
+    uint4 groups[kDispatches];  // three words of each indirect dispatch
+    uint off[kBins];       // how many places are so far off
+    uint round[kBins];     // with those round them: how many
+    uint low[kBins], high[kBins];  // and their samples a pixel, summed in two halves: below 4096, and above
+};
