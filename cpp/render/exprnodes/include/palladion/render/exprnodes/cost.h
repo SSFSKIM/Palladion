@@ -24,14 +24,18 @@ namespace palladion::render::exprnodes {
 /// engine.expr_surface's two evaluators, two identity groups (node.h).
 enum class Evaluator : std::uint8_t { Tape, Kernel };
 
+// Of the flags pass are too the folds' (expr_folds.slang), in a dispatch of their own after the others': a unit for each
+// main group of a step of a folded surface. The units of the evaluate pass count its sides as surfaces.
+
 /// The three passes, in order.
 enum class Pass : std::uint8_t { Evaluate, Fixup, Flags };
 
 inline constexpr char kGroups[] = "expr.groups";            // the evaluate pass's axis: main groups x steps
-inline constexpr char kGroupsSeam[] = "expr.groups_seam";   // the fix-up and flags passes': (main + seam groups) x steps
+inline constexpr char kGroupsSeam[] = "expr.groups_seam";   // the fix-up pass's: (main + seam groups) x steps
+inline constexpr char kGroupsFolds[] = "expr.groups_folds"; // the flags pass's: those, and then the folded surfaces' main groups x steps
 inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x the evaluator's operations a sample
 // The seam copy's scan (exprSeamCopy): each of a step's u + v copy threads ORs every seam word of its step, so a seam
-// group of the flags pass reads 64 x seam words; a long, narrow grid has many.
+// group of the flags pass reads 64 x seam words, and a fold's likewise; a long, narrow grid has many.
 inline constexpr char kSeamScan[] = "expr.seam_scan";
 // The deepest thread's work (the evaluate pass): a dispatch lasts at least as long as its deepest thread, whatever its
 // unit count, so each dispatch is charged the deepest surface's operations once at every chunk size (total = worst = the
@@ -62,12 +66,15 @@ graph::CutAxis axis_of(Pass p);
 struct Work {
   StreamsLayout layout;
   std::uint64_t operations = 0;
+  std::uint32_t side = 0;  // one of a folded surface's sides (layout.h), which is evaluated and no more
 };
 /// The work counts of a node of these surfaces (Sizes::counts). Every sum and product saturates.
 std::vector<graph::Count> counts_of(std::span<const Work> surfaces);
 
-/// A step's main groups, and a surface's units on pass `p`'s axis.
+/// A step's main groups, and the units on pass `p`'s axis of a surface or of one of its sides, the folds' not counted.
 std::uint64_t main_groups(const StreamsLayout& layout);
-std::uint64_t extent(Pass p, const StreamsLayout& layout);
+std::uint64_t extent(Pass p, const StreamsLayout& layout, std::uint32_t side = 0);
+/// The folds' units of the flags pass.
+std::uint64_t fold_extent(const StreamsLayout& layout, std::uint32_t side = 0);
 
 }  // namespace palladion::render::exprnodes

@@ -7,7 +7,10 @@
 namespace palladion::render::exprnodes {
 
 std::uint64_t main_groups(const StreamsLayout& l) { return (std::uint64_t(l.count) + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize; }
-std::uint64_t extent(Pass p, const StreamsLayout& l) { return (main_groups(l) + (p == Pass::Evaluate ? 0 : l.seam_words)) * l.steps; }
+std::uint64_t extent(Pass p, const StreamsLayout& l, std::uint32_t side) {
+  return p == Pass::Evaluate ? main_groups(l) * l.steps : side ? 0 : (main_groups(l) + l.seam_words) * l.steps;
+}
+std::uint64_t fold_extent(const StreamsLayout& l, std::uint32_t side) { return l.folds && !side ? main_groups(l) * l.steps : 0; }
 
 Coefficients coefficients(Evaluator ev) {
   // Provisional on every class: no sweep has fitted an envelope. The figures are apple_tile's, scaled from today's
@@ -70,22 +73,24 @@ graph::Cost cost_of(Pass p, const Coefficients& c, std::uint32_t dispatches) {
   return k;
 }
 
-graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : kGroupsSeam, 1, std::nullopt}; }
+graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : p == Pass::Fixup ? kGroupsSeam : kGroupsFolds, 1, std::nullopt}; }
 
 std::vector<graph::Count> counts_of(std::span<const Work> surfaces) {
   constexpr std::uint64_t group = expr::abi::kGroupSize;
-  std::uint64_t units[2] = {0, 0}, evaluations = 0, scan = 0, worst_scan = 0, deepest = 1;
-  for (const auto& [l, operations] : surfaces) {
-    const std::uint64_t s = l.seam_words;
+  std::uint64_t units[3] = {0, 0, 0}, evaluations = 0, scan = 0, worst_scan = 0, deepest = 1;
+  for (const auto& [l, operations, side] : surfaces) {
+    const std::uint64_t s = side ? 0 : l.seam_words, folds = fold_extent(l, side);
     units[0] = sat_add(units[0], extent(Pass::Evaluate, l));
-    units[1] = sat_add(units[1], extent(Pass::Fixup, l));
+    units[1] = sat_add(units[1], extent(Pass::Fixup, l, side));
+    units[2] = sat_add(units[2], folds);
     evaluations = sat_add(evaluations, sat_mul(sat_mul(l.count, l.steps), operations));
-    scan = sat_add(scan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s));
+    scan = sat_add(scan, sat_mul(sat_mul(sat_add(sat_mul(s, l.steps), folds), group), s));
     worst_scan = std::max(worst_scan, sat_mul(group, s));
     deepest = std::max(deepest, operations);
   }
   return {{kGroups, units[0], std::nullopt},
           {kGroupsSeam, units[1], std::nullopt},
+          {kGroupsFolds, sat_add(units[1], units[2]), std::nullopt},
           {kEvaluations, evaluations, sat_mul(group, deepest)},
           {kSeamScan, scan, worst_scan},
           {kDepth, deepest, deepest, true}};

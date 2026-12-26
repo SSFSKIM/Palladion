@@ -436,7 +436,7 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 
 - **The kernel's resource names its tables by hash** (`ExprGraph.tables`, schema 46). A frame's key has the kernel's hash and so what the tables hold, and no number that counts within one package.
 - **A table is data, as a constant is.** What it holds, how long it is, its domain and the component read are words of the auxiliary block, so surfaces that differ only in these share one compiled kernel. The samples of a node's tables lie once in its stream, behind the tapes or constants, whoever reads them.
-- **The place is the operation table's rule in f32, the lighting is not.** That rule's derivative has a step at every sample, and a vase turned from 14 samples would be lit as 14 bands. The GPU's tangent mixes the slopes at the two samples, each the mean of the segments beside it. A table that means its corners says so (`SampledTable(..., corners=True)`), and each segment then has its own slope. At a table's two ends the slope is the end segment's from inside, so a surface that ends with its table is lit there as beside it.
+- **The place is the operation table's rule in f32, the lighting is not.** That rule's derivative has a step at every sample, and a vase turned from 14 samples would be lit as 14 bands. The GPU's tangent mixes the slopes at the two samples, each the mean of the segments beside it. A table that means its corners says so (`SampledTable(..., corners=True)`), and each segment then has its own slope; how both sides of an entry come by theirs is below, "A fold has two sides". At a table's two ends the slope is the end segment's from inside, so a surface that ends with its table is lit there as beside it.
 - **The f32 bound of the operation table now covers it**, so S5's comparison judges a table as it does every other operation.
 
 What it costs, as GPU time of the evaluate pass for 2^20 points, one step (`pld-expr-bench --only table`; the L4 is palladion-l4-spot2, quiet, its clocks asked for but not held; the M2 Pro is the mini, load 7):
@@ -450,6 +450,17 @@ What it costs, as GPU time of the evaluate pass for 2^20 points, one step (`pld-
 | Three reads of the 400 / of the 100,000, compiled | 0.071 / 0.122 ms | 0.23 / 0.70 ms |
 
 Beside that the samples are copied into the frame's stream whenever the node is worked out again: 4 bytes a sample.
+
+### A fold has two sides
+
+A film's author met plates whose rims were lit like beads (51st landing, mended for the 53rd on `c12/n6-folds`). The slope was right and there was one of it: a line of the grid that lies on an entry had one normal, of whichever stretch the rounded place fell into, and the cells on both sides mixed from it. The dotted dark line along a plate's edge was the same fault: there the mixed normal leaned away from the light that the face is turned to.
+
+- **A side is a corner of its own, and the cells stay what they are.** `engine.expr_surface` works a folded surface out once more for each side that a cell can lie on, over a domain moved a 64th of a cell that way, takes the normal from there and the place from the sample itself, and gives each cell the corners of its side (`expr_folds.slang`, `abi.h` "A fold", `layout.h`). A cell's number, its neighbours by number and its places are unchanged, so edges, rays and the shutter's motion know of no fold. A doubled row in the grid would have put a row of cells without area between every two sides: the edges' pass finds a triangle's neighbours by its number and would have stopped there. Normals for each cell would have cost every surface, and every reader another way to them.
+- **Neither evaluator knows of it.** The moved domain is one more surface of the same kernel, so a table's slope needs no rule for "from the left" in five places, and what else has two slopes on that line (a pole, `abs`, a `where`) has its two normals as well.
+- **Where the folds are, the processor says**, for each step, from the tape of the place in the table (`put_folds`). A place that both `u` and `v` move has no line of the grid to itself, and a loop's own has none at all: both are lit across, as before.
+- **An entry between two lines of the grid** is no line's. The cell that holds it goes straight from line to line, and is lit from the one side's slope to the other's: a fold as wide as a cell. `ParametricSurface` therefore takes up to twice the faces that were asked for where that puts a line on every entry; it can't where the place moves.
+- **What it takes:** a folded surface is evaluated three times instead of once, five times where it is folded both ways, and its corners take so much more memory (28 bytes a corner and side); its cells take what they took. A surface without folds has the same work, memory and bytes as before.
+- Open: the present renderer (`prepass.h`) lights across a fold. Entries that a moving place carries through the grid turn sharp when they meet a line and soft between; a grid whose lines go with the entries would mend that, and the places' chords with it.
 
 Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; what they need drawn waits for M3.
 

@@ -33,7 +33,8 @@ constexpr char kMslChunkEntry[] =
     "    uint3 gid = uint3((pld_unit % g->job[21]) * 64u + pld_lt.x, pld_unit / g->job[21], 0u);\n";
 static_assert(kFold == 32768 && expr::abi::kGroupSize == 64 && sizeof(Record) == 24 * 4 && offsetof(Record, leaves) == 16 * 4 &&
                   offsetof(Record, aux) == 17 * 4 && offsetof(Record, uv) == 18 * 4 && offsetof(Record, first) == 19 * 4 &&
-                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4,
+                  offsetof(Record, main) == 21 * 4 && offsetof(Record, seam) == 22 * 4 &&
+                  offsetof(Record, first_folds) == 23 * 4,
               "kMslChunkEntry's literals, and bind.py's");
 
 std::string replace_once(std::string text, const std::string& old, const std::string& with) {

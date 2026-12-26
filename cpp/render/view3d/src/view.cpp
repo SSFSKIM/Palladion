@@ -360,6 +360,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color;
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
     }
     head.after = (draw.lines ? 1 : 0) | std::uint32_t(draw.cut_by.size()) << 1, head.sky = scene::shows_sky(draw);
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {

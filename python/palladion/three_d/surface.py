@@ -9,6 +9,8 @@ three_dimensions.py of Manim CE 0.20.1): a count of faces along u and along v, a
 number or a pair, 32 by default, sampled at `faces + 1` points each way
 (`np.linspace(*u_range, u_res + 1)`). The core node counts those samples. A count below
 one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION_INVALID).
+A surface that is folded at the entries of a table (`SampledTable(..., corners=True)`) may get more of
+them than was said: `_on_folds`.
 """
 
 from __future__ import annotations
@@ -16,6 +18,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
+from palladion import expr as X
 from palladion.core import Surface, nodes
 from palladion.core.lighting import curve_lengths
 from palladion.core.nodes import surface_counts
@@ -66,6 +71,64 @@ def _lines(node, what: str, lines, by_value: bool) -> nodes.SurfaceLines | None:
                               width=float(look.stroke_width) * STROKE_WIDTH_UNIT)
 
 
+def _line(e, known: dict) -> tuple[float, float, float] | None:
+    """`e` as a + b*u + c*v, or None where it is none, or reads what moves."""
+    if id(e) in known:
+        return known[id(e)]
+    known[id(e)] = None  # until it is known, and where it is deeper than anyone writes by hand
+    if e.op == X.Op.Const:
+        out = (float(e.value), 0.0, 0.0)
+    elif e.op == X.Op.Param:
+        out = (0.0, float(e.index == 0), float(e.index == 1))
+    elif e.op in (X.Op.Add, X.Op.Sub, X.Op.Mul, X.Op.Div, X.Op.Neg) and len(known) < 200:
+        of = [_line(a, known) for a in e.args]
+        out = None
+        if None not in of:
+            a, b = of[0], of[-1]
+            if e.op == X.Op.Neg:
+                out = tuple(-x for x in a)
+            elif e.op == X.Op.Add:
+                out = tuple(x + y for x, y in zip(a, b, strict=True))
+            elif e.op == X.Op.Sub:
+                out = tuple(x - y for x, y in zip(a, b, strict=True))
+            elif not any(b[1:]) and (e.op == X.Op.Mul or b[0]):
+                out = tuple(x * b[0] if e.op == X.Op.Mul else x / b[0] for x in a)
+            elif e.op == X.Op.Mul and not any(a[1:]):
+                out = tuple(a[0] * x for x in b)
+    else:
+        out = None
+    known[id(e)] = out
+    return out
+
+
+def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
+    """`faces`, or up to twice as many along a way whose tables have corners, so that a line of the grid lies on every entry: a
+    fold is sharp where one does, and as wide as a face where it falls between two. As they are where no such number does it, or
+    the place in the table moves, or is no straight function of u or v alone."""
+    at: tuple[list, list] = ([], [])  # where the entries lie, from 0 to 1 along each way
+    seen, stack, known = set(), list(components), {}
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        stack.extend(e.args)
+        if e.op != X.Op.Sampled or not e.owner.corners or (line := _line(e.args[0], known)) is None or bool(line[1]) == bool(line[2]):
+            continue
+        way = 0 if line[1] else 1
+        (low, high), table = ranges[way], e.owner
+        if low == high or len(table.values) > 2 * faces[way] + 1:
+            continue
+        entries = np.linspace(table.domain_min, table.domain_max, len(table.values))
+        shares = ((entries - line[0]) / line[1 + way] - low) / (high - low)
+        at[way].append(shares[(shares > 1e-9) & (shares < 1 - 1e-9)])
+    out = list(faces)
+    for way in (0, 1):
+        inside = np.concatenate(at[way]) if at[way] else np.zeros(0)
+        out[way] = next((n for n in range(faces[way], 2 * faces[way] + 1) if np.all(np.abs(n * inside - np.round(n * inside)) < 1e-7)), faces[way])
+    return out[0], out[1]
+
+
 class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
@@ -82,7 +145,9 @@ class ParametricSurface(SurfaceHandle):
     from outside: where it is cut open (`cut_by`) a face in the colour `inside` closes it. Else it is a sheet, whose back shows there.
     `emission=` is light of its own, a colour or an image, times `emission_strength=`; `unlit=True` shows its colours as written,
     with no light on them. `material=` is a `ShaderMaterial`, which gives all of its look.
-    Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
+    Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out.
+    `resolution=` is how many faces it has along u and along v. Along a way that it reads a table with corners it has up to twice as many,
+    where that puts an edge of its faces on every entry: the light changes there from one side to the other at once."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None,
@@ -96,6 +161,8 @@ class ParametricSurface(SurfaceHandle):
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
+        nu, nv = _on_folds(node.components, (node.u_range, node.v_range), (nu, nv))
+        node.samples = (nu + 1, nv + 1)
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,
                      occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit)

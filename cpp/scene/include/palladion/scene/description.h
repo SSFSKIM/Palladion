@@ -372,6 +372,9 @@ struct Kernel {
   std::uint32_t leaf_count = 0;
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
+  /// The ways that it is folded across, a bit each for u and v (eval::fold_axes): beside a fold its corners have a normal for
+  /// each side (render/expr/abi.h). It follows from `kernel` and `outputs`, so no hash holds it, and no FrameSnapshot has it.
+  std::uint32_t folds = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
 };
 

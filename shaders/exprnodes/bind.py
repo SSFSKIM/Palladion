@@ -4,10 +4,10 @@ The arithmetic stays in shaders/expr: only the binding and the ids change. The P
 five storage buffers becomes one pushed block of 56 bytes (kernels.h ExprPush): the five addresses, then the units of the
 dispatch and the records they belong to. The source's entries become functions whose bodies are unchanged (exprInterpret,
 exprFixup and exprFlags as interpretAt, fixupAt and flagsAt; the seam's two inside namespace seam, as decideAt and
-copyAt, its own constants and helpers kept there), reading gExpr, which here is the surface a workgroup found. Three
+copyAt, its own constants and helpers kept there; expr_folds.slang beside this file as it is, inside namespace folds), reading gExpr, which here is the surface a workgroup found. Three
 entries derive each workgroup's unit uniformly, id = base + y * kFold + x, returning past the end, find the record of the
 surface it belongs to by halving, and from the unit within it the step, id / n, and the group, id % n: the main body for a
-group below g, the seam's at group - g. A workgroup is one unit throughout, so the decision's barrier stays in control
+group below g, the seam's at group - g. A fourth is the folds', over units of its own. A workgroup is one unit throughout, so the decision's barrier stays in control
 flow uniform across its workgroup.
 
   bind.py <shaders/expr> <out> [--perturb A|F|I|S]
@@ -65,15 +65,16 @@ WRAPPERS = """
 // One dispatch of a chunk (bind.py): workgroup (x, y) is unit unitBase + y * kFold + x of the pass's axis.
 static const uint kFold = %du;
 // frame_data.h Record, in words: a surface's job, the places of its inputs, its first unit on the evaluate pass's axis and
-// on the others', and a step's main and seam units.
-static const uint kRecord = 24, kLeaves = 16, kAux = 17, kUv = 18, kFirst = 19, kMain = 21, kSeam = 22;
+// on the others', a step's main and seam units, and its first unit on the folds' axis.
+static const uint kRecord = 24, kLeaves = 16, kAux = 17, kUv = 18, kFirst = 19, kMain = 21, kSeam = 22, kFirstFolds = 23;
 struct ChunkUnit {
     bool live;
     uint step;
     uint group;
     uint main;
 };
-ChunkUnit chunkUnit(uint3 grp, uint axis) {
+// `from`: which word of a record is its first unit; `seams`: whether a step has its seam's units after its main ones.
+ChunkUnit chunkUnit(uint3 grp, uint from, uint seams) {
     ChunkUnit c = {};
     uint id = gPush.unitBase + grp.y * kFold + grp.x;
     c.live = id < gPush.unitEnd;
@@ -82,7 +83,7 @@ ChunkUnit chunkUnit(uint3 grp, uint axis) {
     uint at = gPush.first;
     for (uint n = gPush.count; n > 1u;) {
         uint step = n / 2u;
-        if (records[(at + step) * kRecord + kFirst + axis] <= id) {
+        if (records[(at + step) * kRecord + from] <= id) {
             at += step;
             n -= step;
         } else {
@@ -96,8 +97,8 @@ ChunkUnit chunkUnit(uint3 grp, uint axis) {
     gExpr.uv = gPush.at.uv + record[kUv];
     gExpr.outw = gPush.at.outw;
     c.main = record[kMain];
-    uint units = c.main + axis * record[kSeam];
-    id -= record[kFirst + axis];
+    uint units = c.main + seams * record[kSeam];
+    id -= record[from];
     c.step = id / units;
     c.group = id %% units;
     return c;
@@ -106,7 +107,7 @@ ChunkUnit chunkUnit(uint3 grp, uint axis) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprInterpretFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp, 0u);
+    ChunkUnit c = chunkUnit(grp, kFirst, 0u);
     if (!c.live) return;
     interpretAt(uint3(c.group * 64u + lt.x, c.step, 0u));
 }
@@ -114,7 +115,7 @@ void exprInterpretFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFixupFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp, 1u);
+    ChunkUnit c = chunkUnit(grp, kFirst + 1u, 1u);
     if (!c.live) return;
     if (c.group < c.main) {
         fixupAt(uint3(c.group * 64u + lt.x, c.step, 0u));
@@ -127,7 +128,7 @@ void exprFixupFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFlagsFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp, 1u);
+    ChunkUnit c = chunkUnit(grp, kFirst + 1u, 1u);
     if (!c.live) return;
     if (c.group < c.main) {
         flagsAt(uint3(c.group * 64u + lt.x, c.step, 0u));
@@ -135,6 +136,14 @@ void exprFlagsFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
         uint w = c.group - c.main;
         seam::copyAt(uint3(w * 64u + lt.x, c.step, 0u));
     }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void exprFoldsFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
+    ChunkUnit c = chunkUnit(grp, kFirstFolds, 0u);
+    if (!c.live) return;
+    folds::foldsAt(uint3(c.group * 64u + lt.x, c.step, 0u));
 }
 """ % FOLD
 
@@ -146,8 +155,8 @@ def as_function(text, entry, signature, function, parameters):
     return replace(text, ENTRY_HEAD + f"void {entry}({signature}) {{\n", f"void {function}({parameters}) {{\n")
 
 
-def fused(interp_old, seam_old):
-    """The fused module from the two source texts (each already perturbed where a control asks)."""
+def fused(interp_old, seam_old, folds):
+    """The fused module from the source texts (the first two already perturbed where a control asks)."""
     interp = replace(interp_old, BLOCK, PUSH)
     for entry, function in (("exprInterpret", "interpretAt"), ("exprFixup", "fixupAt"), ("exprFlags", "flagsAt")):
         interp = as_function(interp, entry, "uint3 gid : SV_DispatchThreadID", function, "uint3 gid")
@@ -157,7 +166,7 @@ def fused(interp_old, seam_old):
                        "uint3 gid, uint3 grp, uint3 lt")
     seam = as_function(seam, "exprSeamCopy", "uint3 gid : SV_DispatchThreadID", "copyAt", "uint3 gid")
     return (interp + "\n// The seam (expr_seam.slang), its own constants and helpers in a namespace of their own.\n"
-            "namespace seam {\n" + seam + "}  // namespace seam\n" + WRAPPERS)
+            "namespace seam {\n" + seam + "}  // namespace seam\nnamespace folds {\n" + folds + "}  // namespace folds\n" + WRAPPERS)
 
 
 def perturbed(interp, seam, perturb):
@@ -191,7 +200,7 @@ def generate(old, out, perturb=None):
     out.mkdir(parents=True, exist_ok=True)
     interp, seam = perturbed((old / "expr_interp.slang").read_text(), (old / "expr_seam.slang").read_text(), perturb)
     path = out / ("exprnodes_fused.slang" if perturb is None else f"exprnodes_{perturb.lower()}_fused.slang")
-    text = fused(interp, seam)
+    text = fused(interp, seam, Path(__file__).with_name("expr_folds.slang").read_text())
     if not path.exists() or path.read_text() != text:
         path.write_text(text)
 

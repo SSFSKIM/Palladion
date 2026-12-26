@@ -143,6 +143,19 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error);
 /// component its table does not have, the first one named. Empty when there is none. The facts are the same.
 std::string sampled_error(const Graph& graph);
 
+/// Where a surface is folded: a Sampled node that its outputs reach, whose table has corners, read at a place that moves along
+/// one of the surface's own ways alone, `axis` (0: u, 1: v). Its folds are then lines across that way. (One read at a place
+/// that both move, or that goes by the loop around it, is not told: its folds are no lines of a grid.)
+struct Fold {
+  std::uint32_t node = kNone;
+  std::uint32_t axis = 0;
+  bool operator==(const Fold&) const = default;
+};
+/// All of them, of a valid graph whose tables are bound.
+std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> outputs);
+/// The ways that a surface is folded across, a bit for each axis.
+std::uint32_t fold_axes(const Graph& graph, std::span<const std::uint32_t> outputs);
+
 /// The node's own shape, checked before anything follows its operands: a known op;
 /// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;
 /// any other op's in a, b, c as its row's arity says and no `args`; every operand

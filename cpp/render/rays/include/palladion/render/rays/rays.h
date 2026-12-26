@@ -123,6 +123,7 @@ static_assert(sizeof(CopiesOf) == 128);
 struct Sheet {
   std::uint32_t u = 0, v = 0;
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
+  std::uint32_t folds = 0;   // exprnodes::StreamsLayout's
 };
 
 /// What casts in a frame, from its description alone.

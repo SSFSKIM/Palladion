@@ -547,6 +547,55 @@ TEST_F(Check, TwoOrdersAndReuseAcrossFrames) {
   }
 }
 
+// What a fold is for, without a word on how it is drawn: where every entry of a surface's tables lies on a line of its grid,
+// each corner that a triangle names has the normal of the triangle's own cell. The surfaces are straight across their folds
+// from line to line, and what is round along the other way turns by less than a cell of it. The same surface drawn without
+// sides has cells that are lit by their neighbours.
+TEST_F(Check, ACellIsLitByItsOwnSideOfAFold) {
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
+  std::vector<SurfaceCase> cases = folded_surfaces();
+  cases.resize(kFoldedOnLines);
+  for (Evaluator ev : evaluators())
+    for (const SurfaceCase& c : cases) {
+      std::uint64_t wrong[2] = {0, 0}, corners = 0;
+      for (const bool sides : {true, false}) {
+        Entry e = fixture_entry(c.name, {c});
+        if (!sides) {
+          scene::Draw3 d = kernel_draw(c, *e.res, leaf_count_of(c));
+          d.kernel.folds = 0;
+          e.frames[0] = frame_of({d});
+        }
+        FrameSetup f(*dev_, registry_for(ev, e, {}), e.frames[0], e.package, 1, Answer::Keep, nullptr, {});
+        const Products got = run_frame(f);
+        ASSERT_TRUE(got.error.empty()) << got.error;
+        const StreamsLayout& l = f.surfaces.at(0).layout;
+        const auto words = got.of(f.surfaces[0]);
+        using V3 = std::array<double, 3>;
+        const auto at = [&](std::uint32_t corner, std::uint32_t word) {
+          const std::uint32_t* w = &words[l.draw_offset(0) / 4 + 6ull * corner + word];
+          return V3{std::bit_cast<float>(w[0]), std::bit_cast<float>(w[1]), std::bit_cast<float>(w[2])};
+        };
+        for (std::uint32_t t = 0; t < 2 * l.cells; ++t) {
+          const std::uint32_t* i = &words[l.index_offset(0) / 4 + 3ull * t];
+          for (int k = 0; k < 3; ++k) ASSERT_LT(i[k], l.reach());
+          const V3 a = at(i[0], 0), b = at(i[1], 0), d = at(i[2], 0);
+          const V3 p{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, q{d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+          const V3 n{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+          const double size = std::hypot(n[0], n[1], n[2]);
+          if (size < 1e-6) continue;
+          for (int k = 0; k < 3; ++k) {
+            const V3 is = at(i[k], 3);
+            if (sides) ++corners;
+            wrong[!sides] += (is[0] * n[0] + is[1] * n[1] + is[2] * n[2]) / size < std::cos(kTau / 40);
+          }
+        }
+      }
+      EXPECT_GT(corners, 100u) << c.name;
+      EXPECT_EQ(wrong[0], 0u) << c.name << " " << name(ev) << " of " << corners;
+      EXPECT_GT(wrong[1], corners / 20) << c.name << " " << name(ev) << ", without sides";
+    }
+}
+
 // The negative controls: one bounded perturbation per region, each a fault against the formula in its own region alone, so
 // the reference sees each region and attributes a difference to the right one.
 TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {

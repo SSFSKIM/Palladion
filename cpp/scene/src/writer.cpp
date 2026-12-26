@@ -3551,6 +3551,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.kernel.leaf_count = std::uint32_t(k.leaves.size());
     d.kernel.u_samples = k.u_samples;
     d.kernel.v_samples = k.v_samples;
+    d.kernel.folds = k.folds;
     d.kernel.domain = {f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3])};
   }
   const auto& base = n[P::BaseColor];

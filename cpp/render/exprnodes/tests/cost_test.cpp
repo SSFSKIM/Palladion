@@ -15,12 +15,25 @@ TEST(ExprCost, ANodeCountsAllOfItsSurfacesAndTheWorstOfThem) {
   EXPECT_EQ(counts_of(surfaces),
             (std::vector<graph::Count>{{kGroups, 4'096 + 4 * 313, std::nullopt},
                                        {kGroupsSeam, 4'096 + 16 + 4 * (313 + 157), std::nullopt},
+                                       {kGroupsFolds, 4'096 + 16 + 4 * (313 + 157), std::nullopt},
                                        {kEvaluations, 512 * 512 * 100 + 4 * 20'000 * 7, 64 * 100},
                                        {kSeamScan, 64 * 16 * 16 + 4 * 64 * 157 * 157, 64 * 157},
                                        {kDepth, 100, 100, true}}));
   EXPECT_EQ(axis_of(Pass::Evaluate).extent, kGroups);
   EXPECT_EQ(axis_of(Pass::Fixup).extent, kGroupsSeam);
-  EXPECT_EQ(axis_of(Pass::Flags).extent, kGroupsSeam);
+  EXPECT_EQ(axis_of(Pass::Flags).extent, kGroupsFolds);
+}
+
+// A folded surface is evaluated once more for each side; the other passes meet it once, and the flags pass its folds after all.
+TEST(ExprCost, ASideIsEvaluatedAndNoMore) {
+  const StreamsLayout l = streams_layout(512, 512, 2, false, 2);
+  EXPECT_EQ(counts_of(std::vector<Work>{{l, 100}, {l, 100, 1}, {l, 100, 2}}),
+            (std::vector<graph::Count>{{kGroups, 3 * 2 * 4'096, std::nullopt},
+                                       {kGroupsSeam, 2 * (4'096 + 16), std::nullopt},
+                                       {kGroupsFolds, 2 * (4'096 + 16) + 2 * 4'096, std::nullopt},
+                                       {kEvaluations, 3 * 2 * 512 * 512 * 100, 64 * 100},
+                                       {kSeamScan, 64 * 16 * (2 * 16 + 2 * 4'096), 64 * 16},
+                                       {kDepth, 100, 100, true}}));
 }
 
 TEST(ExprCost, TheDeclarationIsTheEstimateN3Reads) {

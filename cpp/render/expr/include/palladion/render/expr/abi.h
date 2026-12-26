@@ -102,6 +102,17 @@
 // (0.74 px for a circle across a 3840-px frame), plus 2^-18 of the slit's coordinates
 // where they are far from the origin.
 //
+// A fold: a surface that reads a table with corners (SampledFunction.corners) along u or along v (eval/expr_graph.h Fold)
+// has two slopes where a line of the grid meets one of the table's entries, one on each side, and the evaluators' rule gives
+// the sample one of the two. engine.expr_surface (render/exprnodes) therefore evaluates such a surface once more for each side
+// that a cell can lie on, over a domain moved a 64th of a cell that way, and takes the normals from there: on every line of
+// the grid that meets an entry, each cell's corners have the normal of the cell's own side and the sample's own position, bit
+// for bit (layout.h says where they lie, expr_folds.slang how a cell comes by them). Whatever has two slopes there has two
+// normals, the tables' or not. A corner on no such line is the sample's own, so a surface without corners, and a folded one
+// between its entries, is as abi.h says without this paragraph. An entry that falls between two lines of the grid is no line's:
+// the cell that holds it goes straight from line to line and is lit from the one side's slope to the other's. The present
+// renderer's pre-pass (prepass.h) has no sides, and is lit across a fold.
+//
 // Nothing written is NaN or infinite. Where a value is not finite, it is replaced and
 // flagged: a position by 0 (kFlagPosition; the index stream drops its triangles), a
 // derivative component by 0 (kFlagDerivative), and a normal whose derivative normal is
@@ -169,6 +180,8 @@ inline constexpr std::uint32_t kJobOutI = 13;
 // a curve, explicit points, and a recording with PrepassOptions::bench.no_seam (benchmarks
 // and tests only, never a render: the reference the seam's tests compare with).
 inline constexpr std::uint32_t kJobOutS = 14;
+// A folded surface's own record, in engine.expr_surface: where, from `aux`, its folds are (package.h, put_folds). No evaluator reads it.
+inline constexpr std::uint32_t kJobFolds = 15;
 inline constexpr std::uint32_t kJobWords = 16;
 inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
 

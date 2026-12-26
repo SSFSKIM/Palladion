@@ -387,6 +387,43 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
   return facts;
 }
 
+std::vector<Fold> folds_of(const Graph& graph, std::span<const std::uint32_t> outputs) {
+  const auto& nodes = graph.nodes;
+  if (std::ranges::none_of(graph.tables, [](const auto& t) { return t.second && t.second->corners; })) return {};
+  std::vector<std::uint8_t> live(nodes.size(), 0);
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (live[x]) continue;
+    live[x] = 1;
+    for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
+  }
+  // What each node goes by: u, v, and the leaves of the innermost loop around it.
+  constexpr std::uint8_t kWays = 3, kLoop = 4;
+  std::vector<std::uint8_t> by(nodes.size(), 0);
+  std::vector<Fold> out;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    if (!live[i]) continue;
+    const ExprNode& n = nodes[i];
+    const ExprNode::Operands ops = n.operands();
+    if (n.op == ExprOp::Param) by[i] = n.index < 2 ? std::uint8_t(1u << n.index) : 0;
+    if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) by[i] = kLoop;
+    for (std::uint32_t k = 0; k < ops.size(); ++k)  // a loop's updates go by its own leaves, and what comes of it does not
+      by[i] |= n.op == ExprOp::Loop && 2 * k >= ops.size() ? by[ops[k]] & kWays : by[ops[k]];
+    if (n.op != ExprOp::Sampled || (by[n.a] != 1 && by[n.a] != 2)) continue;
+    const auto t = graph.tables.find(n.resource);
+    if (t != graph.tables.end() && t->second && t->second->corners) out.push_back({i, by[n.a] == 2 ? 1u : 0u});
+  }
+  return out;
+}
+
+std::uint32_t fold_axes(const Graph& graph, std::span<const std::uint32_t> outputs) {
+  std::uint32_t axes = 0;
+  for (const Fold& f : folds_of(graph, outputs)) axes |= 1u << f.axis;
+  return axes;
+}
+
 // ------------------------------------------------------------------ Builder
 
 Builder::E Builder::add(ExprNode n) {

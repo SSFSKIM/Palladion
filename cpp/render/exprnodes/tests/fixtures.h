@@ -247,6 +247,68 @@ inline std::vector<SurfaceCase> busy_surfaces(std::uint32_t trips) {
   return out;
 }
 
+/// A table with corners over [0, last]; `smooth`: without.
+inline std::shared_ptr<const pe::SampledTable> folded_table(std::vector<double> values, bool smooth = false) {
+  auto t = std::make_shared<pe::SampledTable>();
+  t->domain_min = 0, t->domain_max = double(values.size() - 1), t->dims = 1, t->corners = !smooth;
+  t->values = std::move(values);
+  return t;
+}
+/// What `of(b, u, v)` makes of three numbers.
+template <class Of>
+SurfaceCase folded_case(std::string name, std::uint32_t u, std::uint32_t v, std::array<float, 4> domain, Of of, const std::vector<float>& times = {}) {
+  pe::Builder b;
+  const std::array<pe::Builder::E, 3> p = of(b, b.param(0), b.param(1));
+  return make_case("folds " + std::move(name), std::move(b), {p[0].id, p[1].id, p[2].id}, u, v, domain, times);
+}
+
+/// Surfaces that are folded at entries of their tables: along v, u and both, beside a smooth table, between lines of the grid,
+/// where a range closes, with a place that moves, inside a loop, and with ranges that run backwards. The lines of the first
+/// kFoldedOnLines of them all lie on entries, or none does.
+inline std::vector<SurfaceCase> folded_surfaces() {
+  using E = pe::Builder::E;
+  std::vector<double> radius, height, ring_x, ring_y;
+  for (int k = 0; k < 3; ++k) {
+    const double r = k == 1 ? 1.2 : 1.6 - .1 * k;
+    radius.insert(radius.end(), {0, r, r, 0}), height.insert(height.end(), {k * .6, k * .6, k * .6 + .5, k * .6 + .5});
+  }
+  for (int k = 0; k <= 5; ++k) ring_x.push_back(2 + std::cos(kTau * (k % 5) / 5)), ring_y.push_back(std::sin(kTau * (k % 5) / 5));
+  const std::vector<double> teeth{0, .8, .3, .9, .1, 0, .5};
+  const auto plates = [=](pe::Builder& b, E turn, E place) {
+    const E r = b.sampled(folded_table(radius), 0, place);
+    return std::array{r * pe::cos(turn), r * pe::sin(turn), b.sampled(folded_table(height), 1, place)};
+  };
+  const float turn = float(kTau);
+  std::vector<SurfaceCase> c;
+  c.push_back(folded_case("plates along v", 48, 12, {0, turn, 0, 11}, [&](auto& b, E u, E v) { return plates(b, u, v); }));
+  c.push_back(folded_case("plates along u", 12, 48, {0, 11, 0, turn}, [&](auto& b, E u, E v) { return plates(b, v, u); }));
+  c.push_back(folded_case("plates, 4 lines a stretch", 48, 45, {0, turn, 0, 11}, [&](auto& b, E u, E v) { return plates(b, u, v); }));
+  c.push_back(folded_case("plates, v backwards", 48, 12, {0, turn, 11, 0}, [&](auto& b, E u, E v) { return plates(b, u, v); }));
+  c.push_back(folded_case("tents along both", 13, 7, {0, 6, 0, 6}, [&](auto& b, E u, E v) {
+    return std::array{u, v, b.sampled(folded_table(teeth), 0, u) + b.sampled(folded_table({.2, 0, .6, .1, .4, 0, .3}), 1, v)};
+  }));
+  c.push_back(folded_case("a strip along u over a smooth one along v", 7, 40, {0, 6, 0, 6}, [&](auto& b, E u, E v) {
+    return std::array{u, v, b.sampled(folded_table(teeth), 0, u) + b.sampled(folded_table({0, .1, .15, .05, .1, .2, .15}, true), 1, v)};
+  }));
+  c.push_back(folded_case("a ring of five sides, closed both ways", 48, 6, {0, turn, 0, 5}, [&](auto& b, E u, E v) {
+    const E r = b.sampled(folded_table(ring_x), 0, v);
+    return std::array{r * pe::cos(u), r * pe::sin(u), b.sampled(folded_table(ring_y), 1, v)};
+  }));
+  c.push_back(folded_case("a strip in a loop, its place not of the loop", 25, 4, {0, 6, 0, 1}, [&](auto& b, E u, E v) {
+    const E z = b.loop(3, {b.constant(0)}, [&](E, std::span<const E> s) { return std::vector<E>{0.5 * s[0] + b.sampled(folded_table(teeth), 0, u)}; })[0];
+    return std::array{u, v, z};
+  }));
+  c.push_back(folded_case("a strip that moves", 25, 4, {0, 6, 0, 1}, [&](auto& b, E u, E v) {
+    return std::array{u, v, b.sampled(folded_table(teeth), 0, u - b.time())};
+  }, {0.0f, 0.1f, 0.25f, 1.0f}));
+  c.push_back(folded_case("a strip whose entries lie between the lines", 11, 4, {0.05f, 5.9f, 0, 1}, [&](auto& b, E u, E v) {
+    return std::array{u, v, b.sampled(folded_table(teeth), 0, u)};
+  }));
+  return c;
+}
+/// Those of them on whose lines every entry lies.
+inline constexpr std::size_t kFoldedOnLines = 8;
+
 /// Every surface of the corpus.
 inline std::vector<SurfaceCase> corpus_cases() {
   std::vector<SurfaceCase> out;
@@ -314,6 +376,7 @@ inline std::vector<SurfaceCase> corpus_cases() {
                             {x.id, y.id, z.id}, 12, 10, d, {0.25f}));
   }
   for (SurfaceCase& c : seam_surfaces()) out.push_back(std::move(c));
+  for (SurfaceCase& c : folded_surfaces()) out.push_back(std::move(c));
   return out;
 }
 
@@ -339,6 +402,7 @@ inline std::vector<SurfaceCase> many_surfaces() {
   for (SurfaceCase& c : two_orders()) out.push_back(std::move(c));
   std::vector<SurfaceCase> ops = op_surfaces();
   for (std::size_t i = 0; i < ops.size(); i += 4) out.push_back(std::move(ops[i]));
+  for (SurfaceCase& c : folded_surfaces()) out.push_back(std::move(c));
   return out;
 }
 

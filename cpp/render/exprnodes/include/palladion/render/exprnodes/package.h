@@ -26,6 +26,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/expr/lowering.h"
+#include "palladion/render/exprnodes/layout.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes {
@@ -50,6 +51,14 @@ struct Surface {
   std::uint32_t tape_headers = 0, headers = 0;
   ir::Hash structure;                    // Lowered::structure
   std::uint32_t kernel = 0;              // its index in Package::structures()
+  /// Where it is folded (eval/expr_graph.h Fold), each place once: the way that its table is read along, the tape of the place
+  /// in the table (x of its three outputs), its own tables in it, and the table's first place, places to a unit, and last entry.
+  struct Fold {
+    std::uint32_t axis = 0;
+    std::vector<std::uint32_t> tape;
+    float from = 0, scale = 0, last = 0;
+  };
+  std::vector<Fold> folds;
   std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count
   std::uint64_t tape_operations = 0;     // Tape: tape instructions a sample runs (tape_operations)
   std::string error;                     // the lowering refused it (then nothing above but the key is set)
@@ -106,6 +115,11 @@ std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b);
 /// About where a surface lies at one of its shutter steps, in its own space, its least and then its greatest: the box of
 /// some of its points, a quarter larger on every side. None where that would take long, or the package can't say.
 std::optional<std::array<float, 6>> about(const Package& package, const scene::Kernel& surface, std::uint32_t step);
+
+/// Appends where a folded surface's grid meets its folds, for expr_folds.slang: the ways that it is folded across, the
+/// corners from side to side (layout.h), and for each step a bit for each sample along u and then along v, in whole words:
+/// whether the line of the grid there lies on an entry of a table.
+void put_folds(std::vector<std::uint32_t>& to, const Surface* surface, const scene::Kernel& k, const StreamsLayout& layout);
 
 /// Every distinct (kernel, ordered outputs) of the kernel draws of `frames` with a non-empty grid, in first-use order:
 /// the package's surfaces, as its frames name them.

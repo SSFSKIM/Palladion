@@ -23,18 +23,19 @@
 namespace palladion::render::exprnodes {
 
 /// abi.h's job record for a surface: a grid, its regions at layout.h's offsets from `offset` on, the derivative stream
-/// off, the seam's words where there are cells (always, for a surface's grid).
-std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset);
+/// off, the seam's words where there are cells (always, for a surface's grid). `side`, from 1 on: of one of a folded surface's
+/// sides (layout.h), which writes that side's A and F alone, over the domain moved a little way to it.
+std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset, std::uint32_t side = 0);
 
 /// What a workgroup reads of the surface it evaluates (bind.py's member): abi.h's job, then where its own inputs start,
 /// in words from the pushed addresses, and its first unit on each axis (cost.h). The units of a step are `main` ones and,
-/// on the second axis, `seam` more.
+/// on the second axis, `seam` more; `first_folds` is among the folds' units alone, which the flags pass has after those.
 struct Record {
   std::array<std::uint32_t, expr::abi::kJobWords> job{};
   std::uint32_t leaves = 0, aux = 0, uv = 0;
   std::uint32_t first[2] = {0, 0};
   std::uint32_t main = 0, seam = 0;
-  std::uint32_t pad = 0;
+  std::uint32_t first_folds = 0;
 };
 static_assert(sizeof(Record) == 24 * 4);
 
@@ -44,6 +45,8 @@ struct FrameData {
     const scene::Kernel* kernel = nullptr;
     StreamsLayout layout;
     std::uint64_t offset = 0;
+    std::uint32_t side = 0;     // 0: the surface itself. A folded one's sides are entries of their own, right after it
+    std::uint32_t folds_at = 0;  // of a folded one itself: where in Prepared::folds its folds are
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -51,6 +54,8 @@ struct FrameData {
     std::vector<Record> records;  // the entries', without the places of their inputs, which are the evaluator's
     std::uint64_t bytes = 0;      // the product's
     std::uint64_t units[2] = {0, 0};  // the axes' extents
+    std::uint64_t fold_units = 0;     // the folds', after the second one's in the flags pass
+    std::vector<std::uint32_t> folds;  // put_folds, of each folded surface
     std::uint64_t leaves = 0;         // the words of all of them
   };
 

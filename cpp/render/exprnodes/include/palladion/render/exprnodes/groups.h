@@ -11,6 +11,7 @@
 // Header-only, on layout.h and the scene's description: the graph's builder and engine.view3d link no evaluator.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -50,6 +51,8 @@ inline bool fits_layout(const scene::Kernel& k) {
   return k.u_samples >= 2 && k.v_samples >= 2 && std::uint64_t(k.u_samples) * k.v_samples <= expr::abi::kMaxSamplesPerStep &&
          leaf_steps(k) >= 1 && leaf_steps(k) <= expr::abi::kMaxSteps;
 }
+/// One that it can.
+inline StreamsLayout layout_of(const scene::Kernel& k) { return streams_layout(k.u_samples, k.v_samples, leaf_steps(k), false, k.folds); }
 /// Whether the draw is a formula's with a grid: one without shows nothing, and nothing evaluates it.
 inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.u_samples && d.kernel.v_samples; }
 
@@ -77,7 +80,7 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     Member m;
     m.draw = i;
     std::uint64_t bytes = 4;
-    if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
+    if (fits_layout(k)) m.layout = layout_of(k), bytes = m.layout.bytes();
     if (m.layout.count && numbered(s.draw(i))) {
       Member number = m;
       number.offset = bytes, number.value = true;
@@ -135,6 +138,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(outputs_of(s.draw(m.draw), m));
     put(k.domain);
     put(k.params);
+    if (k.folds) put(std::array{~0u, k.folds});
   }
   const auto bytes = std::as_bytes(std::span(words));
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});

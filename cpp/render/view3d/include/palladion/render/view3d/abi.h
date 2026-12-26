@@ -135,7 +135,8 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t uv[2], tangent;  // in words from the draw's vertices; of a formula's surface `uv` is instead how many corners
+                                 // it has from side to side of a fold, and the ways across which it is folded (exprnodes/layout.h)
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
                                  // the shapes of those that take part of the draw away, with as many CutterPlaces
@@ -215,7 +216,7 @@ struct EdgeFrame {
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
   std::uint64_t sides;
-  std::uint32_t across, cells;
+  std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
 struct EdgeCounts {

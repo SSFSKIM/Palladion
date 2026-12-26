@@ -3,7 +3,8 @@
 #pragma once
 #include "corners.slang"
 struct ImageHead {
-    uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
+    uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets. Of a surface given as a formula: how many
+                         // corners it has from one side of its folds to the next, and the ways across which it is folded (layout.h)
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
     uint after;          // what comes after them: 1 for SurfaceLines, and twice as many as there are cutters that take part of
@@ -15,19 +16,21 @@ struct ImageHead {
 };
 
 PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
-    if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
+    if (h.across != 0u) return float2(i % h.across, i / h.across % h.down) / float2(h.across - 1u, h.down - 1u);
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
 PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
 // The way in which u grows, and the side on which v does.
 PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
-    if (h.across != 0u) {  // from the samples on both sides
-        const uint x = i % h.across;
-        const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
+    if (h.across != 0u) {  // from the samples on both sides, or on the corner's own side of a fold
+        const uint x = i % h.across, y = i / h.across % h.down, of = i / h.uv[0], after = of - 1u;
+        const bool foldU = of != 0u && (h.uv[1] & 1u) != 0u, foldV = of != 0u && (h.uv[1] & 2u) != 0u;
+        const bool afterU = (after & 1u) != 0u, afterV = ((h.uv[1] == 3u ? after >> 1u : after) & 1u) != 0u;
+        const uint a = x > 0u && !(foldU && afterU) ? i - 1u : i, b = x + 1u < h.across && !(foldU && !afterU) ? i + 1u : i;
         const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
         // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
-        const uint y = i / h.across, c = y > 0u ? i - h.across : i, d = y + 1u < h.down ? i + h.across : i;
+        const uint c = y > 0u && !(foldV && afterV) ? i - h.across : i, d = y + 1u < h.down && !(foldV && !afterV) ? i + h.across : i;
         const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
         const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
         return float4(way / max(length(way), 1e-30), side);
