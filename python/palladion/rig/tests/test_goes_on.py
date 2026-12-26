@@ -12,6 +12,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.timeline import solve
 
 from .test_drawings import number
 from .test_figure import girl, place, values
@@ -239,6 +240,30 @@ def test_the_hand_over_asks_for_no_value_that_nothing_was_ever_said_of() -> None
     said = set(g._all_said())
     s.to_wire()
     assert set(g._all_said()) == said
+
+
+def test_what_plays_beside_an_act_asks_for_no_value_that_nothing_was_ever_said_of() -> None:
+    def values_of(beside) -> set:
+        s, g = P.Scene(fps=FPS), girl()
+        s.add(g)
+        s.play(P.Act(g, {.3: {"left elbow": 1}, 1: g.rest}), *beside(g))
+        return set(g._all_said())
+
+    assert values_of(lambda g: [g.animate(run_time=.5).shift(P.RIGHT).at(.35)]) == values_of(lambda g: [])
+
+
+@pytest.mark.parametrize("way", [plays, a_timeline], ids=lambda w: w.__name__)
+def test_it_goes_on_where_nothing_is_there_to_solve_with(way, monkeypatch) -> None:
+    """The tree says itself when each of these begins."""
+    def film() -> bytes:
+        s = P.Scene(fps=FPS)
+        v = value(s)
+        way(s, first(v), [v.animate(run_time=1).set_value(0)])
+        return s.to_wire()
+
+    with_one = film()
+    monkeypatch.setattr(solve, "tool", lambda: None)
+    assert film() == with_one
 
 
 @pytest.mark.parametrize("gap", [0, 1, 3])

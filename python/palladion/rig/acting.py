@@ -343,6 +343,11 @@ class Act(Animation):
         """The values it surely moves: beside a play of others it stands apart (`ScriptState._in_order`)."""
         return [self._rig._value(c) for c in self._going]
 
+    def _spoken_of(self) -> list:
+        """And those that it moves where something else has by then: none that nothing was ever said of, which asking would make."""
+        said = self._rig._all_said()
+        return [*self._written(), *(said[c] for c in self._stay if c in said)]
+
     def changes(self) -> list[Change]:
         rig, out = self._rig, []
         if not self._ways:

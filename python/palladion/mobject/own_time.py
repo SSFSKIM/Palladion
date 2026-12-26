@@ -410,11 +410,13 @@ def _drawn_at(node, **when) -> set[int]:
     reads it reads at its own time. Gives the ids of those groups, none where nothing that holds it moves."""
     above = [m for m in _above(node) if m.type_name != "View"]  # a camera that moves smears all there is
     first = next((k for k, m in enumerate(above) if _goes(m)), None)
+    if node.group_part == fb.Part.Clip:  # an outline, which nothing goes round: it goes with what holds it
+        first = None
     if first is None or not all(map(_leads_back, above[first:])) or any(m.keeps_time() for m in above):
         if node.own_time is None and node.shown_frame is None and _changes(node):
             for name, e in when.items():
                 setattr(node, name, e)
-        elif "own_time" in when:
+        elif "own_time" in when and node.group_part != fb.Part.Clip:
             group = _around_it(node)
             group.own_time = when["own_time"]
             return {id(group)}
@@ -450,9 +452,10 @@ def _drawn_at(node, **when) -> set[int]:
 
 
 def _around_it(node, group=None) -> Group:
-    """Puts a group round a node, in its place among its siblings."""
+    """Puts a group round a node, in its place among its siblings and in its part in what holds them (a mask), which is the outermost one's."""
     group, parent = group or Group(type_name="Shutter"), node.parent
     group.site, group.group_part, group.parent, group.children = node.site, node.group_part, parent, [node]
+    node.group_part = fb.Part.Content
     parent.children[next(k for k, c in enumerate(parent.children) if c is node)] = group
     node.parent = group
     node.give(group, ("z_index", "paint_rank"))

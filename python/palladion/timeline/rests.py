@@ -17,6 +17,7 @@ Who writes a value next is known when every other clip is written, so these chan
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from typing import Callable, NamedTuple
 
@@ -60,9 +61,10 @@ def write(compiler, waiting: list) -> None:
         if stands is None:
             stands, begins = _stands(compiler), _begins(compiler)
         node, prop = them[0][1].node, them[0][1].prop
-        others = [_frames(compiler, None, clip.interval)[0] for clip in node.clips(prop) if not clip.additive]
+        others = {_frames(compiler, clip.interval)[0] for clip in node.clips(prop) if not clip.additive}
         stood, left = stands.get(key, {}), None
-        them = sorted(((*_frames(compiler, item, interval), item, c, interval) for item, c, interval in them), key=lambda w: w[:2])
+        writes = sorted({*others, *stood})
+        them = sorted(((*_frames(compiler, interval), item, c, interval) for item, c, interval in them), key=lambda w: w[:2])
         for (start, end, item, c, interval), then in zip(them, [*them[1:], None], strict=True):
             if left is not None:
                 c = _taking(c, left, start, end)
@@ -72,14 +74,14 @@ def write(compiler, waiting: list) -> None:
                 continue
             long = float(end - start) or T.to_flicks(item.run_time) / int(compiler.core.frame) or 1.0  # of one shorter than a frame, its own length
             now = _Left(c.goes_on, tuple(c.finish(None)), end, long, max(math.ceil((c.goes_on.until - 1.0) * long - 1e-6), 1))
-            until = min((at for at in (*others, *stood, *(() if then is None else then[:1])) if at >= end), default=math.inf)
+            until = min((*writes[(k := bisect_left(writes, end)):k + 1], *(then[:1] if then is not None and then[0] >= end else ())), default=math.inf)
             n = min(now.goes, until - end)
             taken = n < now.goes and then is not None and then[0] == until and until not in others and then[3].takes
             moving = n < now.goes and not taken  # what ends it begins where it has come to
             clip = _clip(compiler, item, replace(c, finish=None) if moving and not n else c, interval)
             if clip is None or clip.release:  # the value follows something, and goes back to it
                 continue
-            cuts = [0, *sorted(at - end for at in begins if 0 < at - end < n), n] if n else []
+            cuts = [0, *(at - end for at in begins[bisect_right(begins, end):bisect_left(begins, end + n)]), n] if n else []
             for a, b in zip(cuts, cuts[1:]):
                 _rest(compiler, item, c, interval, now, a, b, moving and b == n)
             if n < now.goes and until in stood and until not in others and not taken:
@@ -119,7 +121,7 @@ def _rest(compiler, item, c, interval, left: _Left, a: int, b: int, moving: bool
 
 def _after(compiler, item, c, interval, since: int, n: int, fn, ends: tuple) -> None:
     """A clip of the change's value over `n` frames, `since` frames after `interval`."""
-    core, start = compiler.core, _frames(compiler, item, interval)[1] + since
+    core, start = compiler.core, _frames(compiler, interval)[1] + since
     beat = core.beat(T.Flicks(n * int(core.frame)), label="comes to rest", site=item.site)
     wait = T.Flicks(since * int(core.frame))
     core.constrain(interval.end, beat.start, lo=wait, hi=wait, label="comes to rest", site=item.site)
@@ -128,12 +130,12 @@ def _after(compiler, item, c, interval, since: int, n: int, fn, ends: tuple) -> 
     compiler._clip_written(c.node, c.prop, c.by, lambda cur: ends)
 
 
-def _begins(compiler) -> set[int]:
-    """The frames at which an animation begins, and may take what it finds."""
+def _begins(compiler) -> list[int]:
+    """The frames at which an animation begins, and may take what it finds, the first one first."""
     if compiler._frames(need=False) is None:
-        return set()
+        return []
     intervals = [iv for _, iv in (*compiler.leaves, *compiler.member_clips)] + [w[-1] for w in compiler.remapped]
-    return {_frames(compiler, None, iv)[0] for iv in intervals}
+    return sorted({_frames(compiler, iv)[0] for iv in intervals})
 
 
 def _stands(compiler) -> dict:
@@ -143,17 +145,21 @@ def _stands(compiler) -> dict:
         said = getattr(item, "_stands_at_once", None)
         interval = said and compiler._timed(item)
         for node, prop, value in said() if interval is not None else ():
-            out.setdefault((id(node), prop), {})[_frames(compiler, item, interval)[0]] = value
+            out.setdefault((id(node), prop), {})[_frames(compiler, interval)[0]] = value
     return out
 
 
-def _frames(compiler, item, interval) -> tuple[int, int]:
+def _frames(compiler, interval) -> tuple[int, int]:
     got = compiler._frames(need=False)
     if got is None:  # no solver: what the tree says of the animation
-        of = item if compiler.intervals.get(id(item)) is interval else interval
+        of = compiler.item_of.get(id(interval), interval)
         return compiler.solved_frame(of, "start"), compiler.solved_frame(of, "end")
     if (span := compiler._interval_frames(interval, got)) is None:  # made since that was read
-        span = compiler.table_frames.intervals[next(i for i, v in enumerate(compiler.core.intervals()) if v is interval)]
+        made = compiler.core.intervals()
+        kept = compiler.__dict__.get("_made_since", (0, {}))
+        if kept[0] != len(made):
+            kept = compiler.__dict__["_made_since"] = len(made), {id(v): i for i, v in enumerate(made)}
+        span = compiler.table_frames().intervals[kept[1][id(interval)]]
     return span[0], span[1]
 
 
