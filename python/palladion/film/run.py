@@ -37,6 +37,7 @@ from palladion.client import DaemonError, JobFailed, default_daemon
 from palladion.client.verify import VerifyError
 from palladion.copies import Builder, Run
 from palladion.core import invocation
+from palladion.core.finish import say_film
 from palladion.core.timing import FLICKS_PER_SECOND, frame_flicks, to_flicks
 from palladion.film import Dissolve, Film, Music, Passage, Shot, ShotPoint
 from palladion.runner import EXIT_DAEMON, EXIT_ERROR, EXIT_OK, EXIT_UNBOUND, EXIT_USAGE, Runner
@@ -51,7 +52,7 @@ INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is r
 
 def _environment(film: Film) -> dict[str, str]:
     """Of a scene's own process."""
-    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or ""}
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish}
 
 
 def _say(text: str) -> None:
@@ -96,6 +97,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     core = getattr(scene, "core", scene)
     if core.look is None:
         core.look = film.look
+    say_film(core, film.finish)
     return scene
 
 
@@ -388,6 +390,8 @@ def _refused(flags: argparse.Namespace) -> str | None:
         return "a film can't be a shot of a film: list its scenes in the film that holds it"
     if flags.strip:
         return "--strip shows frames of one scene: say which, --scene NAME --strip A-B"
+    if flags.measure_exposure is not None:
+        return "--measure-exposure measures a frame of one scene: say which, --scene NAME --at SECONDS --measure-exposure"
     return None
 
 
@@ -614,7 +618,7 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
-                          "film_look": film.look or "",
+                          "film_look": film.look or "", "film_finish": film.finish,
                           "shots": []})
     ahead = None
     try:

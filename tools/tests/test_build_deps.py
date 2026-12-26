@@ -1,6 +1,6 @@
-"""Two checkouts on one host share the compiler cache; a header (and a Rust
-module) changed in one is recompiled there, and no build records a dependency
-in the other checkout. The project is a tiny copy of the real build's shape:
+"""Two checkouts on one host share the compiler cache and what it stored; a header
+(and a Rust module) changed in one is recompiled there, and no build records a
+dependency in the other checkout. The project is a tiny copy of the real build's shape:
 cmake/Palladion.cmake, its sccache launcher and pld_rust_staticlib."""
 
 import os
@@ -59,12 +59,13 @@ def checkout(d: Path) -> Path:
     return d
 
 
-def build(d: Path, said: list | None = None) -> str:
+def build(d: Path, said: list | None = None, shared: bool = False) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("PALLADION_NO_SCCACHE", "CI")}
     env["PALLADION_RUST_STORE"] = str(d.parent / "rust-store")  # the test's own, not the machine's
     b = d / "build"
     if not b.exists():
         subprocess.run(["cmake", "-S", d, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                        f"-DPALLADION_SCCACHE_SHARED={'ON' if shared else 'OFF'}",
                         f"-DCMAKE_TOOLCHAIN_FILE={REPO}/cmake/toolchain.cmake"], check=True, capture_output=True,
                        env=env)
     r = subprocess.run(["cmake", "--build", b], capture_output=True, text=True, env=env)
@@ -75,17 +76,47 @@ def build(d: Path, said: list | None = None) -> str:
 
 
 @needs_install
-def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
-    assert build(a) == "1 1"
+    assert build(a, shared=shared) == "1 1"
     said = []
-    assert build(b, said) == "1 1"  # the second checkout is served from the store
+    assert build(b, said, shared) == "1 1"  # the second checkout is served from the store
     assert "t_rs from the store" in said[0]
+    obj = "build/CMakeFiles/t.dir/main.cpp.o"
+    if shared:
+        assert (a / obj).read_bytes() == (b / obj).read_bytes()  # names neither checkout, so either may store it
     (b / "h.hpp").write_text("constexpr int kValue = 2;\n")
     (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
     assert build(b) == "2 2"
     for d in (a, b):
         assert check_build_deps.foreign(d, d / "build") == [], d
+
+
+def test_a_compile_names_its_checkout_only_by_relative_paths(tmp_path):
+    """cmake/sccache-launch: so that the key, the object and the dependency file are every checkout's."""
+    s = tmp_path / "my wt"
+    b = s / "build/release"
+    b.mkdir(parents=True)
+    say = tmp_path / "say"  # in sccache's place
+    say.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+    say.chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "SCCACHE_DIR": str(tmp_path / "cache"), "SCCACHE_SERVER_PORT": "4271",
+           "PALLADION_SCCACHE_BIN": str(say), "PALLADION_SOURCE_DIR": str(s),
+           "PALLADION_BINARY_DIR": str(b), "PALLADION_SOURCE_FROM_BINARY": "../.."}
+
+    def launched(*args: str, cwd: Path = b) -> list[str]:
+        r = subprocess.run([str(REPO / "cmake/sccache-launch"), *args], env=env, cwd=cwd,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout.splitlines()
+    given = ["/usr/bin/clang++-20", f"-DHERE={s}/data", f"-I{s}/cpp", f"-I{b}/gen", "-isystem", f"{s}/third", f"-I{s}",
+             f"-fmacro-prefix-map={s}/=", f"-I{s}-other/cpp", "-I/usr/include", "-o", "x.o", "-c", f"{s}/cpp/x.cpp"]
+    want = ["/usr/bin/clang++-20", f"-DHERE={s}/data", "-I../../cpp", "-I./gen", "-isystem", "../../third", "-I../..",
+            "-fmacro-prefix-map=../../=", f"-I{s}-other/cpp", "-I/usr/include", "-o", "x.o", "-c", "../../cpp/x.cpp"]
+    assert launched(*given) == want
+    assert launched(*given, cwd=s) == given  # relative to another directory they would mean other files
+    assert launched("rustc", f"{s}/lib.rs") == ["rustc", f"{s}/lib.rs"]
 
 
 def depfile(root: Path, *paths: str) -> Path:

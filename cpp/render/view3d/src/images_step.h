@@ -1,4 +1,5 @@
-// The code that reads the images on surfaces is in modules of its own, one beside each that shades (shaders/view3d/images.slang).
+// The code that reads the images on surfaces is in modules of its own, one beside each that shades (shaders/view3d/images.slang),
+// and so is the code that asks what the air holds (shaders/view3d/air.slang).
 #pragma once
 #include <array>
 #include <memory>
@@ -12,6 +13,8 @@ namespace palladion::render::view3d::images_step {
 /// After all of an executable's pipelines, each of them once more: from the module with images where there is one.
 /// `more`: those of another library, each with its own.
 void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
+/// The same with the modules that ask the air, where there is one; before with_images.
+void with_air(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
 /// Without what with_images added of this library's.
 void without_images(graph::Executable&);
 

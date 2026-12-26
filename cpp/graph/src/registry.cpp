@@ -41,6 +41,7 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
   const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
+    if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return {t->entry, {}};
     const auto& r = std::get<gpu::RenderPipelineDesc>(p);
     return {r.vertex, r.fragment};
   };
@@ -85,6 +86,8 @@ class Item {
     // What defines a component, only where one does, after everything else, so that a form with none keeps its item.
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
+    for (std::size_t k = 0; k < f.components.size(); ++k)
+      if (f.components[k].samples != 1) u32(~0u).text("samples").u32(std::uint32_t(k)).u32(f.components[k].samples);
     if (f.names_inputs) u32(~0u).text("names inputs");
     if (f.lies_as_inputs) u32(~0u).text("lies as inputs");
     return *this;
@@ -173,6 +176,9 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
     return fail(error, who + " declares pipeline " + std::to_string(*k2) + " from a module that is not one of its modules");
   if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
     return fail(error, who + " writes a form that is not registered");
+  if (const Form* main = form(i.forms.main); main && main->lies_as_inputs && k.reuse != Reuse::Frame)
+    return fail(error, who + " writes form '" + main->id + "', which is read by the places of the kind's inputs, and the kind is kept from frame to " +
+                           "frame (Reuse::Shared): its inputs may be made again and lie otherwise");
   if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
   if (const Form* ids = form(i.forms.ids))
     for (const Component& c : ids->components)
@@ -273,6 +279,9 @@ bool Registry::add_form(Form f, std::string* error) {
     if (f.names_inputs && c.kind != gpu::SlotKind::Structure)
       return fail(error, "form '" + f.id + "' says its structures name its inputs' (Form::names_inputs), and its component '" +
                              c.name + "' is no structure");
+    if (c.samples != 1 && (!c.samples || c.kind != gpu::SlotKind::Texture || f.surface))
+      return fail(error, "form '" + f.id + "': component '" + c.name + "' with " + std::to_string(c.samples) +
+                             " samples: only a texture that is no surface's plane has several, and none has 0");
     if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
       return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
     if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)

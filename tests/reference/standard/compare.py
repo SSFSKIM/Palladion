@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The engine's picture of a frame against the exact one (docs/doperpowers/plans/2026-12-24-p1-c9-exact-renderer.md).
 
-    compare.py EXACT_DIR ENGINE.png [--confirm DIR] [--out DIR] [--name NAME]
+    compare.py EXACT_DIR ENGINE.png [--confirm DIR] [--out DIR] [--name NAME] [--look-at place|pixel]
     compare.py --table RESULT.json [RESULT.json ...]
 
 EXACT_DIR is what `pld-exact-frame` writes: `picture.f32` (RGB, sRGB-encoded, 0 to 1, not rounded),
@@ -15,6 +15,9 @@ counted as one more error; `redraw.u8` marks those pixels for `pld-exact-frame -
 --seed OTHER`, whose directory given as --confirm replaces them, and the report then speaks of what is left. *Asked
 again* says how many of the real pixels that second draw covers, and *open* are pixels that were real at first and
 that the second draw leaves unproven: while there are any there is no verdict.
+
+Root `I4` puts light through the look at each place of a pixel and averages the pictures. Engines up to the fiftieth
+landing averaged a pixel's light first; exact pictures by that rule judge them alone, and `--look-at pixel` asks for it.
 """
 import argparse
 import json
@@ -33,7 +36,8 @@ OVER = (1, 2, 4, 8)
 CELL = 16  # pixels: the cells by which places are gathered
 # What a record says of the picture that it defines, and not of how well it is drawn: a second draw has to agree in it.
 SAME = ("package", "frame", "width", "height", "shutter", "angle", "instants", "look", "renderer", "held_at_opening", "left_out",
-        "fill_reach", "fill_lean", "fill_whole", "card_paths", "formula_finer")
+        "fill_reach", "fill_lean", "fill_whole", "sky_sent_on", "color_past_range", "mirror", "mirror_steps", "look_at", "card_paths",
+        "formula_finer")
 
 
 def read_f32(path):
@@ -46,17 +50,28 @@ def read_f32(path):
     return np.frombuffer(subprocess.run(["zstd", "-dcq", packed], check=True, capture_output=True).stdout, dtype="<f4").astype(np.float64)
 
 
-def read_exact(directory):
+def read_exact(directory, look="place"):
+    """Its picture, error and record, by the engine's rule: a picture by `I4` has the one by the other rule beside it."""
     directory = Path(directory)
     record = json.loads((directory / "record.json").read_text())
+    names = ("picture.f32", "error.f32")
+    if (look_at(record), look) == ("place", "pixel") and list(directory.glob("picture_pixel.f32*")):
+        record["look_at"], names = "pixel", ("picture_pixel.f32", "error_pixel.f32")
+    if look_at(record) not in (None, look):
+        raise SystemExit(f"{directory} has the look at each {look_at(record)}, and the engine is judged by the look at each {look}")
     shape = (record["height"], record["width"], 3)
     arrays = []
-    for name in ("picture.f32", "error.f32"):
+    for name in names:
         a = read_f32(directory / name)
         if a.size != np.prod(shape):
             raise SystemExit(f"{directory / name} has {a.size} values, {np.prod(shape)} wanted")
         arrays.append(a.reshape(shape))
     return arrays[0] * 255, arrays[1], record
+
+
+def look_at(record):
+    """Where the picture's light went through the look; None for one without 3D, which has no look."""
+    return record.get("look_at", "pixel") if "look" in record else None
 
 
 def read_engine(path, record):
@@ -149,13 +164,13 @@ def judged(exact, error, engine, record):
     return proven, proven & ((d > explained) & (d > 1)).any(-1)
 
 
-def compare(exact_dir, engine_png, confirm=None):
-    exact, error, record = read_exact(exact_dir)
+def compare(exact_dir, engine_png, confirm=None, look="place"):
+    exact, error, record = read_exact(exact_dir, look)
     engine = read_engine(engine_png, record)
     drawn = np.zeros(exact.shape[:2], bool)
     first = None
     if confirm:
-        again, again_error, again_record = read_exact(confirm)
+        again, again_error, again_record = read_exact(confirm, look)
         for key in SAME:
             if again_record.get(key) != record.get(key):
                 raise SystemExit(f"--confirm differs in {key}: {again_record.get(key)}, {record.get(key)} wanted")
@@ -207,7 +222,7 @@ def table(results):
     for name, r in results:
         rec, a = r["record"], r["all"]
         rms = lambda k: f"{r[k]['rms']:.2f}" if r[k] else "none"
-        notes = [*([] if r["verdict"] else ["no verdict"]), *(f"without {k}" for k in left_out(rec))]
+        notes = [*(["light averaged over the pixel first"] if look_at(rec) == "pixel" else []), *([] if r["verdict"] else ["no verdict"]), *(f"without {k}" for k in left_out(rec))]
         name += f" ({', '.join(notes)})" if notes else ""
         if not a:
             lines.append(f"| {name} | {rec['width']}x{rec['height']} | {rec['tolerance']} | all | | | | | | | | | |")
@@ -228,13 +243,14 @@ def main():
     p.add_argument("--confirm", type=Path)
     p.add_argument("--out", type=Path, help="writes NAME.json, NAME.png and redraw.u8 there")
     p.add_argument("--name")
+    p.add_argument("--look-at", choices=("place", "pixel"), default="place", help="the engine's rule")
     a = p.parse_args()
     if a.table:
         print(table([(f.stem, json.loads(f.read_text())) for f in a.paths]))
         return 0
     if len(a.paths) != 2:
         p.error("EXACT_DIR and ENGINE.png")
-    result, exact, engine, d, proven, real = compare(*a.paths, a.confirm)
+    result, exact, engine, d, proven, real = compare(*a.paths, a.confirm, a.look_at)
     name = a.name or f"{result['record'].get('scene', 'frame')}-{result['record']['frame']}"
     if a.out:
         a.out.mkdir(parents=True, exist_ok=True)

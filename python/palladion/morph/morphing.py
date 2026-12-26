@@ -532,7 +532,7 @@ class Morphing(ManimAnimation):
                            rate=lambda p, i=i: X.lift(self._progress(p, i, n)))
 
     def changes(self) -> list[Change]:
-        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress; and what its gradients
+        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress; its brightness; and what its gradients
         hold, from the source's to the target's."""
         pairs = self._ready()
         n = len(pairs)
@@ -547,6 +547,9 @@ class Morphing(ManimAnimation):
                 for node, prop, a, b in _gradients.joined(pr.node, pr.source_node, pr.target_node, part):
                     out.append(Change(node, prop, lambda p, cur, i=i, a=a, b=b: tuple(
                         x + (y - x) * self._progress(p, i, n) for x, y in zip(a, b, strict=True))))
+            if any(n is not None and (n.clips("brightness") or n.base("brightness") != 1) for n in (pr.source_node, pr.target_node)):
+                a, b = _gradients._at_start(pr.source_node, "brightness"), _gradients.now(pr.target_node, "brightness")
+                out.append(Change(pr.node, "brightness", lambda p, cur, i=i, a=a[0], b=b[0]: (a + (b - a) * self._progress(p, i, n),)))
             factor = self._opacity_plan(pr, self._read)[0]
             if factor is None:
                 continue

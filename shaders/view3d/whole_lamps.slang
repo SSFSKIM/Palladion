@@ -4,7 +4,7 @@
 #pragma once
 #include "light/lamps.slang"
 
-float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
+PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     __target_switch {
     case metal:
         if (gScene.step.whole != 0u) {

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -66,6 +67,14 @@ std::uint32_t revealed(Package& s, std::uint32_t parent, E r, double k = 6.0) {
 
 std::shared_ptr<const EvaluatedPath> path_at(const SceneEvaluator& e, std::uint32_t node, std::int64_t frame) {
   return e.evaluate(e.grid().frame_start(frame)).nodes[node].geometry.path;
+}
+
+/// The curve of `p` at parameter `t`, where it reads `values` of the instant.
+std::array<double, 2> curve_at(const SourcePrep& p, std::span<const double> values, double t) {
+  std::array<double, 2> xy{};
+  const double param[1] = {t};
+  p.curve_split->line.evaluate(Point{0, param, values}, std::span<double>(xy));
+  return xy;
 }
 
 /// Node `node`'s sampling at each frame on one evaluator, in order: whether each one
@@ -251,6 +260,287 @@ TEST(CurveReuse, WhatReachesTheCurveAsTheSameNumberIsReused) {
   expect_reuse(a, 12, 30, true, "past it");
   expect_reuse(b, 1, 20, true, "before the last's ramp");
   expect_reuse(b, 22, 30, false, "in it");
+}
+
+/// How many of the frames [from, to) draw the curve cut as the run of frames about it is.
+int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int64_t to) {
+  const auto e = evaluator(built);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const NodePrep& p = impl.nodes[node];
+  int out = 0;
+  for (std::int64_t f = from; f < to; ++f) {
+    const std::int64_t t = e->grid().frame_start(f);
+    const EvaluatedScene scene = e->evaluate(t);
+    std::vector<double> values(p.curve_split->instant.output_count());
+    p.curve_split->instant.evaluate(Point{FrameGrid::seconds(t), {}, scene.reads}, std::span<double>(values));
+    const auto held = impl.timed_cuts(p, t, values, p.last->exponent);
+    if (!held) continue;
+    ++out;
+    // Every vertex is where its cuts say, and the curve's own point there.
+    const EvaluatedPath& path = *scene.nodes[node].geometry.path;
+    EXPECT_EQ(path.verbs.size(), held->cuts->t.size()) << f;
+    const auto [x, y] = curve_at(p, values, held->cuts->t.back());
+    EXPECT_EQ(path.points[path.points.size() - 2], x) << f;
+    EXPECT_EQ(path.points.back(), y) << f;
+  }
+  return out;
+}
+
+TEST(CurveReuse, ACurveThatMovesIsCutOnceForEightFrames) {
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s), up = s.group();
+  s.base(r, P::Value, constant({0.25, 0}));
+  s.tween(r, P::Value, span(5, 27), from_current(), constant({1, 0}));
+  s.tween(up, P::Translation, span(0, 48), constant({0, 0, 0}), constant({3, 1, 0}));
+  span.finish(48);
+  const E t = s.b.param(0);
+  const auto by_time = s.curve(0, t, sin(3 * t + 2 * s.b.time()), -3, 3);
+  const auto by_tracker = s.curve(0, t, sin(3 * t + 2 * read(s, r, C::Property, 0, P::Value)), -3, 3);
+  const auto by_place = s.curve(0, t, sin(3 * t + read(s, up, C::World, 12)), -3, 3);
+  const auto pole = s.curve(0, t, tan(t + s.b.time()), -3, 3);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  for (const auto n : {by_time, by_place}) {
+    EXPECT_EQ(in_runs(*built, n, 0, 1), 0);  // where it may have stood before
+    EXPECT_EQ(in_runs(*built, n, 1, 48), 47);
+  }
+  EXPECT_EQ(in_runs(*built, by_tracker, 0, 6), 0);  // it stands
+  EXPECT_EQ(in_runs(*built, by_tracker, 6, 32), 26);
+  EXPECT_EQ(in_runs(*built, by_tracker, 32, 48), 0);
+  EXPECT_EQ(in_runs(*built, pole, 0, 48), 0);
+  for (const auto n : {by_time, by_tracker, by_place, pole}) reuse_by_frame(*built, n, 48);
+}
+
+TEST(CurveReuse, ACurveInALayerIsCutForRunsOfTheLayersTime) {
+  // At 64 frames a second, in the scene and in a layer that is late by sixteen: of the time, of a tracker outside, of one
+  // in the layer. And one that reads a tracker in a layer further in, whose clips run in a time of its own.
+  Package s(64);
+  Spans span{s, {}};
+  const auto late = [&](std::uint32_t parent, const E& seconds) {
+    const auto g = s.group(parent);
+    s.pkg->composition->nodes[g]->own_time = std::make_unique<S::ExprRefT>();
+    s.pkg->composition->nodes[g]->own_time->outputs = {seconds.id};
+    return g;
+  };
+  const auto layer = late(0, s.b.time() - 0.25), inner = late(layer, s.b.time() * 2.0);
+  const auto outside = tracker(s), inside = tracker(s, layer), further = tracker(s, inner);
+  for (const auto r : {outside, inside, further}) {
+    s.base(r, P::Value, constant({0.25, 0}));
+    s.tween(r, P::Value, span(5, 27), from_current(), constant({1, 0}));
+  }
+  span.finish(64);
+  const E t = s.b.param(0);
+  const auto curve = [&](std::uint32_t parent, const E& by) { return s.curve(parent, t, sin(3 * t + 2 * by), -3, 3); };
+  const auto value = [&](std::uint32_t r) { return read(s, r, C::Property, 0, P::Value); };
+  const std::array here{curve(0, s.b.time()), curve(0, value(outside))}, there{curve(layer, s.b.time()), curve(layer, value(outside))};
+  const auto of_its_own = curve(layer, value(inside)), of_the_inner = curve(layer, value(further));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  for (std::int64_t f = 16; f < 64; ++f) {
+    const auto now = e->evaluate(e->grid().frame_start(f)), then = e->evaluate(e->grid().frame_start(f - 16));
+    const auto same = [&](std::uint32_t a, std::uint32_t b) {
+      EXPECT_EQ(now.nodes[a].geometry.path->verbs, then.nodes[b].geometry.path->verbs) << f;
+      EXPECT_EQ(now.nodes[a].geometry.path->points, then.nodes[b].geometry.path->points) << f;
+    };
+    for (std::size_t k = 0; k < here.size(); ++k) same(there[k], here[k]);
+    same(of_its_own, here[1]);
+  }
+  // In how many runs the first 32 frames of a curve's own time are cut.
+  const auto runs = [&](std::uint32_t n) {
+    const SceneEvaluator::Impl& impl = impl_of(*e);
+    const NodePrep& p = impl.nodes[n];
+    std::set<std::array<std::int64_t, 2>> out;
+    for (std::int64_t f = 0; f < 32; ++f) {
+      const EvaluatedScene scene = impl.evaluate(e->grid().frame_start(f), {}, impl.domain_of[n]);
+      std::vector<double> values(p.curve_split->instant.output_count());
+      p.curve_split->instant.evaluate(Point{FrameGrid::seconds(scene.time), {}, scene.reads}, std::span<double>(values));
+      if (impl.timed_cuts(p, scene.time, values, p.last->exponent)) out.insert(*impl.run_about(*p.timed_curve, f));
+    }
+    return out.size();
+  };
+  for (const std::uint32_t n : {there[0], there[1], of_its_own}) EXPECT_EQ(runs(n), 4u);
+  EXPECT_EQ(runs(of_the_inner), 0u);
+}
+
+TEST(CurveReuse, ARestHasOnePathWhereverItBeginsAndEnds) {
+  // The curve stands over frames [a, b), about every eighth frame, and moves before and after.
+  for (std::int64_t a = 6; a <= 17; ++a)
+    for (std::int64_t b = a + 2; b <= 26; b += 3) {
+      Package s;
+      Spans span{s, {}};
+      const auto r = tracker(s);
+      s.base(r, P::Value, constant({0, 0}));
+      s.tween(r, P::Value, span(0, a), from_current(), constant({0.5, 0}));
+      s.tween(r, P::Value, span(b, 30 - b), from_current(), constant({1, 0}));
+      span.finish(30);
+      const E t = s.b.param(0), v = read(s, r, C::Property, 0, P::Value);
+      const auto wave = s.curve(0, t, sin(3 * t + 2 * v), -3, 3);
+      // Also one that the time drives, held by a comparison that isn't on a frame.
+      const E now = s.b.time(), from = s.b.constant(FrameGrid::seconds(a * s.frame - s.frame / 3)),
+              to = s.b.constant(FrameGrid::seconds(b * s.frame + s.frame / 3));
+      const E timed = min(now, from) + max(now - to, s.b.constant(0));
+      const auto clocked = s.curve(0, t, sin(3 * t + 4 * timed), -3, 3);
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      const auto tracked = reuse_by_frame(*built, wave, 30), told = reuse_by_frame(*built, clocked, 30);
+      expect_reuse(tracked, a + 1, b + 1, true, "at rest");
+      expect_reuse(told, a + 1, b + 1, true, "held by the time");
+      expect_reuse(tracked, b + 1, 30, false, "on its way");
+    }
+}
+
+/// Two trackers that move a curve in turn, after a lead. `more` adds clips that give it nothing while the second runs, over
+/// [lead + 20, lead + 40), and `released` one that has gone 13 frames after that starts.
+struct Passage {
+  std::unique_ptr<Built> built;
+  std::uint32_t wave = 0;
+  Passage(std::int64_t lead, bool more = false, bool released = false) {
+    Package s;
+    Spans span{s, {}};
+    const auto a = tracker(s), b = tracker(s), c = tracker(s);
+    s.base(a, P::Value, constant({0.25, 0}));
+    s.base(b, P::Value, constant({0.5, 0}));
+    s.base(c, P::Value, constant({0, 0}));
+    const E t = s.b.param(0), va = read(s, a, C::Property, 0, P::Value), vb = read(s, b, C::Property, 0, P::Value),
+            vc = read(s, c, C::Property, 0, P::Value);
+    s.tween(a, P::Value, span(lead, 20), from_current(), constant({1, 0}));
+    s.tween(b, P::Value, span(lead + 20, 20), from_current(), constant({2, 0}));
+    if (more) {
+      s.tween(a, P::Value, span(lead + 40, 13), from_current(), constant({3, 0}));
+      s.tween(c, P::Value, span(lead + 3, 7), constant({0, 0}), constant({1, 0}));  // moves what only the next one reads
+      s.tween(b, P::Value, span(lead + 45, 9), from_current(), expr({vc.id, s.b.constant(0).id}));
+      s.tween(c, P::Value, span(lead + 23, 11), constant({0, 0}), constant({1, 0}));
+    }
+    if (released) {
+      s.tween(a, P::Value, span(lead + 20, 13), constant({0, 0}), constant({3, 0}));
+      s.track(a, P::Value).clips.back()->release = true;
+    }
+    wave = s.curve(0, t, sin(3 * t + 2 * va) * vb, -3, 3);
+    span.finish(lead + 60);
+    built = build(s);
+  }
+};
+void expect_same_path(const EvaluatedPath& x, const EvaluatedPath& y, const std::string& what) {
+  EXPECT_EQ(x.verbs, y.verbs) << what;
+  EXPECT_EQ(x.points, y.points) << what;
+}
+
+TEST(CurveReuse, WhatAChoiceLeavesOutSaysNothingOfACurveAtRest) {
+  Package s;
+  const E t = s.b.param(0), now = s.b.time();
+  const E first = s.b.op(ExprOp::Lt, now, s.b.constant(0.5));
+  const auto wave = s.curve(0, t, s.b.op(ExprOp::Select, first, abs(sin(5 * t)), abs(sin(5 * t)) * (now + 1)), -2, 2);
+  s.t().root = s.frames(40);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  const std::int64_t moves = e->grid().frame_at(kFlicksPerSecond / 2);
+  for (std::int64_t f = 1; f < moves; ++f) expect_same_path(*path_at(*e, wave, 0), *path_at(*e, wave, f), "frame " + std::to_string(f));
+  EXPECT_GT(in_runs(*built, wave, moves, 40), 5);
+}
+
+TEST(CurveReuse, WhatAChoiceLeavesOutNeedHaveNoValue) {
+  Package s;
+  const E t = s.b.param(0), now = s.b.time(), half = s.b.constant(0.5);
+  const auto wave = s.curve(0, t, s.b.op(ExprOp::Select, s.b.op(ExprOp::Lt, now, half), sin(3 * t + now), t * sqrt(now - half)), -2, 2);
+  s.t().root = s.frames(40);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  EXPECT_GT(in_runs(*built, wave, 0, 30), 20);
+}
+
+TEST(CurveReuse, WhatTheClockSetsGoingIsCutAsItWasAfterALongerLead) {
+  // Four waves that start with a clamp of the scene's time and stop with another, at sizes of which one or another has cuts
+  // that turn on where its runs begin. At 64 frames a second every instant is a binary fraction of one, so a later start
+  // gives the same values.
+  const auto shot = [](std::int64_t lead) {
+    Package s(64);
+    const E t = s.b.param(0), now = min(max(s.b.time() - lead / 64.0, s.b.constant(0)), s.b.constant(45 / 64.0));
+    E sum = sin(2 * t);
+    for (int k = 1; k < 4; ++k) sum = sum + sin((k + 1) * 2.0 * t + 2.0 * k * now) * std::pow(0.5, k);
+    std::vector<std::uint32_t> waves;
+    for (const double size : {1.0, 2.0, 3.0}) waves.push_back(s.curve(0, size * t, size * sum, -3, 3));
+    s.t().root = s.frames(lead + 60);
+    return std::pair{build(s), waves};
+  };
+  const auto [first, waves] = shot(10);
+  ASSERT_TRUE(first);
+  for (const std::uint32_t wave : waves) {
+    EXPECT_GT(in_runs(*first, wave, 10, 55), 40);
+    EXPECT_EQ(in_runs(*first, wave, 0, 11) + in_runs(*first, wave, 55, 70), 0);
+  }
+  const auto as_it_was = evaluator(*first);
+  for (const std::int64_t more : {1, 3, 6, 8, 30}) {
+    const auto [longer, same] = shot(10 + more);
+    ASSERT_TRUE(longer);
+    const auto now = evaluator(*longer);
+    for (std::int64_t f = 0; f < 60; ++f)
+      for (std::size_t k = 0; k < waves.size(); ++k)
+        expect_same_path(*path_at(*as_it_was, waves[k], 10 + f), *path_at(*now, same[k], 10 + more + f),
+                         "frame " + std::to_string(f) + ", " + std::to_string(more) + " later");
+  }
+}
+
+TEST(CurveReuse, WhatComesBeforeAMoveMayGrowAndItsFramesStayAsTheyWere) {
+  const Passage first(10);
+  ASSERT_TRUE(first.built);
+  const auto as_it_was = evaluator(*first.built);
+  EXPECT_GT(in_runs(*first.built, first.wave, 10, 50), 36);
+  for (const std::int64_t more : {1, 3, 6, 8, 30}) {
+    const Passage longer(10 + more);
+    ASSERT_TRUE(longer.built);
+    const auto now = evaluator(*longer.built);
+    for (std::int64_t f = 0; f < 60; ++f)
+      expect_same_path(*path_at(*as_it_was, first.wave, 10 + f), *path_at(*now, longer.wave, 10 + more + f),
+                       "frame " + std::to_string(f) + ", " + std::to_string(more) + " later");
+  }
+}
+
+TEST(CurveReuse, ClipsThatAreNotInForceChangeNothing) {
+  // As in the package of one frame compiled alone, which has none of them.
+  const Passage plain(10);
+  ASSERT_TRUE(plain.built);
+  const auto e = evaluator(*plain.built);
+  for (const auto& [more, released] : {std::pair{true, false}, {false, true}, {true, true}}) {
+    const Passage other(10, more, released);
+    ASSERT_TRUE(other.built);
+    const auto now = evaluator(*other.built);
+    for (std::int64_t f = released ? 43 : 30; f < 50; ++f)
+      expect_same_path(*path_at(*e, plain.wave, f), *path_at(*now, other.wave, f), "frame " + std::to_string(f) + (more ? " more" : "") + (released ? " released" : ""));
+  }
+}
+
+TEST(CurveReuse, AClipThatTakesTheBoxOfACurveItMovesIsNoCycle) {
+  // The curve reads the tracker, whose second clip takes the curve's box at its start: an instant before the clip's start asks for
+  // what the curve reads some frames on, where that clip gives it, and it the curve at its start.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0.25, 0}));
+  s.tween(r, P::Value, span(0, 10), from_current(), constant({0.75, 0}));
+  const E t = s.b.param(0);
+  const auto wave = s.curve(0, t, t * 2 * read(s, r, C::Property, 0, P::Value), 0, 1);
+  const E top = read(s, wave, C::PointsBox, 4);
+  s.pkg->composition->reads.back()->captured = true;
+  S::ProgressClipT clip;
+  clip.value = std::make_unique<S::ExprRefT>();
+  clip.value->outputs = {(top + s.b.param(0)).id, s.b.constant(0).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(clip));
+  s.clip(r, P::Value, span(10, 12), std::move(u));
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  reuse_by_frame(*built, wave, 30);
+  std::vector<std::thread> threads;
+  const auto e = evaluator(*built);
+  for (int k = 0; k < 4; ++k)
+    threads.emplace_back([&, k] {
+      for (std::int64_t f = 0; f < 30; ++f) path_at(*e, wave, (f * 7 + k * 5) % 30);
+    });
+  for (std::thread& x : threads) x.join();
 }
 
 TEST(CurveReuse, ACurveWhoseParameterMeetsTheTimeIsSampledAtEveryInstant) {

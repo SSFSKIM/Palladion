@@ -49,16 +49,16 @@ inline void register_readback_forms(graph::Registry& r) {
   if (!r.add_form({kLinearForm, {c}, "", false}, &error)) throw std::logic_error(error);
 }
 
-/// `x`, `passes` passes whose last writes the planes as link `link`'s main product, with that pass after it.
-inline graph::Executable captured(graph::Executable x, const std::string& id, std::uint32_t bits, std::uint32_t link = 0, std::uint32_t passes = 1) {
+/// `x`, whose last pass writes the planes as link `link`'s main product, with that pass after it.
+inline graph::Executable captured(graph::Executable x, const std::string& id, std::uint32_t bits, std::uint32_t link = 0) {
   using namespace graph;
   const auto m = check::check();
   x.modules.push_back(m);
   x.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCapturePlanes", id + ".capture"});
-  x.plan = [plan = x.plan, bits, link, passes](std::span<const NodeShape> s, const PlanContext& pc) {
+  x.plan = [plan = x.plan, bits, link](std::span<const NodeShape> s, const PlanContext& pc) {
     Fragment f = plan(s, pc);
     const std::uint32_t luma = std::uint32_t(f.slots.size()), chroma = luma + 1;
-    for (UseTemplate& u : f.passes.at(passes - 1).uses) {
+    for (UseTemplate& u : f.passes.back().uses) {
       if (u.slot == SlotRef::output(Port::Main, 0, link)) u.slot = SlotRef::own(luma);
       else if (u.slot == SlotRef::output(Port::Main, 1, link)) u.slot = SlotRef::own(chroma);
     }
@@ -83,8 +83,8 @@ inline graph::Executable captured(graph::Executable x, const std::string& id, st
     s.slots.resize(s.extents.size());
     return s;
   };
-  x.record = [record = x.record, bits, passes](RecordContext& c) {
-    if (c.template_index < passes) return record(c);
+  x.record = [record = x.record, bits](RecordContext& c) {
+    if (c.tmpl.name != "capture") return record(c);
     auto* e = c.open();
     if (!e) return;
     const Extent x = even_extent(c.width, c.height);

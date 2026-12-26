@@ -2,7 +2,8 @@
 // (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is cpp/shaderc.
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
-//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
+//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, Tex2D and Sampler handles, and numbers on a grid
+//    (Field1, Field2, Field3), in any order. The
 //    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
 //    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are. On a
 //    Tex2D it says that the picture holds colours, which arrive likewise, and not numbers, which arrive as stored.
@@ -56,6 +57,161 @@ public float3 encoded(float3 linear) {
 public float3 linear(float3 encoded) {
     const float3 v = abs(encoded);
     return sign(encoded) * select(v <= 0.04045, v / 12.92, pow((max(v, 0.04045) + 0.055) / 1.055, 2.4));
+}
+
+// ---- Numbers on a grid ------------------------------------------------------------------------------------------------
+
+// A temperature, the height of a map, the density of a gas: numbers on a regular grid of one, two or three axes, still or
+// over time, which a scene gives a field of Params (P.Field). `T` is float, float2, float3 or float4, as many as the
+// column has to a place; a column of colours arrives as light.
+//
+//     struct Params { Field2<float> heat; float3 cold, hot; }
+//     lerp(p.cold, p.hot, saturate(p.heat.at(at.own.xy) / 100.0))
+//
+// at(place) takes a place in the axes' own units, metres or degrees as the scene has them, and mixes the samples round it;
+// past the ends it goes on as the scene says. sample(index) is a sample itself. Both are of the frame's own moment. What
+// is steep (a colour, how much a gas glows) is worked out from the mixed numbers, not mixed itself.
+public interface IFieldValue { static This of(float4 v); }
+public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
+public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
+public extension float3 : IFieldValue { public static float3 of(float4 v) { return v.xyz; } }
+public extension float4 : IFieldValue { public static float4 of(float4 v) { return v; } }
+
+public struct Field1<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
+    public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
+    public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
+    public property int count { get { return grid.count.x; } }
+    public property float first { get { return grid.first.x; } }  // the place of sample 0
+    public property float step { get { return grid.step.x; } }    // from one to the next
+}
+public struct Field2<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }
+    public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
+    public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
+    public property int2 count { get { return grid.count.xy; } }
+    public property float2 first { get { return grid.first.xy; } }
+    public property float2 step { get { return grid.step.xy; } }
+}
+public struct Field3<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }
+    public T at(float3 place) { return T.of(grid.at<3>(place)); }
+    public T sample(int3 index) { return T.of(grid.sample<3>(index)); }
+    public property int3 count { get { return grid.count; } }
+    public property float3 first { get { return grid.first; } }
+    public property float3 step { get { return grid.step; } }
+}
+
+// For the engine: a column at a frame's moment, between two of its samples (cpp/scene's description.h FieldForm). It is
+// mixed here and not by a sampler, whose weights have 8 bits: steps show as soon as a camera goes in.
+public struct FieldGrid {
+    internal Tex2D now, next, from, to;
+    internal int3 count;
+    internal float3 first, step;
+    internal uint form;
+    internal float share, seconds;
+    internal int across;
+
+    public __init(uint4 countForm, uint4 firstShare, uint4 stepSeconds, uint across, Tex2D now, Tex2D next, Tex2D from, Tex2D to) {
+        this.count = int3(countForm.xyz);
+        this.form = countForm.w;
+        this.first = asfloat(firstShare.xyz);
+        this.share = asfloat(firstShare.w);
+        this.step = asfloat(stepSeconds.xyz);
+        this.seconds = asfloat(stepSeconds.w);
+        this.across = int(across);
+        this.now = now;
+        this.next = next;
+        this.from = from;
+        this.to = to;
+    }
+
+    static const uint kMixed = 1u, kCubic = 2u, kFollowed = 3u;  // of the two lowest bits
+    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u;
+    static const uint kNumbers = 0u;
+
+    // Sample `i` of `n` along an axis, whose ends are the scene's to say: 0 keeps the end's, 1 runs back, 2 starts again.
+    static int within(int i, int n, uint past) {
+        if (past == 0u) return clamp(i, 0, n - 1);
+        const int round = past == 2u ? n : max(2 * (n - 1), 1);
+        int r = i - i / round * round;  // `%` of a number below 0 is no fixed thing on Vulkan: an L4 takes it as unsigned
+        if (r < 0) r += round;
+        return past == 2u ? r : min(r, round - r);
+    }
+    int3 within<let D : int>(int3 i) {
+        int3 o = int3(within(i.x, count.x, form >> 5 & 3u), 0, 0);
+        if (D > 1) o.y = within(i.y, count.y, form >> 7 & 3u);
+        if (D > 2) o.z = within(i.z, count.z, form >> 9 & 3u);
+        return o;
+    }
+    // Where it lies (cpp/eval's tables.h GridTexture).
+    float4 load<let D : int>(Tex2D t, int3 i) {
+        int2 texel = i.xy;
+        if (D < 3 || count.z == 1) texel = int2(i.x & 16383, i.y & 16383) + int2(count.x * (i.y >> 14), count.y * (i.x >> 14));
+        else texel += count.xy * int2(i.z % across, i.z / across);
+        return t.Load(int3(texel, 0));
+    }
+    // A colour counts by its alpha.
+    static float4 weighed(float4 v, uint kind) { return (kind & kLight) != 0u ? float4(v.rgb * v.a, v.a) : v; }
+    static float4 between(float4 x, float4 y, float w) { return x + (y - x) * w; }
+
+    // At a place in samples from the first one, the numbers that `kind` says.
+    float4 mixed<let D : int>(Tex2D t, float3 place, uint kind) {
+        const float3 q = clamp(place, -1e9, 1e9);
+        if ((kind & kNearest) != 0u) return load<D>(t, within<D>(int3(floor(q + 0.5))));
+        const float3 low = floor(q), w = q - low;
+        const int3 a = within<D>(int3(low)), b = within<D>(int3(low) + 1);
+        float4 o = between(weighed(load<D>(t, a), kind), weighed(load<D>(t, int3(b.x, a.y, a.z)), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(load<D>(t, int3(a.x, b.y, a.z)), kind), weighed(load<D>(t, int3(b.x, b.y, a.z)), kind), w.x), w.y);
+        if (D > 2) {
+            const float4 u = between(weighed(load<D>(t, int3(a.x, a.y, b.z)), kind), weighed(load<D>(t, int3(b.x, a.y, b.z)), kind), w.x);
+            const float4 v = between(weighed(load<D>(t, int3(a.x, b.y, b.z)), kind), weighed(load<D>(t, b), kind), w.x);
+            o = between(o, between(u, v, w.y), w.z);
+        }
+        return o;
+    }
+    float4 told(float4 v) {
+        if ((form & kLight) != 0u) v.rgb /= v.a > 0.0 ? v.a : 1.0;
+        if ((form & kEncoded) != 0u) v.rgb = linear(v.rgb);
+        return v;
+    }
+    // The cubic through x and y whose slopes there are a and b a second.
+    float4 curved(float4 x, float4 y, float4 a, float4 b) {
+        const float w = share;
+        return x + (y - x) * (w * w * (3.0 - 2.0 * w)) + w * (1.0 - w) * (a * seconds * (1.0 - w) - b * seconds * w);
+    }
+
+    [ForceInline] float4 at<let D : int>(float3 place) { return atSamples<D>((place - first) / step); }
+    [ForceInline] float4 atSamples<let D : int>(float3 q) {  // in samples from the first one
+        const uint mode = form & 3u;
+        float4 v;
+        if (mode == kFollowed) {
+            // What was at x a while ago, and what will be: each sample is carried along its own flow, then they are mixed.
+            const float3 was = mixed<D>(from, q, kNumbers).xyz, is = mixed<D>(to, q, kNumbers).xyz;
+            v = between(mixed<D>(now, q - was * (share * seconds) / step, form), mixed<D>(next, q + is * ((1.0 - share) * seconds) / step, form), share);
+        } else {
+            v = mixed<D>(now, q, form);
+            if (mode != 0u) {
+                const float4 y = mixed<D>(next, q, form);
+                v = mode == kCubic ? curved(v, y, mixed<D>(from, q, kNumbers), mixed<D>(to, q, kNumbers)) : between(v, y, share);
+            }
+        }
+        return told(v);
+    }
+    [ForceInline] float4 sample<let D : int>(int3 index) {
+        const int3 i = within<D>(index);
+        const uint mode = form & 3u;
+        if (mode == kFollowed) return atSamples<D>(float3(i));
+        float4 v = weighed(load<D>(now, i), form);
+        if (mode != 0u) {
+            const float4 y = weighed(load<D>(next, i), form);
+            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+        }
+        return told(v);
+    }
 }
 
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
@@ -285,9 +441,15 @@ public struct MaterialPoint {
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor
     public float value;                            // kReadsValue
+    public float3 base;                            // the surface's own `color=`, linear
+    public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
+                                                   // width that is a share of it looks alike near and far, in a preview and a master
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
+
+    // The metres that a pixel covers here, along the way it covers most.
+    public property float pixel { get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); } }
 
     // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
     // surfaces whose textures differ.)
@@ -324,6 +486,17 @@ public struct MaterialPoint {
 }
 static const float kRoundingOfMap = 0.014;
 
+// For the engine: whether code that has run gave an opacity. Code that never does leaves nothing of this behind, and so the build
+// finds out which materials can let light through.
+static bool gGaveOpacity = false;
+void giveOpacity() {
+    __target_switch {
+    case cpp: break;  // a function called from outside has no such variable on a processor
+    default: gGaveOpacity = true;
+    }
+}
+public bool gaveOpacity() { return gGaveOpacity; }
+
 // How a surface scatters light and what it emits. Made by metalRough and changed by the functions of its own, whose
 // arguments are held to what each can mean; what it holds is the engine's.
 public struct Material {
@@ -333,6 +506,8 @@ public struct Material {
     internal SpreadNormal bent;
     internal bool bends;
     internal float open;
+    internal bool alone;
+    internal float share;
 
     // Light of its own, in cd/m2.
     [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
@@ -363,13 +538,32 @@ public struct Material {
         return m;
     }
 
+    // How much of what lies behind it covers: 1 all of it, unless this says otherwise, and 0 is not there at all. A leaf's
+    // outline, a stroke's dry end.
+    public Material withOpacity(float share) {
+        Material m = this;
+        m.share = saturate(share);
+        giveOpacity();
+        return m;
+    }
+
+    // This light of its own, in cd/m2, and nothing that lamps, the sky or a fill would add: a screen, a sign, a filament.
+    public static Material lightOnly(float3 light) {
+        Material m = metalRough(0.0, 0.0, 1.0);
+        m.radiance = light;
+        m.alone = true;
+        return m;
+    }
+
     // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
     public uint4 packed(float exposure) {
+        if (alone) return packedLight(radiance * exposure, share);
         const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
-        return uint4(b.x | b.y << 10 | b.z << 20 | (flags & 3u) << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24,
-                     sharedExponent(radiance * exposure), (bends ? octahedral(bent.direction) : 0u) | (flags >> 2) << 28);
+        uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
+        if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
+        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
     }
 }
 
@@ -384,6 +578,8 @@ public Material metalRough(float3 base, float metal, float roughness) {
     m.bent.spread = 0.0;
     m.bends = false;
     m.open = 1.0;
+    m.alone = false;
+    m.share = 1.0;
     return m;
 }
 
@@ -394,10 +590,153 @@ public interface ISurfaceMaterial {
     static Material eval(Params p, MaterialPoint at);
 }
 
+// ---- A surface that answers the light with colours of its own -------------------------------------------------------
+
+// A number and its change to the next pixel to the right and below. A step over a plain number has stairs for an edge; over
+// this one step() makes it a pixel soft.
+public struct Amount {
+    public float value;
+    public float2 slope;
+
+    public __init() {
+        value = 0.0;
+        slope = 0.0;
+    }
+    public __init(float value, float2 slope = 0.0) {
+        this.value = value;
+        this.slope = slope;
+    }
+    // The most it changes from a pixel to the next.
+    public property float change { get { return length(slope); } }
+    // Held between two numbers, where it no longer changes.
+    public Amount held(float low, float high) {
+        return value < low ? Amount(low) : value > high ? Amount(high) : this;
+    }
+    // To a power, for a number from 0 up.
+    public Amount power(float e) {
+        const float v = max(value, 0.0);
+        return Amount(pow(v, e), v > 0.0 ? slope * (e * pow(v, e - 1.0)) : 0.0);
+    }
+}
+public Amount operator+(Amount a, Amount b) { return Amount(a.value + b.value, a.slope + b.slope); }
+public Amount operator+(Amount a, float b) { return Amount(a.value + b, a.slope); }
+public Amount operator+(float a, Amount b) { return b + a; }
+public Amount operator-(Amount a, Amount b) { return Amount(a.value - b.value, a.slope - b.slope); }
+public Amount operator-(Amount a, float b) { return Amount(a.value - b, a.slope); }
+public Amount operator-(float a, Amount b) { return Amount(a - b.value, -b.slope); }
+public Amount operator*(Amount a, Amount b) { return Amount(a.value * b.value, a.slope * b.value + b.slope * a.value); }
+public Amount operator*(Amount a, float b) { return Amount(a.value * b, a.slope * b); }
+public Amount operator*(float a, Amount b) { return b * a; }
+
+// 0 below `edge` and 1 above, going over within `width` of the amount's own, and never within less than a pixel of the picture.
+public float step(Amount a, float edge, float width) {
+    const float half = 0.5 * max(width, a.change);
+    return half > 0.0 ? smoothstep(edge - half, edge + half, a.value) : float(a.value >= edge);
+}
+
+// How much of one lamp arrives at a point.
+public struct ArrivingLamp {
+    public Amount arrives;  // 0 to 1: the shadow alone, over the lamp's width and the pixel
+    public Amount facing;   // the angle alone: 1 for a surface square to it, 0 along it, below 0 on the side turned away
+    public float3 light;    // what a white matte surface square to it sends, all of it arriving
+    public float3 toLamp;   // unit, in the scene
+
+    // Both together, as light falls: 0 to 1.
+    public property Amount lit { get { return arrives * facing.held(0.0, 1.0); } }
+}
+public static const uint kMostLamps = 4u;
+
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
+public struct Arriving {
+    public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
+    public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
+                              // surface square to it, so where several lamps meet it can be more
+    public Amount open;       // 0 to 1: how much of what is all round, sky and fill, is not hidden
+    public float3 around;     // what a white matte surface sends of the sky and the fill
+    public float3 rest;       // and of all lamps that are not named, their shadows and angles in it
+    public float3 highlight;  // what the surface mirrors of all lamps, by its own metal and roughness
+    public float3 unshaded;   // `rest` as if nothing stood between and each lamp shone on the surface square: a colour of light that
+                              // no shadow's edge changes
+    public Amount shine;      // how bright `highlight` is, for a step(): 1 is as bright as a white matte surface square to the strongest lamp,
+                              // and what is polished goes far above
+}
+
+// Five colours by how light a place is, each going over into the next at one of `edges`, within `width` (step()). They are mixed
+// as paint and screens mix, by their sRGB codes. shown(tones(...)) of one Amount that says it all, such as
+// 0.2 + 0.8 * lamp.lit - 0.3 * (1.0 - light.open), is a painting's light and shade.
+public float3 tones(Amount a, float3 deepest, float3 shade, float3 middle, float3 light, float3 brightest, float4 edges, float width) {
+    float3 c = encoded(deepest);
+    c = lerp(c, encoded(shade), step(a, edges.x, width));
+    c = lerp(c, encoded(middle), step(a, edges.y, width));
+    c = lerp(c, encoded(light), step(a, edges.z, width));
+    c = lerp(c, encoded(brightest), step(a, edges.w, width));
+    return linear(c);
+}
+
+// What a painted surface answers with: shown(colour), or for a thing that is to glow in the scene's light asLight(amount).
+public struct Answer {
+    internal float3 colour;
+    internal bool light;
+    internal float share;
+
+    // How much of what lies behind it covers, as Material.withOpacity.
+    public Answer withOpacity(float share) {
+        Answer a = this;
+        a.share = saturate(share);
+        giveOpacity();
+        return a;
+    }
+
+    // For the engine: the 16 bytes that it is handed on in.
+    public uint4 packed(float exposure) {
+        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
+    }
+}
+// A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter
+// than white it blooms.
+public Answer shown(float3 colour) {
+    Answer a;
+    a.colour = colour;
+    a.light = false;
+    a.share = 1.0;
+    return a;
+}
+// Light of the scene's, in cd/m2, which the exposure and the look make a colour of, as of all light.
+public Answer asLight(float3 amount) {
+    Answer a;
+    a.colour = amount;
+    a.light = true;
+    a.share = 1.0;
+    return a;
+}
+
+// A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
+// colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
+// over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for
+// the middle of the shutter.
+public interface IPaintedSurface {
+    associatedtype Params;
+    static const uint reads;
+    static const uint lamps;
+    static Answer eval(Params p, MaterialPoint at, Arriving light);
+}
+
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
 
-// Bits a later kind of material sets are 0 in every record of this one.
-static const uint kBends = 1u;
+// The first word's two top bits; the last word's top bit is set where an opacity below 1 follows, in place of a normal's last
+// bits, or of the normal where the point's own is kept. A record of light alone has it in the first word.
+static const uint kBends = 1u, kAlone = 2u, kShown = 3u;
+static const float kHalfFine = 16382.0, kHalfCoarse = 4094.0;  // even counts of steps, so that an axis is exact
+// A record of light alone, pre-exposed: the shared exponent of the others has too few steps for a dark part beside a bright one.
+uint4 packedAlone(uint kind, float3 v, float share) {
+    const float3 held = clamp(v, 0.0, 65504.0);
+    uint first = kind << 30;
+    if (share < 1.0) first |= 1u << 29 | uint(share * 65535.0 + 0.5);
+    return uint4(first, asuint(held.r), asuint(held.g), asuint(held.b));
+}
+uint4 packedLight(float3 light, float share) { return packedAlone(kAlone, light, share); }
+// And of a display-linear colour that no look touches.
+uint4 packedShown(float3 colour, float share) { return packedAlone(kShown, colour, share); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;
@@ -406,9 +745,26 @@ public struct MaterialRecord {
     public bool bent;       // the author's
     public float spread;
     public float open;
+    public bool alone;      // `emitted` is all the light that the surface sends,
+    public bool shown;      // or, display-linear, all that it shows
+    public float opacity;   // of all of it
 }
 public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     MaterialRecord o;
+    o.alone = w.x >> 31 != 0u;
+    o.shown = w.x >> 30 == kShown;
+    if (o.alone) {
+        o.base = 0.0;
+        o.metal = 0.0;
+        o.roughness = 1.0;
+        o.spread = 0.0;
+        o.open = 1.0;
+        o.bent = false;
+        o.normal = normal;
+        o.emitted = asfloat(w.yzw);
+        o.opacity = (w.x >> 29 & 1u) != 0u ? float(w.x & 0xffffu) / 65535.0 : 1.0;
+        return o;
+    }
     const float3 b = float3(uint3(w.x, w.x >> 10, w.x >> 20) & 1023u) / 1023.0;
     const float4 u = float4(uint4(w.y, w.y >> 8, w.y >> 16, w.y >> 24) & 255u) / 255.0;
     o.base = b * b;
@@ -418,14 +774,16 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     o.open = u.w;
     o.emitted = fromSharedExponent(w.z);
     o.bent = (w.x >> 30 & kBends) != 0u;
-    o.normal = o.bent ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    const bool through = w.w >> 31 != 0u;
+    o.opacity = !through ? 1.0 : o.bent ? float(w.w >> 24 & 127u) / 127.0 : float(w.w & 0xffffu) / 65535.0;
+    o.normal = !o.bent ? normal : through ? fromOctahedral(w.w & 0xffffffu, 12u, kHalfCoarse) : fromOctahedral(w.w & 0xfffffffu, 14u, kHalfFine);
     return o;
 }
 
 // Exact, as no backend's exp2 has to be.
 float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }
 // Nine bits for each colour and five for their exponent, as the shared-exponent texture format has them.
-uint sharedExponent(float3 c) {
+public uint sharedExponent(float3 c) {
     c = min(c, 65408.0);
     const float top = max(max(c.r, c.g), c.b);
     int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
@@ -433,18 +791,18 @@ uint sharedExponent(float3 c) {
     const uint3 m = uint3(c * powerOfTwo(9 - e) + 0.5);
     return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
 }
-float3 fromSharedExponent(uint w) {
+public float3 fromSharedExponent(uint w) {
     return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24);
 }
-uint octahedral(float3 n) {
+uint octahedral(float3 n, float steps) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);
     const float2 side = select(n.xy >= 0.0, float2(1.0), float2(-1.0));
     const float2 p = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * side;
-    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * 16382.0 + 0.5);  // an even count of steps, so that an axis is exact
-    return q.x | q.y << 14;
+    const uint2 q = uint2(saturate(p * 0.5 + 0.5) * steps + 0.5);
+    return q.x | q.y << (steps == kHalfFine ? 14 : 12);
 }
-float3 fromOctahedral(uint w) {
-    const float2 p = float2(uint2(w, w >> 14) & 16383u) / 8191.0 - 1.0;
+float3 fromOctahedral(uint w, uint bits, float steps) {
+    const float2 p = float2(uint2(w, w >> bits) & ((1u << bits) - 1u)) / (0.5 * steps) - 1.0;
     float3 n = float3(p, 1.0 - abs(p.x) - abs(p.y));
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0), float2(-1.0));
     return normalize(n);

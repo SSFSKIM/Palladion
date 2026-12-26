@@ -80,6 +80,14 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
   return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
 }
+/// The same, with a stroke's width at each point.
+inline std::vector<std::uint8_t> verbs_with_widths(const std::vector<S::PathVerb>& verbs, const std::vector<float>& widths) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, nullptr, &widths));
+}
 /// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
 inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -106,6 +114,11 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// An ImageData of 16-bit floats, three a pixel: a sky's picture.
+inline std::vector<std::uint8_t> half_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint16_t>& halves, std::uint8_t channels = 3) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, channels, &halves));
 }
 /// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
 inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
@@ -237,6 +250,31 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
+  std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
+    S::FootageT f;
+    f.file = std::make_unique<S::ClipFileT>();
+    f.file->blob = std::uint32_t(pkg->blobs.size());
+    f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
+    f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
+    std::array<std::uint8_t, 32> bytes;
+    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
+    auto blob = std::make_unique<S::BlobT>();
+    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+    blob->role = "footage";
+    pkg->blobs.push_back(std::move(blob));
+    if (with) with(f);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Footage");
+  }
+  std::uint32_t video_paint(std::uint32_t of, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.footage = of;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
   /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
   std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
     S::FieldPaintT p;
@@ -332,6 +370,14 @@ struct Package : Scene {
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
   }
+  /// The scene's FrameFinish node, named by the composition. `over`: the nodes fixed to the frame.
+  std::uint32_t picture_finish(std::vector<std::uint32_t> over = {}, std::uint32_t parent = 0) {
+    S::FrameFinishT f;
+    f.over = std::move(over);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return pkg->composition->finish = add(std::move(k), parent, "FrameFinish");
+  }
   // -- shaders (package.fbs Shader)
   /// The type `type` of a source of one file.
   std::uint32_t shader(S::ShaderPoint point, const std::string& type, const std::string& text = "", std::uint32_t parent = 0) {
@@ -364,6 +410,35 @@ struct Package : Scene {
     t->node = made;
     if (!image.empty()) t->image = std::make_unique<S::ResourceRef>(ref(std::move(image)));
     shader_of(shader).textures.push_back(std::move(t));
+  }
+  /// Numbers on a grid (package.fbs SampledField), whose columns and samples `grid_column` and `grid_samples` give.
+  std::uint32_t grid(const std::vector<S::FieldAxisT>& axes, std::int64_t step = 0) {
+    S::SampledFieldT f;
+    for (const S::FieldAxisT& a : axes) f.axes.push_back(std::make_unique<S::FieldAxisT>(a));
+    f.sample_step = step;
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), 0, "Field");
+  }
+  S::SampledFieldT& grid_of(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsSampledField(); }
+  /// A column: of these constants, or of the samples where there are none.
+  S::ColumnT& grid_column(std::uint32_t node, std::string name, std::uint8_t width, std::vector<std::uint8_t> data = {}, S::ColumnKind kind = S::ColumnKind::Number) {
+    auto c = std::make_unique<S::ColumnT>();
+    c->name = std::move(name), c->kind = kind, c->width = width, c->source = data.empty() ? S::ColumnSource::Sampled : S::ColumnSource::Constant;
+    if (!data.empty()) c->data = std::make_unique<S::ResourceRef>(ref(std::move(data)));
+    grid_of(node).columns.push_back(std::move(c));
+    return *grid_of(node).columns.back();
+  }
+  void grid_samples(std::uint32_t node, std::uint32_t count, std::vector<std::vector<std::uint8_t>> values) {
+    auto s = std::make_unique<S::TableSamplesT>();
+    s->count = count;
+    for (auto& v : values) s->values.push_back(ref(std::move(v)));
+    grid_of(node).samples.push_back(std::move(s));
+  }
+  /// A field of `shader` that reads a column of it.
+  void shader_grid(std::uint32_t shader, const std::string& field, std::uint32_t node, std::uint32_t column) {
+    shader_texture(shader, field, {}, node);
+    shader_of(shader).textures.back()->column = column;
   }
   std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
                      S::Embedding embedding = S::Embedding::Inherit) {
@@ -519,6 +594,13 @@ struct Package : Scene {
     k.Set(std::move(l));
     return add(std::move(k), parent, "Light");
   }
+  std::uint32_t density(S::DensityKind kind, bool covers = false, std::uint32_t parent = 0) {
+    S::DensityT a;
+    a.kind = kind, a.covers = covers;
+    S::NodeKindUnion k;
+    k.Set(std::move(a));
+    return add(std::move(k), parent, "Density");
+  }
   std::uint32_t expr_clip(std::uint32_t node, S::PropertyId property, std::uint32_t interval,
                           std::vector<std::uint32_t> outputs, S::ClipMode mode = S::ClipMode::Absolute) {
     S::ExprClipT c;
@@ -613,6 +695,21 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
   auto& tracks = pb.object().baked->tracks;
   std::sort(tracks.begin(), tracks.end(),
             [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+}
+
+inline S::FieldAxisT axis(std::uint32_t count, double first = 0, double step = 1, S::Spread past = S::Spread::Pad) {
+  S::FieldAxisT a;
+  a.count = count, a.first = first, a.step = step, a.past = past;
+  return a;
+}
+/// A ColumnData of floats of 16, 32 or 64 bits, by their type.
+template <class T>
+std::vector<std::uint8_t> column_data(const std::vector<T>& v) {
+  flatbuffers::FlatBufferBuilder fb;
+  if constexpr (std::is_same_v<T, double>) fb.Finish(S::CreateColumnDataDirect(fb, nullptr, &v));
+  else if constexpr (std::is_same_v<T, float>) fb.Finish(S::CreateColumnDataDirect(fb, &v));
+  else fb.Finish(S::CreateColumnDataDirect(fb, nullptr, nullptr, &v));
+  return {fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()};
 }
 
 /// What the shader stage finds in a source, written by hand: a field of Params.

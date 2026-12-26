@@ -15,13 +15,16 @@ requirements and never relaxes a plan.
   one install. Packages are built once per recipe under `<platform>/pkgs/`. A published
   install never changes, so a branch that changes the lock leaves every other install
   usable.
-- Builds keep the typesetting crate's outputs (its library and test executables) in
+- Builds keep the Rust crates' outputs (libraries, programs and test executables) in
   `~/.local/share/palladion-rust-store/`, one entry per content key, so a checkout whose crate
-  matches one already built links them and runs no Cargo. One entry is about 373 MB on macOS
-  and 461 MB on Linux; the store stays under 5 GB (`$PALLADION_RUST_STORE_GB`) by evicting
-  the least recently used entries. Deleting the directory whole is always safe: the next
-  build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it; `PALLADION_NO_RUST_STORE=1`
-  turns it off (it is off under `CI`).
+  matches one already built links them and runs no Cargo. The store stays under 12 GB on Linux
+  and 5 GB on macOS (`$PALLADION_RUST_STORE_GB`) by evicting the least recently used entries;
+  one of the typesetting crate is 1.5 GB on Linux. Deleting the directory whole is always safe:
+  the next build rebuilds in its tree. `$PALLADION_RUST_STORE` moves it;
+  `PALLADION_NO_RUST_STORE=1` turns it off (it is off under `CI`).
+- What `pld_shaderc.py` makes of a shader module is kept the same way, by the content of every
+  file the module reads, in `~/.local/share/palladion-shader-store/` (4 GB,
+  `$PALLADION_SHADER_STORE_GB`; `$PALLADION_SHADER_STORE`; `PALLADION_NO_SHADER_STORE=1`).
 - A new dependency goes in your own fragment, `deps.d/<child>.lock`, in `deps.lock`'s
   format. Never edit `deps.lock` itself.
 - A system package only some machines need (a CPU Vulkan driver for the machines without a GPU)
@@ -132,9 +135,12 @@ requirements and never relaxes a plan.
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
-- The compiler cache (sccache) is shared by every checkout on a machine. Its keys include the
-  checkout's path, so it serves hits only to the checkout that stored them. A new worktree's
-  first build on a host is therefore cold.
+- One compiler cache (sccache) per machine, whose C and C++ objects are each checkout's own. Sharing them between
+  checkouts is an option that is off (`PALLADION_SCCACHE_SHARED`, `cmake/Palladion.cmake`, with the reason). What the
+  shader tools and the Rust crate make is shared. A build must not run while its checkout changes (a sync, a
+  `git checkout`, an edit): the cache then keeps the new text's object under the old text's key.
+  - `pld_source_paths` (`cmake/Palladion.cmake`) gives a definition that holds the checkout's absolute path to the one
+    source that reads it, not to a target of many: a compile that is told such a path can be shared with nobody.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
     build/<preset>`, which fails if any recorded dependency lies outside this checkout, the

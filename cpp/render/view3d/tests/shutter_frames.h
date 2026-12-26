@@ -23,11 +23,14 @@ struct Shutter {
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
   bool covered_shape = false;  // a small surface there that changes its shape and moves
   bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
+  bool upward = false;    // or down, and all of it goes up
   bool valued = false;    // two still draws coloured by value, a lit cube by its height and a display-referred one by x
   bool dims = false;      // another light, from the front, that goes out over the shutter and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
+  bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  bool haze = false;      // mist in the air
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -40,11 +43,12 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
-    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
+    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
     else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
+  if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
   if (s.dims) {
     scene::Lamp lamp;
     std::vector<scene::LampValue> each;
@@ -116,6 +120,19 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     // Still, and at 640x360 from 128.5 to 207.5 px across and from 80.5 to 111.5 down: tiles that it fills but for half of
     // the pixels at their borders, so that these are all of the pane that the tiles see.
     box({-3.09944f, 1.71285f, 1.4f}, {.80545f, .31606f, .002f}, {.1f, .04f, .02f, 1});
+    overlays();
+    return b.finish();
+  }
+  if (s.ground) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    d.model = {scene::Mat4{16, 0, 0, 0, 0, 10, 0, 0, 0, 0, .1f, 0, 0, 0, -2, 1}};
+    d.domain = schema::RadiometricDomain::DisplayReferred;
+    d.material = {{.08f, .1f, .16f, 1}, 0, .45f, {}};
+    b.draw3(d);
+    for (int y = -9; y <= 9; ++y)
+      for (int x = -16; x <= 16; ++x)
+        put(meshes.cube, [=](float) { return P{.8f * float(x) + .3f * float(y % 3), .7f * float(y), 0, .18f, .2f * float(x + y)}; }, {.95f, .5f + .1f * float(x % 5), .5f - .05f * float(y), 1}, false);
     overlays();
     return b.finish();
   }

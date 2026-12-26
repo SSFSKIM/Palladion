@@ -8,6 +8,10 @@ struct List {
     float longest;
     uint v[kMost];
 };
+// A motion's code. A surface that stands still has kRests, zero with its signs set, and the empty background 0: the same
+// motion, and where both are there the surface's is listed.
+static const uint kRests = 0x80008000u;
+float2 resting(float2 v) { return all(v == 0.0) ? asfloat(uint2(0x80000000u)) : v; }
 uint packed(float2 v) { return packHalf2(v.x, v.y); }
 float2 unpacked(uint v) { return unpackHalf2(v); }
 // How far two motions are from each other, in px. What stands still, whose motion is zero exactly, and what creeps past it

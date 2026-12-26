@@ -5,7 +5,9 @@
 // asks of the mesh: eight by eight pixels at a time, those of one shader one after another, in runs of at most 64
 // (shaders/view3d/find_materials.slang). Another runs each shader over its runs, whichever draws they are of, 64 threads a
 // run, so that a thread seldom has nothing to do and a kernel holds one author's code alone. The lighting reads their
-// records. All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
+// records. In a frame with painted surfaces (IPaintedSurface) both are kLitMaterials' and kWideLitMaterials', whose first pass
+// writes down what light arrives at their points too, from the lamps' shares and the light from all round
+// (shaders/view3d/painted_points.slang). All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
 //
 // For Vulkan alone, as engine.surfaces is.
 #pragma once
@@ -49,6 +51,7 @@ class FrameData {
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
   std::uint32_t value_words() const { return value_words_; }
+  bool painted() const { return painted_; }  // one of them is told how much light arrives
   const view3d::FrameData& view() const { return *view_; }
   const package::FrameData& shaders() const { return *shaders_; }
 
@@ -60,6 +63,7 @@ class FrameData {
   std::vector<Look> looks_;
   std::vector<Made> made_;
   std::uint32_t value_words_ = 0;
+  bool painted_ = false;
 };
 
 }  // namespace palladion::render::materials

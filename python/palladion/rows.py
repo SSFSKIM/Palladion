@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import contextlib
 from fractions import Fraction
+from typing import NamedTuple
 
 import numpy as np
 
+from palladion import claims
 from palladion import expr as X
 from palladion.core.tables import NUMBER, ROW, Table
 from palladion.core.timing import FLICKS_PER_SECOND
@@ -18,7 +20,7 @@ from palladion.theme.colors import color as _color
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
 _KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
-_TAKEN = ("row", "number", "count")
+_TAKEN = ("row", "number", "count", "source", "unit")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
 
@@ -208,6 +210,16 @@ class Row:
         return values[0] if width == 1 else point(values) if width == 3 else tuple(values)
 
 
+class RowsColumn(NamedTuple):
+    """`rows["depth"]`: a column by name, to say something about it (`Scene.claim`); its values are read from a row."""
+
+    rows: Rows
+    column: int
+
+    def __repr__(self) -> str:
+        return f"{self.rows!r}[{self.rows.table.columns[self.column].name!r}]"
+
+
 class Rows:
     """Many of one kind, a row each: `Rows(place=points, size=sizes, tint=colors)`, each an array with a value a row. What a
     row is, a rock, a bird, a dot of a plot, is said by what reads it: `Copies(P.Model("rock.glb"), rocks)`.
@@ -221,13 +233,17 @@ class Rows:
     gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
-    `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named."""
+    `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
 
-    def __init__(self, count: int | None = None, *, numbers=None, **columns):
-        self._make(count, numbers, columns, None)
+    `source="USGS Earthquake Catalog"`, or a `P.Source`, says where the numbers are from, and `unit=dict(depth="km")` what
+    columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
+    `scene.claim(..., about=rows["depth"])`."""
+
+    def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
+        self._make(count, numbers, columns, None, source, unit)
 
     @classmethod
-    def from_samples(cls, fps, samples: dict, *, there=None, time=None, numbers=None, **columns) -> Rows:
+    def from_samples(cls, fps, samples: dict, *, there=None, time=None, numbers=None, source=None, unit=None, **columns) -> Rows:
         """Rows that a simulation moved: `Rows.from_samples(24, dict(place=positions, turn=turns), size=sizes)`. Each array of
         `samples` is moments by rows by numbers, `fps` moments a second from the scene's start on; between two moments values
         go evenly, a turn the shorter way. With `velocity` (of `place`, a second) or `spin` (of `turn`: the angular velocity)
@@ -236,13 +252,13 @@ class Rows:
         `there`: which rows are there, moments by rows of true and false. `time=`: the seconds along the samples, an
         expression, `0.25*P.expr.time()` for slow motion. The other columns are as in `Rows`."""
         self = cls.__new__(cls)
-        self._make(None, numbers, columns, (fps, samples, there, time))
+        self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
 
-    def _make(self, count, numbers, columns: dict, sampled) -> None:
+    def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
         if bad := [n for n in (*given, *(sampled[1] if sampled else ())) if n in _TAKEN or n.startswith("_")]:
-            _refuse(f"Rows({bad[0]}=...): a row has a {bad[0]!r} already, its place or its number.", "Give the column another name.")
+            _refuse(f"Rows({bad[0]}=...): that name is taken already: a row's place or number, or where the numbers are from.", "Give the column another name.")
         arrays = {n: _array(n, v) for n, v in given.items() if not callable(v)}
         moved: dict[str, np.ndarray] = {}
         if sampled:
@@ -284,6 +300,10 @@ class Rows:
             self._sampled(moved, sampled[2], arrays)
         for name in list(self._formulas):
             self._column(name)
+        if source is not None or unit is not None:
+            there = {c.name: k for k, c in enumerate(self.table.columns) if " " not in c.name}
+            plain = [n for n, k in there.items() if n not in _KINDS and self.table.columns[k].kind == "number"]
+            self.table.claims = claims.of_columns("Rows(...)", source, unit, there, plain)
 
     @staticmethod
     def _one(name: str, kind: str, a: np.ndarray, count) -> bool:
@@ -376,8 +396,11 @@ class Rows:
     def __len__(self) -> int:
         return self.count
 
-    def __getitem__(self, number) -> Row:
-        """The row of that number, or of one that an expression names."""
+    def __getitem__(self, number) -> Row | RowsColumn:
+        """The row of that number, or of one that an expression names; by a name, that column of all rows, to say something about it."""
+        if isinstance(number, str):
+            self._column(number)
+            return RowsColumn(self, next(k for k, c in enumerate(self.table.columns) if c.name == number))
         return Row(self, self._row(number))
 
     def _row(self, number):

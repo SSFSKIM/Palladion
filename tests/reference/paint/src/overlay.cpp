@@ -14,7 +14,7 @@ struct Overlay::Impl : area::Window {
 };
 
 Overlay::Overlay(Picture picture, OverlayOptions options)
-    : impl_(std::make_unique<Impl>(std::make_shared<const area::Ready>(std::move(picture)), options)) {}
+    : impl_(std::make_unique<Impl>(std::make_shared<const area::Ready>(std::move(picture), area::chord_tolerance(0)), options)) {}
 Overlay::Overlay(Overlay&&) noexcept = default;
 Overlay& Overlay::operator=(Overlay&&) noexcept = default;
 Overlay::~Overlay() = default;

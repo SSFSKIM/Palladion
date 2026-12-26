@@ -358,7 +358,7 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
     EXPECT_TRUE(r.add_implementation(i, &e)) << e;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(kind, cls, {i.id}, &e)) << e;
   };
-  fixture("engine.view3d", {kY10, kIds, {}}, false, view);
+  fixture("engine.view3d", {kStoredView, kIds, {}}, false, view);
   fixture("engine.overlay2d", {kOverlay, kIds, {}}, false, overlay);
   fixture("engine.out.rgba8", {"check.out", "", {{kPicture}}}, true, capture);
   return r.freeze();

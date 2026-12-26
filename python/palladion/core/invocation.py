@@ -90,6 +90,20 @@ def scene_script() -> Path | None:
     return path if path.is_file() else None
 
 
+def script_frames() -> tuple:
+    """The calls of the script's own functions that this one is in, the innermost first, where the command line names one of
+    the script's things (`--measure-exposure`, runner/exposure.py): each keeps its variables, also once it has returned.
+    None on any other command line, whose script's objects are let go of as ever."""
+    if not any(a.partition("=")[0] == "--measure-exposure" for a in sys.argv[1:]):
+        return ()
+    out, frame = [], sys._getframe(1)
+    while frame is not None:
+        if not frame.f_globals.get("__name__", "").startswith("palladion."):
+            out.append(frame)
+        frame = frame.f_back
+    return tuple(out)
+
+
 scene_name: str | None = None  # the scene `--scene` picked, while a film's script is that scene's (palladion.film)
 scene_lines: tuple[Path, range] | None = None  # and the file and the lines its callable is written on, once a lint asks
 

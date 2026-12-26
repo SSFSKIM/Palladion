@@ -35,6 +35,7 @@ void linear_sum(std::span<const LinearColumns> terms, std::span<const double> va
 struct LinearPathPrep {
   std::vector<std::uint8_t> verbs;
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
+  std::vector<double> widths;  // the stroke's at each point, or none
   std::vector<LinearColumns> terms;
   std::uint32_t rows = 0;
   std::vector<std::uint32_t> values;       // outputs: x, y per column, term after term
@@ -49,6 +50,9 @@ std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t&
 /// Its verbs, and its pieces (null where it has none), of a resource without a problem.
 std::vector<std::uint8_t> path_verbs(std::span<const std::uint8_t> bytes);
 std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const std::uint8_t> bytes);
+
+/// The stroke's width at each point, or none where it is even.
+std::vector<double> path_widths(std::span<const std::uint8_t> bytes);
 
 /// The refusal (PACKAGE_INVALID) of a node's LinearPath, after the node's name and a colon, or empty when it is well
 /// formed. `resource(i)` is resource i's bytes, for i below `count`.

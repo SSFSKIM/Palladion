@@ -69,3 +69,8 @@ fix = "Nothing, where the picture does not need it."
 severity = "error"
 summary = "A table of rows does not hold together: no rows, a column without a name or with another's, values of another length than its rows, a value that is not finite, a row or a column that is read and does not exist, or a column that is worked out from itself. The message names the table and the column."
 fix = "Give each column one value a row, all finite, under a name of its own; name the row that another table is read at; and work out in the script what follows from a column's own values, as constants or samples."
+
+[DENSITY_INVALID]
+severity = "error"
+summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
+fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."

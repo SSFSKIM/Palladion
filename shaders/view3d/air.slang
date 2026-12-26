@@ -1,0 +1,370 @@
+// Light and mist in the air (scene::Density), asked by whatever is seen through it. A surface at depth s, seen through the
+// air before it, sends D(s) times its light and its opacity times C(s), where C(s) is the light that the air sends from the
+// eye up to s and D(s) what it lets through; its opacity stays as it is. Done to each surface of a pixel, the solid one
+// included, that is exact for any stack of them in any order, since what lies between two of them cancels out. So nothing
+// of the air has a place in the order of the surfaces, and none of their walks knows of it.
+//
+// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them.
+#pragma once
+#include "developed.slang"
+struct AirHead {
+    uint layers, covering;  // those that cover come first
+    uint across, down;      // tiles in a row, and rows
+    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up
+    float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
+    float2 half_;           // the picture's half sides at distance 1
+    uint perspective;
+    uint own;               // the number that stands for the air's own shown light among the draws
+    uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
+    uint pad0;
+};
+struct AirLayer {
+    float3 colour;
+    uint kind;      // and AIR_* above it
+    float gain;     // from the sum over its shape to what it adds, or to its optical depth
+    float a, b;
+    float start;    // of a Cone and a Shaft, the share of its length along which it begins, half of that before it: a pixel or two
+};
+// A line of sight in the layer's own space, as a function of the distance s along the view:
+// (p + side) + (s - at) (d + side / at), side = q.x px + q.y py.
+struct AirRow {
+    float3 p; float at;
+    float3 px; float inv;  // 1 / at; 0 where the lines of sight are parallel
+    float3 py; float pad0;
+    float3 d; float pad1;
+};
+static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
+static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u;  // from the cone on: light alone
+
+// What a lit surface is seen through.
+struct Air {
+    float3 light;      // C: scene light that it sends,
+    float weight;      // and how much of the pixel that light has
+    float3 shown;      // C: light as it is shown
+    float leftWeight;  // D: of its part of the pixel,
+    float3 left;       // and of scene light
+};
+
+// A see-through lit surface's straight colour seen through the air, where a fragment holds light of one kind: its own, and how
+// much of its opacity is left to it; and the light that the air shows as it is, a fragment of its own right behind, with its
+// opacity where the surface's is `opacity`.
+struct AirFragment {
+    float3 colour, other;
+    float share, opacity;
+};
+AirFragment throughFragment(Air a, float3 colour, float opacity) {
+    AirFragment o;
+    const float mine = a.weight + a.leftWeight, theirs = 1.0 - mine;
+    o.share = mine;
+    o.colour = (a.left * colour + a.light) / max(mine, 1e-6);
+    o.other = a.shown / max(theirs, 1e-6);
+    o.opacity = theirs * 2047.0 < 0.5 ? 0.0 : opacity * theirs / max(1.0 - opacity * mine, 1e-6);
+    return o;
+}
+
+float airDistance(AirHead* air, float z) {
+    z = z > 0.0 ? min(z, 1.0) : 0.0;  // a sliver's edge can have a depth that is no number
+    return air->perspective != 0u ? air->depth.y / (z - air->depth.x) : (z - air->depth.x) / air->depth.y;
+}
+
+// One layer on one line of sight: its sum from anywhere up to s is run(s), but for a constant.
+struct AirRun {
+    uint kind;
+    float mid, k;  // a Ball's or a Halo's nearest point to its middle, and its own units in one of s; a Haze's height at s = 0, and its climb
+    float h2, h;   // the half chord
+    float p, w;    // of a Halo
+    float gain;
+    float run(float s) {
+        if (kind == AIR_HAZE) {
+            if (w == 0.0) return gain * s * p;
+            const float z = mid + k * s;
+            return gain * (z < 0.0 ? z : 1.0 - exp(-z)) * p;
+        }
+        const float u = clamp(k * (s - mid), -h, h);
+        // A Ball is (1 - r^2)^2, and a Halo 1 / (r^2 + a^2) times ((1 - r^2) / (1 + a^2))^3, which is what is left of the
+        // first of these when three terms of its series about the rim are taken off: so it has no edge there to see.
+        const float v = u * u, ball = u * (h2 * h2 + v * (v * 0.2 - h2 * (2.0 / 3.0)));
+        if (kind == AIR_HALO) return gain * (atan(u / p) / p - w * (u + w * (u * (h2 - v * (1.0 / 3.0)) + w * ball)));
+        return gain * ball;
+    }
+    // Where it has run to `amount` since s0, which lies before.
+    float reach(float s0, float amount) {
+        if (kind == AIR_HAZE) {
+            if (w == 0.0) return s0 + amount / max(gain * p, 1e-20);
+            const float v = (run(s0) + amount) / (gain * p);
+            return ((v < 0.0 ? v : -log(max(1.0 - v, 1e-12))) - mid) / k;
+        }
+        // Along its chord every ball's sum is one curve, whose inverse this is within 0.0026. A halo borrows it.
+        const float low = run(mid - h / k), y = saturate((run(s0) + amount - low) / max(-2.0 * low, 1e-20));
+        const float c = pow(max(min(y, 1.0 - y), 1e-9), 1.0 / 3.0);
+        const float t = c * (0.48488733 + c * (c * 0.24898433 - 0.01885822));
+        return mid + (y < 0.5 ? 2.0 * t - 1.0 : 1.0 - 2.0 * t) * h / k;
+    }
+};
+// False where the line of sight misses it. `end`: how far one looks.
+bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 half_, out AirRun o) {
+    const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
+    o.kind = l.kind & AIR_KIND, o.gain = l.gain;
+    o.h2 = 0.0, o.h = 0.0, o.w = 0.0, o.p = 1.0;
+    if (o.kind == AIR_HAZE) {
+        // Depth is measured along the view, mist along the line.
+        const float longer = r.inv != 0.0 ? sqrt(1.0 + dot(q * half_, q * half_)) : 1.0;
+        o.mid = p.z - r.at * d.z, o.k = d.z;
+        o.p = longer;
+        if (l.a <= 0.0) return true;
+        if (abs(o.k * far) < 1e-2) o.p = longer * exp(-max(o.mid + 0.5 * o.k * far, 0.0));
+        else o.w = 1.0, o.p = longer / o.k;
+        return true;
+    }
+    const float a = dot(d, d), t = -dot(p, d) / a;
+    const float3 near = p + t * d;
+    o.h2 = 1.0 - dot(near, near);
+    if (o.h2 <= 0.0) return false;
+    o.k = sqrt(a), o.mid = r.at + t, o.h = sqrt(o.h2);
+    if (o.kind == AIR_HALO) {
+        const float rim = 1.0 + l.a * l.a;
+        o.p = sqrt(rim - o.h2), o.w = 1.0 / rim;
+    }
+    return true;
+}
+
+// Light that has an outline and goes one way, on its own axis from 0 to 1, and softly to nothing there: a lamp's cone and a
+// window's shaft. No formula has where such a sum has got to; but over any stretch of a line of sight a few places give it
+// (Gauss), and the same places say where its light lies: two, as far to each side of the middle as it is spread, stand for
+// it where it asks how much mist lies before it.
+struct AirLight {
+    float amount;
+    float2 at;  // along the view
+};
+static const float4 kAirPlaces = float4(0.0694318442, 0.3300094782, 0.6699905218, 0.9305681558), kAirShares = float4(0.1739274226, 0.3260725774, 0.3260725774, 0.1739274226);
+void airWithin(float p, float d, float lo, float hi, inout float a, inout float b) {  // the part of a..b where p + d t is
+    d = abs(d) < 1e-7 ? 1e-7 : d;
+    const float x = (lo - p) / d, y = (hi - p) / d;
+    a = max(a, min(x, y)), b = min(b, max(x, y));
+}
+float airFade(float z, float start) { const float v = saturate(1.0 - z * z), u = saturate(z / start + 0.5); return v * v * v * (u * u * (3.0 - 2.0 * u)); }
+float airSide(float x, float soft) { return smoothstep(0.0, 1.0, saturate((1.0 - abs(x)) / soft)); }
+bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
+    const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
+    const bool cone = (l.kind & AIR_KIND) == AIR_CONE;
+    float a = -r.at, b = s - r.at;  // from the eye to there, counted from the row's own distance
+    o.amount = 0.0, o.at = float2(0);
+    airWithin(p.z, d.z, -0.5 * l.start, 1.0, a, b);
+    float4 at, much;  // of the light in up to three stretches: how much, times where, and times where squared
+    float all = 0.0, where = 0.0, spread = 0.0;
+    if (cone) {
+        // Its radius is l.a at the lamp and 1 at its end, and its light falls as the square of that. Along one over the
+        // radius that is a polynomial, so the places stand evenly in perspective.
+        const float grows = 1.0 - l.a, rp = l.a + grows * p.z, rd = grows * d.z;
+        float A = dot(d.xy, d.xy) - rd * rd;
+        const float B = dot(p.xy, d.xy) - rp * rd, C = dot(p.xy, p.xy) - rp * rp, D = B * B - A * C;
+        A = abs(A) < 1e-9 ? 1e-9 : A;
+        if (D > 0.0) {
+            const float u = -(B + (B < 0.0 ? -1.0 : 1.0) * sqrt(D)), x = u / A, y = C / (abs(u) < 1e-20 ? 1e-20 : u);
+            const float lo = min(x, y), hi = max(x, y);
+            if (A > 0.0) a = max(a, lo), b = min(b, hi);
+            else if (rd > 0.0) a = max(a, hi);
+            else b = min(b, lo);
+        } else if (A > 0.0) return false;
+        if (!(a < b)) return false;
+        const float ra = max(rp + rd * a, 1e-6), rb = max(rp + rd * b, 1e-6);
+        const float4 even = rb + (ra - rb) * kAirPlaces;
+        at = a + (b - a) * kAirPlaces * ra / even;
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            const float2 v = (p.xy + d.xy * at[i]) * even[i] / (ra * rb);
+            const float open = saturate(1.0 - dot(v, v));
+            much[i] = kAirShares[i] * open * open * airFade(p.z + d.z * at[i], l.start);
+        }
+        much *= (b - a) / (ra * rb);
+        all = dot(much, float4(1)), where = dot(much, at), spread = dot(much, at * at);
+    } else {
+        airWithin(p.x, d.x, -1.0, 1.0, a, b), airWithin(p.y, d.y, -1.0, 1.0, a, b);
+        if (!(a < b)) return false;
+        // Up one side, level, and down the other. Where it is nowhere level, up and down meet where it is thickest, about.
+        float from = a, to = b;
+        airWithin(p.x, d.x, l.a - 1.0, 1.0 - l.a, from, to), airWithin(p.y, d.y, l.b - 1.0, 1.0 - l.b, from, to);
+        if (!(from < to)) from = to = clamp(-dot(p.xy, d.xy) / max(dot(d.xy, d.xy), 1e-20), a, b);
+        const float ends[4] = {a, from, to, b};
+        [ForceUnroll] for (uint k = 0; k < 3; ++k) {
+            const float long = ends[k + 1] - ends[k];
+            at = ends[k] + long * kAirPlaces;
+            [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+                const float3 v = p + d * at[i];
+                much[i] = kAirShares[i] * long * airSide(v.x, l.a) * airSide(v.y, l.b) * airFade(v.z, l.start);
+            }
+            all += dot(much, float4(1)), where += dot(much, at), spread += dot(much, at * at);
+        }
+    }
+    if (!(all > 0.0)) return false;
+    const float middle = where / all, away = sqrt(max(spread / all - middle * middle, 0.0));
+    o.amount = l.gain * length(d) * all, o.at = r.at + float2(middle - away, middle + away);
+    return true;
+}
+
+uint airWords(AirHead* air) { return (air->layers + 31u) / 32u; }
+uint airTile(AirHead* air, float2 place) {
+    const uint2 at = min(uint2(max(place, 0.0)) / AIR_TILE, uint2(air->across, air->down) - 1u);
+    return at.y * air->across + at.x;
+}
+uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
+
+float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+// What lies there in all.
+struct AirSum {
+    float3 light; float weight;  // of what covers: the scene light that it sends, and how much of the pixel that has;
+    float3 plain; float left;    // the light as it is shown, and what is left of what lies behind
+    float3 adds; float open;     // of light alone: scene light; and how much what is shown before all of it lets through of it
+    float3 hides;                // and, as it is shown, one less it
+};
+// Of what covers, 32 of them from 32 v on, those that lie in a tile, but for layer k.
+uint airOthers(uint* bits, uint covering, uint v, uint k) {
+    uint o = bits[v];
+    if (32u * (v + 1u) > covering) o &= (1u << (covering & 31u)) - 1u;
+    if (v == k / 32u) o &= ~(1u << (k & 31u));
+    return o;
+}
+// The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
+// what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
+// take. Nothing is kept from one to the next, so any number may lie in a tile.
+AirSum airSum(AirHead* air, float2 place, float s) {
+    AirSum o;
+    const uint layers = air->layers, covering = air->covering, words = airWords(air);
+    AirLayer* layer = (AirLayer*)(air + 1);
+    AirRow* row = (AirRow*)(layer + layers);
+    uint* bits = airBits(air) + words * airTile(air, place);
+    const float2 q = place * air->scale + air->first, half_ = air->half_;
+    const uint coverWords = (covering + 31u) / 32u;
+    float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
+    float mistOpen = 0.0, addsOpen = 0.0;   // the luminance of scene light, each times what shown mist before it lets through
+    o.light = float3(0), o.plain = float3(0), o.adds = float3(0), o.hides = float3(1);
+    for (uint w = 0; w < words; ++w)
+        for (uint left = bits[w]; left != 0u; left &= left - 1u) {
+            const uint k = 32u * w + firstbitlow(left);
+            const AirLayer l = layer[k];
+            const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
+            const AirRow line = row[k];
+            bool asks = false;
+            for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
+            float amount, gone = 0.0;
+            float2 at = float2(0);
+            if ((l.kind & AIR_KIND) >= AIR_CONE) {
+                AirLight r;
+                if (!airLight(l, line, q, s, r)) continue;
+                amount = r.amount, at = r.at;
+            } else {
+                AirRun r;
+                if (!airRun(l, line, q, s, half_, r)) continue;
+                amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
+                if (!(amount > 0.0)) continue;
+                gone = 1.0 - exp(-amount);
+                if (asks)
+                    at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
+                                : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+            }
+            float2 before = float2(0), plain = float2(0);  // how much mist, and of that what is shown as it is
+            for (uint v = 0; v < coverWords; ++v)
+                for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
+                    const uint j = 32u * v + firstbitlow(others);
+                    AirRun c;
+                    if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
+                    const float from = c.run(0.0);
+                    const float2 more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    before += more;
+                    if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
+                }
+            const float seen = 0.5 * (exp(-before.x) + exp(-before.y));
+            const float open = any(plain > 0.0) ? 0.5 * (exp(-plain.x) + exp(-plain.y)) : 1.0;
+            if (covers) {
+                const float share = gone * seen;
+                all += amount, sum += share;
+                if (shown) o.plain += share * l.colour;
+                else o.light += share * l.colour, lit += share, mistOpen += share * open * airLuminance(l.colour);
+            } else if (shown) o.hides *= 1.0 - saturate(amount * seen * l.colour);
+            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * airLuminance(l.colour);
+        }
+    const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
+    o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
+    o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
+    return o;
+}
+// What a lit surface there is seen through.
+Air airOver(AirSum a) {
+    Air o;
+    o.light = a.light, o.weight = a.weight, o.shown = a.plain, o.left = a.left, o.leftWeight = a.left;
+    // Light adds to scene light and dims none of it. Over what is shown as it is, it takes as much of the pixel as it is
+    // bright; light that is itself shown lies over it as `screen` does.
+    if (any(a.adds > 0.0)) {
+        const float rest = exp(-max(a.adds.x, max(a.adds.y, a.adds.z)));
+        o.light += a.adds;
+        o.weight = 1.0 - (1.0 - o.weight) * rest;
+        o.shown *= rest, o.leftWeight *= rest;
+    }
+    if (any(a.hides < 1.0)) {
+        const float rest = airLuminance(a.hides);  // a pixel's share is one number
+        o.shown = 1.0 - (1.0 - o.shown) * a.hides;
+        o.light *= a.hides, o.weight *= rest, o.left *= a.hides, o.leftWeight *= rest;
+    }
+    return o;
+}
+Air airTo(AirHead* air, float2 place, float s) { return airOver(airSum(air, place, s)); }
+
+// Where scene light and what is shown as it is share a sample (root I4, the picture at a place of the pixel): `O` of the
+// latter, `S` of the light, whose content covers `W` of the sample and was sent at a cover of `o`; the light is developed as
+// before black and as before white, and what is there says how much of each.
+struct AirMeets {
+    float3 black, white;
+    float open;  // 1 / (1 - W)
+    float3 over(float3 O) { return O + lerp(black, white, saturate(O * open)); }
+};
+AirMeets airMeets(uint look, float3 S, float W, float o) {
+    AirMeets m;
+    m.black = m.white = float3(0), m.open = 1.0 / max(1.0 - W, 1e-6);
+    if (any(S > 0.0)) {
+        m.black = o * developed(look, S / max(o, 1e-6));
+        if (W > 1e-4) m.white = abs(o - W) < 1e-4 ? m.black : W * developed(look, S / W);
+    }
+    return m;
+}
+// What is shown as it is, a bare background, a card, a thing without light, seen through the air. A density's light counts in
+// full, but for what shown mist before it takes.
+struct AirOnShown {
+    AirMeets light;
+    float3 plain, hides;
+    float left;
+    float3 over(float3 c) { return 1.0 - (1.0 - light.over(left * c + plain)) * hides; }
+    // Of light that has its opacity in it, and may be more than that.
+    float3 over(float3 c, float opacity) {
+        if (!(opacity > 0.0)) return left * c * hides;
+        return opacity - (opacity - opacity * light.over(left * (c / opacity) + plain)) * hides;
+    }
+};
+AirOnShown airOnShown(AirHead* air, AirSum a) {
+    AirOnShown o;
+    o.light = airMeets(air->look, a.light + a.adds, a.weight, a.open), o.plain = a.plain, o.hides = a.hides, o.left = a.left;
+    return o;
+}
+// Whether light of both kinds lies before a lit solid, or shown light that takes more of one colour than of another: neither
+// can be said by one share of the pixel, and the solid is then a colour as it is shown.
+bool airMixes(AirSum a) {
+    return 1.0 - a.left - a.weight > 1e-3 && any(a.light + a.adds > 0.0) || max(a.hides.x, max(a.hides.y, a.hides.z)) - min(a.hides.x, min(a.hides.y, a.hides.z)) > 1e-3;
+}
+float3 airOnLit(AirHead* air, AirSum a, float3 light) {
+    const float3 sent = a.light + a.adds, own = a.left * light;
+    const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
+    const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
+    return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
+}
+
+// A pixel's four samples seen through the air. One answer serves those at about one distance `s`, though a mist's own light
+// before the farther of them is a little more.
+interface AirSamples { [mutating] void seen(uint those, AirSum a); }
+void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float4 s, inout S samples) {
+    bool4 todo = true;
+    [loop] do {
+        const float first = todo.x ? s.x : todo.y ? s.y : todo.z ? s.z : s.w;
+        const bool4 those = todo && abs(s - first) <= 0.02 * abs(first);
+        const float4 one = select(those, float4(1), float4(0));
+        samples.seen(uint(those.x) | uint(those.y) << 1 | uint(those.z) << 2 | uint(those.w) << 3, airSum(air, place, dot(s, one) / dot(one, float4(1))));
+        todo = todo && !those;
+    } while (any(todo));
+}

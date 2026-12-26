@@ -167,11 +167,30 @@ class Nets {
   std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
 };
 
-// A form under its lights (paint_layout.h), without the words of its net and lists.
+struct Placed;
+struct Paint {
+  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. Any other: what multiplies it
+  uint32_t entity = 0;
+  uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
+  uint32_t net = 0;              // 1 + its place among Paints::nets, with PAINT_BENT
+  uint32_t edge = 0;             // 1 + its place among Paints::edges, with PAINT_EDGE
+
+  uint32_t kind() const { return what & 15u; }
+  uint32_t blend() const { return PAINT_BLEND(what); }
+  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
+  bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
+  std::array<int, 4> reach(const Placed& of) const;
+  bool plain() const { return !(what & 255u); }  // solid and normal
+  bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
+};
+
+// A form under its lights (paint_layout.h), without the words of its net, its lists and the row of what lies under it.
 struct PlacedForm {
   std::vector<uint32_t> words;
   std::vector<std::shared_ptr<const ColourList>> lists;  // by light
   uint32_t net = 0;                                      // 1 + its place among the nets
+  std::optional<Paint> under;                            // FORM_UNDER
 };
 
 // A soft edge (paint_layout.h), without the words of its list and of the row that it lies under.
@@ -190,24 +209,9 @@ struct Placed {
   std::vector<PlacedPicture> pictures;
   Nets nets;
 };
+inline std::array<int, 4> Paint::reach(const Placed& of) const { return edge ? of.edges[edge - 1].reach : of.pictures[gradient].reach; }
 
-struct Paint {
-  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. Any other: what multiplies it
-  uint32_t entity = 0;
-  uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
-  uint32_t net = 0;              // 1 + its place among Paints::nets, with PAINT_BENT
-  uint32_t edge = 0;             // 1 + its place among Paints::edges, with PAINT_EDGE
-
-  uint32_t kind() const { return what & 15u; }
-  uint32_t blend() const { return PAINT_BLEND(what); }
-  bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
-  bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
-  std::array<int, 4> reach(const Placed& of) const { return edge ? of.edges[edge - 1].reach : of.pictures[gradient].reach; }
-  bool plain() const { return !(what & 255u); }  // solid and normal
-  bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
-};
-
+// Is the mean of blends the blend of the means, where one side varies?
 constexpr bool linear_blend(uint32_t mode) { return BLEND_LINEAR(mode); }
 constexpr float kAboveWhite = 1 << ABOVE_BITS;  // the most that a colour above white is held at
 

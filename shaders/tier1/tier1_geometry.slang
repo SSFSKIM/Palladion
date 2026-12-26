@@ -130,7 +130,7 @@ float3 surfaceColour(Look d, float place) {
 // that it mirrors is held (mirroredStraight).
 [ForceInline]
 void holdMaterial(inout Look d) {
-    if ((d.meta.x & kFlagDisplay) != 0u) d.base.rgb = saturate(d.base.rgb);
+    if ((d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) d.base.rgb = saturate(d.base.rgb);
     d.base.a = saturate(d.base.a);
     d.params.x = saturate(d.params.x);
     d.emission = float4(max(d.emission.rgb, 0.0), saturate(d.emission.w));

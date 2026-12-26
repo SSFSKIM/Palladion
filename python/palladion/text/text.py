@@ -60,10 +60,11 @@ from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
-from palladion.theme.colors import WHITE, Color
+from palladion.theme.colors import Color
 from palladion.theme.default import current_theme
 from palladion.theme.fonts import Font, font_of, weight_number
 from palladion.theme.text import NORMAL, SLANTS
+from palladion.theme.tokens import has, named, number_now
 
 from .ranges import ALIGNMENTS, Bytes, Cut, Paint, Parts, Style, declarations, spans
 
@@ -87,7 +88,7 @@ def text_style(font_size: float, font="", weight=NORMAL, slant: str = NORMAL, li
         raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
     if not font_size > 0:
         raise ValueError("font_size must be greater than 0")
-    face = font_of(font if font != "" else current_theme().font)
+    face = _typeface(font)
     if features and not face.is_linked:
         face = face.with_features(features)
     family, weight, italic, lacks = face.setting(
@@ -154,11 +155,11 @@ class Text(GlyphTypeset):
     _KEEP_ALL = ("and a text draws all of its letters or none (C3 AD9): to hide one, set_opacity(0) on it; to leave it "
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
-    def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL, slant=NORMAL,
+    def __init__(self, text: str, *, font_size: float = 48, color=None, font="", weight=NORMAL, slant=NORMAL,
                  line_spacing: float = -1, align: str | None = None, t2c=None, t2w=None, t2s=None, t2f=None, t2g=None,
                  gradient=None, disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0,
                  key: str | None = None, glyph_trim_mode: str = "proportion", shadow=None, glow=None, blend: str = "normal",
-                 **manim):
+                 brightness=1, **manim):
         for name in _LONG.keys() & manim.keys():
             asked = {"t2c": t2c, "t2w": t2w, "t2s": t2s, "t2f": t2f, "t2g": t2g}[_LONG[name]]
             if asked is not None:
@@ -183,7 +184,7 @@ class Text(GlyphTypeset):
             paints += [Paint(a, b, color=one) for a, b in spans(words, text)]
         self._make(text, styles, paints, font_size=font_size, color=color, font=font, weight=weight, slant=slant,
                    line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures, z_index=z_index,
-                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend), manim=manim)
+                   key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)
 
     def _make(self, text: str, styles=(), paints=(), marks=(), *, font_size, color, font, weight, slant, line_spacing,
               align, disable_ligatures, z_index, key, glyph_trim_mode, effects, manim) -> None:
@@ -196,6 +197,7 @@ class Text(GlyphTypeset):
         if not isinstance(line_spacing, (int, float)) or line_spacing != -1 and not line_spacing > -1:
             raise ValueError("line_spacing is how much further than the type's size the next line stands, of that size: "
                              f".3 is as Manim sets it, 1 two sizes from line to line, not {line_spacing!r}")
+        font_size = number_now(font_size, "a text's size")
         if align is not None and not (isinstance(align, str) and align in ALIGNMENTS):
             raise ValueError(f'{noun}(align={align!r}): how its lines stand to one another is "left", "center" or "right"'
                              + (": no line is stretched to fill its width" if isinstance(align, str) and align.startswith("just") else ""))
@@ -210,7 +212,7 @@ class Text(GlyphTypeset):
                 warnings.warn_explicit(FontWeightWarning(lack), FontWeightWarning, *call_site())
             face = replace(face, font_family=declarations(own, align, runs, said.marks))
         node = CoreText(text, style=face, key=key, type_name=self._TYPE_NAME)
-        self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
+        self._init_glyph_typeset(apply_style(node, color=current_theme().color if color is None else color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
         self._parts = self._own_parts()
@@ -426,5 +428,12 @@ def _slant(slant):
 
 def _face_of(font, apart: bool) -> Font:
     """The typeface `font` names, the theme's where it is "", with its ligatures or with none."""
-    face = font_of(font if font != "" else current_theme().font)
+    face = _typeface(font)
     return face.with_features(_NO_LIGATURES) if apart else face
+
+
+def _typeface(font) -> Font:
+    """That of a file, a family or a token of the theme, and the theme's own for ""."""
+    if font == "":
+        return font_of(current_theme().font)
+    return font_of(named(font, "a text's font") if has(font) else font)

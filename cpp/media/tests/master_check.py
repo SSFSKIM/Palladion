@@ -133,8 +133,10 @@ def write_scene(where: Path, count: int) -> None:
     (where / "scene.py").write_text(SCENE)
 
 
-def write_clip_scene(where: Path, store: Path) -> Path:
-    """A scene with one bound video of two seconds whose sound, noise, runs on for half a second more. Returns the file."""
+def write_clip_scene(where: Path, store: Path, picture=("-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2"), seconds: float = 2,
+                     scene: str = CLIP_SCENE) -> Path:
+    """`scene` with one bound video, `picture` as ffmpeg reads it, whose sound, noise, runs on for half a second more. Returns
+    the file."""
     sys.path += [str(ROOT / "python/palladion_materializer/src"), str(ROOT / "python/palladion_materializer/tests")]
     from entries import video_entry
     from palladion_materializer.blobstore.local import BlobStore
@@ -143,18 +145,19 @@ def write_clip_scene(where: Path, store: Path) -> Path:
 
     where.mkdir()
     clip = where / "clip.mp4"
-    out_of([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i",
-            "anoisesrc=d=2.5:a=0.2:seed=5:r=48000", "-c:v", "mpeg4", "-c:a", "aac", clip])
+    out_of([tool("ffmpeg"), "-v", "error", *picture, "-f", "lavfi", "-i", f"anoisesrc=d={seconds + .5}:a=0.2:seed=5:r=48000", "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+            "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", "-c:v", "mpeg4", "-q:v", "1", "-c:a", "aac", clip])
     request = {"id": "gen/clip", "kind": "video", "tier": "draft",
                "spec": {"provider": "openrouter", "aspect": [16, 9], "model": "alibaba/wan-3.0", "audio": True,
-                        "prompt": "a test card", "duration_s": 2}}
+                        "prompt": "a test card", "duration_s": seconds}}
     entry = video_entry(BlobStore(store).put_bytes(clip.read_bytes()), request)
     entry.update(tier="draft", size=clip.stat().st_size, conditioning=[], rendition={"resolution": "480p"}, go_ahead=None,
                  media=probe_video(clip), request=request_identity(request))
     entry["provenance"]["generated_rendition"] = entry["rendition"]
     (where / "palladion.json").write_text('{"format": "palladion.project/1", "project": "palladion-master-check"}\n')
     LockDirectory.create(where / "scene.lock", "palladion-master-check", "scene").write_asset("gen/clip", entry)
-    (where / "scene.py").write_text(CLIP_SCENE)
+    (where / "scene.py").write_text(scene)
     return clip
 
 
@@ -314,8 +317,7 @@ def main() -> int:
 
         env["PALLADION_BLOB_ROOT"] = str(scratch / "blobs")
         take = pcm(write_clip_scene(scratch / "clip", scratch / "blobs"))[:2 * RATE]
-        hold('the picture of generated clip "gen/clip" is not in the video' in encode(scratch / "clip", scratch / "clip-out"),
-             "a clip whose picture is left out is named")
+        encode(scratch / "clip", scratch / "clip-out")
         sound = pcm(scratch / "clip-out/scene.mp4")
         off, start = lag(sound, take, 3 * RATE // 2), 3 * RATE // 2
         around = max(np.abs(sound[:start - 2048]).max(), np.abs(sound[start + 2 * RATE + 2048:]).max())

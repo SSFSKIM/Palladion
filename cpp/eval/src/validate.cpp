@@ -20,6 +20,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
+#include "palladion/eval/finish.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
@@ -31,6 +32,7 @@
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/schema.h"
+#include "own_time.h"
 
 namespace palladion::eval {
 
@@ -222,6 +224,7 @@ class WalkPlan {
       out.sink = sink(*f);
       const std::string_view field = f->name()->string_view();
       if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
+      if (t.is_node && field == "shown_frame") out.params = 1;       // the frame's number
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
@@ -470,6 +473,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Footage;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -478,6 +482,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness: return kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
     case schema::PropertyId::FocusDistance:
@@ -486,6 +491,17 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
     case schema::PropertyId::Grain:
       return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
+    case schema::PropertyId::Shade: return kind != schema::NodeKind::FormPaint;
+    case schema::PropertyId::Bloom:
+    case schema::PropertyId::BloomFrom:
+    case schema::PropertyId::Halation:
+    case schema::PropertyId::Contrast:
+    case schema::PropertyId::ContrastAround:
+    case schema::PropertyId::Saturation:
+    case schema::PropertyId::TintDarks:
+    case schema::PropertyId::TintLights:
+    case schema::PropertyId::FilmGrain:
+    case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
     default: return false;
   }
 }
@@ -538,18 +554,27 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
       continue;
     }
+    if (id == P::Strength) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): strength", " is a Density's", "");
+      continue;
+    }
     if (id == P::FieldOffset || id == P::FieldSoftness || id == P::FieldWeight) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FieldWeight ? " is a FieldSet's" : " is a FieldPaint's", "");
       continue;
     }
-    if (id == P::FormMelt || id == P::LampReach || id == P::LightGain || id == P::LightAt || id == P::LightSoftness) {
+    if (id == P::FormMelt || id == P::LampReach || id == P::LightGain || id == P::LightAt || id == P::LightSoftness || id == P::Shade) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FormMelt    ? " is a Form's"
              : id == P::LampReach ? " is a FormLamp's"
              : id == P::LightGain ? " is a FormLamp's or a FormLight's"
+             : id == P::Shade     ? " is a FormPaint's"
                                   : " is a FormLight's",
              "");
+      continue;
+    }
+    if (id >= P::Bloom && id <= P::Exposure) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }
     if (id == P::EdgeSoftness || id == P::Grain) {
@@ -557,9 +582,9 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
       continue;
     }
-    if (id == P::ShaderElement || id == P::ShaderReach) {
+    if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's or a Footage's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -811,6 +836,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto check_image = [&](std::uint32_t i, const schema::PaintUse* use, const std::string& what) {
     if (use->node() >= count || kind(use->node()) != K::ImagePaint)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " is " + named(use->node()) + ", which is no ImagePaint");
+    else if (nodes->Get(use->node())->kind_as_ImagePaint()->footage() != kNone)
+      refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + what + " is a video, and it stands still: give it a picture");
     if (use->unit() != schema::PaintUnit::User)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " lies in a box; its unit is User");
     const auto* m = use->place() ? use->place()->m() : nullptr;
@@ -854,6 +881,15 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           !(p->stroke_share() >= 0 && p->stroke_share() <= 1))
         bad("has strokes without a reach, a reach without strokes, or a share of them outside 0 to 1");
       if (p->strokes()) check_image(i, p->strokes(), "'s strokes' image");
+      if (!(p->shade_sheen() >= 0 && std::isfinite(p->shade_sheen()))) bad("has a sheen that is below 0 or not finite");
+      if (const schema::PaintUse* base = p->base()) {
+        const K of = base->node() < count ? kind(base->node()) : K::NONE;
+        if (of == K::SoftPicture) refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " lights a blurred picture, which is not drawn yet");
+        else if (of != K::LinearGradient && of != K::RadialGradient && of != K::ImagePaint && of != K::FieldPaint)
+          bad("lights " + named(base->node()) + ", which is no gradient, ImagePaint or FieldPaint");
+        const auto* m = base->place() ? base->place()->m() : nullptr;
+        if (m && !std::all_of(m->begin(), m->end(), [](double v) { return std::isfinite(v); })) bad("has a base whose place holds a number that is not finite");
+      }
     }
     if (const schema::FormLight* l = n.kind_as_FormLight()) {
       if (l->lamp() >= count || kind(l->lamp()) != K::FormLamp) bad("comes from " + named(l->lamp()) + ", which is no FormLamp");
@@ -862,6 +898,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         bad("has `from` not below `to`, or a number that is not finite");
       if (l->grain() != 0 && over == K::FormPaint && !nodes->Get(std::uint32_t(up))->kind_as_FormPaint()->strokes())
         bad("has a grain, which is its FormPaint's strokes', and that has none");
+      if (!finite({l->strength(), l->power(), l->sheen()}) || l->strength() < 0 || l->power() < 0 || l->sheen() < 0) bad("has a strength, a power or a sheen that is below 0 or not finite");
       if (!(l->rim_from() < l->rim_to()) && !(l->rim_from() == 0 && l->rim_to() == 0)) bad("has `rim_from` not below `rim_to`");
     }
   };
@@ -1009,6 +1046,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
       if (form && use->unit() == schema::PaintUnit::Box)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User or Rest");
+      if (form && use->unit() != schema::PaintUnit::Rest)
+        if (const auto* base = nodes->Get(of)->kind_as_FormPaint()->base(); base && base->unit() == schema::PaintUnit::Rest)
+          refuse(ir::code("PAINT_INVALID"), i, what + a + " over a paint at rest, and it is not at rest itself; its unit is Rest too");
       if (card[i])
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
       else if (path->source_type() == schema::PathSource::LatticeLines)
@@ -1125,12 +1165,12 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("LAYER_UNSUPPORTED"), i,
              name(i) + " has a brightness and " + (card[i] ? "lies on an in-world card" : "holds 3D content, " + name(std::uint32_t(solid_in[i]))) +
                  "; a brightness acts on what is drawn in 2D on the screen. Light 3D content, or change its emission");
-    if (brightness[i] && !world[i])
+    if (brightness[i] && !world[i] && comp->finish() == schema::CompositionT{}.finish)
       if (const auto* props = n.properties())
         for (const schema::Property* p : *props)
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
               c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
-            refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 and stands in no world; what is flat has no light above white");
+            refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 in a scene without a finish, and stands in no world; there what is flat has no light above white");
     // Where a layer lies among the others is said by its depth, and what one shows is drawn apart from the frame.
     if (const auto* by = n.order_by())
       for (const schema::OrderBy* e : *by) {
@@ -2557,6 +2597,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Edge:
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
+      case schema::NodeKind::SampledField:
+      case schema::NodeKind::Footage:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2743,6 +2785,8 @@ class Constants {
       for (std::uint32_t& o : n.args) o = remap_[o];
       if (n.op == ExprOp::Sampled)
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      if (n.op == ExprOp::Field)
+        if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
@@ -3056,7 +3100,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
+  members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
+  members = check_fields(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -3068,6 +3114,14 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // one the set names, and every obstacle avoidance names exists.
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
+  if (const std::uint32_t b = comp->background_of(); b != kWorldFrame) {
+    const std::uint32_t count = comp->nodes() ? comp->nodes()->size() : 0;
+    if (b >= count || comp->nodes()->Get(b)->kind_type() != schema::NodeKind::Path2D) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "Composition.background_of: node " + std::to_string(b) + " is no Path2D, whose fill colour the background is");
+      return false;
+    }
+  }
   CheckedExpressions here;
   CheckedExpressions& to = made ? *made : here;
   to.graph = from_schema(comp->expr());
@@ -3090,6 +3144,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!to.order) return false;
   const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
+  ok = check_own_times(pkg, graph, *to.order, diagnostics) && ok;
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;
@@ -3426,6 +3481,62 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
 }
 
 // ---------------------------------------------------------------- sound effects (C7)
+
+bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  constexpr std::uint32_t kUnset = 0xFFFFFFFFu;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  // A blob has one role, and a file that is footage may be a generated clip elsewhere in the scene, or heard.
+  const auto shown = [](std::string_view role) { return role == "footage" || role == "generated-video" || role == "sound"; };
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const auto fail = [&](const std::string& why) {
+      Context ctx;
+      ctx.node = i;
+      locate(diagnostics.add(ir::code("FOOTAGE_INVALID"), "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(n.kind_type()) + "): " + why), pkg, ctx);
+      ok = false;
+    };
+    if (const schema::ImagePaint* image = n.kind_as_ImagePaint()) {
+      if ((image->data() != nullptr) == (image->footage() != kUnset)) fail("it shows an image or a video, one of the two");
+      else if (image->footage() != kUnset && (image->footage() >= nodes->size() || !nodes->Get(image->footage())->kind_as_Footage())) fail("it shows node " + std::to_string(image->footage()) + ", which is no Footage");
+      continue;
+    }
+    const schema::Footage* f = n.kind_as_Footage();
+    if (!f) continue;
+    const schema::ClipFile* file = f->file();
+    if ((file != nullptr) == (f->clip() != kUnset)) {
+      fail("it is a generated clip's picture or a file's, one of the two");
+      continue;
+    }
+    if (!file) {
+      const auto* clips = comp->generated();
+      if (!clips || f->clip() >= clips->size()) {
+        fail("there is no generated clip " + std::to_string(f->clip()));
+        continue;
+      }
+      const schema::GeneratedClip& c = *clips->Get(f->clip());  // the file itself is check_generated's
+      if (file = c.interpolated() ? c.interpolated() : c.file(); !file) {
+        fail("the generated clip " + std::to_string(f->clip()) + (c.key() ? " \"" + c.key()->str() + "\"" : "") + " has no file yet; what stands in for it is a still picture");
+        continue;
+      }
+    } else {
+      if (!pkg.blobs() || file->blob() >= pkg.blobs()->size()) fail("its blob " + std::to_string(file->blob()) + " is not in the package's blob table");
+      else if (!pkg.blobs()->Get(file->blob())->role() || !shown(pkg.blobs()->Get(file->blob())->role()->string_view())) fail("its blob's role is not \"footage\", nor that of a generated video or a sound");
+      if (file->frames() <= 0) fail("its file has no frames");
+      if (!file->rate() || file->rate()->num() <= 0 || file->rate()->den() <= 0 || file->rate()->num() > 0xFFFFFFFFll || file->rate()->den() > 0xFFFFFFFFll)
+        fail("its file's frame rate is not positive, in 32-bit terms");
+      for (const std::uint8_t c : {file->primaries(), file->transfer(), file->matrix()})
+        if (c == 0 || c == 2) {
+          fail("its file's colour is not specified, or not that of video planes (H.273 code points)");
+          break;
+        }
+    }
+    if (file->width() == 0 || file->height() == 0 || file->width() > 16384 || file->height() > 16384)
+      fail("its picture is " + std::to_string(file->width()) + " x " + std::to_string(file->height()) + "; one has 1 to 16384 pixels a side");
+  }
+  return ok;
+}
 
 bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
   const schema::Composition* comp = pkg.composition();

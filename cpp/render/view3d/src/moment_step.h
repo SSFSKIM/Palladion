@@ -23,9 +23,11 @@ namespace palladion::render::view3d::moment_step {
 using U = std::uint32_t;
 using Bytes = std::uint64_t;
 
-enum Slot : U { Stream, Ref, Bins, Tiles, Light, Spans, Ranks, Front, Ranks1, Front1, RanksUnder, Table, kSlots };  // a view's two after the other's
+enum Slot : U { Stream, Ref, Bins, Tiles, Light, Spans, Ranks, Front, Ranks1, Front1, RanksUnder, Behind, Behind1, BehindUnder, Table, kSlots };  // a view's two after the other's
 constexpr U ranks(U view) { return Ranks + 2 * view; }
 constexpr U front(U view) { return Front + 2 * view; }
+constexpr U behind(U view) { return Behind + view; }  // of the cards that lean: one pixel where none does; the third of the layer under
+bool leans(const CardPictures&);                      // whether some card does
 std::vector<graph::SlotTemplate> slots();
 
 struct Shape {
@@ -55,7 +57,7 @@ struct RankPush {  // card_moments.slang's
   U width, height, view;
   float range;
   U glass, pad;
-  Bytes color, depth, layer, ranks, front;
+  Bytes color, depth, layer, ranks, front, behind;
 };
 struct LightPush {
   Bytes cards, listed;

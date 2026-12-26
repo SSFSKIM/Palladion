@@ -12,6 +12,7 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 
+from .fields import FieldColumn
 from .nodes import Prop, Tracker
 
 P = fb.PropertyId
@@ -41,25 +42,26 @@ class ShaderValue(Tracker):
 
 class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
-    ShaderValue children, `textures` (by field: another Shader that makes one, or pixels, height by width by 4 bytes of
-    encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
-    what surfaces are made of; else it is done to a picture, and `value` is then its reach, where it states one, in
+    ShaderValue children, `textures` (by field: another Shader that makes one, a Footage, a column of a SampledField, or pixels, height
+    by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
+    what surfaces are made of, a painted one told apart of `lamps`, Light nodes; else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
 
     KIND = fb.NodeKind.Shader
     value = Prop(P.ShaderReach, 1)
 
     def __init__(self, source: tuple, type_of: str, *values: ShaderValue, textures: dict | None = None,
-                 samplers: dict | None = None, size: tuple[int, int] | None = None, material: bool = False,
+                 samplers: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, lamps=(),
                  reach_unit: int = fb.ReachUnit.Frame, **kw):
         super().__init__(*values, **kw)
         self.source, self.type_of = tuple(source), type_of
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
         self.size, self.material, self.reach_unit = size, material, reach_unit
+        self.lamps = tuple(lamps)
 
-    def makers(self) -> list[Shader]:
-        """The shaders whose textures it reads."""
-        return [t for t in self.textures.values() if isinstance(t, Shader)]
+    def makers(self) -> list[Tracker]:
+        """The nodes whose textures it reads: shaders, footage and numbers on a grid."""
+        return [t.field if isinstance(t, FieldColumn) else t for t in self.textures.values() if not isinstance(t, np.ndarray)]
 
 
 def source_bytes(files) -> bytes:
@@ -126,7 +128,10 @@ def write(emitter, n) -> tuple[int, int]:
                                     (fb.ImageDataAddPixels, t.reshape(-1))], fb.ImageDataEnd))
         fb.ShaderTextureStart(b)
         fb.ShaderTextureAddField(b, field)
-        if image is None:
+        if isinstance(t, FieldColumn):
+            fb.ShaderTextureAddNode(b, emitter.node_index[id(t.field)])
+            fb.ShaderTextureAddColumn(b, t.index)
+        elif image is None:
             fb.ShaderTextureAddNode(b, emitter.node_index[id(t)])
         else:
             fb.ShaderTextureAddImage(b, fb.CreateResourceRef(b, image))
@@ -142,6 +147,15 @@ def write(emitter, n) -> tuple[int, int]:
         samplers.append(fb.ShaderSamplerEnd(b))
     textures = emitter.vector(fb.ShaderStartTexturesVector, textures) if textures else None
     samplers = emitter.vector(fb.ShaderStartSamplersVector, samplers) if samplers else None
+    lamps = None
+    if n.lamps:
+        fb.ShaderStartLampsVector(b, len(n.lamps))
+        for lamp in reversed(n.lamps):
+            if id(lamp) not in emitter.node_index:
+                from palladion.core.scene import SceneInvalid
+                raise SceneInvalid(f"{n.type_name} {n.type_of!r} names a lamp that is not in the scene: add it, `scene.add(lamp)`", n.site)
+            b.PrependUint32(emitter.node_index[id(lamp)])
+        lamps = b.EndVector()
     fb.ShaderStart(b)
     fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else
                       fb.ShaderPoint.FrameEffect if n.size is None else fb.ShaderPoint.DataTexel)
@@ -155,4 +169,6 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShaderAddWidth(b, n.size[0])
         fb.ShaderAddHeight(b, n.size[1])
     fb.ShaderAddReachUnit(b, n.reach_unit)
+    if lamps is not None:
+        fb.ShaderAddLamps(b, lamps)
     return n.KIND, fb.ShaderEnd(b)

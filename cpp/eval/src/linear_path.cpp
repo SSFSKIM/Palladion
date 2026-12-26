@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace palladion::eval {
 
@@ -156,6 +157,11 @@ std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t&
       --left;
     }
   if (pieces && (left || cut != pieces->size())) return sums;
+  if (const auto* widths = v.widths()) {
+    if (widths->size() != points) return "has widths that are not one for each of its points";
+    for (const float w : *widths)
+      if (!(w >= 0 && w <= std::numeric_limits<float>::max())) return "has a width that is no number of 0 or more";
+  }
   return {};
 }
 
@@ -167,6 +173,11 @@ std::vector<std::uint8_t> path_verbs(std::span<const std::uint8_t> bytes) {
 std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const std::uint8_t> bytes) {
   const auto* pieces = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->pieces();
   return pieces ? std::make_shared<const std::vector<std::uint32_t>>(pieces->begin(), pieces->end()) : nullptr;
+}
+
+std::vector<double> path_widths(std::span<const std::uint8_t> bytes) {
+  const auto* widths = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->widths();
+  return widths ? std::vector<double>(widths->begin(), widths->end()) : std::vector<double>{};
 }
 
 std::string linear_path_refusal(const S::LinearPath& path, std::uint32_t count,
@@ -186,6 +197,7 @@ LinearPathPrep prepare_linear_path(const S::LinearPath& path,
   const auto verbs = resource(path.verbs()->index());
   out.verbs = path_verbs(verbs);
   out.pieces = path_pieces(verbs);
+  out.widths = path_widths(verbs);
   prepare_terms(path.terms(), resource, out);
   return out;
 }
@@ -221,6 +233,7 @@ std::shared_ptr<const EvaluatedPath> realize_linear_path(const LinearPathPrep& p
   auto out = std::make_shared<EvaluatedPath>();
   out->verbs = prep.verbs;
   out->pieces = prep.pieces;
+  out->widths = prep.widths;
   out->points.resize(2 * std::size_t(prep.rows));
   std::vector<double> values(prep.values.size());
   prep.program->evaluate(Point{seconds, {}, reads}, std::span<double>(values));

@@ -131,7 +131,7 @@ def scene_edits(handle) -> list:
     while (o := owner_of(h)) is not None:
         (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
         A, b = _affine(a, off)
-        out += [(L, still) for L in (parts(o.node) if A.dtype == object else [A])] + [(np.identity(3), b)]
+        out = o._member_edits(h, out, [(L, still) for L in (parts(o.node) if A.dtype == object else [A])]) + [(np.identity(3), b)]
         h = o
     return out
 

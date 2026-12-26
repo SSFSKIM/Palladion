@@ -81,6 +81,19 @@ constexpr PropertyInfo kRows[] = {
     {P::LensShift, "lens_shift", 2, {0, 0}},
     {P::EdgeSoftness, "edge_softness", 1, {0}},
     {P::Grain, "grain", 1, {0}},
+    {P::SampleTime, "sample_time", 1, {0}},
+    {P::Strength, "strength", 1, {1}},
+    {P::Shade, "shade", 3, {1, 1, 1}},
+    {P::Bloom, "bloom", 1, {0}},
+    {P::BloomFrom, "bloom_from", 1, {1}},
+    {P::Halation, "halation", 1, {0}},
+    {P::Contrast, "contrast", 1, {1}},
+    {P::ContrastAround, "contrast_around", 1, {0.18}},
+    {P::Saturation, "saturation", 1, {1}},
+    {P::TintDarks, "tint_darks", 3, {0, 0, 0}},
+    {P::TintLights, "tint_lights", 3, {0, 0, 0}},
+    {P::FilmGrain, "film_grain", 1, {0}},
+    {P::Exposure, "exposure", 1, {0}},
 };
 
 constexpr bool in_order() {

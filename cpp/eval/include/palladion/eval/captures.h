@@ -195,6 +195,7 @@ class ClipGraph {
     bool steps = false;
     bool self = false;
     bool shows = false;
+    std::int64_t node = -1;  // as whose steps the reads are taken, at whose time `at` is; -1: the reader's
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -269,6 +270,8 @@ class ClipGraph {
   /// entry's moment, and which itself follows a StepClip. The step stage writes samples in the order of time, so it cannot
   /// make that one.
   std::optional<Memo> later_layout(std::uint32_t track, std::uint32_t clip) const;
+  /// The steps that the layouts wait for of the layers which read `read` asks of, a Seen or a PlaceIn one; none for another.
+  std::vector<std::uint32_t> layouts_under(std::uint32_t read) const;
   /// The live reads in force on track `t` at `at` under `leave` for `reader`.
   void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
                 std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
@@ -279,6 +282,20 @@ class ClipGraph {
   /// `steps` are more steps to run (positions, sorted), with what they wait for.
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
                                    const Memo& reader, std::vector<std::uint32_t> steps = {}) const;
+
+  /// Whether a computation of a node of `reader`'s sees `node` at its own instant: in a package without time of its own
+  /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
+  /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
+  /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
+  std::uint32_t reading_node(const Leave& leave, const Memo& reader) const {
+    return leave.node >= 0 ? std::uint32_t(leave.node) : reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  }
+  bool at_one_time(std::uint32_t reader, std::uint32_t node) const {
+    if (domain_of_.empty()) return true;
+    std::uint32_t d = domain_of_[reader];
+    while (d > domain_of_[node]) d = domain_parent_[d];
+    return d == domain_of_[node];
+  }
 
   ReadGraph steps_;
   /// The layouts that `reads` need in the state `leave` names: of each Seen read's node, those of the entries its choice
@@ -293,6 +310,7 @@ class ClipGraph {
   /// after it that began as the ones before were seen.
   bool asked_early(std::uint32_t layer, std::uint32_t entry, const Clip& by) const;
 
+  std::vector<std::uint32_t> domain_of_, domain_parent_;  // own_time.h TimeDomains; empty without any
   std::vector<Track> tracks_;
   std::vector<Layer> layers_;
   std::vector<std::int32_t> layer_base_;  // by layer: its node's own WorldChoice where it is a constant, else -1

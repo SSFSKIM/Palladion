@@ -37,9 +37,9 @@ constexpr auto kSettles = 60s;
 // preset's are all made, each request that ends saves what there is (~LoopRequest), for a daemon may end any time.
 std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache_root) {
 #ifndef __APPLE__  // whose system keeps a program's by itself, and whose layer would save them only at a close
-  // One preset's are 21 MB on an L4, a build's whole set about 40, and the driver reads all at a daemon's start. Too low
-  // a bound for one build has every other daemon compile all of them again.
-  constexpr std::uintmax_t kBound = 160u << 20;
+  // A build's whole set is 161 MB on an L4, and the driver reads all at a daemon's start, which takes it a second. Too low
+  // a bound for one build has every other daemon write all of them again.
+  constexpr std::uintmax_t kBound = 512u << 20;
   if (cache_root.empty()) return {};
   namespace fs = std::filesystem;
   const fs::path dir = cache_root / "pipelines";
@@ -507,17 +507,24 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
-  if (brought.shaders) {
-    out.registry = source::add_shaders(*out.registry, brought.shaders);
+  if (brought.finish || brought.shaders || brought.measured) {
+    const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
+      if (brought.finish) registry = source::add_finish(*registry);
+      if (brought.measured) registry = source::add_meter(*registry);
+      return brought.shaders ? source::add_shaders(*registry, brought.shaders) : registry;
+    };
+    out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*source::add_shaders(*drawing_of(g, overlay_of(settings), false, world).plain, brought.shaders), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), false, world).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
-      std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", made, seconds);
+      std::fprintf(stderr, "palladiond: the package's own %zu pipelines were ready in %.3f s\n", made, seconds);
     });
     lap("shaders");
+  }
+  if (brought.shaders) {
     std::string names;
     std::set<std::string> had;
     for (const auto& s : brought.shaders->shaders())
@@ -588,7 +595,11 @@ LoopRequest::~LoopRequest() {
     }
 }
 
-std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
+std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
+std::uint32_t LoopRequest::window() const {
+  constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
+  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+}
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {

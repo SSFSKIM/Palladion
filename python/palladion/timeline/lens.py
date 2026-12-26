@@ -248,8 +248,11 @@ class Lens:
             if version is not None:
                 via[id(version.play)] = version.play
                 retired.extend(version.retired)
+            back = id(origin) in self._put_back  # it says of what draws it by which play (`mobject.pose`)
             if then is not None:
                 base, version = self._regrouped(item, origin, then, version, resolve), None
+                if back and base is not origin:
+                    vars(base)["_drawn_for"] = origin, None
                 if base.node is not None:
                     answers[key] = base
                     seen.remove(key)
@@ -278,7 +281,7 @@ class Lens:
             elif base.node is None or stands_apart(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
-                if base.node is not None and id(origin) in self._put_back:
+                if base.node is not None and back:
                     from palladion.mobject.pose import Beside
 
                     if id(origin) not in self._besides:
@@ -293,6 +296,8 @@ class Lens:
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} reaches a changed member of {origin!r} "
                     "which has its own node. Transform the whole owner instead.")
+            if back and view is not origin and (version is not None or then is not None):
+                vars(view)["_drawn_for"] = origin, version
             answers[key] = view
             seen.remove(key)
             return view

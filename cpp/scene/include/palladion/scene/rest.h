@@ -29,6 +29,8 @@ std::shared_ptr<const FieldUse> make_field(FieldUse field);
 /// Without the pieces of a radius below 0.
 std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces);
 std::shared_ptr<const FormUse> make_form_use(FormUse form);
+/// `d` painted with the surface under its form alone.
+Draw2 surface_draw(const FormSurface& surface, Draw2 d);
 /// A grain with its hash, none without a strength.
 Grain make_grain(Grain grain);
 /// An edge with its hash, whose grain has its own.

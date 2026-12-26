@@ -142,7 +142,18 @@ struct K {
             const double *a = PLD_ROW(o->a), *b = PLD_ROW(o->b);
             double* v = PLD_ROW(o->out);
             for (int l = 0; l < W; ++l) {
-              const double x[3] = {a[l], b[l], 0};
+              const double x[kMostOperands] = {a[l], b[l]};
+              v[l] = g.rule(x, g.context);
+            }
+          }
+          break;
+        case Kernel::Several:
+          for (; o != end; ++o) {
+            const GeneralOp& g = general[o->a];
+            double* v = PLD_ROW(o->out);
+            for (int l = 0; l < W; ++l) {
+              double x[kMostOperands] = {};
+              for (std::uint32_t k = 0; k < g.count; ++k) x[k] = PLD_ROW(g.in[k])[l];
               v[l] = g.rule(x, g.context);
             }
           }

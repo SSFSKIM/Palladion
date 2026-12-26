@@ -22,11 +22,12 @@ enum class Kernel : std::uint8_t {
   Call1,    // a one-operand rule of the table, called a lane
   Splat,    // a constant written to a row
   General,  // any other rule of the table, called a lane
+  Several,  // the same, of three operands and more
   Count,
 };
 
 /// One operation: rows, or indices of constants, by its kernel. A General's `c` is its index in `general`
-/// where it has fewer than three operands (none has three).
+/// where it has up to two operands; one of more has its index in `a` and its rows there (GeneralOp::in).
 struct Op {
   std::uint32_t out, a, b, c;
 };
@@ -34,6 +35,8 @@ struct Op {
 struct GeneralOp {
   ValueRule rule;
   OpContext context;
+  std::uint32_t in[kMostOperands] = {};  // Several: the operands' rows
+  std::uint32_t count = 0;
 };
 
 /// Operations of one kernel in a row of a program, each reading rows written before the run or in it

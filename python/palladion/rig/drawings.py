@@ -23,11 +23,11 @@ from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
-from palladion.core import LinearPath
+from palladion.core import Group, LinearPath, Tracker
 from palladion.core.linear import AT_REST, outline_columns
-from palladion.expr import lift, where
+from palladion.expr import eq, lift, where
 
-from .bend import TOLERANCE, Bendable, Marks, bendable
+from .bend import TOLERANCE, Bendable, Marks, bendables, once
 
 Place = Sequence[float]
 
@@ -89,11 +89,39 @@ class DrawnKeys:
         return max((float(np.linalg.norm(self.moves(drawing, e), axis=1).max()) for e in others or self.names if e != drawing),
                    default=0.0)
 
+    def nodes(self, art: Mapping[str, Iterable[tuple]], weights: Mapping[str, object], *, keep, during, key: str = "drawings",
+              moved: Mapping[str, tuple] | None = None, reach: float | None = None, tolerance: float = TOLERANCE) -> Group:
+        """The thing in a scene: every drawing's shapes, `art[drawing]` as (fill, verbs, points) back to front, bent by `weights`, one
+        a drawing, and only the drawing with the largest shown. It changes from one frame to the next, so a frame lies
+        between two drawings nowhere. `keep` puts a tracker into the scene, `during` is all the time it is there. `moved`
+        marks go so far besides in every drawing, `reach` at most: the end of a sleeve that stays with the arm."""
+        if odd := set(art) ^ set(self.names):
+            raise ValueError(f"{sorted(odd)[0]!r} is among the drawings' marks or among their shapes, and not in both")
+        now, out = {d: once([(lift(weights[d]), 0.0)], keep, f"{key} weight {d}")[0][0] for d in self.names}, Group(key=key)
+        moved = dict(zip(moved, once(list(moved.values()), keep, f"{key} moved"))) if moved else {}
+        shown = Tracker(key=f"{key} shown")
+        shown.step("value", lambda _: (largest([now[d] for d in self.names]), 0), during=during, hold=True)
+        keep(shown)
+        for i, d in enumerate(self.names):
+            g = Group(key=f"{key} {d}")
+            g.visible = where(eq(shown.read("value", 0), float(i)), 1.0, 0.0)
+            for j, (fill, verbs, points) in enumerate(art[d]):
+                n = self.outline(d, verbs, points, hands=tuple(moved), reach=reach, tolerance=tolerance).path([now], moved, key=f"{key} {d} {j}")
+                n.fill_color, n.fill_opacity, n.stroke_opacity = fill, 1, 0
+                g.add(n)
+            out.add(g)
+        return out
+
     def outline(self, drawing: str, verbs, points, *, late: Sequence[Iterable[str]] = (), hands: Sequence[str] = (),
                 reach: float | None = None, tolerance: float = TOLERANCE) -> "DrawnOutline":
         """One outline of a drawing, in the marks' space, ready to follow the weights. `late`: sets of marks that take
         weights of their own. `hands`: the marks that are moved by hand besides, as far as `reach` (a quarter of the marks'
         spread unless given)."""
+        return self.outlines(drawing, [(verbs, points)], late=late, hands=hands, reach=reach, tolerance=tolerance)[0]
+
+    def outlines(self, drawing: str, of: Sequence[tuple], *, late: Sequence[Iterable[str]] = (), hands: Sequence[str] = (),
+                 reach: float | None = None, tolerance: float = TOLERANCE) -> list["DrawnOutline"]:
+        """`outline` of many, (verbs, points) each, worked out together."""
         bend, own = self._bends[drawing], self.shown(drawing)
         groups = [frozenset(g) for g in late]
         for g in (*groups, frozenset(hands)):
@@ -102,20 +130,17 @@ class DrawnKeys:
         for a, g in enumerate(groups):
             if any(g & h for h in groups[:a]):
                 raise ValueError("a mark comes late in one way: it is in two of the sets")
-        of = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
+        when = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
         others = [e for e in self.names if e != drawing]
-        moves = [np.where(of[:, None] == g, self.moves(drawing, e), 0) for g in range(len(groups) + 1) for e in others]
+        moves = [np.where(when[:, None] == g, self.moves(drawing, e), 0) for g in range(len(groups) + 1) for e in others]
         held = [(m, own.index(m)) for m in hands if m in own]
         reach = bend.spread / 4 if reach is None else reach
         by_hand = [np.eye(len(own))[k][:, None] * (np.array(way) * reach) for _, k in held for way in ((1, 0), (0, 1))]
         whole = [sum(moves[g * len(others) + e] for g in range(len(groups) + 1)) for e in range(len(others))]
-        b = bendable(verbs, points, bend, moves=[m for m in (*moves, *whole, *by_hand) if np.any(m)], tolerance=tolerance)
-        columns, at = [], []
-        for i, m in enumerate(moves):
-            if np.any(m):
-                columns.append(b.weights @ m)
-                at.append((i // len(others), others[i % len(others)]))
-        return DrawnOutline(drawing, b, columns, at, {m: b.weights[:, k] for m, k in held}, frozenset(hands))
+        going = [(i, m) for i, m in enumerate(moves) if np.any(m)]
+        at = [(i // len(others), others[i % len(others)]) for i, _ in going]
+        return [DrawnOutline(drawing, b, [b.weights @ m for _, m in going], at, {m: b.weights[:, k] for m, k in held}, frozenset(hands))
+                for b in bendables(of, bend, moves=[m for m in (*moves, *whole, *by_hand) if np.any(m)], tolerance=tolerance)]
 
 
 @dataclass(frozen=True)

@@ -194,6 +194,10 @@ class OpenedScene {
   /// smeared by is the shutter, though the frame's overlay has one step.
   bool has_world() const;
   bool shows_world(std::int64_t frame) const;
+  /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
+  bool may_finish() const;
+  /// Whether the scene states one, whatever it holds at a frame.
+  bool has_finish() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
@@ -359,8 +363,9 @@ class Worker {
   /// finite. The curves it draws unresolved are in the description (`loose`), and said here too.
   /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
   /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
+  /// `cards`, and with `layers` too: each in-world card says whether what it shows stands still (Card::still).
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics, bool layers = false);
+                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not

@@ -82,7 +82,7 @@ World random_world(std::uint64_t seed, bool moves) {
   }
   const double lens = r.one_in(4) ? 0 : std::exp(r.in(1, 4)), focus = std::exp(r.in(0, 2.5));
   const auto content = [&](std::uint64_t k, bool images) {
-    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images});
+    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .edges = seed > 9000});
     p.above_white = true;
     return std::make_shared<const Picture>(std::move(p));
   };
@@ -171,6 +171,7 @@ World random_world(std::uint64_t seed, bool moves) {
 
 TEST(Slant, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(Slant, Moving) { agree(random_world, 5004, 8, true, 3); }
+TEST(Slant, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
@@ -286,6 +287,32 @@ TEST(Slant, ACornerOfAPixel) {
     near(image, 13, 5, 1, "the white one");
     near(image, 18, 9, 0, "the black one");
     EXPECT_LE(image.error[(6 * 24 + 15) * 3], 0.25F);
+  }
+}
+
+TEST(Slant, ACurvedEdgeInCoordinatesOfAnySize) {
+  // A round fill with an edge of no width, seen a thousand times as large as it is drawn, and the edge said in other
+  // coordinates still: as without an edge, nearer than what the stated error would tell.
+  const auto round = [](double r) {
+    const double k = 0.5522847498 * r;
+    return Region{{{{r, 0}, {{3, {P2{r, k}, P2{k, r}, P2{0, r}}}, {3, {P2{-k, r}, P2{-r, k}, P2{-r, 0}}}, {3, {P2{-r, -k}, P2{-k, -r}, P2{0, -r}}}, {3, {P2{k, -r}, P2{r, -k}, P2{r, 0}}}}, true}}};
+  };
+  const auto drawn = [&](std::shared_ptr<const Picture> p) {
+    WorldLayer card = floor_with(std::move(p));
+    card.plane->seen.fill(seen({{0, 0, 3}, {150, 0, 0}, {0, 150, 0}}, Eye{}));
+    return draw_layers(World{24, 16, {0, 0, 0}, {card}});
+  };
+  const WorldImage plain = drawn(picture({round(0.006)}));
+  for (const double times : {1.0, 1.0 / 200, 200.0}) {
+    auto p = picture({box(-0.01, -0.01, 0.01, 0.01)});
+    auto e = std::make_shared<SoftEdge>();
+    e->outline = round(0.006 * times);
+    p->draws[0].edge = e;
+    p->draws[0].to_edge = {times, 0, 0, times, 0, 0};
+    const WorldImage image = drawn(p);
+    double worst = 0;
+    for (std::size_t k = 0; k < image.light.size(); ++k) worst = std::max(worst, std::fabs(encoded(image.light[k]) - encoded(plain.light[k])));
+    EXPECT_LT(255 * worst, 0.1) << times;
   }
 }
 

@@ -22,10 +22,12 @@ bool same(const Interval& a, const Interval& b) {
 }
 
 /// `program` and its line over [lo, hi], at 150 points and over 150 neighbouring, nested and wide
-/// boxes: more than one batch.
+/// boxes: more than one batch. The boxes are of all reads within `wide` of `reads`, where that isn't 0.
 ::testing::AssertionResult agrees(const Program& program, double seconds, std::vector<double> reads, double lo, double hi,
-                                  std::size_t* ops = nullptr) {
-  auto line = LineProgram::make(program, seconds, reads, lo, hi);
+                                  std::size_t* ops = nullptr, double wide = 0) {
+  std::vector<Interval> read_box;
+  for (double v : reads) read_box.push_back(Interval::of(v - wide, v + wide));
+  auto line = LineProgram::make(program, seconds, reads, lo, hi, wide > 0 ? read_box : std::span<const Interval>{});
   if (!line) return ::testing::AssertionFailure() << "too long to write out";
   if (ops) *ops = line->op_count();
   const std::size_t n = 150, m = program.output_count();
@@ -38,8 +40,6 @@ bool same(const Interval& a, const Interval& b) {
   line->points(t, got.data());
   std::vector<IntervalDual> got_box(n * m), want_box(m);
   line->enclose(from, to, got_box.data());
-  std::vector<Interval> read_box;
-  for (double v : reads) read_box.push_back(Interval::point(v));
   for (std::size_t i = 0; i < n; ++i) {
     program.evaluate(Point{seconds, std::span<const double>(&t[i], 1), reads}, want);
     const Interval range[1] = {Interval::of(from[i], to[i])};
@@ -153,7 +153,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     put({ExprOp::Const, ExprType::Bool, kNone, kNone, kNone, double(below(2))});
     for (int k = 0; k < 14; ++k) {
       const OpRow& row = op_table()[below(op_table().size())];
-      if (row.flags & (kLeaf | kLoop)) continue;
+      if (row.flags & (kLeaf | kLoop | kOfGrid)) continue;  // Field: field_leaf_test's own
       ExprNode n{row.op};
       std::uint32_t* const in[3] = {&n.a, &n.b, &n.c};
       for (int j = 0; j < row.arity; ++j) {
@@ -168,10 +168,13 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     }
     const std::uint32_t out[2] = {numbers.back(), truths.back()};
     const double at = double(int(below(9)) - 4) / 2, width = std::ldexp(1.0, int(below(17)) - 6);
-    ASSERT_TRUE(agrees(compiled(g, out), double(below(5)) / 2, {double(int(below(7)) - 3)}, at, at + width)) << "round " << round;
+    const Program p = compiled(g, out);
+    const double seconds = double(below(5)) / 2, read = double(int(below(7)) - 3);
+    ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width)) << "round " << round;
+    ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width, nullptr, std::ldexp(1.0, int(below(8)) - 6))) << "round " << round << ", over reads";
   }
   for (const OpRow& row : op_table())
-    if (!(row.flags & (kLeaf | kLoop))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
+    if (!(row.flags & (kLeaf | kLoop | kOfGrid))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
 }
 
 }  // namespace

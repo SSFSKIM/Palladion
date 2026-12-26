@@ -7,6 +7,7 @@
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -36,6 +37,16 @@ TEST(Package, Times) {
   const auto dash = args.at(1).find('-');
   std::vector<std::int64_t> frames;
   for (std::int64_t f = std::stoll(args[1]); f <= std::stoll(args[1].substr(dash + 1)); ++f) frames.push_back(f);
+  // PLD_WARM: draws the range over and over for so many seconds before the time that counts. A driver may make a kernel that runs
+  // often a second time while it runs (NVIDIA's does, some 5 to 12 s after a process starts), and the two need not be as fast.
+  const char* const asked_warm = std::getenv("PLD_WARM");
+  const double warm = asked_warm ? std::stod(asked_warm) : 0;
+  const std::size_t range = frames.size();
+  constexpr std::size_t kMostWarm = 20'000;
+  while (warm > 0 && frames.size() < kMostWarm) frames.insert(frames.end(), frames.begin(), frames.begin() + std::ptrdiff_t(range));
+  const auto begun = std::chrono::steady_clock::now();
+  std::size_t first_timed = 0;  // of the range that counts, whose first frame does not
+  bool timing = warm <= 0;
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
@@ -69,6 +80,9 @@ TEST(Package, Times) {
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
+    if (timing && k == first_timed + range) break;
+    if (!timing && k % range == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() >= warm) timing = true, first_timed = k;
+    const bool counts = timing && k > first_timed;
     const auto f = source.describe(0, k);
     ASSERT_TRUE(f->refusal.empty()) << f->refusal;
     InstanceContext ctx;
@@ -93,11 +107,11 @@ TEST(Package, Times) {
       bool again = false;
       for (const Unit& u : made.instance->units)
         for (const U w : u.works)
-          if (const auto& of = made.instance->works[w].nodes; k && !of.empty())
+          if (const auto& of = made.instance->works[w].nodes; counts && !of.empty())
             if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
-      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, k ? &why : nullptr, &said));
+      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, counts ? &why : nullptr, &said));
       if (again) continue;
-      if (!k) break;  // the first builds what the others find
+      if (!counts) break;  // the first builds what the others find
       std::map<std::string, double> of, one, own;
       double sum = 0;
       for (const auto& [name, ns] : times) {
@@ -116,6 +130,8 @@ TEST(Package, Times) {
       break;
     }
   }
+  ASSERT_TRUE(timing) << "PLD_WARM is longer than " << kMostWarm << " frames take";
+  frames.resize(range);
   const auto say = [](const char* what, const std::map<std::string, std::vector<double>>& of) {
     std::printf(",\"%s\":{", what);
     bool first = true;
@@ -146,7 +162,7 @@ int main(int argc, char** argv) {
   testing::InitGoogleTest(&argc, argv);
   for (int k = 1; k < argc; ++k) palladion::render::sky::test::args.emplace_back(argv[k]);
   if (palladion::render::sky::test::args.size() < 2) {
-    std::cerr << "usage: pld-sky-times PACKAGE FIRST-LAST [WIDTH HEIGHT [STEPS [GROUP]]]\n";
+    std::cerr << "usage: pld-sky-times PACKAGE FIRST-LAST [WIDTH HEIGHT [STEPS [GROUP]]]   (PLD_WARM=<seconds> first)\n";
     return 2;
   }
   return RUN_ALL_TESTS();

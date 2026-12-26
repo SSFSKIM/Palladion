@@ -17,6 +17,7 @@
 #include "caption.h"
 #include "jobs_fixture.h"
 #include "loop_seam.h"
+#include "palladion/gpu/gpu.h"
 #include "palladion/media/process.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/rhi/rhi.h"
@@ -37,6 +38,17 @@ bool have_device() {
   if (rhi::createDevice(b, {})) return true;
   const char* v = std::getenv("PALLADION_REQUIRE_GPU");
   if (v && std::string(v) == "1") ADD_FAILURE() << "no " << rhi::backendName(b) << " device";
+  return false;
+}
+
+// The frame loop's, which the CPU's driver can be too, by name (PALLADION_GPU_ADAPTER=llvmpipe).
+bool have_loop_device() {
+  palladion::gpu::DeviceOptions o;
+  if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+  std::string why;
+  if (palladion::gpu::Device::create(o, &why)) return true;
+  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+  if (v && std::string(v) == "1") ADD_FAILURE() << why;
   return false;
 }
 
@@ -444,6 +456,63 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
     EXPECT_EQ(few->backend_errors(), 0u);
     expect_refused([&] { pick({0, 0, w, 0}); }, "outside the");
   }
+}
+
+// Two sheets that shine by themselves, .045 four metres away on the left and .72 eight away on the right, and a drawing over
+// them. At an EV100 of -log2(1.2) their light is as they were given it.
+TEST(JobsGpu, AMeterGivesTheExposureOfWhatIsNamedOrInFocus) {
+  if (!have_loop_device()) GTEST_SKIP();
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(4);
+  const auto shine = [&](double x, double z, double size, double light) {
+    const std::uint32_t m = p.mesh(0);
+    p.base(m, P::Translation, et::constant({x, -size / 4, z}));
+    p.base(m, P::Scale, et::constant({size, size, size}));
+    p.base(m, P::BaseColor, et::constant({0, 0, 0}));
+    p.base(m, P::Emission, et::constant({light, light, light}));
+    return m;
+  };
+  const std::uint32_t near = shine(-1.6, -4, 2, .045), far = shine(.4, -8, 4, .72), behind = shine(0, 5, 2, 1);
+  const std::uint32_t over = p.path(0, et::unit_square());
+  p.base(over, P::FillOpacity, et::constant({1}));
+  p.base(over, P::Translation, et::constant({-6, 3, 0}));
+  const std::uint32_t camera = p.camera();
+  p.base(camera, P::ExposureEv100, et::constant({-std::log2(1.2)}));
+  p.base(camera, P::Aperture, et::constant({.2}));
+  p.base(camera, P::FocusDistance, et::constant({4}));
+  p.base(p.picture_finish(), P::Exposure, et::constant({-1.5}));
+  ir::Diagnostics d;
+  const auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  Daemon daemon;
+  const fs::path file = daemon.dir / "light.pldn";
+  const std::string hash = write_package(file, built->file);
+  const auto meter = [&](std::vector<std::uint32_t> nodes) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateMeterRequestDirect(b, schema_id(), file.c_str(), hash.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), 1, &nodes));
+    const auto* r = daemon.call<W::MeterReply>("meter", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->backend_errors(), 0u);
+    return r;
+  };
+  const auto* r = meter({near});
+  EXPECT_EQ(r->none(), W::Unmetered::No);
+  EXPECT_EQ(r->of(), W::Metered::Named);
+  EXPECT_NEAR(r->light(), .045, 1e-3);
+  EXPECT_DOUBLE_EQ(r->exposure(), 2);
+  EXPECT_NEAR(r->stated(), -1.5, 1e-3) << "beside the new one, which is the whole of it";
+  EXPECT_NEAR(r->nearest(), 4, .03);
+  EXPECT_NEAR(r->farthest(), 4, .03);
+  EXPECT_GT(r->share(), .02);
+  EXPECT_DOUBLE_EQ(meter({far})->exposure(), -2);
+  EXPECT_EQ(meter({near, far})->of(), W::Metered::Named);
+  r = meter({});
+  EXPECT_EQ(r->of(), W::Metered::Focus);
+  EXPECT_DOUBLE_EQ(r->exposure(), 2);
+  EXPECT_EQ(meter({behind})->none(), W::Unmetered::Hidden);
+  EXPECT_EQ(meter({over})->none(), W::Unmetered::Flat);
+  expect_refused([&] { meter({1000}); }, "node 1000 is none");
 }
 
 // The square moves a unit a frame: under a whole frame's blur its picture covers more of the row than it does at any instant.

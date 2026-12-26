@@ -40,8 +40,12 @@ from palladion.three_d import *  # noqa: F401,F403
 from palladion.three_d import __all__ as _three_d
 from palladion.rows import *  # noqa: F401,F403
 from palladion.rows import __all__ as _rows
+from palladion.claims import *  # noqa: F401,F403
+from palladion.claims import __all__ as _claims
 from palladion.shader import *  # noqa: F401,F403
 from palladion.shader import __all__ as _shader
+from palladion.rig import *  # noqa: F401,F403
+from palladion.rig import __all__ as _rig
 from palladion.branch import *  # noqa: F401,F403
 from palladion.branch import __all__ as _branch
 from palladion.table import *  # noqa: F401,F403

@@ -90,6 +90,10 @@ class Program {
   /// instant that it depends on. (Defined in expr_program.cpp; both hold what this one does.)
   struct Split;
   Split split() const;
+  /// Of a `line`: which of its reads its outputs take where those are `reads`. A choice whose condition is one of them
+  /// takes the branch that this picks and nothing of the other. `chooses` is whether it has such a choice; else it takes all.
+  std::vector<char> reads_taken(std::span<const double> reads) const;
+  bool chooses() const;
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
@@ -115,6 +119,8 @@ class Program {
     std::uint32_t states;       // Loop: m
     std::uint32_t body;         // Loop: its body in bodies_; otherwise unused
     const SampledTable* table;  // Sampled: its table (held by tables_)
+    const FieldReading* field;  // Field: what it reads (held by fields_)
+    OpContext context(int side = -1) const { return {value, index, side, table, field}; }
   };
 
  private:
@@ -133,6 +139,7 @@ class Program {
   std::vector<std::vector<std::uint32_t>> bodies_;
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
+  std::vector<std::shared_ptr<const FieldReading>> fields_;  // and Field nodes
   std::uint32_t loops_ = 0;
   bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;

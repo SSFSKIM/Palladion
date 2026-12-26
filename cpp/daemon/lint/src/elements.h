@@ -20,6 +20,15 @@ inline bool one_of(std::string_view name, std::initializer_list<std::string_view
   return std::find(names.begin(), names.end(), name) != names.end();
 }
 
+// Whether a letter begins at byte `k`, a Latin, Greek or Cyrillic one: signs, dashes and quotes are none.
+inline bool letter(std::string_view text, std::size_t k) {
+  const auto a = static_cast<unsigned char>(text[k]);
+  if (a < 0x80) return (a >= 'a' && a <= 'z') || (a >= 'A' && a <= 'Z');
+  if (a < 0xC3 || a > 0xD4 || k + 1 >= text.size()) return false;
+  const unsigned code = (a & 0x1Fu) << 6 | (static_cast<unsigned char>(text[k + 1]) & 0x3Fu);
+  return code != 0xD7 && code != 0xF7;
+}
+
 // What of the package the checks need, by node index.
 struct Elements {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
@@ -91,10 +100,15 @@ struct Elements {
       if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
   }
 
-  // Whether a text of an axis is its name and not one of the numerals along it.
+  // Whether a text of an axis is its name and not one of the numerals along it, which may be typeset as formulas are.
   bool names_axis(std::uint32_t i) const {
-    return axes[i] >= 0 && nodes[i]->parent() >= 0 && one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) &&
-           !one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"});
+    if (axes[i] < 0 || nodes[i]->parent() < 0 || !one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) ||
+        one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"}))
+      return false;
+    const std::string words = this->words(i);  // a numeral typeset as "-3", "50\\%", "10^{2}" or "€5" begins with its digits
+    std::size_t k = 0;
+    while (k < words.size() && !letter(words, k) && !(words[k] >= '0' && words[k] <= '9')) ++k;
+    return k == words.size() || letter(words, k);
   }
 
   std::string_view type_of(std::int32_t i) const {

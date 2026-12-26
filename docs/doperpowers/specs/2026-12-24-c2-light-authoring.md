@@ -37,15 +37,21 @@ face.set_light(flame, moon, form=form, palette=P.Palette(shade="#46263f", seam="
 
 **The form.** A shape's outline is swelled: the height is the root of the solution of `lap u = -4` with 0 on the outline, which is a ball for a disc and a smooth cushion for anything else. In a group, each shape has the group's whole outline swelled, and a share of its own on top: with its own alone every part is a separate cushion, and with the group's alone a wing has no edge. The share is .45 for a part whose swell is .3 as high as the whole's or more, and falls smoothly to nothing at .06, so that lips and eyes take the light of the face they are on. A limb of a rig has the capsules of its bones.
 
-**The colours** come from the shape's own colour `b`, the lamp's `E` and the shade's `A`, all in linear light:
+**The colours** come from the shape's own colour `b`, at each place of a gradient or a picture that place's, the lamp's `E` and the shade's `A`, all in linear light:
 
     shade  A (b + .16 s)       seam  .42 E^2.06 (b + .08 s)
     light  .9 E (b + .08 s)    hot   min(2.4 E^1.7 (.88 b + .12 s), 1)     another lamp   .7 E (b + .5 s)
-    s = min(1, Y(b) / .05)^1.8
+    s = min(1, Y(b) / .05)^2
 
-This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape.
+This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape of one colour. The engine works them out (`FormPaint.base`, `FormLight.on_base` on the engine's page), so the package has the lamp's colour once, whatever it lights, and a lamp that changes colour is one clip.
 
-**The strokes** are one image of brush marks made in the SDK, laid along the form's lines of one height, as strong as `brush=` says.
+**The strokes** are one image of brush marks made in the SDK for each body, all its stuffs alike. The marks are flat dabs, about three times as long as wide, each of one number for the grain, and run along the outlines near by (their structure tensor, smoothed at three widths; where nothing is near, as a hand slants). They were laid along the form's lines of one height at first, with fine hairs for the grain: borders looked like fur, with a fingerprint's swirl where the form is round. The hairs are left as `stuff="fur"`.
+
+The brush is as large as the root of the body's size times the figure's: a hand is painted with a smaller one than the coat, but not one as much smaller as it is. The image has 640 pixels to that size, or as many as a 4K frame shows of it where that is fewer: in the larger of its sizes as the film begins and as the script's plays leave it, under the nearest frame the camera had at the end of a play. (The largest size in between is the engine's to know, after the package is written.) The engine reads it between its pixels, so that thin lines appear between two marks on a steep form: fewer pixels draw them wider, and 480 showed at 4K.
+
+**A stuff** (`stuff="skin"`, "hair", "cloth", "fur") is how wide the borders are, how rough, and how far they go along the marks. The numbers are the painter's in the scholar's shot: marks shift the light by .20 on skin, .72 on hair and .80 on cloth, and the light's border is .30, .24 and .20 wide. Without one it is between skin and hair, which does for a coat and an arm. `edge=`, `grain=` and `brush=` are factors on it. `stuff=`, `palette=` and `form=` may each be one for every colour of a drawing, so that a man of six stuffs is one body with one image.
+
+**A far lamp that isn't the first** also gives a thin edge, where the form turns away from who looks (the engine's `rim_from`, `rim_to`), its colour the lamp's other light a little brighter: `.98 E^.95 (b + .54 s)`.
 
 ## Where a form lies
 
@@ -57,7 +63,6 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 
 Refused by name, or left flat with a warning in a lit group:
 
-- **What has more than one colour**: a shape with a gradient, a picture (an `ImageMobject` or an `ImagePaint`), and so many shapes of an imported SVG. A light's colours are worked out once from the shape's one colour, and the record has no other way to say them. It comes first after the 50th landing: the pixel works the colours out from the paint there, and `set_light(lamp)` stays as it is.
 - **Text**, and a shape that turns into another (after `c3/core-shape`).
 - **The shadow of one part on another** (the engine page's section 4).
 

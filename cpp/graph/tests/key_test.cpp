@@ -72,12 +72,35 @@ void register_world_kinds(Registry& r) {
   if (!r.add_kind(std::move(world), &error) || !r.add_kind(std::move(over), &error)) throw std::logic_error(error);
 }
 
+// A finish, whose nodes are cpp/render/loop's and get what they do from the description (render/source).
+void register_finish_kind(Registry& r) {
+  NodeKind finish;
+  finish.id = "t.finish", finish.stage = Stage::Frame, finish.conversion = Conversion::Composite;
+  PortDecl light;
+  light.name = "light", light.domain = Domain::DisplayLinear, light.structure = Structure::PerPixel, light.coverage = Coverage::None;
+  finish.inputs = {light};
+  ParamDecl numbers, above;
+  numbers.name = "numbers", numbers.type = ParamType::Hash;
+  above.name = "above_white", above.type = ParamType::Bool;
+  finish.params = {numbers, above};
+  finish.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, Raster{}});
+  std::string error;
+  if (!r.add_kind(std::move(finish), &error)) throw std::logic_error(error);
+}
+FinishBy finish_of(const scene::FrameDescription& d) {
+  if (!d.finish && !d.above_white) return {};
+  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&) {
+    return b.add("t.finish", {Value::of(d.finish ? d.finish->hash : ir::Hash{}), Value::boolean(d.above_white)}, {{Input::of(effects(light))}});
+  };
+}
+
 const RegistrySnapshot& registry() {
   static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
     register_surface_kind(x);
     register_world_kinds(x);
+    register_finish_kind(x);
     register_test_kinds(x);
     return x.freeze();
   }();
@@ -107,7 +130,7 @@ std::optional<WorldInputs> world_of(const scene::FrameDescription& d) {
 
 ir::Hash key_of(const scene::FrameDescription& d) {
   const auto world = world_of(d);
-  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, {}, world ? &*world : nullptr);
+  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, {}, world ? &*world : nullptr, finish_of(d));
   if (!r.graph) {
     ADD_FAILURE() << all(r);
     return {};

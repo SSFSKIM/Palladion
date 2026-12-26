@@ -363,6 +363,70 @@ def test_a_block_whose_targets_differ_is_refused_naming_the_block_and_the_field(
     assert shaderc.gpu_block_layouts("mod", spv, spv)[0]["size"] == 16
 
 
+# A module with a hand-written Metal file: a fragment and a tile kernel, each with the module's second block.
+TILED = """
+//! metal mod_tile.metal
+//! metal-entry fragment fsAdd gDraw
+//! metal-entry tile tkFold gDraw
+struct Other { uint* other; };
+[[vk::push_constant]] ConstantBuffer<Other> gOther;
+struct DrawPush { uint* d; float z; uint n; };
+[[vk::push_constant]] ConstantBuffer<DrawPush> gDraw;
+export uint mixed(uint a, uint b) { return a * 31u + b; }
+[shader("compute")] [numthreads(1, 1, 1)] void csOther(uint3 t : SV_DispatchThreadID) { gOther.other[0] = 1; }
+[shader("vertex")] float4 vsMain(uint vid : SV_VertexID) : SV_Position { return float4(0, 0, gDraw.z, 1); }
+"""
+TILED_METAL = """
+#include <metal_imageblocks>
+struct At { uint4 a [[color(0), raster_order_group(0)]]; };
+struct Block { uint4 a [[color(0)]]; };
+// kernel void notThis(uint x [[buffer(7)]])
+fragment Block fsAdd(At at, DrawPush_0 constant* gDraw [[buffer(1)]]) {
+    Block o; o.a = uint4(mixed_0(at.a.x, gDraw->n_0)); return o;
+}
+kernel void tkFold(imageblock<Block, imageblock_layout_implicit> b, ushort2 at [[thread_position_in_threadgroup]],
+                   DrawPush_0 constant* gDraw [[buffer(1)]]) {
+    gDraw->d_0[0] = b.read(at, 0, imageblock_data_rate::sample).a.x;
+}
+"""
+
+
+def tiled(tmp_path, module=TILED, metal=TILED_METAL, **kw):
+    (tmp_path / "mod_tile.metal").write_text(metal)
+    return gpu_compile(tmp_path, module, **kw)
+
+
+def test_a_metal_file_is_appended_and_its_entries_declared(tmp_path):
+    out, cpp = tiled(tmp_path, no_contract=True)
+    assert '{"fsAdd", EntryStage::Fragment, {1, 1, 1}, 1, 0x2u, 16u, true},' in cpp
+    assert '{"tkFold", EntryStage::Tile, {1, 1, 1}, 1, 0x2u, 16u, true},' in cpp
+    assert [e[0] for e in entries_of(cpp)] == ["csOther", "vsMain"]  # the others' lines say metalOnly
+    text = (out / "mod.metal").read_text()
+    assert text.startswith("#pragma METAL fp contract(off)") and text.index("mixed_0") < text.index("tkFold")
+    assert "tkFold" not in dis(out / "mod.spv")
+    assert "mod_tile.metal" in (tmp_path / "mod.d").read_text()
+    if shutil.which("xcrun"):
+        subprocess.run(["xcrun", "-sdk", "macosx", "metal", "-std=metal3.0", "-c", str(out / "mod.metal"), "-o",
+                        str(tmp_path / "mod.air")], check=True)
+
+
+@pytest.mark.parametrize("module, metal, message", [
+    (lambda s: s.replace("tkFold gDraw", "tkFold gOther"), lambda s: s, "takes buffers"),
+    (lambda s: s.replace("tkFold gDraw", "tkFold gNone"), lambda s: s, "no pushed block"),
+    (lambda s: s.replace("//! metal-entry tile tkFold gDraw\n", ""), lambda s: s, "declared by no"),
+    (lambda s: s.replace("tile tkFold", "tile tkGone"), lambda s: s, "has no kernel function"),
+    (lambda s: s.replace("fragment fsAdd", "tile fsAdd"), lambda s: s, "has no kernel function"),
+    (lambda s: s.replace("//! metal mod_tile.metal\n", ""), lambda s: s, "no `//! metal"),
+    (lambda s: s.replace("mod_tile.metal", "gone.metal"), lambda s: s, "no Metal file"),
+    (lambda s: "//! targets spirv\n" + s, lambda s: s, "without a Metal target"),
+    (lambda s: s, lambda s: s.replace("ushort2 at [[", "threadgroup uint* t [[threadgroup(0)]], ushort2 at [["), "threadgroup"),
+    (lambda s: s, lambda s: s.replace("ushort2 at [[", "texture2d<float> t [[texture(0)]], ushort2 at [["), "texture argument"),
+])
+def test_a_metal_file_that_breaks_the_layers_rules_is_refused(tmp_path, module, metal, message):
+    with pytest.raises(shaderc.ShaderError, match=message):
+        tiled(tmp_path, module(TILED), metal(TILED_METAL))
+
+
 def test_header_declares_every_module(tmp_path):
     text = shaderc.emit_gpu_header("palladion::gpu::battery", ["one", "two"])
     assert "std::shared_ptr<const palladion::gpu::ShaderModule> one();" in text

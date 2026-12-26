@@ -80,6 +80,63 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
   EXPECT_LT(worst.mean, .05);
 }
 
+// A frame of more pixels reads fewer cells for each, of the same ladder.
+TEST(Layers, ALargeFrameTakesFewerCellsAPixel) {
+  for (const double zoom : {.3, .5, 1., 1.2, std::numbers::sqrt2, 2., 5.1}) {
+    const double fine = layer_cells(1, zoom) / zoom, few = layer_cells(1, zoom, false) / zoom;
+    EXPECT_GE(fine, 2 - 1e-5);
+    EXPECT_LT(fine, 2.8285);
+    EXPECT_NEAR(few, fine / std::numbers::sqrt2, 1e-5);
+  }
+  KeptScenes make(5);
+  const auto c = make.content(90, 6, true, false);
+  const int W = 2880, H = 1620;
+  const auto frame = [&](bool kept) { return KeptScenes::frame({KeptScenes::layer(c, KeptScenes::even(1, 0, false, .37, 0), 1, 1, 1, kept)}, W, H); };
+  const Drawn got = draw(frame(true), W, H);
+  EXPECT_EQ(got.views, 1u);
+  EXPECT_LT(apart(got.overlay, draw(frame(false), W, H).overlay).rms, .5);
+}
+
+// A line one cell wide between two colours that are not its own: as it slides over the cells no pixel jumps.
+TEST(Layers, AThinLineSlidesWithoutAJump) {
+  std::vector<scene::Draw2> draws;
+  for (const auto& [from, to, colour] : {std::tuple{-20.f, 0.f, scene::Vec4{0, 0, 0, 1}}, {0.f, 20.f, scene::Vec4{1, 1, 1, 1}}, {-.25f, .25f, scene::Vec4{.67f, .27f, .27f, 1}}}) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{from, -20}, {to, -20}, {to, 20}, {from, 20}}));
+    d.transform = {1, 0, 0, 1, .25f, 0}, d.color = colour, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  double most = 0;
+  std::optional<Drawn> before;
+  for (int k = 0; k <= 128; ++k) {
+    const Drawn now = draw(KeptScenes::frame({KeptScenes::layer(c, {1, 0, 0, 1, k / 128., 0}, 1, 1)}, 48, 48), 48, 48);
+    if (before) most = std::max(most, apart(now.overlay, before->overlay).most);
+    before = now;
+  }
+  EXPECT_LT(most, 8);  // black and white are 2 apart for each step
+}
+
+// Whose edges lie along its cells, and which slides by less than a cell a frame: no edge of it breathes.
+TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
+  std::vector<scene::Draw2> draws;
+  for (int k = 0; k < 3; ++k) {
+    scene::Draw2 d;
+    const float s = float(40 - 13.3 * k), t = float(30 - 7.7 * k);
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-s, -t}, {s, -t}, {s, t}, {-s, t}}));
+    d.transform = {1, 0, 0, 1, .21f, .43f}, d.color = {k == 0 ? 1.f : .2f, .5f, k == 1 ? .9f : .1f, 1}, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  for (const double zoom : {1., 1.13, 1.41})
+    for (int k = 0; k < 12; ++k) {
+      const scene::Affine2d m{zoom, 0, 0, zoom, .083 * k, -.057 * k};
+      const Off off = apart(draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 160, 120), 160, 120).overlay,
+                            draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 160, 120), 160, 120).overlay);
+      EXPECT_LT(off.most, 2.5) << zoom << ' ' << k;
+    }
+}
+
 TEST(Layers, OneMayBeSquashedAlongItsAxes) {
   KeptScenes make(5);
   const int W = 200, H = 140;
@@ -203,6 +260,37 @@ TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
       EXPECT_LT(off.rms, 1.6);
       EXPECT_LT(std::fabs(off.mean), .05);
     }
+  }
+}
+
+// An author's colours are 8 bits a channel. A tile of many keeps each as itself, also as an overlay's halves have it.
+TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
+  constexpr uint32_t T = LAYER_TILE, W = 3 * T;
+  LayerPlace at;  // the middle one of nine
+  at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
+  Cells cells;
+  cells.width = cells.height = W, cells.colour = true;
+  cells.words.resize(size_t(cells.pitch()) * W);
+  for (const uint32_t span : {255u, 223u, 200u, 129u, 128u, 90u, 60u, 34u, 5u}) {
+    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((y * W + x) * 37 + k * 11) % (span + 1); };
+    for (uint32_t y = 0; y < W; ++y)
+      for (uint32_t x = 0; x < W; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const int off = int((x + 5 * y) % 33) - 16;  // of 65535, as far as halves are
+          const auto v = uint32_t(std::clamp(int(code(x, y, k) * 257) + off, 0, 65535));
+          uint32_t& w = cells.words[size_t(y) * cells.pitch() + 2 * x + k / 2];
+          w = (w & (k % 2 ? 0xffffu : 0xffff0000u)) | v << (16 * (k % 2));
+        }
+    const LayerWords words = pack_layer(cells, at);
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_FULL));
+    const uint32_t* const v = words.data() + (words[0] >> 4);
+    for (uint32_t y = 0; y < T; ++y)
+      for (uint32_t x = 0; x < T; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
+          const uint32_t byte = v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * k) & 255;
+          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
+        }
   }
 }
 
