@@ -2902,9 +2902,9 @@ class Density(Node):
     - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
       softly; a beam where `core` is 1.
     - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
-    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
     - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
       and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
+    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
 
     - "cloud": a ball of mist for each row of `table`, by the columns that CloudLook names, with the heads and the edges that
       `cloud`, a CloudLook, says. The scene's light falls on it. `detail` as of "shader", and `box` too: where all of it ever is, or

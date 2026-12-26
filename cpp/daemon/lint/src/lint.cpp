@@ -604,6 +604,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     bool painted = false, drawn = false, reached = false, helper = false;
     std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
   };
+  // The drawing under a point of light is what stands for it in a scene without a camera, and is drawn in no other.
+  const bool deep = std::any_of(e.nodes.begin(), e.nodes.end(), [](const S::Node* n) { return n->kind_type() == S::NodeKind::Camera; });
+  auto stands_in = [&](const S::Node& n) {
+    const S::Density* of = deep && n.parent() >= 0 ? e.nodes[std::size_t(n.parent())]->kind_as_Density() : nullptr;
+    return of && of->kind() == S::DensityKind::Point;
+  };
   auto by_line = [&] {
     std::map<std::uint32_t, Line> lines;  // by the first node of each
     for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
@@ -611,7 +617,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
                            n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
                            n.kind_type() == S::NodeKind::Surface;
-      if (!has_ink || seen.shown[line[i]]) continue;
+      if (!has_ink || seen.shown[line[i]] || stands_in(n)) continue;
       Line& l = lines[line[i]];
       if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
       l.count = e.whole[i] >= 0 ? 1 : l.count + 1;
