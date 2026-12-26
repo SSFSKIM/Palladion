@@ -53,6 +53,12 @@ Points nobody() {
 // Where a kept layer shows nothing it is not picked either.
 bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
 
+struct Simple {
+    uint4 color;
+    Points at;
+    bool mask;
+};
+
 // One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
 // the sole entry itself in the list (from the far end), skipping the record and a dependent load.
 void litTile<let DIRECT : uint>(uint3 group, uint q) {
@@ -82,12 +88,6 @@ void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FO
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
-
-struct Simple {
-    uint4 color;
-    Points at;
-    bool mask;
-};
 
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
     const bool value = g.one != 0u;
