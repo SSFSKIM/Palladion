@@ -264,7 +264,7 @@ uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under)
             apart = over * inverseRoot(over);
             const float far_ = asfloat(w[FORM_FAR]);
             if (middles > FORM_TWO_APART && (LEANS(place) ? far_ * far_ > (FORM_TWO_FAR * FORM_TWO_FAR) * covers : far_ > FORM_TWO_FAR)) {
-                const TwoStrokes two = imageTwo(places + (strokes - 1u), place);
+                const TwoStrokes two = imageTwo(places + (strokes - 1u), place, s.xy);
                 apart = 1.0f;  // it is of the one alone, or of two that are
                 if (two.share > 1.0f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
                     many = 2u;

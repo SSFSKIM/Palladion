@@ -80,11 +80,11 @@ std::array<float, 2> grain_at(const PlacedPicture& image, const PixelPlace& plac
 // The means over that pixel of red, green, blue, blue's square, and the squares of red and green together, as numbers.
 std::array<float, 5> image_spread(const PlacedPicture& image, const PixelPlace& place);
 // The two strokes whose middles lie the farthest from one another in the same pixel, in three numbers each, and how much of it
-// the first takes.
+// the first takes; of all that image_spread reads, whose first two numbers are the `mean`.
 struct TwoStrokes {
   std::array<float, 3> first, second;
   float share;
 };
-TwoStrokes image_two(const PlacedPicture& image, const PixelPlace& place);
+TwoStrokes image_two(const PlacedPicture& image, const PixelPlace& place, float mean_red, float mean_green);
 
 }  // namespace palladion::render::coverage2d

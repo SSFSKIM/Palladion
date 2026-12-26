@@ -209,7 +209,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       read[0].apart = over * inverse_root(over);
       const float far = real(FORM_FAR);
       if (middles > FORM_TWO_APART && (place.leans ? far * far > (FORM_TWO_FAR * FORM_TWO_FAR) * covers : far > FORM_TWO_FAR)) {
-        const TwoStrokes two = image_two(strokes, place);
+        const TwoStrokes two = image_two(strokes, place, s[0], s[1]);
         read[0].apart = 1.f;  // it is of the one alone, or of two that are
         if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
           many = 2, first = two.share;
