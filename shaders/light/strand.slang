@@ -93,8 +93,8 @@ float4 strandAlong(StrandSeen e, float to) {
     [ForceUnroll] for (uint p = 0; p < 4; ++p) {
         // e^(-sin sin / v) I0(cos cos / v) / (2 v sinh(1 / v)). Its powers are hundreds, and what is left of them, 1 + sin sin -
         // cos cos, is half the square of the way between the light's angle and the lobe's middle: by that nothing cancels.
-        const float v = 1.0 / e.along[p], up = to + e.sines[p], out = cosine - e.cosines[p];
-        o[p] = exp(-0.5 * v * (up * up + out * out)) * strandBessel(cosine * e.cosines[p] * v) * v / (1.0 - exp(-2.0 * v));
+        const float v = 1.0 / e.along[p], up = to + e.sines[p], aside = cosine - e.cosines[p];
+        o[p] = exp(-0.5 * v * (up * up + aside * aside)) * strandBessel(cosine * e.cosines[p] * v) * v / (1.0 - exp(-2.0 * v));
     }
     return o;
 }
@@ -172,8 +172,8 @@ struct StrandCell {
     float3 rest;    // of part 3, whatever the angle: times rest.x e^(-loss rest.y) (1 - rest.z) / (1 - rest.z e^(-loss rest.y / 3))
 };
 // The most steps over the half of its width: a rule by middles takes as many as the logistic is narrow. They are closer towards
-// the rim, where what is thrown back rises to all of it: with even steps the first part is off by .007 of its peak at a
-// roughness of .1, by .1 at the narrowest.
+// the rim, where what is thrown back rises to all of it: with 96 even steps the first part is off by .007 of its peak at a
+// roughness of .1, and every part by .1 at the narrowest.
 static const uint kStrandSteps = 512u;
 StrandCell strandCell(Strand s, float cosine, float turned) {
     StrandCell o = (StrandCell)0;
