@@ -124,10 +124,11 @@ std::array<double, 6> FrameLayers::together(std::uint32_t l, std::int64_t t) {
   const EvaluatedScene &then = at(t), &now = at(middle_);
   struct Part {
     std::uint32_t node;
-    std::array<double, 6> then, now;
+    Mat4 then, now;  // of what is above it, in the layer's space
   };
+  constexpr Mat4 kHere{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   std::vector<Part> parts;
-  for (std::uint32_t c : e_.nodes[node].children) parts.push_back({c, kStays, kStays});
+  for (std::uint32_t c : e_.nodes[node].children) parts.push_back({c, kHere, kHere});
   // A hundredth of a pixel, or so, for a part as large as the frame.
   const double close = 1e-5;
   const LayerMap& seen = e_.layout_of(l, choice_[l] - 1).laid.seen;
@@ -136,24 +137,29 @@ std::array<double, 6> FrameLayers::together(std::uint32_t l, std::int64_t t) {
   if (e_.nodes[node].draws_2d()) one = kStays;  // with it what it shows itself moves, and here nothing does
   for (std::size_t k = 0; k < parts.size(); ++k) {
     Part p = parts[k];
+    const NodePrep& prep = e_.nodes[p.node];
     if (!now.nodes[p.node].visible) continue;
-    p.then = after(p.then, affine2(then.nodes[p.node].local)), p.now = after(p.now, affine2(now.nodes[p.node].local));
-    for (std::uint32_t c : e_.nodes[p.node].children) parts.push_back({c, p.then, p.now});
-    bool soft = false;  // a shadow or a glow, which goes with what casts it, and lies as it will
-    e_.nodes[p.node].each_paint([&](const PaintPrep& use) { soft = soft || use.soft; });
-    if (soft || !e_.nodes[p.node].draws_2d()) continue;
-    const auto& a = p.now;
+    p.then = multiply(p.then, then.nodes[p.node].local), p.now = multiply(p.now, now.nodes[p.node].local);
+    for (std::uint32_t c : prep.children) parts.push_back({c, p.then, p.now});
+    if (!prep.draws_2d()) continue;
+    if (prep.whole && prep.fill_paint && prep.fill_paint->soft) {  // a shadow or a glow: it goes with what casts it, a part too
+      std::int32_t up = std::int32_t(prep.fill_paint->source);
+      while (up >= 0 && std::uint32_t(up) != node) up = e_.nodes[std::size_t(up)].parent;
+      if (up < 0) return kStays;
+      continue;
+    }
+    const std::array<double, 6> a = affine2(p.now), b = affine2(p.then);
     const double area = a[0] * a[3] - a[1] * a[2];
     if (!(std::abs(area) > 0) || !std::isfinite(area)) return kStays;
     const std::array<double, 6> back{a[3] / area, -a[1] / area, -a[2] / area, a[0] / area,
                                      (a[2] * a[5] - a[3] * a[4]) / area, (a[1] * a[4] - a[0] * a[5]) / area};
-    const std::array<double, 6> by = p.then == p.now ? kStays : after(p.then, back);
+    const std::array<double, 6> by = a == b ? kStays : after(b, back);
     if (!std::ranges::all_of(by, [](double v) { return std::isfinite(v); })) return kStays;
     if (!one) one = by;
     for (int i = 0; i < 4; ++i)
       if (std::abs(by[i] - (*one)[i]) > close) return kStays;
     const std::array<double, 6>& o = *one;
-    if (std::hypot(o[0] * a[4] + o[2] * a[5] + o[4] - p.then[4], o[1] * a[4] + o[3] * a[5] + o[5] - p.then[5]) > shift) return kStays;
+    if (std::hypot(o[0] * a[4] + o[2] * a[5] + o[4] - b[4], o[1] * a[4] + o[3] * a[5] + o[5] - b[5]) > shift) return kStays;
   }
   return one.value_or(kStays);
 }

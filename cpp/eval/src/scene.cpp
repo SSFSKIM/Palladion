@@ -875,7 +875,7 @@ void Preparer::layers(const S::ScenePackage& pkg) {
     if (std::ranges::none_of(l.entries, [](const auto& x) { return x.blurred; })) continue;
     std::vector<std::uint32_t> below = e_.nodes[l.node].children;  // where the parts stand (FrameLayers::together)
     for (std::size_t k = 0; k < below.size(); ++k) {
-      take(below[k], K::Transform);
+      take(below[k], K::Transform), take(below[k], K::Paint);
       below.insert(below.end(), e_.nodes[below[k]].children.begin(), e_.nodes[below[k]].children.end());
     }
   }
