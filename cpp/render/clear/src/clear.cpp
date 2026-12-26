@@ -27,7 +27,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kSeen, kDull };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Front, Opaque, Shares, Round, Mirrored, Thrown, Scene, Rows };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, Table, Lists, Bodies, SeenAt, Soft, Fills, Sums, Missed, Ends, Groups, Report };
-constexpr U kLevels = 8, kHead = 8;  // clear.slang's: of the soft pictures; words before the lists
+constexpr U kLevels = 8, kHead = 12;  // clear.slang's: of the soft pictures; words before the lists
 constexpr A kSeenAt = 28, kMissed = 40;  // bytes of SeenAt, Missed there
 constexpr U kRooms = 4;                // the head's: how many there were of each capacity, in their order; and from here on the rooms
 
@@ -308,7 +308,7 @@ void register_clear(Registry& r) {
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kClear, gpu::DeviceClass::VulkanCore, {clear_group(kClearQualities[0])}, &error));
-  register_thrown(r);
+  register_thrown(r), register_hidden(r);
 }
 
 }  // namespace palladion::render::clear

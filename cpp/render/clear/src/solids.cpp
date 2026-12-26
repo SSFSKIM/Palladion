@@ -96,7 +96,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
     }
     if (!(one.depth > 0)) one.depth = 1;
     size.push_back(box * det);
-    out->throws = out->throws || w.casts_shadows;
+    out->throws = out->throws || w.casts_shadows, out->whole = out->whole && w.material.base_color[3] >= 1;
     out->dull = out->dull || w.material.roughness * w.material.roughness > .00201f;
     out->all.push_back(one);
   });

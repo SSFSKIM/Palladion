@@ -60,6 +60,7 @@ struct Solids final {
   std::vector<One> all;   // by their draws
   bool dull = false;      // some have faces that aren't polished
   bool throws = false;    // some stand in a lamp's light
+  bool whole = true;      // none fades
   std::shared_ptr<const rays::Casters> seen;  // all that a view shows
 
   /// Null where there are none. `resources` gives a mesh's content; `bytes` its length, as rays::Casters::Choice has it. Throws

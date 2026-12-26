@@ -93,6 +93,13 @@ inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
 void register_under_surfaces_kind(graph::Registry&);
 void register_under_surfaces(graph::Registry&);
 
+/// Which pixels show nothing of the view's opaque surfaces, for whoever would work out a light there that nobody sees: what the surfaces
+/// mirror (cpp/render/sky/mirror.h). Not how much light arrives, which a way that is bent or mirrored may bring from behind. Input: nearest surfaces
+/// that hide all behind them, one kFrontSurfaces or more, each of what is opaque all over: clear solids (cpp/render/clear), and whatever else covers.
+///   bits  a bit a pixel, its rows a whole number of 32-bit words
+/// Of a moment, as they are: what a shutter's lookup finds at a place that the solid has left has the light of the open sky's closed form there.
+inline constexpr char kHidden[] = "engine.hidden", kHiddenForm[] = "hidden.v1";
+
 /// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
 /// Their implementation, for Vulkan alone.

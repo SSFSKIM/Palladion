@@ -51,8 +51,8 @@ struct ClearTable {
     uint64_t* rows;
 };
 // The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
-// how many of each are held.
-static const uint kHead = 8u, kMissedCount = 2u, kRestCount = 3u, kRooms = 4u;
+// how many of each are held; and last how many rays each of the two lists has sent, for whoever asks what a frame costs.
+static const uint kHead = 12u, kSent = 8u, kMissedCount = 2u, kRestCount = 3u, kRooms = 4u;
 struct Clear {
     ClearFrame* frame;
     Shaded* shaded;
@@ -717,6 +717,8 @@ void csFollow(uint3 t : SV_DispatchThreadID) {
     Walk w;
     w.begins(entry, g.pass == 0u ? at : g.ends[2u * pixel + 1u]);
     [loop] for (uint turn = 0; turn < 80u && w.step(); ++turn) {}  // a fixed end, whatever the budget says
+    const uint sent = WaveActiveSum(min(w.done, w.budget));
+    if (WaveIsFirstLane()) InterlockedAdd(g.lists[kSent + g.pass], sent);
     addTo(w.to, w.light), addTo(w.toShared, w.side);
     if (g.pass == 0u) g.ends[2u * pixel] = ((w.passed + w.last) & ~kAgain) | 2u;
 }

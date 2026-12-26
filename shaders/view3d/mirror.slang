@@ -100,6 +100,7 @@ struct MirrorTable {
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint materialRoom, none;
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
+    uint* hidden;        // a bit a pixel, view3d::kHidden's: nobody sees its surfaces, and they ask nothing; 0: all are seen
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -187,6 +188,7 @@ struct Asking {
 Asking askingOf(uint2 p, Surface f) {
     Asking o = (Asking)0;
     if (!f.lit) return o;
+    if (uint64_t(table()->hidden) != 0u && (table()->hidden[p.y * ((size().x + 31u) / 32u) + p.x / 32u] >> (p.x & 31u) & 1u) != 0u) return o;
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     if (!hasImages(chunk.looks)) {
         const Look as = lookOf(chunk);

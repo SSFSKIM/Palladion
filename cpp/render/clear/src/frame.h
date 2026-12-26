@@ -55,5 +55,6 @@ std::size_t most_pairs(const view3d::FrameData&, const Solids&);
 void put_frame(const void* frame, ClearFrame f, U step, U light, U width, std::byte* to);
 /// After register_clear's own kind (thrown.cpp).
 void register_thrown(graph::Registry&);
+void register_hidden(graph::Registry&);  // view3d::kHidden
 
 }  // namespace palladion::render::clear
