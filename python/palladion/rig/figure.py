@@ -606,7 +606,11 @@ class Rig(Sees):
             at = falls.bone
             (x, y), a, b = self.skeleton.bone(at), placed[self.skeleton.parent[at]], placed[at]
             dx, dy = b.x - a.x, b.y - a.y
-            falls.fall(base, X.arctan2(x * dy - y * dx, x * dx + y * dy), placed, ground, stage, write)
+            bow = None
+            if isinstance(way.first, Added) and self._trunk.names[-1][1] == "bow":
+                b = self._goes_by[-1].node
+                bow = (b.read("value", 0), b.read("value", 1)), lambda places: self._trunk.weights(places)[:, -1]
+            falls.fall(base, X.arctan2(x * dy - y * dx, x * dx + y * dy), a.y, placed, ground, stage, write, bow)
 
     def _carried(self, moves: Moves, placed: Mapping[str, Placed]) -> tuple:
         """What carries it, where it isn't its feet alone: how much of its weight hangs on its hands, 0 to 1, below 0 where it does so to the side of negative x. It

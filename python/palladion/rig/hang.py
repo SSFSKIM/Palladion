@@ -267,17 +267,18 @@ class Falling:
         count = len(threads.bones(0))
         self.swings = tuple(tuple(tuple(own(pair()) for _ in range(3)) for _ in range(count)) for _ in range(2))
         self.turned, self.pins = own(pair()), tuple(own(pair()) for _ in range(2))  # how the back has turned there, and where they hang from
-        self.wide = tuple(own(pair()) for _ in range(2))  # how far aside the ground sends them
+        self.wide = own(pair())  # how far aside the ground sends them
         self.short = tuple(own(pair(1.0)) for _ in range(2))  # how much of their length they have left
         self.least = tuple(tuple(own(pair()) for _ in range(count)) for _ in range(2))
 
     @property
     def trackers(self) -> tuple:
-        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), self.turned, *self.pins, *self.wide, *self.short, *(t for side in self.least for t in side))
+        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), self.turned, *self.pins, self.wide, *self.short, *(t for side in self.least for t in side))
 
-    def fall(self, base: Callable, body, placed: Mapping, ground, stage: Stage, put: Callable) -> None:
-        """Writes the values: `base(places)` where the back has places of the drawing, `body` how it has turned there, `placed` the joints, `ground` how
-        high the ground is, None for none."""
+    def fall(self, base: Callable, body, high, placed: Mapping, ground, stage: Stage, put: Callable, bow: tuple | None = None) -> None:
+        """Writes the values: `base(places)` where the back has places of the drawing, `body` how it has turned there, `high` how high the joint
+        is, `placed` the joints, `ground` how high the ground is, None for none. `bow`: how far the middle of the body goes out, and how much of that places take: on the side to which it does, what is under
+        it hangs from there."""
         t = self.threads
         read = lambda v, i=0: v.node.read("value", i)  # noqa: E731
 
@@ -300,16 +301,22 @@ class Falling:
                 co, si = X.cos(turn) - c, X.sin(turn) - s
                 x, y = x + co * dx - si * dy, y + si * dx + co * dy
                 out.append((x, y))
+            if bow is not None:
+                (bx, by), takes = bow
+                much = X.where((k - 1) * bx > 0, 1.0, 0.0) if k != 1 else .5
+                w = takes(t.rest[k, 1:over + 1])
+                out = [(x + much * float(1 - v) * bx, y + much * float(1 - v) * by) if below else (x, y)
+                       for (x, y), v, below in zip(out, w, np.arange(over) >= np.argmax(w))]
             return out
 
-        turns, shorts = [], []
+        turns, shorts, wide = [], [], None
+        if ground is not None:  # who wears it sits so low that folds don't take up what is too long: it goes aside
+            wide, _ = kept(self.wide, spreads(high - ground, FOLDS * t.hem.deep))
         for n, (side, k) in enumerate(((-1, 0), (1, 2))):
             # What it hangs from: down to the joint the body holds what lies on it, and what is under it hangs away from it.
             off = leaves(k, self._along((above[1:] + above[:-1]) / 2, side, body, [-stage.tilt * self.how.much + (1 - self.how.much) * body]))[-1]
-            at, carrier, swung, wide = kept(self.pins[n], pins[k][0] + off[0], pins[k][1] + off[1]), body, [], None
+            at, carrier, swung = kept(self.pins[n], pins[k][0] + off[0], pins[k][1] + off[1]), body, []
             top = at[1]
-            if ground is not None:  # so little is left under it that folds don't take up the rest: it goes aside
-                wide, _ = kept(self.wide[n], spreads(top - ground, FOLDS * t.hem.deep))
             for i, (_, _, way) in enumerate(t.bones(k)):
                 x, y = (float(v) for v in way)
                 long, lies = math.hypot(x, y), math.atan2(side * x, -y)
