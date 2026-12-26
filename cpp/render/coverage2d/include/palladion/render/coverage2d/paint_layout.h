@@ -297,7 +297,7 @@
 // In place of a single flat picture: the sheet's five marks (plane, three rows, edge), then one LEVEL per
 // picture in order from sharp to soft. Each has the map to cells as FLAT_TURN, the width of the blur in
 // drawing units and the place of its first word as FLAT_PICTURE without flags.
-#define SHEET_WORDS 20
+#define FORM_SHEET_WORDS 20
 #define LEVEL_WORDS 8
 #define LEVEL_WIDTH 6
 #define LEVEL_PICTURE 7

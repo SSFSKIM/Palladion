@@ -489,9 +489,9 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       if (one.sheet) {
         const size_t sheet = w.size();
         w[at] = uint32_t(sheet), w[at + 1] = uint32_t(one.levels.size());
-        w.resize(sheet + SHEET_WORDS + LEVEL_WORDS * one.levels.size());
-        for (size_t i = 0; i < SHEET_WORDS; ++i) real(sheet + i, (*one.sheet->stands)[i]);
-        size_t next = sheet + SHEET_WORDS;
+        w.resize(sheet + FORM_SHEET_WORDS + LEVEL_WORDS * one.levels.size());
+        for (size_t i = 0; i < FORM_SHEET_WORDS; ++i) real(sheet + i, (*one.sheet->stands)[i]);
+        size_t next = sheet + FORM_SHEET_WORDS;
         for (const auto& level : one.levels) {
           for (size_t j = 0; j < LEVEL_PICTURE; ++j) real(next + j, level[j]);
           w[next + LEVEL_PICTURE] = uint32_t(level[LEVEL_PICTURE]);
