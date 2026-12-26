@@ -815,6 +815,27 @@ TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
   }
 }
 
+TEST(Lint, ACutThatGoesThroughABodyIsMotion) {
+  const auto cut = [](double to, bool recoloured) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0));
+      S::NodeKindUnion k;
+      k.Set(S::CutterT{});
+      const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
+      p.pkg->composition->nodes[mesh]->cut_by = {cutter}, p.pkg->composition->nodes[mesh]->kind.AsSurface()->body = true;
+      p.base(mesh, P::CutColor, constant({1, 0, 0}));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(cutter, P::Translation, all, constant({0, 0, 0}), constant({0, 0, to}));
+      p.tween(mesh, P::CutColor, all, constant({1, 0, 0}), constant({1, recoloured ? 1.0 : 0.0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(cut(1, false)), "");
+  EXPECT_EQ(codes(cut(0, true)), "");
+  EXPECT_EQ(codes(cut(0, false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;

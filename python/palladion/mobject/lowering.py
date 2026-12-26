@@ -19,6 +19,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
+from .cuts import held_square
 from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
 from .frame import add, affine_vector, hand, matmul3, mul, own_linear
 from .values import fold, is_expr
@@ -423,7 +424,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
         if turns:
             _unturned_by_itself(node, what, subject)
         return None
-    chain = _chain(node)
+    chain = held_square(_chain(node))
     if any(getattr(n, _owner_attr(), None) is None for n in chain):
         raise NotImplementedError(f"{what} moves {subject!r}, whose node is drawn inside another's "
                                   f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
