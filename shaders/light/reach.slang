@@ -16,4 +16,4 @@ uint2 lampsBlockedBy(uint* table, uint thing) {
     uint* row = table + reachRow(table, thing);
     return uint2(row[2], row[3]);
 }
-bool hasLamp(uint2 lamps, uint lamp) { return (lamps[lamp >> 5] >> (lamp & 31u) & 1u) != 0u; }
+bool hasLamp(uint2 lamps, uint lamp) { return ((lamp < 32u ? lamps.x : lamps.y) >> (lamp & 31u) & 1u) != 0u; }

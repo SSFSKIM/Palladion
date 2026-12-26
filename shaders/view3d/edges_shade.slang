@@ -75,19 +75,22 @@ bool facesLamp(Lamp l, float3 at, float3 normal) {
 // face it take what arrives of it round about, at the same draw's surfaces that do.
 struct Arrives : IArriving {
     ArrivesAt at;
-    float beside[8];
+    float2 beside[8];
     uint lacks;  // the lamps that `beside` is for
-    float share(uint lamp) { return (lacks >> lamp & 1u) != 0u ? beside[lamp & 7u] : at.share(lamp); }
+    uint2 lamps() { return at.lamps(); }
+    float2 share(uint lamp) { return lamp < 8u && (lacks >> lamp & 1u) != 0u ? beside[lamp] : at.share(lamp); }
     Round around(Lit* lit, float up) { return at.around(lit, up); }
+    float4 mirrored(Lit* lit) { return at.mirrored(lit); }
 };
 Arrives arrivesAt(Known k, uint draw) {
     Lit* lit = litOf(SHADED);
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Arrives o;
     o.at.lit = lit, o.at.at = k.at, o.at.p = k.q, o.at.leans = true;  // of the light from all round as much as one that faces this way would have
+    if ((lit->kinds & kManyLit) != 0u) o.at.known = manyAt(lit->many, *lit->camera, k.q, k.at, surfacePoint(lit->camera, k.q, k.at));
     o.lacks = 0u;
     const float3 at = surfacePoint(lit->camera, k.q, k.at);
-    float2 sum[8];
+    float3 sum[8];
     for (uint j = 0; j < 8; ++j) {
         o.beside[j] = 1.0, sum[j] = 0.0;
         if (j < lit->lamps && castsShares(lit, j) && !facesLamp(lamps[j], at, k.at.normal)) o.lacks |= 1u << j;
@@ -106,11 +109,11 @@ Arrives arrivesAt(Known k, uint draw) {
             for (uint j = 0; j < 8; ++j) {
                 if ((o.lacks >> j & 1u) == 0u || !facesLamp(lamps[j], there, s.normal)) continue;
                 const float weight = 1.0 / float(kFar[i >> 3u]);
-                sum[j] += float2(shareAt(lit, j, q, s), 1.0) * weight;
+                sum[j] += float3(shareAt(lit, j, q, s), 1.0) * weight;
             }
         }
     }
-    for (uint j = 0; j < 8; ++j) if (sum[j].y > 0.0) o.beside[j] = sum[j].x / sum[j].y;
+    for (uint j = 0; j < 8; ++j) if (sum[j].z > 0.0) o.beside[j] = sum[j].xy / sum[j].z;
     return o;
 }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
@@ -123,7 +126,7 @@ float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d;
     bool leans, alone;
     float open;
-    Scattering s = scatteringOf(lit, f, k.q, d, leans, open, alone);
+    Scattering s = scatteringOf(lit->camera, lit, f, k.q, d, leans, open, alone);
     s.width = widthInPixel(s.width, apart, 0.0);
     if (alone) return lightThere(k);  // its shader has said its light, or its picture
     return litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, t.id), arriving);

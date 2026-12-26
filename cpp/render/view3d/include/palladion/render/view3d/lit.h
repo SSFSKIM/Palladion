@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
 //            the light from all round, one each
@@ -44,7 +45,25 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 ///   rest          16 bytes     the other surfaces', all three, by Surface::index
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
+/// The same where a pixel's first surface is told at a knot in 4 x 4 pixels (Knots, there), which makes a frame's: the
+/// textures have it only where the last component says that the pixel is not between four of its own surface.
+///   knots         16 bytes     by 8 x 8 pixels two words, a bit a pixel, and then the knots
+inline constexpr char kKnottedForm[] = "around.knots.v1";
+inline constexpr std::uint32_t AroundKnots = AroundRest + 1, kKnotsApart = 4;
+constexpr std::uint64_t knots_bytes(std::uint64_t width, std::uint64_t height) {
+  return 16 * ((((width + 7) / 8) * ((height + 7) / 8) + 1) / 2 + ((width - 1) / kKnotsApart + 1) * ((height - 1) / kKnotsApart + 1));
+}
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
+/// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
+/// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
+/// asked.
+///   light  RGBA16Float  a pixel's first surface
+///   rest   8 bytes      the other surfaces', four halves, by Surface::index
+///   near   R16Float     of a pixel's first surface, for a lens: one over how far off those things stand, a mean by how much light
+///                       each sends; 0 where none does
+inline constexpr char kMirrorForm[] = "mirrored.v4";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
+inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {
@@ -64,6 +83,38 @@ static_assert(sizeof(LampShares) == 144);
 ///   rest   8 bytes   the others', by Surface::index
 inline constexpr char kLampChangesForm[] = "lamp_changes.v1";
 enum LampChangesComponent : std::uint32_t { LampChangesFirst, LampChangesRest };
+/// How much of each of up to ir::kMostLamps lamps arrives, as one product, whatever their number (shaders/shadows/many_arrives.slang):
+/// of a frame that has many_lamps, in the place of all of the others.
+///   light   RG32Uint  a pixel's first surface: ten bits for each of six lamps that its tile names; nothing where it shows none
+///   rest    8 bytes   the other surfaces', by Surface::index
+///   tables  words     by tile of 8 x 8 its lamps, by block of 4 x 4 the weak ones, and the records of surfaces with their own
+inline constexpr char kManySharesForm[] = "many_shares.v1";
+enum ManySharesComponent : std::uint32_t { ManyLight, ManyRest, ManyTables };
+inline constexpr std::uint32_t kManyTileBytes = 32, kManyBlockBytes = 40, kManyAloneBytes = 24;
+/// many_arrives.slang's.
+struct ManyShares {
+  std::uint64_t tables = 0, rest = 0, first = 0;  // addresses, a handle
+  std::uint32_t room = 0, blocks = 0, alone = 0, alone_room = 0, across = 0, down = 0;
+};
+static_assert(sizeof(ManyShares) == 48);
+/// Where a picture's tables have their parts, in bytes, after its tiles.
+struct ManyPlaces {
+  std::uint32_t across = 0, down = 0;  // tiles
+  std::uint64_t blocks = 0, alone = 0;
+  static ManyPlaces of(std::uint32_t width, std::uint32_t height);
+};
+/// Whether a frame's lamps are asked that way: some of them is a ball, whose shadow in what a surface mirrors lies elsewhere than in what
+/// it scatters, so that a surface needs two shares of it; or there are more, or they meet more different things, than the other can hold.
+/// Not on a Mac, whose lit view asks lamps by nodes of three alone (kManyDrawn): eight there, a ball as any other.
+bool many_lamps(const scene::Scene3&);
+/// Whether share_nodes holds all of a frame's lamps, so that places can be asked for theirs (cpp/render/shadows/src/placed.cpp), whoever
+/// asks for the pixels'. Where it doesn't, a place is told what its pixel is.
+bool nodes_hold(const scene::Scene3&);
+#ifdef __APPLE__
+inline constexpr bool kManyDrawn = false;
+#else
+inline constexpr bool kManyDrawn = true;
+#endif
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
@@ -74,7 +125,7 @@ bool needs_lit(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.
-std::vector<std::vector<std::uint32_t>> share_nodes(const scene::Scene3&);
+std::vector<std::vector<std::uint32_t>> share_nodes(const scene::Scene3&, std::uint32_t most = kNodeLamps);
 /// What is in the way of a node's lamps, a byte a draw; empty: all that casts.
 std::vector<std::uint8_t> share_casters(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 /// LampShares::where, for products that hold share_nodes.
@@ -142,6 +193,8 @@ inline bool lights_wide(std::string_view kind) { return kind == kWideLit || kind
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
 /// Their implementations, for Vulkan alone, as register_view3d's.
+/// engine.lit3d's implementation that draws any frame; ".opaque" after it is the one of a frame that nothing is transparent in.
+std::string lit_implementation(gpu::DeviceClass);
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 /// Those of kMaterialLit and kWideMaterialLit, and of kShutterMaterialGlass where the registry has that kind, for a registry of a package that has such a shader.
 void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);

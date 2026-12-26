@@ -4,7 +4,9 @@
 
 #include <cmath>
 
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -128,6 +130,20 @@ TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.002, sheet)})).size(), 1u);
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.5, sheet)})).size(), 8u);
   EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
+}
+
+// And one by a shader whose values change has the frame described at each step.
+TEST(SceneMoments, AShadersValuesAreOtherThings) {
+  const auto shaded = [](std::uint32_t value, double x) {
+    Draw2 d = square(x);
+    d.paint = PaintKind::Shader, d.color = {0, 0, 0, 1};
+    auto call = std::make_shared<ShaderCall>();
+    call->hash.bytes[0] = std::uint8_t(value);
+    d.shader = make_shader_use({std::move(call), {1, 0, 0, 1, 0, 0}, {0, 0, 1, 1}, {}});
+    return d;
+  };
+  EXPECT_EQ(moments(*two({shaded(1, 0)}, {shaded(1, .5)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({shaded(1, 0)}, {shaded(2, 0)})).empty());
 }
 
 TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {
@@ -330,7 +346,7 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
     large.strength = 5, large.at = {2, 0, 4}, large.radius = 1.5f, large.angle = 2;
     bulb.value = {{small, large}, {0, 1}};
     b.lamp(sun), b.lamp(panel), b.lamp(late), b.lamp(bulb);
-    b.fill({{{{1, 1, 1}, {0, 0, 1}}, {{3, 3, 3}, {}}}, {0, 1}});
+    b.fill({{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}});  // the first mirrors other light than it gives
     return b.finish();
   };
   const auto two = under(true), middle = with_middle(*two);
@@ -353,11 +369,110 @@ TEST(Between, AMiddleIsUnderTheMeanLight) {
     EXPECT_EQ(v.strength, 4);
   }
   EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
-  EXPECT_EQ(s.fill.at(0).lean, (Vec3{0, 0, .25f}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2}));
+  EXPECT_EQ(s.fill.at(0).apart, 1);
   const auto still = under_mean_light(*under(false));
   EXPECT_EQ(scene3_steps(*still), 1u);
   EXPECT_EQ(still->scene3->lamps[1].value.at(0).place[12], 1);
   EXPECT_THROW(under_mean_light(*two), std::invalid_argument);
+}
+
+// The light of a frame at two moments, held still at its mean over eight steps: each colour weighs by how much of it there is, a
+// sun that turns stands halfway, and a lamp that is out at both moments stands where it shines, seen from the frame's own origin.
+TEST(StillLight, IsTheMeanOfEveryStep) {
+  const auto turned = [](double a, float x) {
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    return Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, 0, 3, 1};
+  };
+  struct Of {
+    Within<LampValue> sun, panel;
+    Within<SkyValue> sky;
+    Within<FillValue> fill;
+    Vec3d origin;
+    Within<LampValue> ball;
+    Within<PictureValue> picture;
+    Within<ir::SentValue> sent;
+  };
+  const auto frame = [&](const Of& of) {
+    DescriptionBuilder b;
+    b.view(View{}), b.origin(of.origin);
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    b.draw3(still);
+    b.lamp({.value = of.sun});
+    b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.panel});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}});
+    b.lamp({.kind = schema::LightKind::Ball, .angular_size = 0, .value = of.ball});
+    b.sky(of.sky), b.fill(of.fill);
+    SkyPicture picture;
+    picture.image.bytes[0] = 7, picture.value = of.picture;
+    b.sent({.places = {{0, 0, 0}, {1, 0, 0}}, .reaches = {1, 1}, .light = of.sent});
+    b.sky(picture);
+    return b.finish();
+  };
+  const auto ball = [](float x, float radius, float strength, float specular = 1) { return LampValue{{0, 0, 1}, {}, {1, 1, 1}, strength, {x, 0, 3}, radius, radius + 1, radius / 2, specular}; };
+  const auto round = [](double a) {
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    return std::array<float, 9>{c, s, 0, -s, c, 0, 0, 0, 1};
+  };
+  const auto sent = [](float much) {
+    ir::SentValue v;
+    v.at[1][2][0] = much;
+    return v;
+  };
+  const LampValue east{{1, 0, 0}, {}, {1, 0, 0}, 1}, north{{0, 1, 0}, {}, {0, 1, 0}, 3};
+  // The sky flashes at the fourth of the eight steps alone, which neither moment sees.
+  const auto two = frame({.sun = {{east, north}, {0, 1}},
+                          .panel = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}},
+                          .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, {}},
+                          .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}},
+                          .origin = {10, 0, 0},
+                          .ball = {{ball(1, .25f, 10, 2), ball(3, .75f, 10, 0)}, {0, 1}},
+                          .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}}, {0, 1}},
+                          .sent = {{sent(2), sent(4)}, {0, 1}}});
+  const auto every = frame({.sun = {{east, north}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .panel = {{{{}, turned(-.25, 1.5f), {1, 1, 1}, 4}, {{}, turned(1.25, 4.5f), {1, 1, 1}, 4}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{9, 0, 0}, {10, 0, 0}, {11, 0, 0}}}, {0, 0, 0, 1, 0, 0, 0, 0}},
+                            .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .origin = {12, 0, 0},
+                            .ball = {{ball(-1, .25f, 10, 2), ball(1, .75f, 30, 0)}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}, {{11, 1, 1}, round(.6)}}, {0, 0, 0, 1, 1, 1, 1, 2}},
+                            .sent = {{sent(2), sent(4)}, {0, 0, 0, 0, 1, 1, 1, 1}}});
+  const auto one = with_still_light(*two, *every);
+  const Scene3& s = *one->scene3;
+  EXPECT_EQ(light_steps(s), 1u);
+  const LampValue& sun = s.lamps[0].value.at(0);
+  const float half = float(std::sqrt(.5));
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sun.direction[k], (Vec3{half, half, 0})[k], 1e-6);
+  EXPECT_EQ(sun.strength, 2);
+  EXPECT_EQ(sun.color, (Vec3{.25f, .75f, 0}));
+  const LampValue& panel = s.lamps[1].value.at(0);
+  for (std::size_t k = 0; k < 16; ++k) EXPECT_NEAR(panel.place[k], turned(.5, 3)[k], 1e-6) << k;
+  EXPECT_TRUE(ir::square_panel(panel.place));
+  EXPECT_EQ(panel.strength, 4);
+  EXPECT_TRUE(ir::same_light(s.lamps[2].value.at(0), two->scene3->lamps[2].value.at(0)));
+  const LampValue& bulb = s.lamps[3].value.at(0);
+  EXPECT_EQ(bulb.at, (Vec3{2, 0, 3}));
+  EXPECT_EQ(bulb.radius, .5f);
+  EXPECT_EQ(bulb.angle, 1.5f);
+  EXPECT_EQ(bulb.softness, .25f);
+  EXPECT_EQ(bulb.strength, 20);
+  ASSERT_TRUE(s.picture);
+  EXPECT_EQ(s.picture->value.at(0).color, (Vec3{3.25f, 1, 1}));
+  for (std::size_t k = 0; k < 9; ++k) EXPECT_NEAR(s.picture->value.at(0).turn[k], round(.4)[k], 1e-6) << k;
+  EXPECT_EQ(s.sky.at(0).overhead, (Vec3{2, 0, 0}));
+  EXPECT_EQ(s.sky.at(0).ground, (Vec3{4, 0, 0}));
+  EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2})) << "of a step that says nothing of it, what the matte part gets";
+  EXPECT_EQ(s.fill.at(0).apart, 1);
+  EXPECT_EQ(s.sky.at(0).apart, 0);
+  EXPECT_EQ(s.sent.light.at(0).at[1][2][0], 3);
+  EXPECT_EQ(bulb.specular, .5f) << "by how much light each step is of";
+  EXPECT_EQ(s.hash, scene3_hash(s));
+  EXPECT_NE(one->digest, two->digest);
+  EXPECT_EQ(with_still_light(*one, *one)->digest, one->digest) << "one that holds still is as it was";
+}
+
 TEST(Between, ALensMovesAsTheCameraDoes) {
   CameraStep a{.vertical_fov = .5f, .near = 1, .far = 100}, b = a;
   a.view_from_world = b.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

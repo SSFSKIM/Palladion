@@ -2,7 +2,9 @@
 
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <set>
+#include <unordered_map>
 
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/schema.h"
@@ -100,6 +102,7 @@ std::shared_ptr<const Package> Package::open(
         s.leaf_count = l->leaf_count;
         s.structure = l->structure;
         s.operations = operations_of(*l);
+        s.slopes = expr::slopes_are_meant(*l);
         s.constants = expr::constant_words(*l), s.headers = std::uint32_t(l->constants.size());
         for (const expr::Column& c : l->columns) {
           auto& samples = columns[{c.table.get(), c.component}];
@@ -142,6 +145,30 @@ std::shared_ptr<const Package> Package::join(std::span<const std::shared_ptr<con
 const Surface* Package::find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs) const {
   auto it = index_.find(Before::Parts(kernel, outputs));
   return it == index_.end() ? nullptr : &surfaces_[it->second];
+}
+
+Auxiliary::Auxiliary(std::span<const Surface* const> surfaces, bool tape, std::uint64_t from) : words(from), tape_(tape) {
+  std::unordered_map<const Surface*, std::uint32_t> seen;
+  for (const Surface* s : surfaces) {
+    const auto [it, first] = seen.try_emplace(s, std::uint32_t(words));
+    if (first) distinct_.emplace_back(s, words), words += own(*s).size();
+    at.push_back(it->second);
+  }
+  for (const auto& [surface, place] : distinct_)
+    for (const auto& column : surface->columns)
+      if (samples_.try_emplace(column.get(), words).second) words += column->size();
+}
+void Auxiliary::write(std::byte* to) const {
+  for (const auto& [surface, place] : distinct_) {
+    if (const auto& aux = own(*surface); !aux.empty()) std::memcpy(to + 4 * place, aux.data(), 4 * aux.size());
+    // Its headers count from its own first word, which every sample follows.
+    const std::uint64_t headers = place + (tape_ ? surface->tape_headers : surface->headers);
+    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
+      const std::uint32_t from = std::uint32_t(samples_.at(surface->columns[k].get()) - place);
+      std::memcpy(to + 4 * (headers + expr::kColumnHeader * k), &from, 4);
+    }
+  }
+  for (const auto& [samples, place] : samples_) std::memcpy(to + 4 * place, samples->data(), 4 * samples->size());
 }
 
 std::optional<std::array<float, 6>> about(const Package& package, const scene::Kernel& k, std::uint32_t step) {

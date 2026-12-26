@@ -146,6 +146,9 @@ class Jobs {
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
+    if (brought.finish) job.registry = source::add_finish(*job.registry);
+    if (brought.measured) job.registry = source::add_meter(*job.registry);
+    if (brought.layers) job.registry = source::add_layers(*job.registry);
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
@@ -209,10 +212,10 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   for (U i = 0; i <= g.count && (i < 4 || ms(Clock::now() - begun) < 400); ++i) {
     double took = 0;
     const auto t0 = Clock::now();
-    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics) {
+    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
       const auto t1 = Clock::now();
-      auto d = worker.describe(g.first + i, blur, diagnostics);
-      took = ms(Clock::now() - t1);
+      auto d = worker.describe(g.first + i, blur, diagnostics, drawn);
+      took += ms(Clock::now() - t1);
       return middle = d;
     }, resources, workers.brought);
     require(frame->refusal.empty(), frame->refusal);

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -47,7 +48,7 @@ bool alike(const PictureUse* a, const PictureUse* b) {
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
-/// A field, a form under light, a soft edge and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// A field, a form under light, a soft edge, a drawing at rest and a shader: only one that holds still. One that changes has the frame described at each
 /// of its steps.
 template <class T>
 bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
@@ -58,7 +59,7 @@ bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
          alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
-         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest);
+         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest) && same(a.shader, b.shader);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -486,13 +487,25 @@ A mean_of(const A& a, const A& b, double of_a = .5) {
   for (std::size_t k = 0; k < out.size(); ++k) out[k] = float(of_a * a[k] + (1 - of_a) * b[k]);
   return out;
 }
-double sum_of(const Vec3& a) { return double(a[0]) + a[1] + a[2]; }
+// What is mirrored is what the matte part gets where it isn't stated apart.
 SkyValue mean_of(const SkyValue& a, const SkyValue& b) {
-  return {mean_of(a.overhead, b.overhead), mean_of(a.horizon, b.horizon), mean_of(a.ground, b.ground)};
+  SkyValue out{mean_of(a.overhead, b.overhead), mean_of(a.horizon, b.horizon), mean_of(a.ground, b.ground)};
+  if (a.apart == 0 && b.apart == 0) return out;
+  const auto shown = [](const SkyValue& v) { return v.apart != 0 ? v.mirrored : std::array{v.overhead, v.horizon, v.ground}; };
+  const auto x = shown(a), y = shown(b);
+  for (std::size_t k = 0; k < x.size(); ++k) out.mirrored[k] = mean_of(x[k], y[k]);
+  out.apart = 1;
+  return out;
 }
 FillValue mean_of(const FillValue& a, const FillValue& b) {
-  const double of_a = sum_of(a.color), all = of_a + sum_of(b.color);  // each leans by as much as it gives
-  return {mean_of(a.color, b.color), all > 0 ? mean_of(a.lean, b.lean, of_a / all) : a.lean};
+  if (a.apart == 0 && b.apart == 0) return {mean_of(a.color, b.color)};
+  return {mean_of(a.color, b.color), mean_of(a.apart != 0 ? a.mirrored : a.color, b.apart != 0 ? b.mirrored : b.color), 1};
+}
+ir::SentValue mean_of(const ir::SentValue& a, const ir::SentValue& b) {
+  ir::SentValue out;
+  for (std::size_t k = 0; k < out.at.size(); ++k)
+    for (std::size_t c = 0; c < 3; ++c) out.at[k][c] = mean_of(a.at[k][c], b.at[k][c]);
+  return out;
 }
 PictureValue mean_of(const PictureValue& a, const PictureValue& b) {
   const auto there = [](const PictureValue& v) { return std::ranges::any_of(v.turn, [](float x) { return x != 0; }); };
@@ -532,7 +545,7 @@ void hold(Within<LampValue>& of) {
   of = Within<LampValue>::of(at);
 }
 void hold_light(Scene3& s) {
-  hold(s.sky), hold(s.fill);
+  hold(s.sky), hold(s.fill), hold(s.sent.light);
   if (s.picture) hold(s.picture->value);
   for (Lamp& l : s.lamps) hold(l.value);
 }
@@ -592,7 +605,8 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
         continue;
       }
       const std::size_t before = copied;
-      Run3 run;
+      Run3 run = from;
+      run.draws = {};
       run.draws.reserve(from.draws.size());
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
@@ -601,6 +615,11 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
           if (copied >= rows.size() || rows[copied]->entity != d.entity || rows[copied]->copied->child != d.copied->child) return nullptr;
           to.copied = rows[copied++]->copied;
         }
+        if (d.shape && d.shape->at.size() == 2) {
+          auto shape = std::make_shared<Shape>(*d.shape);
+          shape->at.insert(shape->at.begin() + 1, shape->middle);
+          to.shape = std::move(shape);
+        }
         const std::size_t n = d.kernel.leaf_count;
         if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
           std::vector<float> mean(n);
@@ -608,18 +627,22 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
           to.kernel.params.insert(to.kernel.params.begin() + std::ptrdiff_t(n), mean.begin(), mean.end());
         }
       }
-      run.leaves = from.leaves, run.meshes = from.meshes;
-      run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
-      run.shaded = from.shaded, run.copied = from.copied;
+      run.steps = 3, run.serial = 0;
       std::vector<Hash> of{from.hash};
       if (copied > before) of.push_back(three->scene3->hash);  // the copies' rows and what they stand in, at the middle too
       run.hash = list_root("palladion.scene.middle.v1", std::uint32_t(of.size()), of);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
     hold_light(*scene);
-    for (Card& c : scene->cards)
-      if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Card& c : scene->cards) {
+      if (c.plane.size() != 2) continue;
+      Mat4 between;
+      if (c.layer)  // which may be no body that moves: its numbers in their own scale
+        for (std::size_t k = 0; k < between.size(); ++k) between[k] = float((double(c.plane[0][k]) + double(c.plane[1][k])) / 2);
+      else
+        between = narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8));
+      c.plane.insert(c.plane.begin() + 1, between), c.leaf = named(c.leaf);
+    }
     for (Cutter& c : scene->cutters) {
       if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
       c.exact.clear();  // so that a body's are not asked for either: they have no middle
@@ -629,6 +652,118 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
     scene->hash = three ? list_root("palladion.scene.middle.v1", 2, of) : named(of[0]);
     out->scene3 = std::move(scene);
   }
+  seal(*out);
+  return out;
+}
+
+/// The mean of a light's colour, each step's by how much light it is of.
+struct Coloured {
+  std::array<double, 3> sum{};
+  double light = 0;
+  void add(const Vec3& color, double of) {
+    for (std::size_t k = 0; k < 3; ++k) sum[k] += color[k] * of;
+    light += of;
+  }
+  Vec3 mean(const Vec3& otherwise) const {
+    if (!(light > 0)) return otherwise;
+    return {float(sum[0] / light), float(sum[1] / light), float(sum[2] / light)};
+  }
+};
+template <class V, class F>
+static void hold(Within<V>& light, std::size_t steps, const F& mean) {
+  if (steps > 1) light.values = {mean()}, light.steps.clear();
+}
+
+bool same_lights(const FrameDescription& a, const FrameDescription& b) {
+  if (!a.scene3 || !b.scene3) return !a.scene3 && !b.scene3;
+  const auto same = [](const Lamp& x, const Lamp& y) {
+    return x.kind == y.kind && x.angular_size == y.angular_size && x.width == y.width && x.height == y.height && x.two_sided == y.two_sided &&
+           x.casts_shadows == y.casts_shadows && x.named == y.named;
+  };
+  return std::ranges::equal(a.scene3->lamps, b.scene3->lamps, same) && !a.around == !b.around && !a.scene3->picture == !b.scene3->picture;
+}
+
+std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every) {
+  const auto given = two.scene3 ? light_steps(*two.scene3) : std::nullopt, all = every.scene3 ? light_steps(*every.scene3) : std::nullopt;
+  if (!given || *given > 2 || !all || !same_lights(two, every)) throw std::invalid_argument("scene: a light's mean is that of the same lights at a frame's two moments and at all its steps");
+  auto out = std::make_shared<FrameDescription>(two);
+  if (*given == 1 && *all == 1) return out;
+  auto scene = std::make_shared<Scene3>(*two.scene3);
+  const Scene3& from = *every.scene3;
+  const auto dark = [](const LampValue& v) { return ir::same_light(v, LampValue{}); };
+  for (std::size_t i = 0; i < scene->lamps.size(); ++i) {
+    Lamp& lamp = scene->lamps[i];
+    const Within<LampValue>& value = from.lamps[i].value;
+    if (lamp.value.values.size() == 1 && value.values.size() == 1) continue;
+    // Where it stands in the middle of the shutter, or at the one moment that it shines at.
+    const LampValue a = lamp.value.at(0), b = lamp.value.at(*given - 1);
+    LampValue is = dark(a) ? b : a;
+    if (!dark(a) && !dark(b)) {
+      if (a.place != b.place) is.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
+      if (a.direction != b.direction) {
+        const Vec3 sum = mix(a.direction, b.direction, .5);
+        if (const double length = std::hypot(sum[0], sum[1], sum[2]); length > 1e-3)
+          for (std::size_t k = 0; k < 3; ++k) is.direction[k] = float(sum[k] / length);
+      }
+      is.at = mix(a.at, b.at, .5);
+      is.radius = mix(a.radius, b.radius, .5), is.angle = mix(a.angle, b.angle, .5), is.softness = mix(a.softness, b.softness, .5);
+    }
+    Coloured light, parts;
+    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength), parts.add({value.at(k).specular, value.at(k).diffuse, 0}, value.at(k).strength);
+    is.color = value.values.size() == 1 ? value.at(0).color : light.mean(is.color);
+    if (value.values.size() > 1) {
+      const Vec3 part = parts.mean({is.specular, is.diffuse, 0});
+      is.specular = part[0], is.diffuse = part[1];
+    }
+    is.strength = float(light.light / double(*all));
+    lamp.value = {{is}, {}};
+  }
+  // Of all the numbers at each step. What a surface mirrors is another than its matte part gets at every step, or at none.
+  const auto mean = [&]<class V>(const Within<V>& of, const auto& apart) {
+    static_assert(std::is_trivially_copyable_v<V> && sizeof(V) % sizeof(float) == 0);
+    std::vector<double> sum(sizeof(V) / sizeof(float));
+    std::vector<float> one(sum.size());
+    for (std::size_t k = 0; k < *all; ++k) {
+      const V v = apart(of.at(k));
+      std::memcpy(one.data(), &v, sizeof v);
+      for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += one[n];
+    }
+    std::ranges::transform(sum, one.begin(), [&](double x) { return float(x / double(*all)); });
+    V is;
+    std::memcpy(&is, one.data(), sizeof is);
+    return is;
+  };
+  const auto as_said = [](const auto& v) { return v; };
+  const bool sky_apart = std::ranges::any_of(from.sky.values, [](const SkyValue& v) { return v.apart != 0; }), fill_apart = std::ranges::any_of(from.fill.values, [](const FillValue& v) { return v.apart != 0; });
+  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] {
+    return mean(from.sky, [&](SkyValue v) {
+      if (sky_apart && v.apart == 0) v.mirrored = {v.overhead, v.horizon, v.ground}, v.apart = 1;
+      return v;
+    });
+  });
+  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
+    return mean(from.fill, [&](FillValue v) {
+      if (fill_apart && v.apart == 0) v.mirrored = v.color, v.apart = 1;
+      return v;
+    });
+  });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
+  if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
+    const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
+    const Within<PictureValue>& value = from.picture->value;
+    Within<PictureValue>& own = scene->picture->value;
+    const PictureValue a = own.at(0), b = own.at(own.steps.empty() ? 0 : *given - 1);
+    PictureValue is = there(a) ? a : b;
+    if (there(a) && there(b) && a.turn != b.turn) {
+      const auto in_space = [](const std::array<float, 9>& t) { return Mat4{t[0], t[1], t[2], 0, t[3], t[4], t[5], 0, t[6], t[7], t[8], 0, 0, 0, 0, 1}; };
+      const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
+      is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    }
+    is.color = mean(value, as_said).color;
+    own = {{is}, {}};
+  }
+  scene->hash = scene3_hash(*scene);
+  out->scene3 = std::move(scene);
   seal(*out);
   return out;
 }

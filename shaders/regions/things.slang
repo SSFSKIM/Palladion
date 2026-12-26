@@ -67,16 +67,14 @@ float wayOf(PoseRows* rows, uint set, float2 at, float z) {
 }
 
 #ifdef LISTS_THINGS  // after moves.slang
-// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight.
-float2 wayOver(Posed* posed, uint set, float2 at, float depth, float code, DescriptorHandle<Texture2DMS<float4>> shapes, DescriptorHandle<Texture2DMS<float4>> deep, Ways* waysTo, out bool curved, out float2 from) {
+// What a pixel of a view in the middle shows moves by, from the opening to the close; and whether it doesn't go straight. `ways`, `depths`: of
+// what bends, from here to the two ends (shapeWays, bentWay).
+float2 wayOver(Posed* posed, uint set, float2 at, float depth, float4 ways, float2 depths, Ways* waysTo, out bool curved, out float2 from) {
     curved = false;
     from = float2(0.0);
     if (posesIn(set) < 2u) return float2(0.0);
     float2 to;
     if (bends(set)) {
-        float4 ways;
-        float2 depths;
-        shapeWays(shapes, deep, int2(at), code, ways, depths);
         waysTo[uint(at.y) * posed->size.x + uint(at.x)].packed = uint3(packHalf2(ways.x, ways.y), packHalf2(ways.z, ways.w), packHalf2(depths.x, depths.y));
         from = ways.xy;
         to = ways.zw;
@@ -141,6 +139,6 @@ void listThings(uint i, bool ours, bool curved, float2 middle, Posed* posed, Thi
     if (ours && curved) InterlockedOr(sharedCurved, kCurved << mine);
     GroupMemoryBarrierWithGroupSync();
     if (i < n) to->near[i] = asfloat(sharedNear[i]);
-    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedGlass << 31u; }
+    if (i == 0u) { to->longest = asfloat(sharedLongest); to->n = n | sharedCurved | more | sharedFlags; }
 }
 #endif

@@ -46,15 +46,14 @@ struct Mirrors {
 
 float brightness(float3 c) { return lightLuminance(c); }
 struct Mirrored { float3 light; float near; uint gives; };  // `gives`: the lamps that give some of it
-struct Arrives { float share[9]; float3 about; Opens opens; bool some; uint2 lamps; PixelOn pixel; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
+struct Arrives { float share[9]; Round round; float4 asked; uint2 lamps; PixelOn pixel; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
 Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving, uint draw) {
     Arrives o = {};
-    o.lamps = lampsFor(lit, draw);
+    o.lamps = arriving.lamps() & lampsFor(lit, draw);
     o.pixel = pixelOn(lit, s.position, arriving.at.flat);
-    for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k);
+    for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k).y;
     if ((lit->kinds & 1u << kLampSky) != 0u) {
-        const Round all = arriving.around(lit, s.normal.z);
-        o.about = all.about; o.opens = all.opens; o.some = all.opens.a.x < .997 * kAllOpen;
+        o.round = arriving.around(lit, s.normal.z), o.asked = arriving.mirrored(lit);
     }
     return o;
 }
@@ -64,18 +63,15 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint la
     const bool round = (lit->kinds & 1u << kLampSky) != 0u;
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
+    uint4* shapes = (uint4*)(around + (round ? 1 : 0));
     if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
-        const LobeTableAt table = { (uint4*)(around + (round ? 1 : 0)) };
+        const LobeTableAt table = { shapes };
         shapeLobe(lobe, s, table);
     }
     Mirrored o = {};
     if (round) {
-        float3 comes = 1.0;
-        if (arrives.some) {
-            const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = arrives.about * (2.0 * dot(arrives.about, goes)) - goes;
-            comes = mirroredOpen(s.f0, s.width, mul(openFrame(arrives.about), eye), arrives.opens.a, arrives.opens.b);
-        }
-        o.light = skyLight(s, lobe, around->overhead.rgb, around->horizon.rgb, around->ground.rgb).mirrored * comes * open;
+        float3 fill, diffuse;
+        o.light = mirroredRound(around, (lit->kinds & kApart) != 0u, (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes)), s, lobe, arrives.round, arrives.asked, fill, diffuse) * open;
     }
     float near = 0.0;
     for (uint k = 0; k < lit->lamps; ++k) {
@@ -175,7 +171,7 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     Look d;
     bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open, alone);
+    const Scattering s = scatteringOf(lit->camera, lit, f, p, d, leans, open, alone);
     if (wearsShader(d)) return false;
     const float distance = length(s.position - camera.origin);
     // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
@@ -189,7 +185,8 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
         turns[e] = length(reflect(-toEye, normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide;
     }
     if (sees <= kNarrow && !any(turns) && g.frame->things == 0u) return false;
-    const ArrivesAt arriving = { lit, f, p, leans };
+    ArrivesAt arriving = { lit, f, p, leans };
+    if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, camera, p, f, s.position);
     const Arrives arrives = arrivesAt(lit, s, arriving, draw);
     const Mirrored shows = mirroredBy(lit, s, open, arrives);
     const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has

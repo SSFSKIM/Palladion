@@ -15,6 +15,9 @@ import palladion.gpu.push;
 #include "distinct.slang"
 #endif
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
+#ifdef POSED
+#include "bent.slang"
+#endif
 
 struct MovedPush {
 #ifdef POSED
@@ -39,6 +42,10 @@ struct MovedPush {
     [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
     [MayBeNull] Chunk* copies;  // null: there are none
+#ifdef POSED
+    [MayBeNullIn("csMoved csMovedUnder")]
+    ChangingShape* bent;  // where some draw changes its shape
+#endif
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -46,9 +53,8 @@ struct MovedPush {
     // poses.slang's keepShown.
     DescriptorHandle<WTexture2D<uint2>> near;
     DescriptorHandle<WTexture2D<float2>> motion;
-    DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
-#ifdef POSED
-    DescriptorHandle<Texture2DMS<float4>> deep;    // fsShapeWays' second
+#ifndef POSED
+    DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, there
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<MovedPush> g;
@@ -58,21 +64,22 @@ uint2 sizeOf() { return g.posed->size; }
 uint2 sizeOf() { return g.size; }
 #endif
 
-// The nearest of a pixel's surfaces: its chunk and how far away it is. False where there is none. POSED: `samples` are those of
+// The nearest of a pixel's surfaces: its triangle's number, less one, and how far away it is. False where there is none. POSED: `samples` are those of
 // all surfaces that are of its thing.
+uint bitsOf() { return g.chunks[0] & 31u; }  // of a triangle's number, within its chunk
 #ifdef POSED
 float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
 uint drawAt(uint chunk) { return chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw; }
-uint setAt(uint triangle) { return setsOf(g.posed)[drawAt((triangle - 1u) >> (g.chunks[0] & 31u))]; }
+uint setAt(uint id) { return setsOf(g.posed)[drawAt((id - 1u) >> bitsOf())]; }
 #endif
-bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
+bool nearestAt(int2 xy, out uint triangle, out float away, out uint samples) {
     const uint2 k = g.k.Load(int3(xy, 0));
     const uint count = k.y >> 28;
     away = asfloat(k.x);
-    chunk = samples = 0u;
+    triangle = samples = 0u;
     if (count == 0u) return false;
     const uint2 s = g.s.Load(int3(xy, 0));
-    uint triangle = s.y;
+    uint id = s.y;
     samples = s.x >> 22 & 15u;
     if (count > 1u) {
         const uint first = g.more.Load(int3(xy, 0));
@@ -80,11 +87,11 @@ bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
             const uint4 r = g.rest[first + i];
             if (asfloat(r.x) < away) {
                 away = asfloat(r.x);
-                triangle = r.w;
+                id = r.w;
             }
         }
 #ifdef POSED
-        const uint set = setAt(triangle);
+        const uint set = setAt(id);
         if (setAt(s.y) != set || !goesOn(away, asfloat(k.x))) samples = 0u;
         for (uint i = 0; i + 1u < count; ++i) {
             const uint4 r = g.rest[first + i];
@@ -92,21 +99,29 @@ bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
         }
 #endif
     }
-    chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
+    triangle = id - 1u;
     return true;
 }
-float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
+float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
+    changing = false;  // POSED: one view has no other light to read
     uint2 near = uint2(0);
     float2 motion = float2(0);
-    uint chunk, samples;
+    uint triangle, samples;
     float away;
-    if (nearestAt(xy, chunk, away, samples)) {
+    if (nearestAt(xy, triangle, away, samples)) {
+        const uint chunk = triangle >> bitsOf();
 #ifdef POSED
         const uint draw = drawAt(chunk), set = setsOf(g.posed)[draw];
         const float depth = depthAt(away);
         bool curved;
         float2 from;
-        motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, drawCode(draw, false), g.shapes, g.deep, g.ways, curved, from);
+        float4 ways = float4(0.0);
+        float2 depths = float2(1.0);
+        if (shapes && bends(set)) {
+            const float2 target = float2(g.posed->target & 65535u, g.posed->target >> 16u);
+            bentWay(g.bent + (set & 0xffffffu), triangle, bitsOf(), g.copies, g.count, float2(xy) + 0.5, target, ways, depths);
+        }
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : depth;
@@ -121,7 +136,8 @@ float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
         }
         near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
         const DrawMotion d = g.draws[draw];
-        if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
+        changing = shapes && changes(d);
+        if (changing) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
 #endif
         motion = resting(motion);
@@ -143,14 +159,18 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
 #endif
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < sizeOf());
-    if (i == 0u) sharedGlass = 0u;
+    if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
     if (i < 8u) sharedBent[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
-    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy), i));
+    bool changing = false;
+    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy), changing, i));
     GroupMemoryBarrierWithGroupSync();
+    // The views drawn and lit separately can show different light even at the same place. csNeed reads
+    // this flag only on the first view. The first barrier in distinct completes the group OR.
+    if (changing) InterlockedOr(sharedFlags, kChanging);
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
@@ -177,14 +197,15 @@ uint2 underAt(uint group, uint2 place) {
 [numthreads(16, 16, 1)]
 void csMovedUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     const uint2 xy = underAt(gid.x, lid.xy);
-    uint chunk, samples;
+    uint triangle, samples;
     float away;
-    if (all(xy < sizeOf()) && nearestAt(int2(xy), chunk, away, samples)) g.near.Store(xy, keepShown(depthAt(away), samples, setsOf(g.posed)[drawAt(chunk)]));
+    if (all(xy < sizeOf()) && nearestAt(int2(xy), triangle, away, samples)) g.near.Store(xy, keepShown(depthAt(away), samples, setsOf(g.posed)[drawAt(triangle >> bitsOf())]));
 }
 #else
 void under<let shapes : bool>(uint group, uint2 place) {
     const uint2 xy = underAt(group, place);
-    if (all(xy < g.size)) moved<shapes>(int2(xy));
+    bool changing;
+    if (all(xy < g.size)) moved<shapes>(int2(xy), changing);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]

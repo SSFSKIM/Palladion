@@ -8,6 +8,7 @@
 //               neither all nor nothing, and the way to the lamp goes by the box that what moves lies in, or they move themselves
 //   csChanges   each of those: the share at every moment, by the same points of the lamp, so that a shadow that stands still has
 //               no change at all
+import palladion.gpu.push;
 #define MOVES
 #include "trace.slang"
 #include "arrives.slang"
@@ -20,7 +21,7 @@ struct Push {
     uint2* rest;         // what is written of pixels' other surfaces
     uint* shares;        // what arrives: engine.lamp_shares' two
     uint4* others;       // Surfaces::rest
-    uint* copies;
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
     DescriptorHandle<RWTexture2D<uint2>> first;
     DescriptorHandle<Texture2D<uint>> firstShares;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -71,8 +72,10 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 if ((mine >> j & 1u) == 0u || share < 5u || share > 1018u || !everFaces(f, j, spot)) continue;
                 const CastLamp l = f->lamp[j];
                 const bool sun = l.kind == kCastSun;
-                // One way to the lamp's middle, and the box as much wider as the lamp is seen from there.
-                const float wide = max(l.halfU, l.halfV), reach = sun ? wide * length(max(abs(moving.low - spot.at), abs(moving.high - spot.at))) : wide;
+                // One way to the lamp's middle, and the box as much wider as the lamp is seen from there: a panel by its corners.
+                const float wide = max(l.halfU, l.halfV);
+                const bool panel = l.kind != kCastSun && l.kind != kCastBall;
+                const float3 reach = sun ? float3(wide * length(max(abs(moving.low - spot.at), abs(moving.high - spot.at)))) : panel ? abs(l.u) * l.halfU + abs(l.v) * l.halfV : float3(wide);
                 Moving wider = moving;
                 wider.low -= reach, wider.high += reach;
                 if (spot.mover != 0u || spot.only < kMoments || f->turning != 0u || passes(wider, spot.at, sun ? -l.away : l.at - spot.at, sun ? 1e30 : 1.0)) lamps |= 1u << j;

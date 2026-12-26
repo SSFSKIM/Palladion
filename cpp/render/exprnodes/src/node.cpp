@@ -8,10 +8,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 
 #include "palladion/graph/graph.h"
-#include "palladion/render/expr/columns.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
@@ -67,32 +65,16 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
   return frame_data(regions::FrameContext::from(frame)).find(node.params[0].hash);
 }
 
-const std::vector<std::uint32_t>& aux_of(const Impl& im, const Surface& s) {
-  return im.evaluator == Evaluator::Tape ? s.tape : s.constants;
-}
-
-/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then every distinct surface's
-/// tape or constants once, then the samples of every table that they read once (expr/columns.h).
+/// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads.
 struct Places {
-  std::vector<std::uint32_t> aux;                                  // per entry
-  std::vector<std::pair<const Surface*, std::uint64_t>> distinct;  // and where each one's words go
-  std::map<const std::vector<std::uint32_t>*, std::uint64_t> samples;
-  std::uint64_t leaves = 0, words = 0;
+  std::uint64_t leaves = 0;
+  Auxiliary aux;  // per entry
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
-  Places p;
-  p.leaves = g.records.size() * (sizeof(Record) / 4);
-  p.words = p.leaves + g.leaves;
-  std::unordered_map<const Surface*, std::uint32_t> seen;
-  for (const FrameData::Entry& e : g.entries) {
-    const auto [it, first] = seen.try_emplace(e.surface, std::uint32_t(p.words));
-    if (first) p.distinct.emplace_back(e.surface, p.words), p.words += aux_of(im, *e.surface).size();
-    p.aux.push_back(it->second);
-  }
-  for (const auto& [surface, at] : p.distinct)
-    for (const auto& column : surface->columns)
-      if (p.samples.try_emplace(column.get(), p.words).second) p.words += column->size();
-  return p;
+  const std::uint64_t leaves = g.records.size() * (sizeof(Record) / 4);
+  std::vector<const Surface*> surfaces;
+  for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
+  return {leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
 }
 
 std::string too_large(const char* what, std::uint64_t needed, std::uint64_t limit) {
@@ -146,7 +128,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
     const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
-    const std::uint64_t input = 4 * places(im, *g).words;
+    const std::uint64_t input = 4 * places(im, *g).aux.words;
     if (g->bytes > words_limit) s.error = too_large("streams", g->bytes, words_limit);
     else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
     if (!s.error.empty()) return s;
@@ -176,25 +158,16 @@ void cpu(const CpuContext& c, const Impl& im) {
   for (std::size_t i = 0; i < g->records.size(); ++i) {
     const std::vector<float>& own = g->entries[i].kernel->params;
     Record r = g->records[i];
-    r.leaves = std::uint32_t(leaves), r.aux = at.aux[i];
+    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i];
     std::memcpy(in + i * sizeof r, &r, sizeof r);
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
-  for (const auto& [surface, words] : at.distinct) {
-    if (const auto& aux = aux_of(im, *surface); !aux.empty()) std::memcpy(in + 4 * words, aux.data(), 4 * aux.size());
-    // Its headers count from its own first word, which every sample follows.
-    const std::uint64_t headers = words + (im.evaluator == Evaluator::Tape ? surface->tape_headers : surface->headers);
-    for (std::size_t k = 0; k < surface->columns.size(); ++k) {
-      const std::uint32_t from = std::uint32_t(at.samples.at(surface->columns[k].get()) - words);
-      std::memcpy(in + 4 * (headers + expr::kColumnHeader * k), &from, 4);
-    }
-  }
-  for (const auto& [samples, words] : at.samples) std::memcpy(in + 4 * words, samples->data(), 4 * samples->size());
+  at.aux.write(in);
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     (im.evaluator == Evaluator::Kernel ? counts->kernel_evaluations : counts->tape_evaluations) += g->entries.size();
-    counts->expr_stream_bytes += 4 * at.words;
+    counts->expr_stream_bytes += 4 * at.aux.words;
   }
 }
 

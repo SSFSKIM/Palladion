@@ -54,7 +54,7 @@ EACH: str
 # missing here is loaded from disk when it is asked for; one too many costs only memory. A module comes
 # with all that the first here to load it brings, so what a script imports by itself comes first.
 EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.first", "palladion.runner.early",
-          "palladion.timeline.oneframe",
+          "palladion.timeline.oneframe", "palladion.core.default_light",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
           "palladion.expr.containers", "palladion.timeline.lens",
           "palladion.animation.captured", "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
@@ -63,7 +63,7 @@ EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.f
           "palladion.animation.follows", "palladion.animation.remove", "palladion.layout.moving_in", "ctypes.util",
           "numpy.ma",  # `np.unique` and others of numpy's load it
           "palladion.mobject.copying", "palladion.mobject.pose", "palladion.graph", "palladion.chart",
-          "palladion.paint.edge", "palladion.paint.grain",
+          "palladion.paint.edge", "palladion.paint.grain", "palladion.rig.joined",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
           "palladion.copies", "palladion.film.ahead", "palladion.film.run", "palladion.results.store")
 
