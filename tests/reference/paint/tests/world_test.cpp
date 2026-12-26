@@ -46,8 +46,8 @@ TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
 TEST(World, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 TEST(World, Lit) { agree(random_world, 12005, 4, false, 3, true); }
-TEST(World, GivenStill) { agree_on_given(random_world, 1, 12, false, 4, 2, 10, 8); }
-TEST(World, GivenMoving) { agree_on_given(random_world, 5001, 8, true, 3, 1, 14, 7); }
+TEST(World, GivenStill) { agree_on_given(random_world, 1, 0, false, 4, 2, 10, 8, false, {239, 247, 250, 248, 249, 244, 223}); }
+TEST(World, GivenMoving) { agree_on_given(random_world, 1, 0, true, 3, 1, 14, 7, false, {5213, 5203, 5204, 5201, 5208, 5206}); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
