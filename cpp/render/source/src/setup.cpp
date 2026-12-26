@@ -55,12 +55,10 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   if (layers) coverage2d::register_parts2d(r, n5);
   if (cards) coverage2d::register_cards2d(r, n5);
   std::string why;
+  const std::pair<const char*, bool> kinds[] = {{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}};
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    for (const auto& [kind, there] : {std::pair{coverage2d::kKind, true}, {coverage2d::kLayerKind, layers || cards}})
+    for (const auto& [kind, there] : kinds)
       if (there && !r.prefer(kind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const auto& [kind, there] : {std::pair{coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}})
-    if (there)
-      if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
 bool reads_cards(const graph::RegistrySnapshot& r) {

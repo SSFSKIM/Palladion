@@ -914,6 +914,19 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   EXPECT_NE(held->contexts[0]->producers.overlay, again->contexts[0]->producers.overlay);
 }
 
+// Every kind that is there on a class is named by the preset, kept layers with the frame's own parts too.
+TEST_F(PackageTest, APresetHoldsWithKeptLayersOnEveryClass) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    Parts parts;
+    parts.overlay = coverage2d::kGroup, parts.layers = true;
+    const auto r = add_kernels(*make_registry(c, parts), workers->brought.formulas);
+    for (const char* preset : {"preview", "master-1080p"}) {
+      std::string why;
+      EXPECT_TRUE(graph::resolve_preset(graph::builtin_preset(preset, *r).value(), *r, c, gpu::trace::factsFor(c), &why)) << gpu::className(c) << " " << preset << ": " << why;
+    }
+  }
+}
+
 // Today's nodes draw the overlay for every caller, and N5's only where they are asked for by name.
 TEST_F(PackageTest, TheOverlayIsTodaysUnlessN5sIsAskedForByName) {
   for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

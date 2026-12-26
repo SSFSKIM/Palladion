@@ -108,7 +108,6 @@ struct Options {
   bool steps_everywhere = false;
   // Test-only: in how many dispatches each of their lists is drawn, on any class (front_cost.h).
   std::optional<uint32_t> front_parts;
-  std::optional<std::pair<std::string, uint32_t>> front_part;  // test-only: of the pass so named only this one of them, to see what one lasts
   uint32_t front_fault = 0;  // test-only: P6's bounded faults (coverage2d_fine_common.slang)
   std::vector<CostRow> costs;  // test-only: in place of cost_rows(), and of every front pass's price
 

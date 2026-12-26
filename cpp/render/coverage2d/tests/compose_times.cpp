@@ -20,8 +20,7 @@
 // FILE.wire may end in :1080 or :2160 for that height alone, and in :gradients or :pictures for a frame that has plain
 // colours in their place.
 //
-// PLD_N5_PARTS=K draws each of the front passes' lists in K dispatches, whatever its price asks (front_cost.h), and
-// PLD_N5_PART=PASS:I only the I-th of that pass's (any:0): what a single one lasts. The frame is then not a picture.
+// PLD_N5_PARTS=K draws each of the front passes' lists in K dispatches, whatever its price asks (front_cost.h).
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
@@ -97,7 +96,6 @@ int main(int argc, char** argv) try {
     Options o;
     o.members = a.members, o.front_from = 0, o.steps_everywhere = true;
     if (const char* parts = std::getenv("PLD_N5_PARTS")) o.front_parts = uint32_t(std::stoul(parts));
-    if (const char* part = std::getenv("PLD_N5_PART")) o.front_part.emplace("coverage2d." + std::string(part).substr(0, std::string_view(part).find(':')), uint32_t(std::stoul(std::strchr(part, ':') + 1)));
     auto reg = test::registry(o);
     auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
     if (!pipelines) throw std::runtime_error(why);

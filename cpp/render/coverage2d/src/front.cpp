@@ -620,9 +620,9 @@ U parts_word(U part, U parts) { return parts > 1 ? part << 1 | parts << 16 : 0; 
 
 // The lists of layTiles, by the records member's kernels. Each writes tiles or pixels that no other does. `at`: the slots'
 // addresses by role, where the drawing's own bytes are; `cover`: the first of those in the cover's slot. `parts`: in how many
-// dispatches each list is drawn; `only`: Options::front_part.
+// dispatches each list is drawn.
 void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, const std::array<U, Ids + 1>& use, const uint64_t (&at)[Ids + 1],
-               uint64_t cover, uint64_t products, U parts, std::optional<U> only) {
+               uint64_t cover, uint64_t products, U parts) {
   const Upload& u = d.upload;
   ComposePush p;
   p.tiles = p.words = at[Cover];
@@ -641,7 +641,6 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   const auto draw = [&](U k, U args, U list) {
     p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles;
     for (U part = 0; part < parts; ++part) {
-      if (only.value_or(part) != part) continue;
       p.values = parts_word(part, parts);
       e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
     }
@@ -719,9 +718,8 @@ void record(RecordContext& c, const Options& o) {
     }
     const auto parts_of = [&](Kernel k) { return o.front_parts ? *o.front_parts : c.device.deviceClass() == gpu::DeviceClass::AppleTile ? timed(k, u).parts : 1; };
     const U parts = parts_of(s.kernel);
-    const std::optional<U> only = o.front_part && o.front_part->first == s.name ? std::optional(o.front_part->second) : std::nullopt;
     if (s.kernel == Edged) {
-      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts, only);
+      composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())], parts);
       continue;
     }
     gpu::Pipeline* pipeline = c.pipelines[d.light && s.kernel >= FineOne && s.kernel <= FineAny ? card_kernel(CardLight + (s.kernel - FineOne), u.folds) : U(s.kernel)];
@@ -746,8 +744,7 @@ void record(RecordContext& c, const Options& o) {
       const auto part_of = [&](U groups) { return (groups + parts - 1) / parts; };
       const auto list = [&](const Role role, uint64_t args) { e->dispatchIndirect(pipeline, &p, sizeof p, use[role], own[role] + args); };
       for (U part = 0; part < parts; ++part) {
-        if (only.value_or(part) != part) continue;
-        p.hard = U(s.kernel == FineAny) | parts_word(part, parts);
+          p.hard = U(s.kernel == FineAny) | parts_word(part, parts);
         switch (s.kernel) {
           case FineOne: list(Report, 4 * K_ARGS); break;
           case FineBatch: list(Work, 4ull * u.constants[C_REG + 2 * R_DENSE]); break;
