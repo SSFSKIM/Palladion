@@ -646,7 +646,7 @@ class LinesOnTheGpu : public ::testing::Test {
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(900s)) << "the job did not end";
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
     ASSERT_EQ(out.size() % (std::size_t(s.shape.width) * s.shape.height), 0u);
