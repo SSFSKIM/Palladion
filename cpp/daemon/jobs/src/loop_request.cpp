@@ -19,7 +19,9 @@
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/look.h"
 #include "palladion/render/package/package.h"
+#include "palladion/render/view3d/lit.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -414,6 +416,27 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   lap("preset");
 }
 
+namespace {
+// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it a picture has them
+// by area. A video has not: on an L4 at 1080p areas take .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
+// There those kinds are left out, and none of their kernels made.
+void set_edges(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+  const std::string asked = s && s->edges() ? s->edges()->str() : "";
+  ir::Edges edges = video ? ir::Edges::samples : finished(s) ? ir::Edges::every : ir::Edges::areas;
+  if (!asked.empty()) {
+    const ir::EdgesName* const named = ir::edges_of(asked);
+    if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));
+    edges = named->id;
+  }
+  namespace view3d = palladion::render::view3d;
+  for (auto& line : p.class_preferences) {
+    if (!view3d::cleans(line->node)) continue;
+    if (edges == ir::Edges::samples) line->implementations.clear();
+    else line->implementations = {view3d::edge_group(edges == ir::Edges::every ? 2 : view3d::kEdgeContrasts[0])};
+  }
+}
+}  // namespace
+
 std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
   const std::uint32_t w = settings ? settings->width() : 0, h = settings ? settings->height() : 0;
   const std::string named = preset_name(settings);
@@ -430,6 +453,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_look(*p.settings, settings);
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
+      set_edges(p, settings, what_ == For::Video);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
