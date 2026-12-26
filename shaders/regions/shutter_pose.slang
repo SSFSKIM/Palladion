@@ -312,10 +312,15 @@ bool layerBeside(uint k, uint slot, float2 x, float t, out float2 at, out float 
         if (set == kNothing || bends(set)) continue;
         const float2 from = posesIn(set) > 1u ? comes(poseAt(rows, set, t), x, list->z[m]) : x;
         if (!inside(from) || shownAt<0>(r, q, int2(floor(from))).z <= list->z[m]) continue;  // nothing hides it: it isn't there
-        at = edgeFrom(r, q, from, x, t).past;
-        const Shown s = shownAt<1>(r, q, int2(floor(at)));
-        z = s.z;
-        if (s.set == set) return true;
+        // The pixel in which the thing ends has the layer in its own light and not apart from it (kNone): then the next, or the one after.
+        const Edge e = edgeFrom(r, q, from, x, t);
+        const float2 back = x - (from + e.own.gone);
+        for (uint i = 0u; i < 3u; ++i) {
+            at = clamp(e.past + float(i) * back / max(max(abs(back.x), abs(back.y)), 1.0), float2(0.5), float2(g.p->size) - 0.5);
+            const Shown s = shownAt<1>(r, q, int2(floor(at)));
+            z = s.z;
+            if (s.set == set && r.near1.Load(clamped(at)).x != kNone) return true;
+        }
     }
     return false;
 }

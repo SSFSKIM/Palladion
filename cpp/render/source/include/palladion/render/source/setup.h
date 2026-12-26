@@ -30,7 +30,7 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  bool middle = false;  // and its ShutterOptions::middle
+  bool middle = false;  // blur from one view in the middle of the shutter wherever a frame has one (view3d::ShutterOptions::middle)
   // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;

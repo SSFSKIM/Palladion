@@ -36,6 +36,18 @@
 // blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
 // the motion of its corners (shape.slang).
 //
+// From one view (ShutterOptions::middle, kOneView): a preset's choice, two views are the default. The view stands in the middle of the
+// shutter, and each moment asks it where a thing was by that thing's own pose then, three of them over the shutter or as many as a turn
+// takes; what changes its shape has a way for each pixel (shaders/regions/shutter_pose.slang). It is lit once, by the mean of what the
+// light is over the shutter. Moving copies are in it too. What it can't show as two views do:
+//
+//   - What the view hides is taken from beside the thing that hides it, also a pane that something solid passes.
+//   - What is 1 to 3 px thick and goes fast has the four samples of one moment and not eight of two: drops of rain or spray are rougher
+//     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
+//   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns, stands still on it.
+//
+// A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).
+//
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
@@ -52,7 +64,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr const char* kShutter = "engine.shutter";
-/// Its implementation that ShutterOptions::middle adds.
+/// Its implementation of one view, that ShutterOptions::middle adds.
 inline constexpr const char* kShutterMiddle = "shutter.middle";
 /// The two groups that a preset chooses from, for engine.shutter and engine.shutter.lookup alike: two views of every frame, or one
 /// view in the middle of the shutter wherever a frame has one.
@@ -144,8 +156,8 @@ struct ShutterOptions {
   /// 1.65 and not at 1.13 (OKLab times 100, against 64 steps).
   bool follows = false;
   /// Whether a frame that is described with the middle of its shutter (scene::with_middle, source::Blur::middle) is drawn from
-  /// one view there, in which each moment finds a thing by the thing's own pose (shaders/regions/shutter_pose.slang), the
-  /// others from two: kOneView, which the default preset then names, beside kTwoViews.
+  /// one view there, the others from two: kOneView, which the default preset then names, beside kTwoViews. The head of this
+  /// file has its limits.
   bool middle = false;
   bool cards = false;  // with what draws frames whose cards are read as pictures (after the 2D function's layers)
 };

@@ -19,6 +19,8 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
+// POSED: one view in the middle of the shutter, in which each moment finds a thing by the thing's own pose (shutter_pose.slang).
+//
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
@@ -535,6 +537,13 @@ void sampleOf(ViewRef r, int3 on, uint j, bool whole, out float4 c, out float3 d
 #endif
 }
 
+static const float2 kPlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
+// The place whose sample stands for a point of the pixel: of the sixteen squares of a pixel each place has four, its own and
+// those beside it.
+uint placeNear(float2 at) {
+    const uint2 square = uint2(frac(at) * 4.0);
+    return 0xfe7a5240u >> 2u * (4u * square.y + square.x) & 3u;
+}
 #ifdef POSED
 // Whether a texel is all of one surface, and of the one that the last asked was of. A plain step looks at a surface once a pixel: what
 // goes on from texel to texel there is a pattern on it, and the pixel's four places have one light however strong that is. Asked of
@@ -1310,20 +1319,32 @@ bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile
 
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
-// of texels has exactly the weight that the cubic filter has when it goes along the line; across, the same filter reads the
-// column where the line passes it (Column). A way that shrinks goes over into the pixel itself, so nothing changes over between
+// of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
+// the column where the line passes it, or from one view the same filter as along (Column). A way that shrinks goes over into the pixel itself, so nothing changes over between
 // a short one and none. A clamp as with close().
+#ifdef POSED
 float integral(float x) {  // the cubic filter's, from 0 to x
     const float a = min(abs(x), 2.0), c = kSteep;
     const float r = a < 1.0 ? a * (1.0 + a * a * (0.25 * (c + 2.0) * a - (c + 3.0) / 3.0)) : 0.5 + c * (1.3333333 + a * (-4.0 + a * (4.0 + a * (0.25 * a - 1.6666667))));
     return x < 0.0 ? -r : r;
 }
-// A column's four texels about the place `at` by three reads of the hardware's filter: the two that it lies between by one, and
-// one for each beside them, which takes a little away; those are left out where the line passes a texel's middle.
+#else
+float integral(float x) {  // the cubic filter's, from 0 to x
+    const float a = min(abs(x), 2.0);
+    const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
+    return x < 0.0 ? -r : r;
+}
+#endif
+// A column of texels read about the place `at` by the hardware's filter. By the cubic it takes three reads: the two texels that it lies
+// between by one, and one for each beside them, which takes a little away; those are left out where the line passes a texel's middle.
 struct Column {
     uint reads;
     float3 weights, places;
     __init(float at) {
+#ifndef POSED
+        reads = 1u, weights = float3(1, 0, 0), places = float3(at, 0, 0);
+        return;
+#endif
         const float below = floor(at);
         const float4 w = cubic(at - below);
         const float inner = w.y + w.z;
@@ -1400,7 +1421,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     if (steep) { a = a.yx; b = b.yx; }
     if (a.x > b.x) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
-    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y);
+    const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
     const int first = int(floor(low)) - 1, last = min(int(floor(high)) + 2, first + kColumns - 1);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
     uint2 room;
@@ -1415,15 +1436,15 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     float held = 0.0;        // what the columns before have left for that
     const int few = max((last - first + 1) / 4, 2);
     for (int k = first; k <= last; ++k) {
-        const float column = float(k), w = (integral(high - column) - integral(low - column)) / (high - low);
+        const float column = float(k), w = (integral(high - column) - integral(low - column)) * over;
         const float line = row + slope * (clamp(column, low, high) - low);
-        const Column over = Column(line);
+        const Column by = Column(line);
         float4 c;
         float3 d;
-        [loop] for (uint i = 0; i < over.reads; ++i) {
-            const float2 on = float2(column, over.places[i]);
+        [loop] for (uint i = 0; i < by.reads; ++i) {
+            const float2 on = float2(column, by.places[i]);
             readAlong<whole>(r, between, (clamp(steep ? on.yx : on, float2(0.0), edge) + 0.5) * texel, c, d);
-            const float its = w * over.weights[i];
+            const float its = w * by.weights[i];
             all.c += its * c;
             all.d += its * d;
             if (i == 0u) {

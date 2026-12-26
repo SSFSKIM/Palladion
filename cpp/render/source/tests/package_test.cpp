@@ -954,6 +954,13 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
     ASSERT_TRUE(d) << eval::test::messages(diag);
     EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
     EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
+    EXPECT_EQ(d->not_one, "") << "one view wasn't asked for";
+    // Asked for one view, the dense one has it, and the other says why it has none.
+    const auto one = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true, .middle = true}, diag);
+    ASSERT_TRUE(one) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*one), side == 64 ? 8u : 3u) << side;
+    EXPECT_EQ(one->scene3->middle, side == 400);
+    EXPECT_EQ(one->not_one, side == 64 ? "a small surface that the light's rays meet changes its shape" : "");
   }
 }
 
@@ -1561,6 +1568,10 @@ TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
   all->tell(diag);
   ASSERT_EQ(diag.items().size(), 1u);
   EXPECT_EQ(diag.items()[0].message, "shot area, scene frame 9 and 2 more were drawn now as 8 separate pictures over the open shutter: too many");
+  proof.add("cards", 0, "scene frame 3");
+  all->tell(diag);
+  ASSERT_EQ(diag.items().size(), 2u);
+  EXPECT_EQ(diag.items()[1].message, "shot proof, scene frame 3 was drawn from two views of the open shutter, and not from one: cards");
 }
 
 // A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before

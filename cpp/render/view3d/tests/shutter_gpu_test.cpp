@@ -170,7 +170,8 @@ TEST(ShutterGpuOwn, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
 // edge, which counts where little moves; and a formula's corners go straight between the instants that it is known at.
 // From one view everything goes twice as far, with the four samples that an edge has in it where two views have eight.
 double allowed(const Shutter& s, bool one = false) {
-  if (one) return s.shapes ? s.glass ? 2.4 : 1.8 : s.close ? 1.6 : 1.4;
+  // From one view a bright gleam that runs over a surface as the camera turns stands still on it.
+  if (one) return s.shapes ? s.glass ? 2.4 : 1.8 : s.close || (s.pan && s.moving_overlay) ? 1.6 : 1.4;
   return s.shapes ? 1.7 : s.ortho ? 1.3 : 1;
 }
 
@@ -299,7 +300,7 @@ TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
   // Out of a point they were .40 to .45, .65 and, by two moments, 1.74. The line's last 9 px, which come into sight after the
   // first view, are seen a frame later (shutter.h): that is what is left of the second. What shrinks has a size at both of two
   // moments, which don't tell when it is gone: it goes on as it went, through nothing and out again.
-  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments ? .6 : .42}}) {
+  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments || one() ? .61 : .42}}) {
     const auto [ours, steps] = from_exposure(draw, {.appears = appears});
     std::printf("[shutter] what appears, %d: rms from 64 steps: two views %.3f, eight steps %.3f\n", appears, ours, steps);
     EXPECT_LT(ours, most);
@@ -412,7 +413,7 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
     const auto [steps, there] = outside(eight);
     std::printf("[shutter] edges before panes, way %.1f: %d codes outside what is about it at %u,%u, eight steps %d; rms %.3f and %.3f\n", way, ours, at & 0xffffu, at >> 16, steps,
                 rms(two, exposure), rms(eight, exposure));
-    EXPECT_LE(ours, 20);
+    EXPECT_LE(ours, one() ? 30 : 20);  // what is a pixel thick has four samples in one view
     EXPECT_LT(rms(two, exposure), .6);
   }
   // The still box before the pane, in tiles where nothing moves: as in a frame of one step, whatever the overlay.

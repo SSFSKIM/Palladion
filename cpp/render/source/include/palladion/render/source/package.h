@@ -167,6 +167,7 @@ class InSteps final {
   InSteps() = default;
   // One shot's, whose frames `of` has under its name; both may be nothing.
   InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
+  // `steps`: 0 for a frame that is drawn from two views where the preset asks for one.
   void add(const std::string& why, std::size_t steps, const std::string& frame);
   // A warning for each reason, once.
   void tell(ir::Diagnostics&);

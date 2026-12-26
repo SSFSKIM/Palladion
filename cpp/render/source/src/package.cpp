@@ -489,7 +489,7 @@ void InSteps::tell(ir::Diagnostics& d) {
   for (const auto& [why, of] : why_) {
     const auto& [shot, length, frame] = *of.names.begin();
     d.add(ir::code("BLUR_IN_STEPS"), (shot.empty() ? "" : shot + ", ") + frame + (of.names.size() > 1 ? " and " + std::to_string(of.names.size() - 1) + " more were" : " was") +
-                                         " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
+                                         (of.steps ? " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " : " drawn from two views of the open shutter, and not from one: ") + why);
   }
   why_.clear();
 }
@@ -605,11 +605,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
-  static const bool given = std::getenv("PLD_GIVEN") != nullptr;  // trial: every frame's views by the nodes that light them
-  if (registry_->kind(view3d::kLit) && description->scene3 && (given || shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
-    static const bool behind = std::getenv("PLD_BEHIND") != nullptr;  // trial: with what lies behind the nearest surfaces
-    if (behind) roots.behind = 0.f;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
@@ -752,7 +749,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   // A view whose edges are cleaned reads which triangles lie beside each.
-  roots.edges = has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && !std::getenv("PLD_UNCLEAN") && view3d::edge_contrast(preset, roots.lit) > 0;
+  roots.edges = has_3d(*description) && (graph::views_of(*description, roots) == graph::Views::One || (description->scene3->middle && roots.lit)) && view3d::edge_contrast(preset, roots.lit) > 0;
   if (roots.edges) {
     auto more = view3d::edge_requests(*description->scene3, resources);
     also.insert(also.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
@@ -779,6 +776,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (why.empty()) why = "this renderer lights no view for a whole shutter";
     in_steps_->add(why, scene::scene3_steps(*description), result->name);
   }
+  if (in_steps_ && !description->not_one.empty() && graph::looked_up(*description, roots)) in_steps_->add(description->not_one, 0, result->name);
   // How far past the picture's edges its views reach: known where it was asked above, else the most.
   const std::uint32_t margin = data.shutter ? data.shutter->margin : scene::moving_steps(*description) > 1 ? view3d::most_margin(settings.output_height) : 0;
   roots.copies = [&](graph::GraphBuilder& b) {
