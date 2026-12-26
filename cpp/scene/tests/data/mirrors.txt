@@ -124,6 +124,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
 # PC read (schema 71): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	de9861b43d17491641777ba27404e3bd
+run_geometry	b8745d1f5a6c50e546006308f28d0891
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

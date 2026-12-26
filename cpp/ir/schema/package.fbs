@@ -1220,6 +1220,10 @@ table Rig {
   inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
   values:ExprRef (id: 2);       // an output for each of them; absent where none is told
   readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+  /// Which of `inputs` (its number among the program's) says how far the figure is from its rest, where its bones lie as its meshes were made: 0 there,
+  /// and 1 as all the others say. A bake that brings figures from their rest (Bake.from_rest) takes it from 0 on to what it is told;
+  /// a figure without one stands in its first pose from the start, for no other input says where its rest is.
+  rest:uint = 4294967295 (id: 4);
 }
 /// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
 table RigReading {

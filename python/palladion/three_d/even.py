@@ -435,9 +435,10 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
             break
 
     sound = np.linalg.norm(_across(P, F), axis=1) > 1e-3 * spacing**2  # what is as good as a line weighs nothing
-    F, piece = F[sound], piece[sound]
+    used, F = np.unique(F[sound], return_inverse=True)
+    P, F, piece = P[used], F.reshape(-1, 3), piece[sound]
     apart, F = parted(P, F)  # nor have those that were made more than two at an edge
-    P = P[apart]  # and none is left that no triangle has
+    P = P[apart]
     N = np.zeros_like(P)
     across = _across(P, F)
     for k in range(3):

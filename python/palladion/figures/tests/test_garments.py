@@ -42,12 +42,30 @@ def test_a_garment_is_the_same_thing_of_the_scene_whose_points_are_worked_out():
     assert skirt.node.cloth.apart and skirt.node.shape is not None
     k, run = got.of("Bake")
     assert run.FromRest() and run.Settle() * run.Step() == pytest.approx(1.5 * 705_600_000, rel=.05)
+    rig = got.of("Rig")[1]
+    assert rig.Rest() in rig.InputsAsNumpy()  # the skirt begins where the figure was made
     reads = got.reads(run)
     pin, = [r for r in reads if isinstance(r, fb.BakePin)]
     met = [r for r in reads if isinstance(r, fb.BakeBody)]
     assert len(met) == 5  # legs and hips, which are the script's own solids
     guide = got.table(fb.Surface, got.nodes[pin.With()].Kind())
     assert guide.SourceType() == fb.SurfaceSource.SkinnedMesh and pin.Points() is not None and pin.Among() is not None and pin.Far() is not None
+
+
+def test_its_figure_comes_from_where_its_meshes_were_made():
+    """A limb that is told nothing hangs by itself, however little it is told: so no share of what a figure is told is its rest, and what it does goes from there on."""
+    bones = BONES | {"arm": ("hips", (.15, 0, 1.4)), "fore": ("arm", (.42, 0, 1.4))}
+    f = P.Figure.made("dancer", bones, parts={"arm": P.Cylinder(.04, .25).move_to((.28, 0, 1.4)), "hips": P.Box(.2, .2, .4).shift((0, 0, 1.2))}, body={"hips": "hips"}).plain
+    told = f.said({("hips", "turn"): 1.2, ("hips", "z"): -.1}, 1)
+    told |= {"arm|rotation_quaternion": np.array([[-np.cos(1.1), 0, np.sin(1.1), 0]])}  # as good as its opposite
+    at = lambda far: f.rig(f.on_the_way(told, np.array([far])), 1)  # noqa: E731
+    places = lambda S: np.concatenate([S.matrix(b)[0] for b in bones])  # noqa: E731
+    rest = np.concatenate([f.rig.bones[b]["rest"] for b in bones])
+    assert np.abs(places(at(0.0)) - rest).max() < 1e-12 and np.abs(places(at(1.0)) - places(f.rig(told, 1))).max() < 1e-12
+    way = np.array([places(at(k)) for k in np.linspace(0, 1, 41)])
+    assert np.abs(way[-1] - rest).max() > .5 and np.abs(np.diff(way, axis=0)).max() < .1
+    long = [np.linalg.norm(at(k).matrix("fore")[0, :3, 3] - at(k).matrix("arm")[0, :3, 3]) for k in (0, .3, .6, 1)]
+    assert np.ptp(long) < 1e-9
 
 
 def test_it_is_held_where_it_lies_close_and_never_by_the_legs():

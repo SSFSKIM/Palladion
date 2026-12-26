@@ -461,11 +461,12 @@ def test_walls_round_both_ends_of_the_edge_they_meet_in_are_parted_too():
     assert edges_of(f, len(at))[2].max() == 2 and np.array_equal(at[f], faces)
 
 
-def test_an_even_mesh_has_no_triangle_without_an_area():
+@pytest.mark.parametrize("sliver", [(4, 1, 5), (6, 7, 8)])  # at the sheet's side, and by itself
+def test_an_even_mesh_has_no_triangle_without_an_area(sliver):
     from palladion.three_d.even import edges_of, even
 
-    points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (.6, 0, 0)], float)
-    e = even(points, np.array([(0, 1, 2), (0, 2, 3), (4, 1, 5)]), .1)
+    points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (.6, 0, 0), (1.455, .774, 0), (1.143, .668, 0), (1.385044, .750386, 3.9e-5)], float)
+    e = even(points, np.array([(0, 1, 2), (0, 2, 3), sliver]), .1)
     E, _, _ = edges_of(e.faces, len(e.points))
     assert np.linalg.norm(e.points[E[:, 0]] - e.points[E[:, 1]], axis=1).min() > .01
     assert len(np.unique(e.faces)) == len(e.points)

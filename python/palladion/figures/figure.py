@@ -331,6 +331,22 @@ class Figure:
         self._as_turns(out := dict(out))
         return self.rig(out, n)
 
+    def on_the_way(self, out: dict, far) -> dict:
+        """What the rig's controls are told (`said`), `far` of the way there from its rest, 0 to 1: each bone goes in what its parent has, so limbs keep their length.
+        In no pose are they where they were as its meshes were made, and its clothes begin there."""
+        way = {}
+        for at, v in out.items():
+            bone, what = at.split("|", 1)
+            if what == "rotation_quaternion":
+                v = v * np.where(v[:, :1] < 0, -1.0, 1.0)
+                way[at] = T.unit(np.array([1.0, 0.0, 0.0, 0.0]) * (1.0 - far) + v * far)
+            elif what == "prop:rot_mode":  # which of its turns is meant
+                way[at] = v
+            else:
+                rest = 1.0 if what == "scale" else self.rig.bones[bone]["props"].get(what[5:], 0.0) if what.startswith("prop:") else 0.0
+                way[at] = rest * (1.0 - far) + v * far
+        return way
+
     def _as_turns(self, out):
         """A bone that the rig turns by a quaternion, or that something here has turned by one, reads no angles: what a word or its own name tells it in
         angles goes on top."""

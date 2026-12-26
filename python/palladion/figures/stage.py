@@ -174,6 +174,8 @@ class _Looking:
 
 
 _LIDS = ("gaze", "down")
+#: The input by which a figure in clothes comes from its rest (`Plain.on_the_way`).
+_REST = "from its rest"
 #: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
 BOTH_HOLD = .16
 #: The texts that what is known of a hand and of how it has a thing comes from.
@@ -1513,29 +1515,34 @@ class Figure(Hands, Posable, SpaceHandle):
         stands = {_with(c, over) for c in F.stands}
         parts = {n: (*self._frame(p.name, p.still), p.still != "built" and p.still) for n, p in self._parts.items()}
 
+        rests = bool(self._clothes)  # they are worked out from its rest on
+
         def make():
             # At rest it is as its file has it, which is what its clothes were made on: how it stands is told.
             at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs", "walk") and c not in stands else 0.0 for c in order}
             lies, body = {}, [c for c in order if c[0] != "hangs" or c[1][0] in F.card.hangs]
 
+            on_the_way = (lambda out, k: F.on_the_way(out, k[_REST])) if rests else lambda out, k: out
+
             def state(k):
-                S = F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1)
+                S = F.rig(on_the_way(F.said({c: k[called[c]] for c in order}, 1, settled=lies), k), 1)
                 if len(body) < len(order):  # what an arm comes after is the body before that goes for any hand: the thing that it is for may be in the other one
                     F.said({c: k[called[c]] for c in body}, 1, goes=False, hung=lies)
                 return S
 
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, state, self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in body}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order} | ({_REST: 1.0} if rests else {}), state, self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(on_the_way(F.said({c: k[called[c]] for c in body}, 1, looks=False, goes=goes), k), 1) for w in ("looks", True)})
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans, R.grows
 
-        program, asks, readings, leans, grows = _kept("program", (F.file.key, [called[c] for c in order], self.meshes, [(n, b, M.tolist(), still) for n, (b, M, still) in parts.items()]), make)
+        program, asks, readings, leans, grows = _kept("program", (F.file.key, [called[c] for c in order], self.meshes, [(n, b, M.tolist(), still) for n, (b, M, still) in parts.items()], rests), make)
         for i, (n, part) in enumerate(self._parts.items()):
             if n in leans:
                 part.node.skew = tuple(self._reads(i)[10:])
             part.node.scale = tuple(self._reads(i)[7:10]) if n in grows else (1.0, 1.0, 1.0)  # so that a lamp on it can say how much light it gives
-        by = {repr(called[c]): v for c, v in inputs.items()}
+        by = {repr(called[c]): v for c, v in inputs.items()} | {repr(_REST): X.lift(1.0)}
         self.rig.program = program
         self.rig.values = {i: by[n] for i, n in enumerate(asks)}
+        self.rig.rest = asks.index(repr(_REST)) if rests else None
         self.rig.readings = tuple((n, count, tuple(sorted(waits))) for n, count, waits in readings)
 
 
