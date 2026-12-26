@@ -81,8 +81,7 @@ groupshared Atomic<uint> gParts[16];  // from four pixels before the group's: wh
 groupshared Atomic<uint> gLines[16];  // and those that a thin line was met at
 groupshared Atomic<uint> gAny;        // 1: one of the group's pixels is an author's; 2: some about them have answers that part
 uint packedSeen(float4 v) {
-    const uint4 u = uint4(saturate(v) * 255.0 + 0.5);
-    const uint w = u.x | u.y << 8 | u.z << 16 | u.w << 24;
+    const uint w = seenWord(v);
     return w == kNothing ? w - 1u : w;
 }
 float4 seenIn(uint w) { return float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) / 255.0; }
@@ -92,13 +91,22 @@ bool near(uint2 at, out float4 v) {
     v = seenIn(w);
     return w != kNothing;
 }
-// Whether a line that no pixel beside it shows was met there: at its second place, or in its middle, with the same on both sides.
-bool lineAt(uint2 at) {
+// Whether something that no pixel about it shows was met there, which a thin line is: at its second place, or in its middle, with the same
+// on both sides.
+bool lineAt(uint2 at, int2 p) {
     float4 here, a, b, c, d;
     if (!near(at, here)) return false;
     const bool hasA = near(at - uint2(1, 0), a), hasB = near(at + uint2(1, 0), b), hasC = near(at - uint2(0, 1), c), hasD = near(at + uint2(0, 1), d);
     const float x = bend(here, hasA, a, hasB, b), y = bend(here, hasC, c, hasD, d);
-    if ((gParts[at.y - 1u].load() >> (at.x - 1u) & 1u) != 0u && max(x, y) < kBend) return true;
+    if ((gParts[at.y - 1u].load() >> (at.x - 1u) & 1u) != 0u) {
+        const float4 second = seenIn(g.asked[uint(sizeOf().x) * uint(sizeOf().y + p.y) + uint(p.x)]);
+        bool shown = false;
+        [ForceUnroll] for (uint n = 0u; n < 9u; ++n) {
+            float4 v;
+            shown = shown || (n != 4u && near(at + uint2(n % 3u, n / 3u) - 1u, v) && most(v - second) * 255.0 < 2.0 * kBend);
+        }
+        if (!shown) return true;
+    }
     return (hasA && hasB && x > 8.0 && most(a - b) * 255.0 < kBend) || (hasC && hasD && y > 8.0 && most(c - d) * 255.0 < kBend);
 }
 // Whether a thin line goes by the group's pixel `t` unseen: one was met within two pixels of it, or within four on both sides.
@@ -171,7 +179,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     if ((any_ & 2u) != 0u)
         [ForceUnroll] for (uint n = 0u; n < 4u; ++n) {
             const uint2 at = t.xy + 8u * uint2(n & 1u, n >> 1);
-            if (lineAt(at + 1u)) gLines[at.y].or(1u << at.x);
+            if (lineAt(at + 1u, corner - 4 + int2(at))) gLines[at.y].or(1u << at.x);
         }
     GroupMemoryBarrierWithGroupSync();
     if (count == 0u) return;
@@ -189,7 +197,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     }
     for (uint k = 0u; k < count; ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
-        const uint of = k == 0u ? word : g.asked[uint(sizeOf().x) * uint(sizeOf().y) + s.index];
+        const uint of = k == 0u ? word : g.asked[2u * uint(sizeOf().x) * uint(sizeOf().y) + s.index];
         if (of == 0u) continue;
         const uint2 mine = whose(s.triangle);
         const float4 here = seen(k == 0u ? g.first.Load(int3(p, 0)) : g.others[s.index]);

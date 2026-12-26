@@ -786,9 +786,10 @@ public float4 seenAnswer(float3 colour, bool light, float share) {
     const float3 c = max(colour, 0.0), shown = light ? c / (1.0 + max(c.x, max(c.y, c.z))) : min(c, 1.0);
     return float4(sqrt(shown) * share, share);
 }
-public bool answersPart(Answer a, Answer b, float exposure, float codes) {
-    const float4 off = abs(seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share) - seenAnswer(b.light ? b.colour * exposure : b.colour, b.light, b.share));
-    return max(max(off.x, off.y), max(off.z, off.w)) > codes / 255.0;
+public float4 seenAnswer(Answer a, float exposure) { return seenAnswer(a.light ? a.colour * exposure : a.colour, a.light, a.share); }
+public bool answersPart(float4 seen, float4 other) {
+    const float4 off = abs(seen - other);
+    return max(max(off.x, off.y), max(off.z, off.w)) > 8.0 / 255.0;
 }
 
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a

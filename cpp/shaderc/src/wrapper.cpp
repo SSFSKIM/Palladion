@@ -166,7 +166,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
 }
 
 constexpr const char* kSurfacePush =
-    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* asked; uint width; uint others; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
+    "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* asked; uint width; uint pixels; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
 /// The same of a surface whose points nobody writes: with what found_points.slang looks at.
 constexpr const char* kFoundPush =
@@ -193,6 +193,7 @@ std::string painted_answers(const Kernel& k) {
          "    const uint pldFirst = pldPlaces;\n"
          "    Answer pldOne;\n"
          "    bool pldParts = false;\n"
+         "    uint pldSecond = 0u;\n"
          "    const float pldFiner = pldAgain ? againFiner(pldWord) : 1.0;\n"
          "    [loop] while (pldPlaces != 0u) {\n"
          "    MaterialPoint at = pldHere;\n"
@@ -215,10 +216,10 @@ std::string painted_answers(const Kernel& k) {
          "    }\n"
          "    if (pldAgain) pldMean.add(answer);\n"
          "    else if (!pldAside) pldOne = answer;\n"
-         "    else pldParts = answersPart(pldOne, answer, pldExposure, 8.0);\n"
+         "    else { const float4 pldOther = seenAnswer(answer, pldExposure); pldParts = answersPart(seenAnswer(pldOne, pldExposure), pldOther), pldSecond = seenWord(pldOther); }\n"
          "    }\n"
          "    if (pldAgain) pldOne = pldMean.mean();\n"
-         "    else if (pldPush.asked != nullptr) writeAsked(pldPush.asked, pldPush.width, pldPush.others, pldTo, pldAt, pldParts);\n"
+         "    else if (pldPush.asked != nullptr) writeAsked(pldPush.asked, pldPush.width, pldPush.pixels, pldTo, pldAt, pldParts, pldSecond);\n"
          "    const uint4 record = pldOne.packed(pldExposure);\n";
 }
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own

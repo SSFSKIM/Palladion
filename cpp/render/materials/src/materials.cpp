@@ -150,7 +150,7 @@ constexpr U kAgainPlaces = 16;  // material_points.slang's
 // cpp/shaderc/src/wrapper.cpp's, for painted_surface.v4, and for surface_material.v2.
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, asked = 0;
-  U width = 0, others = 0;
+  U width = 0, pixels = 0;
   Bytes first = 0;
 };
 struct FoundPush {
@@ -387,7 +387,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.slots[Changes] = further ? sizeof(ShareChanges) : 0;
   s.slots[Again] = asks_again(node) ? std::max(l.again_slab_count, 1u) * sizeof(Slab) : 0;
   if (!lit) s.absent = {Fit};
-  s.slots[Asked] = asks_again(node) ? (pixels + rest) * sizeof(U) : 0;
+  s.slots[Asked] = asks_again(node) ? (2 * pixels + rest) * sizeof(U) : 0;
   if (!asks_again(node)) s.absent.insert(s.absent.end(), {Again, Asked});
   if (!further) s.absent.push_back(Changes);
   s.slots[Initial] = l.slabs + s.slots[Slabs] + s.slots[Fit] + s.slots[Again];
