@@ -1,8 +1,8 @@
 """What is placed by the live box of an object follows the drawing that is seen while a Transform changes it."""
 
-import numpy as np
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
 import palladion as P
@@ -10,7 +10,7 @@ from palladion.morph import Transform
 from palladion.rate import linear, there_and_back
 
 from .golden import drawers
-from .ink import ink, middle, run
+from .ink import corners, ink, middle, run
 from .test_transform_typeset_build import daemon, release  # noqa: F401 (fixtures)
 
 
@@ -174,3 +174,67 @@ def test_path_alignment_is_not_a_permanent_extra_member(release, pld_ir, tmp_pat
     for f in range(10, 21):
         assert middle(ev, f, "marker")[1] == pytest.approx((f - 10) / 10, abs=1e-6)
     assert len(ink(ev, 15, group)) == 1
+
+
+@pytest.fixture
+def film(tmp_path, pld_ir):
+    return lambda scene: run(scene, tmp_path, pld_ir)
+
+
+def shapes(*x, y=0.):
+    return P.VGroup(*(P.Square(1., fill_opacity=1).shift((k, y, 0)) for k in x))
+
+
+def grown():
+    a = shapes(-2)
+    return a, [(a, shapes(-3, 0, 3))]
+
+
+def of_a_group():
+    a = P.VGroup(shapes(-2, 0), shapes(2))
+    return a, [(a, shapes(0)), (a, shapes(-2, 0, 2, y=1))]
+
+
+def of_one_that_grew_by_itself():
+    a = shapes(-1, 1)
+    return a, [(a[0], shapes(-1, 0)), (a, shapes(-2, 0, 2, y=1))]
+
+
+@pytest.mark.parametrize("history", (grown, of_a_group, of_one_that_grew_by_itself))
+@pytest.mark.parametrize("how", ("line", "play"))
+@pytest.mark.parametrize("edit, to", ((lambda x: x.next_to(P.ORIGIN, P.UP, buff=0), lambda lo: (-.5, 0)), (lambda x: x.shift(P.RIGHT), lambda lo: lo + (1, 0))))
+def test_an_edit_of_a_part_goes_by_its_own_box_and_not_by_what_the_whole_drew_beside_it(film, history, how, edit, to) -> None:
+    def boxes(edits):
+        a, changes = history()
+        s = P.Scene(fps=10)
+        s.add(a)
+        for x, to in changes:
+            s.play(P.Transform(x, to), run_time=.2)
+        if edits and how == "line":
+            edit(a[0])
+        elif edits:
+            s.play(edit(a[0].animate), run_time=.1)
+        ends = P.Dot(radius=.01), P.Dot(radius=.01)
+        s.add(*(d.move_to(a[0].live.get_corner(c)) for d, c in zip(ends, (P.DL, P.UR))))
+        s.wait(.1)
+        ev = film(s)
+        f = len(ev.frames) - 1
+        return sorted(np.round(corners(p)[0, :2], 6).tolist() for _, p, _ in ink(ev, f, a)), [middle(ev, f, d)[:2] for d in ends]
+
+    (was, (lo, hi)), (now, (low, high)) = boxes(False), boxes(True)
+    assert np.allclose(hi - lo, 1, atol=1e-6) and np.allclose(high - low, 1, atol=1e-6)  # one square, the part's own
+    assert np.allclose(low, to(lo), atol=1e-6)
+    assert np.allclose([x for x in was if x not in now], [lo], atol=1e-5) and np.allclose([x for x in now if x not in was], [low], atol=1e-5)
+
+
+def test_a_paint_reaches_what_was_drawn_beside_a_part_that_a_change_had_added(film) -> None:
+    a, changes = of_one_that_grew_by_itself()
+    s = P.Scene(fps=10)
+    s.add(a)
+    for x, to in changes:
+        s.play(P.Transform(x, to), run_time=.2)
+    a.set_color(P.RED)
+    s.wait(.1)
+    ev = film(s)
+    drawn = [look[:3] for *_, look in ink(ev, len(ev.frames) - 1, a)]
+    assert len(drawn) == 3 and np.allclose(drawn, P.RED.to_rgb(), atol=1e-6)

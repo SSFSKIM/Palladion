@@ -997,7 +997,7 @@ class Shapes:
                     gradients.alike(pair.node, pair.leaves[0])
         fill = {(id(item), id(leaf)) for item, _, leaf, prop, _ in taken if prop == "fill_opacity"}
         filled: dict[int, bool] = {}  # pair id -> whether it has a fill, for what gives an opacity to what has one
-        for item, again, leaf, prop, node in taken:
+        for item, again, leaf, prop, node in taken:  # (grows: what is written on a part goes on to those drawn beside it)
             view = self._view(item, leaf) if prop in ("fill_opacity", "stroke_opacity") else {}
             for pair in self._parts[id(leaf)]:
                 if prop == "brightness" and len(pair.leaves) == 1 or item is pair.shape.item or self.began(item, pair.shape.item) or not self._holds(item, pair.node):
@@ -1018,6 +1018,8 @@ class Shapes:
                 elif prop == "fill_opacity" and "_unfilled" in view:
                     filled[id(pair)] = not view["_unfilled"]
                 again(on)
+                if id(pair.node) in self._parts:
+                    taken.append((item, again, pair.node, prop, on))
         c.properties.make_one(c, but=had)
         self._stay_behind()
         c.current = None
@@ -1912,31 +1914,35 @@ class Shapes:
                 known[id(node)] = [] if any(first is None or not n.drawings and N.own_drawing(n) == 1 for n, _, first in gone) else gone
             return known[id(node)]  # (without drawings: a copy of what no change had drawn by then)
 
-        def edge(node, r, seen=()):
-            box = node.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame)
+        def edge(node, r, seen=(), box=None):
+            box = node.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame) if box is None else box
             if not (its := lost(node)):
                 return box
             first = its[0][2]
             first = self._copies.get(id(node), (None, {}))[1].get(id(first), first)
             if id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
                 return box
-            out = edge(first, r, (*seen, *(id(n) for n, *_ in its)))
+            out = whole(first, r, (*seen, *(id(n) for n, *_ in its)))
             for n, nothing, _ in its:
                 out = X.where(X.eq(n.read("choice", captured=r.captured), nothing), out, box)
             return out
+
+        def whole(node, r, seen=()):
+            """The edge of the box of `node` with what is drawn beside its leaves, but for what is not that object's whose
+            box `r` is."""
+            if not (others := beside(node, r)):
+                return edge(node, r, seen)
+            its = [n for n in _subtree(node) if id(n) not in others and id(n) not in seen and isinstance(n, N.DRAWS)]
+            return reduce(least(r), [edge(n, r, seen, alone(n, r) if n.children else None) for n in its])
 
         def leaf(e):
             r = e.owner
             if e.op != X.Op.Read or not r.channel.endswith("_box") or r.drawing is not None:
                 return None
-            pick = X.minimum if r.component < 3 else X.maximum
-            others, more = belongs(r) if isinstance(r, RoleBox) and parts else ((), ())
+            pick = least(r)
+            others, more = beside(r.node, r), hangs(r)
             if not isinstance(r, RoleBox) or not r.attachment or r.captured or id(r.node) not in above:
-                if others:
-                    its = [n for n in _subtree(r.node) if id(n) not in others and isinstance(n, N.DRAWS)]
-                    out = reduce(pick, [alone(n, r) if any(id(x) in others for x in n.children) else edge(n, r) for n in its])
-                else:
-                    out = edge(r.node, r) if self._gone and lost(r.node) else e
+                out = whole(r.node, r) if others or self._gone and lost(r.node) else e
                 for n in more:
                     out = X.where(X.eq(n.read("choice", captured=r.captured), 0.0), out, pick(out, edge(n, r)))
                 return None if out is e else out
@@ -1956,15 +1962,26 @@ class Shapes:
                 out.append(bound)
             return reduce(pick, out)
 
-        def belongs(r) -> tuple:
-            """What is drawn beside the leaves of `r.node` and is not `r.role`'s, by its id; and what is, and hangs elsewhere
-            (an object that had no leaf), once."""
-            reach, copies = self._reach(r.group), self._copies.get(id(r.node), (None, {}))[1]
+        def least(r):
+            return X.minimum if r.component < 3 else X.maximum
+
+        def beside(node, r) -> set:
+            """The ids of what is drawn beside the leaves of `node` and is not of the object whose box `r` is."""
+            if not parts or not isinstance(r, RoleBox):
+                return set()
+            reach, copies = self._reach(r.group), self._copies.get(id(node), (None, {}))[1]
+            return {id(n) for k in parts if k not in reach for n in (copies.get(k, parts[k]),) if any(x is node for x in _above(n))}
+
+        def hangs(r) -> list:
+            """What is of that object and hangs elsewhere (an object that had no leaf), once."""
+            if not parts or not isinstance(r, RoleBox):
+                return []
             carriers = [m.node for m in r.group._carriers()]
-            others = {id(n) for k in parts if k not in reach for n in (copies.get(k, parts[k]),) if any(x is r.node for x in _above(n))}
+            if made(r.node) is not carriers[0]:
+                return []
+            reach, copies = self._reach(r.group), self._copies.get(id(r.node), (None, {}))[1]
             more = [copies.get(k, n) for k, n in parts.items() if k in reach and not any(x is y for x in _above(n) for y in carriers)]
-            more = [n for n in more if r.frame is None or any(x is r.frame for x in _above(n))] if made(r.node) is carriers[0] else []
-            return others, more
+            return [n for n in more if r.frame is None or any(x is r.frame for x in _above(n))]
 
         def itself(n, r):
             """The edge of `n`'s box, without what a change of shape draws beside it, which has one of its own."""

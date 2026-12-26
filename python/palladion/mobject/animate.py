@@ -1307,8 +1307,8 @@ class _View:
             # Running views can serve a concrete edge instead of a read.
             # Only a symbolic, live edge needs a role at compile time.
             value = node.read_box(which, d, captured=c)
-            if not c and is_expr(value) and value.op == X.Op.Read:
-                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
+            if is_expr(value) and value.op == X.Op.Read:
+                value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, c,
                                        role=role, attachment=getattr(self._vs, "attachment", False),
                                        epoch=len(vars(role).get("_stood", ()))))
             return Lin.of(value)
