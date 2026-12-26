@@ -33,8 +33,9 @@ static const uint kPoints = 256u;
 // The heads of a node's two lists: of tiles, of which the dispatches' arguments come first and, from kTurn on, how many of
 // the surfaces that ask for themselves are taken, of either sort; and of those surfaces, for each sort at 0 and at
 // kOwnThrough its dispatch's arguments and their count, the most of `rest` that any pixel names, the room for surfaces and
-// for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves.
-static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u;
+// for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves. Of a
+// first view the two counts are of lamps, and the surfaces' own with its dispatch at kKeeps.
+static const uint kTileHead = 48u, kTurn = 32u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u, kKeeps = 20u;
 
 // A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that
@@ -67,6 +68,7 @@ struct ShadowFrame {
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint answers;   // bytes from here to view3d::chunk_draws' words, but of each chunk whether its draw answers light by colours of
                     // its own (scene::answers_light); 0 where none does. In MANY its ManyThing says so
+    uint knobs, none0, none1, none2;  // TRIAL
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun or a ball, over a disc; for a rectangle
 };
@@ -364,13 +366,6 @@ bool nearGlass(ShadowFrame* f, float3 from, float3 way, float far) {
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, far));
 }
-// Whether it meets any of that: the query stops at the first triangle that is not opaque, and all of that scene are not.
-bool meetsGlass(CastScene glass, float3 from, float3 way, float far, uint mask) {
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
-    return q.Proceed();
-}
-
 // How much of the light on a way what is translucent lets by, whatever the order; it counts by the farthest that the way
 // meets, or where one of them ends it by the nearest such. Those things, and those with holes, lie in a scene of their own
 // (rays::Scenes). Most ways pass by them all, and asking costs as much as the other scene did: so their box first.
@@ -442,35 +437,33 @@ float edgeEach(CastLamp l, float hit, float far) {
 float edgeSize(CastLamp l, float far) { return l.kind == kCastBall ? max(l.halfU, 1e-5 * far) : max(l.halfU, l.halfV); }
 float edgeOf(CastLamp l, float hit, float far) { return edgeSize(l, far) * edgeEach(l, hit, far); }
 
-#ifdef MANY
 // Edges' widths are put together by the mean of this: a lamp on a post is partly hidden by it for all the ground, an edge metres
 // wide, and where a narrow one crosses that the filter must not reach over it.
 static const float kNarrow = 4.0;
-float narrowness(float width) { return pow(width, -kNarrow); }
-float3 narrowness(float3 width) { return pow(width, -kNarrow); }
-float widthBy(float narrow, float met) { return pow(narrow / met, -1.0 / kNarrow); }
-float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kNarrow); }
-#endif
+// Held off from what no float is: a select would throw that away, but a Mac's compiler takes it that none ever comes.
+float narrowness(float width) { return pow(max(width, 1e-9), -kNarrow); }
+float3 narrowness(float3 width) { return pow(max(width, 1e-9), -kNarrow); }
+float widthBy(float narrow, float met) { return pow(max(narrow, 1e-30) / max(met, 1e-6), -1.0 / kNarrow); }
+float3 widthBy(float3 narrow, float3 met) { return pow(max(narrow, 1e-30) / max(met, 1e-6), -1.0 / kNarrow); }
 
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
     float first;          // what the first ray let by, and whether another did otherwise
     bool mixed;
-    float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
+    float width, met;     // of the edges of what stood in the way, narrowness(width) added up, and of how many rays
 #ifdef MANY
-    // there narrowness(width) of each is added up
     float shone, shines;  // of `arrived` and `sent` what the surface mirrors, and of its edges the widths' (as `width`)
     float keen;
 #endif
-    bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
+    bool glass;           // of who looks for it: some ray that nothing opaque ended came by the box about what is translucent
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
 CastLamp lampAt(ShadowFrame* f, uint lamp, CastPoint a) { return castLamp(f, momentOf(a), lamp); }
 // Which of the two scenes a ray asks. `near`: its width counts, and not only the light.
 enum Asks { Both, Opaque, Glass };
 // `open`: false where what is opaque is known to end the way.
-// `Look`: in a kernel without GLASS, whether to tell of what is translucent on the way (Asked::glass).
+// `Look`: whether to tell of what is translucent on the way (Asked::glass).
 void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool = false>(CastScene scene, CastScene glass, ShadowFrame* f, uint lamp, Spot shown, CastPoint a, inout Asked o, bool open = true) {
     const CastLamp l = lampAt(f, lamp, a);
 #ifdef MOVES
@@ -504,9 +497,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
         const float2 wide = float2(sqrt(min(dot(s.across, s.across), dot(s.down, s.down))), max(l.halfU, l.halfV) * .25 * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
         v = letBy(glass, f, l.inside, from, dir, max(far - s.off, 0.0), mask, wide, hit);
     }
-#ifndef GLASS
-    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
-#endif
+    if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = true;
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;
     o.arrived += weight * v;
@@ -522,7 +513,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
         o.keen += narrowness(each * seen);
         o.width += narrowness(each * lerp(size, seen, parts.y / max(weight, 1e-30)));
 #else
-        o.width += edgeOf(l, hit, far);
+        o.width += narrowness(edgeOf(l, hit, far));
 #endif
         o.met += 1.0;
     }
@@ -550,6 +541,20 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     }
     return a;
 }
+#ifndef MANY
+// Which of the points a pixel asks: by its place in the picture and nothing else, so that who asks again asks the same.
+// A pixel's place among the points: in its block of 4 x 4 by quarters, and which of four blocks.
+uint shareOf(uint2 p) {
+    const uint block = (p.x & 1u | (p.y & 1u) << 1) | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2;
+    return block + 16u * (p.x >> 2 & 1u | (p.y >> 2 & 1u) << 1);
+}
+// The most rays of a pixel. A block's 64 points: each pixel's first two are of the first 32, which are even by themselves.
+static const uint kEach = 4u;
+uint pointOf(uint share, uint ray) { return 64u * (share >> 4) + 32u * (ray >> 1) + 2u * (share & 15u) + (ray & 1u); }
+// Of two or four rays: with one, every pixel's would be of the same half of the lamp (kRays).
+uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u); }
+#endif
+
 // Which of the lamps are for the thing that a triangle is of. A surface that a lamp is not for is still asked about by one ray:
 // another may lie in its plane beside it, which filters over both and has to find there what is true.
 uint lightsOf(ShadowFrame* f, uint triangle) { return f->reach == 0u ? 7u : drawIn((uint*)(uint64_t(f) + uint64_t(f->reach)), triangle); }

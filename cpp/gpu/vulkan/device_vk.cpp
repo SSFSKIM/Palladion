@@ -723,7 +723,7 @@ public:
     void countKept(const KeptPipeline& k) { cacheOffered += k.offered(), cacheHeld += k.held(), cacheRefused += k.refused(); }
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
-    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
+    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb, const std::string& name);
     // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
         const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
@@ -2177,8 +2177,9 @@ VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
     return sm;
 }
 
-void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
+void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb, const std::string& name) {
     const uint64_t ns = nowNs() - t0;
+    if (figuresOn) std::fprintf(stderr, "[gpu][vulkan] made in %.1f ms: %s\n", double(ns) * 1e-6, name.c_str());
     const bool valid = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
     const bool hit = valid && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
     ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
@@ -2246,7 +2247,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
-    countBuild(t0, fb);
+    countBuild(t0, fb, d.entry);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
@@ -2355,7 +2356,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
-    countBuild(t0, fb);
+    countBuild(t0, fb, d.label);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";

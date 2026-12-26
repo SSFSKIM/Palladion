@@ -147,7 +147,7 @@ TEST(Package, Film) {
       for (bool one = true; const auto& [name, us] : of) out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":" << std::round(us * 10) / 10;
       out << "},\"kept\":{";
       for (bool one = true; const auto& [name, words] : said)
-        if (name.find("light_kept") != std::string::npos) {
+        if (name.find("light_kept") != std::string::npos || name.find("lamp_shares") != std::string::npos || name.find("sky_light") != std::string::npos) {
           out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":[";
           for (std::size_t w = 0; w < words.size(); ++w) out << (w ? "," : "") << words[w];
           out << "]";

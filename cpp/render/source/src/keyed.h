@@ -20,14 +20,6 @@
 
 namespace palladion::render::source {
 
-/// shadows::add_shares over a view of which `kept` has most of it.
-/// TODO: until that takes what is kept, no lamp goes on from a key (kLampsGoOn).
-inline constexpr bool kLampsGoOn = false;
-inline std::vector<graph::NodeRef> lamps_going_on(graph::GraphBuilder& b, const scene::FrameDescription& d, graph::NodeRef surfaces, std::span<const shadows::CastScenes> scenes, std::uint32_t step,
-                                                  bool whole, float opacity, std::optional<graph::NodeRef> /*kept*/) {
-  return shadows::add_shares(b, d, surfaces, scenes, step, whole, opacity);
-}
-
 class Keyed final {
  public:
   /// Null where no key serves the frame, or none has light that is found by rays. `margin`: how far past the frame the keys see,

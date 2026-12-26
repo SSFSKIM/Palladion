@@ -8,7 +8,8 @@
 //                       the node reads view3d's forms of arriving light (kLampSharesForm, kAroundForm, kKnottedForm) and
 //                       sky's kKeyForm, and any node with this product's form can stand in its place.
 //   engine.light_span   what two such instants say of the time between them, once for all frames there: by tiles of 8 x 8 of the
-//                       first one's picture and by part of the light, where they differ, and what lies between such places.
+//                       picture of the one that was made later, and by part of the light, where they differ, what lies between such
+//                       places, and where something went by meanwhile.
 //   engine.light_kept   of one view of a frame: its surfaces found in the keys, the light of those that they tell of, finished,
 //                       and which places are left to be asked. The lamps' shares and the light from all round read it on their
 //                       port `kept`, begin with what it holds and ask the rest.
@@ -19,6 +20,8 @@
 #pragma once
 #include <array>
 #include <cstdint>
+
+#include "palladion/graph/registry.h"
 
 namespace palladion::render::kept {
 
@@ -38,6 +41,19 @@ inline constexpr char kLightKept[] = "engine.light_kept", kLightKeptForm[] = "li
 ///                of the others nothing is said
 ///   round_rest   16 bytes by Surface::index, finished, waiting, or no light
 enum KeptComponent : std::uint32_t { KeptAsked, KeptShares, KeptSharesRest, KeptKnots, KeptRound, KeptRoundRest, kKeptComponents };
+/// That form, for the registry: of who goes on from it, whoever comes first adds it.
+inline graph::Form kept_form() {
+  graph::Form f;
+  f.id = kLightKeptForm, f.lies_as_inputs = true;
+  for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
+    graph::Component c;
+    c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    // What stands at an asked place, and past its lists' ends, is nothing: the bits tell. The lamps copy their rest whole, whatever stands there.
+    if (!f.components.empty() && c.name != "shares_rest") c.defined_by = "asked";
+    f.components.push_back(std::move(c));
+  }
+  return f;
+}
 
 /// A section of `asked`, in words: 0 to 3 a dispatch of 64 tiles a group, {(tiles + 63) / 64, 1, 1, 0}; 4 to 7 one of a group a
 /// tile, {tiles, 1, 1, tiles}; then for each tile of the view, by rows, kBitsOfLamps words (two a lamp of the node; bit

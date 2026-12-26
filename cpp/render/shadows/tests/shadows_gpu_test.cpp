@@ -823,6 +823,41 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A view that goes on from light that is there already: the light of whom nobody asks stays as it was, to the byte, and those who are
+// asked are as near what many rays find as in a view that is asked whole, one by one, by whole tiles or both.
+TEST(ShadowsGpu, AViewGoesOnFromWhatIsThere) {
+  PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 512, w.ask->whole = true;
+  ASSERT_NO_FATAL_FAILURE(w.open(4));
+  for (const U scene : {11u, 12u}) {
+    const auto d = heap(scene, 4, scene == 11 ? 3 : 5);
+    *w.ask->left = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const std::vector<Seen> whole = w.seen;
+    for (const auto& [every, side] : {std::pair{1u, 8u}, {5u, 1u}, {4u, 3u}, {3u, 8u}, {4u, 32u}}) {
+      *w.ask->left = {{}, every, side};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      for (U j = 0; j < 3; ++j) {
+        double was = 0, is = 0, bias = 0, n = 0;
+        U changed = 0;
+        for (U y = 0; y < 540; ++y)
+          for (U x = 0; x < 960; ++x) {
+            const std::size_t at = std::size_t(y) * 960 + x;
+            if (!w.ask->left->asked(x, y)) changed += w.seen[at].arrives[j] != whole[at].arrives[j];
+            else was += std::abs(whole[at].arrives[j] - whole[at].arrived[j]), is += std::abs(w.seen[at].arrives[j] - w.seen[at].arrived[j]), bias += w.seen[at].arrives[j] - w.seen[at].arrived[j], ++n;
+          }
+        std::printf("[shadows] heap %u, one in %u of %u pixels, lamp %u: %.4f off, %+.5f on the whole, asked whole %.4f\n", scene, every, side, j, is / n, bias / n, was / n);
+        EXPECT_EQ(changed, 0u);
+        EXPECT_LT(is / n, 1.15 * was / n + 2e-4);
+        EXPECT_LT(std::abs(bias / n), .002);
+      }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // The same heap, whose five lamps are for some of it each, at their own nodes and over the shutter: as near what many rays find
 // as if they were for all.
 TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
