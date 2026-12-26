@@ -61,7 +61,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve, stale
-from . import moments, moves, stepped, trails
+from . import moments, moves, rests, stepped, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
@@ -1986,10 +1986,14 @@ class Compiler(PresenceMixin):
             f"{type(self.current).__name__} cannot apply only part of {_name(c.node)}'s transform about a pivot. "
             "Use suspend_mobject_updating=True or separate the edits in a Sequential")
 
-    def change(self, c: Change, interval) -> None:
+    def change(self, c: Change, interval, *, known: bool = False):
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
-        where it suspends a followed property."""
+        where it suspends a followed property. One that goes on after it, or takes over what does, waits
+        until who else writes the property is `known` (`rests.write`), which is given its clip."""
+        if not known and (c.goes_on is not None or c.takes):
+            self._go_on.append((self.current, c, interval))
+            return
         node = c.node
         if _draws_nothing(node):
             return
@@ -2037,6 +2041,8 @@ class Compiler(PresenceMixin):
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
+        if c.goes_on is not None and mode is _Write.PERSIST:
+            c = replace(c, value=c.goes_on.value)
 
         finish = c.finish
 
@@ -2059,6 +2065,7 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
+        clip = None
         if inside:
             self.maps.record(self, c, interval, fn, mode.name)
             self.bound[id(node), c.prop] = self.bound.get((id(node), c.prop), 0) + 1
@@ -2069,6 +2076,7 @@ class Compiler(PresenceMixin):
         if c.prop in TRANSFORM:
             self.moves.record(self, c, interval, None if inside else clip, edit, None if mode is _Write.PERSIST else mode.name)
         self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
+        return clip
 
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
@@ -2256,13 +2264,6 @@ class Compiler(PresenceMixin):
                            else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
                            begin=None if additive else _tween_at(clip.start, clip.end, kw.get("rate"), prop, 0.0))
         return clip
-
-    def adds(self, node: Node, prop: str, fn, *, during) -> None:
-        """Adds `fn(seconds)` to what `node.prop` is by then, whoever writes it, over `during`: what of an animation comes to rest after
-        its end."""
-        self._touch(node)
-        self.authors.setdefault((id(node), prop), []).append(self.current)
-        self._exprs(node.follow(prop, fn, during=during, additive=True, release=True, site=self.current.site))
 
     def spring(self, node: Node, prop: str, **kw):
         if _draws_nothing(node):
@@ -3014,6 +3015,7 @@ class Compiler(PresenceMixin):
         self.__dict__["_leaves_emitting"] = True  # `live` is declared before this
         self.suspending = [pair for _, pair in self._suspending()]
         self._covered_holds: set[tuple] = set()  # (node id, property, holding item id) supplied by a writer
+        self._go_on: list = []  # (animation, change, interval): what goes on after its animation, or takes over what does
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
@@ -3030,12 +3032,13 @@ class Compiler(PresenceMixin):
             for c in changes[id(a)]:
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
-                                    destination=None), iv)
+                                    destination=None, goes_on=g.member_goes_on(k, span, c)), iv)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
             a._write_clips(self, iv)
+        rests.write(self, self._go_on)
         self.current = None
 
 

@@ -38,7 +38,7 @@ class Sees(Posed):
 
     @property
     def _ACTS(self) -> dict:
-        long = {...: BY_HOW_FAR, **self._change()} if len(self._controls.skeleton.rest) > 1 else {}
+        long = {...: BY_HOW_FAR} if len(self._controls.skeleton.rest) > 1 else {}
         if self._looks() is None:
             return {**Posed._ACTS, "within": long}
         whole = self._controls.sees

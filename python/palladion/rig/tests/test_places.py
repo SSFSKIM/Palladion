@@ -38,6 +38,15 @@ def test_a_hand_is_at_its_places_on_their_moments(pld_ir, tmp_path) -> None:  # 
     assert 3.45 < max(y for _, y in palm[10:21]) < 3.7  # it goes in an arc, and not over the head
 
 
+def test_a_hand_is_at_the_one_place_of_an_act_from_its_start(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=20), girl()
+    s.add(g)
+    hand, = watched(s, g["left hand"])
+    s.play(P.Act(g, {0: {"left hand": {"at": (1.4, 2.6)}}, .5: {"left shoulder": .3}}))
+    s.wait(.5)
+    assert np.allclose([place(r, hand) for r in values(s, tmp_path, pld_ir)], (1.4, 2.6), atol=.02)
+
+
 def test_one_frame_of_it_is_the_films() -> None:
     g = girl()
     s = P.Scene(fps=10)

@@ -527,6 +527,7 @@ class VMobject(VectorFamily, Mobject):
     def _take_in(self, A: np.ndarray) -> None:
         if A is not self._pts:
             self._learn(A, mixes_z=True)
+            self._paint_by = linear_of(self.node)
             self._pts = A
             self._clear_transform()
             self._lower_to_node()
@@ -740,7 +741,11 @@ class VMobject(VectorFamily, Mobject):
             out[i] = list(r)
         return out.view(Vector)
 
+    #: By what linear map the points have just been moved, where the edit knows it, for a paint that goes along: those of a line don't tell.
+    _paint_by = None
+
     def _lower_to_node(self) -> None:
+        by = self.__dict__.pop("_paint_by", None)
         if "_unlowered" in self.__dict__:
             return
         _guard_edit(self)
@@ -756,7 +761,7 @@ class VMobject(VectorFamily, Mobject):
         if old is not None:
             from palladion.paint.node import carried
 
-            carried(node, old)
+            carried(node, old, by)
 
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
@@ -907,6 +912,7 @@ class VMobject(VectorFamily, Mobject):
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = np.identity(3)
         if v.dtype != object and self._T == _NONE3:
             if self._pts.dtype == object:
                 self._map_points(map_rows(self._pts, None, v), mixes_z=False)
@@ -928,16 +934,18 @@ class VMobject(VectorFamily, Mobject):
         if self._in_layout() and L is not None:
             node = self.node
             P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
+            by = L @ linear_of(node)
             # about the shape's own origin; computed whole before anything is written
             P = map_rows(P, L) if objects else func(P.astype(float))
             T = tuple(affine_vector(L, list(node.base("translation")), about))
             self._learn(P, mixes_z=True)
             node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
-            self._pts = P
+            self._pts, self._paint_by = P, by
             node.translation = T
             self._lower_to_node()
             return
         self._fold()
+        self._paint_by = L
         if objects and L is not None:
             # An expression path: its points by object arithmetic, the about-point and the
             # translation through the translation (whose constant part folds into the points).

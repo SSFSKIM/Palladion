@@ -188,6 +188,8 @@ Found while time of its own was tested (2026-12-25) and while heads were put on 
 | A layer's loop that starts again inside an open shutter | Smeared between its last and its first pose | One frame a round; needs the shutter cut in two |
 | `at_distance` in a second scene made after a first one was played | Counts from the first one's plays | One scene a script is usual |
 | A head drawn in one with its short neck, turned some 50 degrees against it (`old`, `sneaky`) | A hole of about 10 by 6 pixels at 4K under the chin | At the deepest turn only; with a neck and shoulders painted by themselves (`body=`) there is none |
+| `set_motion_blur` of one thing in a layer that moves and has a time of its own, is skewed, is placed by a row or a grid, or stands where something in it does | What is beside it in that layer is smeared by the layer's way | It would have to be led out of coordinates that are had at two times at once; a group round the layer that moves in its place has it right |
+| Two things with different `set_motion_blur` angles in one layer with a time of its own | Refused by name | The layer's time is said once for all it holds |
 | The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
 | `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 

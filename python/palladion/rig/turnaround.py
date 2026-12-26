@@ -313,8 +313,8 @@ def _meets(seen: tuple) -> np.ndarray:
     out = np.zeros((len(ROUND), len(seen), len(MOVED), 2))
     for i, j, half in _neighbours(seen):
         a, b = seen[i], seen[j]
-        seen_in = lambda s: {n for n in MOVED if s.own(n) in s.view._shows}  # noqa: E731
-        if not 0 < half <= APART / 2 or not (both := seen_in(a) & seen_in(b)):
+        both = [n for n in MOVED if all(s.own(n) in s.view._shows for s in (a, b))]  # in one order, by which their mean is rounded
+        if not 0 < half <= APART / 2 or not both:
             continue
         off = {n: (b.place(n, a.at + half) - a.place(n, a.at + half)) / 2 for n in MOVED if all(s.own(n) in s.view._middle for s in (a, b))}
         off["whole"] = whole = np.mean([off[n] for n in both], axis=0)

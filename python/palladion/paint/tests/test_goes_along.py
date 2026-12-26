@@ -133,6 +133,53 @@ def test_a_paint_goes_where_its_shape_is_put(paint, build, move) -> None:
     assert np.allclose(now, corners @ np.reshape(m[:4], (2, 2)) + m[4:], atol=1e-6)
 
 
+def a_line(paint):
+    s = P.Line((1, 0, 0), (2, .7, 0), stroke_color=paint, stroke_width=50)
+    return s, s
+
+
+def a_line_painted_later(paint):
+    s = P.VMobject(stroke_width=50).set_points_as_corners([(1, 0, 0), (1.4, .28, 0), (2, .7, 0)]).set_stroke(paint)
+    return s, P.VGroup(s)
+
+
+def a_line_by_a_value(paint):
+    s = P.Line((1, 0, 0), (P.ValueTracker(2).value, .7, 0), stroke_color=paint, stroke_width=50)
+    return s, s
+
+
+@pytest.mark.parametrize("move", [*MOVES, "flipped the other way", "turned in space", "wider"])
+@pytest.mark.parametrize("build", [a_line, a_line_painted_later, a_line_by_a_value])
+@pytest.mark.parametrize("paint", [p for p in PAINTS if "over the" not in p and "so many" not in p])
+def test_a_paint_goes_with_a_line_as_with_what_has_a_width(paint, build, move) -> None:
+    """The points of a line don't tell what becomes of what is beside it: a shape of the same box does."""
+    move = {**MOVES, "flipped the other way": lambda m: m.flip(P.RIGHT), "turned in space": lambda m: m.rotate(.5, axis=P.UP + P.RIGHT),
+            "wider": lambda m: m.stretch_to_fit_width(3).stretch(.5, 1)}[move]
+    if build is a_line_by_a_value and paint in ("a picture at a point", "a picture with a size"):
+        pytest.skip("refused by name: its box follows a value")
+    line, whole = build(PAINTS[paint]())
+    box = P.Polygon((1, 0, 0), (2, 0, 0), (2, .7, 0), (1, .7, 0), fill_opacity=1, stroke_width=0)
+    use, before = line.node.stroke_paint, on._outline(box.node.points)
+    corners = np.array([[0, 0], [1, 0], [0, 1]]) @ np.reshape((p := use.placed(line.node))[:4], (2, 2)) + p[4:]
+    move(whole), move(box)
+    back, p = on._scene_from_local(line.node), line.node.stroke_paint.placed(line.node)
+    now = (np.array([[0, 0], [1, 0], [0, 1]]) @ np.reshape(p[:4], (2, 2)) + p[4:]) @ np.reshape(back[:4], (2, 2)) + back[4:]
+    of = on._scene_from_local(box.node)
+    m = on.affine(before, on._outline(box.node.points) @ np.reshape(of[:4], (2, 2)) + of[4:])
+    assert np.allclose(now, corners @ np.reshape(m[:4], (2, 2)) + m[4:], atol=1e-6)
+
+
+@pytest.mark.parametrize("move, size, at", [
+    (lambda m: m.flip(P.UP), (-1, 1), (-.2, .1)), (lambda m: m.flip(P.RIGHT), (1, -1), (.2, -.1)), (lambda m: m.stretch(2, 0), (2, 1), (.4, .1)),
+    (lambda m: m.stretch(2, 1), (1, 2), (.2, .2)), (lambda m: m.scale(2), (2, 2), (.4, .2)), (lambda m: m.rotate(P.PI), (-1, -1), (-.2, -.1)),
+    (lambda m: m.apply_matrix([[1, .5], [0, 1]]), (1, 1), (.25, .1))])
+def test_the_paint_of_a_level_line(move, size, at) -> None:
+    line = P.Line(P.LEFT, P.RIGHT, stroke_color=P.ImagePaint(PICTURE, width=1, at=(.2, .1, 0)), stroke_width=50)
+    move(line)
+    p = line.node.stroke_paint.placed(line.node)
+    assert np.allclose((p[0], p[3]), size) and np.allclose(p[4:], at)
+
+
 @pytest.mark.parametrize("build", BUILDS)
 @pytest.mark.parametrize("paint", ["a picture at a point, with a size", "a gradient between two points", "a gradient about a point"])
 def test_a_place_is_one_of_the_scene_as_the_shape_stands_when_it_is_said(paint, build) -> None:
