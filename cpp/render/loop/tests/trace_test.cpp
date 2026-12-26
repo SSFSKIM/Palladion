@@ -2074,12 +2074,13 @@ EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t p
 struct HostRig {
   struct Made {
     std::size_t producers = 0, hosted = 0;
-    bool retry = false;
+    bool retry = false, ahead = false;  // ... and no picture: made ahead of the frames
   };
   std::mutex m;
   std::map<JobId, std::vector<Made>> made;
   std::atomic<bool> overflow{false};
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
+  std::size_t ahead = 0;     // ... and that are made ahead of the frames (graph::Form::ahead)
   Rig r;
   explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
                    std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {},
@@ -2090,7 +2091,7 @@ struct HostRig {
       o.core.mutation = mutation;
       o.publishAll = publishAll;
       o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
-        Made n{.retry = retry};
+        Made n{.retry = retry, .ahead = i.only.has_value()};
         for (const graph::Unit& u : i.units)
           (u.kind == graph::Unit::Kind::Producer ? n.producers : n.hosted) += u.products.size();
         std::lock_guard l(m);
@@ -2105,13 +2106,15 @@ struct HostRig {
     r.gpu->start();
   }
   // An edit whose products no other has made (`epoch`), or the same frame as an earlier one's.
-  void add(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
+  void add(JobId id, std::uint64_t epoch, Class cls = Class::Edit, std::uint32_t positions = 1) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
-    EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
+    EngineJob j = jobAt(r, id, cls, 64, positions, std::min(positions, 3u), sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
     const auto& all = r.plan->products;
     for (std::size_t q = 0; q < std::min(together, all.size()); ++q)
       const_cast<graph::Form*>(j.registry->form(all[q].form))->together = true;
+    for (std::size_t q = 0; q < std::min(ahead, all.size()); ++q)
+      const_cast<graph::Form*>(j.registry->form(all[q].form))->ahead = true;
     r.engine->add(std::move(j));
   }
   std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
@@ -2126,6 +2129,30 @@ struct HostRig {
     return made[id];
   }
 };
+// A master's products of a form made ahead (graph::Form::ahead) are written by an attempt of their own, all in one unit and
+// each once, and none by a frame. An edit's frame, and a master's of one frame, write their own.
+TEST(TraceLoop, WhatManyFramesReadIsMadeAheadOfThem) {
+  for (const bool overflow : {false, true}) {
+    SCOPED_TRACE(overflow);
+    HostRig h;
+    h.ahead = 1;
+    h.overflow = overflow;
+    h.add(1, 1, Class::Master, 6);
+    std::size_t packs = 0, made = 0, frames = 0;
+    for (const auto& m : h.end(1)) {
+      if (!m.retry) packs += m.ahead, frames += !m.ahead, made += m.ahead ? m.hosted : 0;
+      EXPECT_TRUE(!m.ahead || !m.producers || overflow);
+      if (!m.ahead) EXPECT_LT(m.producers + m.hosted, std::max<std::size_t>(h.r.plan->products.size(), 1));
+    }
+    EXPECT_EQ(packs, 1u);
+    EXPECT_GE(frames, 6u);
+    if (!overflow) EXPECT_EQ(frames, 6u);  // one that overflows is made again
+    EXPECT_GE(made, 1u);
+    EXPECT_EQ(h.r.engine->holding().described, 0u);
+    for (const auto& m : h.run(2, 2)) EXPECT_FALSE(m.ahead);
+    for (const auto& m : h.run(3, 3, Class::Master)) EXPECT_FALSE(m.ahead);
+  }
+}
 TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   HostRig h;
   // The first of its kind, whose sizes nobody knows, has units of its own.

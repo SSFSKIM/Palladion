@@ -210,6 +210,9 @@ struct EngineOptions {
   // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
   // would then wait for the whole of it.
   bool hostProducts = true;
+  // A job of several frames makes the products of forms that ask for it (graph::Form::ahead) ahead of them. Not an edit's, whose
+  // one picture makes what it reads in its own unit.
+  bool makeAhead = true;
   // Tests only: the GPU time that the estimates learn of a submission, at most, in place of what passed until its completion.
   std::uint64_t tookNs = 0;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
@@ -508,6 +511,7 @@ class Engine {
   void failThrown(AttemptId att, const std::string& text);
   // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
   std::string placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const;
+  Core::Turn frameOf(std::uint32_t stream, std::uint32_t pos) const;  // Core::turnOf
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
