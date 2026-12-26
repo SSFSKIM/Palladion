@@ -90,6 +90,8 @@ def test_a_lamp_says_what_it_cannot_shine_through() -> None:
     with pytest.warns(UserWarning, match="nothing here has a fill"):
         P.Lamp((0, 0), through=P.Square())
     with pytest.warns(UserWarning, match="not yet its colours"):
+        P.Lamp((0, 0), through=pane().set_fill("#a02020"))
+    with pytest.warns(UserWarning, match="not yet its colours"):
         P.Lamp((0, 0), through=P.VGroup(pane().set_fill(P.RED), pane().set_fill(P.BLUE)))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -127,14 +129,13 @@ def test_what_capsules_cannot_fill_throws_its_outline(shaded) -> None:
     coat = P.Rectangle(width=6, height=6, fill_opacity=1)
     ball, star = P.Circle(.6, fill_opacity=1), P.Star(12, outer_radius=1, inner_radius=.3, fill_opacity=1)
     ball.shift(2.6 * P.LEFT + P.UP)
-    man = P.VGroup(coat, ball, star)
-    man.set_light(lamp, casts=[ball, star])
+    P.VGroup(coat, ball).set_light(lamp, casts=[ball, star])  # the star is not lit with it, and in a layer that is cut
     scene = P.Scene()
-    scene.add(man)
+    scene.add(coat, ball, P.Layer(star, clip=P.Square(1.8)).scale(2))
     (casters,) = shaded(scene, coat)
     assert sorted(c.picture is not None for c in casters) == [False, True]
     flat = next(c for c in casters if c.picture is not None)
-    assert flat.lies and flat.height > 0 and flat.lamp is None
+    assert flat.lies and flat.lamp is None and abs(flat.height / (module.SHEET_LIES * 4) - 1) < .1
 
 
 def test_a_level_form_is_level() -> None:
@@ -151,6 +152,7 @@ def test_the_lips_shade_what_is_in_a_mouth(shaded) -> None:
     lamp = P.Lamp((0, 3))
     face.set_light(lamp)
     face["teeth"].set_light(share=1)
+    face["tongue"].set_light(share=P.ValueTracker(.5).value)
     scene = P.Scene()
     scene.add(face)
     inside, tongue, teeth = ([c for c in casters if c.inverse] for casters in shaded(scene, face["mouth inside"], face["tongue"], face["teeth"]))
@@ -168,3 +170,36 @@ def test_a_copied_lamp_has_a_window_of_its_own(shaded) -> None:
     (one,), (other,) = shaded(scene, man, twin[0])
     assert one.lamp is lamp._lamp and other.lamp is twin[1]._lamp is not one.lamp and one.node is not other.node
     assert lamp.through.get_center()[1] == 0 and twin[1].through.get_center()[1] == 1
+
+
+def test_a_window_stands_before_a_lamp_that_lies_in_a_group(shaded) -> None:
+    near, far = P.Lamp((1, 0), front=1, through=pane()), P.Lamp(direction=(1, 0, 1), through=pane())
+    man = pane()
+    man.set_light(near, far)
+    scene = P.Scene()
+    scene.add(man, P.Layer(near).scale(2, about_point=(0, 0, 0)), P.Layer(far).rotate(P.PI / 2, about_point=(0, 0, 0)))
+    (a, b), = shaded(scene, man)
+    for at in ((0, 0), (1.3, -.4)):
+        assert np.allclose(throws(a, (2, 0, 2), False, at), at) and np.allclose(throws(b, (0, 1, 1), True, at), at)
+
+
+def test_how_soft_its_edge_is_follows_a_value() -> None:
+    much, man = P.ValueTracker(.3), pane()  # which nothing else brings
+    sun = P.Lamp(direction=(0, 1, 1), behind=pane(), soft=much.value)
+    man.set_light(sun)
+    scene = P.Scene()
+    scene.add(man)
+    scene.play(sun.soft.animate.set_value(1), run_time=1)
+    scene.play(much.animate.set_value(1), run_time=1)
+    for wire in (scene.to_wire(), scene.to_wire(at=.5), scene.to_wire(at=1.5), scene.to_wire()):
+        assert len(wire) > 1000
+
+
+def test_what_is_painted_over_a_hollow_is_in_it(shaded) -> None:
+    lamp = P.Lamp((0, 3))
+    spoon, niche = P.Circle(.3, fill_opacity=1, z_index=2), P.Square(2, color=P.BLUE, fill_opacity=1)
+    P.VGroup(spoon, niche).set_light(lamp, form={P.BLUE: P.Hollow(.8)}, shadow=0)
+    scene = P.Scene()
+    scene.add(P.Layer(spoon, niche, clip=P.Square(1.9)))
+    own, inside = shaded(scene, niche, spoon)
+    assert len(own) == 1 and own == inside

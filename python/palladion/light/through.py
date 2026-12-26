@@ -17,6 +17,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number
 from palladion.mobject.handle import Mobject
 from palladion.mobject.layer import Layer
+from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import is_expr
 from palladion.paint import node as _paint
 from palladion.rig.points import Place
@@ -27,16 +28,16 @@ from . import form as F
 SOFT = .12
 
 
-def screens(through, behind, away, soft, high) -> tuple[_Screen, ...]:
-    """What a lamp shines through and past, `high` the third number of the direction of one far away."""
-    out = tuple(_Screen(what, word, away, soft) for word, what in (("through", through), ("behind", behind)) if what is not None)
+def screens(through, behind, away, soft, high) -> tuple[tuple[_Screen, ...], ValueTracker | None]:
+    """What a lamp shines through and past, and how soft the edge of its light is; `high` the third number of the direction of one far away."""
+    out = tuple(_Screen(what, word, away) for word, what in (("through", through), ("behind", behind)) if what is not None)
     if not out and (away is not None or soft is not None):
         raise ValueError("away= and soft= are said of what a lamp shines `through=` or `behind=`")
     if out and high is not None and not is_expr(high) and high <= 0:
         raise ValueError("what a lamp shines through stands before the picture: say a direction from there, its third number above 0")
     if through is not None:
         _asked(through)
-    return out
+    return out, ValueTracker(SOFT if soft is None else _number("how soft its edge is", soft)) if out else None
 
 
 def _asked(through) -> None:
@@ -47,14 +48,14 @@ def _asked(through) -> None:
     if shapes and all(_empty(m.node) for m in shapes):
         warnings.warn_explicit("through=: nothing here has a fill, so light comes through its lines alone: `P.Square(fill_opacity=1)` is a pane", UserWarning, *call_site())
     colours = {tuple(round(v, 2) for v in c) for m in shapes if not _empty(m.node) and (c := _colour_of(m.node.base("fill_color")))}
-    if len(colours) > 1:
+    if len(colours) > 1 or any(max(c) - min(c) > .02 for c in colours):
         warnings.warn_explicit("through=: how much this covers counts, and not yet its colours: the light keeps the lamp's own", UserWarning, *call_site())
 
 
 class _Screen(Layer):
     """What stands before a lamp: drawn for its picture alone, which takes that lamp from all that it lights."""
 
-    def __init__(self, what, word: str, away, soft):
+    def __init__(self, what, word: str, away):
         if not isinstance(what, Mobject):
             raise TypeError(f"a lamp shines {word} something drawn, not {what!r}")
         if what.node is not None and what.node.parent is not None or isinstance(what, Place):
@@ -66,7 +67,6 @@ class _Screen(Layer):
         self.away = None if away is None else _number("how far away it stands", away)
         if is_expr(self.away):
             raise NotImplementedError("how far away it stands doesn't change: the lamp moves, or what is given does")
-        self.soft = SOFT if soft is None else _number("how soft its edge is", soft)
 
 
 class Stood:
@@ -78,9 +78,10 @@ class Stood:
         points = screen.get_all_points()[:, :2]
         points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
         x, y, z = (as_it_begins(v) if isinstance(v, Expr) else float(v) for v in lamp._lamp.base("translation"))
+        a, b, c, d, e, f = _paint._scene_from_local(lamp.node)  # as the engine has a lamp stand in what holds it
+        x, y, z = a * x + c * y, b * x + d * y, z * abs(a * d - b * c) ** .5
         if not lamp.far:
-            a, b, c, d, e, f = _paint._scene_from_local(lamp.node)
-            x, y = a * x + c * y + e, b * x + d * y + f
+            x, y = x + e, y + f
         if z <= 0:
             raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
         if lamp.far:
@@ -93,7 +94,7 @@ class Stood:
             self.size = 1 - self.away / z
             self.at = x * (1 - self.size), y * (1 - self.size)
         self.root, self.lamp, self.screen, self.made = root, lamp, screen, {}
-        self.soft = screen.soft * _thick(points, screen) / 2  # a Gaussian's width
+        self.soft = lamp.soft.value * _thick(points, screen) / 2  # a Gaussian's width
 
     def takes(self, high: float) -> FormCaster:
         """What takes the light from something `high` over the page: the farther that is from the screen, the softer the light's edge is on it."""
