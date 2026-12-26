@@ -1,7 +1,9 @@
 """Jobs on a machine with a card: a folder each, found by its name, and a worker that takes them one after another.
 
     python3 jobs.py put <root> <id>       a tar on standard input: job.json and in/<n>; whole, or not at all
-    python3 jobs.py state <root> <id>     {"state": "queued" | "running" | "done" | "absent", ...}; keeps a worker going
+    python3 jobs.py state <root> <id> [lane]    {"state": "queued" | "running" | "done" | "absent", ...}; keeps a worker
+                                          going. A lane told anew (JSON) is that of a job which nobody has begun, and
+                                          this code makes it
     python3 jobs.py find <root> <id>      the same; one that isn't there never will be from now on
     python3 jobs.py get <root> <id>       a tar of what came out, on standard output
     python3 jobs.py drop <root> <id>      its result is kept elsewhere: the folder goes
@@ -117,7 +119,7 @@ class Jobs:
                 shutil.rmtree(part, ignore_errors=True)
         return self.state(name)
 
-    def state(self, name: str, *, give_up: bool = False) -> dict:
+    def state(self, name: str, *, give_up: bool = False, lane: dict | None = None) -> dict:
         folder = self.folder(name)
         if not folder.exists():
             if not give_up:
@@ -134,6 +136,10 @@ class Jobs:
             return {"state": "absent"}
         if (done := read(folder / "done.json")) is not None:
             return {"state": "done", **done}
+        job = read(folder / "job.json")
+        now = {**job, "code": HERE.name, "lane": lane}
+        if lane is not None and now != job and not (folder / "taken.json").exists():
+            write(folder / "job.json", now)
         self.keep_going(folder)
         if (done := read(folder / "done.json")) is not None:
             return {"state": "done", **done}
@@ -319,7 +325,7 @@ def lost(folder: Path, taken: dict) -> float:
 
 
 def finish(folder: Path, *, ok: bool, seconds: float, reason: str = "", files=(), own: float = 0.0, card_mb: int = 0) -> None:
-    write(folder / "done.json", {"ok": ok, "reason": reason, "seconds": round(seconds, 1), "own": round(own, 1),
+    write(folder / "done.json", {"ok": ok, "code": read(folder / "job.json")["code"], "reason": reason, "seconds": round(seconds, 1), "own": round(own, 1),
                                  "card_mb": card_mb, "files": list(files)})
 
 
@@ -373,8 +379,14 @@ def main(argv: list[str]) -> None:
         return jobs.work(argv[2], float(argv[3]), float(argv[4]), float(argv[5]))
     if verb == "get":
         return jobs.get(argv[2], sys.stdout.buffer)
-    said = (jobs.put(argv[2], sys.stdin.buffer) if verb == "put" else jobs.state(argv[2]) if verb == "state"
-            else jobs.state(argv[2], give_up=True) if verb == "find" else jobs.drop(argv[2]) if verb == "drop" else jobs.about())
+    if verb == "put":
+        said = jobs.put(argv[2], sys.stdin.buffer)
+    elif verb == "about":
+        said = jobs.about()
+    elif verb == "drop":
+        said = jobs.drop(argv[2])
+    else:
+        said = jobs.state(argv[2], give_up=verb == "find", lane=json.loads(argv[3]) if len(argv) > 3 else None)
     print(json.dumps(said))
 
 

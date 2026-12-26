@@ -110,7 +110,7 @@ class Model(NamedTuple):
 MODELS = {
     "flux-2-klein-4b": Model("image", ("flux-2-klein-4b", "qwen3-4b", "flux2-vae"), "comfyui", 30, 600),
     "pixal3d": Model("mesh", ("pixal3d", "dino-v3-l", "trellis-2-shape", "trellis-2-texture", "birefnet"), "comfyui", 240, 1500),
-    "skintokens": Model("skeleton", ("skintokens", "skintokens-vae", "qwen3-0.6b-shape", "qwen3-0.6b-saying"), "skintokens-code", 60, 600),
+    "skintokens": Model("skeleton", ("skintokens", "skintokens-vae", "qwen3-0.6b-shape", "qwen3-0.6b-saying"), "skintokens-code", 60, 3600),
 }
 
 

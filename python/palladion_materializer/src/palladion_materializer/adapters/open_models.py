@@ -84,8 +84,8 @@ class Machine:
             raise Unreachable(f"{program} {words[0] if words else ''}: {_said(proc)}")
         return proc.stdout or b""
 
-    def job(self, verb: str, name: str, data: bytes | None = None) -> dict:
-        reply = self.call("jobs.py", verb, self.folder(), shlex.quote(name), data=data)
+    def job(self, verb: str, name: str, *more: str, data: bytes | None = None) -> dict:
+        reply = self.call("jobs.py", verb, self.folder(), shlex.quote(name), *map(shlex.quote, more), data=data)
         try:
             return json.loads(reply)
         except ValueError:
@@ -119,15 +119,19 @@ class OpenModels:
     def reserve_estimate(self, call: Call) -> Cost:
         return self._cost(MODELS[call.model].usual_s)
 
+    def lane(self, kind: str) -> dict:
+        lane = self.config.lane(kind)
+        return {"name": lane.name, "run": lane.run, "minutes": lane.minutes, "idle_s": self.config.idle_s, "card_gb": lane.card_gb}
+
     def job(self, call: Call, digests: list[str]) -> dict:
         """What the machine is told of a call."""
-        model, lane = MODELS[call.model], self.config.lane(call.kind)
+        model = MODELS[call.model]
         spec = {k: v for k, v in call.spec.items() if k not in ("provider", "model")}
         # A call without a seed is another take each time, and the same one when it is begun again.
         seed = spec.get("seed", int(hashlib.sha256(call.client_request_id.encode()).hexdigest()[:12], 16))
         return {"model": call.model, "spec": spec, "seed": seed, "code": self.machine.code,
                 "inputs": [{"role": i.role, "sha256": d} for i, d in zip(call.inputs, digests)],
-                "lane": {"name": lane.name, "run": lane.run, "minutes": lane.minutes, "idle_s": self.config.idle_s, "card_gb": lane.card_gb},
+                "lane": self.lane(call.kind),
                 "usual_s": model.usual_s, "most_s": model.most_s,
                 **({"size": output_size(OPEN[PROVIDER, call.model], call.spec, call.rendition)} if call.kind == "image" else {})}
 
@@ -147,26 +151,24 @@ class OpenModels:
                 tar.addfile(info, io.BytesIO(data))
         faults.point("card:before-send")
         try:
-            state = self.machine.job("put", call.client_request_id, out.getvalue())
+            state = self.machine.job("put", call.client_request_id, data=out.getvalue())
         except Unreachable as e:
             raise OutcomeUnknown(str(e)) from None
         faults.point("card:sent")
         if state["state"] == "absent":
             raise NotCreated("it had been given up there before it arrived")
-        return json.dumps({"job": call.client_request_id, "code": self.machine.code}).encode()
+        return json.dumps({"job": call.client_request_id}).encode()
 
     def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
         name = view.call.client_request_id
         ids = {"job": name}
-        try:
-            ids["code"] = json.loads(view.journal)["code"]
-        except (TypeError, ValueError, KeyError):  # it was found again without its reply
-            pass
-        state = self.machine.job("state", name)
+        # The queue's command line may have been changed here while the job waited: it follows.
+        state = self.machine.job("state", name, json.dumps(self.lane(view.call.kind)))
         if state["state"] == "absent":
             return Ambiguous("the machine has no such job any more")
         if state["state"] != "done":
             return Running(ids)
+        ids["code"] = state["code"]
         if not state["ok"]:
             return Failed(state["reason"], ids, self._cost(state["seconds"]))
         return Ready(ids)

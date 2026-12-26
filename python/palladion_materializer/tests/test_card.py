@@ -93,7 +93,7 @@ def test_a_job_whose_asker_was_killed_is_made_once(card, point):
 def test_a_sending_that_was_given_up_begins_nothing_when_it_arrives(card):
     machine = Machine(load_config(card.home).card)
     assert machine.job("find", "pldn-late")["state"] == "absent"
-    assert machine.job("put", "pldn-late", b"")["state"] == "absent"
+    assert machine.job("put", "pldn-late", data=b"")["state"] == "absent"
     assert not (card.folder / "jobs/pldn-late/job.json").exists()
 
 
@@ -151,6 +151,15 @@ def test_a_queue_that_never_starts_the_worker_is_a_failure_and_no_endless_wait(t
     m, lock = card.checkout("a", manifest(picture()))
     got = outcomes(card.materialize(m, lock))["a/picture"]
     assert got["outcome"] == "failed" and "the queue is shut" in got["message"]
+
+
+def test_a_job_that_waits_follows_the_configuration(tmp_path):
+    card = Card(tmp_path, run="sleep 60; false")
+    m, lock = card.checkout("a", manifest(picture()))
+    assert card.materialize(m, lock, faults="SUBMITTED:after-commit=kill").returncode == -9
+    lanes = [{"kinds": ["image"]}, {"kinds": ["mesh", "skeleton"]}]
+    (card.home / "config.json").write_text(json.dumps({"card": {**{k: v for k, v in card.told.items() if k != "run"}, "lanes": lanes}}))
+    assert outcomes(card.materialize(m, lock))["a/picture"]["outcome"] == "candidate"
 
 
 def test_a_machine_that_cant_be_reached_loses_nothing(card):

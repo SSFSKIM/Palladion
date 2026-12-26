@@ -48,13 +48,16 @@ class Comfy:
             "--output-directory", str(root / "out"), "--temp-directory", str(root / "tmp"),
             "--user-directory", str(root / "user"), "--database-url", "sqlite:///:memory:",
         ]
+        environment = dict(os.environ)
         if card_gb:
             has = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                                  capture_output=True, text=True, check=True).stdout.split()
             command += ["--reserve-vram", str(round(float(has[0]) / 1024 - 0.3 - card_gb, 1))]
+            # And what torch would take beyond it is refused there, so whoever shares the card doesn't lose it.
+            environment["PYTORCH_ALLOC_CONF"] = f"per_process_memory_fraction:{card_gb * 1024 / float(has[0]):.3f}"
         self.log = root / "log" / f"comfy-{self.port}.log"
         with open(self.log, "wb") as log:
-            self.server = subprocess.Popen(command, cwd=root / "comfy", stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            self.server = subprocess.Popen(command, cwd=root / "comfy", stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment)
         until = time.monotonic() + 240
         while time.monotonic() < until:
             self._alive()
