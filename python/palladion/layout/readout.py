@@ -7,7 +7,7 @@ placed by, is a box that no value changes.
 
 The room has one source. Its corners are a path of the line's own node that nothing draws
 (`rooms.Room`), so the engine's box of the line, and of whatever holds it, is the room in every read it
-answers (`.live`, `.always`, `.animate`); a read in Python gives the same corners (`_room_now`)."""
+answers (`.live`, `.always`, `.animate`); a read in Python gives the same corners (`_point_groups`)."""
 
 from __future__ import annotations
 
@@ -202,32 +202,36 @@ class Readout(Owner):
             raise ValueError("P.Readout: a part was placed by what another object draws (`.live`), so the room of the "
                              f"line is not known: place the whole line, or that part outside it ({e})") from None
 
-    def _room_now(self) -> np.ndarray:
-        """The room it was made with or edited to, and what a play has moved out of it."""
+    def _moved_out(self) -> bool:
+        """Whether a play has taken a part of it out of the room it was made with or edited to."""
         needed = self._needed()
         if self._still_edited():
             self._room.hold(needed)
-            return needed
         kept = self._room.box
-        return np.concatenate([np.minimum(kept[:2], needed[:2]), np.maximum(kept[2:], needed[2:])])
+        return bool(max(*(kept - needed)[:2], *(needed - kept)[2:]) > 1e-9)
 
     def _line_base(self) -> float:
         return float(self._base)
 
     # Its box is read through these three alike (`plot.regions.MovingRegion` has the contract): the
-    # room's corners, where its node is drawn.
+    # room's corners, where its node is drawn, and what is drawn out of it since a play moved a part by itself.
     def _point_groups(self, anchors: bool) -> list:
-        return frame_of(self).map_groups([(corners(*self._room_now()), (None, None, None))])
+        if self._moved_out():
+            return self._drawn_groups(anchors, placed=True)
+        return frame_of(self).map_groups([(corners(*self._room.box), (None, None, None))])
 
     def _placed_local_groups(self, anchors: bool) -> list:
         return self._point_groups(anchors)
 
     def _base_box(self, which: str):
-        (at, moving), = self._point_groups(which == "anchor")
-        if isinstance(at, Placed):  # turned or sized by a value: only that it has a box is asked of this
-            at = at.points
-        by = np.array([_at_start(v) for v in moving])
-        return (at.min(axis=0) + by).tolist(), (at.max(axis=0) + by).tolist()
+        ends = []
+        for at, moving in self._point_groups(which == "anchor"):
+            if isinstance(at, Placed):  # turned or sized by a value: only that it has a box is asked of this
+                at = at.points
+            if len(at):
+                by = np.array([_at_start(v) for v in moving])
+                ends += [at.min(axis=0) + by, at.max(axis=0) + by]
+        return np.min(ends, axis=0).tolist(), np.max(ends, axis=0).tolist()
 
 
 class _Gaps:
