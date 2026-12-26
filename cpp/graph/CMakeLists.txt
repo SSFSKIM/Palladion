@@ -5,7 +5,7 @@
 set(_pld_graph_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")  # the repository is public
 
 pld_library(pld_graph
-  SOURCES src/types.cpp src/registry.cpp src/preset.cpp src/graph.cpp src/key.cpp src/today.cpp
+  SOURCES src/types.cpp src/registry.cpp src/preset.cpp src/graph.cpp src/key.cpp src/today.cpp src/neighbours.cpp
           src/exec.cpp src/pipelines.cpp src/forms.cpp src/plan.cpp src/instance.cpp
   DEPS pld_exprnodes_layout pld_shapes_layout  # groups.h of both, which link nothing
   PUBLIC_DEPS pld_scene pld_gpu pld_ir)
@@ -46,6 +46,9 @@ pld_graph_test(pld_graph_plan_test SOURCES tests/plan_test.cpp DEPS pld_graph_ex
 pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
   DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# A frame's light shared with the frames beside it.
+pld_graph_test(pld_graph_neighbours_test SOURCES tests/neighbours_test.cpp
+  DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 # Frames of several contexts: what a node of one may read, which of equal nodes is kept, and whose data a work has.
 pld_graph_test(pld_graph_context_test SOURCES tests/context_test.cpp
   DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
