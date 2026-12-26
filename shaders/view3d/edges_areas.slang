@@ -222,7 +222,7 @@ bool narrow(EdgePixel t, Slot e, float3 at) {
 // view that is shaded by its triangles alone, and has nothing in its air.
 bool shadedThere(int2 p, uint2 places, uint id, out uint4 words) {
     words = 0u;
-    if (g.frame->shades == 0u || id == 0u) return false;
+    if ((g.frame->shades & 1u) == 0u || id == 0u) return false;
     const Chunk chunk = chunkOf(g.shaded, id);
     if (hasImages(chunk.looks)) return false;
     Look d = lookOf(chunk);
@@ -315,6 +315,10 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 [ForceUnroll] for (uint i = 1; i < kSlots; ++i) if (i == j) its = e[i];
                 if (any(its.places != 0u) && its.id != 0u && narrow(t, its, float3(float2(uint2(p) & 7u) + middleOf(its.places), 1.0))) thin |= 1u << j;
             }
+            // What a sample beside a narrow one's shows may be a light of both: engine.surfaces takes the two for one where their normals agree.
+            const uint first = thin;
+            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if ((first >> j & 1u) == 0u && (by >> (4u * j) & 15u) != 0u)
+                [ForceUnroll] for (uint i = 0; i < kSlots; ++i) if ((first >> i & 1u) != 0u && (by >> (4u * i) & 15u) != 0u && e[i].draw == e[j].draw) thin |= 1u << j;
             [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
                 const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
                 if (any(places != 0u)) ++count, more += (by >> (4u * j) & 15u) == 0u || (thin >> j & 1u) != 0u ? 1u : 0u;

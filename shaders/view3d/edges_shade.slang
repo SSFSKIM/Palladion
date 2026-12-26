@@ -60,7 +60,7 @@ bool knownOf(inout Known k) {
     return false;
 }
 float3 lightThere(Known k) { return surfaceLight(litOf(SHADED), k.at, k.q).rgb; }
-float3 lightAt(Piece t, float2 at, Known k) {
+float3 lightAt(Piece t, float2 at, Known k, float apart) {
     Lit* lit = litOf(SHADED);
     const float3 world = t.place.point(t.t.point(t.t.shares(at, pictureSize())));
     Surface f = k.at;
@@ -70,14 +70,16 @@ float3 lightAt(Piece t, float2 at, Known k) {
     Look d;
     bool leans, alone;
     float open;
-    const Scattering s = scatteringOf(lit, f, k.q, d, leans, open, alone);
+    Scattering s = scatteringOf(lit, f, k.q, d, leans, open, alone);
+    s.width = widthInPixel(s.width, apart, 0.0);
+    if (g.frame->shades >> 8u == 6u) { const AllArrives all_ = {}; return litLight(lit, s, SHADED->step[0].env.rgb, open, all_); }
     if (alone) return lightThere(k);  // its shader has said its light, or its picture
     const ArrivesAt arriving = { lit->shares, k.at, k.q, true };  // of the light from all round as much as one that faces this way would have
     return litLight(lit, s, SHADED->step[0].env.rgb, open, arriving);
 }
 #else
 bool knownOf(inout Known k) { return true; }
-float3 lightAt(Piece t, float2 at, Known k) {
+float3 lightAt(Piece t, float2 at, Known k, float apart) {
     Look d = lookOf(t.chunk);
     d.meta.y = t.place.mirrored ? 1u : 0u;
     const float3 w = max(t.t.shares(at, pictureSize()), 0.0), on = t.t.point(w / (w.x + w.y + w.z));
@@ -85,6 +87,8 @@ float3 lightAt(Piece t, float2 at, Known k) {
     float3 normal = t.normalAt(at), leant;
     if (hasImages(t.chunk.looks) && wearImages(d, t.place, SHADED->draws, t.t, at, pictureSize(), leant)) normal = leant;
     holdMaterial(d);
+    const float rough = d.emission.w * d.emission.w;
+    d.emission.w = sqrt(sqrt(min(rough * rough + min(apart, 0.18), 1.0)));  // as widthInPixel's
     return sceneRadiance<kLightsDynamic>(d, t.place.point(on), normal, t.t.front);
 }
 float3 lightThere(Known k) { uint id[4]; seenAt(k.q, id); return triangleColour(id[k.sample], k.q).rgb; }
@@ -143,20 +147,34 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         const float2 fast = float2(cos(turn), sin(turn));
         uint2 part[4] = { its, uint2(0u), uint2(0u), uint2(0u) };
         uint parts = 1u;
+        float turns = 0.0;
         const uint2 high = further(its, fast), low = its & ~high;
-        if (any(high != 0u) && any(low != 0u) && members <= kMost / 4u) {
-            const float turns = distance(one.normalAt(float2(p) + middleOf(high)), one.normalAt(float2(p) + middleOf(low)));
+        if (any(high != 0u) && any(low != 0u)) turns = distance(one.normalAt(float2(p) + middleOf(high)), one.normalAt(float2(p) + middleOf(low)));
+        if (members <= kMost / 4u) {
             if (turns > kTurns) part[0] = low, part[1] = high, parts = 2u;
             if (turns > kTurnsMore) part[1] = further(low, fast), part[0] = low & ~part[1], part[3] = further(high, fast), part[2] = high & ~part[3], parts = 4u;
         }
+        // A highlight narrower than a part's share of the turn would fall between two places or on one, and flicker along a bevel: it's as wide
+        // as the part's normals lie apart.
+        const float each = 2.0 * turns / float(parts);
         for (uint i = 0; i < parts; ++i) {
             const uint has = count2(part[i]);
             if (has == 0u) continue;
-            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), known), weighs += float(has);
+            sum += float(has) * lightAt(one, float2(p) + middleOf(part[i]), known, each * each / 6.0), weighs += float(has);
         }
     }
     if (weighs <= 0.0) return;
     float3 light = sum / weighs;
+    const uint trial = g.frame->shades >> 8u;
+    if (trial == 1u) light = float3(members, every, weighs) / 64.0;
+    if (trial == 2u) light = float3(known.q - p + 2, known.sample) / 8.0;
+#ifdef EDGES_LIT
+    if (trial == 3u) { const LampShares l = litOf(SHADED)->shares; light = float3(lampArrives(l, known.q, known.at, 3u), lampArrives(l, known.q, known.at, 4u), lampArrives(l, known.q, known.at, 5u)); }
+    if (trial == 4u) light = known.at.flat * 0.5 + 0.5;
+    if (trial == 5u) light = float3(known.at.samples, known.at.seen, known.at.index == kFirstSurface ? 1.0 : 0.0) / 16.0;
+#endif
+    if (trial == 7u) light = way * 0.5 + 0.5;
+    if (trial != 0u && trial < 16u && trial != 6u) { *words = uint4(0u, packHalf2(0.0, 1.0), packHalf2(light.x, light.y), packHalf2(light.z, 0.0)); return; }
     const uint4 was = *words;
     // Before which something stands, or which is seen through the air: what is other in the surface's light is so by as much as is seen of it.
     if (was.x != 0u || was.y != packHalf2(0.0, 1.0) || unpackHalf2(was.w).y != 0.0) {
