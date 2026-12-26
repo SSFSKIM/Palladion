@@ -202,7 +202,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   if (!f.view || !posed(f.view->steps)) return false;
   if (!f.scene3) return true;
   const auto& s = *f.scene3;
-  if (!s.sky.steps.empty() || !s.fill.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
+  if (!s.sky.steps.empty() || !s.fill.steps.empty() || !s.sent.light.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
     return false;  // light that changes changes what it falls on, wherever that is
   if (!s.densities.empty()) return false;  // what the air shows anywhere follows from every thing's depth there
   const bool camera = !held(f.view->steps);

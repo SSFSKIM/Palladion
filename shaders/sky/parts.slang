@@ -44,6 +44,12 @@ Opens opensAlong(float3 w) {  // in those axes
     o.b = float4(.77254840 * (w.x * w.x - w.y * w.y), 1.5450968 * w.x * w.y, float2(.64636036 * (5.0 * w.z * w.z - 1.0)) * w.xy);
     return o;
 }
+// By which way a surface gets even light: its normal, less what is shut by where that lies, so that it is the normal where all is
+// open. Told by the functions above to 1 in 40.
+float3 openToward(Opens o, float3 normal) {
+    return mul(float3(.2591 * o.a.yz + .1616 * o.b.zw, .39893 * o.a.x + .35681 * o.a.w), openFrame(normal));
+}
+float evenlyOpen(Opens o) { return .39893 * o.a.x + .22301 * o.a.w; }
 // Eight bytes: the first as a half, which has no sign, and the others over it, seven bits each. Over it, because in a dark
 // room a hundredth of the half sphere is open and all of the light: what isn't told to a hundredth of that shows.
 static const float kOpenWide = 4.6;  // what lets light through along one way has its sums over the first from -2.3 to 2.3

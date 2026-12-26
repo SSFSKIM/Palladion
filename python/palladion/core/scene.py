@@ -1238,6 +1238,8 @@ class _Emitter:
                 fb.SurfaceAddLines(b, lines)
             if not n.casts_shadows:
                 fb.SurfaceAddCastsShadows(b, False)
+            if n.lights_others != 1:
+                fb.SurfaceAddLightsOthers(b, n.lights_others)
             if maps is not None:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
