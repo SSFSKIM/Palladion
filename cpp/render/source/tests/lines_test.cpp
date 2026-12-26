@@ -422,9 +422,10 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
             const double from = p.a == p.b ? 0 : drawn(lo), to = p.a == p.b ? 1 : drawn(hi);
             if (to <= from) continue;
+            const bool ring = p.round && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
             const double u = std::clamp(raw, from, to), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
-            const bool begins = !p.round && lo > 0 || (p.a == p.b) || (!p.round && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
-            const bool ends = !p.round && hi < 1 || (p.a == p.b) || (!p.round && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
+            const bool begins = !ring && lo > 0 || (p.a == p.b) || (!ring && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
+            const bool ends = !ring && hi < 1 || (p.a == p.b) || (!ring && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
             double ex = e[0] - u * d[0], ey = e[1] - u * d[1];
             if (l.cap != S::LineCap::Round && p.a != p.b && raw != u && (raw < from ? begins : ends)) {
               const double len = std::sqrt(q), past = std::fabs(raw - u) * len;
@@ -455,7 +456,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
               const D2 n = way(pieces[first]), m = way(pieces[second]);
               return std::hypot(n[0], n[1]) > .5 && std::hypot(m[0], m[1]) > .5 && std::hypot(n[0] + m[0], n[1] + m[1]) < .02;
             };
-            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (p.round && p.b == pieces[h.from].a)); });
+            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (ring && p.b == pieces[h.from].a)); });
             const bool dot_ = p.a == p.b;
             const double thin = (w / wide) * (dot_ ? w / wide : 1);
             const double opacity = l.opacity * alpha;
@@ -823,6 +824,27 @@ TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   faint.opacity = .4;
   s.strands.push_back(faint);
   EXPECT_LT(against(s, "parts").mean, 4);
+}
+
+/// Closed ones that are there in part, or become whole within the shutter: both of their ends show.
+TEST_F(LinesOnTheGpu, OfRingsThatAreNotWhole) {
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps;
+    for (U k = 0; k < 6; ++k) {
+      Strand l{.px = k < 3 ? 7. : 2.5, .colour = {.95, .85, .2}, .opacity = .5};
+      for (U i = 0; i < 10; ++i) {
+        const double a = 2 * kPi * i / 10 + .3, r = i % 2 ? 20 : 11;
+        l.from.push_back(seen_at(s.shape, 27 + 53 * (k % 3) + r * std::cos(a), 24 + 43 * (k / 3) + r * std::sin(a), 9));
+      }
+      l.closed = true;
+      l.part = {k % 3 == 1 ? .04 : 0, k % 3 == 1 ? 1 : .96};
+      if (k % 3 == 2) steps > 1 ? l.grows = .06 : l.part[1] = 1;
+      l.cap = k == 1 ? S::LineCap::Butt : S::LineCap::Round;
+      s.strands.push_back(l);
+    }
+    EXPECT_LT(against(s, steps == 1 ? "rings" : "rings-motion").mean, 4);
+  }
 }
 
 /// Rings seen almost from the edge, where they turn back within their own width, and a helix from the side.

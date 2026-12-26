@@ -319,7 +319,6 @@ struct Line {
         return a + (b - a) * (min(za, zb) >= near ? inPicture(h, f, za, zb) : f);
     }
 };
-static const float kEndless = 65536.0;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

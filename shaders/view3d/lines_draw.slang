@@ -112,16 +112,9 @@ Piece vsLine(uint vid : SV_VertexID) {
     const float2 sB0 = cutB ? B0 : v2(sb.a0), sB1 = cutB ? B1 : v2(sb.a1), sC0 = cutC ? C0 : v2(sc.a0), sC1 = cutC ? C1 : v2(sc.a1);
     const float2 mv = (B1 + C1 - B0 - C0) * 0.5, still = length(mv) > 0.02 ? normalize(mv) : float2(1.0, 0.0);
     const float whole = max(sb.whole[0], sb.whole[1]);
-    // Of a ring that is there in part, its first end is no joint where its last piece isn't there, and the other way round.
-    bool first = ibefore == i || cutB, last = iafter == inext || cutC;
-    if (closed && i == b.first) {
-        const LineSlid end = lineSlid(h)[b.last];
-        first = first || min(end.arc[0] - sb.whole[0], end.arc[1] - sb.whole[1]) >= 0.0;
-    }
-    if (closed && inext == b.first) {
-        const LineSlid on = lineSlid(h)[iafter];
-        last = last || max(on.arc[0], on.arc[1]) <= 0.0;
-    }
+    // A ring that is there in part has ends of its own, and is not joined where its last row goes on to its first.
+    const bool cut = min(sb.whole[0], sb.whole[1]) < kEndless;
+    const bool first = ibefore == i || cutB || (cut && i == b.first), last = iafter == inext || cutC || (cut && inext == b.first);
     const float2 A = first ? Bm : beside(h, ibefore, ibefore < i ? b.first : i + 1u, false, near, Bm);
     const float2 F = last ? Cm : beside(h, iafter, iafter > inext ? b.last : inext, true, near, Cm);
     float2 um = way(Bm, Cm, float2(0.0));
