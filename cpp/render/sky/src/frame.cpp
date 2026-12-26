@@ -72,7 +72,7 @@ std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t s
   Box all;
   for (const scene::Around::Box& b : d.around->moving) {
     const scene::Draw3& w = d.scene3->draw(b.draw);
-    if (!rays::Casters::blocks(w, true)) continue;
+    if (!rays::Casters::blocks(w)) continue;
     const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
     Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
     for (int a = 0; a < 3; ++a) {
@@ -229,7 +229,7 @@ void put_points(Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, true); });
+  return view3d::takes_of(s, rays::Casters::blocks);
 }
 
 }  // namespace palladion::render::sky

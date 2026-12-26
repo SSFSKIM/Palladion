@@ -21,13 +21,14 @@ add_custom_command(
 # What the engine writes round an author's shader is in the program, and with it the identity of all that decides the
 # code beside the author's text and the compiler: the package's `generator` (package.fbs ShaderBuild).
 set(_modules "${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/rounding.slang"
-             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/material_points.slang")
+             "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/material_points.slang" "${CMAKE_SOURCE_DIR}/shaders/package/palladion/space.slang"
+             "${CMAKE_SOURCE_DIR}/shaders/package/palladion/body.slang" "${CMAKE_SOURCE_DIR}/shaders/graph/palladion/graph/space_rays.slang")
 set(_generator src/wrapper.cpp src/compile.cpp src/spirv.cpp)
 list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
   OUTPUT "${_gen}/modules.cpp"
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/embed.py" "${_gen}/modules.cpp" ${_modules} -- ${_generator}
-  DEPENDS embed.py ${_modules} ${_generator}
+  DEPENDS embed.py ${_modules} ${_generator} "${CMAKE_SOURCE_DIR}/shaders/common/palladion/light_colour.slang"
   COMMENT "the modules a package's shader is compiled with"
   VERBATIM)
 

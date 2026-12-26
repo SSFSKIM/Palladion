@@ -59,7 +59,7 @@ bool whole(const eval::EvaluatedNode& n) {
 std::uint64_t look(const eval::EvaluatedNode& n) {
   if ((n.geometry.kind == K::None && !whole(n)) || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
   if (n.geometry.kind == K::Trail && !n.geometry.last) return 0;  // nothing traced yet
-  const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel;
+  const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel || n.geometry.kind == K::Shape;
   const double width = eval::stroke_width(n);
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
@@ -79,7 +79,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
     static_assert(sizeof n.geometry.resource.bytes == sizeof w);
     std::memcpy(w, n.geometry.resource.bytes.data(), sizeof w);
     for (std::uint64_t v : w) h = mix(h, v);
-    h = mix(mix(h, n.geometry.first), n.geometry.last);
+    h = mix(mix(mix(h, n.geometry.first), n.geometry.last), n.geometry.along);
     if (n.geometry.head) h = mix(mix(h, n.geometry.head_point[0]), n.geometry.head_point[1]);
   }
   return h | 1;
@@ -126,7 +126,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor, P::LampRadius, P::ConeAngle, P::ConeSoftness})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     // What a clip, a mask or a fade does to the picture of everything in its group.

@@ -1,10 +1,12 @@
 // What the images on a surface (package.fbs, SurfaceMap) make of it at a place of the picture: its colour and alpha, its
 // roughness and metalness, the way it faces, how much of the light from all sides arrives, and what it gives off; the
 // lines on it (SurfaceLines); and the colours that its corners have, or that the numbers there stand for. Every path that shades a triangle asks here.
+// The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
 // corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "corners.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
@@ -14,15 +16,18 @@ static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
 struct ImageHead {
-    uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
+    uint uv[2];          // the corners' u and v, in words from `skin`: two sets
     uint tangent;        // likewise four a corner
+    uint color;          // and linear r, g, b and opacity at each corner, or 0
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint lines;          // whether SurfaceLines come after the images
-    uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
-    uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
+    uint* skin;          // what lies on a mesh, whose points may be the frame's own
+    uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
+    uint bits;           // kHead..., and from kHeadStride on how many words those are apart
     float scale, shift;  // which make its place in the colours of it
-    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
 };
+static const uint kHeadLines = 1u;  // SurfaceLines come after the images
+static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
+static const uint kHeadStride = 8u;
 
 struct SurfaceLines {
     float3 color;        // in linear light
@@ -47,9 +52,9 @@ PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
 #endif
 
-PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
+PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
-    uint* at = vertices + h.uv[set] + 2u * i;
+    uint* at = h.skin + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
 PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
@@ -65,9 +70,19 @@ PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
         const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
         return float4(way / max(length(way), 1e-30), side);
     }
-    uint* at = vertices + h.tangent + 4u * i;
+    uint* at = h.skin + h.tangent + 4u * i;
     return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));
 }
+
+// The same of a mesh that has none, whose points are the frame's own: its triangle's, by the rule that a mesh's are made by
+// (python/palladion/core/meshes.py, with_tangents). It is laid across the smooth normal where it is used.
+PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
+    const float2 a = cornerUv(h, t.at.x, set), b = cornerUv(h, t.at.y, set) - a, c = cornerUv(h, t.at.z, set) - a;
+    const float side = b.x * c.y - c.x * b.y < 0.0 ? -1.0 : 1.0;
+    const float3 way = ((t.pb - t.pa) * c.y - (t.pc - t.pa) * b.y) * side;
+    return float4(way / max(length(way), 1e-30), side);
+}
+PER_PIXEL bool hasTangents(ImageHead h) { return h.across != 0u || h.tangent != 0u; }
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
 // s are linear in the place.
@@ -94,8 +109,8 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
-    const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a,
-                 c = cornerUv(head, t.vertices, t.at.z, set) - a;
+    const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a,
+                 c = cornerUv(head, t.at.z, set) - a;
     float3 wx, wy;
     sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
     // A sample stands for a square of half a pixel's side.
@@ -150,21 +165,22 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
-    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+    if ((head.bits & kHeadSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
-        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        d.base.rgb = toLight(d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy)));  // radiance, as it was stated
         return false;
     }
     if (head.value != 0u) {
-        const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
-                                asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const uint apart = head.bits >> kHeadStride;
+        const float3 n = float3(asfloat(t.vertices[head.value + apart * t.at.x]), asfloat(t.vertices[head.value + apart * t.at.y]),
+                                asfloat(t.vertices[head.value + apart * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
         const uint i = min(uint(at), 254u);  // tier1_geometry.slang's colours: 256, four to a record
         d.base.rgb = lerp(draws[d.meta.w + (i >> 2)].mvp[i & 3u].rgb, draws[d.meta.w + (i + 1u >> 2)].mvp[i + 1u & 3u].rgb, at - float(i));
     }
     if (head.color != 0u) {
-        const float4 c = cornerColour(t.vertices + head.color, t.at.x) * w.x + cornerColour(t.vertices + head.color, t.at.y) * w.y +
-                         cornerColour(t.vertices + head.color, t.at.z) * w.z;
+        const float4 c = cornerColour(head.skin + head.color, t.at.x) * w.x + cornerColour(head.skin + head.color, t.at.y) * w.y +
+                         cornerColour(head.skin + head.color, t.at.z) * w.z;
         d.base.rgb *= c.rgb;
         if ((d.meta.x & 1u) != 0u) d.base.a *= c.a;
     }
@@ -175,8 +191,8 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         const SurfaceImage m = *++entry;
         if ((m.bits & 1u) != have) {
             have = m.bits & 1u;
-            const float2 a = cornerUv(head, t.vertices, t.at.x, have), b = cornerUv(head, t.vertices, t.at.y, have) - a,
-                         c = cornerUv(head, t.vertices, t.at.z, have) - a;
+            const float2 a = cornerUv(head, t.at.x, have), b = cornerUv(head, t.at.y, have) - a,
+                         c = cornerUv(head, t.at.z, have) - a;
             uv = a + b * w.y + c * w.z;
             ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         }
@@ -193,10 +209,14 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
-                             e = cornerTangent(head, t.vertices, t.at.z);
+                float4 a;
+                float3 on;
+                if (hasTangents(head)) {
+                    a = cornerTangent(head, t.vertices, t.at.x);
+                    on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+                } else a = triangleTangent(head, t, have), on = a.xyz;
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+                const float3 upright = t.normal(w);
                 const float3 up = normalize(place.normal(upright));
                 float3 along = place.way(on);
                 along -= up * dot(up, along);
@@ -221,14 +241,15 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 break;
             case ImageKind::Emission:
                 d.emission.rgb *= c.rgb;
+                if (emissionTurnsAtPixel(d.meta.x)) d.emission.rgb = toLight(d.emission.rgb);
                 break;
             default: break;
         }
     }
-    if (head.lines != 0u) {  // a formula's, whose u and v are one set
+    if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
         const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
-        const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
-                     c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
+        const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
+                     c = cornerUv(head, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
         // the side that this leads far, they are too close to be seen.
         const float2 at = (a + b * past.y + c * past.z) * l.every + l.from;
@@ -236,5 +257,6 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         const float along = linesCover(at.x, float2(dx.x, dy.x), l.width), across = linesCover(at.y, float2(dx.y, dy.y), l.width);
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
+    if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
     return leans;
 }

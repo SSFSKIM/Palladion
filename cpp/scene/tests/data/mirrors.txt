@@ -56,10 +56,16 @@
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
-frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
+# A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
+# card, as the writer's tier1 does.
+# C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
+# both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
+frame_snapshot.cpp	1302833b28b34999194956d44c9a0661
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
+# N6 read (schema 69): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
+# refuses every Density, so varies.cpp has nothing to follow.
+static_path.cpp	b26ff3342cd22f6f589b36782b563aa3
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -104,8 +110,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+# C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
+# there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
 # C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
-run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
+run_geometry	a28ea36ec72a08adf7adfecb507a3cd9
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

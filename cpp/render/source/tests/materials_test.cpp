@@ -6,11 +6,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <numbers>
 #include <string>
 #include <vector>
 
+#include "block_build.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
@@ -18,6 +21,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -27,6 +31,7 @@ using P = schema::PropertyId;
 using At = schema::ShaderPoint;
 using U = std::uint32_t;
 using eval::test::constant;
+using eval::test::Kind;
 using Surface = schema::SurfaceT;
 using Pictures = std::vector<std::vector<std::uint8_t>>;
 
@@ -83,6 +88,31 @@ struct Painter : IPaintedSurface {
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
+struct Veil : ISurfaceMaterial {
+    struct Params { float3 base; float metal, rough, share; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.base, p.metal, p.rough).withOpacity(p.share); }
+};
+struct Flat : IPaintedSurface {
+    struct Params { float3 ink; float share; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink).withOpacity(p.share); }
+};
+// The same of what arrives at it, by a surface that lets no light through and by one that could.
+struct Reached : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float3 seen(Arriving light) { return float3(light.together.value, light.open.value, 0.2); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(light)); }
+};
+struct ReachedThrough : IPaintedSurface {
+    struct Params { float none; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(Reached.seen(light)).withOpacity(1.0); }
+};
 // Green before a lamp that shines the other way.
 struct Behind : IPaintedSurface {
     struct Params { float least; };
@@ -127,6 +157,23 @@ struct Upright : IPaintedSurface {
         return shown(!inside ? float3(0.0, 0.0, 1.0) : abs(at.sample(p.ramp, p.s).x - uv.y) < 0.05 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0));
     }
 };
+// Tells whether the colour and the value of its mesh's vertices are the ones that `card_mesh` gives them.
+struct Vertices : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = kReadsColor | kReadsValue;
+    static Material eval(Params p, MaterialPoint at) {
+        const float2 uv = at.own.xy / 4.0 + 0.5;
+        // A colour is of 8 bits, linear between the corners.
+        const bool good = all(abs(at.color - float4(uv, 0.5, 1.0)) < 6e-3) && abs(at.value - (3.0 * at.own.x - at.own.y)) < 0.02;
+        return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
+// As a normal map of one colour has it.
+struct Leant : ISurfaceMaterial {
+    struct Params { float3 by; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(float3(0.5, 0.5, 0.5), 0.0, 0.6).withNormal(at.tangentNormal(p.by)); }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -149,13 +196,22 @@ struct Ask {
   U steps = 1, frames = 1;
   std::uint64_t dispatch_ns = 0;
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
+  bool corners = false;  // card_mesh's
+  bool two_views = false;  // a frame of several steps is blurred from two views of it
+  std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
 };
 
-std::vector<std::uint8_t> card_mesh() {
+/// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
+std::vector<std::uint8_t> card_mesh(bool corners = false) {
   schema::MeshDataT m;
   // Two triangles that meet at an edge and lean from each other, of one side each.
   m.positions = {-2, -2, 0, 2, -2, 0.4, 2, 2, 0, -2, 2, 0.4};
   m.indices = {0, 1, 2, 0, 2, 3};
+  for (int k = 0; corners && k < 4; ++k) {
+    const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
+    for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) m.colors.push_back(float(c));
+    m.values.push_back(float(3 * x - y));
+  }
   for (int k = 0; k < 4; ++k) m.uvs.push_back((m.positions[3 * k] + 2) / 4), m.uvs.push_back((m.positions[3 * k + 1] + 2) / 4);
   flatbuffers::FlatBufferBuilder b;
   b.ForceDefaults(true);
@@ -178,7 +234,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
   const auto x = u * 4.0 - 2.0, y = v * 2.0 - 2.0;
   const U hills = s.surface(0, x, y, eval::sin(x * 3.0) * eval::sin(y * 2.0) * 0.2, 40);
   const U card = s.mesh(0);
-  s.resources.back() = card_mesh();
+  s.resources.back() = card_mesh(ask.corners);
   const auto place = [&](U n, double angle, double size, std::vector<double> at, const Look& look, bool formula) {
     s.base(n, P::Rotation, constant({0, 0, std::sin(angle / 2), std::cos(angle / 2)}));
     s.base(n, P::Scale, constant({size, size, size}));
@@ -209,7 +265,16 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
   if (ask.more) ask.more(s, hills, card);
   ir::Diagnostics d;
   std::shared_ptr<const scene::OpenedScene> out;
-  if (auto package = daemon::jobs::build_package(s.wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
+  daemon::jobs::BuildOptions options;
+  if (ask.blobs) {  // the build looks for them in a store
+    options.blob_root = std::filesystem::path(::testing::TempDir()) / "palladion_materials_blobs";
+    for (const auto& [name, bytes] : ask.blobs->all) {
+      const auto folder = options.blob_root / "sha256" / name.hex().substr(0, 2);
+      std::filesystem::create_directories(folder);
+      std::ofstream(folder / name.hex(), std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
+  }
+  if (auto package = daemon::jobs::build_package(s.wire(), d, options)) out = scene::OpenedScene::open(std::move(package->file), d);
   EXPECT_TRUE(out) << eval::test::messages(d);
   return out;
 }
@@ -217,7 +282,9 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
 class Materials : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    device = gpu::testkit::open().release();
+    gpu::DeviceOptions options = gpu::testkit::options();
+    options.rays = true;  // for the shadows, where it has them
+    device = gpu::testkit::open(options).release();
   }
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
@@ -227,13 +294,18 @@ class Materials : public ::testing::Test {
 
   /// The frames that `ask` says, 8 bits a channel, or why there are none.
   static void draw(const Ask& ask, Pictures& out, std::string* refused = nullptr) {
-    const auto scene = built(ask);
+    draw(built(ask), ask, out, refused);
+  }
+  static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
-    const auto workers = std::make_shared<SceneWorkers>(scene);
+    Brought brought = brought_by(scene);
+    if (ask.blobs) brought.blobs = ask.blobs;
+    const auto workers = std::make_shared<SceneWorkers>(scene, brought);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.two_views = ask.two_views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
+    if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
       if (!ask.dispatch_ns) return;
@@ -250,7 +322,7 @@ class Materials : public ::testing::Test {
     job.registry = registry, job.preset = preset;
     job.pipelines = begin_pipelines(*registry, *preset, *device);
     job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views});
     job.spec.id = 1;
     job.spec.streams.push_back({source->positions(), 0});
     job.source = source;
@@ -266,6 +338,14 @@ class Materials : public ::testing::Test {
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     if (refused) *refused = engine.failureText(1);
     else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
+    if (const char* to = std::getenv("PLD_KEEP"))  // the pictures, in the order they are drawn, to look at
+      for (const auto& picture : out) {
+        static int number = 0;
+        const std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        std::ofstream file(std::string(to) + "/" + test + "." + std::to_string(number++) + ".ppm", std::ios::binary);
+        file << "P6 " << kWide << " " << kHigh << " 255\n";
+        for (std::size_t k = 0, each = picture.size() / (kWide * kHigh); k + 2 < picture.size(); k += each) file.write(reinterpret_cast<const char*>(picture.data()) + k, 3);
+      }
   }
 
   static inline gpu::Device* device = nullptr;
@@ -453,11 +533,563 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
 }
 
-TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
-  Pictures none;
-  std::string why;
-  ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .more = [](eval::test::Package& s, U hills, U) { s.base(hills, P::Opacity, constant({0.5})); }}, none, &why));
-  EXPECT_NE(why.find("lets light through there (its opacity is 0.5)"), why.npos) << why;
+// ---- Copies for the rows of a table, each with its own numbers of its row ---------------------------------------------------
+
+/// Twelve bent cards, turned, small and coloured as their rows say, over a floor; copies, or a node each with a shader of
+/// its own. `told`: of the material that holds every part of its point against those numbers, or of one of constants.
+struct Swarm : eval::test::Rows {
+  static constexpr U kRows = 12;
+  bool copies = true, told = false, moves = false, clear = false;  // clear: each as much as its row says
+  static double share(U k) { return 0.3 + 0.05 * k; }
+  static double angle(U k) { return 0.5 * k; }
+  static double size(U k) { return 0.2 + 0.01 * k; }
+  static std::vector<double> at(U k) { return {-3.3 + 1.32 * (k % 6), k < 6 ? 0.8 : -0.8, 0.05 * k}; }
+  static std::vector<double> base_of(U k) { return {root10(200 + 60 * k), root10(500), root10(900 - 50 * k)}; }
+  static double rough(U k) { return (100. + 10 * k) / 255; }
+
+  std::uint32_t card(U parent) {
+    const U n = mesh(parent);
+    resources.back() = card_mesh();
+    pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    return n;
+  }
+  /// The value of each field, by the row's columns or by the numbers of row `k`.
+  U material(const std::function<schema::ValueUnion(int column, U width)>& of) {
+    const U shader = this->shader(At::SurfaceMaterial, told ? "Told" : "Same", kLook);
+    const auto give = [&](const char* field, int column, U width) {
+      const U v = shader_value(shader, field, std::vector<double>(width, 0));
+      pkg->composition->nodes[v]->properties.clear();
+      base(v, P::ShaderElement, of(column, width));
+    };
+    give("base", 0, 3), give("rough", 1, 1);
+    shader_value(shader, "metal", {0});
+    if (!told) return shader;
+    give("turn", 2, 2), give("size", 3, 1), give("at", 4, 3);
+    shader_value(shader, "eye", {kCamera});
+    shader_value(shader, "formula", {0});
+    return shader;
+  }
+  static std::vector<double> number(int column, U k) {
+    switch (column) {
+      case 0: return base_of(k);
+      case 1: return {rough(k)};
+      case 2: return {std::cos(angle(k)), std::sin(angle(k))};
+      case 3: return {size(k)};
+      default: return at(k);
+    }
+  }
+  std::shared_ptr<const scene::OpenedScene> open(U of_frames) {
+    const U span = frames(std::max(of_frames, 2u));
+    t().root = span;
+    base(camera(), P::Translation, constant({0, 0, kCamera}));
+    base(light(), P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
+    const auto u = b.param(0), v = b.param(1);
+    base(surface(0, u * 14.0 - 7.0, v * 9.0 - 5.0, b.constant(-1.5), 2), P::BaseColor, constant({0.4, 0.4, 0.45}));
+    const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
+    if (copies) {
+      const U rows = table(kRows);
+      constexpr std::array<std::uint8_t, 5> widths{3, 1, 2, 1, 3};
+      for (int c = 0; c < 5; ++c) {
+        std::vector<float> all;
+        for (U k = 0; k < kRows; ++k)
+          for (const double x : number(c, k)) all.push_back(float(x));
+        constants(rows, "c" + std::to_string(c), c == 0 ? Kind::Light : Kind::Number, widths[std::size_t(c)], all);
+      }
+      std::vector<float> turns;
+      for (U k = 0; k < kRows; ++k)
+        for (const double x : {0., 0., std::sin(angle(k) / 2), std::cos(angle(k) / 2)}) turns.push_back(float(x));
+      constants(rows, "turning", Kind::Turn, 4, turns);
+      std::vector<double> places;
+      for (U k = 0; k < kRows; ++k) std::ranges::copy(at(k), std::back_inserter(places));
+      column(rows, "place", Kind::Place, 3, schema::ColumnSource::Constant).data = std::make_unique<schema::ResourceRef>(ref(eval::test::numbers({}, places)));
+      schema::CopiesT c;
+      c.table = rows, c.place = 6, c.turn = 5, c.size = 3;
+      schema::NodeKindUnion kind;
+      kind.Set(std::move(c));
+      const U n = add(std::move(kind), 0, "Copies");
+      drift(n);
+      const U shader = material([&](int column, U width) {
+        std::vector<U> out;
+        for (U x = 0; x < width; ++x) out.push_back(b.column(reads(rows, U(column), x)).id);
+        while (out.size() < 4) out.push_back(b.constant(0).id);
+        return eval::test::expr(out);
+      });
+      const U of = card(n);
+      pkg->composition->nodes[of]->kind.AsSurface()->shader = shader;
+      if (clear) {
+        std::vector<float> all;
+        for (U k = 0; k < kRows; ++k) all.push_back(float(share(k)));
+        constants(rows, "share", Kind::Number, 1, all);
+        base(of, P::Opacity, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
+      }
+    } else {
+      const U all = group();
+      drift(all);
+      for (U k = 0; k < kRows; ++k) {
+        const U shader = material([&](int column, U) {
+          auto v = number(column, k);
+          v.resize(4, 0);
+          return constant(v);
+        });
+        const U n = card(all);
+        pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
+        base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
+        if (clear) base(n, P::Opacity, constant({share(k)})), pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
+      }
+    }
+    ir::Diagnostics d;
+    std::shared_ptr<const scene::OpenedScene> out;
+    if (auto package = daemon::jobs::build_package(wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
+    EXPECT_TRUE(out) << eval::test::messages(d);
+    return out;
+  }
+};
+/// Places are rounded apart: a few pixels of an edge, never a side.
+void expect_near(const Pictures& a, const Pictures& b) {
+  ASSERT_EQ(a.size(), b.size());
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const auto [most, many] = apart(a[k], b[k]);
+    EXPECT_LT(many, a[k].size() / 500) << "frame " << k << ": by up to " << most;
+  }
+}
+
+TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
+  for (const bool told : {false, true})
+    for (const bool moves : {false, true}) {
+      const Ask ask{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
+      Pictures copies, nodes;
+      Swarm of_rows, of_nodes;
+      of_rows.told = of_nodes.told = told, of_rows.moves = of_nodes.moves = moves, of_nodes.copies = false;
+      if (told && moves) continue;  // its numbers say where each stands at rest
+      ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+      ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+      expect_near(copies, nodes);
+      EXPECT_GT(*std::ranges::max_element(copies.at(0)) - *std::ranges::min_element(copies.at(0)), 100);
+      if (told) {  // no bright one
+        Swarm plain;
+        Pictures same;
+        ASSERT_NO_FATAL_FAILURE(draw(plain.open(1), ask, same));
+        expect_near(copies, same);
+      }
+    }
+}
+
+TEST_F(Materials, ACopyLetsAsMuchLightThroughAsItsRowSays) {
+  for (const bool moves : {false, true}) {
+    const Ask ask{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u, .two_views = moves};
+    Pictures copies, nodes, solid;
+    Swarm of_rows, of_nodes, opaque;
+    of_rows.clear = of_nodes.clear = true, of_rows.moves = of_nodes.moves = opaque.moves = moves, of_nodes.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+    ASSERT_NO_FATAL_FAILURE(draw(opaque.open(ask.frames), ask, solid));
+    expect_near(copies, nodes);
+    EXPECT_GT(apart(copies.at(0), solid.at(0)).second, copies.at(0).size() / 50);
+  }
+}
+
+TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
+  const auto dress = [](const std::string& type) {
+    return [=](eval::test::Package& s, U, U card) {
+      const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+      s.shader_value(shader, "base", {0.2, 0.5, 0.3});
+      if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
+      s.pkg->composition->nodes[card]->kind.AsSurface()->shader = shader;
+    };
+  };
+  Pictures told, same;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .corners = true}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .corners = true}, same));
+  expect_alike(told, same);
+}
+
+TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
+  // (u, v) turned, stretched and, the second time, mirrored.
+  for (const double hand : {1., -1.}) {
+    const auto dress = [&](bool told) {
+      return [=](eval::test::Package& s, U, U card) {
+        schema::MeshDataT m;
+        m.positions = {-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0}, m.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        m.indices = {0, 1, 2, 0, 2, 3};
+        for (int k = 0; k < 4; ++k) {
+          const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
+          m.uvs.insert(m.uvs.end(), {(.6 * x + .8 * y) * .3, hand * (-.8 * x + .6 * y) * .2});
+          if (told) m.tangents.insert(m.tangents.end(), {.6, .8, 0, hand});
+        }
+        flatbuffers::FlatBufferBuilder b;
+        b.ForceDefaults(true);
+        s.resources[s.pkg->composition->nodes[card]->kind.AsSurface()->source.AsMeshResource()->data->index()] = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+        const U shader = s.shader(At::SurfaceMaterial, "Leant", kLook);
+        s.shader_value(shader, "by", {.35, .5, .79});
+        s.pkg->composition->nodes[card]->kind.AsSurface()->shader = shader;
+      };
+    };
+    Pictures told, own;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress(true)}, told));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress(false)}, own));
+    expect_alike(told, own);
+  }
+}
+
+// Between two samples that are bent the other way each and have values on both sides of what the shader looks for.
+TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
+  namespace st = shapes::testing;
+  const auto blobs = std::make_shared<st::Blobs>();
+  const auto dress = [&](const std::string& type) {
+    return [=](eval::test::Package& s, U, U card) {
+      constexpr U kCells = 8;
+      st::Mesh mesh = st::grid(kCells, kCells);
+      schema::SampledMeshT of;
+      for (const double way : {-1., 1.}) {
+        st::Sample k;
+        k.each = 2, k.value_form = ir::ValueForm::Words;
+        for (U i = 0; i < mesh.points; ++i) {
+          const double x = 4. * (i % (kCells + 1)) / kCells - 2, y = 4. * (i / (kCells + 1)) / kCells - 2;
+          k.places.push_back({x, y, .3 + way * .3 * std::sin(2 * x)});
+          k.values.insert(k.values.end(), {3 * x - y + way, 100});  // and one that nothing reads
+          if (way < 0)
+            for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) mesh.colors.push_back(float(c));
+        }
+        auto raw = st::block(k);
+        const std::uint64_t bytes = raw.size();
+        std::string why;
+        const auto head = ir::shape_head(raw, bytes, why);
+        ASSERT_TRUE(head) << why;
+        const ir::Hash hash = blobs->add(std::move(raw));
+        auto blob = std::make_unique<schema::BlobT>();
+        blob->digest = std::make_unique<schema::BlobDigest>(schema::BlobHashAlgorithm::Sha256, flatbuffers::make_span(hash.bytes)), blob->size = bytes, blob->role = "shape";
+        auto sample = std::make_unique<schema::ShapeSampleT>();
+        sample->low = std::make_unique<schema::Vec3>(head->low[0], head->low[1], head->low[2]), sample->high = std::make_unique<schema::Vec3>(head->high[0], head->high[1], head->high[2]);
+        s.pkg->blobs.push_back(std::move(blob)), of.samples.push_back(std::move(sample));
+      }
+      // The table is in the digests' order.
+      const auto id = [](const schema::BlobT& b) { return std::vector<std::uint8_t>(b.digest->bytes()->begin(), b.digest->bytes()->end()); };
+      const bool turned = id(*s.pkg->blobs[1]) < id(*s.pkg->blobs[0]);
+      if (turned) std::swap(s.pkg->blobs[0], s.pkg->blobs[1]);
+      of.samples[0]->points = turned, of.samples[1]->points = !turned;
+      of.mesh = std::make_unique<schema::ResourceRef>(s.ref(mesh.bytes())), of.values = {"heat", "other"};
+      of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
+      auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
+      surface.source.Set(std::move(of));
+      s.base(card, P::SampleTime, constant({.5}));
+      const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+      s.shader_value(shader, "base", {0.2, 0.5, 0.3});
+      if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
+      surface.shader = shader;
+    };
+  };
+  Pictures told, same;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
+  expect_alike(told, same);
+}
+
+// ---- What lets light through -------------------------------------------------------------------------------------------
+
+/// The hills and the card in front of one another, both let light through: by the engine's own opacity over their own look or
+/// over a shader's, or by what the shader answers.
+enum class Clear { Own, Faded, Answered };
+Ask clear(Clear how, const Ask& like = {}) {
+  Ask ask = like;
+  ask.by = how == Clear::Own ? By::Own : By::Same;
+  ask.more = [how](eval::test::Package& s, U hills, U card) {
+    const auto& nodes = s.pkg->composition->nodes;
+    // Nearer, so that the card covers a part of the hills.
+    std::erase_if(nodes[card]->properties, [](const auto& p) { return p->id == P::Scale; });
+    s.base(card, P::Scale, constant({1.1, 1.1, 1.1}));
+    for (const U n : {hills, card}) {
+      if (how != Clear::Answered) {
+        s.base(n, P::Opacity, constant({0.5}));
+        continue;
+      }
+      auto& of = *nodes[nodes[n]->kind.AsSurface()->shader]->kind.AsShader();
+      of.type_name = "Veil";
+      s.shader_value(nodes[n]->kind.AsSurface()->shader, "share", {0.5});
+    }
+    for (const auto& n : nodes)
+      if (auto* light = n->kind.AsLight()) light->casts_shadows = false;  // one of the three throws none
+  };
+  return ask;
+}
+
+TEST_F(Materials, WhatLetsLightThroughIsTheEnginesOwn) {
+  for (const bool moves : {false, true})
+    for (const bool two_views : {false, true}) {
+      if (two_views && !moves) continue;
+      const Ask like{.moves = moves, .steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u, .two_views = two_views};
+      SCOPED_TRACE((moves ? "moving" : "still") + std::string(two_views ? ", from two views" : ""));
+      Pictures own, faded, answered, solid;
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Own, like), own));
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Faded, like), faded));
+      ASSERT_NO_FATAL_FAILURE(draw(clear(Clear::Answered, like), answered));
+      expect_alike(own, faded), expect_alike(own, answered);
+      ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .moves = moves, .steps = like.steps, .frames = like.frames, .two_views = two_views}, solid));
+      EXPECT_GT(apart(own.at(0), solid.at(0)).second, 3000u);
+    }
+}
+
+TEST_F(Materials, AFadedPaintedSurfaceIsMixedAsAColour) {
+  // Over a floor of one shown colour: half of the paint's and half of its own.
+  const auto none = [](eval::test::Package&) -> std::vector<U> { return {}; };
+  for (const bool two_views : {false, true}) {
+    Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .frames = two_views ? 2u : 1u, .two_views = two_views};
+    ask.more = [&](eval::test::Package& s, U hills, U card) {
+      kPaint("Flat", Values{{"ink", {0.5, 0.1, 0.02}}, {"share", {0.5}}}, +none)(s, hills, card);
+      const U floor = s.shader(At::PaintedSurface, "Flat", kLook);
+      s.shader_value(floor, "ink", {0.02, 0.2, 0.6}), s.shader_value(floor, "share", {1});
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* of = n->kind.AsSurface(); of && of->shader == 0xFFFFFFFFu) of->shader = floor;
+    };
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(ask, out));
+    // 0.26, 0.15 and 0.31 in linear light.
+    std::size_t mixed = 0;
+    for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+      const std::uint8_t* c = out[0].data() + k;
+      mixed += std::abs(c[0] - 139) <= 2 && std::abs(c[1] - 108) <= 2 && std::abs(c[2] - 151) <= 2;
+    }
+    EXPECT_GT(mixed, 800u) << (two_views ? "from two views" : "sharp");
+  }
+}
+
+TEST_F(Materials, AsMuchArrivesAtWhatLetsLightThrough) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  // A card nearer to the camera throws its shadow on the hills; neither of the two throws one.
+  const auto under = [](const std::string& type) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = true;
+      for (const U n : {hills, card}) {
+        const U shader = s.shader(At::PaintedSurface, type, kLook);
+        s.shader_value(shader, "none", {0});
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        s.pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
+      }
+      const U over = s.mesh(0);
+      s.resources.back() = card_mesh();
+      s.pkg->composition->nodes[over]->kind.AsSurface()->double_sided = true;
+      s.base(over, P::Translation, constant({-1.15, -1.6, 1.6})), s.base(over, P::Scale, constant({0.3, 0.3, 0.3}));
+    };
+  };
+  for (const bool two_views : {false, true}) {
+    SCOPED_TRACE(two_views ? "from two views" : "sharp");
+    const Ask ask{.moves = two_views, .steps = two_views ? 4u : 1u, .frames = two_views ? 2u : 1u, .two_views = two_views};
+    Pictures opaque, through;
+    Ask of = ask;
+    of.more = under("Reached");
+    ASSERT_NO_FATAL_FAILURE(draw(of, opaque));
+    of.more = under("ReachedThrough");
+    ASSERT_NO_FATAL_FAILURE(draw(of, through));
+    for (std::size_t k = 0; k < opaque.size(); ++k) {
+      const auto [most, many] = apart(opaque[k], through[k]);
+      // What moves lies over what is behind it by itself where it lets light through, so its edges are blurred another way.
+      EXPECT_LT(many, opaque[k].size() / (two_views ? 25 : 50)) << "frame " << k << ": by up to " << most;
+      std::size_t dark = 0;  // in the shadow: nothing of the lamp there
+      for (std::size_t c = 0, each = through[k].size() / (kWide * kHigh); c + 2 < through[k].size(); c += each) dark += through[k][c] < 20 && through[k][c + 1] > 150;
+      EXPECT_GT(dark, 100u);
+    }
+  }
+}
+
+TEST_F(Materials, ManyLayersOverAPixelAreEachFound) {
+  // Forty panes over one another, half of them of the engine's own look: as many answers as fragments, each at its own depth.
+  const auto stack = [](bool worn) {
+    return Ask{.by = By::Same, .more = [worn](eval::test::Package& s, U, U card) {
+      s.base(card, P::Opacity, constant({0.9}));
+      for (int k = 0; k < 40; ++k) {
+        const U n = s.mesh(0);
+        s.resources.back() = card_mesh();
+        Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
+        of.double_sided = true;
+        s.base(n, P::Translation, constant({0.05 * k - 1, 0, 0.5 + 0.02 * k}));
+        const std::vector<double> base{root10(100 + 20 * k), root10(900 - 20 * k), root10(400)};
+        if (!worn || k % 2) {
+          s.base(n, P::BaseColor, constant(base)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({153. / 255}));
+          s.base(n, P::Opacity, constant({0.1}));
+          continue;
+        }
+        of.shader = s.shader(At::SurfaceMaterial, "Veil", kLook);
+        s.shader_value(of.shader, "base", base), s.shader_value(of.shader, "metal", {0}), s.shader_value(of.shader, "rough", {153. / 255}), s.shader_value(of.shader, "share", {0.1});
+      }
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = false;
+    }};
+  };
+  Pictures own, worn, parts;
+  ASSERT_NO_FATAL_FAILURE(draw(stack(false), own));
+  Ask ask = stack(true);
+  ASSERT_NO_FATAL_FAILURE(draw(ask, worn));
+  expect_alike(own, worn);
+  ask.dispatch_ns = 300'000;
+  ASSERT_NO_FATAL_FAILURE(draw(ask, parts));
+  EXPECT_EQ(worn, parts);
+}
+
+// Things in space. Mist lets through what its thickness leaves, by a formula or by a march; `cut` is the height above which it is,
+// in its own space. Line is `ink`, wherever the ray is what the interface says of a box that `turn`, `size` and `at` place.
+const std::string kSpace = R"(import palladion.space;
+struct Mist : IAlongRay {
+    struct Params { float3 ink; float thick, cut; bool walks, parts; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        const Ray in = ray.inBox(float3(-9.0, -9.0, p.cut), 9.0);
+        if (p.parts) {  // in two marches one behind the other, of twice the light, and halved after
+            const float middle = 0.4 * in.near + 0.6 * in.far;
+            March a = march(in.within(in.near, middle), 32), b;
+            for (int i = 0; i < 32 && a.goes; ++i) a.add(2.0 * p.ink * p.thick, p.thick);
+            b = march(in.within(middle, in.far), 32);
+            for (int i = 0; i < 32 && b.goes; ++i) b.add(2.0 * p.ink * p.thick, p.thick);
+            const Along all = a.along.over(b.along);
+            return Along(0.5 * all.light, all.through);
+        }
+        if (p.walks) {
+            March m = march(in, 64);
+            for (int i = 0; i < 64 && m.goes; ++i) m.add(p.ink * p.thick, p.thick);
+            return m.along;
+        }
+        if (in.empty) return Along();
+        const float left = exp(-p.thick * (in.far - in.near));
+        return Along(p.ink * (1.0 - left), left);
+    }
+};
+struct Glow : IAlongRay {  // the engine's Ball of light alone
+    struct Params { float3 ink; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 64);
+        for (int i = 0; i < 64 && m.goes; ++i) {
+            const float inside = saturate(1.0 - dot(m.place, m.place));
+            m.add(p.ink * (15.0 / 16.0) * inside * inside, 0.0);
+        }
+        return m.along;
+    }
+};
+struct Line : IAlongRay {
+    struct Params { float3 ink; float2 turn; float3 at; float size, eye, side; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        const float3 q = ray.from * p.size, eye = float3(p.turn.x * q.x - p.turn.y * q.y, p.turn.y * q.x + p.turn.x * q.y, q.z) + p.at;
+        const float3 first = ray.at(ray.near), last = ray.at(ray.far);
+        bool good = all(abs(eye - float3(0.0, 0.0, p.eye)) < 1e-3) && abs(length(ray.towards) - 1.0) < 1e-4;
+        good = good && ray.near > 0.0 && ray.near < ray.far && all(abs(first) < 1.0005) && all(abs(last) < 1.0005);
+        // A pixel is as wide there as one of the picture's middle, but for how the ray leans.
+        good = good && ray.width == 0.0 && abs(ray.pixel(p.eye / p.size) * p.size / p.side - 1.0) < 0.1 && ray.lens(ray.near) == 0.0;
+        return ray.empty ? Along() : Along(good ? p.ink : float3(1.0, 0.0, 1.0), 0.0);
+    }
+};
+)";
+/// A gas of that type in the box -1 to 1, scaled and turned, beside what stands there.
+struct Gas {
+  std::string type = "Mist";
+  std::vector<std::pair<std::string, std::vector<double>>> values;
+  double size = 1, angle = 0;
+  std::vector<double> at{0, 0, 0};
+  bool shown = false;
+  float detail = 1;
+};
+auto with(const Gas& g) {
+  return [=](eval::test::Package& s, U, U) {
+    const U n = s.density(schema::DensityKind::Shader, true), of = s.shader(At::AlongRay, g.type, kSpace);
+    for (const auto& [name, value] : g.values) s.shader_value(of, name, value);
+    schema::DensityT& d = *s.pkg->composition->nodes[n]->kind.AsDensity();
+    d.shader = of, d.detail = g.detail, d.low = std::make_unique<schema::Vec3>(-1, -1, -1), d.high = std::make_unique<schema::Vec3>(1, 1, 1);
+    s.base(n, P::Translation, constant(g.at)), s.base(n, P::Scale, constant({g.size, g.size, g.size}));
+    s.base(n, P::Rotation, constant({0, 0, std::sin(g.angle / 2), std::cos(g.angle / 2)}));
+    if (g.shown) s.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
+  };
+}
+Gas mist(bool walks, std::vector<double> at, double cut = -9, bool parts = false) {
+  return {.values = {{"ink", {0.8, 0.5, 0.2}}, {"thick", {1.1}}, {"cut", {cut}}, {"walks", {double(walks)}}, {"parts", {double(parts)}}}, .at = std::move(at)};
+}
+
+TEST_F(Materials, ARayIsWhatTheInterfaceSaysAndItsColourIsShownAsWritten) {
+  constexpr double angle = 0.5, size = 0.7;
+  const double side = 2 * std::tan(std::numbers::pi / 8) * kCamera / kHigh;  // Package::camera's
+  Gas g{.type = "Line", .values = {{"ink", {0.0, 0.5, 0.0}}, {"turn", {std::cos(angle), std::sin(angle)}}, {"at", {0.3, -0.2, 0.4}}, {"size", {size}}, {"eye", {kCamera}}, {"side", {side}}}, .size = size, .angle = angle, .at = {0.3, -0.2, 0.4}, .shown = true};
+  Pictures plain, out;
+  ASSERT_NO_FATAL_FAILURE(draw({}, plain));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, out));
+  std::size_t ink = 0, wrong = 0;
+  for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+    const auto* c = &out[0][k];
+    ink += c[0] == 0 && std::abs(int(c[1]) - 188) <= 1 && c[2] == 0;  // 0.5 of linear light
+    wrong += c[0] > 200 && c[1] < 60 && c[2] > 200;
+  }
+  EXPECT_GT(ink, 500u);
+  EXPECT_EQ(wrong, 0u);
+}
+
+TEST_F(Materials, AMarchIsTheFormulaRoundWhatStandsInIt) {
+  for (const bool shown : {false, true}) {  // the hills lie half in it
+    Gas formula = mist(false, {-1.2, 0.1, 0.3}), walk = mist(true, {-1.2, 0.1, 0.3});
+    formula.shown = walk.shown = shown;
+    Pictures plain, a, b;
+    ASSERT_NO_FATAL_FAILURE(draw({}, plain));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = with(formula)}, a));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = with(walk)}, b));
+    const auto [most, many] = apart(a.at(0), b.at(0));
+    EXPECT_LE(most, 3) << many << " channels by more than one code";
+    EXPECT_GT(apart(plain.at(0), a.at(0)).second, 3000u);
+  }
+}
+
+TEST_F(Materials, WhatIsMadeOfMarchesIsPlacedAsTheyWent) {
+  Pictures walk, parts;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(mist(true, {-1.2, 0.1, 0.3}))}, walk));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(mist(true, {-1.2, 0.1, 0.3}, -9, true))}, parts));
+  const auto [most, many] = apart(walk.at(0), parts.at(0));
+  EXPECT_LE(most, 3) << many << " channels by more than one code";
+}
+
+TEST_F(Materials, AGlowThatCoversNothingLiesInMistWhereItsLightIs) {
+  const auto scene = [](bool own) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      const U haze = s.density(schema::DensityKind::Haze, true);
+      s.base(haze, P::Strength, constant({0.25})), s.base(haze, P::LightColor, constant({0.05, 0.1, 0.2}));
+      const std::vector<double> at{-0.4, 0.2, 2}, ink{0.9, 0.5, 0.2};
+      if (own) {
+        with({.type = "Glow", .values = {{"ink", ink}}, .at = at})(s, hills, card);
+      } else {
+        const U ball = s.density(schema::DensityKind::Ball, false);
+        s.base(ball, P::Translation, constant(at)), s.base(ball, P::LightColor, constant(ink)), s.base(ball, P::Strength, constant({1}));
+      }
+    };
+  };
+  Pictures engine, own;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = scene(false)}, engine));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = scene(true)}, own));
+  const auto [most, many] = apart(engine.at(0), own.at(0));
+  EXPECT_LE(most, 3) << many << " channels by more than one code";
+}
+
+TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {
+  // The floor cuts one in half. The other ends there by itself. The camera looks straight down on both.
+  for (const bool walks : {false, true}) {
+    const auto alone = [&](Gas g) {
+      return [=](eval::test::Package& s, U hills, U card) {
+        with(g)(s, hills, card);
+        for (const U n : {hills, card}) s.base(n, P::Visible, constant({0}));
+      };
+    };
+    Pictures cut, whole;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = alone(mist(walks, {0, -1.4, -1.5}))}, whole));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = alone(mist(walks, {0, -1.4, -1.5}, 0.0))}, cut));
+    std::size_t off = 0, there = 0;
+    const std::size_t row = whole.at(0).size() / kHigh;
+    for (std::size_t k = row * (kHigh / 2 + 4); k < whole[0].size(); ++k) off += std::abs(int(whole[0][k]) - int(cut.at(0)[k])) > 2, ++there;  // over the floor
+    EXPECT_LT(off, there / 400) << "of " << there << (walks ? ", a march" : ", a formula");
+  }
+}
+
+TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
+  Pictures whole, parts, half;
+  Gas g = mist(true, {-1.2, 0.1, 0.3});
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, whole));
+  ASSERT_NO_FATAL_FAILURE(draw({.dispatch_ns = 300'000, .more = with(g)}, parts));
+  EXPECT_EQ(whole, parts);
+  g.detail = .5f;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(g)}, half));
+  std::size_t off = 0;
+  for (std::size_t k = 0; k < whole.at(0).size(); ++k) off += std::abs(int(whole[0][k]) - int(half.at(0)[k])) > 4;
+  EXPECT_LT(off, whole[0].size() / 50);  // the box's edges
 }
 
 }  // namespace

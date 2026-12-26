@@ -15,7 +15,7 @@
 //   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, nearest, first); };
 //   ... build the graph, make the frame's data, then
-//   described.others = lit.contexts(graph, view, resources, formulas, rows, kept);
+//   described.others = lit.contexts(graph, view, resources, formulas, rows, samples, kept);
 //
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
@@ -35,6 +35,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
 
@@ -51,7 +52,7 @@ inline constexpr char kKeyForm[] = "key_light.v3";
 enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
-/// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what
+/// and the structures of all that is in the light's way (rays::Casters), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
 /// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
@@ -99,7 +100,7 @@ class Lit {
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
-                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
+                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, const std::shared_ptr<const shapes::Residents>& samples, KeptViews&) const;
 
  private:
   struct Key {

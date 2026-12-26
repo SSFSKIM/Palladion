@@ -318,10 +318,11 @@ class ShaderMaterial(_Shader):
 
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
-    The surface keeps its shape and its shadow, and is opaque.
+    The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
+    `opacity` below 1. One whose material can let light through throws no shadow.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
-    picture shows there. `lamps=` names those that it is told of apart, suns and rectangles, one or a list of up to four:
+    picture shows there. `lamps=` names those that it is told of apart, suns, rectangles and balls, one or a list of up to four:
 
         wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
 
@@ -335,8 +336,8 @@ class ShaderMaterial(_Shader):
         lamps, key = (() if "lamps" in fields else lamps), (None if "key" in fields else key)
         lamps = [n.node if isinstance(n, Mobject) else n for n in ([lamps] if isinstance(lamps, (Light, Mobject)) else lamps)]
         for lamp in lamps:
-            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-                raise TypeError(f"{cls}(lamps=...): a sun or a rectangle, `Light(kind=\"directional\")`, not " + (
+            if not isinstance(lamp, Light) or lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+                raise TypeError(f"{cls}(lamps=...): a sun, a rectangle or a ball, `Light(kind=\"directional\")`, not " + (
                     "a light from all round" if isinstance(lamp, Light) else type(lamp).__name__))
         if len(lamps) > 4 or len({id(lamp) for lamp in lamps}) != len(lamps):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")

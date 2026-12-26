@@ -29,7 +29,7 @@ using Reply = std::shared_ptr<const W::ReplyT>;
 static_assert(int(S::ShaderFieldType::Float) == 0 && int(S::ShaderFieldType::Bool) == 3 && int(S::ShaderFieldType::Texture) == 4 &&
               int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6 && int(S::ShaderFieldType::Field1) == 7 && int(S::ShaderFieldType::Field3) == 9);
 static_assert(int(S::ShaderPoint::DataTexel) == 0 && int(S::ShaderPoint::FrameEffect) == 1 && int(S::ShaderPoint::FrameFilter) == 2 &&
-              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4);
+              int(S::ShaderPoint::SurfaceMaterial) == 3 && int(S::ShaderPoint::PaintedSurface) == 4 && int(S::ShaderPoint::AlongRay) == 6);
 static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 && int(S::TexelFormat::Float) == 3 && int(S::TexelFormat::Uint) == 6 && int(S::TexelFormat::Uint4) == 8);
 
 std::atomic<std::uint64_t> g_asked{0};
@@ -115,20 +115,20 @@ std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relax
 
 ShaderStage::ShaderStage(ir::PackageBuild& build) {
   const S::Composition& comp = *build.view().composition();
-  std::set<std::tuple<ir::Hash, std::string, bool, bool, bool>> had;
+  std::set<std::tuple<ir::Hash, std::string, bool, bool, bool, bool>> had;
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
     const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
     if (!s) continue;
-    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = eval::on_surface(s->point());
+    const bool texel = s->point() == S::ShaderPoint::DataTexel, material = eval::on_surface(s->point()), space = s->point() == S::ShaderPoint::AlongRay;
     const ir::Hash hash = ir::blake3(build.resource(s->source()->index()));  // two nodes may hold one text twice
-    if (!had.insert({hash, s->type_name()->str(), texel, texel && full(s->format()), material}).second) continue;
+    if (!had.insert({hash, s->type_name()->str(), texel, texel && full(s->format()), material, space}).second) continue;
     Source& x = sources_.emplace_back();
     x.source = s->source()->index();
     x.hash = hash;
     x.type = s->type_name()->str();
     x.texel = texel;
     x.full = texel && full(s->format());
-    x.material = material;
+    x.material = material, x.space = space;
     x.node = i;
     auto q = std::make_shared<W::RequestT>();
     q->compile = std::make_unique<W::CompileT>();
@@ -142,6 +142,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->texel = x.texel;
     q->compile->full = x.full;
     q->compile->material = x.material;
+    q->compile->space = x.space;
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
     x.reply = std::async(std::launch::async, [q] { return ask(*q); });
@@ -236,7 +237,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
     const ir::Hash hash = ir::blake3(build.resource(s->source->index()));
     const auto x = std::find_if(sources_.begin(), sources_.end(), [&](const Source& y) {
       return y.hash == hash && y.type == s->type_name && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format)) &&
-             y.material == eval::on_surface(s->point);
+             y.space == (s->point == S::ShaderPoint::AlongRay) && y.material == eval::on_surface(s->point);
     });
     const W::CompiledT& c = *x->got->compiled;
     s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
@@ -272,7 +273,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
   const auto source_of = [&](const scene::ShaderCall& c) {
     return std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
       return x.type == row_of(c).type_name()->string_view() && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
-             x.material == eval::on_surface(c.point) &&
+             x.material == eval::on_surface(c.point) && x.space == (c.point == S::ShaderPoint::AlongRay) &&
              x.hash == container->resources[row_of(c).source()->index()].hash;
     });
   };
@@ -284,6 +285,19 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       return container->resource(std::size_t(i));
     });
     return at->second;
+  };
+  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere.
+  const auto box_of = [&](std::uint32_t row) {
+    std::vector<float> box;
+    for (const S::Node* n : *comp.nodes()) {
+      const S::Density* a = n->kind_as_Density();
+      if (!a || a->shader() == 0xFFFFFFFFu || eval::baked_shader(pkg, a->shader()) != std::int64_t(row)) continue;
+      if (!a->low()) return std::vector<float>();
+      const float own[] = {float(a->low()->x()), float(a->low()->y()), float(a->low()->z()), float(a->high()->x()), float(a->high()->y()), float(a->high()->z())};
+      if (box.empty()) box.assign(own, own + 6);
+      for (std::size_t k = 0; k < 6; ++k) box[k] = k < 3 ? std::min(box[k], own[k]) : std::max(box[k], own[k]);
+    }
+    return box;
   };
   // The question of one call; what others give the same shader joins it.
   const auto question = [&](auto&& self, const scene::ShaderCall& c) -> std::unique_ptr<W::CheckT> {
@@ -302,6 +316,7 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->reads = code.reads;
     q->lamps = code.lamps;
     q->frame_height = frame_height;
+    if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);

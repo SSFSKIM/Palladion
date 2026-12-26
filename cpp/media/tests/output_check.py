@@ -11,7 +11,8 @@ samples, and taken back to CIE XYZ here, by the standards' formulas and by nothi
 - ffprobe reads each output's tags in the .mp4 and in its stream alone, and of PQ the mastering display and the light level;
 - in the stream those two messages stand once in each key frame, and in no other picture;
 - no chunk of one output is another's;
-- PQ of a scene with 3D light is refused by name, and writes nothing.
+- light of a 3D scene, up to 64 times white, is in PQ what the look `film` makes of it by its page (docs/doperpowers/specs/2026-12-25-c4-film-look.md),
+  and in sRGB too.
 
     python3 cpp/media/tests/output_check.py --out DIR [--size 1920x1080] [--random 4096]
 
@@ -34,6 +35,10 @@ from pathlib import Path
 import numpy as np
 from chunk_check import Bench
 from master_check import BIN, ROOT, out_of, tool
+
+sys.path.insert(0, str(ROOT / "tests/reference"))
+from film_look import A as TO_REC2020  # noqa: E402
+from film_look import film2  # noqa: E402
 
 ACROSS, DOWN = 20, 11  # patches on a page of 16:9, each 1/20 of the width; the last 1/45 of the height is background
 SCENE = '''
@@ -65,16 +70,30 @@ if __name__ == "__main__":
     P.run(s)
 '''.format(across=ACROSS)
 LIT = '''
+import json
+import math
+from pathlib import Path
+
 import palladion as P
 from palladion import core
 
-s = P.Scene(fps=60)
-sheet = core.Surface(positions=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[(0, 1, 2)], key="sheet")
-s.add(P.Mobject(sheet), P.Mobject(core.Camera(key="camera")))
+plan = json.loads(Path(__file__).with_name("plan.json").read_text())
+s = P.Scene(fps=60, fill_light=0)
+side = 8 / {across}
+for i, light in enumerate(plan["light"]):  # black sheets that give light of their own, as wide as the frame at ten units
+    x, y = (i % {across}) * side - 4, 2.25 - (i // {across}) * side
+    sheet = core.Surface(positions=[(x, y - side, 0.0), (x + side, y - side, 0.0), (x + side, y, 0.0), (x, y, 0.0)], indices=[(0, 1, 2), (0, 2, 3)], key=f"sheet{{i}}")
+    sheet.base_color, sheet.emission = (0.0, 0.0, 0.0), tuple(light)
+    s.add(P.Mobject(sheet))
+dark = core.Light(kind="directional", key="none")
+dark.illuminance = 0.0
+camera = core.Camera(key="camera")
+camera.translation, camera.vertical_fov, camera.exposure = (0.0, 0.0, 10.0), 2 * math.atan(0.225), math.log2(1 / 1.2)
+s.add(P.Mobject(dark), P.Mobject(camera))
 s.timeline = P.Wait(0.1)
 if __name__ == "__main__":
     P.run(s)
-'''
+'''.format(across=ACROSS)
 # range, matrix, transfer, primaries, chroma's place, as ffprobe names them (H.273).
 TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "center"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "center"),
         "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "center"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
@@ -228,7 +247,7 @@ def main() -> int:
     want = lab(light)
     side = width / ACROSS
 
-    def patches(video: Path) -> np.ndarray:
+    def patches(video: Path, pages: list = pages) -> np.ndarray:
         """The mean Y'CbCr of the middle quarter of each patch, in the page's last picture."""
         assert out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0",
                        video]).stdout.split() == [b"yuv420p10le"]
@@ -293,10 +312,22 @@ def main() -> int:
         lit = scratch / "lit"
         lit.mkdir()
         (lit / "scene.py").write_text(LIT)
-        package, video = b.build(lit), scratch / "lit.mp4"
-        p = subprocess.run(b.command(package, video, "--output-transform", "PQ"), env=env, capture_output=True, text=True)
-        hold(p.returncode != 0 and "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: a video in PQ cannot show the 3D light" in p.stderr and not video.exists(),
-             f"PQ of 3D light: refused, {p.stderr.strip()[-250:]}")
+        hues = np.concatenate([[(1, 1, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0.6, 0.35)], rng.random((per // 11 - 5, 3)) ** 2])
+        given = np.concatenate([hues / hues.max(1, keepdims=True) * 2.0**k for k in np.linspace(-5, 6, 11)])
+        (lit / "plan.json").write_text(json.dumps({"light": given.tolist()}))
+        package = b.build(lit)
+        for output, peak, p3 in (("PQ", 1000 / 203, True), ("sRGB", 1.0, False)):
+            video = scratch / f"lit-{output}.mp4"
+            result, _, _ = b.master(package, video, "--output-transform", output)
+            hold(result["encode"]["renderer"] == "loop", f"{output}, 3D light: by the frame loop")
+            stated, _ = told(video)
+            must = np.array([film2(np.array(TO_REC2020) @ c, peak, p3) for c in given]) @ to_xyz("bt709").T
+            far = ciede2000(lab(must), lab(shown(patches(video, [given]), stated)))
+            best = ciede2000(lab(must), lab(shown(nearest(must, stated), stated)))
+            worst = int(far.argmax())
+            measured[f"{output}, 3D light"] = {"most": float(far.max()), "mean": float(far.mean()), "at": given[worst].tolist(), "nearest_codes_most": float(best.max())}
+            hold((far < np.maximum(1, best + 0.3)).all(), f"{output}, 3D light: {len(given)} colours are within {far.max():.3f} of what the look film shows (CIEDE2000; "
+                 f"{far.mean():.3f} on average), the farthest {given[worst].round(4).tolist()}; the nearest codes are within {best.max():.3f}")
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
         shutil.rmtree(runtime, ignore_errors=True)
