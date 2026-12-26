@@ -492,6 +492,12 @@ class PaintScenes {
       };
       light(false, {-90, 300}, {40, -280}, 0, {.1f, .15f, .4f, 1}, {.9f, .5f, .3f, 1}, schema::BlendMode::Normal);
       for (const float at : {-1.f, 0.f, 1.f}) light(true, {170. * at, 40}, {170. * at, 40}, 430 + 50 * at, {1, .8f, .5f, .5f}, {1, .5f, .2f, 0}, at ? schema::BlendMode::Screen : schema::BlendMode::Normal);
+      for (const double at : {-210., -70., 60., 190.}) {  // veils that begin so slightly that a tile's points may miss by how much
+        light(false, {at - 260, 0}, {at + 260, 40 + .3 * at}, 0, {1, .9f, .8f, 0}, {1, .9f, .8f, .1f}, schema::BlendMode::Normal);
+        auto g = std::make_shared<scene::Gradient>(*all.back().gradient);
+        g->stops = scene::make_stop_list({{0, {1, .9f, .8f, 0}}, {.5f, {1, .9f, .8f, 0}}, {1, {1, .9f, .8f, .08f}}}, schema::Interpolation::Encoded, true);
+        all.back().gradient = std::move(g);
+      }
       for (const bool tinted : {false, true}) {
         scene::Draw2 inner;
         inner.geometry = box(tinted ? 90.f : -60.f, 10, 120), inner.transform = {1, 0, 0, 1, 0, 0}, inner.color = {.8f, .3f, .2f, 1}, inner.opacity = 1;
