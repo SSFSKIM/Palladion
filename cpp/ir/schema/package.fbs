@@ -871,6 +871,65 @@ table FormPaint {
   /// For a form other than a Plane: a Form of one Plane facing us, n = (0, 0, 1), in the space that holds it, its
   /// parent's. With s = 1 + k r a place (q, height) stands at (e + s (q - e), -r + s height) in that space.
   stands:uint = 4294967295 (id: 13);
+  /// A WideLight, or none. Adds the surface's linear colour times the arriving light to the shade, before the
+  /// FormLights. Its normal follows the strokes, not a FormLight's borders. Refused: a node of any other kind.
+  wide:uint = 4294967295 (id: 14);
+}
+
+/// One drawing, in the film's paint order, not one emitter per path. A node includes its descendants. A clear
+/// part hides nothing; an opaque part with gives=0 still hides what is under it. One index in WideLight.values
+/// per node: the nonnegative share it returns, both of direct light and (held to 1) of light that came on.
+table WideSurface {
+  nodes:[uint] (id: 0);
+  gives:[uint] (id: 1);
+}
+
+/// A drawing that shines on either side, by its linear premultiplied colours times values[strength].
+table WidePicture {
+  nodes:[uint] (id: 0);
+  strength:uint (id: 1);
+}
+
+/// Each way starts six consecutive outputs: direction towards the light (x,y,z) and linear RGB radiance.
+/// A single way is uniform. Several interpolate by direction; include the lower hemisphere as well.
+/// light (a Light node, for a world sky or photograph) is reserved and refused by name.
+table WideSky {
+  ways:[uint] (id: 0);
+  light:uint = 4294967295 (id: 1);
+}
+
+union WideKind { WideSurface, WidePicture, WideSky }
+
+/// A plane in the room, with the map from its space to the drawing, as FormCaster.stands. The room and drawing
+/// coordinates are those of the WideLight's parent. The sky has no plane. on_layer is reserved for the plane of
+/// a world layer; naming one is refused until the map from the world to the room is defined.
+table WideGiver {
+  kind:WideKind (id: 1);
+  stands:uint = 4294967295 (id: 2);
+  on_layer:uint = 4294967295 (id: 3);
+}
+
+/// What takes the light on the way. With alpha a and straight colour g, takes much a (1 - clear g) by channel,
+/// much and clear of the sheet's fourth mark as for FormCaster. No self-shadow at the sheet.
+table WideStopper {
+  nodes:[uint] (id: 0);
+  stands:uint = 4294967295 (id: 1);
+  on_layer:uint = 4294967295 (id: 2);
+}
+
+/// Light from what is drawn (docs/doperpowers/specs/2026-12-27-c2-given-light.md). A definition with one program,
+/// indexed by scalar output. Make every drawing, including nested pictures and masks, without any WideLight:
+/// even a screen that shows its user has no circular read. A surface gives values[factor] (normally 4) times
+/// its share of max(lit - shade, 0) in linear light. Three exchanges; closed of the open directions returns the
+/// room's mean light, the remainder the sky. A normal n gets the integral of radiance times max(n.way,0) / pi.
+/// Refused: no givers, a missing kind or value, closed outside [0,1], a drawing without 2D nodes, a missing
+/// share, a sheet without the Plane and its four marks, a sky without ways or with a sheet, on_layer or sky.light.
+table WideLight {
+  gives:[WideGiver] (id: 0);
+  stoppers:[WideStopper] (id: 1);
+  values:ExprRef (id: 2);
+  factor:uint (id: 3);
+  closed:double (id: 4);
 }
 
 /// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
@@ -1723,6 +1782,7 @@ union NodeKind {
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage,
   Rig,
+  WideLight,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -2737,4 +2797,3 @@ table ScenePackage {
   baked:Baked (id: 6);
   build_info:BuildInfo (id: 7, non_semantic);
 }
-

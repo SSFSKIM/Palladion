@@ -36,6 +36,7 @@
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:
 // every step is needed at every frame, as before it.
+#include "palladion/eval/wide_selection.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -543,7 +544,29 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       if (const EvalStep& step = e_.order[s]; step.kind == Kind::Gradient && e_.nodes[step.node].any_paint([](const auto& use) { return use.form != eval::kNone; })) lights[step.node] = std::int32_t(s);
     for (std::uint32_t j = 0; j < slots; ++j) {
       const std::uint32_t n = e_.order[ever_[j]].node;
-      if (e_.order[ever_[j]].kind != Kind::Content || e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
+      if (e_.order[ever_[j]].kind != Kind::Content) continue;
+      if (e_.nodes[n].kind == S::NodeKind::WideLight) {
+        // Its read graph follows the *inputs* of the pictures' paints to avoid a cycle. At writing
+        // time the paints themselves must exist too, even those of a Source the film never shows.
+        if (lit_in.empty()) lit_in.resize(count);
+        const auto& comp = *e_.pkg->composition();
+        const auto& w = *comp.nodes()->Get(n)->kind_as_WideLight();
+        std::vector<char> shown(count);
+        const auto include = [&](const auto* list) {
+          const eval::WideSelection selected(comp, *list);
+          for (std::uint32_t i = 0; i < count; ++i)
+            if (selected.of[i] >= eval::WideSelection::mask) shown[i] = 1;
+        };
+        for (const auto* g : *w.gives()) {
+          if (const auto* p = g->kind_as_WideSurface()) include(p->nodes());
+          if (const auto* p = g->kind_as_WidePicture()) include(p->nodes());
+        }
+        if (w.stoppers()) for (const auto* p : *w.stoppers()) include(p->nodes());
+        for (std::uint32_t s = 0; s < e_.order.size(); ++s)
+          if (e_.order[s].kind == Kind::Gradient && shown[e_.order[s].node]) lit_in[n].push_back(s);
+        continue;
+      }
+      if (e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
       if (below.empty()) {
         below.resize(count), lit_in.resize(count);
         for (std::uint32_t i = 0; i < count; ++i)

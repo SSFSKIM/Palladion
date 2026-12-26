@@ -147,6 +147,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;
           time = !o || timed(geometry_at(i), {o->data(), o->size()});
+        } else if (const auto* room = node->kind_as_WideLight()) {
+          const auto* o = room->values()->outputs();
+          time = timed(geometry_at(i), {o->data(), o->size()});
         } else if (node->kind_as_RestMesh()) {
           time = timed(geometry_at(i), p.linear.values);
         }

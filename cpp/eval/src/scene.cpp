@@ -840,6 +840,7 @@ bool Preparer::run() {
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.sets.begin(), use.sets.end());
         if (use.form < count) e_.snapshot_nodes.push_back(use.form);
+        if (use.lit.wide < count) e_.snapshot_nodes.push_back(use.lit.wide);
         if (use.stands) e_.snapshot_nodes.push_back(use.stands->node);
         if (use.ground) e_.snapshot_nodes.push_back(use.ground->form);
         for (const auto& c : use.casters) {
@@ -1189,9 +1190,10 @@ bool Preparer::node(std::uint32_t i) {
       p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
       return true;
     }
-    case S::NodeKind::Form: {  // its marks, as an ExprPath's points
+    case S::NodeKind::WideLight:
+    case S::NodeKind::Form: {  // the numbers of a room or a form, as an ExprPath's points
       ExprPathPrep& x = p.expr_path;
-      const auto* values = n.kind_as_Form()->values();
+      const auto* values = n.kind_as_Form() ? n.kind_as_Form()->values() : n.kind_as_WideLight()->values();
       if (const auto* o = values ? values->outputs() : nullptr) x.points.assign(o->begin(), o->end());
       x.program = compile(x.points, 0, [&] { return node_name(i) + "'s marks"; }, std::int32_t(i));
       if (!x.program) return false;
@@ -1372,6 +1374,8 @@ bool Preparer::paints(std::uint32_t i) {
       };
       if (g->stands() != kNone) out->stands = sheet(g->stands());
       out->form = g->form();
+      out->lit.wide = g->wide();
+      if (g->wide() != kNone) e_.nodes[g->wide()].pictured = true;
       std::vector<const S::ImageData*> heights;  // of the pieces that are pictures
       const auto pieces_of = [&](std::uint32_t form) -> std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> {
         auto pieces = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
@@ -3635,6 +3639,11 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
+  if (f.wide != kNone) {
+    f.standing = {body.offset[0], body.offset[1], body.offset[2], body.scale};
+    // A room needs the surface even under a solid colour: the shade is not the albedo.
+    if (!f.base) f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
+  }
   if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
     f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});
   } else if (!f.base && (any || f.shade != std::array<double, 3>{1, 1, 1} || f.shade_sheen != 0)) {  // one colour: all of them now
@@ -3653,7 +3662,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   if (!finite) {
     if (!f.base) return g;
     f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
-    f.melt = 0, f.lights.clear(), f.casters.clear();
+    f.melt = 0, f.lights.clear(), f.casters.clear(), f.wide = kNone;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   g.kind = EvaluatedPaint::Kind::Form;
@@ -4170,7 +4179,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
-  if (p.kind == S::NodeKind::Form) {  // its marks, which are no outline and have no box
+  if (p.kind == S::NodeKind::Form || p.kind == S::NodeKind::WideLight) {  // numbers, not an outline: no box
     if (p.expr_path.per_instant) n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
     n.bounds = n.local_bounds = Bounds{};
     return;

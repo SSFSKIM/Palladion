@@ -200,6 +200,8 @@ struct Paint {
 
 // A form under its lights (paint_layout.h), without the words of its net, its lists and the row of what lies under it.
 struct PlacedForm {
+  scene::FormUse::Return returning = scene::FormUse::Return::None;
+  float gives = 1;
   std::vector<uint32_t> words;
   std::vector<std::shared_ptr<const ColourList>> lists;  // by light
   uint32_t net = 0;                                      // 1 + its place among the nets

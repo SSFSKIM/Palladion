@@ -1,6 +1,6 @@
 # The strokes' outlines, for both executors and the checks.
 pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve pld_scene)
-pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp src/field.cpp src/form.cpp src/edge.cpp src/layer_view.cpp src/layer_stack.cpp src/plane_draw.cpp
+pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp src/field.cpp src/wide.cpp src/form.cpp src/edge.cpp src/layer_view.cpp src/layer_stack.cpp src/plane_draw.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/resident_pictures.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
@@ -13,7 +13,7 @@ pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.
   DEPS pld_coverage2d_world_reference pld_ir_build)
 target_include_directories(pld_coverage2d_world_reference_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
-pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
+pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp tests/wide_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")
 # The node: engine.overlay2d's group coverage2d.
 pld_library(pld_coverage2d_node SOURCES src/node.cpp src/front.cpp src/stack.cpp src/layer.cpp src/drawn_cards.cpp src/frame_parts.cpp src/node_cost.cpp DEPS pld_coverage2d_shaders pld_coverage2d_bin_shaders

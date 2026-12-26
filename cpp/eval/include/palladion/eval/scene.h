@@ -321,6 +321,8 @@ struct EvaluatedPaint {
   /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
   static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
   struct Form {
+    std::uint32_t wide = kNone;  // the room; its pictures are made only once the frame is evaluated
+    std::array<double, 4> standing{0, 0, 0, 1};  // offset and scale of the sheet holding this figure
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
     double melt = 0;

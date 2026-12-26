@@ -2,6 +2,7 @@
 // its order. `coverage2d_paint.slang` includes it, after the other paints.
 #pragma once
 #include "../../cpp/render/coverage2d/src/ground.h"
+#include "../../cpp/render/coverage2d/src/wide_read.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
     float h;
@@ -445,7 +446,13 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
         if (w[FORM_UNDER] != 0u) {
-            sum = float4(surface.times(asfloat(((uint4*)w)[FORM_SHADE / 4])) * surface.alpha, surface.alpha);
+            const float4 shade = asfloat(((uint4*)w)[FORM_SHADE / 4]);
+            [branch] if (w[FORM_WIDE] != 0u) {
+                uint* field = w + w[FORM_WIDE];
+                const float3 light = float3(wideAt(field, out_.x, out_.y, n, 0u), wideAt(field, out_.x, out_.y, n, 1u), wideAt(field, out_.x, out_.y, n, 2u));
+                const float3 glow = min(shade.xyz * (surface.b + shade.w * surface.s) + surface.b * light, float3(1.0f));
+                sum = float4(float3(codeOf(glow.x), codeOf(glow.y), codeOf(glow.z)) * surface.alpha, surface.alpha);
+            } else sum = float4(surface.times(shade) * surface.alpha, surface.alpha);
         }
         uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
         const uint count = w[FORM_COUNT];

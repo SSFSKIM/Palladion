@@ -75,6 +75,56 @@ void expect(const Pixels& p, double x, const Color& want, const char* what) {
   for (std::size_t c = 0; c < 4; ++c) EXPECT_NEAR(got[c], want[c], 0.004) << what << ", channel " << c;
 }
 
+// The screen is a blur of the very thing it lights. The film shows that same blur too.
+TEST(WideLight, ThePictureOfTheScreenIsNotThePictureItShowsInTheFilm) {
+  Art s;
+  const auto face = s.square(0, {1, 1, 1});
+  const auto z = s.b.constant(0).id, one = s.b.constant(1).id;
+  const auto paint = s.form_paint(s.form({z, z, z, one}, {S::FormPieceT{}}), {1, .5, .25});
+  s.paint_with(face, true, paint);
+  const auto screen = s.whole_picture(0, s.soft_picture(face, {.1, .1}));
+  S::FormPieceT piece;
+  piece.shape = S::FormShape::Plane, piece.to = 1;
+  const auto sheet = s.form({z,z,one,one, one,z,z,z, z,one,z,z, z,z,z,one, one,z,z,z}, {piece});
+  S::WideLightT w;
+  w.values = std::make_unique<S::ExprRefT>();
+  w.values->outputs = {s.b.constant(4).id, (s.b.time() + 1).id};
+  S::WidePictureT p;
+  p.nodes = {screen}, p.strength = 1;
+  auto& g = *w.gives.emplace_back(std::make_unique<S::WideGiverT>());
+  g.stands = sheet, g.kind.Set(std::move(p));
+  S::NodeKindUnion k;
+  k.Set(std::move(w));
+  s.node(paint).kind.AsFormPaint()->wide = s.add(std::move(k), 0, "WideLight");
+  s.t().root = s.frames(5);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open(built->file, d);
+  ASSERT_TRUE(opened) << messages(d);
+  scene::Worker worker(opened);
+  const auto a = worker.describe(0, {1}, d), b = worker.describe(4, {1}, d), c = scene::Worker(opened).describe(4, {1}, d);
+  ASSERT_TRUE(a && b && c) << messages(d);
+  EXPECT_NE(a->digest, b->digest);
+  EXPECT_EQ(b->digest, c->digest);
+  const auto& draws = b->overlay.at(0)->draws;
+  ASSERT_EQ(draws.size(), 2u);
+  ASSERT_TRUE(draws[0]->form && draws[1]->picture);
+  ASSERT_TRUE(draws[0]->form->wide);
+  const auto& direct = *draws[0]->form->wide->room->sheets.at(0).picture;
+  EXPECT_TRUE(direct.direct);
+  ASSERT_EQ(direct.draws.size(), 1u);
+  const auto& inner = *direct.draws.front().picture->soft->content;
+  EXPECT_TRUE(inner.direct);
+  ASSERT_FALSE(inner.draws.empty());
+  ASSERT_TRUE(inner.draws[0].form);
+  EXPECT_FALSE(inner.draws[0].form->wide);
+  EXPECT_FALSE(draws[1]->picture->soft->content->direct);
+  EXPECT_NE(inner.hash, draws[1]->picture->soft->content->hash);
+  EXPECT_NE(draws[0]->form->hash, a->overlay.at(0)->draws[0]->form->hash);
+  EXPECT_NE(draws[1]->picture->soft->hash, a->overlay.at(0)->draws[1]->picture->soft->hash);
+}
+
 TEST(PackageGroups, FadeClipMaskAndBlendAsOne) {
   Art s;
   // Red under blue, faded together: no red shows through.

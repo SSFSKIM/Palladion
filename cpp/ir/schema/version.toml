@@ -88,5 +88,6 @@
 # 88 (placeholder): light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
-version = 88
-fingerprint = "c02f9fe7610c617329a1971064610f0e0152bd88ffeacac4bf174c300cffdd9e"
+# 89 (placeholder): light that drawn things give: FormPaint.wide and WideLight.
+version = 89
+fingerprint = "b719273cfb7ffb4595b90b4935b3f94ce7d843358280ae85d15457c6877a54c3"

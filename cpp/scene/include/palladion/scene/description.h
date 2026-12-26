@@ -323,6 +323,29 @@ struct FormSurface {
   std::shared_ptr<const ShaderUse> shader;
   bool at_rest = false;  // never a shader's
 };
+/// One picture of a room, in its drawing space. For a surface, the share returned by each draw;
+/// the other two kinds have one strength. Plane and rows are FormCaster.stands.
+struct WideSheet {
+  enum class Kind { Surface, Picture, Stopper } kind;
+  std::array<double, 20> sheet{};
+  std::shared_ptr<const PictureContent> picture;
+  std::vector<double> gives;
+  double strength = 1;
+};
+
+struct WideRoom {
+  double factor = 4, closed = 0;
+  std::vector<WideSheet> sheets;
+  std::vector<std::vector<std::array<double, 6>>> skies;
+  Hash hash;
+};
+
+struct WideUse {
+  std::shared_ptr<const WideRoom> room;
+  Affine2d drawing;  // form coordinates to room drawing
+  std::array<double, 4> standing;  // in the form, before drawing, z by sqrt |area|
+};
+
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
 /// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
 /// the middle of the stroke that covers a place, along the geometry's axes, or those at rest where the draw has a net
@@ -344,6 +367,10 @@ struct FormUse {
   /// Their shadow by each lamp (package.fbs FormPaint), as lengths of the form's; reach 0: without an end.
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
+  std::shared_ptr<const WideUse> wide;
+  // Drawing a room's material or emission picture: take the per-fragment difference before composition.
+  enum class Return { None, Material, Emission } returning = Return::None;
+  double gives = 1;
   Hash hash;
 };
 
@@ -851,6 +878,7 @@ struct PictureContent {
   std::vector<DrawGroup> groups;
   Hash hash;
   std::vector<eval::IncompleteDraw> loose = {};
+  bool direct = false;  // made without any WideLight, including every picture within it
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
