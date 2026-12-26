@@ -6,6 +6,7 @@
 #include "palladion/scene/moments.h"
 #include "../../../gpu/tests/builder.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/view3d/copies.h"
 #include "shutter_frames.h"
 
@@ -395,6 +396,30 @@ void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
         const Work& w = f.inst.instance->works[p.work];
         passes.insert(w.implementation + ": " + w.fragment->passes[p.tmpl].name);
       }
+}
+
+// With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
+TEST(Shutter, SharedBitsReachPastTheTwoViews) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {1920, 1080};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -100, 1}, schema::Projection::Orthographic, 0, 1080, 1, 200});
+  b.view(v);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-4, -4}, {4, -4}, {4, 4}, {-4, 4}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  for (U i = 0; i < 33; ++i) {
+    std::vector<scene::Mat4> plane;
+    for (float x : {-100.f, 100.f}) plane.push_back({1, 0, .01f, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 30 * float(i) - 480, float(i), 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, i, false);
+  }
+  const auto cards = card_pictures(*b.finish(), 1920, 1080, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+  ASSERT_TRUE(cards);
+  ASSERT_EQ(cards->planes.size(), 33u);
+  for (const auto& plane : cards->planes) {
+    EXPECT_LE(plane.box[0], 960 - 175);
+    EXPECT_GE(plane.box[2], 960 + 175);
+  }
 }
 
 // On a tie with a copied triangle the draw number comes through the address table.
