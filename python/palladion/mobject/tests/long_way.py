@@ -8,6 +8,8 @@ each package a test makes, so two runs of the whole suite are compared as text:
     PACKAGES=/tmp/quick              pytest -p palladion.mobject.tests.long_way python/palladion
     PACKAGES=/tmp/long LONG_WAY=1    pytest -p palladion.mobject.tests.long_way python/palladion
     diff <(sort /tmp/quick/*) <(sort /tmp/long/*)
+
+`SEEDS=20` runs the films drawn by chance with 20 times their seeds, either way.
 """
 
 from __future__ import annotations
@@ -71,6 +73,15 @@ def pytest_configure(config) -> None:
         return wire
 
     Scene.to_wire = noted
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_generate_tests(metafunc) -> None:
+    marks, times = metafunc.definition.own_markers, int(os.environ.get("SEEDS", 1))
+    for i, mark in enumerate(marks):
+        if mark.name == "parametrize" and mark.args[0] in ("seed", "block") and type(some := mark.args[1]) is range:
+            more = range(some.start, some.start + times * len(some))
+            marks[i] = pytest.mark.parametrize(mark.args[0], more, *mark.args[2:], **mark.kwargs).mark
 
 
 @pytest.hookimpl(tryfirst=True)
