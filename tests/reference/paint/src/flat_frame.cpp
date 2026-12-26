@@ -118,7 +118,7 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
   for (std::size_t k = 0; k < pictures.size(); ++k) {
     const double part = double(times[k]) / double(all);
     const Overlay overlay(std::move(pictures[k]), options);
-    std::vector<double> enough(pixels, INFINITY);  // of what is given: a light that makes less than a code's share of the brightest channel
+    std::vector<double> enough(pixels, INFINITY);  // of what is given: a light that makes less than a code's share of any channel
     {
       const OverlayImage image = overlay.draw(Ground::Background, only);
       for (std::size_t p = 0; p < pixels; ++p)
@@ -218,7 +218,6 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
   if (const std::string fault = shutter.fault(); !fault.empty()) throw Refused(fault);
   Before b = before_the_camera(package, evaluator, frame, shutter, width, height, true);
   if (!b.in_world) return before_finish(std::move(b.flat), std::move(b.fixed), width, height, finish, tolerance_codes, only, threads);
-  if (!finish.gives.empty()) throw Refused("a finish that spreads light, over layers in the world");
   // What lies on the layers by itself is a picture that nothing has to be drawn behind.
   OverlayOptions options;
   options.tolerance_codes = 0.5 * tolerance_codes / std::max(1.0, std::pow(finish.exposure, 1 / 2.4)), options.threads = threads;
@@ -226,10 +225,11 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
   const int traced = int(b.flat.front().traced.size());
   const double farthest = b.flat.front().traced_times;
   const WorldImage behind = draw_layers(b.world, options, only);
-  const OverlayImage on_it = Overlay(std::move(b.flat.front()), options).draw(Ground::Nothing, only);
+  const Overlay flat(std::move(b.flat.front()), options);
+  const OverlayImage on_it = flat.draw(Ground::Nothing, only);
   // Of nothing, for what is fixed to the frame.
   BeforeFinish out = before_finish({}, std::move(b.fixed), width, height, {}, tolerance_codes, only, threads);
-  out.instants = behind.moments, out.layers = int(b.world.layers.size());
+  out.instants = behind.moments, out.layers = int(b.world.layers.size()), out.half_tan = b.half_tan;
   out.traced = traced, out.traced_departure = farthest * height * 0x1p-16;
   for (std::size_t p = 0; p < pixels; ++p) {
     if (only != nullptr && only[p] == 0) continue;
@@ -240,6 +240,20 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
       out.error[p * 3 + q] = finish.exposure * slope(v) * (double(on_it.error[p * 4 + q]) + double(on_it.error[p * 4 + 3]) * e + left * double(behind.error[p * 3 + q])) / 255;
     }
   }
+  if (finish.gives.empty()) return out;
+  // A light that makes less than a code's share of any channel, as the picture alone has it.
+  std::vector<double> enough(pixels, 1);
+  for (std::size_t p = 0; p < pixels; ++p)
+    if (only == nullptr || only[p] != 0) enough[p] = tolerance_codes / 255 * slope(encoded(std::max(0.0, std::min({out.light[p * 3], out.light[p * 3 + 1], out.light[p * 3 + 2]}))));
+  std::vector<Gives> gives;
+  for (const auto& of : finish.gives)
+    gives.push_back([&of, e = finish.exposure](const std::array<double, 3>& light) {
+      const auto v = of({e * light[0], e * light[1], e * light[2]});
+      return Rgba{v[0], v[1], v[2], v[3]};
+    });
+  LayersGiven given = give_layers(b.world, flat.picture(), gives, finish.cells, enough, std::max(1.0, finish.exposure), options, only);
+  out.instants = std::max(out.instants, given.moments);
+  for (LayersGiven::Means& of : given.of) out.given.push_back({std::move(of.mean), std::move(of.change), std::move(of.off), std::move(of.parts)});
   return out;
 }
 

@@ -61,11 +61,12 @@ struct BeforeFinish {
   std::vector<Fixed> fixed;
   int instants = 1, layers = 0, traced = 0;  // as FlatFrame has them
   double traced_departure = 0;
+  double half_tan = 0.2;  // by which glare has its angles: with layers in the world their camera's own
 };
 /// The instant whose numbers the finish of a frame without 3D has: its opening, and with a layer in the world the middle of its shutter.
 std::int64_t finish_time(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter);
-/// The same frame for a finish, over the shutter or over given instants. Where that lets light come from one place to another, layers in
-/// the world are refused.
+/// The same frame for a finish, over the shutter or over given instants. At a place and moment the light of layers in the world is the mean over the
+/// lens there, before anything is made of it.
 BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter, int width, int height,
                                 const UnderFinish& finish, double tolerance_codes = 0.25, const std::uint8_t* only = nullptr, int threads = 0);
 BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times, int width, int height,

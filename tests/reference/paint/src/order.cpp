@@ -258,9 +258,9 @@ std::array<double, 3> Order::laid(const Sequence& order, const std::vector<Shown
   }
 }
 
-bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vector<Slant::Even>& even, std::vector<std::size_t>& passed) const {
+bool Order::by_rays(P2 corner, double side, const std::vector<Shown>& of, const std::vector<Slant::Even>& even, std::vector<std::size_t>& passed, bool each) const {
   passed.clear();
-  const P2 q{i + 0.5, j + 0.5};
+  const P2 q = corner + 0.5 * P2{side, side};
   const auto there = [&](std::size_t l) { return !(of[l] == Shown{}); };
   struct Seen {
     const Ground* ground;
@@ -278,7 +278,7 @@ bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vecto
     // The nearest and the farthest that a ray meets it are at a corner of the pixel, by the lens's rim up or down its slope.
     if (const double slope = std::hypot(n[0], n[1]); slope > 0)
       for (int k = 0; k < 8; ++k) {
-        const double v = at(n, ground.stance->source({double(i + (k & 1)), double(j + (k >> 1 & 1))}, ((k & 4 ? -1 : 1) / slope) * P2{n[0], n[1]}));
+        const double v = at(n, ground.stance->source(corner + side * P2{double(k & 1), double(k >> 1 & 1)}, ((k & 4 ? -1 : 1) / slope) * P2{n[0], n[1]}));
         one.low = std::min(one.low, v), one.high = std::max(one.high, v);
       }
     else
@@ -300,7 +300,7 @@ bool Order::by_rays(int i, int j, const std::vector<Shown>& of, const std::vecto
     seen.push_back(one);
   }
   if (!passed.empty()) return true;
-  if (all_even) return false;
+  if (all_even && !each) return false;
   if (moves) return true;
   for (std::size_t a = 0; a < seen.size() && !changes; ++a)
     for (std::size_t b = 0; b < a && !changes; ++b) changes = !(seen[a].high < seen[b].low || seen[b].high < seen[a].low) && !alike(*seen[a].ground, *seen[b].ground);

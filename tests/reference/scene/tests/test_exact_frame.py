@@ -2,6 +2,7 @@
 
 Run by ctest (pld_exact_frame_python); PLD_IR and PLD_EXACT_FRAME name the tools."""
 
+import functools
 import json
 import math
 import os
@@ -1036,6 +1037,12 @@ def finished(lights, words, size, over=None):
         x = np.where((a > 0) & (a < 1), dec(o / (1 + o)), x)
     y = (x @ [.2126, .7152, .0722])[..., None]
     x = y + words.get("saturation", 1) * (x - y)
+    return finish_alone(x)
+
+
+def finish_alone(x):
+    """The end of the finish: what is above white bends, and light becomes sRGB's values."""
+    enc = lambda v: np.where(v <= .0031308, 12.92 * v, 1.055 * np.maximum(v, .0031308) ** (1 / 2.4) - .055)
     m = x.max(-1, keepdims=True)
     o = np.maximum(m - 1, 0)
     u = np.maximum(x, 0)
@@ -1044,26 +1051,32 @@ def finished(lights, words, size, over=None):
     return enc(np.clip(np.where(m > 1, bent, x), 0, 1))
 
 
+def without_3d(tmp_path, size, content, options=(), play=None, **words):
+    """A picture of what lies flat, or in the world, on black, its record and errors; or the run that refused it."""
+    import palladion as P
+
+    scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+    if words:
+        scene.camera.set(**words)
+    scene.add(*content)
+    if play:
+        scene.play(*play(scene))
+    else:
+        scene.timeline = Wait(1.0, key="length")
+    wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
+    wire.write_bytes(scene.to_wire())
+    subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "4", "--out", out, *options], capture_output=True, text=True)
+    if run.returncode:
+        return run, None, None
+    return np.fromfile(out / "picture.f32", "f4").reshape(-1, size[0], 3), json.loads((out / "record.json").read_text()), np.fromfile(out / "error.f32", "f4")
+
+
 def test_the_finish_of_a_frame_without_3d(tmp_path):
     import palladion as P
 
     size = (96, 54)  # 6.75 pixels a unit
-    def drawn(content, options=(), play=None, **words):
-        scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
-        if words:
-            scene.camera.set(**words)
-        scene.add(*content)
-        if play:
-            scene.play(*play(scene))
-        else:
-            scene.timeline = Wait(1.0, key="length")
-        wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
-        wire.write_bytes(scene.to_wire())
-        subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
-        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "4", "--out", out, *options], capture_output=True, text=True)
-        if run.returncode:
-            return run, None, None
-        return np.fromfile(out / "picture.f32", "f4").reshape(-1, size[0], 3), json.loads((out / "record.json").read_text()), np.fromfile(out / "error.f32", "f4")
+    drawn = functools.partial(without_3d, tmp_path, size)
 
     def box(color, at, key, light=1.0):
         s = square(color, key=key).move_to((*at, 0))
@@ -1127,3 +1140,56 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
     dull = [content()[0], content()[2]]
     seen, record, _ = drawn(dull)
     assert record.get("finish") is None and np.allclose(seen, finished([lights[0], lights[2]], {}, size), atol=1e-4)
+
+
+def test_the_finish_over_layers_in_the_world(tmp_path):
+    size = (128, 72)  # 9 pixels a unit, so that edges lie between pixels
+    def box(color, at, key, light=1.0):
+        s = square(color, key=key).move_to((*at, 0))
+        return s.set_brightness(light) if light != 1 else s
+    where = lambda x, y: (64 + 9 * (x - 1), 36 - 9 * (y + 1), 64 + 9 * (x + 1), 36 - 9 * (y - 1))
+    lamp = float(encoded(4.0))
+    words = dict(bloom=1, bloom_from=.6, halation=1, exposure=.5)
+    # Sharp, a lamp in the world is as one that lies flat, beside a flat one.
+    lights = [((1.0, 0.6, 0.2), where(-4, 0)), ((lamp,) * 3, where(2, -1))]
+    seen, record, error = without_3d(tmp_path, size, [box((1.0, 0.6, 0.2), (-4, 0), "a"), box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], **words)
+    assert record is not None, seen.stderr
+    off = 255 * np.abs(seen - finished(lights, words, size))
+    assert off.max() < .3 and error.max() < .6, (off.max(), error.max())
+    # Half as far as the focus is a lamp's light spread over a disc as wide as the aperture says, a unit, before any of it is given: held against
+    # sums over small squares of the picture.
+    seen, record, error = without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], aperture=1.0, focus=10.0, **words)
+    assert record is not None, seen.stderr
+    n, e, b, k = 8, 2 ** .5, .28, .15
+    x0, y0, x1, y1 = where(2, -1)
+    x, y = (np.arange(size[0] * n) + .5) / n, (np.arange(size[1] * n) + .5) / n
+    v = ((np.arange(4000) + .5) / 4000 * 2 - 1) * 4.5  # up the disc, and half its width there
+    half = np.sqrt(4.5 ** 2 - v ** 2)[:, None]
+    chords = np.maximum(np.minimum(x + half, x1) - np.maximum(x - half, x0), 0)
+    h = 4 * e * ((y[:, None] + v > y0) & (y[:, None] + v < y1)).astype(float) @ chords / (2 * half.sum())
+    mean = lambda v: v.reshape(size[1], n, size[0], n).mean((1, 3))
+    def spread(v, widths):
+        def came(v, s):
+            def along(m):  # what comes from each square to the mean of a pixel
+                table = np.array([math.erf((d + .5) / n / (s * 2 ** .5)) for d in range(-m * n, m * n)])  # by how many parts of a pixel it is away
+                ends = table[np.arange(m * n)[:, None] - np.arange(m * n + 1)[None] + m * n]
+                return ((ends[:, :-1] - ends[:, 1:]) / 2).reshape(m, n, -1).mean(1)
+            by = [along(size[1]), along(size[0])]
+            return by[0] @ v @ by[1].T, by[0].sum(1)[:, None] * by[1].sum(1)[None]
+        light, inside = came(v, widths[-1][0] / 1080 * size[1])
+        last = light / inside
+        return sum(share * (light + (1 - inside) * last) for wide, share in widths for light, inside in [came(v, wide / 1080 * size[1])])
+    g, r = np.maximum(h - .6, 0), np.maximum(h - 1, 0)
+    glow = b * spread(g, ((5, .4), (22, .33), (95, .27))) + mean(h) - b * mean(g)
+    halo = k * spread(r, ((7, .7), (20, .3)))
+    light = np.stack([glow + halo, glow + .22 * halo, glow + .04 * halo], -1)
+    expected = finish_alone(light)
+    off = 255 * np.abs(seen - expected)
+    assert off.max() < .2 and error.max() < .6, (off.max(), np.unravel_index(off.argmax(), off.shape), error.max())
+    # Its middle keeps less than 4 times white, and the glow of all of it is less than the sharp one's.
+    flat = finished([((lamp,) * 3, where(2, -1))], words, size)
+    assert seen[27, 100].max() < flat[27, 100].max()
+    # Glare would have its angles by the camera that sees them.
+    assert without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], options=("--crop", "0,0,8x8"), fov=.6, **words)[1] is not None
+    told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:4])
+    assert abs(float(told["half_tan"]) - math.tan(.3)) < 1e-9

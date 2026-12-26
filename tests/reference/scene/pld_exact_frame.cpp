@@ -438,7 +438,7 @@ int run(int argc, char** argv) {
       if (itself) drawing = {.width = ask.width, .height = ask.height, .rgb = {}, .bent = {}, .error = {}, .instants = b.instants, .layers = b.layers, .traced = b.traced, .traced_departure = b.traced_departure};
       scene::Picture p{.width = ask.width, .height = ask.height};
       const auto u = std::make_shared<scene::Unfinished>();
-      u->width = ask.width, u->height = ask.height, u->cells = under.cells;
+      u->width = ask.width, u->height = ask.height, u->cells = under.cells, u->half_tan = b.half_tan;
       for (std::size_t i = 0; i < pixels * 3; ++i) {
         const double light = b.light[i], off = b.error[i], code = scene::encode(light);
         u->value.push_back(float(light)), u->value_error.push_back(float(off));

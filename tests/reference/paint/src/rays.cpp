@@ -44,9 +44,10 @@ Rays::Rays(const World& world, const std::vector<std::vector<std::size_t>>& draw
 }
 
 std::vector<double> Rays::light(const Order& order, const std::vector<std::optional<Stance>>& stances, double s, int moment, int moments,
-                                const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads) const {
+                                const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads, int across) const {
   const std::size_t layers = world_.layers.size();
   const int width = world_.width, height = world_.height;
+  const std::size_t to_row = std::size_t(width) * std::size_t(across);  // of `pixels`
   std::vector<double> out(pixels.size() * 3 * kParts, 0);
   // Each layer's own stance now, and of one on no plane how it lies on the frame and by how much the lens moves it.
   struct Lies {
@@ -81,7 +82,7 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
   std::vector<int> many(pixels.size());
   int most = 0;
   for (std::size_t k = 0; k < pixels.size(); ++k) {
-    const P2 q{double(pixels[k].at % std::size_t(width)) + 0.5, double(pixels[k].at / std::size_t(width)) + 0.5};
+    const P2 q{(double(pixels[k].at % to_row) + 0.5) / across, (double(pixels[k].at / to_row) + 0.5) / across};
     double wide = 0;
     for (std::size_t n = 0; n < pieces_.size(); ++n) {
       if (pieces_[n].drawing != kNone && lies[n].first && !(pixels[k].of[layers + pieces_[n].drawing] == Shown{}))
@@ -94,13 +95,20 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
     most = std::max(most, first && many[k] > 1 ? many[k] / kParts : many[k]);
   }
   // Those in one square of the frame are drawn at once.
-  std::vector<std::int32_t> which(std::size_t(width) * std::size_t(height), -1);
-  std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> squares;
+  struct Square {
+    std::size_t x, y;                    // of them, by its side
+    std::vector<std::size_t> inside;     // by place in `pixels`
+    std::vector<std::int32_t> which = std::vector<std::int32_t>(std::size_t(kSide) * kSide, -1);  // and by place in it
+  };
+  std::map<std::pair<std::size_t, std::size_t>, Square> squares;
   for (std::size_t k = 0; k < pixels.size(); ++k) {
-    which[pixels[k].at] = std::int32_t(k);
-    squares[{pixels[k].at / std::size_t(width) / kSide, pixels[k].at % std::size_t(width) / kSide}].push_back(k);
+    const std::size_t x = pixels[k].at % to_row, y = pixels[k].at / to_row;
+    Square& in = squares.try_emplace({y / kSide, x / kSide}, Square{x / kSide, y / kSide, {}}).first->second;
+    in.inside.push_back(k), in.which[y % kSide * kSide + x % kSide] = std::int32_t(k);
   }
-  const std::vector<std::pair<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>>> list(squares.begin(), squares.end());
+  std::vector<const Square*> list;
+  for (const auto& [place, square] : squares) list.push_back(&square);
+  static thread_local const Square* drawn = nullptr;  // by this thread now
 
   const auto cells_of = [&](P2 w) {
     auto stack = std::make_shared<area::Stack>();
@@ -139,7 +147,8 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
     }
     stack->divides = order.divides(near);
     stack->by_ray = [&, nearness](P2 middle, P2 q, const std::vector<area::Stack::Turn>& of) {
-      const Pixel& pixel = pixels[std::size_t(which[std::size_t(middle.y) * std::size_t(width) + std::size_t(middle.x)])];
+      const std::size_t x = std::size_t(middle.x * across) - drawn->x * kSide, y = std::size_t(middle.y * across) - drawn->y * kSide;
+      const Pixel& pixel = pixels[std::size_t(drawn->which[y * kSide + x])];
       thread_local std::vector<Shown> is;
       thread_local std::vector<double> distance;
       is = pixel.of;
@@ -161,7 +170,7 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
       const auto v = order.by_ray(is, distance, behind);
       return Rgba{v[0], v[1], v[2], 1};
     };
-    return std::make_unique<area::Cells>(ready_, P2{1, 1}, area::chord_tolerance(0), area::Means::Layer, 0.5, std::move(stack), 0);
+    return std::make_unique<area::Cells>(ready_, P2{1.0 / across, 1.0 / across}, area::chord_tolerance(0), area::Means::Layer, 0.5, std::move(stack), 0);
   };
 
   // A few places of the lens at a time, each square of the frame by itself; and summed in one order whatever the threads do.
@@ -175,13 +184,14 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
       cells[std::size_t(k)] = cells_of(place(from + k, moment));
       parts[std::size_t(k)].assign(out.size(), 0);
     });
-    const int across = 1 << halved, side = kSide * across;
+    const int cells_to = 1 << halved, side = kSide * cells_to;
     area::parallel_for(count * int(list.size()), threads, [&](int task) {
       const std::size_t k = std::size_t(task) / list.size();
-      const auto& [corner, inside] = list[std::size_t(task) % list.size()];
+      const Square& square = *list[std::size_t(task) % list.size()];
+      const std::vector<std::size_t>& inside = square.inside;
       std::vector<std::uint8_t> wanted(std::size_t(side) * std::size_t(side), 0);
       const auto each = [&](std::size_t p, auto&& fn) {
-        const std::size_t x = pixels[p].at % std::size_t(width) - corner.second * kSide, y = pixels[p].at / std::size_t(width) - corner.first * kSide, a = std::size_t(across);
+        const std::size_t x = pixels[p].at % to_row - square.x * kSide, y = pixels[p].at / to_row - square.y * kSide, a = std::size_t(cells_to);
         for (std::size_t c = 0; c < a * a; ++c) fn((y * a + c / a) * std::size_t(side) + x * a + c % a);
       };
       bool any = false;
@@ -189,7 +199,8 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
         if (taken(p, from + int(k))) each(p, [&](std::size_t c) { wanted[c] = 1; }), any = true;
       if (!any) return;
       area::Tile tile;
-      cells[k]->draw(tile, halved, std::int64_t(corner.second) * side, std::int64_t(corner.first) * side, side, wanted.data());
+      drawn = &square;
+      cells[k]->draw(tile, halved, std::int64_t(square.x) * side, std::int64_t(square.y) * side, side, wanted.data());
       for (const std::size_t p : inside)
         if (taken(p, from + int(k)))
           each(p, [&](std::size_t c) {
@@ -202,7 +213,7 @@ std::vector<double> Rays::light(const Order& order, const std::vector<std::optio
             const double weight = row == 1 ? 1 : (1 - std::fabs((2.0 * at + 1) / row - 1)) * 2 / (row % 2 == 0 ? 1.0 : 1 + 1.0 / (double(row) * row));
             for (int to = part; to < (many[p] == 1 ? kParts : part + 1); ++to)
               for (std::size_t q = 0; q < 3; ++q)
-                parts[k][(p * std::size_t(kParts) + std::size_t(to)) * 3 + q] += weight * light[q] / (double(across) * across * row);
+                parts[k][(p * std::size_t(kParts) + std::size_t(to)) * 3 + q] += weight * light[q] / (double(cells_to) * cells_to * row);
           });
     });
     for (const auto& part : parts)

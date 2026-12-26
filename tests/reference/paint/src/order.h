@@ -28,10 +28,11 @@ class Order {
   /// each drawing, after all of the world's layers. `off` grows by what it may be off by, in
   /// codes, where it had to look at rays one by one. Right where `by_rays` says no.
   std::array<double, 3> light(int i, int j, const std::vector<Shown>& of, const std::array<double, 3>& behind, double& off) const;
-  /// Whether what the drawings have at each ray's own place counts at a pixel beside their means there: where they change
-  /// places, and where one's cover and another's light go together. `even`: of each in `of`, whether all rays meet the same.
+  /// Whether what the drawings have at each ray's own place counts in a square of the frame, a pixel most often, beside their means there: where they change
+  /// places, and where one's cover and another's light go together. `each`: asked for each place of it by itself, for which it counts too that they
+  /// change places where each is the same all over. `even`: of each in `of`, whether all rays meet the same.
   /// `passed`: the layers on no plane, by `upright`, that a drawing passes among the rays: they are asked by the ray too.
-  bool by_rays(int i, int j, const std::vector<Shown>& of, const std::vector<Slant::Even>& even, std::vector<std::size_t>& passed) const;
+  bool by_rays(P2 corner, double side, const std::vector<Shown>& of, const std::vector<Slant::Even>& even, std::vector<std::size_t>& passed, bool each = false) const;
   /// The light of one ray, which meets `of`, and each drawing at a nearness of `near`.
   std::array<double, 3> by_ray(const std::vector<Shown>& of, const std::vector<double>& near, const std::array<double, 3>& behind) const;
   /// Where, on the frame, those drawings change places with one another and with the others: on lines. `near`: a drawing, and its nearness there.

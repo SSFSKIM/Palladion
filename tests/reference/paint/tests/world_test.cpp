@@ -46,8 +46,43 @@ TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
 TEST(World, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 TEST(World, Lit) { agree(random_world, 12005, 4, false, 3, true); }
+TEST(World, GivenStill) { agree_on_given(random_world, 1, 12, false, 4, 2, 10, 8); }
+TEST(World, GivenMoving) { agree_on_given(random_world, 5001, 8, true, 3, 1, 14, 7); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
+
+TEST(World, WhatEachPlaceGives) {
+  // Nine by nine pixels; `gives` takes light twice, from 0.6 on, and what is above 1.
+  World w;
+  w.width = w.height = 9;
+  const Picture none = [] {
+    Picture p;
+    p.width = p.height = 9;
+    return p;
+  }();
+  const auto given = [&](const Picture& over) { return give_layers(w, over, {gives}, 2, std::vector<double>(81, 1e-4), 2).of.front(); };
+  // White covers three tenths of a pixel and gives there what white does, not what the pixel's grey would.
+  w.layers = {still(picture({box(-20, -20, 4.3, 20)}))};
+  auto of = given(none);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 0.3 * 1.4, 1e-6);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4 + 3], 0.3, 1e-6);
+  EXPECT_NEAR(of.parts[(4 * 9 + 4) * 16], 0.15 * 1.4, 1e-6);
+  EXPECT_NEAR(of.parts[(4 * 9 + 4) * 16 + 4], 0, 1e-6);
+  // Under a flat glass that takes half of the encoded value there is less than 0.6 left: nothing.
+  Picture glass = *picture({box(-20, -20, 20, 20)}, 1, 0.5);
+  glass.width = glass.height = 9;
+  glass.draws[0].paint.color = {0, 0, 0, 1};
+  EXPECT_NEAR(given(glass).mean[(4 * 9 + 2) * 4], 0, 1e-9);
+  // A lamp of 4 on a pixel, whose disc of six across keeps 8 / (9 pi) of twice that, a little above 0.28: it gives nothing, though all of its light is there.
+  w.layers = {still(picture({box(4, 4, 5, 5)}, encoded(4)), 6)};
+  of = given(none);
+  for (const double v : of.mean) EXPECT_EQ(v, 0);
+  // Three times as bright it gives, for each place that sees all of it, what is above 0.6 of 24 / (9 pi).
+  w.layers = {still(picture({box(4, 4, 5, 5)}, encoded(12)), 6)};
+  of = given(none);
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 24 / (9 * 3.14159265) - 0.6, 2e-4 + of.off[(4 * 9 + 4) * 4]);
+  EXPECT_LT(of.off[(4 * 9 + 4) * 4], 1e-3);
+}
 
 TEST(World, APointOfLightOutOfFocus) {
   // A lamp of 2 by 2 pixels, 70 times as bright as white in light, whose light falls on a disc of 20 pixels.

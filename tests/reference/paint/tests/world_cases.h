@@ -140,6 +140,98 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   EXPECT_LE(refused, 1 + count / 8);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
 }
+
+/// What places of light twice as bright give, by how much the brightest channel is above 0.6, in its colour; and above 1.
+inline Rgba gives(const std::array<double, 3>& light) {
+  const double h[3] = {2 * light[0], 2 * light[1], 2 * light[2]}, m = std::max({h[0], h[1], h[2]});
+  if (m <= 0.6) return {};
+  const double k = (m - 0.6) / m;
+  return {k * h[0], k * h[1], k * h[2], std::max(m - 1, 0.0)};
+}
+/// The same worlds, with a picture on them, by what they give a finish. `lens`: points a place's mean is of, along a side of each half.
+inline void agree_on_given(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, int cells, int few, int lens, bool meeting = false,
+                           const std::vector<std::uint64_t>& seeds = {}) {
+  if (!seeds.empty()) count = int(seeds.size());
+  count = (count + kShare - 1) / kShare;
+  if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
+  if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
+  if (const char* more = std::getenv("PALLADION_EXACT_POINTS")) few = std::atoi(more);
+  if (const char* more = std::getenv("PALLADION_EXACT_FINER")) lens *= std::atoi(more);
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  constexpr int batches = 16;
+  std::mutex mutex;
+  double z2 = 0;
+  long n = 0;
+  int failed = 0;
+  std::atomic<int> next{0}, met{0};
+  std::vector<std::thread> pool;
+  for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency() / 8); ++t)
+    pool.emplace_back([&] {
+      for (int c; (c = next.fetch_add(1)) < count;) {
+        const std::uint64_t seed = std::getenv("PALLADION_EXACT_SEED") == nullptr && std::size_t(c) < seeds.size() ? seeds[std::size_t(c)] : first + std::uint64_t(c);
+        const World w = random_world(seed, moves);
+        Picture over;
+        over.width = 24, over.height = 16;
+        if (seed % 3 != 0) over = testing::random_picture(seed * 41, {.gradients = seed % 2 == 0, .groups = false});
+        over.above_white = true;
+        Random r{seed * 15485863};
+        OverlayOptions options;
+        options.threads = 1, options.max_level = 3;
+        const double enough = 2e-3;
+        std::vector<std::uint8_t> only(24 * 16, 0);
+        std::vector<int> chosen, all;
+        if (meeting) {
+          OverlayOptions rough = options;
+          rough.max_level = 1;
+          const LayersGiven look = give_layers(w, over, {gives}, 1, std::vector<double>(24 * 16, 100), 2, rough);
+          for (std::size_t p = 0; p < look.by_ray.size(); ++p)
+            if (look.by_ray[p] != 0) all.push_back(int(p));
+          met += all.empty() ? 0 : 1;
+        }
+        for (int k = 0; k < pixels; ++k) chosen.push_back(all.empty() ? int(r.unit() * 24 * 16) : all[std::size_t(r.unit() * double(all.size()))]), only[std::size_t(chosen.back())] = 1;
+        const auto start = std::chrono::steady_clock::now();
+        LayersGiven given;
+        try {
+          given = give_layers(w, over, {gives}, cells, std::vector<double>(24 * 16, enough), 2, options, only.data());
+        } catch (const Refused& why) {
+          std::printf("seed %llu refused: %s\n", static_cast<unsigned long long>(seed), why.what());
+          continue;
+        }
+        if (const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); took > 5) std::printf("seed %llu took %.1f s, %d moments\n", static_cast<unsigned long long>(seed), took, given.moments);
+        const std::function<double()> random = [&] { return r.unit(); };
+        const LayersGiven::Means& of = given.of.front();
+        for (const int p : chosen) {
+          const int part = int(r.unit() * cells * cells);
+          bool off = true;
+          for (int side = few; side <= 4 * few && off; side *= 4) {
+            double sum[4] = {}, squares[4] = {};
+            for (int b = 0; b < batches; ++b) {
+              const auto v = given_by_points(w, over, gives, {p % 24 + double(part % cells) / cells, p / 24 + double(part / cells) / cells}, 1.0 / cells, side, side == few ? lens : 2 * lens, random);
+              for (std::size_t q = 0; q < 4; ++q) sum[q] += v[q] / (cells * cells) / batches, squares[q] += std::pow(v[q] / (cells * cells), 2) / batches;
+            }
+            off = false;
+            for (std::size_t q = 0; q < 4; ++q) {
+              const double is = double(of.parts[(std::size_t(p) * std::size_t(cells * cells) + std::size_t(part)) * 4 + q]), stated = of.off[std::size_t(p) * 4 + q];
+              const double error = std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / (batches - 1)), by = is - sum[q];
+              const bool bad = std::fabs(by) > 6 * error + stated + 4.0 / (batches * side * side) + 1e-4;
+              off = off || bad;
+              std::scoped_lock lock(mutex);
+              if (std::getenv("PALLADION_EXACT_SHOW") != nullptr) std::printf("pixel %d,%d part %d number %zu: %.6g, off by %.2g, points' error %.2g, stated %.2g\n", p % 24, p / 24, part, q, is, by, error, stated);
+              if (side == few && error > 1e-4) z2 += std::pow(by / std::hypot(error, 0.5 * stated), 2), ++n;
+              if (bad && side == 4 * few && failed++ < 8)
+                ADD_FAILURE() << "seed " << seed << " pixel " << p % 24 << "," << p / 24 << " part " << part << " number " << q << ": " << is << " and by points " << sum[q] << " +- " << error << ", stated " << stated;
+            }
+          }
+        }
+      }
+    });
+  for (auto& t : pool) t.join();
+  std::printf("%d worlds, %ld values: spread %.3f of the points' own error (1.07 expected), %d failed\n", count, n, std::sqrt(z2 / double(std::max(n, 1L))), failed);
+  if (meeting) std::printf("in %d of them places ask their rays\n", met.load());
+  EXPECT_GT(n, 0);
+  EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
+}
+
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
 inline Region box(double x0, double y0, double x1, double y1) { return {{{{x0, y0}, {{1, {P2{x1, y0}}}, {1, {P2{x1, y1}}}, {1, {P2{x0, y1}}}}, true}}}; }

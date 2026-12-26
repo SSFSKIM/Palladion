@@ -96,6 +96,8 @@ class Layers {
   /// The disc's diameter in the frame's units, and what the lens leaves of the opacity, z ahead of the eye.
   double disc(double z, const eval::EvaluatedScene& at) const;
   double fade(double z) const;
+  /// Of half the camera's angle across the height of the picture.
+  double half_tan(const eval::EvaluatedScene& at) const { return 0.5 * c_.frame_size()->y() / eye(at, true).lens; }
 
   // The page's formulas, for tests.
   struct Layout {

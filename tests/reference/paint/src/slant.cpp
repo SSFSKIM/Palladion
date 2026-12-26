@@ -356,13 +356,12 @@ double share_of_cell(P2 d, double r, P2 slope, double cell) {
 
 }  // namespace
 
-Rgba Slant::mean(const Now& moment, int i, int j, int halved, Even* even) const {
+Rgba Slant::mean(const Now& moment, P2 middle, double side, int halved, Even* even) const {
   if (even != nullptr) *even = {true, true};
   const Stance& now = moment.stance;
-  const P2 middle{i + 0.5, j + 0.5};
   const double steep = now.steep(), here = std::fabs(reference::at(now.radius, middle));
-  // Cells of a quarter of a pixel, or a sixteenth of a wider disc.
-  const int coarse = std::clamp(int(std::floor(std::log2(std::max(2 * std::min(here, now.most), 1e-9) / 16))), -2, kLargest);
+  // Cells of a quarter of the square, or a sixteenth of a wider disc.
+  const int coarse = std::clamp(int(std::floor(std::log2(std::max(2 * std::min(here, now.most), 1e-9) / 16))), int(std::floor(std::log2(side))) - 2, kLargest);
   const int level = kLargest - coarse + halved;
   if (level >= area::Cells::kLevels) throw Refused("a layer on a plane that takes smaller cells than there are");
   const double size = std::ldexp(1.0, coarse - halved);
@@ -379,7 +378,7 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved, Even* even) const 
   };
 
   // The points whose light comes to the pixel lie in this box about it; and where that is among the cells.
-  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + size;
+  const double reach = 0.5 * side + std::min((here + 0.71 * side * steep) / (1 - steep), now.most) + size;
   P2 low, high;
   const auto among = [&](const Nine& to) {  // whether they lie in a box of few cells there
     low = {INFINITY, INFINITY}, high = {-INFINITY, -INFINITY};
@@ -429,6 +428,7 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved, Even* even) const 
   std::optional<Rgba> met;  // the first cell
   if (even != nullptr && fading) *even = {false, false};
   const P2 slope{now.radius[0], now.radius[1]};
+  const double in = 1 / side;  // lengths by it
   const double blunt = same ? 0 : size * size / std::numbers::pi;  // a cell that lies askew counts as a disc of its area
   const auto first_x = std::int64_t(std::floor(low.x)), last_x = std::int64_t(std::floor(high.x));
   const auto first_y = std::int64_t(std::floor(low.y)), last_y = std::int64_t(std::floor(high.y));
@@ -452,11 +452,11 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved, Even* even) const 
         if (r > now.most) r = now.most, g = {0, 0};
         if (blunt > 0) r = std::sqrt(r * r + blunt);
         if (r < 1e-6)
-          w = std::fabs(d.x) < 0.5 && std::fabs(d.y) < 0.5 ? w : 0;
+          w = std::fabs(d.x) < 0.5 * side && std::fabs(d.y) < 0.5 * side ? w : 0;
         else if (same && r < 2 * size)
-          w = share_of_cell(d, r, g, size);
+          w = share_of_cell(in * d, in * r, g, in * size);
         else
-          w *= share(d, r, g);
+          w *= share(in * d, in * r, g);
         if (w == 0) continue;
         weights += w;
         if (fading && alone) w *= left_at(reference::at(now.nearness, p));

@@ -192,6 +192,9 @@ TEST(Slant, Meeting) { agree(random_world, 20001, 0, false, 3, false, true, {201
 TEST(Slant, MeetingInMotion) { agree(random_world, 25001, 0, true, 2, false, true, {25025}); }
 TEST(Slant, SoftEdges) { agree(random_world, 9004, 5, false, 3, true); }
 TEST(Slant, Lit) { agree(random_world, 12005, 5, false, 3, true); }
+TEST(Slant, GivenStill) { agree_on_given(random_world, 1, 12, false, 4, 1, 10, 8); }
+TEST(Slant, GivenMoving) { agree_on_given(random_world, 5012, 5, true, 3, 1, 14, 7); }
+TEST(Slant, GivenMeeting) { agree_on_given(random_world, 20001, 0, false, 3, 1, 10, 8, true, {20151, 20175, 20160, 20167}); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 

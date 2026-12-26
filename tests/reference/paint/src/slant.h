@@ -65,8 +65,8 @@ class Slant {
   struct Even {
     bool light, cover;
   };
-  /// The mean over pixel (i, j) at such a moment, with cells halved so many times.
-  Rgba mean(const Now& now, int i, int j, int halved, Even* even = nullptr) const;
+  /// The mean over a square of the frame at such a moment, a pixel or a part of one, with cells halved so many times.
+  Rgba mean(const Now& now, P2 middle, double side, int halved, Even* even = nullptr) const;
   /// Which part of a plane is meant: that where the disc's radius (Stance::radius) goes by its slope, or those where it is held
   /// to its most, on either side of the line of focus.
   enum class Disc { Sloped, Largest, Least };

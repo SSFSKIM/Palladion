@@ -15,9 +15,9 @@ namespace palladion::reference {
 
 class Rays {
  public:
-  /// A pixel to be drawn so.
+  /// A pixel to be drawn so, or a square part of one.
   struct Pixel {
-    std::size_t at;                     // j width + i
+    std::size_t at;                     // j width + i; of parts, as many to a row as lie across the frame
     std::vector<Shown> of;              // as Order takes it
     std::vector<std::size_t> passed;    // from Order::by_rays
   };
@@ -28,9 +28,10 @@ class Rays {
   /// one another says how near their mean is.
   static constexpr int kParts = 4;
   /// The light of each of `pixels`, three numbers for each part, at moment `s`, the `moment`th of `moments`, with cells halved so
-  /// many times, and with twice as many places of the lens for each of `more`. `first`: the first part alone.
+  /// many times, and with twice as many places of the lens for each of `more`. `first`: the first part alone. `across`: so many of `pixels` lie along
+  /// the side of one of the frame's.
   std::vector<double> light(const Order& order, const std::vector<std::optional<Stance>>& stances, double s, int moment, int moments,
-                            const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads) const;
+                            const std::vector<Pixel>& pixels, const std::array<double, 3>& behind, int halved, int more, bool first, int threads, int across = 1) const;
 
  private:
   struct Piece {

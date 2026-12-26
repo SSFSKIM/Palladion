@@ -1636,6 +1636,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   }
   const std::array<eval::EvaluatedScene, 3> scenes{opening, evaluator.evaluate(instants[1]), evaluator.evaluate(instants[2])};
   const eval::EvaluatedScene& middle = scenes[1];
+  out.half_tan = layers.half_tan(middle);
   const auto flat_made = [&](bool above_white) {
     Maker m = maker(package, evaluator, middle);
     m.layers = &layers, m.out.above_white = above_white;

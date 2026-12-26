@@ -25,6 +25,7 @@ struct Before {
   std::vector<Picture> fixed;                 // under a finish: of each of `flat`, what is fixed to the frame and lies over the finished picture
   bool in_world = false;
   World world;                                // its layers in the world, on its background
+  double half_tan = 0.2;                      // with those: of half the camera's angle across the picture's height, in the middle of the shutter
   std::vector<Picture> flat;                  // with those: what lies on them, one picture; else each step's, whole
 };
 /// `under_finish`: the picture is for a finish to be laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md), and no sum in it is held
