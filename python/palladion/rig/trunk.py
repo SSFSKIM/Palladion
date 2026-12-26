@@ -21,13 +21,15 @@ and what is under the head not at all; what hangs below the hips goes with them.
 
 from __future__ import annotations
 
+import copy
+import math
 from typing import Mapping
 
 import numpy as np
 
 from palladion import expr as X
 
-from .skeleton import SIDES, Skeleton, _cos, _sin
+from .skeleton import SIDES, Skeleton, _cos, _sin, _up_from
 
 #: How much wider from the side a body is that is turned by a quarter, as a share of its width.
 FRONT = .25
@@ -95,13 +97,15 @@ class Trunk:
         self.names = tuple((n, what) for n in self.pairs for what in (*sides, *(["middle"] if not s.profile else ["wider"] if n != first else [])))
         #: The two joints of the back between which it bows, and how high they are: the ones that carry its limbs, or where one pair is alone the back's own next to it.
         self.bows = self._bent_between([c.on for c in self.pairs.values()], limbs)
+        #: The joints at the ends of the bones between those two, and how long each bone is.
+        self.spine: dict[str, float] = {}
         if self.bows:
             self._ends = self._high[[0, -1]] if len(self.pairs) > 1 else np.array([(np.array(s.rest[j]) - self._first) @ self.up for j in self.bows])
-            self.names += (("", "bow"),)
+            self.spine = {n: math.hypot(*s.bone(n)) for n in set(_up_from(s, self.bows[0])) ^ set(_up_from(s, self.bows[1]))}
         #: What else hangs from the body, and is no joint of its back: how much of each pair's way it goes.
         self._riders = {}
         if s.profile:
-            back = {*next((js for c, js in s.chains.items() if js[0] == s.root and not c.startswith(SIDES)), ())}.union(*(_up_from(s, n) for n in s.carriers))
+            back = {*s.chains.get(s.back, ())}.union(*(_up_from(s, n) for n in s.carriers))
             rides = [i for i, (_, what) in enumerate(self.names) if what in SIDES]
             self._riders = {n: self.weights([s.rest[n]])[0, rides].tolist() for n in s.order if s.parent[n] in s.carriers and n not in limbs and n not in back}
 
@@ -112,6 +116,22 @@ class Trunk:
             return None
         out = cls(of)
         return None if abs(out.up[0]) > .7 else out
+
+    def bowing(self) -> "Trunk":
+        """The same with a value more, `("", "bow")`, how far its middle goes out."""
+        out = copy.copy(self)
+        out.names = (*self.names, ("", "bow"))
+        return out
+
+    @property
+    def bowed(self) -> bool:
+        return ("", "bow") in self.names
+
+    def pressed(self, stretch: Mapping, m=X):
+        """How much shorter its middle is than it was drawn, 0 where that is longer. What nobody has stretched counts as long as it is."""
+        if not any(n in stretch for n in self.spine):
+            return 0.0
+        return m.maximum(1 - sum(long * stretch.get(n, 1.0) for n, long in self.spine.items()) / sum(self.spine.values()), 0.0)
 
     def _bent_between(self, on: list[str], limbs) -> tuple[str, str] | None:
         if len(on) > 1:
@@ -158,7 +178,7 @@ class Trunk:
                 continue
             left, right = (1 - _falls(side * x / c.wide, *FACE) for side in (c.side, -c.side))
             columns += [high[:, k] * left, high[:, k] * right, high[:, k] * (1 - left - right)]
-        if ("", "bow") in self.names:
+        if self.bowed:
             u = np.clip((h - self._ends[0]) / (self._ends[1] - self._ends[0]), 0, 1)
             columns.append((4 * u * (1 - u)) ** 2)
         return np.stack(columns, axis=1)
@@ -205,16 +225,9 @@ class Trunk:
                     if of == n:
                         m[i] = np.array(way) * c.wide if what in SIDES else (FRONT * .6, 0.0) if what == "wider" else (DEEP * way[0] * c.wide, 0.0)
                 out.append(m)
-        if ("", "bow") in self.names:
+        if self.bowed:
             out += [np.eye(len(self))[-1][:, None] * (way * BOWS * (self._ends[1] - self._ends[0]) * self.across) for way in (1, -1)]
         return out
-
-
-def _up_from(s: Skeleton, joint: str) -> list[str]:
-    out = [joint]
-    while s.parent[out[-1]] is not None:
-        out.append(s.parent[out[-1]])
-    return out
 
 
 __all__ = ["Trunk"]

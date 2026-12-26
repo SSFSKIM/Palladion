@@ -110,7 +110,7 @@ def bone(nodes: Sequence[Tracker], i: int, way: tuple[float, float], root: tuple
                 t = X.where(past > 0, before + X.sign(t - before) * how.bend * (1 + X.minimum((1 - held) / stiff, 1.0)), t)
                 speed = speed * held
             if within is not None:
-                free, t = t, within(t)
+                free, t = t, within(t - to + way) + to - way
                 speed = X.where(abs(t - free) > STILL, turning, speed)
             return t, X.where(still, 0.0, speed)
 

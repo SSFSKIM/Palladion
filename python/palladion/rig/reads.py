@@ -192,6 +192,40 @@ def current_value(t: ValueTracker):
     return (t if state is None else state.state(t)).node.base("value")[0]
 
 
+def goes_by(values, nodes) -> bool:
+    """Whether what these values say goes, in the end, by any of these nodes: a dot that follows the belt, by an updater too."""
+    from palladion.animation.captured import _holds
+    from palladion.animation.updaters import _events
+    from palladion.mobject.handle import Mobject
+    from palladion.timeline.presence import _read_targets, _reads_in_scene, _stated_exprs
+
+    seen, todo, them = set(), [t.node for t in _read_targets([v for v in values if isinstance(v, X.Expr)]) if not t.captured], {*map(id, nodes)}
+    while todo:
+        n = todo.pop()
+        if n is None or id(n) in seen:
+            continue
+        seen.add(id(n))
+        above = [n]
+        while above[-1].parent is not None:  # it is where what holds it is
+            above.append(above[-1].parent)
+        if any(id(a) in them for a in above):
+            return True
+        reads = [] if _is_root(n) else _reads_in_scene(n, ())
+        reads += _read_targets([e for a in above[1:] for e in _stated_exprs(a)])
+        todo += [t.node for t in reads if not t.captured]
+        named, met = [e.fn for a in above if (h := getattr(a, "_palladion_owner", None)) is not None for e in _events(h) if e.kind == "add"], set()
+        while named:
+            v = named.pop()
+            if id(v) in met:
+                continue
+            met.add(id(v))
+            if isinstance(v, Mobject):
+                todo.append(v.node)
+            else:
+                named += _holds(v) or ()
+    return False
+
+
 def leaves_of(values) -> dict:
     """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
     return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)

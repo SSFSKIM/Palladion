@@ -11,6 +11,7 @@ import pytest
 
 import palladion as P
 from palladion.rig.figure import Rig
+from palladion.rig.reads import now
 from palladion.rig.skeleton import Moves
 from palladion.rig.trunk import Trunk
 from palladion.rig.walk import Walk
@@ -46,10 +47,16 @@ BUILDS = {
     "from the front": (FRONT, BODY | LIMBS, None),
     "from the front, the arms at the left": (other_side(FRONT, "shoulder", "elbow", "hand"), BODY | LIMBS, None),
     "from the front, one joint": (without(FRONT, "hips", "chest", "neck", "head", body=(0, 1.1)), {"arm": "body shoulder elbow hand", "leg": "body hip knee foot"}, None),
+    "limbs first": (SIDE_ON, LIMBS | BODY, "right"),
+    "legs of two joints first": (without(SIDE_ON, "hip"), {"leg": "hips knee foot", "arm": LIMBS["arm"]} | BODY, "right"),
+    "a tail first": (without(SIDE_ON, bob=(-.08, .5)), {"tail": "hips bob"} | BODY | LIMBS, "right"),
     "four legs": ({"rump": (-1, 1.0), "withers": (.4, 1.05), "neck": (.8, 1.4), "head": (1.0, 1.6), "haunch": (-.95, .9), "hock": (-1.05, .5), "hoof": (-1.0, 0.0), "shoulder": (.4, .9),
                    "knee": (.42, .5), "paw": (.4, 0.0)},
                   {"body": "rump withers neck head", "hind leg": "rump haunch hock hoof", "foreleg": "withers shoulder knee paw"}, "right"),
 }
+#: Legs that hang from the hips themselves, and no arms.
+LEGS_ALONE = {"legs alone": (without(SIDE_ON, "hip", "shoulder", "elbow", "hand"), BODY | {"leg": "hips knee foot"}, "right"),
+              "legs alone, from the front": (without(FRONT, "shoulder", "elbow", "hand"), BODY | {"leg": LIMBS["leg"]}, None)}
 UPRIGHT = [n for n in BUILDS if n != "four legs"]
 each = pytest.mark.parametrize("build", BUILDS)
 upright = pytest.mark.parametrize("build", UPRIGHT)
@@ -221,15 +228,22 @@ def test_a_twist_and_its_mirror_picture(build: str) -> None:
 
 # -- what hangs from the hips -------------------------------------------------------------------------
 
-ON_LEGS = [n for n in UPRIGHT if n != "a bust" and "body" in BUILDS[n][1]]
+ON_LEGS = [n for n in UPRIGHT if n != "a bust" and "body" in BUILDS[n][1]] + [*LEGS_ALONE]
 on_legs = pytest.mark.parametrize("build", ON_LEGS)
 
 
-class Dressed:
-    """A figure in a skirt from its waist to `deep` thighs below its hips, and places on its two edges from the top down."""
+def hanging(b: Rig) -> dict:
+    """What of a finished figure hangs."""
+    b._settle()
+    return b._falls
 
-    def __init__(self, build: str, deep: float = 1.5, wide: float = 1.0, says: dict | None = None, late: bool = False, **more):
-        joints, chains, profile = BUILDS[build]
+
+class Dressed:
+    """A figure in a skirt from its waist to `deep` thighs below its hips, and places on its two edges from the top down. `legs`: how thick its legs are drawn, in thighs; `late`: what is laid on
+    comes in the other order, and they come after the skirt."""
+
+    def __init__(self, build: str, deep: float = 1.5, wide: float = 1.0, says: dict | None = None, late: bool = False, legs: float = 0.0, **more):
+        joints, chains, profile = (BUILDS | LEGS_ALONE)[build]
         self.b = b = Rig(joints=joints, chains=chains, sides=[c for c in chains if c in ("arm", "leg")], profile=profile, **more)
         s = b.skeleton
         self.leg = next(b.limbs.legs[k] for k in (0,))
@@ -242,13 +256,20 @@ class Dressed:
         self.rest = [edge(-1), edge(1)]
         self.dots = [[P.Dot((*p, 0), radius=1e-3 * self.thigh) for p in e] for e in self.rest]
         cloth = P.Polygon(*((*p, 0) for p in (*self.rest[0], *self.rest[1][::-1])), fill_opacity=1)
-        parts = [cloth, *(d for e in self.dots for d in e)]
-        for part in reversed(parts) if late else parts:
-            b.add(part, on="body", **(says or {}))
+        parts = [(cloth, "body"), *((d, "body") for e in self.dots for d in e)]
+        if legs:
+            parts = [(P.Limb(width=legs * self.thigh, color="#234"), f"{side} leg") for side in ("left", "right")] + parts
+        for part, on in reversed(parts) if late else parts:
+            b.add(part, on=on, **(says or {} if on == "body" else {}))
 
     def edges(self) -> np.ndarray:
         """2 sides x 7 places."""
         return np.array([[d.get_center()[:2] for d in e] for e in self.dots])
+
+    def goes(self) -> np.ndarray:
+        """The same by the way its body bends, at once and on a figure that isn't turned itself."""
+        how = self.dots[0][0]._bent.how
+        return self.b._posed(how, np.concatenate(self.rest), self.dots[0][0]).reshape(2, -1, 2)
 
     def out(self) -> np.ndarray:
         """How far each edge is turned at its foot, against how it was drawn, from the hips down."""
@@ -260,7 +281,7 @@ class Dressed:
 def test_a_skirt_is_as_it_was_drawn_until_somebody_moves(build: str) -> None:
     for deep in (.8, 1.5):
         d = Dressed(build, deep)
-        assert len(d.b._falls) == 1
+        assert len(hanging(d.b)) == 1
         d.b.set_pose({n: .3 for n in ("left shoulder", "right elbow") if n in d.b.skeleton.rest})
         assert np.allclose(d.edges(), d.rest, atol=2e-3 * d.thigh)
 
@@ -272,7 +293,7 @@ def test_a_skirt_hangs_down_when_its_wearer_leans(build: str) -> None:
         d, stiff = Dressed(build), Dressed(build, says={"hangs": 0})
         for f in (d, stiff):
             f.b.set_pose({f.b.skeleton.root: sign * lean})  # its legs stay as they stand
-        assert not stiff.b._falls and np.abs(stiff.out() - sign * lean).max() < .1
+        assert not hanging(stiff.b) and np.abs(stiff.out() - sign * lean).max() < .1
         assert np.abs(d.out()).max() < .25 * lean
 
 
@@ -353,7 +374,7 @@ def test_what_doesnt_hang(build: str) -> None:
     for chain in ("arm", "leg"):
         if chain in BUILDS[build][1]:
             b.add(P.Limb(width=.1 * size, color="#234"), on=f"left {chain}")
-    assert not b._falls
+    assert not hanging(b)
 
 
 def test_cloth_hangs_from_a_bar_and_from_the_end_of_an_arm_if_somebody_says_so() -> None:
@@ -382,6 +403,8 @@ def test_cloth_hangs_from_a_bar_and_from_the_end_of_an_arm_if_somebody_says_so()
 
 @on_legs
 def test_a_body_bows_where_its_hands_carry_it_and_where_it_is_pressed(build: str) -> None:
+    if build in LEGS_ALONE:  # no hands to hang on, and no shoulders to bow under
+        return
     joints = BUILDS[build][0]
     if "chest" not in joints or not BUILDS[build][2]:
         return
@@ -419,3 +442,209 @@ def test_a_pressed_body_widens_at_the_belly_and_hardly_at_the_collar() -> None:
     assert wide("belly") > 1.18 and 1.0 < wide("collar") < wide("belly") - .08
     b.set_pose({"body": {"stretch": 1.25}})
     assert wide("belly") < .88 and wide("collar") > wide("belly") + .05
+
+
+# -- whatever came first --------------------------------------------------------------------------------
+
+
+def sitting(b: Rig) -> dict:
+    """One thigh lifted, and the back a little forward."""
+    s, look, leg = b.skeleton, b.skeleton.profile or 1, b.limbs.legs[1]
+    return {leg[1] if leg[0] == s.root else leg[0]: 1.15 * look, s.root: -.2 * look}
+
+
+@pytest.mark.parametrize("build", ("hips and chest", "both legs on the hips", "from the front", "legs alone"))
+def test_a_figure_is_the_same_however_its_chains_are_listed(build: str) -> None:
+    joints, chains, profile = (BUILDS | LEGS_ALONE)[build]
+    seen = []
+    for names in itertools.permutations(chains):
+        LEGS_ALONE["now"] = joints, {n: chains[n] for n in names}, profile
+        try:
+            d = Dressed("now")
+        finally:
+            del LEGS_ALONE["now"]
+        s = d.b.skeleton
+        assert s.back == "body" and s.own["body"][0] == s.root and all(s.root not in s.own[c] for c in s.chains if c != "body")
+        d.b.set_pose(sitting(d.b))
+        seen.append(d.goes())
+    assert all(np.allclose(e, seen[0], atol=1e-9) for e in seen) and np.abs(seen[0] - np.array(d.rest)).max() > .2 * d.thigh
+
+
+def test_a_tail_is_no_back() -> None:
+    joints = SIDE_ON | {"bob": (-.08, .5)}
+    for chains in ({"tail": "hips bob"} | BODY | LIMBS, BODY | LIMBS | {"tail": "hips bob"}, {"tail": "hips bob", "top": "hips chest head"} | {"leg": LIMBS["leg"]}):
+        b = Rig(joints={n: p for n, p in joints.items() if n in " ".join(chains.values()).split()}, chains=chains, sides=[c for c in chains if c in LIMBS], profile="right")
+        assert b.skeleton.back == ("body" if "body" in chains else "top") and b.limbs.back == b.skeleton.back
+        b.set_pose({"tail": .7})
+        assert np.allclose(b["chest"].get_center()[:2], joints["chest"]) and not np.allclose(b["bob"].get_center()[:2], joints["bob"], atol=.01)
+        b.add(P.Polygon((-.12, .52, 0), (-.04, .52, 0), (-.04, .3, 0), (-.12, .3, 0), fill_opacity=1), on="tail")
+        assert not hanging(b)
+
+
+@on_legs
+def test_a_skirt_lies_on_legs_that_are_drawn_before_it_and_after_it(build: str) -> None:
+    def dressed(**order):
+        return Dressed(build, 1.6, legs=.8, **order)
+
+    first, last, bare = dressed(), dressed(late=True), Dressed(build, 1.6)
+    for d in (first, last, bare):
+        d.b.set_pose(sitting(d.b))
+    assert np.allclose(first.goes(), last.goes(), atol=1e-9)
+    if first.b.skeleton.root not in first.leg:  # or a leg's drawing begins at its knee
+        assert np.abs(first.goes() - bare.goes()).max() > .03 * first.thigh
+
+
+@on_legs
+def test_what_is_said_last_of_how_it_hangs_holds_for_all_of_it(build: str) -> None:
+    x, y = BUILDS.get(build, LEGS_ALONE.get(build))[0]["hips"]
+    pocket = lambda d: P.Dot((x, y - .3 * d.thigh, 0), radius=.02 * d.thigh)  # noqa: E731
+    plain, stiff, below = Dressed(build), Dressed(build, says={"hangs": 0}), Dressed(build, says={"hangs": P.Hang(below="head", on=())})
+    assert hanging(plain.b) and not hanging(stiff.b)
+    for d in (plain, stiff, below):
+        d.b.add(pocket(d), on="body", hangs=P.Hang(below="hips"))
+        assert len(hanging(d.b)) == 1
+        d.b.set_pose(sitting(d.b))
+    assert np.allclose(stiff.goes(), plain.goes(), atol=1e-9) and np.allclose(below.goes(), plain.goes(), atol=1e-9)
+    plain.b.add(pocket(plain), on="body", hangs=0)
+    assert not hanging(plain.b)
+
+
+def test_what_nothing_hangs_or_bows_of_is_as_it_was() -> None:
+    """A bust, a short shirt: no value and no width for what they never do, until somebody has them do it."""
+    shirt = lambda low: P.Polygon((-.08, .87, 0), (.08, .87, 0), (.08, low, 0), (-.08, low, 0), fill_opacity=1)  # noqa: E731
+    for build, low in (("a bust", .3), ("hips and chest", .5)):
+        b = built(build)
+        b.add(shirt(low), on="body")
+        b.set_pose({"right elbow": .4, "head": {"stretch": 1.1}} if build == "a bust" else {"right elbow": .4})
+        assert not hanging(b) and not b._trunk.bowed and len(b._goes_by) == len(b._trunk.names)
+        way, _ = b._columns["body", 0]
+        assert way.first.volume == .5 and way.second is b._trunk
+    b.set_pose({"right hand": {"at": b["left knee"]}})
+    assert not hanging(b) and not b._trunk.bowed  # a hand on its own knee carries nothing
+    b.set_pose({"right hand": {"at": (.3, .9)}})
+    b._settle()
+    assert b._trunk.bowed and b._columns["body", 0][0].first.volume == .5
+    b.set_pose({"chest": {"stretch": .9}})
+    b._settle()
+    assert np.ptp(b._columns["body", 0][0].first.volume) > .5
+
+
+@pytest.mark.parametrize("on", ("the belt", "a dot on the belt", "what the other elbow has on it", "a dot that comes to be there", "told to reach"))
+def test_a_hand_on_its_own_body_carries_nothing(on: str) -> None:
+    def figure(says):
+        b = built("hips and chest")
+        b.mark({"belt": (.08, .64)}, on="hips")
+        spot = P.Dot((0, .63, 0), radius=1e-4)
+        b.add(spot, on="body")
+        dot = P.Dot((.3, .9, 0) if on == "a dot that comes to be there" else b["left elbow" if "elbow" in on else "belt"].live.get_center())
+        says(b, dot)
+        b.set_pose({"hips": {"shift": (-.3, 0)}})
+        return b, spot
+
+    def there(b, dot) -> None:
+        if on == "told to reach":
+            b["right hand"].reach(b["belt"].live.get_center())
+        else:
+            b.set_pose({"right hand": {"at": b["belt"] if on == "the belt" else dot.live.get_center()}})
+        if on == "a dot that comes to be there":
+            dot.move_to(b["belt"].live.get_center())
+            b._hand_over()  # as before a play
+
+    def with_a_bar(b, dot) -> None:
+        there(b, dot)
+        b.set_pose({"left hand": {"at": (.05, .9)}})
+
+    (held, a), (_, c), (bar, e), (_, f) = figure(there), figure(lambda b, dot: None), figure(with_a_bar), figure(lambda b, dot: b.set_pose({"left hand": {"at": (.05, .9)}}))
+    at = lambda m: m.get_center()[:2]  # noqa: E731
+    assert np.allclose(at(a), at(c), atol=1e-9) and not held._trunk.bowed
+    where = "left elbow" if "elbow" in on else "belt"
+    assert np.allclose(at(held["right hand"]), at(held[where]), atol=1e-3)
+    assert np.allclose(at(e), at(f), atol=1e-9) and np.abs(at(e) - at(c)).max() > .005  # the hand on the bar carries as much with the other on the belt
+    assert np.allclose(at(bar["right hand"]), at(bar[where]), atol=1e-3)
+
+
+def test_a_rope_that_comes_to_her_carries_her() -> None:
+    """What a hand holds may go by her back, where she can reach it, and carry her all the same."""
+    bows = []
+    for goes in (False, True):
+        b = built("hips and chest")
+        b.add(P.Dot((0, .63, 0), radius=1e-4), on="body")
+        x = b["chest"].live.get_center()[0] if goes else b["chest"].get_center()[0] - .3
+        b.set_pose({"right hand": {"at": P.Dot((x + .25, .95, 0)).live.get_center()}, "hips": {"shift": (-.3, 0)}})
+        b._settle()
+        bows.append(now(b._goes_by[-1].node.base("value"), "the bow"))
+    assert np.abs(bows[0]).max() > .005 and np.allclose(*bows, atol=1e-6)
+
+
+def test_how_pressed_a_back_is_goes_by_what_is_between_hips_and_shoulders() -> None:
+    joints = SIDE_ON | {"waist": (0, .62)}
+    at = {}
+    for name, says in {"chest": [{"chest": {"stretch": .8}}], "and a head put back": [{"head": {"stretch": .5}}, {"head": {"stretch": 1}, "chest": {"stretch": .8}}],
+                       "and a waist told to stay": [{"waist": {"stretch": 1}, "chest": {"stretch": .8}}], "a head": [{"head": {"stretch": .5}}], "nothing": []}.items():
+        b = Rig(joints=joints, chains={"body": "hips waist chest neck head"} | LIMBS, sides=("arm", "leg"), profile="right")
+        spot = P.Dot((0, .62, 0), radius=1e-4)
+        b.add(spot, on="body")
+        for pose in says:
+            b.set_pose(pose)
+        at[name] = spot.get_center()[0]
+    assert at["chest"] < -.004 and at["chest"] == pytest.approx(at["and a head put back"], abs=1e-9) == pytest.approx(at["and a waist told to stay"], abs=1e-9)
+    assert at["a head"] == pytest.approx(at["nothing"], abs=1e-9)
+
+
+@pytest.mark.parametrize("build", ("hips and chest", "looks to the left", "limbs first"))
+def test_a_hem_stays_on_the_ground_where_a_walk_has_left_it(build: str) -> None:
+    high = .25
+    d = Dressed(build, 2.0)
+    s, look = d.b.skeleton, d.b.skeleton.profile
+    walk = P.Walk(d.b, by=2.0 * look, ground=lambda x: high * float(np.clip(look * x - .3, 0, 1)))
+    for n, v in walk._end.items():
+        d.b._step(n).set_value(v)
+    feet = [d.b[leg[2]].get_center()[1] for leg in d.b.limbs.legs]
+    assert np.allclose(feet, s.rest[d.leg[2]][1] + high, atol=.01)
+    ground = min(feet) - (s.rest[d.leg[2]][1] - 0.0)
+    for low in (.0, .1, .19):
+        d.b.set_pose({s.root: {"shift": (0, -low)}})
+        assert d.goes()[..., 1].min() > ground - .02, low
+    foot = d.b.limbs.legs[0][2]  # one that is held up in the air stands on nothing
+    was = d.goes()
+    d.b.set_pose({foot: {"at": (d.b[foot].get_center()[0], feet[0] + .15)}})
+    assert np.abs(d.goes()[..., 1].min() - was[..., 1].min()) < .02
+
+
+@pytest.mark.parametrize("what", ("a hip", "the figure", "its back"))
+@pytest.mark.parametrize("build", ("hips and chest", "from the front", "legs alone"))
+def test_a_skirt_goes_all_the_way_round_without_a_jump(build: str, what: str) -> None:
+    """Looked at closer and closer wherever it goes far in a step."""
+    d = Dressed(build, 1.5)
+    s, leg, turned = d.b.skeleton, d.leg, [0.0]
+    joint = leg[1] if leg[0] == s.root else leg[0]
+
+    def at(a: float) -> np.ndarray:
+        if what == "the figure":
+            d.b.rotate(a - turned[0], about_point=P.ORIGIN)
+            turned[0] = a
+        else:
+            d.b.set_pose({joint if what == "a hip" else s.root: float(a)})
+        return d.goes()
+
+    far = lambda p, q: np.linalg.norm(p - q, axis=2).max() / d.thigh  # noqa: E731
+    row = [(a, at(a)) for a in np.linspace(-math.pi - .1, math.pi + .1, 45)]
+    assert max(far(p, q) for (_, p), (_, q) in zip(row, row[1:])) > .1
+    for one, other in zip(row, row[1:]):
+        while far(one[1], other[1]) > .2:
+            middle = (one[0] + other[0]) / 2
+            assert other[0] - one[0] > 1e-3, (middle, far(one[1], other[1]))
+            half = middle, at(middle)
+            one, other = max((one, half), (half, other), key=lambda two: far(two[0][1], two[1][1]))
+
+
+def test_a_first_bone_of_next_to_nothing() -> None:
+    joints = SIDE_ON | {"pelvis": (0, .5401)}
+    b = Rig(joints=joints, chains={"body": "hips pelvis chest neck head"} | LIMBS, sides=("arm", "leg"), profile="right")
+    pleats = [P.Polygon((x, .7, 0), (x + .002, .7, 0), (x + .003, .2, 0), (x - .001, .2, 0), fill_opacity=1) for x in np.linspace(-.1, .1, 60)]
+    b.add(*pleats, on="body")
+    falls, = hanging(b).values()
+    assert falls.threads.hem.rise > .1 and len(falls.threads.hem.out[0]) < 200
+    b.set_pose({"right hip": 1.2})
+    low, high = (np.array([p.get_center()[:2] for p in pleats])[k] for k in (0, -1))
+    assert high[0] > .12 and abs(low[0] + .1) < .1
