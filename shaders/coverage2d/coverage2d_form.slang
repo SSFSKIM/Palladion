@@ -1,6 +1,7 @@
 // N5: the paint that a form gives under its lights (paint_layout.h FORM_*): the same bits as coverage2d's form_read.cpp, in
 // its order. `coverage2d_paint.slang` includes it, after the other paints.
 #pragma once
+#include "../../cpp/render/coverage2d/src/ground.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
     float h;
@@ -132,6 +133,71 @@ struct FormReader {
         return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
     }
 
+    float4 sheetSample(uint4* place, float2 at, bool colour) {
+        const float2 first = floor(at);
+        const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
+        const Cells cells = Cells(place[0].xy, size & 0xFFFFu, colour);
+        const uint2 from_cell = uint2(clamp(first, float2(0.0f), float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u))));
+        const Weights weights = Weights(at - first, float3(0.0f));
+        float4 has = float4(0.0f);
+        [branch] if (colour) has = clamp(cells.colourMean(from_cell, weights) * kWhole, float4(0.0f), float4(1.0f));
+        else has.w = clamp(cells.alphaMean(from_cell, weights) * kWhole, 0.0f, 1.0f);
+        return has;
+    }
+
+    float4 sheetColour(SheetRead read, uint level, bool colour) {
+        uint4* q = (uint4*)(w + level);
+        const float4 m = asfloat(q[0]);
+        uint4* pic = places + q[1].w;
+        const float2 at = (m.xy * read.x + m.zw * read.y) + asfloat(q[1].xy);
+        const float2 ds = m.xy * read.dx + m.zw * read.dy;
+        float4 sum = float4(0.0f);
+        [loop] for (int k = 0; k < read.taps; ++k) {
+            const float by = float(k) - 0.5f * float(read.taps - 1);
+            sum += sheetSample(pic, at + by * ds, colour);
+        }
+        return read.taps == 1 ? sum : sum * inverse(float(read.taps));
+    }
+
+    void sheet(uint4* c, GroundPoint p, float3 v, bool far, inout Behind to) {
+        const uint4 more = c[FLAT_ALPHA / 4];
+        const uint which = more[FLAT_PICTURE % 4];
+        const bool colour = (which & FLAT_COLOUR) != 0u;
+        const uint s = c[0].x;
+        float4* m = (float4*)(w + s);
+        const float4 edge = m[4];
+        const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, asfloat(((uint4*)w)[FORM_TURN / 4]));
+        if (read.taps == 0) return;
+        uint level = s + SHEET_WORDS;
+        const uint end = level + (c[0].y - 1u) * LEVEL_WORDS;
+        [loop] while (level < end) {
+            if (read.blur < asfloat(w[level + LEVEL_WORDS + LEVEL_WIDTH])) break;
+            level += LEVEL_WORDS;
+        }
+        const float low = asfloat(w[level + LEVEL_WIDTH]);
+        const uint levels = level < end && read.blur > low ? 2u : 1u;
+        float4 has = float4(0.0f);
+        [loop] for (uint k = 0u; k < levels; ++k) {
+            const float4 next = sheetColour(read, level + k * LEVEL_WORDS, colour);
+            if (k == 0u) has = next;
+            else {
+                const float mix = min(1.0f, (read.blur - low) * inverse(asfloat(w[level + LEVEL_WORDS + LEVEL_WIDTH]) - low));
+                has += mix * (next - has);
+            }
+        }
+        const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
+        const bool back = more[FLAT_INVERSE % 4] != 0u;
+        if (colour && !back) {
+            to.through *= 1.0f - a * (has.w - edge.w * min(has.xyz, float3(has.w)));
+            return;
+        }
+        to.take(a * (back ? 1.0f - has.w : has.w), a);
+        if (colour && has.w > 0.0f) {
+            const float with = a * has.w, share = with * inverse(((1.0f - a) + with) + asfloat(0x21800000u)), per = inverse(has.w);
+            to.through *= 1.0f - share * (1.0f - min(has.xyz * per, float3(1.0f)));
+        }
+    }
+
     // One flat thing that shades it from the way `v`, `across` long along the form. `whole`: 1 where neither the reach nor how near it is
     // makes it less.
     void flat(uint k, float whole, float3 p, float3 v, float across, bool far, inout Behind to) {
@@ -145,17 +211,10 @@ struct FormReader {
         if (!(high > 0.0f && (through || back > 0.0f))) return;
         const float up = max(v.z, 0.0f) * inverse(high), side = across * per_far;
         const float t = inverseRoot((up * up + side * side) + asfloat(0x21800000u));  // 2^-60
-        const float2 onto = p.xy + t * v.xy, at = (turn.xy * onto.x + turn.zw * onto.y) + from_.xy, first = floor(at);
+        const float2 onto = p.xy + t * v.xy, at = (turn.xy * onto.x + turn.zw * onto.y) + from_.xy;
         const float free = far ? 1.0f : clamp(2.0f - 2.0f * t, 0.0f, 1.0f);  // less where the lamp comes down to it
-        uint4* place = places + (which & FLAT_AT);
         const bool colour = (which & FLAT_COLOUR) != 0u;
-        const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
-        const Cells cells = Cells(place[0].xy, size & 0xFFFFu, colour);
-        const uint2 from_cell = uint2(clamp(first, float2(0.0f), float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u))));
-        const Weights weights = Weights(at - first, float3(0.0f));
-        float4 has = float4(0.0f);
-        [branch] if (colour) has = clamp(cells.colourMean(from_cell, weights) * kWhole, float4(0.0f), float4(1.0f));
-        else has.w = clamp(cells.alphaMean(from_cell, weights) * kWhole, 0.0f, 1.0f);
+        const float4 has = sheetSample(places + (which & FLAT_AT), at, colour);
         const float shows = has.w;
         const float seen = back + (1.0f - 2.0f * back) * (through ? shows : 0.0f), alpha = asfloat(more[FLAT_ALPHA % 4]);
         const float over = max(min(high * asfloat(w[FORM_CAST]), 1.0f), whole);  // from nothing where it touches the place
@@ -169,7 +228,8 @@ struct FormReader {
 
     // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes: what takes every lamp, and
     // the `own.y` flat things from `own.x` on that take this one alone (package.fbs FormPaint, FormCaster).
-    Shades shadow(uint2 cell, float3 p, float3 lamp, bool far, uint2 own) {
+    Shades shadow(uint2 cell, GroundPoint seen, float3 lamp, bool far, uint2 own) {
+        const float3 p = seen.p;
         const float end = far ? 1.0e30f : 1.0f;
         const float3 v = far ? lamp : lamp - p;
         const float across = lengthOf(v.xy);
@@ -196,8 +256,18 @@ struct FormReader {
             behind.take(rest[CAST_ALPHA % 4] * much, rest[CAST_ALPHA % 4]);
         }
         const uint flats = w[FORM_FLAT_COUNT];
-        [loop] for (uint k = 0u; k < flats; ++k) flat(k, 0.0f, p, v, across, far, behind);
-        [loop] for (uint k = own.x; k < own.x + own.y; ++k) flat(k, 1.0f, p, v, across, far, alone);
+        [loop] for (uint j = 0u; j < flats + own.y; ++j) {
+            const uint k = j < flats ? j : own.x + (j - flats);
+            uint4* c = (uint4*)(w + w[FORM_FLATS]) + (FLAT_WORDS / 4u) * k;
+            const uint which = c[FLAT_ALPHA / 4][FLAT_PICTURE % 4];
+            const bool joined = j < flats || (which & FLAT_SHADOW) != 0u;
+            Behind to = behind;
+            if (!joined) to = alone;
+            [branch] if ((which & FLAT_SHEET) != 0u) sheet(c, seen, v, far, to);
+            else flat(k, j < flats ? 0.0f : 1.0f, p, v, across, far, to);
+            if (joined) behind = to;
+            else alone = to;
+        }
         const Shades out_ = { behind.shade(), alone.shade(), alone.through };
         return out_;
     }
@@ -288,9 +358,20 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     const int2 in_ = clamp((int2(pixel) - int2(corner.xy)) >> int(w[FORM_SHIFT]), int2(0), int2(corner.zw) - 1);
     const uint in_cells = 2u * (uint(in_.y) * corner.z + uint(in_.x));
     const uint2 cell = *(uint2*)(w + (FORM_HEADER + in_cells));
-    const Bump own = reader.at(cell, at, p.at);
+    const uint plane = w[FORM_PLANE];
+    Bump own = {0.0f, float2(0.0f), float3(0.0f)};
+    GroundPoint here;
+    [branch] if (plane != 0u) {
+        float4* q = (float4*)(w + plane);
+        here = onGround(q[0], q[1], at.x, at.y);
+    } else {
+        own = reader.at(cell, at, p.at);
+        here.p = float3(at, own.h);
+        here.dx = float3(1.0f, 0.0f, own.g.x);
+        here.dy = float3(0.0f, 1.0f, own.g.y);
+    }
     const float per = inverseRoot((own.g.x * own.g.x + own.g.y * own.g.y) + 1.0f);
-    const float3 n0 = float3(-(own.g * per), per);
+    const float3 n0 = plane != 0u ? ((float4*)(w + plane))[0].xyz : float3(-(own.g * per), per);
     const uint strokes = w[FORM_STROKES];
     const float torn = asfloat(w[FORM_TORN]), torn_per = asfloat(w[FORM_TORN_PER]);
     // Back through the net to the output's pixels.
@@ -332,7 +413,8 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     if (w[FORM_UNDER] != 0u) surface = surfaceOf(under);
     float4 shown = float4(0.0f);
     [loop] for (uint i = 0u; i < many; ++i) {
-        float3 n = n0, seen = float3(at, own.h);  // where shadows are read
+        float3 n = n0;
+        GroundPoint seen = here;  // where shadows are read
         float grain = 0.0f, kept = 1.0f;
         if (strokes != 0u) {
             const float3 read = i == 0u ? part : second;
@@ -344,12 +426,18 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
                 const float one_ = inverse(size), by = det < 0.0f ? -one_ : one_, far_ = asfloat(w[FORM_FAR]);
                 const float2 moved = clamp(float2(g.x * p.turn.w - g.y * p.turn.z, g.y * p.turn.x - g.x * p.turn.y) * by, float2(-far_), float2(far_));
                 const float2 off = turn.xy * moved.x + turn.zw * moved.y;
-                const Bump other = reader.at(cell, at + off, p.at + g);
                 const float share = asfloat(w[FORM_SHARE]);
-                seen = float3(at + share * off, own.h + share * (other.h - own.h));
-                const float one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
-                kept = 1.0f - share;
-                n = float3(kept * n0.xy - other.g * one, kept * n0.z + one);
+                const float2 movedAt = at + share * off;
+                if (plane != 0u) {
+                    float4* q = (float4*)(w + plane);
+                    seen = onGround(q[0], q[1], movedAt.x, movedAt.y);
+                } else {
+                    const Bump other = reader.at(cell, at + off, p.at + g);
+                    seen.p = float3(movedAt, own.h + share * (other.h - own.h));
+                    const float one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
+                    kept = 1.0f - share;
+                    n = float3(kept * n0.xy - other.g * one, kept * n0.z + one);
+                }
             }
         }
         float4 sum = asfloat(((uint4*)w)[FORM_BASE / 4]);
@@ -358,7 +446,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         }
         uint4* lights = (uint4*)(w + w[FORM_LIGHTS]);
         const uint count = w[FORM_COUNT];
-        seen.z = seen.z + asfloat(w[FORM_CAST + 3]);
+        seen.p.z = seen.p.z + asfloat(w[FORM_CAST + 3]);
         const float turns = torn_per != 0.0f ? 1.0f : kept;  // what is torn has the form's own slope between its strokes
         uint cast = 0u;  // the cells that `shades` are by
         Shades shades = { float2(0.0f, 1.0f), float2(0.0f, 1.0f), float3(1.0f) };
@@ -370,7 +458,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             float3 v = lamp.xyz;
             float fall = 1.0f, near = 0.0f;
             if ((what & LIGHT_FAR) == 0u) {
-                v = v - float3(at, own.h);
+                v = v - here.p;
                 const float square = ((v.x * v.x + v.y * v.y) + v.z * v.z) + asfloat(0x21800000u);
                 near = inverseRoot(square);
                 v = v * near;
@@ -396,7 +484,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             }
             if (!(share > 0.0f)) continue;
             const float q = (n.x * v.x + n.y * v.y) + n.z * v.z, q0 = (n0.x * v.x + n0.y * v.y) + n0.z * v.z;
-            const float2 g = q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
+            const float2 g = plane != 0u ? q * (near * float2(planeDot(here.dx, v), planeDot(here.dy, v))) : q * (near * (v.xy + own.g * v.z)) - turns * (per * (own.c.xy * v.x + own.c.yz * v.y) + self * q0);
             const float slope = lengthOf(float2(turn.x * g.x + turn.y * g.y, turn.z * g.x + turn.w * g.y));
             const float by = inverse(max(max(edge_[LIGHT_SOFTNESS % 4], 0.0f), max(slope * asfloat(0x3A800000u), asfloat(0x35800000u))));
             const EdgeEnds ends = { asfloat(fourth[LIGHT_PER % 4]), asfloat(fourth[LIGHT_START % 4]), asfloat(fourth[LIGHT_PLAIN % 4]) };
