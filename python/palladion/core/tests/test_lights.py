@@ -498,8 +498,19 @@ def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():
 def test_no_fill_is_added_until_one_is_drawn_and_a_scene_can_do_without():
     lamp = lambda **kw: [t.Kind() for t, _ in written(surface(), Light(), **kw)]
     assert lamp() == lamp(fill_light=0) == [fb.LightKind.Directional]
-    with pytest.raises(TypeError, match="fill_light=0"):
-        Scene(fill_light=0.5)
+    for no in (-1, "white", True, math.nan):
+        with pytest.raises(ValueError, match="1 as it is and 0 for none"):
+            Scene(fill_light=no)
+
+
+def test_a_scene_says_how_strong_the_light_from_all_round_is():
+    def fills(*lamps, **kw) -> list:
+        return [constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(surface(), *lamps, **kw)
+                if t.Kind() == fb.LightKind.Fill]
+
+    whole = fills()
+    assert len(whole) == 2 and fills(fill_light=.5) == [.5 * v for v in whole] and fills(fill_light=0) == []
+    assert fills(Light(), fill_light=.5) == [.5] and fills(Light()) == []  # beside a lamp of one's own it is asked for
 
 
 def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):

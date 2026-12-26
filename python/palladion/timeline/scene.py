@@ -103,8 +103,9 @@ class Scene:
         "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
         are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own.
+        "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
+        the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
+        what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
         `scene.sky`, there throughout and no part of `scene.mobjects`."""
         idioms.refuse_arguments("Scene", gone)

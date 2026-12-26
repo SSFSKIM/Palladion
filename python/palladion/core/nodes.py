@@ -2426,8 +2426,11 @@ class Light(Node):
       alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
       its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
       mean of the two. Both follow `color`.
-    - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
-      the scene's surfaces send on of its lamps' light.
+    - "fill": without a `color`, what the scene's surfaces throw back of its lamps' light, as the build measures it, and
+      `strength` how many times as much: 1 is what the lamps really give, more a painter's choice. With a `color`, an
+      artist's light, the same from every side, which only what is near darkens; nothing is measured beside it unless that
+      is stated too. For an evening's blue from outside that still lets a red wall colour the floor, state a sky or an
+      environment, `P.Scene(sky="#7fa6e6")`.
 
     A sun, a rectangle and a ball can be lamps for some things alone, as a stage's or a film's are: with `only`, a node or
     several, it lights those and all that is below them; with `exclude`, everything but those. Its light and its glints
