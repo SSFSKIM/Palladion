@@ -360,3 +360,14 @@ def test_the_near_end_is_found_too_where_things_are_looked_at_and_not_points() -
     s.play(s.camera.animate.set(at=(-5e-6, -1.5e-5, .75 + 6e-6)))
     s.play(s.camera.animate.set(look_at=grain))
     assert near_end(s) < 6e-6 / 4
+
+
+def test_from_a_far_thing_to_a_near_one_the_turn_is_even_too_where_things_are_named(poses) -> None:
+    s = P.Scene(fps=10)
+    far, near = P.Sphere(radius=5).shift((0, 200, 0)), P.Sphere(radius=.001).shift((.01, 0, 0))
+    s.add(far, near)
+    s.camera.set(at=(0, 0, 0), look_at=far)
+    s.play(s.camera.animate(run_time=2, rate_func=P.linear).set(look_at=near))
+    s.wait(.2)
+    _, frames = poses(s, 0, 5, 10, 15, 20)
+    assert np.degrees([np.arctan2(-f[0, 2], -f[1, 2]) for f in frames]) == pytest.approx([0, 18.43, 45, 71.57, 90], abs=.1)
