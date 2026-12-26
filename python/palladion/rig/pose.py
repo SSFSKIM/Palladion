@@ -16,7 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import gaze
-from .places import AT_ONCE, STEP, Round, is_place, shared, through
+from .places import AT_ONCE, GROUND, STEP, Round, is_place, shared, stepping, through
 from .places import told as _place
 from .skeleton import SIDES, Reach, Skeleton, _list, _near
 
@@ -465,7 +465,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     those it turns back at, are as they were given. 1 is the usual amount.
 
     A hand that a pose has at a place is there on the moment, whatever the overlap, and goes from place to place in an arc round its
-    shoulder, `about` by the hand's name; `arc` 0 is straight.
+    shoulder, `about` by the hand's name; `arc` 0 is straight. A foot that a stance (`stances`) has elsewhere on the ground steps there, one after the other;
+    `arc` 0 has them slide.
 
     `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
@@ -539,7 +540,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             t = np.union1d(x.times, y.times)
             if len(t) == len(x.times) == len(y.times):
                 out[name, "at x"], out[name, "at y"] = (Round(x, y, at, arc, k, rests) for k in (0, 1))
-    return out
+    return stepping(out, of.skeleton, arc) if arc and any(c[1] == ("on", GROUND) for c in out) else out
 
 
 def _pushed(x: list, y: list, push: float) -> tuple[list, list]:

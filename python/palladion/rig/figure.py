@@ -34,7 +34,7 @@ from .loose import Stage, bone
 from .paces import Legs
 from .passing import Joined, Mixture
 from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
-from .places import is_place
+from .places import GROUND, is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -656,6 +656,14 @@ class Rig(Stages, Sees):
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
             hold(end, to, read(much))
+        for end in [e for e in held if (e, ("on", GROUND)) in self._said]:  # as it turns, no toe goes into the ground
+            r, toes = held[end], [j for j in s._down(end) if j != end]
+            if r.turn is None or not toes:
+                continue
+            c, k, high = X.cos(r.turn), X.sin(r.turn) * s.side[end], out.at[1] + min(s.rest[j][1] for j in toes)
+            for x, y in (np.subtract(s.rest[j], s.rest[end]).tolist() for j in toes):
+                high = X.maximum(high, out.at[1] + min(s.rest[j][1] for j in toes) - (k * x + c * y))
+            held[end] = replace(r, to=(r.to[0], X.maximum(r.to[1], high)))
         shift = dict(out.shift)
         if self._trunk is not None:  # a knot on the belt goes with the body's near side
             for j, by in self._trunk.riding(s.shifts(out)).items():

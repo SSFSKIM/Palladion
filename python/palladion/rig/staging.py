@@ -118,15 +118,18 @@ class Stages:
         there = {**self.skeleton.rest, **self._marks}
         places = {a: p for n, p in places.items() for a in ([n] if n in there or f"left {n}" not in there else [f"left {n}", f"right {n}"])}
         try:
-            flat = {leg[-1] for leg in self.limbs.legs}
+            legs = self.limbs.legs
         except ValueError:
-            flat = set()
+            legs = ()
         if turn is not None:
             self._drawn_from(name, places, turn)
         else:
-            self._stances[name] = stance(name, self.skeleton, places, self._marks_on(), by, good, flat)
+            self._stances[name] = stance(name, self.skeleton, places, self._marks_on(), by, good, legs)
         self._stands = None
-        self._controls.stances = {n: self._pose_in(n) for n in self._stances}
+        poses = {n: self._pose_in(n) for n in self._stances}
+        every = [c for c in dict.fromkeys(c for p in poses.values() for c in p) if isinstance(c[1], str) and c[1] != "soft"]
+        # What one of them says the others say too: from lying to sitting a paw comes back to where it stands.
+        self._controls.stances = {n: {**{c: self._controls.value_at_rest(c) for c in every}, **p} for n, p in poses.items()}
         return self
 
     def _places_in(self, name: str, pose: Mapping) -> dict:
@@ -183,8 +186,11 @@ class Stages:
                 continue
             for j in leg:
                 if j != s.root:
-                    for what in ("turn", "x", "y") if j == leg[-3] else ("swing", "turn") + ("x", "y") * (j != foot):
+                    for what in ("turn", "swing", "stretch", "x", "y") if j == leg[-3] else ("swing", "turn") + ("x", "y") * (j != foot):
                         says.pop((j, what), None)
+            if (up := s.parent[leg[-3]]) is not None:  # a hip is out of its place, and the leg isn't turned by that
+                x, y = _turned(np.subtract(st.rest[leg[-3]], st.rest[up]), -st.turn[up]) - s.bone(leg[-3])
+                says |= {(leg[-3], "x"): s.side[leg[-3]] * float(x), (leg[-3], "y"): float(y)}
             if abs(st.turn[foot]) > 1e-6:
                 says[foot, "turn"] = s.side[foot] * _round(st.turn[foot])
             x, y = st.rest[foot]

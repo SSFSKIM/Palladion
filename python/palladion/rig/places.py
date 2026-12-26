@@ -8,6 +8,7 @@ that shows nothing, the place while the hand is on a hip, has no way to go: it i
 
 from __future__ import annotations
 
+from functools import reduce
 from typing import Callable, Mapping
 
 import numpy as np
@@ -18,6 +19,8 @@ from .skeleton import Reach
 
 #: What a foot is on that stands where the figure does, whatever its body does (`("on", GROUND)`): beside the place from which the figure was drawn.
 GROUND = "the ground it stands on"
+#: A foot that goes farther over the ground than this share of the figure's size, in longer than a moment, in seconds, takes a step, and lifts by so much of how far it goes.
+STEPS, MOMENT, LIFT = .02, .3, .16
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 #: How long what changes at once takes to: it is there at its moment.
@@ -116,6 +119,9 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
             on = sum(p[name, ("on", k)] for k in points)
             return p[name, "reach"] > 0 and (w[0] == "on" or (on < 1 - 1e-9 if isinstance(w, str) else p[name, ("on", w[1])] > 0))
 
+        for before, p in zip(rows, rows[1:]):  # one that is let go of goes from where it is, whatever the pose, all of the rest maybe, says of its place
+            for w in whats if not p[name, "reach"] and before[name, "reach"] else ():
+                p[name, w] = before[name, w]
         times = {id(p): t for t, p in keys.items()}
         for p, after in zip(rows[-2::-1], rows[:0:-1]):  # from the last, so that what shows nothing for long is where it is needed at the end
             for w in whats:
@@ -189,4 +195,52 @@ class Round:
         return self.about[which] + far * (np.sin(turn) if which else np.cos(turn))
 
 
-__all__ = ["Follow", "is_place", "shared", "target", "through", "told"]
+class Step:
+    """The way of a control of a foot that is put down elsewhere on the ground: it goes there in a step and doesn't slide. `spans`: of each step from when until when the way to
+    the next pose takes, from which share of that until which it is its turn, and how high it lifts what says how high the foot is."""
+
+    def __init__(self, own, spans):
+        self.own, self.spans = own, spans
+        self.times, self.values, self.first = own.times, own.values, own.first
+
+    def __call__(self, t):
+        t = np.asarray(t, float)
+        when, up = t, np.zeros_like(t)
+        for begins, ends, a, b, high in self.spans:
+            v = np.clip(((t - begins) / (ends - begins) - a) / (b - a), 0, 1)
+            when = np.where((t > begins) & (t < ends), begins + v * (ends - begins), when)
+            up = up + high * np.sin(np.pi * v) ** 2
+        return self.own(when) + up
+
+
+def stepping(out: dict, s, arc: float) -> dict:
+    """The ways of the feet that stand elsewhere in the next pose of an act (`GROUND`), `s` the figure's skeleton: each lifts, by how far it goes, and of two that go at one time one
+    waits for the other. What is over in less than a moment slides: a fall."""
+    size = float(np.ptp(list(s.rest.values()), axis=0).max())
+    goes = {}
+    for foot in dict.fromkeys(c[0] for c in out if c[1] == ("on", GROUND)):
+        ways = [out.get((foot, what)) for what in ("reach", ("on", GROUND), ("by x", GROUND), ("by y", GROUND))]
+        if any(w is None for w in ways):
+            continue
+        times = reduce(np.union1d, (w.times for w in ways))
+        much = np.clip(ways[0](times) * ways[1](times), 0, 1)
+        x = s.rest[foot][0] + much * (ways[2](times) - s.rest[foot][0])
+        goes[foot] = {(float(a), float(b)): float(d) for a, b, d in zip(times, times[1:], np.diff(x)) if abs(d) > STEPS * size and b - a > MOMENT}
+    new = {}
+    for foot, steps in goes.items():
+        side, _, name = foot.partition(" ")
+        other = goes.get(f"{ {'left': 'right', 'right': 'left'}.get(side)} {name}", {})
+        spans = []
+        for (a, b), far in steps.items():
+            with_it = next((d for (c, e), d in other.items() if min(b, e) - max(a, c) > .5 * (b - a)), None)
+            if with_it is None:
+                turn = 0.0, 1.0
+            else:  # the one that has farther to go is behind
+                turn = (0.0, .58) if (abs(far), side == "left") > (abs(with_it), side != "left") else (.42, 1.0)
+            spans.append((a, b, *turn, float(arc) * min(LIFT * abs(far), .06 * size)))
+        for c in [c for c in out if c[0] == foot and (is_place(c[1]) or c[1] == "turn")] if spans else ():
+            new[c] = Step(out[c], [sp if c[1] == ("by y", GROUND) else (*sp[:4], 0.0) for sp in spans])
+    return out | new
+
+
+__all__ = ["Follow", "is_place", "stepping", "shared", "target", "through", "told"]

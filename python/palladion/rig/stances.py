@@ -76,16 +76,19 @@ def _carried(at, on: Mapping[str, float], places: Mapping, turn: Mapping, s: Ske
     return (x, y), (cos, sin)
 
 
-def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None, flat: Iterable[str] = ()) -> Stance:
-    """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares; `flat`: the feet, which
-    lie flat where nothing that hangs from them says otherwise. So does a head stay level."""
+def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None, legs: Sequence[tuple[str, str, str]] = ()) -> Stance:
+    """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares; `legs`: the hip, the knee and
+    the ankle of each. A foot lies flat where nothing that hangs from it says otherwise, over its toes where these alone are told, and a knee that isn't told is where a leg of these bones has it. A head stays level."""
     if odd := next((n for n in said if n not in s.rest and n not in marks), None):
         raise ValueError(f"drawn({name!r}): {odd!r} is no joint and no mark of the figure: {_near(odd, (*s.rest, *marks))}")
     told = {n: (float(p[0]), float(p[1])) for n, p in said.items()}
     if len(told) < 2:
         raise ValueError(f"drawn({name!r}): it takes the places of two joints at least to say how the figure stands in it")
     kids = {j: [n for n in s.order if s.parent[n] == j] for j in s.order}
-    limbs = s.limbs()
+    limbs, flat, hips = s.limbs(), {leg[2] for leg in legs}, {leg[0]: leg for leg in legs}
+    for _, _, foot in legs:
+        if foot not in told and (toe := next((n for n in kids[foot] if n in told), None)) is not None:
+            told[foot] = tuple(np.subtract(told[toe], s.bone(toe)).tolist())
     rest: dict = {}
     turn: dict[str, float] = {}
 
@@ -107,6 +110,8 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
             c, k = math.cos(turn[p]), math.sin(turn[p])
             x, y = s.bone(j)
             rest[j] = rest[p][0] + c * x - k * y, rest[p][1] + k * x + c * y
+        if (leg := hips.get(j)) is not None and leg[1] not in told and leg[2] in told:
+            told[leg[1]] = _knee(s, leg, rest[j], told[leg[2]])
         own = turned(j, rest[j])
         if own is None and p is not None and j not in flat and j != "head":  # nothing that hangs from it says so: as the bone to it
             own = _angle(s.bone(j), np.subtract(rest[j], rest[p])) if j in told and s.bone(j) != (0, 0) and not kids[j] else turn[p]
@@ -125,6 +130,18 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
     if good is not None and not 0 < good < 1:
         raise ValueError(f"drawn({name!r}, good=...): the share of the way to the next stance up to which its drawings are good, between 0 and 1, not {good!r}")
     return Stance(name, rest, turn, frozenset(told), by, good, off)
+
+
+def _knee(s: Skeleton, leg: tuple[str, str, str], hip, foot) -> tuple[float, float]:
+    """Where a leg has its knee between these two places, on the side on which it bends."""
+    a, b = (math.hypot(*s.bone(j)) for j in leg[1:])
+    way = np.subtract(foot, hip)
+    far = max(float(np.hypot(*way)), 1e-9)
+    ux, uy = way / far
+    along = min(max((a * a - b * b + far * far) / (2 * far), -a), a) if far < a + b else a * far / (a + b)
+    out = math.sqrt(max(a * a - along * along, 0.0)) if far < a + b else 0.0
+    out *= math.copysign(1.0, s.bends(leg[2]) or s.drawn_side(leg[2]))
+    return hip[0] + along * ux - out * uy, hip[1] + along * uy + out * ux
 
 
 def own_stance(s: Skeleton, marks: Mapping[str, tuple]) -> Stance:
