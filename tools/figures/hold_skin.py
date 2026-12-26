@@ -25,7 +25,7 @@ def main(rig, skin, poses, truth, *only):
     at = sorted({int(k.split("/")[0]) for k in B if k[0].isdigit()})
     said = {k: np.array([poses[i][k] for i in at], float) for k in poses[at[0]]}
     t0 = time.time()
-    S, K = R(said, len(at)), skin_eval.Skins(skin, R)
+    S, K = R(said, len(at)), skin_eval.Skins(dict(np.load(skin)), R)
     for name in K.meshes:
         if only and not any(o in name for o in only):
             continue

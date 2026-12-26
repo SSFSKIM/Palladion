@@ -9,8 +9,6 @@ moves both, and each side asks half of it. A word may be said for each side by i
 from __future__ import annotations
 
 import re
-import tomllib
-from pathlib import Path
 
 from palladion.rig.spring import Spring
 
@@ -74,10 +72,6 @@ class Card:
         self.hidden, self.clear, self.inside = (tuple(data.get(k, ())) for k in ("hidden", "clear", "inside"))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
-
-    @classmethod
-    def read(cls, path, bones):
-        return cls(tomllib.loads(Path(path).read_text()), bones)
 
     def _hangs_from(self, bone, top) -> bool:
         bone, top = self.side(bone, "left"), self.side(top, "left")

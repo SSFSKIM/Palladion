@@ -106,10 +106,10 @@ class Figure:
     """A figure by its name or its folder: `girl = figures.Figure("rain")`."""
 
     def __init__(self, name: str, place=(0, 0, 0), facing: float = 0.0):
-        self.file = files.opened(name)
-        self.name = self.file.folder.name
+        self.file = name if isinstance(name, files.Record) else files.opened(name)
+        self.name = self.file.name
         self.rig = self.file.rig
-        self.card = Card.read(self.file.card, self.rig.bones)
+        self.card = Card(self.file.says, self.rig.bones)
         c = self.card
         self.reach = [v * _D for v in c.eyes.get("reach", REACH)]
         self.sees = "head" in c.body and ("bone" in c.eyes or {"left", "right"} <= set(c.eyes))
@@ -310,6 +310,11 @@ class Figure:
                 both, more = both + v, more + (v if name.startswith("left") else -v)
         return None if not np.ndim(both) else (np.clip(both, 0.0, 1.0), more)
 
+    def _so_far(self, out, n):
+        """The rig as what is told till now has it, a word that turns a bone by angles too: a limb or what hangs comes after the bone that a word has turned."""
+        self._as_turns(out := dict(out))
+        return self.rig(out, n)
+
     def _as_turns(self, out):
         """A bone that the rig turns by a quaternion, or that something here has turned by one, reads no angles: what a word or its own name tells it in
         angles goes on top."""
@@ -327,7 +332,7 @@ class Figure:
         B, S = self.rig.bones, None
         down = np.array([[0.0, 0.0, -1.0]])
         for name, of in self.card.hangs.items():
-            S = self.rig(out, n) if S is None else S
+            S = self._so_far(out, n) if S is None else S
             above = B[of["bones"][0]]["parent"]
             starts, last = [B[b]["rest"][:3, 3] for b in of["bones"]], B[of["bones"][-1]]
             spans = np.diff(np.array([*starts, of.get("to", starts[-1] + last["rest"][:3, 1] * last["length"])], float), axis=0)  # each goes to where the next begins
@@ -474,7 +479,7 @@ class Figure:
         c = self.card.body
         if not {"chest", "hips", "arm"} <= set(c) or not any(name in self._controls.hands and isinstance(w, tuple) and w[0] == "on" and not isinstance(w[1].at, str) for name, w in values):
             return None, steps
-        S = self.rig(out, n)
+        S = self._so_far(out, n)
         short, much = 0.0, 1e-6
         for rows, long in self._wanted(S, values, n).values():
             by = 0.0
@@ -540,7 +545,7 @@ class Figure:
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
             if not goals or "chest" not in c:
                 continue
-            S = self.rig(out, n) if S is None else S
+            S = self._so_far(out, n) if S is None else S
             arm, hand = (self.rig.bones[self.card.side(c[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
             long, first = np.linalg.norm(hand - arm), S.matrix(self.card.side(c["arm"], side))[:, :3, 3]
             B = S.matrix(c["chest"])[:, :3, :3] @ self.rig.bones[c["chest"]]["rest"][:3, :3].T
@@ -592,7 +597,7 @@ class Figure:
     def _limbs(self, out, values, n, sits=None, steps={}, hung=None):
         """Puts hands and feet where poses have them. `sits`: how much of it does; then feet that nothing is said of stand before it. `steps`: what a walk
         says: of feet, over where they stand, and of hands, as far as they hang."""
-        S = self.rig(out, n)
+        S = self._so_far(out, n)
         for limb in self._controls.limbs:
             if limb in self.chains:  # one of its own (`_others`)
                 continue
@@ -856,14 +861,14 @@ class Figure:
 
     def _others(self, out, values, n, steps={}, hung=None):
         """Puts the limbs that only this figure has (`limbs.py`) where poses have them."""
-        S, B, placed = self.rig(out, n), self.rig.bones, set()
+        S, B, placed = self._so_far(out, n), self.rig.bones, set()
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
         for name, chain in self.chains.items():
             limb = chain.limb
             goals = [(w[1], full(v)) for (at, w), v in values.items() if at == name and isinstance(w, tuple) and w[0] == "on"]
             first, last = limb.bones[0], limb.bones[-1]
             if name in self.swinging and (hung is not None or ("hangs", (name, 0, 0)) in values):  # as far as nothing is said of it, it comes after the body
-                S = self.rig(out, n) if limbs.above(first, B) & placed else S
+                S = self._so_far(out, n) if limbs.above(first, B) & placed else S
                 top, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
                 way = T.unit(self._goes(S, last, chain.end) - top)
                 if hung is not None:
@@ -875,7 +880,7 @@ class Figure:
             if not goals and not limb.stands:
                 continue
             if limbs.above(first, B) & placed:  # it hangs from another that has been put somewhere
-                S = self.rig(out, n)
+                S = self._so_far(out, n)
             placed |= set(limb.bones)
             hangs, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
             body = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T if above else np.repeat(np.eye(3)[None], n, 0)
@@ -1154,7 +1159,7 @@ class Figure:
         goal, share))`. What each look asks for comes back, how far the trunk has come, and how much of each look there is with how far the hips go for it, and would if
         it didn't walk."""
         goals, body = self._looked_at(values, "head"), self._looked_at(values, "body")
-        S, seen = self.rig(out, n), {}
+        S, seen = self._so_far(out, n), {}
         for g, share in dict.fromkeys([*goals, *body]):
             if g is not None:
                 seen[g] = self._asks(S, g, values, stands)
@@ -1268,7 +1273,7 @@ class Figure:
 
     def _follows(self, out, head, values, n, seen, came):
         """How the head is turned with what the eyes look at, over how it is posed: on a trunk that has `came` round by so much for what is `seen` (`_comes_round`)."""
-        S, yaw, pitch = self.rig(out, n), 0.0, 0.0
+        S, yaw, pitch = self._so_far(out, n), 0.0, 0.0
         for (g, share), w in (self._looked_at(values, "head") or {(None, 0.0): 1.0}).items():
             if g is None:
                 a, b = head[:, 0] - came, head[:, 1]
@@ -1290,7 +1295,7 @@ class Figure:
     def _look(self, out, values, n):
         """Aims the eyes. What the lids and a face's own controls do with it comes back."""
         goals = {w[1]: v for (name, w), v in values.items() if name == "gaze" and isinstance(w, tuple) and w[0] == "eyes"} or {None: 1.0}
-        c, S = self.card, self.rig(out, n)
+        c, S = self.card, self._so_far(out, n)
         mid, _ = self.middle(S)
         last = c.body["head"][-1][0]
         H = S.matrix(last)[:, :3, :3] @ self.rig.bones[last]["rest"][:3, :3].T

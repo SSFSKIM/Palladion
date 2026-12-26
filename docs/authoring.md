@@ -1104,6 +1104,29 @@ fox.sheet({"stands": {}, "crouches": {"hips": {"shift": (0, 0, -.1)}},
 - **`[hangs]`** is what swings by itself: `ears = { bones = ["ear 1", "ear 2"], gives = [.3, .5], swings = [2.4, .25] }`, how much each gives way to the ground, how often a second it swings and how soon it is still (1: at once). It gives way as the figure stands, too: `falls = 0` keeps it at rest as it was modelled. `to` is where the last one ends.
 - A bone that no word moves is told by its own name: `{"b_Head_05": {"turn": (0, .2, 0)}}`.
 
+### A figure that you build
+
+A machine, a creature or a puppet needs no model. `P.Figure.made` takes bones and what goes with them, and it then acts, walks, looks, holds and hangs by the same words as any other:
+
+```python
+RED = dict(color="#c23a1e", roughness=.35)
+hose = P.Curve3D([(.04, .02, .56), (.05, -.1, .47), (.05, -.3, .62), (.05, -.45, .92)], thickness=.016, color="#1c1d20")
+crane = P.Figure.made("crane",
+    bones={"base": (0, 0, 0), "tower": ("base", (0, 0, .12)), "boom": ("tower", (0, 0, .5)), "stick": ("boom", (0, -.45, .95)), "hook": ("stick", (0, -.95, .6)),
+           "hose 1": ("boom", (.04, .02, .56)), "hose 2": ("hose 1", (.05, -.1, .47)), "hose 3": ("hose 2", (.05, -.3, .62))},
+    parts={"base": P.Box(.6, .6, .12, color=P.GREY_D).shift((0, 0, .06)), "tower": P.Cylinder(.12, .4, **RED).shift((0, 0, .32)),
+           "boom": P.Line3D((0, 0, .5), (0, -.45, .95), .06, **RED), "stick": P.Line3D((0, -.45, .95), (0, -.95, .6), .04, **RED), "hook": P.Sphere((0, -.95, .6), .05, color=P.GREY)},
+    skins=P.Skin(hose, along=("hose 1", "hose 2", "hose 3"), to=(.05, -.45, .92)),
+    limbs={"hook": {"bones": ("boom", "stick", "hook")}}, own={"swing": ["tower turn.z 1"]})
+crane.sheet({"stands": {}, "reaches": {"swing": .6, "hook": {"at": (.6, -.7, .3)}}}, of="hook", aside=.9, wide=2.4, path="crane.png")   # half a second
+self.play(P.Act(crane, {(.2, 1): {"swing": .6, "hook": {"at": crate}}}))
+```
+
+- **All is written where it is at rest,** in metres, the figure facing -y, its left x, z up. **`bones`**: where each begins, and before that what it hangs from. A third entry gives a bone axes of its own, three columns, for a hinge that lies aslant.
+- **`parts`**: what goes with each bone, whole: any solid, model, light, words, picture or group, or a list of them. They stay yours: `wheel.animate.set_color(P.RED)`, a glow, a lamp that lights what the figure turns to.
+- **`skins`**: what bends. `P.Skin(solid, along=(...), to=...)` takes any solid, a `Curve3D`, a `Cylinder`, a `ParametricSurface`, a `Mesh`, and has each of its points go with the bones that it lies along; `blend` is how far a joint reaches, 1 a tail, .3 an elbow. Give several chains for one skin over a whole body, `along=[("spine", "neck", "head"), ("left hip", "left knee"), ...]`, or `weights=` of your own, points by bones. `shapes={"puff": lambda p: ...}` is a shape key: from all its points, n x 3, to where they are when it is 1; the line `own={"puffs": ["key:puff 1"]}` makes it a word, and `face={"mouthSmile": ["key:grin 1"], ...}` a face.
+- **The rest are a card's tables** by their names, as above: `body`, `eyes`, `limbs`, `places`, `own`, `hangs`, `breath`, `stands`, `face`, `shapes`, `expressions`. A figure may leave out all of them. With `body={"hips": ..., "chest": ..., "head": ...}` and `eyes` it looks and breathes, with limbs that `"stands": True` it has legs, two, four or six, and `P.Walk` walks it.
+
 ## One scene by day and by night
 
 A theme names what a picture is made of: colours, line widths, corners, sizes of type, typefaces, the film's own shadow. A shape says the name.
