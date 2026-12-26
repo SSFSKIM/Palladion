@@ -161,13 +161,46 @@ void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, b
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 }
 
-// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.
-void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
+#if defined(VIEW_IDS) && !defined(VIEW_GLASS)
+// Of a pixel whose opaque surfaces are stored by their areas (edges_store.slang) what the layers before them leave of that: the areas' mean is seen
+// through the layers as the samples' is, where they let as much through at each. Where they don't, a layer ends in the pixel, and what lies behind
+// it the samples tell. False: it is as the samples have it.
+bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout float4 ow, inout float3 sm) {
+    uint4* had = (uint4*)(gRes.store + 16u * (edge - 1u));
+    if ((had[3].w >> 16 & ~7u) != (0xc800u | 8u)) return false;  // place_picture.slang's kGapMark, by area
+    if (any(abs(left - left.x) > 1.0 / 512.0)) return false;
+    float4 own_ow = float4(0), new_ow = float4(0);
+    float3 own_s = float3(0), new_s = float3(0);
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        const uint4 h = had[j], n = words[j];
+        own_ow += 0.25 * float4(unpackHalf2(h.x), unpackHalf2(h.y)), own_s += 0.25 * float3(unpackHalf2(h.z), unpackHalf2(h.w).x);
+        new_ow += 0.25 * float4(unpackHalf2(n.x), unpackHalf2(n.y)), new_s += 0.25 * float3(unpackHalf2(n.z), unpackHalf2(n.w).x);
+    }
+    ow = roundHalf4(max(new_ow + left.x * (gRes.outOW.Load(p) - own_ow), 0.0));
+    sm = roundHalf3(max(new_s + left.x * (gRes.outS.Load(p).rgb - own_s), 0.0));
+    // And as much of what they show beside its picture.
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        const uint gap = had[j].w & 0xffff0000u;
+        words[j].w = (words[j].w & 0xffffu) | (j == 3u ? gap : 0x80000000u | packHalf2(0.0, left.x * unpackHalf2(gap & 0x7fff0000u).y));
+    }
+    return true;
+}
+#endif
+
+// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before, and `left` what the layers
+// folded over them let through at each.
+void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 left = float4(0)) {
     float4 ow;
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
     uint edge = 0;
+#ifdef VIEW_IDS
+    if (again) {
+        const uint before = gRes.outEdge.Load(p);
+        if (before != 0u && left.x > 0.0 && areasBehind(before, p, left, words, ow, sm)) differ = true;
+    }
+#endif
     if (differ) {
         uint base = 0;
 #ifdef VIEW_IDS
@@ -184,7 +217,8 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
         }
     }
     // The C of its samples (regions/compose_step.slang), where they keep one.
-    const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
+    float sent = 0.0;  // the gap of areas has their place, below 0
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
     storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif
