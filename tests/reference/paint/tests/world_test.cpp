@@ -84,6 +84,42 @@ TEST(World, WhatEachPlaceGives) {
   EXPECT_LT(of.off[(4 * 9 + 4) * 4], 1e-3);
 }
 
+TEST(World, WhatEachPlaceGivesBesideAnEdgeOutOfFocus) {
+  // White ends where pixel 4 begins, under a disc of two pixels: the light inside falls from 1/2 to nothing, and is above 0.3 for the first 0.3 of it.
+  World w;
+  w.width = w.height = 9;
+  w.layers = {still(picture({box(-20, -20, 4, 20)}), 2)};
+  Picture none;
+  none.width = none.height = 9;
+  std::vector<std::uint8_t> only(81, 0);
+  only[4 * 9 + 4] = 1;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 1, std::vector<double>(81, 1e-3), 2, {}, only.data()).of.front();
+  double sum = 0;
+  for (int k = 0; k < 10000; ++k) {
+    const double z = -(k + 0.5) / 10000;
+    sum += std::max(0.0, 2 * (0.5 + (z * std::sqrt(1 - z * z) + std::asin(z)) / M_PI) - 0.6) / 10000;
+  }
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], sum, of.off[(4 * 9 + 4) * 4] + 5e-4);
+  EXPECT_LT(of.off[(4 * 9 + 4) * 4], 2e-3);
+}
+
+TEST(World, WhereInAPixelLightWas) {
+  // A strip a tenth of a pixel wide goes evenly from 0.25 to 0.85 of pixel 4: 5/12 of the time it is in the left half.
+  World w;
+  w.width = w.height = 9;
+  WorldLayer strip = still(picture({box(4.5, -20, 4.6, 20)}));
+  for (std::size_t k = 0; k < 3; ++k) strip.seen[k][4] = -0.3 + 0.3 * double(k);
+  w.layers = {strip};
+  Picture none;
+  none.width = none.height = 9;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 2, std::vector<double>(81, 1e-3), 2).of.front();
+  const std::size_t at = (4 * 9 + 4) * 16;
+  EXPECT_NEAR(of.mean[(4 * 9 + 4) * 4], 0.14, 1e-4);
+  EXPECT_NEAR(of.parts[at] + of.parts[at + 8], 0.14 * 5 / 12, 5e-3);
+  EXPECT_NEAR(of.parts[at + 4] + of.parts[at + 12], 0.14 * 7 / 12, 5e-3);
+  EXPECT_GT(of.off[(4 * 9 + 4) * 4], 1e-6);
+}
+
 TEST(World, APointOfLightOutOfFocus) {
   // A lamp of 2 by 2 pixels, 70 times as bright as white in light, whose light falls on a disc of 20 pixels.
   World w{48, 48, {0, 0, 0}, {still(picture({box(23, 23, 25, 25)}, encoded(70)), 20)}};

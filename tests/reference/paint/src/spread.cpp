@@ -39,6 +39,14 @@ enum { Time, Cells, Squares, RayCells, Places };
 
 constexpr Nine kSame{1, 0, 0, 0, 1, 0, 0, 0, 1};
 
+// Light with what lies flat, premultiplied and encoded, laid on its encoded values.
+std::array<double, 3> under(std::array<double, 3> light, const Rgba& flat) {
+  if (flat == Rgba{}) return light;
+  const double c[3] = {flat.r, flat.g, flat.b};
+  for (std::size_t k = 0; k < 3; ++k) light[k] = area::decoded(c[k] + (1 - flat.a) * area::encoded(light[k]));
+  return light;
+}
+
 // How a layer with opacity, brightness and blend turns what is behind it, from its own light and cover.
 Shown shown(const WorldLayer& of, const Rgba& own) {
   const double a = of.opacity, b = a * of.brightness, color[3] = {b * own.r, b * own.g, b * own.b};
@@ -69,6 +77,7 @@ class Spreading {
     std::vector<double> mean;    // `values()` a pixel
     std::vector<float> parts;    // the same of each part of a pixel, where there are several
     std::vector<double> places;  // how far the mean may be from that of all places of the lens; empty where it is asked for by none
+    std::vector<double> small;   // and by discs so small that a drawing's own edges stood for them; empty where no lens is
   };
   Drawn render(const Halved& h, const std::vector<std::uint8_t>& wanted);
 
@@ -117,6 +126,8 @@ class Spreading {
     std::unordered_map<std::size_t, std::array<double, 3>> ray;  // by square of the row, those that took rays
     std::vector<Shown> of;
     std::vector<double> near;
+    std::vector<double> small;            // by pixel, the largest disc's radius that is taken for none
+    std::vector<std::array<Rgba, 2>> ends;  // and the least and the most of each number that came of its places
   };
   static thread_local Line* line_;  // this thread's
 
@@ -124,7 +135,7 @@ class Spreading {
   double near_enough(const Halved& h) const { return 0.05 / (1 << h[Squares]); }  // so small a disc's radius makes nothing
   void squares_of(Line& l, std::size_t n, int i, const Halved& h) const;
   void prepare(Line& l, const std::uint8_t* wanted, const Halved& h) const;
-  void ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window::Work& work, std::vector<std::uint8_t>& put_off, std::vector<Rays::Pixel>& asked);
+  void ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window::Work& work, std::vector<std::uint8_t>& put_off, std::vector<Rays::Pixel>& asked, std::vector<Rgba>& over);
   Rgba point(P2 middle, P2 q, const std::vector<Stack::Turn>& of) const;
   std::array<double, 3> light(int i, std::size_t square, P2 q, const std::vector<Stack::Turn>& of) const;
 
@@ -274,22 +285,27 @@ void Spreading::squares_of(Line& l, std::size_t n, int i, const Halved& h) const
   std::fill_n(l.square.begin() + std::ptrdiff_t(first), each, whole);
   std::fill_n(l.even.begin() + std::ptrdiff_t(first), each, even);
   if (each == 1 || (even.light && even.cover)) return;
-  // Where its quarters are nearly alike it is smooth, and they do for all of their squares.
-  const std::size_t across = std::size_t(l.squares);
-  std::array<Rgba, 4> quarter;
-  double apart = 0;
-  for (std::size_t m = 0; m < 4; ++m) {
-    quarter[m] = own(of.slant->mean(*now, {i + 0.25 + 0.5 * double(m % 2), l.j + 0.25 + 0.5 * double(m / 2)}, 0.5, h[Cells]));
-    for (std::size_t k = 0; k < m; ++k) apart = std::max(apart, area::apart(quarter[m], quarter[k]));
-  }
-  if (apart <= 4 * enough_[std::size_t(l.j) * std::size_t(width_) + std::size_t(i)] / (steep_ * (1 << h[Squares]))) {
-    for (std::size_t m = 0; m < each; ++m) l.square[first + m] = quarter[(2 * (m / across) + 1) / across * 2 + (2 * (m % across) + 1) / across];
-    return;
+  // Under a disc as wide as the pixel nothing is small: where its quarters are nearly alike they do for all of their squares. A finer look
+  // takes sixteen, so that what the quarters don't tell is a change.
+  const std::size_t across = std::size_t(l.squares), some = std::min(across, std::size_t(h[Squares] > 0 ? 4 : 2));
+  if (std::min(std::fabs(reference::at(now->stance.radius, {i + 0.5, l.j + 0.5})), now->stance.most) >= 1) {
+    std::array<Rgba, 16> parts;
+    double apart = 0;
+    for (std::size_t m = 0; m < some * some; ++m) {
+      parts[m] = own(of.slant->mean(*now, {i + (double(m % some) + 0.5) / double(some), l.j + (double(m / some) + 0.5) / double(some)}, 1.0 / double(some), h[Cells]));
+      apart = std::max(apart, area::apart(parts[m], parts[0]));
+    }
+    if (apart <= 2 * enough_[std::size_t(l.j) * std::size_t(width_) + std::size_t(i)] / (steep_ * (1 << h[Squares]))) {
+      const auto in = [&](std::size_t k) { return (2 * k + 1) * some / (2 * across); };
+      for (std::size_t m = 0; m < each; ++m) l.square[first + m] = parts[in(m / across) * some + in(m % across)];
+      return;
+    }
   }
   const double side = 1.0 / l.squares;
+  const int cells = std::min(h[Cells], std::max(0, area::Cells::kLevels - 6 - int(std::ceil(std::log2(l.squares)))));  // there are no smaller ones than a square's this many times halved
   for (std::size_t m = 0; m < each; ++m) {
     const P2 middle{i + (double(m % std::size_t(l.squares)) + 0.5) * side, l.j + (double(m / std::size_t(l.squares)) + 0.5) * side};
-    l.square[first + m] = own(of.slant->mean(*now, middle, side, h[Cells], &l.even[first + m]));
+    l.square[first + m] = own(of.slant->mean(*now, middle, side, cells, &l.even[first + m]));
   }
 }
 
@@ -298,6 +314,7 @@ void Spreading::prepare(Line& l, const std::uint8_t* wanted, const Halved& h) co
   l.varies.assign(w, 0);
   l.most.assign(w, std::max({behind_[0], behind_[1], behind_[2]}));
   l.sharp.assign(slanted_.size() * w, 0);
+  l.small.assign(w, 0);
   l.square.resize(slanted_.size() * w * each), l.even.resize(l.square.size());
   for (const std::size_t k : uprights_) {
     const Layer& of = set_.layers[k];
@@ -317,8 +334,10 @@ void Spreading::prepare(Line& l, const std::uint8_t* wanted, const Halved& h) co
     for (std::size_t i = 0; i < w; ++i) {
       if (wanted[i] == 0) continue;
       const P2 middle{double(i) + 0.5, l.j + 0.5};
-      if (now && std::min(std::fabs(reference::at(now->stance.radius, middle)) + 0.71 * now->stance.steep(), now->stance.most) <= near_enough(h)) {
+      const double disc = now ? std::min(std::fabs(reference::at(now->stance.radius, middle)) + 0.71 * now->stance.steep(), now->stance.most) : 0;
+      if (now && disc <= near_enough(h)) {
         l.sharp[n * w + i] = 1;
+        l.small[i] = std::max(l.small[i], disc);
         const Row& near = now->stance.nearness;
         for (const Piece& p : l.now->pieces)  // where any fades, it changes from point to point
           if (p.plane && (reference::at(near, middle) + 0.5 * (std::fabs(near[0]) + std::fabs(near[1]))) * p.fades[1] > 1) l.varies[i] = 1;
@@ -330,7 +349,7 @@ void Spreading::prepare(Line& l, const std::uint8_t* wanted, const Halved& h) co
 }
 
 // Which squares take rays of their own, for the pixels in which the drawings' order may change, or one's cover may go with another's light.
-void Spreading::ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window::Work& work, std::vector<std::uint8_t>& put_off, std::vector<Rays::Pixel>& asked) {
+void Spreading::ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window::Work& work, std::vector<std::uint8_t>& put_off, std::vector<Rays::Pixel>& asked, std::vector<Rgba>& over) {
   const std::size_t w = std::size_t(width_), side = std::size_t(l.squares), each = side * side, items = world_.layers.size() + set_.by_plane.size();
   const Order& order = *l.now->order;
   std::vector<std::uint8_t> may(w, 0);
@@ -355,16 +374,18 @@ void Spreading::ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window
   // What the upright layers have in each square.
   std::vector<std::vector<Rgba>> own(uprights_.size());
   std::vector<Rgba> means(w);
-  for (std::size_t n = 0; n < uprights_.size(); ++n) {
-    const std::size_t piece = l.now->piece_of[uprights_[n]];
-    if (piece == kNone) continue;
-    own[n].resize(w * each);
+  const auto capture = [&](std::size_t piece, std::vector<Rgba>& to) {
+    to.resize(w * each);
     l.capture = piece;
     work.cells = l.squares;
-    l.now->window->row(work, h[Cells], l.j, false, may.data(), means.data(), {}, each > 1 ? own[n].data() : nullptr);
-    if (each == 1) own[n] = means;
+    l.now->window->row(work, h[Cells], l.j, false, may.data(), means.data(), {}, each > 1 ? to.data() : nullptr);
+    if (each == 1) to = means;
     l.capture = kNone;
-  }
+  };
+  for (std::size_t n = 0; n < uprights_.size(); ++n)
+    if (const std::size_t piece = l.now->piece_of[uprights_[n]]; piece != kNone) capture(piece, own[n]);
+  std::vector<Rgba> flat;  // and what lies flat, encoded
+  if (over_) capture(l.now->pieces.size() - 1, flat);
   const double part = 1.0 / l.squares;
   for (std::size_t i = 0; i < w; ++i) {
     if (may[i] == 0) continue;
@@ -401,6 +422,7 @@ void Spreading::ask(Line& l, const std::uint8_t* wanted, const Halved& h, Window
       }
       if (!order.by_rays(corner, part, of, alike, passed, true)) continue;
       asked.push_back({(std::size_t(l.j) * side + m / side) * (w * side) + i * side + m % side, of, passed});
+      over.push_back(flat.empty() ? Rgba{} : double(each) * flat[i * each + m]);
       put_off[i] = 1;
     }
   }
@@ -473,12 +495,14 @@ Rgba Spreading::point(P2 middle, P2 q, const std::vector<Stack::Turn>& of) const
   const int i = int(middle.x);
   const auto square = [&](double v) { return std::size_t(std::clamp(int(v * l.squares), 0, l.squares - 1)); };
   std::array<double, 3> v = light(i, square(q.y - l.j) * std::size_t(l.squares) + square(q.x - i), q, of);
-  if (over_) {  // what is flat lies on that light's encoded values
-    const auto& [c, t] = of.back();
-    if (!(c == std::array<double, 3>{0, 0, 0} && t == std::array<double, 3>{1, 1, 1}))
-      for (std::size_t k = 0; k < 3; ++k) v[k] = area::decoded(c[k] + t[k] * area::encoded(v[k]));
+  if (over_) v = under(v, {of.back().c[0], of.back().c[1], of.back().c[2], 1 - of.back().t[0]});
+  const Rgba out = gives_[l.gives].of(v);
+  if (std::size_t(i) < l.ends.size()) {
+    auto& [least, most] = line_->ends[std::size_t(i)];
+    least = {std::min(least.r, out.r), std::min(least.g, out.g), std::min(least.b, out.b), std::min(least.a, out.a)};
+    most = {std::max(most.r, out.r), std::max(most.g, out.g), std::max(most.b, out.b), std::max(most.a, out.a)};
   }
-  return gives_[l.gives].of(v);
+  return out;
 }
 
 Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8_t>& wanted) {
@@ -490,7 +514,8 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
   Drawn out;
   out.mean.assign(pixels * values_, 0);
   if (parts > 1) out.parts.assign(pixels * parts * values_, 0);
-  // Of the pixels with rays: what each part of the places of the lens gives by itself, and all of them together, without what is flat.
+  if (lens_) out.small.assign(pixels * values_, 0);
+  // Of the pixels with rays: what each part of the places of the lens gives by itself, and all of them together.
   constexpr std::size_t kParts = Rays::kParts;
   std::unordered_map<std::size_t, std::vector<double>> by_part;
   const auto draw = [&](Line& l, Window::Work& work, const std::uint8_t* open) {
@@ -501,11 +526,19 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
     work.cells = squares;
     for (std::size_t g = 0; g < gives_.size(); ++g) {
       l.gives = g;
+      if (std::any_of(l.small.begin(), l.small.end(), [](double v) { return v > 0; }))
+        l.ends.assign(w, {Rgba{INFINITY, INFINITY, INFINITY, INFINITY}, Rgba{-INFINITY, -INFINITY, -INFINITY, -INFINITY}});
       l.now->window->row(work, h[Cells], l.j, false, open, means.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; }, in.empty() ? nullptr : in.data(), loose.data());
       for (std::size_t i = 0; i < w; ++i) {
         if (open[i] == 0) continue;
         const double v[4] = {means[i].r, means[i].g, means[i].b, means[i].a};
         for (std::size_t q = 0; q < 4; ++q) out.mean[(at + i) * values_ + g * 4 + q] += v[q] / moments;
+        if (l.small[i] > 0) {  // on either side of an edge as far as the disc reaches, and an edge or two through the pixel
+          const Rgba &a = l.ends[i][0], &b = l.ends[i][1];
+          const double by[4] = {b.r - a.r, b.g - a.g, b.b - a.b, b.a - a.a};
+          for (std::size_t q = 0; q < 4; ++q)
+            if (by[q] > 0) out.small[(at + i) * values_ + g * 4 + q] += 2 * l.small[i] * by[q] / moments;
+        }
         for (std::size_t m = 0; parts > 1 && m < each; ++m) {
           const std::size_t x = m % std::size_t(squares) * std::size_t(cells_) / std::size_t(squares), y = m / std::size_t(squares) * std::size_t(cells_) / std::size_t(squares);
           const Rgba& c = in[i * each + m];
@@ -517,33 +550,47 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
   };
   for (int moment = 0; moment < moments; ++moment) {
     const std::unique_ptr<Now> now = at(set_.moves ? (moment + 0.5) / moments : 0.5, h);
-    std::vector<std::vector<Rays::Pixel>> asked(static_cast<std::size_t>(height_));
-    std::vector<std::vector<std::uint8_t>> put_off(static_cast<std::size_t>(height_));
-    area::parallel_for_rows(height_, options_.threads, [&](int j) {
-      std::vector<std::uint8_t> open(wanted.begin() + std::ptrdiff_t(std::size_t(j) * w), wanted.begin() + std::ptrdiff_t((std::size_t(j) + 1) * w));
-      if (std::none_of(open.begin(), open.end(), [](std::uint8_t v) { return v != 0; })) return;
-      Line l;
-      l.now = now.get(), l.j = j, l.squares = squares;
-      line_ = &l;
-      Window::Work work(*now->window);
-      prepare(l, open.data(), h);
-      if (lens_) {
-        auto& later = put_off[std::size_t(j)];
-        later.assign(w, 0);
-        ask(l, open.data(), h, work, later, asked[std::size_t(j)]);
-        bool any = false;
-        for (std::size_t i = 0; i < w; ++i)
-          if (later[i] != 0) open[i] = 0, took[std::size_t(j) * w + i] = 1, any = true;
-        if (!any) later.clear();
-      }
-      draw(l, work, open.data());
-    });
-    // The rest, some rows at a time.
-    constexpr std::size_t kMost = 200000;
+    // Some rows at a time: as many as may ask for so many squares, each of which is held until the rays are cast.
     for (int from = 0, upto = 0; from < height_; from = upto) {
+      constexpr std::size_t kMost = 4000000;
+      for (std::size_t many = 0; upto < height_; ++upto) {
+        const auto row = wanted.begin() + std::ptrdiff_t(std::size_t(upto) * w);
+        many += lens_ ? std::size_t(std::count_if(row, row + std::ptrdiff_t(w), [](std::uint8_t v) { return v != 0; })) * each : 0;
+        if (upto > from && many > kMost) break;
+      }
+      std::vector<std::vector<Rays::Pixel>> asked(static_cast<std::size_t>(upto - from));
+      std::vector<std::vector<Rgba>> over(asked.size());
+      std::vector<std::vector<std::uint8_t>> put_off(asked.size());
+      const auto first = [&](int row) {
+        const int j = from + row;
+        std::vector<std::uint8_t> open(wanted.begin() + std::ptrdiff_t(std::size_t(j) * w), wanted.begin() + std::ptrdiff_t((std::size_t(j) + 1) * w));
+        if (std::none_of(open.begin(), open.end(), [](std::uint8_t v) { return v != 0; })) return;
+        Line l;
+        l.now = now.get(), l.j = j, l.squares = squares;
+        line_ = &l;
+        Window::Work work(*now->window);
+        prepare(l, open.data(), h);
+        if (lens_) {
+          auto& later = put_off[std::size_t(row)];
+          later.assign(w, 0);
+          ask(l, open.data(), h, work, later, asked[std::size_t(row)], over[std::size_t(row)]);
+          bool any = false;
+          for (std::size_t i = 0; i < w; ++i)
+            if (later[i] != 0) open[i] = 0, took[std::size_t(j) * w + i] = 1, any = true;
+          if (!any) later.clear();
+        }
+        draw(l, work, open.data());
+      };
+      if (upto - from == height_)
+        area::parallel_for_rows(height_, options_.threads, first);
+      else
+        area::parallel_for(upto - from, options_.threads, first);
       std::vector<Rays::Pixel> all;
-      for (; upto < height_ && (all.empty() || all.size() + asked[std::size_t(upto)].size() <= kMost); ++upto)
-        std::move(asked[std::size_t(upto)].begin(), asked[std::size_t(upto)].end(), std::back_inserter(all)), asked[std::size_t(upto)] = {};
+      std::vector<Rgba> flat;
+      for (std::size_t row = 0; row < asked.size(); ++row) {
+        std::move(asked[row].begin(), asked[row].end(), std::back_inserter(all)), asked[row] = {};
+        flat.insert(flat.end(), over[row].begin(), over[row].end()), over[row] = {};
+      }
       if (all.empty()) continue;
       const std::vector<double> met = rays_->light(*now->order, now->stances, now->s, moment, moments, all, behind_, h[RayCells], h[Places], false, options_.threads, squares);
       std::vector<std::unordered_map<std::size_t, std::array<double, 3>>> ray(static_cast<std::size_t>(upto - from));  // by row
@@ -554,7 +601,7 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
         to.resize((kParts + 1) * values_);
         const auto give = [&](std::size_t n, const std::array<double, 3>& v) {
           for (std::size_t g = 0; g < gives_.size(); ++g) {
-            const Rgba c = gives_[g].of(v);
+            const Rgba c = gives_[g].of(under(v, flat[k]));
             const double u[4] = {c.r, c.g, c.b, c.a};
             for (std::size_t q = 0; q < 4; ++q) to[n * values_ + g * 4 + q] += u[q] / (double(each) * moments);
           }
@@ -569,13 +616,13 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
       }
       area::parallel_for(upto - from, options_.threads, [&](int row) {
         const int j = from + row;
-        if (put_off[std::size_t(j)].empty()) return;
+        if (put_off[std::size_t(row)].empty()) return;
         Line l;
         l.now = now.get(), l.j = j, l.squares = squares, l.ray = std::move(ray[std::size_t(row)]);
         line_ = &l;
         Window::Work work(*now->window);
-        prepare(l, put_off[std::size_t(j)].data(), h);
-        draw(l, work, put_off[std::size_t(j)].data());
+        prepare(l, put_off[std::size_t(row)].data(), h);
+        draw(l, work, put_off[std::size_t(row)].data());
       });
     }
   }
@@ -608,16 +655,18 @@ LayersGiven give_layers(const World& world, const Picture& over, const std::vect
   Halved at{};
   Spreading::Drawn base = s.render(at, wanted);
   std::array<Spreading::Drawn, kThings> next;
-  std::array<std::vector<float>, kThings> change;
+  std::array<std::vector<float>, kThings> change, size;  // of each number, with its sign; and how much of it that leaves open
   std::array<std::vector<std::uint8_t>, kThings> halved;  // so often when it was seen
-  std::array<bool, kThings> stale = counts;
   for (std::size_t n = 0; n < kThings; ++n)
-    if (counts[n]) change[n].assign(pixels * values, 0), halved[n].assign(pixels, 0);
+    if (counts[n]) change[n].assign(pixels * values, 0), size[n].assign(pixels * values, 0), halved[n].assign(pixels, 0);
+  // Light that goes from one part of a pixel to another changes what comes of it elsewhere by its way against the narrowest width, which is as wide
+  // as five parts (UnderFinish::cells): so much of it at most.
+  const double matters = std::min(1.0, 0.12 * cells);
   std::vector<double> is(pixels * values, 0), sum(is), off(is);
   std::vector<float> in(parts > 1 ? pixels * parts * values : 0, 0);
   while (true) {
     for (std::size_t n = 0; n < kThings; ++n) {
-      if (!stale[n]) continue;
+      if (!counts[n]) continue;
       if (n != Places) {
         Halved h = at;
         ++h[n];
@@ -639,7 +688,18 @@ LayersGiven give_layers(const World& world, const Picture& over, const std::vect
       for (std::size_t p = 0; p < pixels; ++p) {
         if (wanted[p] == 0) continue;
         halved[n][p] = std::uint8_t(at[n]);
-        for (std::size_t v = p * values; v < (p + 1) * values; ++v) change[n][v] = n == Places ? (base.places.empty() ? 0.0F : float(base.places[v])) : float(next[n].mean[v] - base.mean[v]);
+        for (std::size_t v = 0; v < values; ++v) {
+          const std::size_t to = p * values + v;
+          if (n == Places) {
+            size[n][to] = base.places.empty() ? 0.0F : float(base.places[to]);
+            continue;
+          }
+          const double by = next[n].mean[to] - base.mean[to];
+          double all = 0;
+          for (std::size_t m = 0; parts > 1 && m < parts; ++m) all += std::fabs(double(next[n].parts[(p * parts + m) * values + v]) - double(base.parts[(p * parts + m) * values + v]));
+          change[n][to] = float(by);
+          size[n][to] = float(std::max(std::fabs(by), matters * all) + (n == Squares ? next[n].small[to] : 0));
+        }
       }
     }
     std::array<bool, kThings> halve{};
@@ -657,7 +717,7 @@ LayersGiven give_layers(const World& world, const Picture& over, const std::vect
           for (int j = std::max(0, y - 1); j <= std::min(height - 1, y + 1); ++j)
             for (int i = std::max(0, x - 1); i <= std::min(width - 1, x + 1); ++i) {
               const std::size_t q = std::size_t(j) * std::size_t(width) + std::size_t(i);
-              if (only == nullptr || only[q] != 0) large = std::max(large, std::ldexp(std::fabs(double(change[n][q * values + v])), int(halved[n][q]) - at[n]));
+              if (only == nullptr || only[q] != 0) large = std::max(large, std::ldexp(double(size[n][q * values + v]), int(halved[n][q]) - at[n]));
             }
           if (n != Places) signs += double(change[n][p * values + v]);
           if (!std::isfinite(large)) large = 1;
@@ -668,9 +728,12 @@ LayersGiven give_layers(const World& world, const Picture& over, const std::vect
         is[to] = base.mean[to] + signs, sum[to] = signs;
         off[to] = s.unsure[p] != 0 ? std::max(1.0, std::fabs(is[to])) : all;
         worst = std::max(worst, all / enough[p]);
-        double had = 0;
-        for (std::size_t m = 0; parts > 1 && m < parts; ++m) had += double(base.parts[(p * parts + m) * values + v]);
-        for (std::size_t m = 0; parts > 1 && m < parts; ++m) in[(p * parts + m) * values + v] = float(double(base.parts[(p * parts + m) * values + v]) + (is[to] - had) / double(parts));
+        for (std::size_t m = (p * parts) * values + v; parts > 1 && m < (p + 1) * parts * values; m += values) {
+          double part = double(base.parts[m]);
+          for (std::size_t n = 0; n < kThings; ++n)
+            if (counts[n] && n != Places) part += double(next[n].parts[m]) - double(base.parts[m]);
+          in[m] = float(part);
+        }
       }
       if (worst <= 1 || s.unsure[p] != 0) {
         wanted[p] = 0;
@@ -687,9 +750,6 @@ LayersGiven give_layers(const World& world, const Picture& over, const std::vect
       base = std::move(next[std::size_t(std::find(halve.begin(), halve.end(), true) - halve.begin())]);
     else
       base = s.render(at, wanted);
-    stale = halve;
-    stale[Places] = s.lens();
-    stale[RayCells] = s.lens() && (halve[RayCells] || halve[Squares]);
   }
 
   LayersGiven out;

@@ -393,6 +393,34 @@ TEST(Slant, BehindWhomTheGroundStands) {
 }
 
 // All that is in one plane is one drawing before the lens and the shutter act on it.
+TEST(Slant, WhatASmallLampGivesOnAPlaneNearlyInFocus) {
+  // In the middle of a pixel, a quarter of one wide, under a disc of a tenth: each quarter of the pixel has less light than gives anything.
+  World w;
+  w.width = w.height = 9;
+  WorldLayer l = still(picture({box(4.375, 4.375, 4.625, 4.625)}, encoded(4)));
+  l.plane = Plane{};
+  for (auto& m : l.plane->seen) m = {10, 0, 0, 0, 10, 0, 0, 0, 10};
+  l.plane->lens = 2, l.plane->focus = 20, l.plane->fades = {1e-3, 1e-3};  // 2 |1/20 - 1/10| = 0.1
+  w.layers = {l};
+  Picture none;
+  none.width = none.height = 9;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 1, std::vector<double>(81, 2e-3), 2).of.front();
+  double sum = 0;
+  for (int b = 0; b < 200; ++b)
+    for (int a = 0; a < 200; ++a) {
+      double light = 0;
+      for (int k = 0; k < 400; ++k) {
+        const double r = 0.05 * std::sqrt((k + 0.5) / 400), t = 2.399963 * k, x = 4.3 + 0.4 * (a + 0.5) / 200 + r * std::cos(t), y = 4.3 + 0.4 * (b + 0.5) / 200 + r * std::sin(t);
+        light += std::fabs(x - 4.5) < 0.125 && std::fabs(y - 4.5) < 0.125 ? 4.0 / 400 : 0;
+      }
+      sum += std::max(0.0, 2 * light - 0.6) * 0.16 / 40000;
+    }
+  const std::size_t at = (4 * 9 + 4) * 4;
+  EXPECT_NEAR(of.mean[at], sum, of.off[at] + 2e-3);
+  EXPECT_GT(sum, 0.2);
+  EXPECT_LT(of.off[at], 0.02);
+}
+
 TEST(Slant, OneDrawingBeforeTheLens) {
   const auto both = [](WorldLayer ground, WorldLayer cover, Blend blend, double opacity) {
     ground.painted = 0, cover.painted = 1, cover.blend = blend, cover.opacity = opacity;

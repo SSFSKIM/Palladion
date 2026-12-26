@@ -990,7 +990,8 @@ struct Window {
                          : squares            ? by_squares(w, t, level, mix, periods, least)
                                               : w.varies && constant(w.covering)
                                                   // What changes is itself of small cells, which a rule that asked for more would only find: halving them tells what is left.
-                                                  ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1, 12)
+                                                  // Each level looks at other places, so that what one misses the next finds.
+                                                  ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1 + std::min(level, 3), 12)
                                                   : integral(t, level, mix, periods, points(level), w.loose * (periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least);
             sum = sum + part;
             if (w.cells > 1) {
