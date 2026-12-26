@@ -35,7 +35,6 @@ void register_hidden(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_hidden: " + error); };
   view3d::ensure_surface_forms(r);
-  require(r.add_form({.id = view3d::kHiddenForm, .components = {{.name = "bits", .kind = gpu::SlotKind::Bytes, .record_bytes = 4}}, .rounding = ""}, &error));
   PortDecl by;
   by.name = "by", by.list = true;
   NodeKind k;
@@ -61,6 +60,7 @@ void register_hidden(Registry& r) {
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{4 * A((c.width + 31) / 32) * c.height}}; };
   x.record = record;
   require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(view3d::kHidden, gpu::DeviceClass::VulkanCore, {"hidden"}, &error));
 }
 
 }  // namespace palladion::render::clear
