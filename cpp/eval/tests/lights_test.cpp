@@ -20,6 +20,7 @@
 #include "palladion/ir/light.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/ir/snapshot.h"
+#include "rig_build.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -830,7 +831,7 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
       }
       for (auto& k : samples) m.samples.push_back(std::make_unique<S::ShapeSampleT>(std::move(k.second)));
       s.pkg->composition->nodes[block]->kind.AsSurface()->source.Set(std::move(m));
-      s.base(block, P::SampleTime, along ? constant({*along}) : s.expr({s.b.time().id}));
+      s.base(block, P::SampleTime, along ? constant({*along}) : expr({s.b.time().id}));
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     s.t().root = s.frames(along ? 1 : 60);
@@ -849,6 +850,26 @@ TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
   EXPECT_FALSE(same(sent(As::Data, .75), plain));
   EXPECT_FALSE(same(sent(As::Lost, .25), plain));
   EXPECT_GT(sent(As::Data, std::nullopt).frames.size(), 1u) << "it goes from one end to the other";
+}
+
+// And one that a rig bends: a camera that sees nothing else has light to measure, and other light once it is bent.
+TEST(SentLight, ABodyThatARigBendsSendsOnToo) {
+  BentSheet s;
+  const auto& nodes = s.pkg->composition->nodes;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i]->kind.type == S::NodeKind::Camera) s.base(i, P::Translation, constant({.5, .5, 6}));
+  s.surface().double_sided = true;
+  nodes[s.mesh]->domain = S::RadiometricDomain::SceneReferred;
+  s.base(s.mesh, P::BaseColor, constant({.9, .4, .05}));
+  s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto open = ir::parse_container(b->file, ir::Verify::Full, d);
+  ASSERT_TRUE(open) << messages(d);
+  const auto out = bake_sent_light(*open, d, {.threads = 4, .most_places = 4});
+  ASSERT_TRUE(out) << messages(d);
+  EXPECT_FALSE(out->places.empty());
 }
 
 }  // namespace
