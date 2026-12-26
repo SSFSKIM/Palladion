@@ -301,6 +301,38 @@ def test_a_number_in_a_layer_on_twos_counts_on_twos(tmp_path, built) -> None:
             assert len(film) == 8 and all(numbers(step) == want for step in film), (held, f)
 
 
+@pytest.mark.parametrize("held", [None, 2])
+def test_a_number_beside_what_changes_its_shape_is_one_in_a_frame(tmp_path, built, held) -> None:
+    """The shape goes on from step to step of the shutter, and what follows the number while it changes stands where the frame's
+    still has it. On twos both stand for two frames."""
+    import palladion as P
+
+    pld_ir, tool = built
+    fps, count = 24, 12
+    during = dict(run_time=count / fps, rate_func=linear)
+    with using_measure_provider(TypesetToolProvider(tool)):
+        v, s = P.ValueTracker(0), P.Scene(fps=fps)
+        number = P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 999))
+        beside, shape = P.Square(.3), P.Circle().shift(3 * P.LEFT)
+        beside.always.next_to(number, P.RIGHT)
+        group = P.VGroup(number, beside, shape)
+        s.add(group if held is None else P.Layer(group, frames_held=held))
+        s.play(v.animate(**during).set_value(20 * count), P.Transform(beside, P.Circle(.4), **during), P.Transform(shape, P.Square().shift(3 * P.LEFT), **during))
+    steps, shown = _film(tool, pld_ir, tmp_path, s, f"shape{held}"), []
+    for f in range(count):
+        (still,), film = steps(f), steps(f, *FILM)
+        *digits, _, _ = still
+        assert digits and len(film) == (8 if held is None else 1), f  # where all of it is held a frame has one step
+        for step in film:
+            assert [(g, m.tolist()) for g, m in step[:-2]] == [(g, m.tolist()) for g, m in digits], f
+            assert np.array_equal(step[-2][1], still[-2][1]), f
+        for k in (-2, -1):  # the two shapes
+            assert len({step[k][0] for step in film}) == len(film), f
+        shown.append(str([(g, m.tolist()) for g, m in still]))
+    assert len(set(shown)) == count // (held or 1)
+    assert held is None or all(shown[f] == shown[f - f % held] for f in range(count))
+
+
 TIMES = {
     "late": dict(delay=.31), "late by a fifth of a frame": dict(delay=.2 / 24), "at .8": dict(speed=.8), "at half": dict(speed=.5),
     "at twice": dict(speed=2), "round": dict(loop=.17), "by a formula": dict(time=lambda t: t * 1.3 - .05),
