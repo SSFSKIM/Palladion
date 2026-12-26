@@ -13,6 +13,8 @@ from .bar_chart import *  # noqa: F401,F403
 from .bar_chart import __all__ as _bar_chart
 from .bars import *  # noqa: F401,F403
 from .bars import __all__ as _bars
+from .color_bar import *  # noqa: F401,F403
+from .color_bar import __all__ as _color_bar
 from .crowd import *  # noqa: F401,F403
 from .crowd import __all__ as _crowd
 from .field import *  # noqa: F401,F403
@@ -34,5 +36,5 @@ from .streams import __all__ as _streams
 from .trail import *  # noqa: F401,F403
 from .trail import __all__ as _trail
 
-__all__ = [*_aligned, *_axes, *_bar_chart, *_bars, *_crowd, *_field, *_functions, *_live_range, *_number_line, *_plane,
+__all__ = [*_aligned, *_axes, *_bar_chart, *_bars, *_color_bar, *_crowd, *_field, *_functions, *_live_range, *_number_line, *_plane,
            *_ranges_names, *_sample_space, *_scale, *_streams, *_trail]

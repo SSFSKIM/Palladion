@@ -4,6 +4,7 @@ means the same number on the ground, on the dot that crosses it, on ten thousand
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Mapping, Sequence
 
 import numpy as np
@@ -11,7 +12,7 @@ import numpy as np
 from palladion.core.scales import ColorScale as Node
 from palladion.expr import Expr, call_site
 from palladion.mobject import stepping
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.stepping import CALL
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
@@ -239,7 +240,25 @@ class ColorScale(ValueTracker):
     def range(self, value) -> None:
         if self._names:
             _refuse(f"{self!r} has names in place of numbers, and no range to change")
-        self._set_tracked(_ends(value, self._log))
+        ends = _ends(value, self._log)
+        self._set_tracked(ends)
+        self._tell(ends)
+
+    # The bars that show it (`plot.color_bar`), whose numbers are typeset as the script runs: each hears of a range as it is given.
+    _bars = ()
+
+    def _shown_by(self, bar) -> None:
+        self._bars = (*(r for r in self._bars if r() is not None), weakref.ref(bar))
+
+    def _tell(self, ends) -> None:
+        real = self._real if is_view(self) else self
+        for bar in real.__dict__.get("_bars", ()):
+            if (bar := bar()) is not None:
+                bar._comes_to(ends, fresh=real is self and not is_taken(self))
+
+    def _copied(self) -> None:
+        super()._copied()
+        self.__dict__.pop("_bars", None)
 
     def get_value(self):
         return self.range

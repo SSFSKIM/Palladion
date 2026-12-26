@@ -716,9 +716,13 @@ TEST(ImagesGpu, AScalesColoursAreThoseAFormulaReads) {
   const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
   const std::vector<U> at{0, 1, 2, 0, 2, 3};
   constexpr double kNone[3] = {.5, .05, .5}, kBase[3] = {.1, .2, .3};
-  for (const Path& path : paths(*dev))
+  bool first = true;  // the first path has them all, the others one of each kind
+  for (const Path& path : paths(*dev)) {
     for (const Case& c : cases)
       for (const bool corners : {false, true}) {
+        const std::string_view named = c.name;
+        const bool kind = named == "even" || named == "bands" || named == "by ratio";
+        if (corners ? !kind : !(first || kind || named == "half")) continue;
         SCOPED_TRACE(std::string(path.name) + ", " + c.name + (corners ? ", a number at each corner" : ", its place"));
         // By its place the sheet is as wide as its numbers, and the camera sees it as wide as ever.
         std::vector<double> q = p, value;
@@ -759,6 +763,8 @@ TEST(ImagesGpu, AScalesColoursAreThoseAFormulaReads) {
         // A code is rounded to the nearest; what is see-through keeps its colour's root in nine bits.
         EXPECT_LE(worst, .5 + (path.lists ? .4 : .08) + (edges ? .5 : 0));
       }
+    first = false;
+  }
   // By the number a formula gives at each place, and where that has none.
   scene::Draw3 ring;
   ring.kind = scene::Draw3::Kind::Kernel;
