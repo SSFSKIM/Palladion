@@ -89,6 +89,9 @@ struct MirrorFrame {
     float leans;       // and for near what mirrors another way by no more than this
     uint begins;       // a float a draw: view3d::draw_starts; 0: a pixel says it everywhere
     uint tires;        // from this step on what things mirror of one another is followed by chance, as much of it as they mirror; 0: always
+    uint pools;        // the first passes of csEven, in which how much one may be off by is that of all about it: few rays that all have missed what
+                       // is bright don't say that there is such a thing
+    uint none[3];
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -1109,7 +1112,7 @@ void csEven(uint3 id : SV_DispatchThreadID) {
     const float lobe = g.frame->turns * own.width, pixel = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
     float4 other = 0.0;
     float2 close = 0.0;
-    float open = 0.0, sum = 0.0, squares = 0.0, off2 = 0.0;
+    float open = 0.0, sum = 0.0, squares = 0.0, off2 = 0.0, together = 0.0;
     static const float spread[3] = { .375, .25, .0625 };
     for (int i = 0; i < 25; ++i) {
         const int2 by = int2(i % 5, i / 5) - 2;
@@ -1124,9 +1127,9 @@ void csEven(uint3 id : SV_DispatchThreadID) {
         const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / (unsure + chance * chance * off.x * off.x), turned / (g.frame->leans * g.frame->leans)));
         const float w = off.y * spread[abs(by.x)] * spread[abs(by.y)] * exp(-abs(dot(way, normal)) / (pixel * (1.0 + float(step))) - unlike);
         if (w < 1e-5) continue;
-        other += w * fromHalves(k.other), open += w * unpackHalf2(k.open).x, close += w * unpackHalf2(k.near), sum += w, squares += w * w / off.y, off2 += w * w * off.x * off.x;
+        other += w * fromHalves(k.other), open += w * unpackHalf2(k.open).x, close += w * unpackHalf2(k.near), sum += w, squares += w * w / off.y, off2 += w * w * off.x * off.x, together += w * off.x * off.x;
     }
-    if (sum > 0.0) o.other = halves(other / sum), o.open = packHalf2(open / sum, 0.0), o.near = packHalf2(close.x / sum, close.y / sum), o.off = packHalf2(sqrt(off2) / sum, sum * sum / squares);
+    if (sum > 0.0) o.other = halves(other / sum), o.open = packHalf2(open / sum, 0.0), o.near = packHalf2(close.x / sum, close.y / sum), o.off = packHalf2(g.pass < g.frame->pools ? sqrt(together / sum) : sqrt(off2) / sum, sum * sum / squares);
     heardApart(g.pass + 1u)[id.x] = o;
 }
 [shader("compute")]
