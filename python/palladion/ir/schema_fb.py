@@ -4256,18 +4256,25 @@ def FormPaintEnd(builder):
 # What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
 # where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
 # user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
-# casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
-# as a lamp may.
+# casts nothing; so does the user itself, and what casts with the Form that the user is lit by, but for a picture of either. It may
+# lie in another layer, as a lamp may.
 # One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
 # that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
 # marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
 # both ends does not go through the middle.
 # What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
-# its shadow's edge is. It lies `height` over the node's plane, in the node's units, or where it `lies` that high over each place that it
-# shades, as hair does over a brow. A place takes what the picture has where the way from there to the lamp goes through it, less towards
-# the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to it, and nothing past that. What is
-# thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its shadow goes no farther than `far` along
-# the form, in the node's units (0: as far as the lamp has it go), and grows to that as the lamp goes down. A leaf, a railing, a fringe.
+# its shadow's edge is. What it is of counts by what it covers, not by its light: in it a FormPaint stands for its surface alone, without
+# lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, in the node's units, or where it `lies`
+# that high over each place that it shades, as hair does over a brow. A place takes what the picture has where the way from there to the
+# lamp goes through it, less towards the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to
+# it, and nothing past that. What is thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its
+# shadow goes no farther than `far` along the form, in the node's units (0: as far as the lamp has it go), and grows to that as the lamp
+# goes down. A leaf, a railing, a fringe.
+# `inverse`: it takes what the picture leaves, 1 less that, and all where the picture ends: a wall about a window, the rim of a hollow by
+# the user's own outline. The shadow's reach doesn't count for it, past which a wall doesn't begin to let light by; a far lamp as low as
+# the form's plane sends nothing through it; and one that has no area lets nothing by.
+# One that names its `lamp` takes that lamp alone, a FormLamp of the paint's, and all of it that it covers: neither a light's LightShadowed
+# nor the shadow's reach nor how near it lies makes it less. Blinds before the moon don't darken the candle in the room.
 class FormCaster(object):
     __slots__ = ['_tab']
 
@@ -4340,14 +4347,28 @@ class FormCaster(object):
         return 0.0
 
     # FormCaster
-    def Far(self):
+    def Lamp(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # FormCaster
+    def Inverse(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # FormCaster
+    def Far(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
 def FormCasterStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(10)
 
 def FormCasterAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -4370,8 +4391,14 @@ def FormCasterAddPicture(builder, picture):
 def FormCasterAddHeight(builder, height):
     builder.PrependFloat64Slot(6, height, 0.0)
 
+def FormCasterAddLamp(builder, lamp):
+    builder.PrependUint32Slot(7, lamp, 4294967295)
+
+def FormCasterAddInverse(builder, inverse):
+    builder.PrependBoolSlot(8, inverse, 0)
+
 def FormCasterAddFar(builder, far):
-    builder.PrependFloat64Slot(7, far, 0.0)
+    builder.PrependFloat64Slot(9, far, 0.0)
 
 def FormCasterEnd(builder):
     return builder.EndObject()

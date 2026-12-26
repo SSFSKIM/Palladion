@@ -1313,7 +1313,8 @@ class FormCaster:
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
     it `lies`. `filled`: it is there as far as its fill is. Or a `picture` of `node`, tinted: a flat thing that takes them by what it
     covers, `height` over `node`'s plane, or over whatever it is moved before where it `lies`, with a shadow no longer than `far` where that
-    isn't 0."""
+    isn't 0; as an `inverse` it takes what the picture leaves. Its `node` may be what is painted, or hold it. With a `lamp` it takes that one
+    alone, and wholly."""
 
     node: Node
     form: Form | None = None
@@ -1323,8 +1324,8 @@ class FormCaster:
     picture: SoftPicture | None = None
     height: float = 0.0
     far: float = 0.0
-    lamp: FormLamp | None = None
     inverse: bool = False
+    lamp: FormLamp | None = None
 
 
 class FormPaint(_Paint):

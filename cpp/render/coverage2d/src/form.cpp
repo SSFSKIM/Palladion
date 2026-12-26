@@ -160,23 +160,27 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     double stretch = 1;
   };
   std::vector<Cast> casts;
-  std::vector<std::array<double, FLAT_WORDS>> flats;  // and what is flat, whose pictures lie after one another from `flat_pictures` on
-  std::vector<uint32_t> flat_pictures;
-  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
+  struct Flat {
+    std::array<double, FLAT_WORDS> w{};
+    uint32_t picture = 0;
+    int32_t lamp = -1;
+  };
+  std::vector<Flat> flats;  // and what is flat, in the order of the lamps that they take alone, those that take all of them first
+  const bool shaded = (std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) || std::ranges::any_of(f.casters, [](const auto& c) { return c.lamp >= 0; })) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
   const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
       const auto q = inverse(c.place);
       if (q && c.picture) {
-        auto of = place_coverage(*c.picture, *q, resources, store);
+        auto of = place_coverage(*c.picture, *q, c.inverse, resources, store);
         if (!of) continue;
-        std::array<double, FLAT_WORDS> one{};
-        for (size_t k = 0; k < 6; ++k) one[FLAT_TURN + k] = of->to[k];
-        one[FLAT_HIGH] = c.rise, one[FLAT_STANDS] = !c.lies, one[FLAT_ALPHA] = c.alpha, one[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0;
-        if (!std::ranges::all_of(one, [](double v) { return fits(word(v)); })) continue;
+        Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)), .lamp = c.lamp};
+        for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
+        one.w[FLAT_HIGH] = c.rise, one.w[FLAT_STANDS] = !c.lies, one.w[FLAT_ALPHA] = c.alpha, one.w[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0, one.w[FLAT_INVERSE] = c.inverse;
+        if (!std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) continue;
         of->picture.reach = {0, 0, width, height};
-        flats.push_back(one), flat_pictures.push_back(uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)));
+        flats.push_back(one);
         to.pictures.push_back(std::move(of->picture));
       }
       if (!q || !c.form) continue;
@@ -194,6 +198,9 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         if (std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) casts.push_back(one);  // else almost edge-on
       }
     }
+
+  std::ranges::stable_sort(flats, {}, &Flat::lamp);
+  const auto taking = [&](int32_t lamp) { return std::ranges::equal_range(flats, lamp, {}, &Flat::lamp); };
 
   // The pieces that count, by cells over what the draw shows.
   const auto& pieces = f.form->pieces;
@@ -319,9 +326,9 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     std::vector<uint32_t> names;
     for (size_t k = 0; k < f.lights.size(); ++k) {
       const scene::FormLight& l = f.lights[k];
-      if (!(l.shadowed > 0)) continue;
+      if (!(l.shadowed > 0) && taking(int32_t(l.which)).empty()) continue;
       size_t same = 0;
-      while (same < k && !(casts_at[same] && f.lights[same].far == l.far && f.lights[same].lamp == l.lamp)) ++same;
+      while (same < k && !(casts_at[same] && f.lights[same].far == l.far && f.lights[same].lamp == l.lamp && f.lights[same].which == l.which)) ++same;
       if (same < k) {
         casts_at[k] = casts_at[same];
         continue;
@@ -368,12 +375,12 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     real(FORM_CAST, 1 / soft), real(FORM_CAST + 3, f.shadow_lift);
     const double per = f.shadow_reach > 0 ? 1 / (.6 * f.shadow_reach) : 0;
     real(FORM_CAST + 1, per > 0 ? 1 / .6 : 1), real(FORM_CAST + 2, per);
-    w[FORM_FLATS] = uint32_t(w.size()), w[FORM_FLAT_COUNT] = uint32_t(flats.size());
-    for (size_t i = 0; i < flats.size(); ++i) {
+    w[FORM_FLATS] = uint32_t(w.size()), w[FORM_FLAT_COUNT] = uint32_t(taking(-1).size());
+    for (const Flat& one : flats) {
       const size_t at = w.size();
       w.resize(at + FLAT_WORDS);
-      for (size_t k = 0; k < FLAT_WORDS; ++k) real(at + k, flats[i][k]);
-      w[at + FLAT_PICTURE] = flat_pictures[i];
+      for (size_t k = 0; k < FLAT_WORDS; ++k) real(at + k, one.w[k]);
+      w[at + FLAT_PICTURE] = one.picture;
     }
   }
 
@@ -400,7 +407,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       for (size_t k = 0; k < 3; ++k) real(at + LIGHT_FACTOR + k, l.factor[k]);
       real(at + LIGHT_FACTOR + 3, l.sheen);
     }
-    if (casts_at[out.lists.size()]) real(at + LIGHT_SHADOWED, l.shadowed), w[at + LIGHT_CAST] = casts_at[out.lists.size()];
+    if (casts_at[out.lists.size()]) {
+      const auto own = taking(int32_t(l.which));
+      real(at + LIGHT_SHADOWED, l.shadowed), w[at + LIGHT_CAST] = casts_at[out.lists.size()];
+      w[at + LIGHT_OWN] = uint32_t(own.begin() - flats.begin()), w[at + LIGHT_OWN_COUNT] = uint32_t(own.size());
+    }
     out.lists.push_back(stops);
   }
   if (!fine) return fail();

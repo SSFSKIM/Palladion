@@ -739,10 +739,11 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, const CpuResources& resources, SoftStore& store) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store) {
   const scene::SoftPicture& soft = *use.soft;
-  const auto box = store.box(*soft.content, resources);
+  auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
+  if (nothing && !(box && ((*box)[2] > (*box)[0] || (*box)[3] > (*box)[1]))) box = {{0, 0, 1, 1}};  // cells in which nothing is
   if (!box || !back) return std::nullopt;
   constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
   const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;

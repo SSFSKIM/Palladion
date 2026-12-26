@@ -535,13 +535,15 @@ class Integrity {
     }
     if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
     for (const FormLight& l : f.lights)
-      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && f.casters.empty())) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
+      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && std::ranges::none_of(f.casters, [](const FormCaster& c) { return c.lamp < 0; }))) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
     for (std::size_t k = 0; k < f.casters.size(); ++k) {
       const FormCaster& c = f.casters[k];
       const std::string in = at + ".casters[" + std::to_string(k) + "]";
       if (!c.picture == (!c.form || c.form->pieces.empty())) return fail(in + ".form", "absent or empty, or beside a picture");
       if (!finite(c.place) || !std::isfinite(c.rise) || c.place[0] * c.place[3] == c.place[1] * c.place[2]) fail(in, "a place without an area, or a number that is not finite");
       if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
+      if (c.lamp >= 0 ? !c.picture || std::ranges::none_of(f.lights, [&](const FormLight& l) { return l.which == std::uint32_t(c.lamp); }) : c.inverse && !c.picture)
+        fail(in + ".lamp", "from a lamp that no light has, or one or an inverse without a picture");
       if (c.picture) {
         Draw2 by;
         by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
