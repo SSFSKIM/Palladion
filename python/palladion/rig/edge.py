@@ -24,6 +24,8 @@ EARS, NOTCH = (-.72, .5), .012
 ROUNDS = .45
 #: A view as near as this to straight on, from before or behind, has both ears at its edge.
 STRAIGHT = .4
+#: How wide a chin seen from before stands out over the neck, to either side of the middle, in halves of the head's width.
+CHIN = .4
 #: Within how much of an ear's width it all goes behind the cheek: the fold.
 STEP = .12
 
@@ -88,9 +90,12 @@ class Edge:
             if (ear := _ear(inside, side, form, low, cell)) is not None:
                 self.ears[side] = ear
                 inside &= (ear.past(at) <= 0).reshape(inside.shape)
-        # A cell of nothing round it, or what touches the picture's border would have no edge there.
-        far = ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1]
+        if math.cos(form.view[0]) > math.cos(STRAIGHT):  # as if a neck were drawn on below
+            below = np.abs(at[:size[0], 0] - form.centre[0]) < CHIN * form.radii[0]
+            inside |= below & (np.cumsum(inside[::-1], axis=0)[::-1] > 0) & (np.arange(size[1])[:, None] * cell + low[1] < form.centre[1])
         a = float(form.radii[0])
+        on = math.ceil(ROUNDS * a / cell)  # that neck goes on below the picture; round all else a cell of nothing, or what touches the border had no edge there
+        far = ndimage.distance_transform_edt(np.pad(np.pad(inside, ((on, 0), (0, 0)), mode="edge"), 1))[on + 1:-1, 1:-1]
         share = 1 - (1 - np.clip((far - .5) * cell / (ROUNDS * a), 0, 1)) ** 2
         if abs(turned) > math.sin(STRAIGHT):  # the near side goes on round, and the one goes over smoothly into the other
             u = np.clip(math.copysign(1, turned) * (at[:, 0] - form.centre[0]).reshape(inside.shape) / a + .5, 0, 1)
