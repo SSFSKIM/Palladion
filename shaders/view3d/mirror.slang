@@ -770,16 +770,20 @@ void list(uint2 p, uint k, uint times) {
     for (uint n = 0; o + n < end; ++n) g.own[kOwnHead + 2u * (o + n)] = p.x | p.y << 16, g.own[kOwnHead + 2u * (o + n) + 1u] = k | n << 8 | (end - o) << 16;
 }
 // What the means of a surface about a pixel are off by, taken together, and are: where all of a pixel's rays have missed what
-// is bright it does not know so, but those about it do. `apart` pixels lie between the ones that are asked.
-float2 offAbout(Kept* from, int2 p, uint draw, int apart, out float grey, out float near) {
+// is bright it does not know so, but those about it do: of the same side, or a thin one would be taken for the wide one next to it.
+// `apart` pixels lie between the ones that are asked.
+float2 offAbout(Kept* from, int2 p, Side own, int apart, out float grey, out float near) {
     const int2 all = int2(size());
+    const float3 normal = fromOctahedral(own.normal, 16);
     float errors = 0.0, light = 0.0, seen = 0.0, count = 0.0;
     near = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             const int2 q = clamp(p + int2(x, y) * apart, 0, all - 1);
             const uint j = uint(q.y * all.x + q.x);
-            if (g.sides[j].draw != draw) continue;
+            const Side s = g.sides[j];
+            const float3 lean = fromOctahedral(s.normal, 16) - normal;
+            if (s.draw != own.draw || dot(lean, lean) > .04) continue;
             const Kept k = from[j];
             const float e = unpackHalf2(k.off).x;
             errors += e * e, count += unpackHalf2(k.off).y, light += unpackHalf2(k.other.y).y, near += unpackHalf2(k.near).x, seen += 1.0;
@@ -799,7 +803,7 @@ void csList(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Side side = g.sides[p.y * size().x + p.x];
     if (side.draw == 0u) return;
     float grey, near;
-    const float2 off = offAbout(g.kept, int2(p), side.draw, 3, grey, near);
+    const float2 off = offAbout(g.kept, int2(p), side, 3, grey, near);
     const float2 lit = unpackHalf2(side.lit);
     // How many of 255 codes, about: one is 1 / 107 of the light there at white, less of it in the dark.
     const float codes = 107.0 * sqrt(off.x + off.y) * lit.x * unpackHalf2(side.weight).x * pow(max(grey * lit.x + lit.y, .002), -.5833);
@@ -1039,7 +1043,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(v, int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         float about, nearest;
-        const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
+        const float2 off2 = offAbout(from, int2(p), side, apart, about, nearest);
         const float grey = g.pass < g.frame->patches ? about : unpackHalf2(o.other.y).y, unsure = g.frame->chance * g.frame->chance * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
         float2 near = 0.0;
