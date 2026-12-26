@@ -154,3 +154,16 @@ def test_the_lips_shade_what_is_in_a_mouth(shaded) -> None:
     scene.add(face)
     inside, tongue, teeth = ([c for c in casters if c.inverse] for casters in shaded(scene, face["mouth inside"], face["tongue"], face["teeth"]))
     assert len(inside) == len(tongue) == 1 and not teeth and inside[0].height > tongue[0].height > 0 and inside[0].lies and inside[0].lamp is lamp._lamp
+
+
+def test_a_copied_lamp_has_a_window_of_its_own(shaded) -> None:
+    lamp = P.Lamp((0, 0), through=pane())
+    man = pane()
+    man.set_light(lamp)
+    twin = P.VGroup(man, lamp).copy()
+    twin[1].through.shift(P.UP)
+    scene = P.Scene()
+    scene.add(P.VGroup(man, lamp), twin)
+    (one,), (other,) = shaded(scene, man, twin[0])
+    assert one.lamp is lamp._lamp and other.lamp is twin[1]._lamp is not one.lamp and one.node is not other.node
+    assert lamp.through.get_center()[1] == 0 and twin[1].through.get_center()[1] == 1
