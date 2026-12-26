@@ -351,3 +351,10 @@ def test_eighty_thousand_hairs_are_dealt_in_a_moment():
     before = time.process_time()
     P.Rows.on(body, 80_000, where=lambda r: ~r.inside, along=lambda r: r.place - 3 * P.OUT)
     assert time.process_time() - before < 5
+
+
+def test_a_place_before_an_edge_goes_to_the_side_that_faces_it() -> None:
+    asked = {(2.65, -2, .3): (0, -1, 0), (1, -.19, .3): (-1, 0, 0), (2.66, -.19, 5): (0, 0, 1)}
+    rows = P.Rows.on(P.Box(.9, .36, 1.6).move_to((3.12, 0, 0)), at=list(asked))
+    for k, side in enumerate(asked.values()):
+        assert np.allclose(of(rows, "normal", k), side), k

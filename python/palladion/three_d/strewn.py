@@ -305,7 +305,8 @@ def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, wher
 
 
 def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
-    """Of each point the triangle (n x 3 x 3) that is nearest to it, the shares of its corners at the place there, and how far it is."""
+    """Of each point the triangle (n x 3 x 3) that is nearest to it, the shares of its corners at the place there, and how far it is.
+    Of several as near, by an edge or a corner, the one that faces it."""
     middle = corners.mean(1)
     reach = np.sqrt(((corners - middle[:, None]) ** 2).sum(2).max(1))
     triangle, shares, far = np.zeros(len(points), int), np.zeros((len(points), 3)), np.zeros(len(points))
@@ -325,7 +326,14 @@ def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
         by = np.stack([np.where(good[:, None], inner, 0), np.stack([along(de, E), zero], 1), np.stack([zero, along(df, F)], 1), np.stack([1 - one, one], 1)])
         gone = ((by[..., :1] * e[t] + by[..., 1:] * f[t] - d) ** 2).sum(2)
         gone[0] = np.where(good, gone[0], np.inf)
-        k, j = np.unravel_index(np.argmin(gone), gone.shape)
+        far2 = gone.min(0)
+        same = np.flatnonzero(far2 <= far2.min() + 1e-12 * (far2.min() + reach[t].max() ** 2))
+        j = same[0]
+        if len(same) > 1:  # along an edge or at a corner: the one that is turned to the point the most
+            n = np.cross(e[t[same]], f[t[same]])
+            turned = abs((d[same] * n).sum(1)) / np.where((long := np.sqrt((n * n).sum(1))) > 0, long, 1)
+            j = same[np.argmax(turned > turned.max() - 1e-9 * reach[t].max())]
+        k = np.argmin(gone[:, j])
         triangle[i], far[i] = t[j], math.sqrt(gone[k, j])
         shares[i] = 1 - by[k, j].sum(), *by[k, j]
     return triangle, shares, far
