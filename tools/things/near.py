@@ -21,7 +21,7 @@ def lamp(where, size, to, colour, lux, shadows=True):
     return P.Mobject(one.aim(to, illuminance=lux))
 
 
-def film(thing, *more, look=look, wide=wide, turn=float(E("TURN", "0")), up=float(E("UP", "6")), side=float(E("SIDE", "0")), table=True, key=1.0, fill="#181b22", inside=None):
+def film(thing, *more, look=look, wide=wide, turn=float(E("TURN", "0")), up=float(E("UP", "6")), side=float(E("SIDE", "0")), table=True, key=1.0, fill="#181b22", inside=None, lit=None, turns=0.0, seconds=1.0):
     if isinstance(thing, P.Model):
         thing.move_to((0, 0, thing.get_depth() / 2)).rotate(turn * D, axis=P.OUT)
     fov = 14 * D
@@ -30,7 +30,7 @@ def film(thing, *more, look=look, wide=wide, turn=float(E("TURN", "0")), up=floa
     at = tuple(TALL * v for v in look)
     view = P.Camera(look_at=at, distance=TALL * far, azimuth=(-90 + side) * D, elevation=up * D, fov=fov, near=.01)
     scene = P.Scene(fps=24, camera=view, background=E("GROUND", "#000000"), look=E("LOOKS", "film"))
-    s = TALL * wide
+    s = TALL * (lit or wide)  # the lamps stay where they are when the camera goes back
     window = lamp((at[0] - 1.5 * s, at[1] - .7 * s, at[2] + .8 * s), (1.2 * s, 1.5 * s), at, "#eef3ff", 7 * key)
     edge = lamp((at[0] + 1.1 * s, at[1] + 1.3 * s, at[2] + .9 * s), (.7 * s, .7 * s), at, "#bcd0ff", 6 * key)
     room = lamp((at[0] + 1.2 * s, at[1] - 2.2 * s, at[2] + .5 * s), (3 * s, 2 * s), at, "#dfe4f0", .7 * key, False)
@@ -43,7 +43,10 @@ def film(thing, *more, look=look, wide=wide, turn=float(E("TURN", "0")), up=floa
     if inside:
         thing.material = inside([window, edge])
     scene.add(thing, *more, *(x for x in (window, edge, room) if x), P.Mobject(Light(kind="fill", color=fill)))
-    scene.wait(1)
+    if turns:
+        scene.play(view.animate(rate_func=P.linear).orbit(turns * D), run_time=seconds)
+    else:
+        scene.wait(seconds)
     return scene
 
 
