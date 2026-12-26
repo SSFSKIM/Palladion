@@ -214,6 +214,8 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 **A fifth and a sixth author** (2026-12-26), agents with the guide alone, 74 minutes each, 55 and 35 of them waiting: "The Lantern", 30 seconds, twelve set-ups, Rain and Seed; "The last apple", 30 seconds, eight shots, the elephant. A client's edit was 7 lines and 8. Their lists are under "Open".
 
+**A seventh and an eighth author** (2026-12-26), agents with the guide alone, 64 and 70 minutes, about 45 of each waiting for pictures: "The last doughnut", 30 seconds, nine shots, a comedy without a word for Rain, Seed and his third arm; and "The breath", 30 seconds, ten shots, an elephant calf and a pinwheel that lights by turning. Both films stand unmended and read without their authors' notes. Edits: five lines and eight.
+
 ## Open
 
 **From the fourth author's list.** Mended: a neck turned and bent too far, hands and what they hold in one's own head, a scarf in the chest, eyes bright in the shade, a walk to a seat for one who stands before it already, a finish beside a thing that leaves and comes back, and the guide where it was wrong or silent. Left, in this order:
@@ -224,6 +226,10 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 4. Two spots of light in one eye: the lamp's own image beside ours.
 5. What nothing but the fill reaches, the inside of a hand, is nearly black: light thrown back by what is near.
 6. A palm over the mouth reaches up to an eye. (At chin and cheeks it is the fingers now, which leave the mouth free.)
+
+**From the seventh and eighth author's lists.** Mended: a look from an act's first moment on left what was looked at before in force beside it, and an act beside a walk that sets out later in the same play was forgotten by every act after it, both without a word: a head that whips round as one walks past what it had once looked at, seen in the calf's way home (`script_state._values_only`, `_settle`; two acts of one part at once are now refused in words). A calf's head jolted 30 degrees at each footfall, since its body fell to a leg at its longest in one frame: it sinks before (`walking._under`). A head shaken at somebody shakes. `"body": "still"`. The pose in which a word is wrong. The guide: words with signs and units, how long walks take, an animal.
+
+Open of these: what is held doesn't meet the hand or the trunk (doughnut, cup, stick: first in line); who feels for a thing on a table bows her crown at us; Seed's arm has no pose out of the way; `keep_off` for limbs other than hands; what a limb holds stays upright only by hand; a thing with a part that turns by a value can't be held; a sky's colours follow no value; a cut at a play's start refuses `.at(0)`.
 
 **From the fifth and sixth author's lists.** Mended: a limb that is let go (`{"trunk": None}`), Seed's big arm as a limb, own limbs on a figure with hands, the guide's `cut` with `at=`; a far reach, for which the whole body goes now, and no arm is longer than it is (`_goes_for`); a hand that closes on what it takes as far as that is thick (`grasp.py`); a walk whose first step to the side is short. Left, first what a viewer sees:
 
