@@ -524,6 +524,40 @@ TEST(StepBake, ATieGroupReadsEachOthersOldValues) {
   }
 }
 
+TEST(StepBake, ClipsThatShareALoopTakeWhatItGivesEachOfThem) {
+  // Three clips step by one loop over what the first two were: worked out once for those two, and by itself for the third, whose
+  // step reads its own value before. The fourth begins later, where the loop has another elapsed time.
+  Steps f;
+  const auto a = f.tracker(1), b = f.tracker(0), c = f.tracker(2), late = f.tracker(0);
+  const E ra = f.read(f.read_index(a)), rb = f.read(f.read_index(b));
+  const auto turns = f.s.b.loop(5, {ra, rb}, [&](E k, std::span<const E> s) -> std::vector<E> {
+    return {s[0] + s[1] * f.p(4) * 3.0, s[1] - s[0] * f.p(4) * 3.0 + k * f.p(3)};
+  });
+  const auto iv = f.span(0, 8), then = f.span(3, 5);
+  const std::uint32_t none = f.c(0).id;
+  f.s.step(a, P::Value, iv, {turns[0].id, none}, 1);
+  f.s.step(b, P::Value, iv, {turns[1].id, none}, 1);
+  f.value_step(c, iv, f.p(1) + turns[0], 1);
+  f.s.step(late, P::Value, then, {turns[1].id, none}, 1);
+  f.finish(10);
+  auto built = must_build(f);
+  ASSERT_TRUE(built);
+  const auto va = samples_of(*built, 0, 0), vb = samples_of(*built, 1, 0), vc = samples_of(*built, 2, 0), vl = samples_of(*built, 3, 0);
+  ASSERT_TRUE(va.size() == 18 && vb.size() == 18 && vc.size() == 18 && vl.size() == 12);
+  const double dt = FrameGrid::seconds(f.s.frame);
+  const auto turned = [&](double x, double y, double elapsed) {
+    for (int k = 0; k < 5; ++k) std::tie(x, y) = std::pair(x + y * dt * 3.0, y - x * dt * 3.0 + k * elapsed);
+    return std::pair(x, y);
+  };
+  double x = 1, y = 0, z = 2;
+  for (int j = 1; j <= 8; ++j) {
+    const auto [nx, ny] = turned(x, y, FrameGrid::seconds(j * f.s.frame));
+    if (j > 3) EXPECT_TRUE(same_bits(vl[std::size_t(j - 3) * 2], turned(x, y, FrameGrid::seconds((j - 3) * f.s.frame)).second)) << j;
+    x = nx, y = ny, z = z + nx;
+    EXPECT_TRUE(same_bits(va[std::size_t(j) * 2], x) && same_bits(vb[std::size_t(j) * 2], y) && same_bits(vc[std::size_t(j) * 2], z)) << j;
+  }
+}
+
 // ------------------------------------------------------------------ the defect
 
 TEST(StepBake, UncommittedReadIsDefect) {

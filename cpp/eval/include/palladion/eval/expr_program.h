@@ -95,6 +95,13 @@ class Program {
   std::vector<char> reads_taken(std::span<const double> reads) const;
   bool chooses() const;
 
+  /// Programs of one graph as one, its outputs theirs in turn: what several of them reach is worked out once, and each output
+  /// is what its own program gives at the same point, bit for bit.
+  static Program joined(std::span<const Program* const> of);
+  /// Whether a loop is in both, of one graph; and whether it reads a Param from `from` up to `to`, that one not.
+  bool shares_loop(const Program& other) const;
+  bool reads_param(std::uint32_t from, std::uint32_t to) const;
+
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
 
@@ -132,6 +139,8 @@ class Program {
 
   /// Drops the nodes not in `kept`, which holds what every node in it reads.
   void keep(std::span<const char> kept);
+  struct Laid;  // expr_program.cpp: its loops written out for `evaluate`
+  void lay_out();
 
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_
@@ -143,6 +152,7 @@ class Program {
   std::uint32_t loops_ = 0;
   bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;
+  std::shared_ptr<const Laid> laid_;           // where it has loops and no Column
 };
 
 struct Program::Split {

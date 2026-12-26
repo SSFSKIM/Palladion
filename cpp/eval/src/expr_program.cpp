@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <map>
 #include <utility>
 
 #include "node_marks.h"
@@ -151,10 +152,136 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     }
     std::sort(body.begin(), body.end());
   }
+  p.lay_out();
   return p;
 }
 
 // ------------------------------------------------------------------ evaluation
+
+/// A program with loops as `evaluate` runs it for values: each loop's body a straight list of its operations with every
+/// place they read and write known, in one array of numbers. First the values outside every loop, by node; then for each loop
+/// its iteration's index, its states, what they become, and the values of its body.
+struct Program::Laid {
+  struct Op {
+    ExprOp op;
+    std::uint32_t node, out;
+    std::uint32_t x[kMostOperands];
+  };
+  struct Loop {
+    std::uint32_t count = 0, index = 0, states = 0, many = 0;     // the times it runs; the places of its index and first state; how many states
+    std::vector<std::uint32_t> from;                             // where each state begins
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> becomes; // of the states that change, which, and where its next value is
+    std::vector<Op> body;
+  };
+  std::vector<Op> top;
+  std::vector<Loop> loops;
+  std::uint32_t places = 0;
+
+  void run(const Program& p, const Point& pt, std::span<const Op> ops, double* v) const {
+    for (const Op& o : ops) {
+      const std::uint32_t* const x = o.x;
+      double& out = v[o.out];
+      switch (o.op) {
+        case ExprOp::Const: out = p.nodes_[o.node].value; break;
+        case ExprOp::Time: out = pt.time; break;
+        case ExprOp::Read: out = pt.reads[p.nodes_[o.node].index]; break;
+        case ExprOp::Param: out = pt.params[p.nodes_[o.node].index]; break;
+        case ExprOp::Add: out = v[x[0]] + v[x[1]]; break;
+        case ExprOp::Sub: out = v[x[0]] - v[x[1]]; break;
+        case ExprOp::Mul: out = v[x[0]] * v[x[1]]; break;
+        case ExprOp::Div: out = v[x[0]] / v[x[1]]; break;
+        case ExprOp::Neg: out = -v[x[0]]; break;
+        case ExprOp::Sqrt: out = std::sqrt(v[x[0]]); break;
+        case ExprOp::Lt: out = v[x[0]] < v[x[1]] ? 1.0 : 0.0; break;
+        case ExprOp::Le: out = v[x[0]] <= v[x[1]] ? 1.0 : 0.0; break;
+        case ExprOp::Eq: out = v[x[0]] == v[x[1]] ? 1.0 : 0.0; break;
+        case ExprOp::Not: out = v[x[0]] != 0 ? 0.0 : 1.0; break;
+        case ExprOp::And: out = v[x[0]] != 0 && v[x[1]] != 0 ? 1.0 : 0.0; break;
+        case ExprOp::Or: out = v[x[0]] != 0 || v[x[1]] != 0 ? 1.0 : 0.0; break;
+        case ExprOp::Select: out = v[x[0]] != 0 ? v[x[1]] : v[x[2]]; break;
+        case ExprOp::LoopResult: out = v[x[0]]; break;
+        case ExprOp::Loop: loop(p, pt, loops[x[0]], v); break;
+        default: {
+          const Node& n = p.nodes_[o.node];
+          const double a[kMostOperands] = {v[x[0]], v[x[1]], v[x[2]], v[x[3]]};
+          out = op_row(o.op).value(a, n.context());
+        }
+      }
+    }
+  }
+
+  void loop(const Program& p, const Point& pt, const Loop& l, double* v) const {
+    double* const state = v + l.states;
+    double* const next = state + l.many;
+    // Its states begin from places that may be its own, of the time it ran before.
+    for (std::uint32_t j = 0; j < l.many; ++j) next[j] = v[l.from[j]];
+    std::copy(next, next + l.many, state);
+    for (std::uint32_t k = 0; k < l.count; ++k) {
+      v[l.index] = double(k);
+      run(p, pt, l.body, v);
+      for (std::size_t j = 0; j < l.becomes.size(); ++j) next[j] = v[l.becomes[j].second];
+      for (std::size_t j = 0; j < l.becomes.size(); ++j) state[l.becomes[j].first] = next[j];
+    }
+  }
+};
+
+void Program::lay_out() {
+  laid_.reset();
+  if (loops_ == 0 || columns_) return;
+  auto laid = std::make_shared<Laid>();
+  laid->loops.resize(loops_);
+  std::uint32_t places = std::uint32_t(nodes_.size());
+  std::vector<std::uint32_t> loop_of(loops_, kNone), first(loops_);
+  for (std::uint32_t i = 0; i < nodes_.size(); ++i)
+    if (nodes_[i].op == ExprOp::Loop) loop_of[nodes_[i].body] = i;
+  for (std::uint32_t b = 0; b < loops_; ++b) {
+    Laid::Loop& l = laid->loops[b];
+    l.count = nodes_[loop_of[b]].index, l.many = nodes_[loop_of[b]].states;
+    l.index = places, l.states = places + 1;
+    first[b] = l.states + 2 * l.many;
+    places = first[b] + std::uint32_t(bodies_[b].size());
+  }
+  // Where what is read in body `b` (kNone: outside every loop) stands.
+  const auto place = [&](std::uint32_t i, std::uint32_t b) -> std::uint32_t {
+    const Node& n = nodes_[i];
+    if (!n.free) return i;
+    if (n.op == ExprOp::LoopIndex) return laid->loops[b].index;
+    if (n.op == ExprOp::LoopState) return laid->loops[b].states + n.index;
+    return first[b] + std::uint32_t(std::lower_bound(bodies_[b].begin(), bodies_[b].end(), i) - bodies_[b].begin());
+  };
+  const auto lay = [&](std::span<const std::uint32_t> from, std::uint32_t b, std::vector<Laid::Op>& to) {
+    to.reserve(from.size());
+    for (const std::uint32_t i : from) {
+      const Node& n = nodes_[i];
+      if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) continue;
+      Laid::Op o{n.op, i, place(i, b), {}};
+      if (n.op == ExprOp::Loop) {
+        Laid::Loop& l = laid->loops[n.body];
+        o.x[0] = n.body;
+        // A loop in a loop runs in the body of whichever holds it: each of its runs begins from that one's places.
+        for (std::uint32_t j = 0; j < n.states; ++j) l.from.push_back(place(operands_[n.first + j], b));
+      } else if (n.op == ExprOp::LoopResult) {
+        o.x[0] = laid->loops[nodes_[operands_[n.first]].body].states + n.index;
+      } else {
+        for (std::uint32_t k = 0; k < n.count; ++k) o.x[k] = place(operands_[n.first + k], b);
+      }
+      to.push_back(o);
+    }
+  };
+  lay(top_, kNone, laid->top);
+  for (std::uint32_t b = 0; b < loops_; ++b) {
+    Laid::Loop& l = laid->loops[b];
+    lay(bodies_[b], b, l.body);
+    const Node& n = nodes_[loop_of[b]];
+    for (std::uint32_t j = 0; j < l.many; ++j)
+      if (const std::uint32_t at = place(operands_[n.first + n.states + j], b); at != l.states + j) l.becomes.emplace_back(j, at);
+  }
+  // A loop that two bodies hold, which would begin from the places of both: as Run goes.
+  for (const Laid::Loop& l : laid->loops)
+    if (l.from.size() != l.many) return;
+  laid->places = places;
+  laid_ = std::move(laid);
+}
 
 Program::Split Program::split() const {
   Split out{*this, *this};
@@ -195,6 +322,61 @@ Program::Split Program::split() const {
   out.instant.param_count_ = 0;
   out.line.keep(in_line);
   out.instant.keep(in_instant);
+  return out;
+}
+
+bool Program::shares_loop(const Program& other) const {
+  // Both are in the graph's order.
+  auto a = nodes_.begin(), b = other.nodes_.begin();
+  if (loops_ == 0 || other.loops_ == 0) return false;
+  while (a != nodes_.end() && b != other.nodes_.end()) {
+    if (a->graph_index == b->graph_index) {
+      if (a->op == ExprOp::Loop) return true;
+      ++a, ++b;
+    } else if (a->graph_index < b->graph_index) {
+      ++a;
+    } else {
+      ++b;
+    }
+  }
+  return false;
+}
+
+bool Program::reads_param(std::uint32_t from, std::uint32_t to) const {
+  return std::any_of(nodes_.begin(), nodes_.end(), [&](const Node& n) { return n.op == ExprOp::Param && n.index >= from && n.index < to; });
+}
+
+Program Program::joined(std::span<const Program* const> of) {
+  Program out;
+  std::map<std::uint32_t, std::pair<const Program*, std::uint32_t>> all;  // by the graph's node: who has it, and where
+  for (const Program* p : of) {
+    out.param_count_ = std::max(out.param_count_, p->param_count_);
+    out.columns_ = out.columns_ || p->columns_;
+    out.tables_.insert(out.tables_.end(), p->tables_.begin(), p->tables_.end());
+    out.fields_.insert(out.fields_.end(), p->fields_.begin(), p->fields_.end());
+    for (std::uint32_t i = 0; i < p->nodes_.size(); ++i) all.try_emplace(p->nodes_[i].graph_index, p, i);
+  }
+  std::map<std::uint32_t, std::uint32_t> at;
+  for (const auto& [g, _] : all) at.emplace_hint(at.end(), g, std::uint32_t(at.size()));
+  const auto place = [&](const Program& p, std::uint32_t i) { return at.at(p.nodes_[i].graph_index); };
+  for (const auto& [g, from] : all) {
+    const auto& [p, i] = from;
+    Node n = p->nodes_[i];
+    const std::uint32_t first = std::uint32_t(out.operands_.size());
+    for (std::uint32_t k = 0; k < n.count; ++k) out.operands_.push_back(place(*p, p->operands_[n.first + k]));
+    n.first = first;
+    if (n.op == ExprOp::Loop) {
+      std::vector<std::uint32_t>& body = out.bodies_.emplace_back();
+      for (const std::uint32_t b : p->bodies_[n.body]) body.push_back(place(*p, b));  // in the graph's order still
+      n.body = std::uint32_t(out.bodies_.size() - 1);
+    }
+    if (!n.free) out.top_.push_back(std::uint32_t(out.nodes_.size()));
+    out.nodes_.push_back(n);
+  }
+  for (const Program* p : of)
+    for (const std::uint32_t o : p->outputs_) out.outputs_.push_back(place(*p, o));
+  out.loops_ = std::uint32_t(out.bodies_.size());
+  out.lay_out();
   return out;
 }
 
@@ -249,6 +431,7 @@ void Program::keep(std::span<const char> kept) {
   for (std::vector<std::uint32_t>& body : bodies) move_to(body);
   nodes_ = std::move(nodes), operands_ = std::move(operands), bodies_ = std::move(bodies);
   loops_ = std::uint32_t(bodies_.size());
+  lay_out();
 }
 
 namespace {
@@ -543,6 +726,13 @@ void Program::evaluate(const Point& pt, std::span<double> out) const {
       }
     }
     for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = v[outputs_[i]];
+    return;
+  }
+  if (laid_) {  // the same rules in the same order as Run
+    thread_local std::vector<double> places;
+    if (places.size() < laid_->places) places.resize(laid_->places);
+    laid_->run(*this, pt, laid_->top, places.data());
+    for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = places[outputs_[i]];
     return;
   }
   Run<ValueD> r(*this);

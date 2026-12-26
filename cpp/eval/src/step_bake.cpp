@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -40,7 +41,43 @@ struct Run {
   std::vector<std::uint32_t> live, captured;  // its step's reads (ClipGraph::Clip)
   Vec4 prev{}, out{};
   bool refused = false;  // STEP_NOT_FINITE reported: its first bad frame only
+  std::vector<double> taken;  // at the frame in hand: what it reads, `live` and then `captured`; and what its step is given
+  double params[7] = {};
+  std::int32_t joint = -1;  // of the Joints
 };
+
+/// Clips whose steps are one long loop between them, a chain that lies on something: worked out together once a frame, where
+/// they are given the same and find the same at every read.
+struct Joint {
+  std::vector<std::size_t> runs;
+  Program program;
+  std::vector<double> out;
+  std::int64_t frame = std::numeric_limits<std::int64_t>::min();
+  bool same = false;  // at `frame`
+};
+
+/// Those of the runs, and in each its Joint. Never of clips whose step reads its own sample before.
+std::vector<Joint> joints_of(const SceneEvaluator::Impl& e, std::vector<Run>& runs) {
+  std::vector<Joint> out;
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t, std::uint32_t>, std::vector<std::vector<std::size_t>>> of;
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    const Run& r = runs[i];
+    if (!r.clip->expr || r.clip->expr->reads_param(1, 1 + r.dims)) continue;
+    auto& groups = of[{e.domains.empty() ? 0u : e.domain_of[r.plan->node], r.plan->order, r.plan->f0, r.plan->f1, r.dims}];
+    const auto g = std::ranges::find_if(groups, [&](const auto& x) { return runs[x[0]].clip->expr->shares_loop(*r.clip->expr); });
+    if (g != groups.end()) g->push_back(i);
+    else if (r.clip->expr->shares_loop(*r.clip->expr)) groups.push_back({i});
+  }
+  for (const auto& [_, groups] : of)
+    for (const std::vector<std::size_t>& g : groups) {
+      if (g.size() < 2) continue;
+      std::vector<const Program*> programs;
+      for (const std::size_t i : g) programs.push_back(runs[i].clip->expr.get()), runs[i].joint = std::int32_t(out.size());
+      Joint& j = out.emplace_back(Joint{g, Program::joined(programs), {}});
+      j.out.resize(j.program.output_count());
+    }
+  return out;
+}
 
 /// The runs in the order their loops go: one loop, but where nodes with time of their own are stepped (own_time.h). A step
 /// clip runs along its own node's time, so what another domain reads of it can be any of its samples, a later frame's
@@ -180,6 +217,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
     order[{p.track, p.clip}] = p.order;
     runs.push_back(std::move(r));
   }
+  std::vector<Joint> joints = joints_of(e, runs);
 
   // Every clip's start and end, frames: W(r, k) is the same at every frame strictly between two.
   std::vector<std::int64_t> bounds;
@@ -423,14 +461,46 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
         }
         // Progress, the previous sample, elapsed seconds and the frame period (package.fbs StepClip).
         const std::int64_t local = e.grid.frame_start(k) - run.clip->start;
-        double params[7] = {double(local) / double(run.clip->end - run.clip->start)};
-        for (std::uint32_t c = 0; c < run.dims; ++c) params[1 + c] = run.prev[c];
-        params[1 + run.dims] = FrameGrid::seconds(local);
-        params[2 + run.dims] = FrameGrid::seconds(F);
-        run.clip->expr->evaluate(
-            Point{FrameGrid::seconds(e.grid.frame_start(k)), std::span<const double>(params, 3 + run.dims),
-                  reads},
-            std::span<double>(run.out.data(), run.dims));
+        run.params[0] = double(local) / double(run.clip->end - run.clip->start);
+        for (std::uint32_t c = 0; c < run.dims; ++c) run.params[1 + c] = run.prev[c];
+        run.params[1 + run.dims] = FrameGrid::seconds(local);
+        run.params[2 + run.dims] = FrameGrid::seconds(F);
+        run.taken.clear();
+        for (const std::uint32_t r : run.live) run.taken.push_back(reads[r]);
+        for (const std::uint32_t r : run.captured) run.taken.push_back(reads[r]);
+      }
+      // What each of the group becomes: of all it took.
+      const double seconds = FrameGrid::seconds(e.grid.frame_start(k));
+      const auto give = [&](const Run& run) {
+        for (std::size_t q = 0; q < run.live.size(); ++q) reads[run.live[q]] = run.taken[q];
+        for (std::size_t q = 0; q < run.captured.size(); ++q) reads[run.captured[q]] = run.taken[run.live.size() + q];
+      };
+      const auto together = [&](Joint& x) {
+        if (x.frame == k) return x.same;
+        x.frame = k, x.same = true;
+        for (const std::size_t i : x.runs) give(runs[i]);
+        const auto same = [](double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); };
+        for (const std::size_t i : x.runs) {
+          const Run& run = runs[i];
+          for (std::size_t q = 0; q < run.live.size(); ++q) x.same = x.same && same(reads[run.live[q]], run.taken[q]);
+          for (std::size_t q = 0; q < run.captured.size(); ++q) x.same = x.same && same(reads[run.captured[q]], run.taken[run.live.size() + q]);
+        }
+        if (x.same) x.program.evaluate(Point{seconds, std::span<const double>(runs[x.runs[0]].params, 3 + runs[x.runs[0]].dims), reads}, std::span<double>(x.out));
+        return x.same;
+      };
+      for (std::size_t i : group) {
+        Run& run = runs[i];
+        const StepClipPlan& p = *run.plan;
+        const std::int64_t j = k - p.f0, n = p.f1 - p.f0;
+        if (run.joint >= 0 && together(joints[std::size_t(run.joint)])) {
+          const Joint& x = joints[std::size_t(run.joint)];
+          const std::size_t at = std::size_t(std::ranges::find(x.runs, i) - x.runs.begin());
+          std::copy_n(x.out.begin() + std::ptrdiff_t(at * run.dims), run.dims, run.out.begin());
+        } else {
+          give(run);
+          run.clip->expr->evaluate(Point{seconds, std::span<const double>(run.params, 3 + run.dims), reads},
+                                   std::span<double>(run.out.data(), run.dims));
+        }
         if (run.refused) continue;
         // Refusal 2: a value that is not finite, or a change a mix per component overflows on.
         const bool mixed = !run.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
