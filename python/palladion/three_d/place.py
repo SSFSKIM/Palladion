@@ -289,7 +289,8 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
         elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (
                 id(e.owner.node) not in moved):
             memo[id(e)] = e, math.nan  # should it read itself
-            out = at(e.owner.node.base("value")[e.owner.component])
+            v = e.owner.node.base("value")
+            out = at(v[e.owner.component] if isinstance(v, tuple) else v)  # a table's rows have one: their time
         elif e.op in _OVER:
             out = _OVER[e.op](*map(at, e.args))
         else:
