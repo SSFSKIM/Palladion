@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import cmp_to_key
 
-from palladion.core import Node, Shader, Surface, object_of
+from palladion.core import Density, Node, Shader, Surface, object_of
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.core.nodes import Group, outline_exprs
@@ -2414,8 +2414,8 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of, and the scales that colour them."""
-    return [x for n in nodes if isinstance(n, Surface) for x in (n.shader, n.color_scale) if x is not None]
+    """The shaders that surfaces among `nodes` are made of, or that draw things in space, and the scales that colour surfaces."""
+    return [x for n in nodes for x in ((n.shader, n.color_scale) if isinstance(n, Surface) else (n.shader,) if isinstance(n, Density) else ()) if x is not None]
 
 
 def _reads_in_scene(root: Node, extra) -> list:

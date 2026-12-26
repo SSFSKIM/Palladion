@@ -1047,6 +1047,42 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
 }
 
+/// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
+/// cutter is hashed as before there were any (the goldens).
+TEST(SceneHashes, ACutIsHashedWhole) {
+  Draw3 d = World().m;
+  d.cut_by = {0, 2}, d.body = true, d.cut_color = Vec3{.1f, .2f, .3f};
+  std::set<Hash> seen{draw3_hash(World().m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](Draw3& x) { x.cut_by = {0, 1}; });
+  another([](Draw3& x) { x.cut_by = {0}; });
+  another([](Draw3& x) { x.body = false; });
+  another([](Draw3& x) { x.joint = 1; });
+  another([](Draw3& x) { x.exact.resize(1); });
+  another([](Draw3& x) { x.cut_color.reset(); });
+  another([](Draw3& x) { x.cut_color = Vec3{}; });
+  another([](Draw3& x) { x.inside_of = 0; });
+  another([](Draw3& x) { x.inside_of = 1; });
+  for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
+  Scene3 s;
+  std::set<Hash> scenes{scene3_hash(s)};
+  const auto with = [&](auto change) {
+    change(s);
+    EXPECT_TRUE(scenes.insert(scene3_hash(s)).second);
+  };
+  with([](Scene3& x) { x.cutters.resize(1), x.cutters[0].place.resize(1); });
+  with([](Scene3& x) { x.cutters[0].shape = S::CutterShape::Ball; });
+  with([](Scene3& x) { x.cutters[0].place[0].at[1] = 1e-9; });
+  with([](Scene3& x) { x.cutters[0].place[0].turn[5] = 1; });
+  with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
+  with([](Scene3& x) { x.cutters[0].exact.resize(2); });
+  with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);

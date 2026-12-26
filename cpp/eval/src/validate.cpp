@@ -514,6 +514,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TintLights:
     case schema::PropertyId::FilmGrain:
     case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
+    case schema::PropertyId::CutColor: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return !s || !s->body();
+    }
     default: return false;
   }
 }
@@ -561,6 +565,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::HorizonColor || id == P::GroundColor ? " is a Sky's"
                                                              : " is a Ball light's",
              "");
+      continue;
+    }
+    if (id == P::CutColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): cut_color", " is of a surface that bounds a body", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -1442,6 +1450,56 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
                   : std::string(" has a cut and no Cut image"));
+  }
+  return ok;
+}
+
+/// Who is cut by what (package.fbs Cutter, Node.cut_by).
+bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using K = schema::NodeKind;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  if (!nodes) return true;
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what, const ir::DiagnosticCode& code) {
+    Context ctx;
+    ctx.node = i;
+    locate(d.add(code, "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(nodes->Get(i)->kind_type()) + ")" + what), pkg, ctx);
+    ok = false;
+  };
+  std::vector<std::vector<std::uint32_t>> cuts(nodes->size());  // that act on each, ascending
+  std::vector<char> copied(nodes->size(), 0);  // it lies below a Copies
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (const schema::Cutter* c = n.kind_as_Cutter(); c && c->shape() > schema::CutterShape::MAX)
+      refuse(i, " has a shape that is none of the four", ir::code("CUT_INVALID"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone) {
+      const std::uint32_t first = s->body_with();
+      const schema::Surface* f = first < i ? nodes->Get(first)->kind_as_Surface() : nullptr;
+      if (!f || !f->body() || f->body_with() != kNone || s->body())
+        refuse(i, " bounds a body with node " + std::to_string(first) + ", which is no earlier Surface with a body of its own", ir::code("CUT_INVALID"));
+    }
+    std::vector<std::uint32_t>& by = cuts[i];
+    if (n.parent() >= 0 && std::uint32_t(n.parent()) < i) by = cuts[std::uint32_t(n.parent())];
+    for (std::uint32_t k = 0; n.cut_by() && k < n.cut_by()->size(); ++k) {
+      const std::uint32_t c = n.cut_by()->Get(k);
+      if (c >= nodes->size() || nodes->Get(c)->kind_type() != K::Cutter)
+        refuse(i, " is cut by node " + std::to_string(c) + ", which is no Cutter", ir::code("CUT_INVALID"));
+      else if (std::ranges::find(*n.cut_by(), c) != n.cut_by()->begin() + k)
+        refuse(i, " names the Cutter " + std::to_string(c) + " twice", ir::code("CUT_INVALID"));
+      else if (!std::ranges::binary_search(by, c))
+        by.insert(std::ranges::upper_bound(by, c), c);
+    }
+    copied[i] = n.kind_as_Copies() || (n.parent() >= 0 && std::uint32_t(n.parent()) < i && copied[std::uint32_t(n.parent())]);
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone && s->body_with() < i && cuts[s->body_with()] != by)
+      refuse(i, " bounds a body with node " + std::to_string(s->body_with()) + ", which other Cutters act on", ir::code("CUT_INVALID"));
+    if (by.empty()) continue;
+    const K kind = n.kind_type();
+    if (kind == K::Surface && by.size() > 4)
+      refuse(i, " is cut by " + std::to_string(by.size()) + " Cutters; four can act on one surface", ir::code("CUT_UNSUPPORTED"));
+    if (kind == K::Surface && copied[i]) refuse(i, " is copied for the rows of a table below a node that is cut, and copies can't be cut yet", ir::code("CUT_UNSUPPORTED"));
+    if (kind == K::Path2D || kind == K::Text || kind == K::Equation || kind == K::Glyph || kind == K::VolumeField)
+      refuse(i, std::string(" is ") + (kind == K::VolumeField ? "a density" : "drawn in 2D") + " below a node that is cut, and only solids can be cut yet",
+             ir::code("CUT_UNSUPPORTED"));
   }
   return ok;
 }
@@ -3086,6 +3144,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
+  members = check_cuts(pkg, diagnostics) && members;
   members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;

@@ -508,10 +508,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   std::size_t automatic_node = 0;
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
+  std::vector<char> opened(nodes.size(), 0);   // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
+    opened[i] = (node.parent() >= 0 && opened[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
@@ -556,6 +558,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::SampledField:
       case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
+      case schema::NodeKind::Cutter:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -621,6 +624,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (opened[i]) not_drawn("surface that a cutter cuts open");
         if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
         if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
         if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
