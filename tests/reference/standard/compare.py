@@ -36,7 +36,7 @@ OVER = (1, 2, 4, 8)
 CELL = 16  # pixels: the cells by which places are gathered
 # What a record says of the picture that it defines, and not of how well it is drawn: a second draw has to agree in it.
 SAME = ("package", "frame", "width", "height", "shutter", "angle", "instants", "look", "renderer", "held_at_opening", "left_out",
-        "fill_reach", "fill_lean", "fill_whole", "sky_sent_on", "color_past_range", "mirror", "mirror_steps", "look_at", "card_paths",
+        "fill_reach", "fill_lean", "fill_whole", "sky_sent_on", "fill_rule", "sent_light_places", "color_past_range", "mirror", "mirror_steps", "look_at", "card_paths",
         "formula_finer")
 
 
@@ -50,7 +50,7 @@ def read_f32(path):
     return np.frombuffer(subprocess.run(["zstd", "-dcq", packed], check=True, capture_output=True).stdout, dtype="<f4").astype(np.float64)
 
 
-def read_exact(directory, look="place"):
+def read_exact(directory, look="place", old_fill=False):
     """Its picture, error and record, by the engine's rule: a picture by `I4` has the one by the other rule beside it."""
     directory = Path(directory)
     record = json.loads((directory / "record.json").read_text())
@@ -59,6 +59,9 @@ def read_exact(directory, look="place"):
         record["look_at"], names = "pixel", ("picture_pixel.f32", "error_pixel.f32")
     if look_at(record) not in (None, look):
         raise SystemExit(f"{directory} has the look at each {look_at(record)}, and the engine is judged by the look at each {look}")
+    if "fill_lean" in record and not old_fill:
+        raise SystemExit(f"{directory} was drawn by the fill as it was before the 52nd, worked out from the lamps; engines from then on have "
+                         "it measured. Draw it anew from a package of today, or say --old-fill for an engine of that time")
     shape = (record["height"], record["width"], 3)
     arrays = []
     for name in names:
@@ -164,13 +167,13 @@ def judged(exact, error, engine, record):
     return proven, proven & ((d > explained) & (d > 1)).any(-1)
 
 
-def compare(exact_dir, engine_png, confirm=None, look="place"):
-    exact, error, record = read_exact(exact_dir, look)
+def compare(exact_dir, engine_png, confirm=None, look="place", old_fill=False):
+    exact, error, record = read_exact(exact_dir, look, old_fill)
     engine = read_engine(engine_png, record)
     drawn = np.zeros(exact.shape[:2], bool)
     first = None
     if confirm:
-        again, again_error, again_record = read_exact(confirm, look)
+        again, again_error, again_record = read_exact(confirm, look, old_fill)
         for key in SAME:
             if again_record.get(key) != record.get(key):
                 raise SystemExit(f"--confirm differs in {key}: {again_record.get(key)}, {record.get(key)} wanted")
@@ -244,13 +247,14 @@ def main():
     p.add_argument("--out", type=Path, help="writes NAME.json, NAME.png and redraw.u8 there")
     p.add_argument("--name")
     p.add_argument("--look-at", choices=("place", "pixel"), default="place", help="the engine's rule")
+    p.add_argument("--old-fill", action="store_true", help="the engine is of before the 52nd: its automatic fill is worked out from the lamps, and a sky sends half on")
     a = p.parse_args()
     if a.table:
         print(table([(f.stem, json.loads(f.read_text())) for f in a.paths]))
         return 0
     if len(a.paths) != 2:
         p.error("EXACT_DIR and ENGINE.png")
-    result, exact, engine, d, proven, real = compare(*a.paths, a.confirm, a.look_at)
+    result, exact, engine, d, proven, real = compare(*a.paths, a.confirm, a.look_at, a.old_fill)
     name = a.name or f"{result['record'].get('scene', 'frame')}-{result['record']['frame']}"
     if a.out:
         a.out.mkdir(parents=True, exist_ok=True)
