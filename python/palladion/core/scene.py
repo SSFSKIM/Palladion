@@ -881,6 +881,7 @@ def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
     scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
     scene.root.children.append(slots[0])
     emitter = _Emitter(scene)
+    emitter.gathers = False  # one tree is measured, and nothing beside it
     wire = emitter._emit()
     return wire, tuple(emitter.node_index[id(n)] for n in slots)
 
@@ -898,6 +899,8 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
+    gathers = True  # writes the trackers that are worked out at a frame's opening in one group (`_emit`)
+
     def __init__(self, scene: Scene, at=None):
         self.s, self.at = scene, at
         self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
@@ -920,6 +923,7 @@ class _Emitter:
         self._site_names: dict[str, str] = {}  # a site's file -> its name, for this build
         self.nodes: list[N.Node] = []
         self.node_index: dict[int, int] = {}
+        self.together: set[int] = set()  # those trackers: their group in the wire says it for them
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
@@ -1710,6 +1714,8 @@ class _Emitter:
             fb.NodeAddWorld(b, world)
         if shown is not None:
             fb.NodeAddShownFrame(b, shown)
+        if n.at_opening and id(n) not in self.together:
+            fb.NodeAddAtOpening(b, True)
         if own is not None:
             fb.NodeAddOwnTime(b, own)
         return fb.NodeEnd(b)
@@ -1901,14 +1907,32 @@ class _Emitter:
 
     def _emit(self) -> bytes:
         s, b, only = self.s, self.b, self.only
-        stack = [(s.root, -1)]
+        stack = [(s.root, -1, 0)]
         order: list[tuple[N.Node, int]] = []
+        at_opening: dict[int, list[N.Tracker]] = {}  # by the node whose time is around them, its place in the order
         while stack:  # preorder: parents before children, children in order
-            n, parent = stack.pop()
+            n, parent, around = stack.pop()
+            if n.keeps_time():
+                around = len(order)
+            elif self.gathers and n.at_opening and isinstance(n, N.Tracker) and not n.children and isinstance(order[around][0], N.Group):
+                at_opening.setdefault(around, []).append(n)
+                continue
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
+            stack.extend((c, idx, around) for c in reversed(n.children if only is None else only.children(n)))
+        # A tracker has no place, so where it stands says only whose time is around it. Those worked out at a frame's
+        # opening, a counting number's registers, are written in one group that says so for all of them: each node that says
+        # it costs the evaluator an array over the scene's reads. The group is the wire's alone; nothing of the scene knows it.
+        for around, trackers in at_opening.items():
+            together = N.Group(type_name="Numbers")
+            together.site, together.at_opening = trackers[0].site, True
+            order.append((together, around))
+            self.node_index[id(together)] = idx = len(order) - 1
+            for n in trackers:
+                self.node_index[id(n)] = len(order)
+                order.append((n, idx))
+        self.together = {id(n) for trackers in at_opening.values() for n in trackers}
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))

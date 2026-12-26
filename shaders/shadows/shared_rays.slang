@@ -25,6 +25,7 @@
 // Rules, each of which cost a day in the study. A neighbour belongs by its plane and normal, never by depth. An edge's width
 // is learned by 4 x 4 and not by pixel: one whose own rays all pass knows no width and would stay a bright dot. The first
 // of a pixel's points turns from pixel to pixel, since those in a row visit the lamp's quarters in turn.
+import palladion.gpu.push;
 #include "../tier1/half16.slang"
 #include "trace.slang"
 
@@ -35,6 +36,7 @@ struct Push {
     uint* own;     // the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
+    [MayBeNullIn("csOwn")]  // of a second view
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each
     uint4* others;  // Surfaces::rest
     // Handles of textures, as a pass has them: to read alone, or to write.

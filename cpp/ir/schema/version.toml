@@ -62,13 +62,14 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
 #     of its own (Table.sample_time).
-# 69: a shape that turns into another inside the object, an outline the build captures and pairs
+# 70: a shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
 #     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
-# 70: one scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+# 71: one scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
 #     chance in a formula: ExprOp.Random.
-version = 70
+version = 71
 fingerprint = "f3e181c1c2acd413655dc7fece2094d9ae3ce1ffca7d94433215d144d9add655"

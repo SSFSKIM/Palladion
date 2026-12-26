@@ -36,6 +36,7 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import threading
 import weakref
 
 import numpy as np
@@ -81,6 +82,31 @@ def placed_by_layout(handle) -> bool:
         if isinstance(h, LayoutOwner):
             return True
     return False
+
+
+class _Reading(threading.local):
+    """What `steady` holds, for each thread its own: a scene may read from any."""
+
+    trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+
+
+reading = _Reading()
+
+
+class steady:
+    """While held, nothing that a layout is made of is edited (one read of a drawing, or one look at how a stack
+    fits): each layout tree is described, and compared with what was last asked, at the first need, and not again
+    for every one of its members (`layout.measure.solve`)."""
+
+    __slots__ = ("outer",)
+
+    def __enter__(self):
+        self.outer = reading.trees
+        if self.outer is None:
+            reading.trees = {}
+
+    def __exit__(self, *exc):
+        reading.trees = self.outer
 
 
 def member_read(handle) -> None:

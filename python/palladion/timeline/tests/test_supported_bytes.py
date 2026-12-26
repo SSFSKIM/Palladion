@@ -57,6 +57,8 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # place, a bare group, beside it.
 # ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
+# live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
+# at a frame's opening (tex/following.py), in one group of their own; without that each gives the digest this replaced.
 # Every one but foundation_seams', circle_area's and odd_sum's was retaken when a change of shape came into the object itself
 # (docs/doperpowers/specs/2026-12-24-c3-change-of-shape.md): the wire says a change another way, and each scene draws the outlines,
 # paint and order it drew.

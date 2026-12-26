@@ -98,9 +98,10 @@ class RowsOnTheGpu : public ::testing::Test {
     tk::drain(dev_);
   }
 
-  /// The words of the product of `ask` at these instants, and through `work` what was asked.
+  /// The words of the product of `ask` at these instants, and through `work` what was asked. `before`: what an earlier shot of the
+  /// same film asks, whose kernels are registered with this one's.
   std::vector<std::uint32_t> run(const Open& o, std::shared_ptr<const RowAsk> ask, std::span<const RowTables::Instant> at, RowWork* work = nullptr,
-                                 std::uint64_t dispatch_ns = 0) {
+                                 std::uint64_t dispatch_ns = 0, std::shared_ptr<const RowAsk> before = nullptr) {
     std::string error;
     const auto fail = [&](const std::string& why) { return ADD_FAILURE() << why, std::vector<std::uint32_t>(); };
     auto w = std::make_shared<const RowWork>(RowTables::work(o.tables, ask, at));
@@ -109,7 +110,8 @@ class RowsOnTheGpu : public ::testing::Test {
     graph::register_graph_tuning(r);
     register_kind(r);
     const auto package = Package::open({&ask, 1});
-    add_rows(r, package);
+    const std::shared_ptr<const Package> shots[] = {before ? Package::open({&before, 1}) : nullptr, package};
+    add_rows(r, before ? Package::join(shots) : package);
     register_reader(r);
     const auto reg = r.freeze();
     const auto pipelines = graph::Pipelines::warm(*reg, *dev_, nullptr, &error);
@@ -328,6 +330,27 @@ TEST_F(RowsOnTheGpu, AScalesColoursAreTheProcessorsAndChanceIsToTheBit) {
     EXPECT_LT(worst, c < colours ? .1 / 1023 : 0x1p-60) << c;
     std::printf("column %zu: off by %.3f of a step of 10 bits at the most\n", c, worst * 1023);
   }
+}
+
+// Each shot of a film numbers its own formulas' kernels, and all shots' are registered in one list: a frame runs its own.
+TEST_F(RowsOnTheGpu, AShotRunsItsOwnKernelsBesideAnotherShots) {
+  Rows earlier;
+  const std::uint32_t t = earlier.table(5);
+  const eval::E row = earlier.b.param(0);
+  earlier.formula(t, "square", {row * row}, Kind::Number);
+  earlier.formula(t, "waves", {sin(row), cos(row), row + earlier.b.time()});
+  const Open other(earlier);
+  Everything s(70);
+  const Open o(s);
+  ASSERT_TRUE(o.tables && other.tables);
+  const std::vector<std::uint32_t> both{0, 1};
+  const auto before = std::make_shared<const RowAsk>(other.tables->keeping(t, both));
+  const auto ask = std::make_shared<const RowAsk>(o.tables->keeping(s.t, s.all));
+  ASSERT_EQ(Package::open({&before, 1})->structures().size(), 2u);
+  const auto at = instants({0, 1.75});
+  const auto alone = run(o, ask, at);
+  ASSERT_FALSE(alone.empty());
+  EXPECT_EQ(run(o, ask, at, nullptr, 0, before), alone);
 }
 
 TEST_F(RowsOnTheGpu, CopiesStandWhereTheirRowsSay) {
