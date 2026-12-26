@@ -257,19 +257,19 @@ def agree(ev, said):
             np.testing.assert_allclose(ev.points(key, frame)[0, :2], corner, atol=1e-5, err_msg=f"{key}'s corner at {frame}")
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", [*range(40), 1635, 1895, 1980])  # (the last: a follower of what an earlier play took off)
 def test_random_moves_of_live_places_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2))
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(200, 260))
+@pytest.mark.parametrize("seed", [*range(200, 260), 943])
 def test_random_moves_of_what_a_value_turns_and_sizes_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2), turns=True)
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(100, 112))
+@pytest.mark.parametrize("seed", [*range(100, 112), 159, 162])
 def test_random_moves_of_a_rows_items_follow_the_rule(pld_ir, release, seed):  # noqa: F811
     with using_measure_provider(_Row()):
         s, said = film(seed, row=True)

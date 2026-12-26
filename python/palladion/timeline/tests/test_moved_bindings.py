@@ -612,3 +612,20 @@ def test_a_chain_places_a_group_by_where_a_member_that_follows_another_has_gone(
         ends.append([ev.points(k, len(ev.frames) - 1) for k in "ab"])
     for one, other in zip(*ends, strict=True):
         np.testing.assert_allclose(one, other, atol=1e-6)
+
+
+def test_what_follows_an_object_that_a_play_took_off_another_goes_with_the_first_alone(pld_ir):
+    a, b, c = (P.Square(1, key=k) for k in "abc")
+    b.shift(a.live.get_center() + P.RIGHT)
+    c.shift(b.live.get_center() + P.UP)
+    s = P.Scene(fps=10)
+    s.add(a, b, c)
+    s.play(b.animate.move_to((1, 1, 0)))  # which ends its following of `a`
+    s.play(P.VGroup(c, a).animate(run_time=0).scale(1.5, about_point=P.RIGHT))
+    s.play(P.VGroup(a, b, c).animate.shift((1, .5, 0)).move_to(P.ORIGIN))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "c", 10) == pytest.approx([1, 3, 0])
+    # the shift takes `c`, half as far again as `b`, to (2.5, 3.75): the middle of the three is then (1.5, 2.125)
+    for key, at in (("a", [-1, -1.625, 0]), ("b", [.5, -.625, 0]), ("c", [.25, .5625, 0])):
+        assert center(ev, key, 20) == pytest.approx(at, abs=1e-6), key
