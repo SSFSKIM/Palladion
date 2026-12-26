@@ -99,8 +99,9 @@ class LoopPictures final : public PicturePath {
   }
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
-  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
+  [[noreturn]] void refuse_elsewhere(std::string why) const {
     if (by_.samples) throw JobError(why);
+    if (why.find("could ever hold") != why.npos) why += "; fewer steps of the shutter take less (--shutter-steps 4), and so does a smaller picture";
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");

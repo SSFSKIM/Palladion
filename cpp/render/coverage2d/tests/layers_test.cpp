@@ -263,6 +263,37 @@ TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
   }
 }
 
+// An author's colours are 8 bits a channel. A tile of many keeps each as itself, also as an overlay's halves have it.
+TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
+  constexpr uint32_t T = LAYER_TILE, W = 3 * T;
+  LayerPlace at;  // the middle one of nine
+  at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
+  Cells cells;
+  cells.width = cells.height = W, cells.colour = true;
+  cells.words.resize(size_t(cells.pitch()) * W);
+  for (const uint32_t span : {255u, 223u, 200u, 129u, 128u, 90u, 60u, 34u, 5u}) {
+    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((y * W + x) * 37 + k * 11) % (span + 1); };
+    for (uint32_t y = 0; y < W; ++y)
+      for (uint32_t x = 0; x < W; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const int off = int((x + 5 * y) % 33) - 16;  // of 65535, as far as halves are
+          const auto v = uint32_t(std::clamp(int(code(x, y, k) * 257) + off, 0, 65535));
+          uint32_t& w = cells.words[size_t(y) * cells.pitch() + 2 * x + k / 2];
+          w = (w & (k % 2 ? 0xffffu : 0xffff0000u)) | v << (16 * (k % 2));
+        }
+    const LayerWords words = pack_layer(cells, at);
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_FULL));
+    const uint32_t* const v = words.data() + (words[0] >> 4);
+    for (uint32_t y = 0; y < T; ++y)
+      for (uint32_t x = 0; x < T; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
+          const uint32_t byte = v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * k) & 255;
+          ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
+        }
+  }
+}
+
 TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {
   KeptScenes make(9);
   const auto c = make.content(60, 3, true, false);

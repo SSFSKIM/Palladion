@@ -12,6 +12,7 @@ import numpy as np
 
 from palladion import claims
 from palladion.core import ImagePaint, PaintUse
+from palladion.paint.images import crop_of
 from palladion.paint.opaque import outline
 
 from .svg import PaintedShape, _file
@@ -37,6 +38,9 @@ def _decoded(given) -> np.ndarray:
 
 def _pixels(given) -> np.ndarray:
     """An array of pixels as RGBA bytes: grey, RGB or RGBA; numbers of a float array run from 0 to 1."""
+    from palladion.shader.effects import refuse_as_colour
+
+    refuse_as_colour(given, "picture")
     a = np.asarray(given)
     if a.ndim == 2:
         a = a[:, :, None]
@@ -87,13 +91,6 @@ class FullFrame(_Picture):
         self.node.translation = (*(-view.read("translation", k) / zoom for k in (0, 1)), 0.0)
 
 
-def _box(crop) -> tuple:
-    box = tuple(int(round(v)) for v in crop)
-    if len(box) != 4 or min(box) < 0 or 0 in box[2:]:
-        raise ValueError(f"crop={box!r}: x, y, width and height in pixels, from the picture's upper left corner")
-    return box
-
-
 class ImageMobject(_Picture):
     """A picture: `P.ImageMobject("lake.png", height=4)`, a PNG, JPEG, GIF or WebP file beside the script, or an array of
     pixels. Without a size it has Manim's: a picture 1080 pixels high fills the frame's height. `pixelated=True` draws its
@@ -113,7 +110,7 @@ class ImageMobject(_Picture):
         pixels = read(filename_or_array)
         left, top = 0, 0
         if crop is not None:
-            left, top, w, h = box = _box(crop)
+            left, top, w, h = box = crop_of(crop)
             if left + w > pixels.shape[1] or top + h > pixels.shape[0]:
                 raise ValueError(f"crop={box}: the picture is {pixels.shape[1]} by {pixels.shape[0]} pixels")
             pixels = np.ascontiguousarray(pixels[top:top + h, left:left + w])

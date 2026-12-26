@@ -2,15 +2,23 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/exec.h"
+#include "palladion/graph/graph.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::lit_step {
 
 enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Mirrored, Front, FrontShares, FrontAround, Materials };
 inline constexpr char kMaterialsPort[] = "materials";
+/// Of a kind that reads what a package's shaders make of see-through fragments (lit.h, kThroughMaterials), that port; or 0.
+std::uint32_t through_port(std::string_view kind);
+/// Whether a kind makes them.
+bool makes_through(std::string_view kind);
+inline std::string_view kind_of(const graph::NodeShape& n) { return n.kind; }
+inline std::string_view kind_of(const graph::Node& n) { return n.kind->id; }
 /// What a pass that shades from the opaque surfaces reads of the ports from the second to the fifth, and of the last.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
 /// And what one that shades transparent fragments reads of the rest, at `stage`.
@@ -39,10 +47,11 @@ std::uint64_t reach_at(const FrameData&);
 /// And before the light from all round as it is mirrored: another AroundLight than the matte parts', or that one.
 std::uint64_t glints_at(const FrameData&);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
-/// node has any of the last three ports, its Front: so many words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 37, kFrontWords = 56;
+/// node has any of the last three ports, its Front, and before that a Lit for each class where it makes looks of such: so many
+/// words of 8 bytes.
+inline constexpr std::uint32_t kLitWords = 40, kFrontWords = 56;
 template <class Node>
-std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords); }
+std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);
 
 }  // namespace palladion::render::view3d::lit_step

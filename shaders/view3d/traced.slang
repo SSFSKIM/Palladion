@@ -109,7 +109,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -148,7 +148,7 @@ float open(float3 from, float3 way, float end, Path path, uint lamp) {
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
-                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
+                took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
 #endif

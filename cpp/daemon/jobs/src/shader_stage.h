@@ -40,7 +40,7 @@ class ShaderStage {
     std::string file;          // the one that holds the type
     std::set<std::string> quiet;  // those that want no advice: they hold a line `// advice: off`
     std::string type;
-    bool texel = false, full = false, material = false;
+    bool texel = false, full = false, material = false, space = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;

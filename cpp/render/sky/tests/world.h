@@ -112,8 +112,8 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
         if (j.segment == event.segment()) {
           const auto v = judge(inst, n, event.segment(), *raw);
           again |= v.retry;
-          for (U k = 0; why && v.retry && k < v.count; ++k) ++(*why)[inst.capacities[v.demands[k].first].kind + "." + inst.capacities[v.demands[k].first].role + " " + std::to_string(v.demands[k].second)];
-          for (U k = 0; k < v.count; ++k) capacities.learn(inst.capacities[v.demands[k].first], v.demands[k].second);
+          if (why) for (const auto& [c, demand] : v.demands) ++(*why)[inst.capacities[c].kind + "." + inst.capacities[c].role + " " + std::to_string(demand)];
+          for (const auto& [c, demand] : v.demands) capacities.learn(inst.capacities[c], demand);
         }
       for (U s = 0; s < unit.slots.size(); ++s) {
         if (unit.graph.slots[s].memory != gpu::Memory::Readback || (unit.slots[s].role != SlotSite::Role::Product && !said)) continue;

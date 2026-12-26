@@ -54,7 +54,7 @@ class Package {
  public:
   struct Kernel {
     std::shared_ptr<const expr::Lowered> lowered;
-    std::uint32_t structure = 0;  // its place in structures()
+    std::uint32_t structure = 0;  // its place in this package's structures(), which orders what is dispatched together
     std::uint64_t operations = 0;
     std::string error;            // it cannot be lowered: a node that needs it refuses by this
   };

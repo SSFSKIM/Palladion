@@ -109,4 +109,13 @@ struct Knots {
             part += aroundOf(v.xy) * share, opens.a += o.a * share, opens.b += o.b * share;
         }
     }
+    // The first alone, each of its numbers so many times: and how that changes to the next pixel across and down.
+    float3 between(int2 p, float4 times) {
+        const uint2 low = uint2(p) / kKnotsApart;
+        const float2 on = float2(uint2(p) - low * kKnotsApart) / float(kKnotsApart);
+        float4 v;
+        [ForceUnroll] for (uint c = 0; c < 4; ++c) v[c] = dot(aroundOf(knot(low + uint2(c & 1u, c >> 1)).xy), times);
+        const float2 across = lerp(v.xy, v.zw, on.y), down = lerp(v.xz, v.yw, on.x);
+        return float3(lerp(across.x, across.y, on.x), float2(across.y - across.x, down.y - down.x) / float(kKnotsApart));
+    }
 };

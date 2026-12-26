@@ -206,6 +206,7 @@ void record(RecordContext& c) {
 
 }  // namespace
 
+static void register_glass(Registry& r, bool materials);
 void register_shutter_glass(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
@@ -230,16 +231,27 @@ void register_shutter_glass(Registry& r) {
   NodeKind k = *wide;
   k.id = kShutterGlass;
   const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.end());
+  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);  // no bodies
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);
   k.output = as_port(kSolid);
+  NodeKind worn = k;
   require(r.add_kind(std::move(k), &error));
+  PortDecl through;
+  through.name = "through", through.list = true;
+  worn.id = kShutterMaterialGlass, worn.inputs.push_back(through);
+  require(r.add_kind(std::move(worn), &error));
+  register_glass(r, false);
+}
+void register_shutter_material_glass(Registry& r) { register_glass(r, true); }
 
+static void register_glass(Registry& r, bool materials) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_glass: " + error); };
   ensure_surface_forms(r);
   Implementation i;
-  i.kind = kShutterGlass, i.id = "shutter.glass";
+  i.kind = materials ? kShutterMaterialGlass : kShutterGlass, i.id = "shutter.glass";
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
@@ -247,13 +259,14 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
   i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kStoredView}}};
+  if (materials) i.forms.inputs.push_back({kThroughForm});
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), motion, refs};
   x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{motion, "csRoute", "shutter.given.glass.route"},
                  gpu::ComputePipelineDesc{refs, "csRefs", "shutter.given.glass.csRefs"}};
-  std::ranges::copy(glass_step::pipelines(true), std::back_inserter(x.pipelines));
-  std::ranges::copy(glass_step::modules(true), std::back_inserter(x.modules));
+  std::ranges::copy(glass_step::pipelines(true, materials), std::back_inserter(x.pipelines));
+  std::ranges::copy(glass_step::modules(true, materials), std::back_inserter(x.modules));
   images_step::with_images(x);
   x.plan = plan;
   x.outputs = [](const SizeContext& c) {
@@ -262,7 +275,7 @@ void register_shutter_glass(Registry& r) {
   x.sizes = sizes, x.cpu = upload, x.record = record;
   x.judge = [](U, std::span<const std::span<const std::byte>> words) { return glass_step::judge(1, words.empty() ? std::span<const std::byte>{} : words[0], true); };
   require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
+  require(r.prefer(materials ? kShutterMaterialGlass : kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
 }
 
 }  // namespace palladion::render::view3d

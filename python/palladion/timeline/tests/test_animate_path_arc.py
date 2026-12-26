@@ -96,11 +96,10 @@ def test_a_trackers_value_goes_along_the_arc_as_manims_points_do() -> None:
         np.testing.assert_allclose(pl.prop(z, P.Value, f), want[:2], rtol=0, atol=1e-12)
 
 
-def test_the_forms_named_for_a_map_of_the_points_carry_the_arc() -> None:
-    """`.animate(path_arc=...).apply_function(f)` and a shear by `.apply_matrix` are refused
-    naming ApplyPointwiseFunction and ApplyMatrix with the builder's arc, signed about OUT;
-    each builds, and its warp's midpoint is Manim's along that arc."""
-    from palladion import ApplyMatrix, ApplyPointwiseFunction
+def test_the_form_named_for_a_map_of_the_points_carries_the_arc() -> None:
+    """`.animate(path_arc=...).apply_function(f)` is refused naming ApplyPointwiseFunction with the
+    builder's arc, signed about OUT; it builds, and its warp's midpoint is Manim's along that arc."""
+    from palladion import ApplyPointwiseFunction
     from palladion import expr as X
     from palladion.animation._warp import bind
     from palladion.animation.pointwise import path_map
@@ -122,15 +121,6 @@ def test_the_forms_named_for_a_map_of_the_points_carry_the_arc() -> None:
         got = [X._evaluate(bind((X.lift(e),), {0: x, 1: y, 2: 0.5})[0]) for e in mid]
         want = manim_arc(np.array([x, y, 0.0]), np.array([x + 1, y, 0.0]), 0.5, math.pi, C.IN)
         np.testing.assert_allclose(got, want[:2], rtol=0, atol=1e-12)
-    with pytest.raises(DiagnosticError) as info:
-        square().animate(path_arc=1.0).apply_matrix([[1.0, 0.5], [0.0, 1.0]])
-    assert "path_arc=1.0)` in its place" in str(info.value) and "`ApplyMatrix(" in str(info.value)
-    sq = square()
-    s = TL.Scene(fps=30)
-    s.add(sq)
-    s.timeline = TL.Sequential(ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], sq, about_point=(0, 0, 0), run_time=1,
-                                           path_arc=1.0))
-    s.to_wire()
 
 
 def test_an_arc_under_the_threshold_is_manims_straight_path() -> None:
@@ -140,23 +130,21 @@ def test_an_arc_under_the_threshold_is_manims_straight_path() -> None:
     np.testing.assert_allclose(pl.points(sq, 15), p + (1.0, 0.0, 0.0), rtol=0, atol=1e-12)
 
 
-def test_a_stretch_along_an_arc_is_refused_by_name_and_the_morph_it_names_builds() -> None:
-    from palladion import ReplacementTransform
+@pytest.mark.parametrize("matrix", [[[2.0, 0.0], [0.0, 1.0]], [[1.0, 0.5], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]],
+                         ids=["a stretch", "a lean", "a mirror"])
+def test_any_matrix_takes_each_point_along_its_arc(matrix, pld_ir, tmp_path) -> None:
+    from palladion.animation.tests.golden import Evaluated
 
-    sq = square()
+    sq = square(at=(0.5, -0.5))
+    sq.node.key = "sq"
     s = TL.Scene(fps=30)
     s.add(sq)
-    s.timeline = TL.Sequential(sq.animate(path_arc=1.0).stretch(2.0, 0))
-    with pytest.raises(DiagnosticError, match=r"MANIM_FORM_UNSUPPORTED.*path_arc.*a stretch or a mirror.*"
-                                              r"`ReplacementTransform\(mob, target, path_arc=angle\)`"):
-        s.to_wire()
-    sq = square()
-    target = sq.copy()  # the remedy, as worded
-    target.stretch(2.0, 0)
-    s = TL.Scene(fps=30)
-    s.add(sq)
-    s.timeline = TL.Sequential(ReplacementTransform(sq, target, path_arc=1.0))
-    s.to_wire()
+    s.timeline = TL.Sequential(sq.animate(path_arc=1.0, rate_func=linear).apply_matrix(matrix, about_point=C.ORIGIN))
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    p = ev.points("sq", 0)
+    q = p @ np.array([[*matrix[0], 0], [*matrix[1], 0], [0, 0, 1]]).T
+    for f in (0, 6, 15, 24):  # half way, a mirror has it flat
+        np.testing.assert_allclose(ev.points("sq", f), manim_arc(p, q, f / 30, 1.0), rtol=0, atol=1e-6)
 
 
 def test_a_path_func_and_an_axis_out_of_the_plane_are_refused_by_name() -> None:

@@ -215,6 +215,15 @@ TEST(JobsGpu, ASheetOfARunOfFramesHasBothItsEndsAndNoMoreCellsThanFrames) {
     EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
   }
+  // Nor has one of a whole scene, a picture's or a short one's.
+  for (const auto& [length, want] : {std::pair{1, Frames{0}}, std::pair{3, Frames{0, 1, 2}}}) {
+    const std::string of = write_package(pkg, sliding_square(length));
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), size(b, 160, 90), out.c_str(), 12, 4, 160, of.c_str()));
+    const auto* r = daemon.call<W::SheetReply>("sheet", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(Frames(r->frames()->begin(), r->frames()->end()), want);
+  }
 }
 
 std::string text_of(const fs::path& p) {
@@ -691,7 +700,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
-    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, samples);
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, samples);
   };
   const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;

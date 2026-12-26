@@ -575,14 +575,14 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_TRUE(none.images.empty());
   EXPECT_EQ(none.record_count, 1u);
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.record_count, 3u);  // six entries
+  EXPECT_EQ(p.record_count, 3u);  // four entries, and two
   EXPECT_EQ(p.images[0].draw, 0u);
   EXPECT_EQ(p.images[0].first, kImagesARecord);
   EXPECT_EQ(p.images[1].draw, 2u);
-  EXPECT_EQ(p.images[1].first, kImagesARecord + 4);
+  EXPECT_EQ(p.images[1].first, 2 * kImagesARecord);
   EXPECT_EQ(std::memcmp(&p.looks[1], &none.looks[1], sizeof(abi::Look)), 0);
-  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
-  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | 1u << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | 2u << (kFirstImageFrom - kImageKindsFrom));
   // What is never opaque says so in the same word, and is not taken for a draw with an image.
   auto glass = d, pane = with({Color});
   for (auto* g : {&glass, &pane}) g->translucent = g->glass = true;
@@ -590,7 +590,7 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(q.looks[0].meta[0] >> kImageKindsFrom & 63u, 0u);
   EXPECT_EQ(q.looks[1].meta[0] >> kImageKindsFrom & 63u, 1u);
   for (const int k : {0, 1}) EXPECT_NE(q.looks[std::size_t(k)].meta[0] & kFlagGlass, 0u);
-  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first);
+  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first / kImagesARecord);
   abi::SurfaceImage e[4];
   std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
   EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
@@ -746,9 +746,9 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   for (const auto* o : {&d, &both, &none}) b.draw3(*o);
   const auto p = prepare_view(*b.finish(), preset(), {});
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
-  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
-  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + kImagesARecord);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first / kImagesARecord << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first / kImagesARecord << kFirstImageFrom);
   EXPECT_EQ(p.looks[2].meta[0], 0u);
   for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
     abi::SurfaceLines l;

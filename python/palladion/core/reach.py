@@ -30,7 +30,7 @@ from . import timing as T
 from .bounds import Bounds
 from .fields import SampledField
 from .shaders import Shader
-from .tables import Table
+from .tables import Copies, Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
@@ -117,7 +117,7 @@ def of_frame(core, at) -> Reached | None:
 
 def _at(e: Expr, seconds: float, frame: int = 0) -> float | None:
     """The number `e`, an expression of time, is at `seconds`, its parameter `frame`; None where it takes more to say."""
-    if X.holds(e, Op.Read, X.DRAWN, X.AT, X.SINCE):
+    if X.holds(e, Op.Read, *X.MOMENTS):
         return None
     v, = X.replace_leaves([e], lambda x: seconds if x.op == Op.Time else frame if x.op == Op.Param else None)
     got = float(v)
@@ -411,10 +411,12 @@ class Reached:
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
-        if isinstance(n, Table):
-            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(n, Table):  # which is written whole, a column that nothing reads too
+            self._read(n, n.expressions(), t, t)
             for c in n.makers() if isinstance(n, SampledField) else ():
                 self._need_seen(n, c, t)
+        elif isinstance(n, Copies):  # and worked out at the time of what copies by it
+            self._read(n, n.table.expressions(), t, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
@@ -499,6 +501,9 @@ class Reached:
         for o, _ in n.order_by:  # its place, and whether what holds it shows
             for at in self._drawn(o):
                 self.need(o, at)
+        for o in n.cut_by:  # where it stands, and whether it shows
+            for at in self._drawn(o):
+                self.need(o, at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:
@@ -517,10 +522,7 @@ class Reached:
 
     def _read(self, n: N.Node | None, exprs, t: int, captured: int) -> None:
         """What `exprs`, of `n`, read at frame `t` of its own time, and at `captured` what they capture."""
-        varying = [e for e in exprs if e.has_time]  # as a read does
-        for e in () if len(varying) == len(exprs) else exprs:
-            if not e.has_time:
-                self._still_tables(n, e, t)
+        varying = [e for e in exprs if may_read(e)]  # as a read does
         if not varying:
             return
         if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT, X.DRAWN)]):
@@ -533,9 +535,8 @@ class Reached:
         met, tables = len(walked.reads), len(walked.columns)
         for e in varying:
             walked.index(e)
-        for c in walked.columns[tables:]:
-            self._need_seen(n, c.table, t)
-        for r in walked.reads[met:]:
+        rows, reads = walked.columns[tables:], walked.reads[met:]
+        for r in reads:
             at = captured if r.captured else t
             self.targets.append(r)
             if r.channel == "seen":
@@ -547,6 +548,9 @@ class Reached:
             if box:
                 for c in self.drawings(r):
                     self._need_seen(n, c, at, inside=True)
+        for c in rows:
+            self._need_seen(n, c.table, t)
+            self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
 
     def _still_tables(self, n: N.Node | None, e: Expr, t: int) -> None:
         """The tables that an expression without a time reads, by a point of its own: a surface over a field of heights."""
@@ -626,5 +630,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it (but for a light, which has none, and what cuts a group)."""
-        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)
+        it with it (but for a light, which has none, and what cuts a group). A stop without opacity is where its gradient ends."""
+        return self._bounds.zero(n, N.Node.visible) or not isinstance(n, N.GradientStop) and self._bounds.zero(n, N.Node.opacity)

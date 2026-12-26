@@ -544,7 +544,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
     after.resize(f.through);
-    taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
+    taken_by(*d.scene3).put(&view, step, to, sizeof f + after.size() * 4);
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);

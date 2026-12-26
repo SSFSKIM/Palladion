@@ -230,7 +230,7 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
        }},
       {"made from its own", [](Package& s, U f) { s.shader_grid(made(s, f, 2, 2)->maker, "f", f, 1); }},
       {"lies under a SampledField", [](Package& s, U f) { s.group(f); }},
-      {"is a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
+      {"is a Table's, a SampledField's or a Footage's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
   };
   for (const Case& c : cases) {
     Package s;
