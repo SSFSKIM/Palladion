@@ -858,6 +858,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " has a place that holds a number that is not finite");
   };
   // Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
+  const auto form_values = [](const schema::Form& f) { return f.values() && f.values()->outputs() ? f.values()->outputs()->size() : 0u; };
+  const auto plane = [&](std::uint32_t node) -> const schema::FormPiece* {
+    const schema::Form* f = node < count ? nodes->Get(node)->kind_as_Form() : nullptr;
+    if (!f || !f->pieces() || f->pieces()->size() != 1) return nullptr;
+    const auto* piece = f->pieces()->Get(0);
+    return piece->shape() == schema::FormShape::Plane ? piece : nullptr;
+  };
   const auto check_form = [&](std::uint32_t i, std::int32_t up) {
     const schema::Node& n = *nodes->Get(i);
     const auto bad = [&](const std::string& what) { refuse(ir::code("PAINT_INVALID"), i, name(i) + " " + what); };
@@ -869,15 +876,16 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (over == K::FormLight && kind(i) != K::StopList) bad("lies under a FormLight, which holds a StopList alone");
     if (over == K::Form) bad("lies under a Form, which holds nothing");
     if (const schema::Form* f = n.kind_as_Form()) {
-      const std::size_t outputs = f->values() && f->values()->outputs() ? f->values()->outputs()->size() : 0;
+      const std::size_t outputs = form_values(*f);
       if (outputs % 4 != 0) bad("has " + std::to_string(outputs) + " values, not four a mark");
       if (!f->pieces() || f->pieces()->size() == 0) bad("has no pieces");
       for (std::uint32_t k = 0; f->pieces() && k < f->pieces()->size(); ++k) {
         const schema::FormPiece& p = *f->pieces()->Get(k);
         const std::string piece = "has a piece, its " + std::to_string(k) + "th, ";
         if (p.shape() > schema::FormShape::MAX) bad(piece + "of an unknown shape");
-        else if (p.from() >= outputs / 4 || (p.shape() == schema::FormShape::Capsule && p.to() >= outputs / 4))
+        else if (p.from() >= outputs / 4 || ((p.shape() == schema::FormShape::Capsule || p.shape() == schema::FormShape::Plane) && p.to() >= outputs / 4))
           bad(piece + "that names a mark its values do not give; they give " + std::to_string(outputs / 4));
+        if (p.shape() == schema::FormShape::Plane && f->pieces()->size() != 1) bad("has several pieces; a Plane must be alone in its Form");
         if (!(p.flat() > 0) || !std::isfinite(p.flat())) bad(piece + "whose `flat` is not above 0");
         const auto* m = p.place() ? p.place()->m() : nullptr;
         if ((p.shape() == schema::FormShape::Picture) != (p.picture() != nullptr))
@@ -890,6 +898,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (const schema::FormPaint* p = n.kind_as_FormPaint()) {
       if (p->form() >= count || kind(p->form()) != K::Form) bad("lights " + named(p->form()) + ", which is no Form");
+      if (p->stands() != kNone) {
+        if (!plane(p->stands())) bad("stands in " + named(p->stands()) + ", which is no Plane");
+        if (plane(p->form())) bad("lights " + named(p->form()) + ", already a Plane, and stands in another");
+      }
       if (!finite({p->stroke_reach(), p->stroke_share()}) || (p->stroke_reach() > 0) != (p->strokes() != nullptr) || p->stroke_reach() < 0 ||
           !(p->stroke_share() >= 0 && p->stroke_share() <= 1))
         bad("has strokes without a reach, a reach without strokes, or a share of them outside 0 to 1");
@@ -909,11 +921,29 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       for (std::uint32_t k = 0; p->casters() && k < p->casters()->size(); ++k) {
         const schema::FormCaster& c = *p->casters()->Get(k);
         const std::string by = "is shadowed by " + named(c.node());
+        if (c.stands() != kNone) {
+          const auto* sheet = plane(c.stands());
+          if (!sheet) bad(by + " standing in " + named(c.stands()) + ", which is no Plane");
+          else if (const auto marks = form_values(*nodes->Get(c.stands())->kind_as_Form()) / 4; sheet->to() > marks || marks - sheet->to() < 4)
+            bad(by + " standing in " + named(c.stands()) + ", which needs four marks starting at `to` for its map and edge");
+        }
+        const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
+        if (c.shadow() && (!soft || !soft->tinted() || c.inverse() || c.lamp() == kNone || c.stands() == kNone))
+          bad(by + " as a shadow of one lamp, which needs a tinted picture on a sheet, that lamp and no inverse");
+        if (c.softer() && c.softer()->size()) {
+          if (!soft || c.stands() == kNone) bad(by + " with softer pictures but no picture on a sheet");
+          else
+            for (const std::uint32_t at : *c.softer()) {
+              const auto* level = at < count ? nodes->Get(at)->kind_as_SoftPicture() : nullptr;
+              if (!level || level->source() != c.node() || level->inverse() || level->tinted() != soft->tinted())
+                bad(by + " with " + named(at) + " as a softer picture, which must be a SoftPicture of it with the same tint and no inverse");
+            }
+        }
         if (c.node() >= count || !shows_in_2d(kind(c.node()))) bad(by + ", which draws nothing in 2D");
         else if (c.picture() != kNone) {
-          const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
           if (!soft || soft->source() != c.node() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no SoftPicture of it");
-          else if (!soft->tinted() && !(c.inverse() && c.lamp() != kNone)) bad(by + " with " + named(c.picture()) + ", whose colours are not tinted, and that no one lamp shines through as an inverse");
+          else if (!soft->tinted() && !(c.lamp() != kNone && (c.inverse() || c.stands() != kNone)))
+            bad(by + " with " + named(c.picture()) + ", whose colours are not tinted, and that no one lamp shines through as an inverse or on a sheet");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
           else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");

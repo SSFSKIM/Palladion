@@ -953,6 +953,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (takes != Takes::All) continue;  // its base is a use of its own above
         wait(s, use->node(), kFormPaintProps);
         if (lit->form() < count) wait(s, lit->form(), kFormProps), waits_for(s, geometry(lit->form()));
+        // Both a form and a caster can stand in a sheet. Its marks are in the space that holds it:
+        // caster_in takes that space to the user's, not necessarily the space of the caster's drawing.
+        const auto sheet = [&](std::uint32_t form) {
+          if (form >= count) return;
+          waits_for(s, geometry(form));
+          lies(s, form, i, common_above(i, form, up));
+        };
+        sheet(lit->stands());
         for (std::uint32_t c : children[use->node()]) {
           const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
           if (!light) continue;
@@ -967,6 +975,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         for (std::uint32_t k = 0; lit->casters() && k < lit->casters()->size(); ++k) {
           const S::FormCaster& c = *lit->casters()->Get(k);
           if (c.node() >= count || (c.node() == i && c.picture() >= count)) continue;
+          sheet(c.stands());
           const std::int32_t common = common_above(i, c.node(), up);
           lies(s, c.node(), i, common);
           if (common == std::int32_t(c.node())) wait_place(s, c.node());  // its own size (scene_impl.h CasterIn::unit)
@@ -978,7 +987,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           const S::Node& caster = *comp->nodes()->Get(c.node());
           if (is_slot(caster)) waits_for(s, prop(c.node(), S::PropertyId::Choice));
           if (c.picture() < count) {
-            if (const S::SoftPicture* soft = comp->nodes()->Get(c.picture())->kind_as_SoftPicture(); soft && soft->source() < count) shows(c.picture(), *soft, true);
+            const auto level = [&](std::uint32_t at) {
+              if (at < count)
+                if (const S::SoftPicture* soft = comp->nodes()->Get(at)->kind_as_SoftPicture(); soft && soft->source() < count) shows(at, *soft, true);
+            };
+            level(c.picture());
+            if (c.softer())
+              for (std::uint32_t at : *c.softer()) level(at);
             continue;
           }
           if (c.form() < count) {

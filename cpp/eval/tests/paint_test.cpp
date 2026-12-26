@@ -306,6 +306,17 @@ TEST(Edges, WhatDoesNotFitTogetherIsRefusedByName) {
   });
 }
 
+// Facing the picture: where a form stands, or with the three rows that draw it and the edge of its shadow, a caster's sheet.
+std::uint32_t plane(Package& s, bool sheet, std::uint32_t parent = 0) {
+  const auto z = s.b.constant(0).id, one = s.b.constant(1).id;
+  S::FormPieceT piece;
+  piece.shape = S::FormShape::Plane, piece.to = 1;
+  std::vector<std::uint32_t> marks{z, z, one, s.b.time().id};
+  if (sheet) marks.insert(marks.end(), {one, z, z, z, z, one, z, z, z, z, z, one, one, z, z, z});
+  else marks.insert(marks.end(), {z, z, s.b.constant(0.125).id, z});
+  return s.form(std::move(marks), {piece}, parent);
+}
+
 TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   struct Made {
     std::uint32_t user, form, lamp, paint, light;
@@ -425,8 +436,84 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
   says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
+  says("", [&](Pkg& s, const Made& m) { paint(s, m).form = plane(s, false); });
+  says("they give 2", [&](Pkg& s, const Made& m) { piece(s, m).shape = S::FormShape::Plane, piece(s, m).to = 2; });
+  says("Plane must be alone", [&](Pkg& s, const Made& m) {
+    piece(s, m).shape = S::FormShape::Plane;
+    s.pkg->composition->nodes[m.form]->kind.AsForm()->pieces.push_back(std::make_unique<S::FormPieceT>());
+  });
+  says("which is no Plane", [&](Pkg& s, const Made& m) { paint(s, m).stands = m.form; });
+  says("already a Plane", [&](Pkg& s, const Made& m) { paint(s, m).form = plane(s, false), paint(s, m).stands = plane(s, false); });
+  says("which is no Plane", [&](Pkg& s, const Made& m) { flat(s, m, m.user).stands = 9999; });
+  says("four marks", [&](Pkg& s, const Made& m) { by(s, m, square(s), m.form).stands = plane(s, false); });
+  says("four marks", [&](Pkg& s, const Made& m) {
+    const auto sheet = plane(s, true);
+    s.pkg->composition->nodes[sheet]->kind.AsForm()->pieces[0]->to = 0xFFFFFFFFu;
+    flat(s, m, m.user).stands = sheet;
+  });
+  const auto on_sheet = [&](Pkg& s, const Made& m, bool tinted = true) -> S::FormCasterT& {
+    auto& c = flat(s, m, m.user, tinted);
+    c.stands = plane(s, true), c.lamp = m.lamp;
+    return c;
+  };
+  says("", [&](Pkg& s, const Made& m) { on_sheet(s, m, false).softer = {s.soft_picture(m.user, {0.2, 0.2})}; });  // coloured shadow
+  says("as a shadow", [&](Pkg& s, const Made& m) { flat(s, m, m.user).shadow = true; });
+  says("as a shadow", [&](Pkg& s, const Made& m) { on_sheet(s, m, false).shadow = true; });
+  says("as a shadow", [&](Pkg& s, const Made& m) { auto& c = on_sheet(s, m); c.shadow = c.inverse = true; });
+  says("as a shadow", [&](Pkg& s, const Made& m) { auto& c = on_sheet(s, m); c.shadow = true, c.lamp = 0xFFFFFFFFu; });
+  says("softer", [&](Pkg& s, const Made& m) { flat(s, m, m.user).softer = {s.soft_picture(m.user, {0.2, 0.2}, true)}; });
+  says("softer", [&](Pkg& s, const Made& m) { by(s, m, m.user).softer = {m.paint}; });
+  says("softer", [&](Pkg& s, const Made& m) { on_sheet(s, m).softer = {s.soft_picture(m.user, {0.2, 0.2}, true), 9999}; });
+  says("softer", [&](Pkg& s, const Made& m) { on_sheet(s, m).softer = {s.soft_picture(square(s), {0.2, 0.2}, true)}; });
+  says("softer", [&](Pkg& s, const Made& m) { on_sheet(s, m).softer = {s.soft_picture(m.user, {0.2, 0.2}, true, true)}; });
+  says("softer", [&](Pkg& s, const Made& m) { on_sheet(s, m).softer = {s.soft_picture(m.user, {0.2, 0.2})}; });
   says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
   says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
+}
+
+// The light follows both planes and each blur, even where the picture showing what it covers is the user's own.
+TEST(Forms, LightWaitsForWhereThingsStandAndForTheSoftestPicture) {
+  Package s;
+  const auto n = square(s), z = s.b.constant(0).id, one = s.b.constant(1).id;
+  const auto paint = s.form_paint(s.form({z, z, z, one}, {S::FormPieceT{}}), kRed), lamp = s.form_lamp({0, 0, 2});
+  s.paint_with(n, true, paint);
+  s.base(s.form_light(paint, lamp, s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+  const auto held = s.group(), stood = plane(s, false), sheet = plane(s, true, held);
+  s.base(held, P::Translation, expr({s.b.time().id, z, z}));
+  s.pkg->composition->nodes[paint]->kind.AsFormPaint()->stands = stood;
+  auto& c = s.cast(paint, n);
+  c.stands = sheet, c.lamp = lamp, c.shadow = true;
+  c.picture = s.soft_picture(n, {0.1, 0.1}, true);
+  c.softer = {s.soft_picture(n, {0.2, 0.2}, true), s.soft_picture(n, {0.4, 0.4}, true)};
+  s.t().root = s.frames(120);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto& pkg = *b->container->package();
+  ir::Diagnostics d;
+  const auto graph = read_graph(pkg, from_schema(pkg.composition()->expr()), d);
+  ASSERT_TRUE(graph) << messages(d);
+  using K = EvalStep::Kind;
+  const auto waits = graph->waits[graph->position.at(step_index(n, K::Gradient))];
+  const auto takes = [&](std::uint32_t node, K kind, P p = P::Translation) {
+    return std::ranges::find(waits, graph->position.at(step_index(node, kind, p))) != waits.end();
+  };
+  EXPECT_TRUE(takes(stood, K::Geometry));
+  EXPECT_TRUE(takes(sheet, K::Geometry));
+  EXPECT_TRUE(takes(held, K::Property));
+  for (const auto soft : c.softer) {
+    EXPECT_TRUE(takes(soft, K::Property, P::BlurSigma));
+    EXPECT_TRUE(takes(soft, K::Content));
+  }
+
+  // A fixed lamp two units in front of the picture as the form goes a unit behind it: the form's unit grows to 9/8.
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {60, 0, 60}) {
+    const auto sc = e->evaluate(frame * s.frame);
+    const auto& lights = sc.nodes[n].paints->fill->form->lights;
+    ASSERT_EQ(lights.size(), 1u);
+    EXPECT_NEAR(lights[0].lamp[2], frame ? 3.0 / 1.125 : 2.0, 1e-12) << frame;
+  }
 }
 
 // What shades a form: where its form lies and stands there, and how much there is of it.
