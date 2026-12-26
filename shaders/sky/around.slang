@@ -751,7 +751,7 @@ void leave(bool knots, uint2 what) {
 }
 uint knotOf(Surface s) { return kKnot | ((g.frame->flags & kMoved) != 0u && ofItsOwn(drawOf(s)) ? kKnotOwn : 0u); }
 void knot<let Quick : bool>(uint2 at) {
-    const uint2 p = at * kApart;
+    const uint2 p = at * kKnotsApart;
     uint4* to = knotted() + knotsOf().first() + at.y * knotsOf().count().x + at.x;
     if (Quick) *to = 0u, *knotAt(at) = 0u;
     const Pixel x = pixelAt(int2(p));
@@ -793,7 +793,7 @@ groupshared uint groupApart[2], groupFine, groupMany, groupFirst;
 float nearIn(float turned) { return .25 + 2.5 * turned; }
 // Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
 bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
-    const uint2 low = lane / kApart, part = lane - low * kApart;
+    const uint2 low = lane / kKnotsApart, part = lane - low * kKnotsApart;
     float2 side;
     const Plane m = planeOf(id, first, side);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
@@ -802,7 +802,7 @@ bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
         const uint2 k = groupKnot[at.y * 3u + at.x];
         if (k.y == 0u || (is != 0u && (k.y >> 28 & 3u) != is)) return false;
         const float3 flat = fromOctahedral(k.y, 14);
-        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > nearIn(length(flat - m.flat)) || dot(flat, m.flat) < .98) return false;
+        if (abs(along(m, float2(id - part + on * kKnotsApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > nearIn(length(flat - m.flat)) || dot(flat, m.flat) < .98) return false;
     }
     return true;
 }
@@ -823,7 +823,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
         float4 least = 1e6, most = -1e6;
         bool even = true, flat = one.y != 0u;
         float2 side;
-        const Plane m = planeOf(low * kApart, one, side);
+        const Plane m = planeOf(low * kKnotsApart, one, side);
         [ForceUnroll] for (uint c = 0; c < 4; ++c) {
             const uint2 on = uint2(c & 1u, c >> 1), k = groupKnot[(corner.y + on.y) * 3u + corner.x + on.x];
             if (k.y == 0u) {
@@ -831,7 +831,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 continue;
             }
             even = even && (k.y >> 28 & kKnotEven) != 0u;
-            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < nearIn(0.0);
+            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kKnotsApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < nearIn(0.0);
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }

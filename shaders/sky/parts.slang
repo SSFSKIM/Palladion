@@ -80,12 +80,12 @@ uint2 packAround(float4 v) { return uint2(halves(v.xy), halves(v.zw)); }
 // What arrives changes little from a pixel to the next along one surface. So it is known at every fourth pixel each way, a
 // knot, as a record is, and a pixel between four that are of its own surface has what lies between theirs. Every other says so
 // by a bit, of which come first two words for each 8 x 8 pixels, its rows in order.
-static const uint kApart = 4u;
+static const uint kKnotsApart = 4u;
 struct Knots {
     uint4* at;
     uint2 size;  // of the picture
     uint2 tiles() { return (size + 7u) / 8u; }
-    uint2 count() { return (size - 1u) / kApart + 1u; }
+    uint2 count() { return (size - 1u) / kKnotsApart + 1u; }
     uint first() { return (tiles().x * tiles().y + 1u) / 2u; }
     // Whether the pixel's light lies apart, in the textures.
     bool apart(int2 p) {
@@ -99,8 +99,8 @@ struct Knots {
         return at[first() + q.y * n.x + q.x];
     }
     void between(int2 p, out float4 part, out Opens opens) {
-        const uint2 low = uint2(p) / kApart;
-        const float2 on = float2(uint2(p) - low * kApart) / float(kApart);
+        const uint2 low = uint2(p) / kKnotsApart;
+        const float2 on = float2(uint2(p) - low * kKnotsApart) / float(kKnotsApart);
         part = 0.0, opens = (Opens)0;
         [ForceUnroll] for (uint c = 0; c < 4; ++c) {
             const uint4 v = knot(low + uint2(c & 1u, c >> 1));
