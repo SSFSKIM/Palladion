@@ -244,7 +244,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - the compiler's process stays as small as it is, and an edit costs what an effect's does;
 - the author's kernel is small, which on NVIDIA is what decides (a kernel is 1.4 to 1.9 times slower for code that it merely contains, advisor 2026-12-24);
 - a dispatch is one thread a surface, packed tightly, not one a pixel of a tile.
-The price is writing and reading about 50 to 70 bytes for a surface that wears one, estimated at 0.3 to 0.7 ms for a full 1080p picture on an L4 and measured at 1.0 (Measured so far), while fetching the triangle inside the author's kernel would cost a second fetch instead. **To measure:** both ways on the L4, before anything is made of the second.
+*(Since 2026-12-26 the author's kernel finds its points itself: "The points are found once", below.)* The price is writing and reading about 50 to 70 bytes for a surface that wears one, estimated at 0.3 to 0.7 ms for a full 1080p picture on an L4 and measured at 1.0 (Measured so far), while fetching the triangle inside the author's kernel would cost a second fetch instead. **To measure:** both ways on the L4, before anything is made of the second.
 
 **Kinds of their own** (as built): `engine.materials`, and `engine.lit3d.materials`, the light that reads it, each with its `.wide` for the views a moving frame is made from. A preset names one implementation group a kind, so a light with one more input is a kind rather than a parameter of `engine.lit3d`; and both are registered only for a package that has such a shader (`materials::add_materials`, `view3d::register_material_lit`), so any other package's graph, pipelines and keys are what they were. The product is `materials.v1`: `first`, 16 bytes a pixel for its first surface, and `rest`, 16 bytes by `Surface::index`, defined where the surface's draw says that it has a record (`kWearsShader`, the first bit after the images'). Passes:
 1. *addresses*, *initialize* and, where a shader makes a texture, *handles*: what the CPU knows goes into one slot, Work.
@@ -270,6 +270,24 @@ The price is writing and reading about 50 to 70 bytes for a surface that wears o
 **Schema:** `ShaderPoint.SurfaceMaterial`, `Surface.shader`, and in a frame's description `Draw3::shader`, a `ShaderCall`, whose hash enters the draw's.
 
 **Accepted by:** a material of constants gives the bytes of the draw's own material, within the record's 10 and 8 bits; a pattern equals the checker's run of the same code at the same points; two surfaces of one code with different values and textures; a moving frame; an error names the author's line; an edit is on screen as fast as an effect's; a scene without one has the same graph, pipelines and time as before.
+
+**The points are found once (2026-12-26, `c12/n6-found-once`).** In films full of authors' materials `find materials` took 0.7 to 1.3 ms, mostly to write points of 52 to 72 bytes and read them again. Now that pass only says where each material shows, and the kernel round the author's code finds the point itself, from the view's surfaces and the triangle (`shaders/view3d/found_points.slang`, which holds the same function that the old pass ran). Where one material shows at every pixel of a tile of 8 x 8, a run says so and nothing is listed. What is left goes on one list for each material, a word a point, which all tiles fill together, so its runs are full. Points of see-through fragments are 5 words each, and painted surfaces' are written as before, since the kernels that gather their light read them.
+
+| ms a frame, means of 208 to 288 frames, 1080p with blur, palladion-l4: before / after | down_landscape | container_port | after_rain | saddle |
+|---|---|---|---|---|
+| `find materials` | 1.34 / 0.23 | 1.10 / 0.20 | 1.23 / 0.20 | 0.81 / 0.18 |
+| `materials`, the authors' code | 1.03 / 0.52 | 1.01 / 0.62 | 0.96 / 0.60 | 1.86 / 1.76 |
+| `engine.materials` + `engine.surfaces`, all views | 4.61 / 3.01 | 3.02 / 1.75 | 3.71 / 2.28 | 3.60 / 2.94 |
+| the same, the first view alone | 3.80 / 2.27 | 2.41 / 1.28 | 2.93 / 1.57 | 3.12 / 2.44 |
+
+What was weighed: 
+- *The surfaces' pass hands on the corners' weights* (a trial whose kernel got weights, their changes and the side for nothing, so a bound): 0.00 to 0.08 ms less in `materials`, before anything is paid for writing them. Not built.
+- *No points written*: nearly all of the gain. The author's kernel did not get slower for the code in front of it; it got faster in every film, by what it no longer reads.
+- *One list for each material* against runs of each tile's own: about 0.1 ms in `container_port` and `after_rain`, whose tiles are the most mixed (28 and 44 of 100 runs were 30 and 55 % full), nothing in the other two.
+
+**A package's kernel now knows the engine's records** (how a chunk, a place, a mesh and a step lie). So its name ends in a digest of that code (`palladion/shaderc/kernels.h`), written by the build: an engine whose records differ refuses the package by name ("build it again") and never draws it wrong. That takes back the first sentence of M7, that a package's code holds nothing of the engine's 3D, and with it that an older package is drawn by a newer engine whatever changed there.
+
+**The bits of a point.** Written points were rounded: normals to 14 bits a side, changes to halves. `heldPoint` rounds the found ones the same, so pictures are byte-equal to those before; it costs 0.02 ms at the most. A driver leaves out a pair of packHalf and unpackHalf that it sees undo one another, hence the word of zeros between them (`MaterialView.none`). And a kernel that went back from a pointer by an unsigned number drew right on lavapipe and wrong on NVIDIA: go forward, or by a signed one.
 
 ### M8: numbers on a grid (2026-12-24)
 
@@ -468,7 +486,7 @@ Told to `C12`'s writer on 2026-12-24, with M5:
 - A paint's place in its shape's undeformed space, beside the place on the shape: cinematic-2d asks for it for every paint. Additive to `PaintPoint`, once a deformed shape keeps it.
 - One store of kept pictures for a paint's picture, a layer that only moves and a layer filter's input: with render-research and light-transport when they come to it.
 - How a texture is named, stored and reached: C5-3d-content's proposal. `Tex2D` and `Sampler` stay the author's words.
-- **The cost of a material's points.** `engine.materials` takes 1.0 ms for a full 1080p picture on an L4: it writes each point and reads it back. One kernel that finds a point and calls the author's code, for a view or its tiles that show a single material, should save most of it. It must be measured against the registers that the author's code then adds to the finding.
+- **What finding a material's points still costs**, after "The points are found once" (M7): 0.10 to 0.15 ms of `find materials` in a view that is full of them, and 0.03 in each of a blurred frame's other two views, which mostly show none (`c12/one-view` takes those away in most tiles). Listing the tiles in `engine.surfaces`' own kernel would save at most that and would tie the surfaces to the package's shaders; not built.
 - **An author's own air** (C4-frame-output, C12-densities, C5-cinematic-3d; agreed 2026-12-24): one more `ShaderPoint`, a function `Range air(Ray ray, float from, float to)` that says how much light a range of a ray adds and how much it lets through, called in C12-densities' kernel for the tiles that hold it. Two ranges in turn are the whole one; no state, no screen position, nothing outside its bound; an optional form answers up to four ends in one walk. C12-densities builds it after its clouds; N6 gives the point, the module and the build step. First test: the Earth's air, 45 lines (`src/shot4_engine.py`).
 - **What science-animation's first author missed** (2026-12-24, `~/.local/share/palladion-science-animation/engine/s2/report.md`): the scene's camera inside a shader; a field's `mean(from, to)`, for a page of measured data; motion blur of what a shader draws, or a word in the guide that it has none; a clear message where a shader is given as a colour.
 - **A package's kernels and the layer's check of pushed pointers** (N3, with the 51st): `shaders/gpu/palladion/gpu/push.slang` defines `[MayBeNull]`; the prelude imports it and does not declare its own, and `ShaderEntry::pointers` is filled where the module is made.

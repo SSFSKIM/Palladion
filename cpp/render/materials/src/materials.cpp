@@ -177,7 +177,7 @@ const FrameData& data_of(const void* frame) {
 }
 const S::BakedShader& row_of(const FrameData& d, U code) { return *d.shaders().package().shaders()[d.codes()[code]].row; }
 
-// What a point takes, as cpp/render/package's cost has it; reading and storing it is some hundreds of operations.
+// What a point takes, as cpp/render/package's cost has it; finding it and storing what comes of it is some hundreds of operations.
 constexpr Bytes kPointOperations = 500;
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
