@@ -4172,6 +4172,37 @@ TEST(Beside, WhatNobodyAsksForIsMadeWhileNobodyDraws) {
   EXPECT_TRUE(completes(*set));
 }
 
+TEST(Beside, WhatNobodyAsksForIsLetGoOfWithItsSetThoughSomebodyDraws) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  std::atomic<bool> idle{false};
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [&] { return idle.load(); });
+  ASSERT_TRUE(plain) << e;
+  // A request's own, of a package's code: nobody has them once it is over.
+  std::vector<std::weak_ptr<int>> its;
+  for (int request = 0; request < 3; ++request) {
+    Registry more(*w.snapshot());
+    const auto code = std::make_shared<int>(request);
+    its.push_back(code);
+    fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}}, true, nullptr, false, false,
+          [&code](const std::string&, Executable& x) {
+            x.plan = [code, plan = std::move(x.plan)](std::span<const NodeShape> s, const PlanContext& c) { return plan(s, c); };
+          });
+    const auto registry = more.freeze();
+    const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+    ASSERT_TRUE(set) << e;
+    ASSERT_EQ(set->created(), 1u);
+  }
+  ASSERT_EQ(its.size(), 3u);
+  for (const auto& i : its) EXPECT_TRUE(i.expired()) << "its code is still held";
+  EXPECT_TRUE(device.made().empty());
+  idle = true;
+  device.let_all();
+  EXPECT_TRUE(completes(*plain));
+  EXPECT_EQ(device.created, plain->size()) << "one was made for nobody";
+}
+
 TEST(Beside, WhoWaitsForAllGetsThemHoweverLongOthersDraw) {
   World w;
   HoldingDevice device(w.td->device());

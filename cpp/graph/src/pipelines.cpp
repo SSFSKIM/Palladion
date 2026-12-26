@@ -71,10 +71,13 @@ struct Pipelines::Maker {
     const std::function<bool()> idle;  // whether what nobody asked for may be begun; empty: always
     std::mutex m;
     std::condition_variable cv;
-    // What a frame waits for, what a later one will, and what nobody has asked for; and the threads on each.
-    std::array<std::deque<std::shared_ptr<Slot>>, 3> queues;
-    std::array<std::uint32_t, 3> threads{};
+    // What a frame waits for, and what a later one will.
+    std::array<std::deque<std::shared_ptr<Slot>>, 2> queues;
     std::deque<std::shared_ptr<Slot>>& of(For f) { return queues[std::size_t(f)]; }
+    // What nobody has asked for: as long as a set has it, since it may be long until its turn comes.
+    std::deque<std::weak_ptr<Slot>> rest;
+    std::size_t size(For f) const { return f == For::Nobody ? rest.size() : queues[std::size_t(f)].size(); }
+    std::array<std::uint32_t, 3> threads{};  // on each of the three
     std::uint32_t& on(For f) { return threads[std::size_t(f)]; }
     // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
     struct Begun {
@@ -104,13 +107,22 @@ struct Pipelines::Maker {
   static void longest_first(auto& slots) {
     std::ranges::stable_sort(slots, std::greater{}, [](const std::shared_ptr<Slot>& x) { return x->code_size(); });
   }
-  static std::shared_ptr<Slot> take(std::deque<std::shared_ptr<Slot>>& from) {
+  static std::shared_ptr<Slot> held(const std::shared_ptr<Slot>& slot) { return slot; }
+  static std::shared_ptr<Slot> held(const std::weak_ptr<Slot>& slot) { return slot.lock(); }
+  static std::shared_ptr<Slot> take(auto& from) {
     while (!from.empty()) {
-      const std::shared_ptr<Slot> slot = std::move(from.front());
+      const std::shared_ptr<Slot> slot = held(from.front());
       from.pop_front();
-      if (slot->state == Slot::State::Waiting) return slot;  // not one that was hurried, or that a base's queue had too
+      if (slot && slot->state == Slot::State::Waiting) return slot;  // not one that was hurried, or that a base's queue had too
     }
     return nullptr;
+  }
+  // Leaves of the rest what is still to be made for somebody.
+  static void sweep(State& s) {
+    std::erase_if(s.rest, [](const std::weak_ptr<Slot>& x) {
+      const std::shared_ptr<Slot> slot = x.lock();
+      return !slot || slot->state != Slot::State::Waiting;
+    });
   }
 
   // Until its queue is empty, under the lock but while it makes one. What nobody asked for is not begun while a frame waits,
@@ -121,9 +133,14 @@ struct Pipelines::Maker {
     constexpr std::chrono::milliseconds kAsks(100);
     const auto may = [&] { return s.stop || (!s.on(For::Waiting) && !s.on(For::Later) && (!s.idle || s.idle())); };
     for (;;) {
-      if (whom == For::Nobody) while (!may()) s.cv.wait_for(l, kAsks);
+      if (whom == For::Nobody)
+        while (!may()) {
+          sweep(s);
+          if (s.rest.empty()) return;
+          s.cv.wait_for(l, kAsks);
+        }
       if (s.stop) return;
-      const std::shared_ptr<Slot> slot = take(s.of(whom));
+      const std::shared_ptr<Slot> slot = whom == For::Nobody ? take(s.rest) : take(s.of(whom));
       if (!slot) return;
       slot->state = Slot::State::Making;
       l.unlock();
@@ -155,7 +172,7 @@ struct Pipelines::Maker {
   // Threads for a queue, up to `most`, under the lock. False where it has work and the host gives it none.
   bool start(For whom, std::size_t most) {
     std::uint32_t& count = s->on(whom);
-    for (std::size_t k = 0, all = s->of(whom).size(); k < all && count < most; ++k) {
+    for (std::size_t k = 0, all = s->size(whom); k < all && count < most; ++k) {
       ++count;
       try {
         std::thread([s = s, whom] {
@@ -169,7 +186,7 @@ struct Pipelines::Maker {
         break;
       }
     }
-    return count || s->of(whom).empty();
+    return count || !s->size(whom);
   }
   // As many as the host has processors.
   static std::uint32_t every() { return std::max(2u, std::thread::hardware_concurrency()); }
@@ -184,8 +201,8 @@ struct Pipelines::Maker {
     std::unique_lock l(s->m);
     std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
     for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
-    auto& rest = s->of(For::Nobody);
-    rest.insert(rest.begin(), slots.begin(), slots.end());
+    sweep(*s);
+    s->rest.insert(s->rest.begin(), slots.begin(), slots.end());
     // This thread may be one that draws, for which `idle` would wait: then they are made as frames ask for them.
     if (!start(For::Nobody, std::max(threads, 1u)) && !s->idle) run(*s, For::Nobody, l);
   }

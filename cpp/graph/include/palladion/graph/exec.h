@@ -1134,9 +1134,10 @@ class Pipelines {
   /// threads, and none of them is started while a frame waits for one, while any are to be made for a later frame
   /// (later), or while `idle` says no: for a caller whose frames would lose those threads. It is asked every tenth of a
   /// second, on a thread of its own and under a lock, so it calls nothing of a set; the first of the sets that share a
-  /// base has it for all of them, and empty is always. Those that nobody asks for may so never be made. (Starting with
-  /// those that most frames use, on every processor, before a frame asks was tried on 2026-12-23 and made the first
-  /// picture 0.15 to 0.5 s later: the compiles that it did not need held up those that it did.) What `base` has begun is
+  /// base has it for all of them, and empty is always. Those that nobody asks for may so never be made,
+  /// and those of a set that is gone are not. (Starting with those that most frames use, on every processor, before a frame
+  /// asks was tried on 2026-12-23 and made the first picture 0.15 to 0.5 s later: the compiles that it did not need held up
+  /// those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
   /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
