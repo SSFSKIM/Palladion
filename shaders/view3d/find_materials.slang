@@ -64,6 +64,7 @@ static const uint kBlockWords = 64u;     // cpp/render/materials/src/materials.c
 static const uint kBlockWords = 32u;
 #endif
 groupshared Atomic<uint> gLeast;         // the least material not done yet
+groupshared Atomic<uint> gMost;
 groupshared Atomic<uint> gMask[8];       // the surfaces of the one at hand
 groupshared uint gFirst;                 // the first word of its points, or kNone
 
@@ -102,13 +103,30 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, entries[from + k].triangle)];
         if (look[k] != 0u) code[k] = g.tables[g.tables[1] + look[k] - 1u];
 #else
-        const Surface s = surfaceAt(surfaces, p, k);
-        look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
+        const uint index = k == 0u ? 0u : g.more.Load(int3(p, 0)) + k - 1u;
+        look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, k == 0u ? g.s.Load(int3(p, 0)).y : g.rest[index].w)];
         if (look[k] == 0u) continue;
-        if (s.index == kFirstSurface || s.index < g.room) code[k] = g.tables[g.tables[1] + look[k] - 1u];
-        else g.counts[g.tables[0]].max(s.index + 1u);  // the frame is drawn again
+        if (k == 0u || index < g.room) code[k] = g.tables[g.tables[1] + look[k] - 1u];
+        else g.counts[g.tables[0]].max(index + 1u);  // the frame is drawn again
 #endif
     }
+#ifndef VIEW_THROUGH
+    // Most groups show one surface of one material at every pixel, or nothing that wears one.
+    if (i == 0u) gLeast.store(kNone), gMost.store(0u);
+    GroupMemoryBarrierWithGroupSync();
+    gLeast.min(count > 1u ? 0u : code[0]), gMost.max(count > 1u ? kNone : code[0]);
+    GroupMemoryBarrierWithGroupSync();
+    const uint one = gLeast.load();
+    if (one == gMost.load()) {
+        if (one == kNone) return;
+        const Code c = codeOf(one);
+        if ((c.reads & kPainted) == 0u) {
+            const MaterialRun r = { materialPlace(p, 0u), kRunPoints | kWholeTile };
+            if (i == 0u) addRun(c, one, r);
+            return;
+        }
+    }
+#endif
     for (uint turn = 0u; turn < 256u; ++turn) {  // a turn for each material that the group shows
         if (i == 0u) {
             gLeast.store(kNone), gFirst = kNone;
