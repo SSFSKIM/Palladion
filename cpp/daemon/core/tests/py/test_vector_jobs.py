@@ -143,7 +143,7 @@ def test_text_is_set_in_fonts_the_daemon_has(imported):
                  '<text id="u" y="15" x="50" font-family="Noto Sans">Hi</text></svg>')
     at = by_id(p)
     assert p.nodes[at["t"]].element.text == "Hi"
-    assert [(r.code, r.name, r.text) for r in p.remarks] == [("SVG_FONT_SUBSTITUTED", "Arial", "set in Liberation Sans")]
+    assert [(r.code, r.name, r.text) for r in p.remarks] == [("SVG_FONT_SUBSTITUTED", "Arial", "set in Liberation Sans, which is as wide")]
     assert sum(n.outline is not None for n in p.nodes) == 2
 
 

@@ -42,6 +42,12 @@ OwnTimes::OwnTimes(const eval::SceneEvaluator::Impl& e) : grid_(e.grid) {
     const auto spans = e.domain_spans(grid_.frame_start(f), grid_.frame_start(f < frames ? f + 1 : f + kFar) - 1);
     for (std::size_t d = 1; d < shown_.size(); ++d) shown_[d].push_back(spans[d]);
   }
+  rests_from_.resize(shown_.size());
+  for (std::size_t d = 1; d < shown_.size(); ++d)
+    for (std::size_t f = 0; f < shown_[d].size(); ++f) {
+      const bool same = f > 0 && shown_[d][f - 1].point() && shown_[d][f].point() && shown_[d][f - 1].first == shown_[d][f].first;
+      rests_from_[d].push_back(same ? rests_from_[d][f - 1] : std::uint32_t(f));
+    }
   ever_.assign(shown_.size(), {});
   for (std::size_t d = 1; d < shown_.size(); ++d) {
     ever_[d] = shown_[d][0];
@@ -54,6 +60,13 @@ ChangesByTime OwnTimes::found() const {
   out.own.resize(shown_.size());
   out.whenever.assign(shown_.size(), 0);
   return out;
+}
+
+bool OwnTimes::rests(std::uint32_t d, std::int64_t f0, std::int64_t f1) const {
+  if (f0 == f1) return true;
+  const auto place = [&](std::int64_t f) { return std::size_t(std::clamp<std::int64_t>(f, 0, std::int64_t(shown_[d].size()) - 1)); };
+  const std::size_t a = place(std::min(f0, f1)), b = place(std::max(f0, f1));
+  return shown_[d][b].point() && rests_from_[d][b] <= a;
 }
 
 void OwnTimes::into_scene(ChangesByTime& changes) const {

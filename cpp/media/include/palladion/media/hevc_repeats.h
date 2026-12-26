@@ -33,7 +33,7 @@ enum class HevcRefusal : uint8_t {
     SeveralReferences,    // a P slice with more than one active reference picture
     LongTermReferences,
     HiddenPicture,        // a picture the decoder does not show
-    Tiles,
+    Tiles,                // without picture parameters beside them that have none, which a repeat then uses
     Extension,            // a range, multilayer, 3D, screen-content or unknown extension of a parameter set
     Layers,               // a NAL unit of another layer
     HrdParameters,        // buffer timing (in the VPS or the SPS), which inserted pictures would break
@@ -53,8 +53,8 @@ enum class HevcRefusal : uint8_t {
     OrderBits,            // the picture order field is too narrow
     OrderFollowsTime,     // `longestRun` in a stream that declares its picture order proportional to time
     PictureBuffer,        // a repeat would need a picture more than the stream's decoded picture buffer
-    Region,               // a skip slice over something else than whole rows of blocks
-    Strips,               // strips that do not make one picture (hevc_strips.h)
+    Region,               // a skip slice over something else than whole rows of the picture or of a tile
+    Cells,                // cells that do not make one picture (hevc_cells.h)
     Output,               // the callback refused an access unit
     CallOrder,            // a call outside a part
 };

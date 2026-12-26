@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 
 import pytest
 from helpers import PROJECT, Env, image, manifest, outcomes, speech, tree
@@ -529,6 +530,53 @@ def test_a_blocked_step_is_approved_by_whoever_approves_it(env):
     shutil.move(env.root / "aside", lock)
     approve(env, lock, "people/nurse/mesh")
     assert read_lock(lock).assets["people/nurse/mesh"]["approval"]["by"] == "owner"
+
+
+@pytest.mark.parametrize("into", ["a", "b"])
+def test_an_approval_that_meets_the_policys_own_write_loses_neither(env, monkeypatch, into):
+    """The policy's write goes through between the moment a person's approval found the candidate and the moment it takes it."""
+    from palladion_materializer.adapters.mock import MockAdapter
+    from palladion_materializer.adapters.recipes import Recipes
+    from palladion_materializer.blobstore.remote import DirectoryRemote
+    from palladion_materializer.core import Materializer
+
+    m, lock = env.checkout("a", manifest(*chain()))
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    theirs = lock
+    if into == "b":
+        _, theirs = env.checkout("b", manifest(*chain()))
+        shutil.copytree(lock, theirs)
+    go = env.root / "go"
+    policy = env.spawn("materialize", "--manifest", m, "--lock-dir", lock, "people/nurse/mesh", faults=f"DELIVERED:after-commit=wait:{go}")
+    until = time.monotonic() + 60
+    while not go.with_name("go.reached").exists():
+        assert policy.poll() is None and time.monotonic() < until
+        time.sleep(0.01)
+    paid = len(env.calls())
+    row = next(r for r in env.rows() if r["asset"] == "people/nurse/mesh")
+    assert row["state"] == "DELIVERED" and row["approval"] is None
+    store = BlobStore(env.home / "blobs")
+    with Materializer(home=env.home, store=store, remote=DirectoryRemote(env.remote_dir),
+                      adapters=[MockAdapter(store, env.mock_dir), Recipes(store, env.home)]) as it:
+        real = it.ledger.claim
+
+        def claim(attempt, complete):
+            go.touch()
+            out, err = policy.communicate(timeout=60)
+            assert policy.returncode == 0, out + err
+            return real(attempt, complete)
+
+        monkeypatch.setattr(it, "walk", lambda *_: None)  # it found nothing to do, before
+        monkeypatch.setattr(it.ledger, "claim", claim)
+        o = it.approve("people/nurse/mesh", row["blob"], "owner", theirs)
+    assert o.outcome == "locked", o
+    now = next(r for r in env.rows() if r["asset"] == "people/nurse/mesh")
+    assert now["state"] == "LOCKED" and json.loads(now["approval"])["by"] == "policy:on-delivery"  # what others adopt is whole
+    assert read_lock(theirs).assets["people/nurse/mesh"]["approval"]["by"] == "owner"
+    m3, third = env.checkout("c", manifest(*chain()))
+    assert outcomes(env.materialize(m3, third, "people/nurse/picture", "people/nurse/mesh"))["people/nurse/mesh"]["outcome"] == "adopted"
+    assert len(env.calls()) == paid
 
 
 def test_approving_a_thing_twice_is_no_error(env):

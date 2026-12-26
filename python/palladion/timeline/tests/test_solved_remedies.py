@@ -18,11 +18,14 @@ import pytest
 from palladion.timeline import owners as O
 
 from . import base_outcomes as B
-from .test_owners import _by_hand
 
 ROOT = Path(__file__).resolve().parents[4]
 _sources = cache(B.sources)  # immutable source strings and leaf names; each compile gets a fresh namespace
 MOVED = json.loads(Path(__file__).with_name("base_outcomes.json").read_text())["outcomes"]
+
+# own0833 goes on with a FadeTransform of what a FadeIn changes beside it
+LATER_0833 = ("DiagnosticError", "<own0833>:23: PROPERTY_CONFLICT: FadeIn(...) changes the opacity of Square 'x0' while "
+              "FadeTransform(...) (line 22) changes the object into another")
 
 # (case, remedy, [(written, rewritten), ...] as the refusal's text words it, and the outcome after it:
 # None where it builds, else the later refusal's class and the start of its text)
@@ -35,21 +38,12 @@ EDITS = [
      ("ModelStopped", "")),
     ("own0581", "write the members in a Sequential", [("i_a15 = Succession(", "i_a15 = Sequential(")],
      ("ModelStopped", "")),
-    # the TransformFromCopy into x1 plays beside the LaggedStart that fades x1 out; past it, the last
-    # ReplacementTransform of x0 plays beside the FadeIn of g1, which holds x0 (the same check, another item)
-    ("own0503", "fade before the morph",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a5, i_a6,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
-    ("own0503", "fade the result after it",
-     [("i_a3 = LaggedStart(i_a4, i_a5)", "i_a3 = LaggedStart(i_a4)"),
-      ("s.timeline = Sequential(i_a6,", "s.timeline = Sequential(i_a6, i_a5,")],
-     ("NotImplementedError", "ReplacementTransform at <own0503>:30: FadeIn changes its source's opacity while it plays")),
+    # the LaggedStart fades g0 into t5 and, before that ends, x1 and g1 (which hold the same x0) out
+    ("own0503", "a Succession to play them in turn", [("i_a9 = LaggedStart(", "i_a9 = Succession(")], None),
     # the ReplacementTransform of g0 plays beside the group that fades its member x0 out and in
-    ("own0833", "fade before the morph",
-     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a5, i_a6,")], None),
-    ("own0833", "fade the result after it",
-     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], None),
+    ("own0833", "write Transform there", [("i_a6 = ReplacementTransform(", "i_a6 = Transform(")], LATER_0833),
+    ("own0833", "start the fade after it",
+     [("s.timeline = Sequential(Parallel(i_a5, i_a6),", "s.timeline = Sequential(i_a6, i_a5,")], LATER_0833),
 ]
 
 
@@ -89,42 +83,24 @@ def test_a_remedy_as_worded_gets_past_its_refusal(monkeypatch, needs_solver, nam
         assert type(err).__name__ == code[0] and str(err).startswith(code[1]), f"{type(err).__name__}: {err}"
 
 
-def test_the_owner_refusal_satisfied_by_hand_gets_past_it(monkeypatch, needs_solver, pld_ir) -> None:
-    """Two branches try to replace x1 at the same cut. Playing the branch
-    that brings x1 back first resolves it; the opposite order exposes a
-    changed collection whose new membership can be named explicitly."""
+def test_two_replacements_of_one_source_build_in_either_order(monkeypatch, needs_solver, pld_ir) -> None:
+    """Two branches try to replace x1 at the same cut. Played one after the other, in either order,
+    each goes from what is there, and so does the replacement of their group after them."""
     name = "own0843"
     source = _sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
     assert isinstance(err, O.OwnerRefused) and err.kind == "unresolved"
     assert "same source" in str(err) and "Sequential" in str(err), str(err)
     assert _recorded(err) == MOVED[name]
-
-    pair = "Parallel(i_a4, i_a5)"
-    _package(monkeypatch, name, source.replace(pair, "i_a4, i_a5"), pld_ir)
-    source = source.replace(pair, "i_a5, i_a4")
-    met = []
-    for _ in range(3):
-        err, ns = _run(monkeypatch, name, source)
-        if type(err) is not O.OwnerRefused or err.kind != "ordered":
-            break  # built, or a later refusal of another kind
-        met.append(err)
-        handle = next(k for k, v in ns.items() if v is err.item)
-        line = re.search(rf"^{handle} = (.*)$", source, re.M)
-        source = source.replace(line.group(0), f"{handle} = {_by_hand(line.group(1), err, ns)}")
-    else:
-        pytest.fail(f"{name}: still refused after three owners written by hand: {met[-1]}")
-    assert met and err is None, str(err)
+    for order in ("i_a4, i_a5", "i_a5, i_a4"):
+        _package(monkeypatch, name, source.replace("Parallel(i_a4, i_a5)", order), pld_ir)
 
 
-# Group numbers in the recorded scripts, not line numbers. Four scripts also
-# have conflicting Parallels outside the group (already rejected by the
-# engine on trunk). Separate those too: a valid wire alone isn't a remedy.
-CONFLICTS = {
-    "gen0204": (8,), "gen0309": (3,), "own0063": (5,), "own0152": (8,),
-    "own0183": (5,), "own0311": (3, 10), "own0432": (7,), "own0434": (4,), "own0558": (5,),
-    "own0750": (3,), "own0775": (6, 9), "own0784": (3,),
-}
+# Scripts in which two animations change one opacity at a time, and in which one of the two changes the object into
+# another; of these, the group's number in the recorded script, not a line's. Some also have such Parallels outside the
+# group: separate those too, as a valid wire alone isn't a remedy.
+OVERLAPPING = ["own0063", "own0152", "own0183", "own0311", "own0432", "own0750", "own0784"]
+CONFLICTS = {"gen0204": (8,), "gen0309": (3,), "own0434": (4,), "own0558": (5,), "own0775": (6, 9)}
 
 
 def _package(monkeypatch, name, source, pld_ir):
@@ -136,15 +112,20 @@ def _package(monkeypatch, name, source, pld_ir):
     assert built.returncode == 0, built.stderr
 
 
+@pytest.mark.parametrize("name", OVERLAPPING)
+def test_writers_of_one_property_that_overlap_build_a_package(monkeypatch, needs_solver, name, pld_ir):
+    _package(monkeypatch, name, _sources()[name]["source"], pld_ir)
+
+
 @pytest.mark.parametrize("name", CONFLICTS)
 def test_separating_conflicting_writers_builds_a_package(monkeypatch, needs_solver, name, pld_ir):
     source = _sources()[name]["source"]
     err, _ = _run(monkeypatch, name, source)
-    assert getattr(err, "code", None) == "PROPERTY_CONFLICT" and "Succession" in str(err), str(err)
+    assert getattr(err, "code", None) == "PROPERTY_CONFLICT" and "changes the object into another" in str(err), str(err)
     for n in CONFLICTS[name]:
         source, count = re.subn(rf"i_a{n} = (?:LaggedStart|AnimationGroup)\(", f"i_a{n} = Succession(", source)
         assert count == 1
-    if name in {"gen0204", "own0311", "own0434", "own0775"}:
+    if name in {"gen0204", "own0434", "own0775"}:
         source = source.replace("Parallel(", "Sequential(")
     _package(monkeypatch, name, source, pld_ir)
 

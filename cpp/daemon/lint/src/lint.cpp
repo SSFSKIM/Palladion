@@ -233,9 +233,11 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     if (!flat(n)) continue;
     const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
     if (std::max(fill, stroke) < kReadable) continue;
-    if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
-    if (e.text[i] >= 0) {
-      Text& t = texts[std::uint32_t(e.text[i])];
+    const Elements::Shape is = e.shape_of(i, s);
+    const std::int32_t text = e.text[is.node];
+    if (text >= 0 && is.changing) continue;  // on its way: letters of nothing yet
+    if (text >= 0) {
+      Text& t = texts[std::uint32_t(text)];
       const double half = half_stroke(n);
       for (Contour& c : ink.outline(s, i)) {
         t.box.add(c.box);
@@ -408,8 +410,8 @@ class Unresolved {
   std::map<std::uint32_t, std::map<std::int64_t, eval::IncompleteDraw>> refused_;
 };
 
-// In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
-// on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
+// In a narrated scene, where the picture stands still and nobody speaks. What a shader of the scene's own
+// draws may move meanwhile: the silence is told all the same, and that. The hold the film closes on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
 void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::ScenePackage& pkg = *package.package();
   const eval::FrameGrid& grid = evaluator.grid();
@@ -429,7 +431,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   busy.emplace_back(end, end);
   std::sort(busy.begin(), busy.end());
 
-  auto report = [&](std::int64_t from, std::int64_t to) {
+  auto report = [&](std::int64_t from, std::int64_t to, bool shaders) {
     if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
     const S::Clip* before = nullptr;
     const S::Track* on = nullptr;
@@ -441,8 +443,9 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
           for (const S::Clip* k : *t->clips())
             if (const std::int64_t e = solved.Get(k->interval())->end(); e < last && e > latest) latest = e, before = k, on = t;
     ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
-                                        "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
-                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
+                                        std::string(shaders ? "no word is spoken and nothing changes but what a shader draws for "
+                                                            : "nothing on screen changes and no word is spoken for ") + seconds(eval::FrameGrid::seconds(to - from)) +
+                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")" + speech.around(from, to));
     d.time_start = from, d.time_end = to;
     d.measured = eval::FrameGrid::seconds(to - from), d.threshold = kDeadAir;
     if (!before) return;
@@ -458,7 +461,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   for (const auto& [a, b] : busy) {
     if (const std::int64_t to = std::min(a, end); eval::FrameGrid::seconds(to - from) >= kDeadAir)
       for (const Stretch& s : stills(package, evaluator, {grid.frame_at(from), grid.frame_at(to - 1)}, kDeadAir))
-        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)));
+        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)), s.shaders);
     from = std::max(from, b);
   }
 }
@@ -468,8 +471,8 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size() || evaluator.duration() <= 0) return;
-  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(*package.package(), grid);
   const std::int64_t frames = evaluator.duration();
   Box frame;
   frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);
@@ -603,6 +606,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     bool painted = false, drawn = false, reached = false, helper = false;
     std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
   };
+  // The drawing under a point of light is what stands for it in a scene without a camera, and is drawn in no other.
+  const bool deep = std::any_of(e.nodes.begin(), e.nodes.end(), [](const S::Node* n) { return n->kind_type() == S::NodeKind::Camera; });
+  auto stands_in = [&](const S::Node& n) {
+    const S::Density* of = deep && n.parent() >= 0 ? e.nodes[std::size_t(n.parent())]->kind_as_Density() : nullptr;
+    return of && of->kind() == S::DensityKind::Point;
+  };
   auto by_line = [&] {
     std::map<std::uint32_t, Line> lines;  // by the first node of each
     for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
@@ -610,7 +619,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
                            n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
                            n.kind_type() == S::NodeKind::Surface;
-      if (!has_ink || seen.shown[line[i]]) continue;
+      if (!has_ink || seen.shown[line[i]] || stands_in(n)) continue;
       Line& l = lines[line[i]];
       if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
       l.count = e.whole[i] >= 0 ? 1 : l.count + 1;

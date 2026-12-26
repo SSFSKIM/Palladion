@@ -20,7 +20,7 @@ namespace palladion::eval {
 /// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// A Path2D or Glyph declares how to trim its source. Only a Path2D may have a dash.
+/// How a node trims and dashes one of its sources: a Glyph's item has no dash.
 struct PathOpsSpec {
   schema::TrimMode mode = schema::TrimMode::Proportion;
   const schema::Dash* dash = nullptr;
@@ -51,11 +51,9 @@ struct PathOpsPrep {
   };
   std::vector<PreparedSource> sources;
 };
+/// Its dash checked (PACKAGE_INVALID), then prepared.
 bool prepare_path_ops(const PathOpsSpec& spec, const schema::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
-/// A Path2D's: its dash checked (PACKAGE_INVALID), then the spec of its trim mode and dash.
-bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+                      const std::string& node_name, ir::Diagnostics& diagnostics);
 /// Makes, after prepare_path_ops, the spline (and the arc lengths the operations read) of `source`, a
 /// path the evaluator holds for its life (a path resource's points; a SampledCurve's, or an ExprPath's
 /// realized once at prepare): apply_path_ops given that object cuts it without making them again at

@@ -39,6 +39,16 @@ def _runs_a_film() -> bool:
         return False
 
 
+if "numpy" not in _sys.modules and "OPENBLAS_THREAD_TIMEOUT" not in _os.environ:
+    # As numpy loads, its OpenBLAS starts a thread for each processor, and each of them spins for 2**26 cycles before it
+    # sleeps: a second of processor time in all on 64, taken from the scene that is being built. After 2**20 the next
+    # product of large arrays still finds them awake. It reads this once; the script's environment is as it was.
+    _os.environ["OPENBLAS_THREAD_TIMEOUT"] = "20"
+    try:
+        import numpy as _numpy  # noqa: F401
+    finally:
+        del _os.environ["OPENBLAS_THREAD_TIMEOUT"]
+
 if _runs_a_film():  # before the rest of this import, which it runs beside
     from palladion import copies as _copies
 

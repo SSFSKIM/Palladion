@@ -6,8 +6,6 @@
 namespace palladion::reference::mix {
 namespace {
 
-double decode(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
-double encode(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 // Björn Ottosson's OKLab, from linear sRGB.
 std::array<double, 3> to_oklab(std::array<double, 3> c) {
   const double l = std::cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]);
