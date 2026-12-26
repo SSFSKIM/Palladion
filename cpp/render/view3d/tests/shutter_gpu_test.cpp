@@ -686,7 +686,9 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A spark: a lamp half a pixel wide before nothing.
+// A spark: a lamp half a pixel wide before nothing. Of the codes that are left most are the views', which have four samples in a pixel and so one or two
+// of the lamp, and the last pixel of its streak, which none of their samples reaches. `resting` is as `full` up
+// to 1 px and as `none` from 2 px on.
 TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -695,7 +697,9 @@ TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   set(draw);
   const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
   const U described = draw.two_moments ? 2 : 8;
-  for (const float way : {.5f, 1.f, 2.f, 6.f, 20.f}) {
+  struct Case { float way; double full, resting, none; };  // the bounds, codes
+  constexpr Case kCases[] = {{.5f, 12, 12, 12}, {1, 8.5, 8.5, 24}, {2, 12.5, 24, 24}, {6, 27, 36.5, 36.5}, {20, 14, 19, 19}};
+  for (const auto& [way, full, resting, none] : kCases) {
     const Crossing c{.5f, way, Crossing::Black};
     for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {
       draw.places = places;
@@ -703,6 +707,7 @@ TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
       std::printf("[shutter] a spark %4.1f px on, places %s: %5.2f codes off its places' pictures, %5.1f at most, %+5.2f in all\n", double(way),
                   schema::EnumNameMovingPlaces(places), ours.mean, ours.most, ours.light);
       std::fflush(stdout);
+      EXPECT_LT(ours.mean, places == schema::MovingPlaces::full ? full : places == schema::MovingPlaces::resting ? resting : none);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
