@@ -380,6 +380,52 @@ P.run(scene)
 - Drawings at a distance and 3D solids do not share a scene yet.
 - **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them, and a drawing that lies in the world by `P.InWorld` takes no blur either. Put a picture that is soft already behind them, on a thin wall: `P.Box(16, .1, 9, color=P.ImagePaint("soft.png"))`.
 
+### Grounds to stand on, walls, a door that opens
+
+Draw a floor from above, as a plan, and `lay_flat` puts it into perspective under the camera. People, lamps and shadows take their places on it by the plan's own coordinates, and all are as large as they were drawn, one unit for one:
+
+```python
+import palladion as P
+
+NIGHT, SEA, WOOD, IRON, GLOW, COAT = "#22305c", "#16203f", "#7a5a48", "#0b0f1f", "#ffd58a", "#c8443c"
+
+def cut(shape, color, opacity=1):
+    return shape.set_fill(color, opacity).set_stroke(width=0)
+
+def lamp():
+    post = cut(P.Rectangle(width=.09, height=2.6), IRON)
+    light = P.VGroup(*(cut(P.Circle(r), GLOW, o) for r, o in ((.55, .12), (.32, .2), (.13, 1))))
+    return P.VGroup(post, light.next_to(post, P.UP, buff=-.55))
+
+scene = P.Scene()
+camera = scene.camera
+sky = cut(P.Rectangle(width=30, height=16), NIGHT).at_distance(400)
+moon = cut(P.Circle(.5), "#fff3c4").move_to((-2.6, 1.6, 0)).at_distance(390)
+sea = cut(P.Rectangle(width=400, height=400), SEA).lay_flat(below=2.4)
+jetty = P.VGroup(*(cut(P.Rectangle(width=3, height=.5), WOOD).shift((0, .56 * k, 0)) for k in range(90))).lay_flat(below=1.6, near=1)
+lamps, pools = P.VGroup(), P.VGroup()
+for k in range(8):
+    place = (1.35 * (-1) ** k, 4 + 5 * k)
+    lamps.add(lamp().stand_on(jetty, at=place))
+    pools.add(*(cut(P.Circle(r), GLOW, .13).move_to((*place, 0)) for r in (.5, .9, 1.3)))
+pools.lay_on(jetty)
+girl = P.VGroup(cut(P.Triangle().stretch_to_fit_width(.6).stretch_to_fit_height(1), COAT), cut(P.Circle(.17), IRON).shift((0, .62, 0)))
+girl.stand_on(jetty, at=(.3, 6))
+boat = cut(P.Polygon((-2, 0, 0), (2, 0, 0), (1.5, -.7, 0), (-1.5, -.7, 0)), IRON)
+boat.stand_on(P.Ground(below=2.4), at=(6, 22)).rotate(35 * P.DEGREES, axis=P.UP)
+
+scene.add(sky, moon, sea, jetty, pools, boat, lamps, girl)
+scene.play(camera.animate.travel(14), girl.animate.stand_on(jetty, at=(-.2, 30)), run_time=6)
+P.run(scene)
+```
+
+- **`plan.lay_flat(below=1.6)`** is a floor 1.6 under the eye, its lower edge where the camera first stands (`near=2`: 2 ahead of it) and its up leading away; `above=3` is a ceiling. **`cover.lay_on(floor)`** is a plan drawn in the floor's coordinates: a shadow, a puddle, a path. Both keep their coordinates and may lie down after the camera is placed or before.
+- **`boy.stand_on(floor, at=(3, 12))`** stands him upright at that place of the plan, on the middle of his lower edge or on `foot=`; `above=2` is a bird. He walks by `boy.animate.stand_on(floor, at=(5, 20))`. **`P.Ground(below=1.6)`** is a ground without a drawing: there `at` is how far to the right and how far ahead.
+- **What is painted in perspective already stays as it is painted**: say how far away its edges are, and it moves rightly with the camera: `houses.at_distance(left=6, right=60)` is a wall, `road.at_distance(bottom=3, top=80)` a road, `water.at_distance(below=2)` a level floor whose horizon is the camera's, `shadow.at_distance(on=water)` lies on it, and `girl.stand_on(water)` stands where she is painted.
+- **A card turns in the world**: `door.at_distance(12)`, then `door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT)` opens it. Without a distance the same words squash the drawing, as they always did.
+- **`floor.point_at((3, 12))`** is where a place of a plan is seen, for a label, an arrow or `camera.focus`.
+- On a floor, a wall or a turned card only fills and strokes of one colour are drawn yet; a picture, a gradient or a glow there is refused at its line. What stands upright may have them all.
+
 ## A scene in 3D
 
 Give a scene a solid, a surface or axes in space and it is seen in 3D, lit, from a camera that stands above and to one side. Heights are z (`P.OUT`), x runs to the right and y away. Here discs fill the solid that a curve sweeps about an axis:
@@ -1104,6 +1150,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | put the 3D camera at a place, or fly it | `scene.camera.at = (0, -10, 2)`; `scene.camera.animate.set(at=(4, -6, 3), look_at=clock)`; Manim's `gamma`: `scene.camera.roll = 10*P.DEGREES` |
 | hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`; after a play it holds from that line on, where it is seen, until `title.unfix_from_frame()`; axes hold what they draw too |
 | give a drawn scene depth, focus and a moving camera | `hills.at_distance(60)`, `scene.camera.animate.travel(8).set(focus=girl)`: [above](#a-drawn-scene-with-depth) |
+| lay a floor, stand people on it, open a door in a drawn scene | `floor.lay_flat(below=1.6)`, `boy.stand_on(floor, at=(3, 12))`: [grounds](#grounds-to-stand-on-walls-a-door-that-opens) |
 | know the frame | `P.config.frame_width`, `P.config.frame_height`: 14.2 by 8 |
 | **Values** | |
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
