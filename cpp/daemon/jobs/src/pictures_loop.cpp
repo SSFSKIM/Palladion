@@ -24,11 +24,14 @@ namespace loop = palladion::render::loop;
 namespace source = palladion::render::source;
 using namespace std::chrono_literals;
 
+bool shows_lens(const dl::PackageFrames& p) { return p.evaluator().draws_3d() && opens_lens(*p.container().package()); }
+
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
       : mixed_(a.mixed), blobs_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
-        by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
+        by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps,
+            {.opens_lens = shows_lens(a.package) || std::ranges::any_of(a.packages, [](const auto& p) { return shows_lens(*p); })}) {
     if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});

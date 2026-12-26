@@ -259,7 +259,7 @@ void register_surfaces_kind(Registry& r) {
   };
   const auto words = [](const char* name, U bytes) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, bytes}; };
   require(r.add_form({kOpenForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint)}, "", false}, &error));
-  require(r.add_form({kLensOpenForm, {words("tiles", 4), words("edges", 16)}, "", false}, &error));
+  require(r.add_form({kLensOpenForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), words("edges", 16)}, "", false}, &error));
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
@@ -287,7 +287,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
                  gpu::ComputePipelineDesc{x.modules[2], "csFindSurfaces", "surfaces.find"}};
   if (wide) i.forms.inputs.push_back({kOpenForm, kShutterForm, kLensOpenForm}), x.modules.push_back(shaders::view_open());
   if (leaves_out(of)) {
-    i.forms.inputs.push_back({kOpenForm, kShutterForm});
+    i.forms.inputs.push_back({kOpenForm, kShutterForm, kLensOpenForm});
     x.modules[1] = of == Of::Under ? shaders::view_ids_under() : shaders::view_ids_behind();
     x.pipelines[1] = of == Of::Under ? id_step::under_pipeline("surfaces.under") : id_step::behind_pipeline("surfaces.behind");
   }

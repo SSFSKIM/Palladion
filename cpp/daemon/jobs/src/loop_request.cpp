@@ -154,15 +154,17 @@ std::string overlay_of(const W::RenderSettings* s) {
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
-LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
+LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s, bool lens) {
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
+  if (what == LoopRequest::For::Openings) return {.two_views = lens, .one_view = lens};
   const std::string asked = s && s->blur_views() ? s->blur_views()->str() : "";
   const ir::BlurViewsName* const views = asked.empty() ? &ir::kBlurViews[0] : ir::blur_views_of(asked);
   if (!views) throw JobError("no blur views \"" + asked.substr(0, 40) + "\": " + std::string(ir::kBlurViewsNames));
-  const bool one = views->id == ir::BlurViews::one;
+  if (lens && views->id == ir::BlurViews::two && !asked.empty()) throw JobError("--blur-views two: a camera of it has its lens open, and what is out of focus is worked out of one view of each frame");
+  const bool one = lens || views->id == ir::BlurViews::one;
   if (s && s->shutter_angle()) return {.two_views = true, .one_view = one};
   const bool film = what == LoopRequest::For::Video && finished(s);
-  return {.two_views = film, .only_3d = film, .one_view = film && one};
+  return {.two_views = film || lens, .only_3d = film, .one_view = (film && one) || lens};
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
@@ -400,10 +402,10 @@ T& timed(Laps* laps, const char* part, T& made) {
 }  // namespace
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
-                         bool draws_3d)
+                         Shows shows)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how))),
-      laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
+      how(blur_of(*g.device, what, settings, shows.opens_lens)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how))),
+      laps_(laps), what_(what), shows_(shows), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -419,10 +421,11 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 namespace {
 // How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it a picture that is
 // itself the product, one of a master preset, has them by area, and one drawn to look at a film shows what the film does. A video has not: on an L4 at 1080p areas take .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
-// There those kinds are left out, and none of their kernels made.
-void set_edges(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+// There those kinds are left out, and none of their kernels made. A frame seen through an open lens has them whatever it is drawn for:
+// an edge out of focus is drawn out over many pixels, and so is each step of it.
+void set_edges(schema::PresetT& p, const W::RenderSettings* s, bool video, bool lens) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
-  ir::Edges edges = !video && finished(s) ? ir::Edges::every : ir::Edges::samples;
+  ir::Edges edges = lens || (!video && finished(s)) ? ir::Edges::every : ir::Edges::samples;
   if (!asked.empty()) {
     const ir::EdgesName* const named = ir::edges_of(asked);
     if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));
@@ -453,7 +456,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_look(*p.settings, settings);
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
-      set_edges(p, settings, what_ == For::Video);
+      set_edges(p, settings, what_ == For::Video, shows_.opens_lens);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
@@ -461,7 +464,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 }
 
 std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(bool world) const {
-  if (!how.only_3d || draws_3d_) {
+  if (!how.only_3d || shows_.draws_3d) {
     Drawing& all = world ? drawing_of(g, overlay_of(settings), how, true) : drawing;
     return pipelines_for(g, all, world ? *preset_on(*all.plain) : *preset);
   }
@@ -476,7 +479,7 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
   std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
     try {
       const JobRequest q{"the first job", roots, {}, {}, id};
-      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures).warm();
+      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures, nullptr, {}).warm();
     } catch (const std::exception&) {
     }
     end_at_once(false);  // a device that is open has said so for itself
@@ -535,7 +538,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), {}, world).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !shows_.draws_3d ? preset_on(*with(drawing_of(g, overlay_of(settings), {}, world).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
@@ -624,7 +627,7 @@ LoopRequest::~LoopRequest() {
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 std::uint32_t LoopRequest::window() const {
   constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+  return how.two_views && (!how.only_3d || shows_.draws_3d) ? std::min(kBlurred, widest_window()) : widest_window();
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,

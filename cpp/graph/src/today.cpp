@@ -466,7 +466,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (behind) {
       Params past = what(first);
       past.push_back(Value::f32(*roots.behind));
-      const NodeRef next = b.add("engine.surfaces.behind.wide", std::move(past), {surfaces, {opened ? *opened : need}, {need}});
+      const NodeRef next = b.add("engine.surfaces.behind.wide", std::move(past), {surfaces, {opened ? *opened : need}, {opened ? *opened : need}});
       below.push_back(Input::of(next));
       lights.push_back(lit(next, first));
     }

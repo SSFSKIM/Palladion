@@ -119,9 +119,11 @@ struct LoopGpu {
 class LoopRequest {
  public:
   enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur
-  // `job` opens the messages. What is given outlives the request. `draws_3d`: whether a package of it does
-  // (PackageFacts), which decides only what it waits for.
-  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr, bool draws_3d = true);
+  // What its packages are known to show, of PackageFacts. `draws_3d` decides only what it waits for; `opens_lens`, how a frame's motion is
+  // drawn: what is out of focus is worked out of one view of it, and of what each surface has of a pixel.
+  struct Shows { bool draws_3d = true, opens_lens = false; };
+  // `job` opens the messages. What is given outlives the request.
+  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps*, Shows);
 
   const JobRequest& q;
   const char* const job;
@@ -189,7 +191,7 @@ class LoopRequest {
   std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
   Laps* const laps_;
   const For what_;
-  const bool draws_3d_;
+  const Shows shows_;
   const std::uint64_t errors_;
 };
 

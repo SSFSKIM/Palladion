@@ -88,6 +88,7 @@ struct PackageFacts {
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  bool opens_lens = false;                // opens_lens below
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
@@ -102,6 +103,8 @@ std::string loop_only(const schema::ScenePackage&);
 // elsewhere; or a fill, or a sky or an environment that casts or stands beside one, which arrive whole where nothing can be
 // asked what it blocks.
 std::string lamp_that_casts(const schema::ScenePackage&);
+// Whether a camera of the package may have its lens open: it states an aperture other than 0, computes one or has it animated.
+bool opens_lens(const schema::ScenePackage&);
 // Of what a package is the loop's alone here, "" where it is not. The one place that decides it for shadows, which the loop
 // draws only on a device that traces rays, and `traces_rays` is asked only of a package that has some. There the loop draws
 // it by default on every platform, and what it refuses of it stops: the present renderer would leave the shadows out. Any

@@ -432,6 +432,24 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
   return {};
 }
 
+bool opens_lens(const schema::ScenePackage& package) {
+  const auto* comp = package.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (!nodes) return false;
+  const auto camera = [&](std::uint32_t i) { return i < nodes->size() && nodes->Get(i)->kind_as_Camera(); };
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* has = camera(i) ? nodes->Get(i)->properties() : nullptr)
+      for (const schema::Property* p : *has)
+        if (p->id() == schema::PropertyId::Aperture) {
+          const schema::Constant* c = p->value_as_Constant();
+          if (!c || !c->values() || c->values()->size() != 1 || c->values()->Get(0) != 0) return true;
+        }
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* t : *tracks)
+      if (t->property() == schema::PropertyId::Aperture && t->clips() && t->clips()->size() && camera(t->node())) return true;
+  return false;
+}
+
 std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
   if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
   return f.casts + ", which only the frame loop draws";
@@ -491,7 +509,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d()};
+                   package.evaluator().draws_3d(), package.evaluator().draws_3d() && opens_lens(scene)};
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);
