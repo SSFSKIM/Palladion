@@ -63,7 +63,7 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	f8a5950b59b1840c2e0a0cc8627e0a91
+frame_snapshot.cpp	9765ed291c8c655363fe4266ea911b90
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame

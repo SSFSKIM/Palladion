@@ -76,4 +76,4 @@
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 version = 72
-fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"
+fingerprint = "9cf8e86eb1235145553a6130922fd26b3b2afa75c391ab5da1b8b7bfcb29ede7"
