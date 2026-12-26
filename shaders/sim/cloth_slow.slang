@@ -27,6 +27,23 @@ void clothBodies(uint i : SV_DispatchThreadID) {
     G.X[v] = to(a), G.S0[v] = s, G.S1[v] = s;
 }
 
+// How a hold's space turns and swells in this period, as the straight ways of its points say. So what touches a body at one place is
+// told how fast the body would go at another.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothSwing(uint h : SV_DispatchThreadID) {
+    if (h >= G.holdN) return;
+    const float3 a = heldAt(h, float3(0), P.a.y), b = heldAt(h, float3(0), P.a.z);
+    float3 now[3], fast[3];  // the space's axes in the middle of the period, and how they change
+    for (int k = 0; k < 3; k++) {
+        const float3 e = float3(k == 0, k == 1, k == 2), p = heldAt(h, e, P.a.y) - a, q = heldAt(h, e, P.a.z) - b;
+        now[k] = .5 * (p + q), fast[k] = (q - p) / P.a.w;
+    }
+    const float3 r0 = cross(now[1], now[2]), r1 = cross(now[2], now[0]), r2 = cross(now[0], now[1]);
+    const float det = dot(now[0], r0), one = abs(det) > 1e-12 ? 1 / det : 0;
+    for (int k = 0; k < 9; k++) G.swing[9 * h + k] = one * (fast[0][k / 3] * r0[k % 3] + fast[1][k / 3] * r1[k % 3] + fast[2][k / 3] * r2[k % 3]);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothPins(uint i : SV_DispatchThreadID) {

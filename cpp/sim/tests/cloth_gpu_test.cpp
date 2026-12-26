@@ -250,6 +250,83 @@ TEST(Cloth, ItLiesOverATableAndOnTheFloorAndIsLifted) {
   EXPECT_GT(low, .001);
 }
 
+// A skirt of wool on a ring over a pole, which spin up together faster than it can follow: it wraps round the pole and is wrung.
+// It stays outside of the pole, and goes round it once at every height.
+TEST(Cloth, ASkirtWrungRoundAPoleStaysOutsideOfIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  constexpr std::uint32_t kStill = 48, kUp = 144, kSides = 24, kLong = 210;  // 2.5 turns
+  constexpr double kTurn = 2 * 3.14159265358979, kSpacing = .04, kPole = .09, kRing = .15;
+  Cloth c = flag(6, 6, kSpacing, kLong);
+  c.fabric = {.25, 1200, 1000, 60, 1.6e-5, 1.2e-5, .35, .003};  // wool
+  c.pins.clear();
+  ClothPin ring;
+  const auto number = [&](std::uint32_t x, std::uint32_t y) { return 64 * (y / 8 * 6 + x / 8) + 8 * (y % 8) + x % 8; };
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) c.mesh.start[v] = {float(c.mesh.start[v][0] - 23.5 * kSpacing), float(c.mesh.start[v][2] - 23.5 * kSpacing), 1.02f};
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v)
+    if (std::hypot(c.mesh.start[v][0], c.mesh.start[v][1]) < kRing) ring.points.push_back(v), ring.at.push_back(c.mesh.start[v]);
+  c.pins = {ring};
+  ClothBody pole;
+  for (std::uint32_t k = 0; k < kSides; ++k) {
+    const double a = kTurn * k / kSides;
+    pole.points.push_back({float(kPole * std::cos(a)), float(kPole * std::sin(a)), -1.f}), pole.points.push_back({float(kPole * std::cos(a)), float(kPole * std::sin(a)), .975f});
+  }
+  pole.points.push_back({0, 0, -1}), pole.points.push_back({0, 0, .975f});
+  for (std::uint32_t k = 0; k < kSides; ++k) {
+    const std::uint32_t a = 2 * k, b = 2 * ((k + 1) % kSides);
+    pole.faces.push_back({a, b, a + 1}), pole.faces.push_back({b, b + 1, a + 1}), pole.faces.push_back({b, a, 2 * kSides}), pole.faces.push_back({a + 1, b + 1, 2 * kSides + 1});
+  }
+  c.bodies = {pole};
+  const auto turned = [](std::uint32_t n) {  // how far, and how fast
+    const double t = std::max(0., (double(n) - kStill) / 60), up = kUp / 60.;
+    return t < up ? std::array{kTurn * 2 * (t / up) * (t / up), kTurn * 4 * t / (up * up)} : std::array{kTurn * (2 + 4 / up * (t - up)), kTurn * 4 / up};
+  };
+  const auto plan = cloth_plan(c, [&](std::uint32_t n) {
+    ClothGiven g;
+    const auto rows = [&](std::uint32_t k) { const double a = turned(k)[0]; return std::array<float, 12>{float(std::cos(a)), float(-std::sin(a)), 0, 0, float(std::sin(a)), float(std::cos(a)), 0, 0, 0, 0, 1, 0}; };
+    const auto rates = [&](std::uint32_t k) { const auto [a, w] = turned(k); return std::array<float, 12>{float(-w * std::sin(a)), float(-w * std::cos(a)), 0, 0, float(w * std::cos(a)), float(-w * std::sin(a)), 0, 0, 0, 0, 0, 0}; };
+    const ClothHold h{rows(n - 1), rates(n - 1), rows(n), rates(n), 1};
+    g.holds = {h, h};
+    return g;
+  });
+  const Folder f;
+  const Progress p = go(f.at, *plan, *d);
+  EXPECT_TRUE(p.whole);
+  EXPECT_EQ(d->errorCount(), 0u) << told(*d);
+  const auto all = drawn(f.at, *plan);
+  double most = 0;
+  int many = 0;
+  for (std::uint32_t n = 0; n < all.size(); n += 10) {
+    const auto q = points(f.at, all[n]);
+    double in = 0;
+    int inside = 0, loops = 0;
+    for (const ir::ShapePoint& v : q)
+      if (v.place[2] < .97) {
+        const double deep = kPole * std::cos(kTurn / 2 / kSides) - std::hypot(v.place[0], v.place[1]);
+        in = std::max(in, deep), inside += deep > 0;
+      }
+    for (std::uint32_t r = 5; r < 24; r += 3) {  // the squares of threads round the middle
+      double sum = 0;
+      std::vector<std::uint32_t> way;
+      const std::uint32_t lo = 23 - r, hi = 24 + r;
+      for (std::uint32_t k = lo; k < hi; ++k) way.push_back(number(k, lo));
+      for (std::uint32_t k = lo; k < hi; ++k) way.push_back(number(hi, k));
+      for (std::uint32_t k = hi; k > lo; --k) way.push_back(number(k, hi));
+      for (std::uint32_t k = hi; k > lo; --k) way.push_back(number(lo, k));
+      for (std::size_t k = 0; k < way.size(); ++k) {
+        const auto &a = q[way[k]].place, &b = q[way[(k + 1) % way.size()]].place;
+        sum += std::atan2(double(a[0]) * b[1] - double(a[1]) * b[0], double(a[0]) * b[0] + double(a[1]) * b[1]);
+      }
+      const int times = int(std::lround(sum / kTurn));
+      loops += times != 1;
+    }
+    EXPECT_EQ(loops, 0) << n;
+    most = std::max(most, in), many = std::max(many, inside);
+  }
+  std::printf("wrung round the pole %.1f turns: at most %d points in it, %.1f mm deep\n", turned(kLong)[0] / kTurn, many, 1000 * most);
+  EXPECT_LT(many, 5);  // of 2304; they come out again
+  EXPECT_LT(most, .003);
+}
+
 // As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
 // one it stands out. Were each fold to meet the whole wind, it would fly in both.
 TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {

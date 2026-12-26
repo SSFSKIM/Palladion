@@ -40,14 +40,15 @@ struct Scene {
     V3* push;         // what a period keeps: gravity, air
     float* w;         // 1 / mass, 0 of what is held
     V3* from;         // where in u each cloth point began the period
-    uint* room;       // two a cloth point: how far the nearest thing is from what the point belongs to, in millionths of the gap and a few more, of what is very near or a body, and of the rest
+    uint* room;       // two a cloth point: how far the nearest body is from what the point belongs to, in millionths of the gap and a few more, and how far other cloth
     uint* pairs;      // two a pair of tiles
     uint* table;      // where each pair of the last period lies: a hash of its four points gives its number + 1
     Box* boxes;
     Lump* lumps;
     Rope* rope;       // of each cloth point
     int* crowd;       // twelve a cube of space, in millionths of a side of it: how much cloth lies there and which way it faces, a symmetric 3 x 3 of areas times normals twice; the sum of areas times normals; that of areas times speeds, a tenth as finely
-    int* ride;        // four a cloth point: how what is very near and bodies go together with it, each as much as it is near, and how much that is in all
+    int* ride;        // eight a cloth point: how the bodies near it go, each as much as it is near, and how much that is in all; and so the cloth that is very near together with it
+    float* swing;     // nine a hold: the 3 x 3 that takes a way from one place of its space to another to how much faster the other goes
     uint* away;       // of a body's point, 1: its skin has folded into itself there, no obstacle
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
@@ -75,7 +76,7 @@ struct Scene {
     uint* bodyOf;     // of each, which of the holds takes it to the cloth's space; bit 31: its skin is open, so both its sides are outside; ~0: there is no such point
     uint* turns;      // arguments of indirect dispatches: 0 by pairs, 4 by hits
     uint* out;        // a sample in the common form, but its head
-    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends;
+    uint tableN, points, cloth, tileN, clothTiles, bodies, maxPairs, maxHits, base, subs, pinN, windN, ropes, bends, holdN, spare;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;  // N/m; how much less it resists being pressed; seconds
     float dt;
     float gap, slack, mu, hard, soak;  // contact: metres kept, looked ahead, friction, stiffness and damping as shares

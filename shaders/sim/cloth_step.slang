@@ -69,22 +69,20 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             const float far = length(d);
             if (r.far >= 0 && far > r.far) sv = (a + d * (r.far / far) - su) / G.dt;
         }
-        // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet. What is
-        // very near, and a body, goes its way too, and that is seen from how the two go: else a body would run over what it is about to
-        // push, and layers that are wrung tight could no longer turn together.
-        const uint r0 = G.room[2 * v], r1 = G.room[2 * v + 1];
-        if (r0 != ~0u && G.ride[4 * v + 3] > 0) {
-            const float3 ride = float3(G.ride[4 * v], G.ride[4 * v + 1], G.ride[4 * v + 2]) * (100 * kRide / float(G.ride[4 * v + 3]));
-            const float far = .45 * (r0 * (G.gap * 1e-6)), go = G.dt * length(sv - ride);
-            if (go > far) sv = ride + (sv - ride) * (far / go);
-        }
-        if (r1 != ~0u) {
-            const float far = .45 * (r1 * (G.gap * 1e-6)), go = G.dt * length(sv);
-            if (go > far) sv *= far / go;
+        // No point goes further in a step than .45 of the way to the nearest thing, seen from how the two go together: two sides that
+        // come together so never meet, a body doesn't run over what it is about to push, and layers that are wrung tight turn as one.
+        // Bodies have the last word. What they do is given, and a point between them and other cloth would else be led through them.
+        for (int k = 1; k >= 0; k--) {
+            const uint r = G.room[2 * v + k];
+            if (r == ~0u) continue;
+            int* go = G.ride + 8 * v + 4 * k;
+            const float3 ride = go[3] > 0 ? float3(go[0], go[1], go[2]) * (100 * kRide / float(go[3])) : 0;
+            const float far = .45 * (r * (G.gap * 1e-6)), way = G.dt * length(sv - ride);
+            if (way > far) sv = ride + (sv - ride) * (far / way);
         }
     }
     G.room[2 * v] = ~0u, G.room[2 * v + 1] = ~0u, G.many[v] = uint(G.F[4 * v + 3]);
-    for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[4 * v + k] = 0;
+    for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[8 * v + k] = 0, G.ride[8 * v + 4 + k] = 0;
     su += G.dt * sv;
     State s;
     s.u = to(su), s.v = to(sv);
