@@ -10,8 +10,9 @@ static const uint kCrowdPoses = 5;     // the most: four slices
 static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
 static const uint kCrowdBins = 256;    // of the copies' areas, in their order
-static const uint kCrowdLook = 12;     // words of a copy after its poses: what the picture's colours are times, how much of the picture shows; what comes
-                                       // to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row
+static const uint kCrowdLook = 13;     // words of a copy after its poses: what the picture's colours are times, how much of the picture shows; what comes
+                                       // to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row; which piece
+static const uint kCrowdGrids = 5;     // each twice as wide as the one before (crowdCell)
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
 
 struct CrowdHead {
@@ -26,7 +27,7 @@ struct CrowdHead {
     float dense;                       // so many screens they cover before they are drawn in parts
     uint holds;                        // kHolds...
     float own, ownShown;               // the opacity of those of light, about, and of those that are shown as they are
-    uint pad, pad2;
+    uint room, pad;                    // for pieces, past the rows' own places
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     DescriptorHandle<SamplerState> between, unused;
 };
@@ -66,6 +67,8 @@ struct CrowdFound {                    // after the head
     uint first[kCrowdBatches];         // where a batch begins
     float2 levels[kCrowdLevels];       // the nearest and the farthest distance of a level's copies; of an empty one the last's
     uint area[kCrowdBins];
+    uint cells[kCrowdGrids];           // how many pieces there would be on each of the grids, at most
+    uint pieces, noPieces[2];          // and how many there are
 };
 struct CrowdPair { uint key, row; };   // a key: 0 for a copy drawn sharp, 1 in the coarse layer, 3 for none, over the distance's bits
 static const uint kCrowdNone = 0xFFFFFFFFu;
@@ -84,4 +87,75 @@ Leaf leafAt(float* copies, uint poses, uint i, uint pose) {
     Leaf l;
     l.corner = float3At(at), l.across = float3At(at + 3), l.up = float3At(at + 6);
     return l;
+}
+
+// ---- pieces
+// Which of two copies is before the other at a place is what their planes say there, and their middles say nothing of it: marks on
+// a floor lie millimetres apart and metres deep. So a copy that is no point and whose depth is not one all over is cut along the
+// squares of one grid over the picture, and in each square all pieces are held against one another at its middle. The grid is the
+// finest one with room for them all; where there is room on none they stay whole.
+static const float kCrowdCut = 16.0;  // px: shorter ones stay whole
+static const float kCrowdDeep = 1.0 / 256.0;  // and those whose depths differ by less, of their distance
+uint crowdGrid(CrowdHead* head) {
+    CrowdFound* f = crowdFound(head);
+    uint k = 0;
+    while (k < kCrowdGrids && f->cells[k] > head->room) ++k;
+    return k;
+}
+uint crowdCell(uint grid, bool coarse) { return (coarse ? 16u : 8u) << grid; }  // px
+uint cellWord(uint2 cell) { return 1u + cell.x + (cell.y << 15); }  // of a record; 0: it is whole
+uint2 cellOf(uint word) { return uint2((word - 1u) & 0x7FFFu, (word - 1u) >> 15); }
+float2 crowdOnto(CrowdHead* head, float3 p) { return p.xy / p.z * head->focal + head->middle; }
+// A rectangle round all of a copy's way from one pose to another, `reach` px past it: along its way where that is the longer, else along
+// its longer side. From lo to hi along `u` and across it.
+struct Swept {
+    float2 u, lo, hi;
+    bool behind;  // it reaches behind the camera
+    bool any;
+};
+Swept sweptOver(CrowdHead* head, Leaf from, Leaf to, float reach) {
+    Swept o = {};
+    float2 p[8];
+    float nearest = 1e30, farthest = -1e30;
+    [ForceUnroll] for (uint q = 0; q < 8; ++q) {
+        const Leaf l = q < 4 ? from : to;
+        const float3 x = l.corner + ((q & 1) != 0 ? l.across : 0.0) + ((q & 2) != 0 ? l.up : 0.0);
+        nearest = min(nearest, x.z), farthest = max(farthest, x.z);
+        p[q] = crowdOnto(head, x);
+    }
+    if (!(farthest > head->near)) return o;
+    const float2 size = float2(head->size);
+    const float2 a = p[1] - p[0], b = p[2] - p[0], way = 0.5 * (p[4] + p[7] - p[0] - p[3]);
+    const float aa = dot(a, a), bb = dot(b, b), ww = dot(way, way);
+    const float2 d = ww > max(aa, bb) ? way : aa > bb ? a : b;
+    const float length = sqrt(dot(d, d));
+    float2 u = length < 1e-3 ? float2(1, 0) : d / length, lo = 1e30, hi = -1e30, least = 1e30, most = -1e30;
+    [ForceUnroll] for (uint q = 0; q < 8; ++q) {
+        const float2 x = float2(dot(p[q], u), dot(p[q], float2(-u.y, u.x)));
+        lo = min(lo, x), hi = max(hi, x), least = min(least, p[q]), most = max(most, p[q]);
+    }
+    // One that leaves the picture, which others lie beside, is cut to it; one that reaches behind the camera may be anywhere.
+    o.behind = nearest <= head->near;
+    if (o.behind || any(least - 1.5 * reach < 0.0) || any(most + 1.5 * reach > size)) {
+        u = float2(1, 0);
+        lo = o.behind ? 0.0 : clamp(least, reach, size + reach), hi = o.behind ? size : clamp(most, -reach, size - reach);
+        if (o.behind) lo += reach, hi -= reach;
+    }
+    o.u = u, o.lo = lo - reach, o.hi = hi + reach;
+    o.any = all(o.hi > o.lo);
+    return o;
+}
+float2 sweptAt(Swept s, bool2 far) {
+    const float2 x = select(far, s.hi, s.lo);
+    return s.u * x.x + float2(-s.u.y, s.u.x) * x.y;
+}
+// Whether some of it can lie in a square.
+bool reaches(Swept s, float2 from, float side) {
+    if (!s.any) return false;
+    float2 lo = 1e30, hi = -1e30;
+    [ForceUnroll] for (uint q = 0; q < 4; ++q) lo = min(lo, sweptAt(s, bool2((q & 1) != 0, (q & 2) != 0))), hi = max(hi, sweptAt(s, bool2((q & 1) != 0, (q & 2) != 0)));
+    if (any(lo >= from + side) || any(hi <= from)) return false;
+    const float2 m = from + 0.5 * side, at = float2(dot(m, s.u), dot(m, float2(-s.u.y, s.u.x)));
+    const float half = 0.5 * side * (abs(s.u.x) + abs(s.u.y));
+    return all(at + half > s.lo) && all(at - half < s.hi);
 }

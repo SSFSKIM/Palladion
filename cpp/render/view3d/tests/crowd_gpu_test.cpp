@@ -437,49 +437,82 @@ class CrowdOnTheGpu : public ::testing::Test {
     check_list(s, *crowd, reinterpret_cast<const float*>(bytes.data() + l.copies), out);
   }
 
-  /// Every copy that the frame shows is in the list once, in its order, and where it is.
+  /// Every copy that the frame shows is in the list, whole or by the squares that it can be seen in, each once, in its order, and where it is.
   void check_list(const Shot& s, const Crowd& crowd, const float* words, const Slabs& out) const {
     const U poses = crowd.head.poses, n = out.found.fine + out.found.coarse, draws = U(crowd.draws.size());
-    ASSERT_LE(n, s.rows * draws);
+    ASSERT_LE(n, crowd.records());
     std::vector<Leaves> all;  // each draw's
     for (U draw = 0; draw < draws; ++draw)
       for (U p = 0; p < poses; ++p) all.push_back(leaves(s, poses == 1 ? .5 : double(p) / (poses - 1), draw));
-    std::vector<std::uint8_t> listed(s.rows * draws);
-    double last = 0;
+    U grid = 0;
+    while (grid < abi::kCrowdGrids && out.found.cells[grid] > crowd.head.room) ++grid;
+    const double f = focal(s), cx = s.width / 2., cy = s.height / 2.;
+    std::vector<std::map<std::pair<U, U>, U>> listed(s.rows * draws);  // by squares; of a whole one, one far off
+    constexpr std::pair<U, U> kWhole{1u << 20, 0};
+    U pieces = 0;
+    double last = 1e30;
     for (U i = 0; i < n; ++i) {
       const float* at = words + std::size_t(i) * crowd.stride();
-      U draw, row;
-      std::memcpy(&draw, at + 9 * poses + 7, 4), std::memcpy(&row, at + 9 * poses + 11, 4);
+      U draw, row, cell;
+      std::memcpy(&draw, at + 9 * poses + 7, 4), std::memcpy(&row, at + 9 * poses + 11, 4), std::memcpy(&cell, at + 9 * poses + 12, 4);
       draw &= 0x7FFFFFFF;
       ASSERT_LT(draw, draws);
       ASSERT_LT(row, s.rows);
-      ASSERT_FALSE(listed[draw * s.rows + row]++) << row;
+      const std::pair<U, U> square = cell ? std::pair{(cell - 1) & 0x7FFF, (cell - 1) >> 15} : kWhole;
+      ASSERT_EQ(listed[draw * s.rows + row][square]++, 0u) << row;
       for (U p = 0; p < poses; ++p)
         for (int part = 0; part < 3; ++part)
           for (int j = 0; j < 3; ++j) {  // a pose lies beyond the rows' first and last steps
             const auto& [o, a, b] = all[draw * poses + p].of[row];  // the list begins at the corner that only one of the two triangles has
             ASSERT_NEAR(at[9 * p + 3 * part + j], part == 0 ? o[j] + a[j] : part == 1 ? b[j] : -a[j], 3e-3 * s.large + 2e-5 * s.to) << "row " << row << " pose " << p << " part " << part << " of " << j;
           }
+      // A whole one's order is its middle's, a piece's that of its plane in the middle of its square: one over the distance, less where farther.
       const auto& m = all[draw * poses + poses / 2].of[row];
-      const double z = m[0][2] + .5 * (m[1][2] + m[2][2]);
-      if (i == out.found.fine) last = 0;
-      ASSERT_GE(z, last - 1e-5 * z) << i;
-      last = z;
+      const double middle = m[0][2] + .5 * (m[1][2] + m[2][2]);
+      double w = 1 / middle;
+      const bool coarse = i >= out.found.fine;
+      if (i == out.found.fine) last = 1e30;
+      const double side = (coarse ? 16 : 8) << grid;
+      if (cell) {
+        ++pieces;
+        const D3 u = m[1], v = m[2], q{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const double x = (side * (square.first + .5) - cx) / f, y = (side * (square.second + .5) - cy) / f, by = q[0] * m[0][0] + q[1] * m[0][1] + q[2] * m[0][2];
+        w = (q[0] * x + q[1] * y + q[2]) / by;
+        // Seen from its edge a plane runs off so fast that what it says depends on the last digits.
+        if (std::abs(by) < 2e-2 * std::sqrt((q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) * (m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2]))) continue;
+      }
+      ASSERT_LE(w, last + 2e-3 * (std::abs(last) + 1 / middle)) << i;
+      last = w;
     }
-    // What is not there lies outside of the picture.
-    const double f = focal(s);
+    EXPECT_EQ(pieces, out.found.pieces);
+    // What is not there lies outside of the picture, all of it or in that square: asked at places all over a copy.
+    const auto cut = [&](U i) { return !listed[i].empty() && !listed[i].contains(kWhole); };
     for (U i = 0; i < listed.size(); ++i) {
-      if (listed[i]) continue;
+      if (listed[i].contains(kWhole)) {
+        ASSERT_EQ(listed[i].size(), 1u) << "row " << i % s.rows << " is there whole and in pieces";
+        continue;
+      }
       const U row = i % s.rows;
+      const double side = [&] {  // the coarse ones' squares are twice as wide
+        for (U k = out.found.fine; cut(i) && k < n; ++k) {
+          const float* at = words + std::size_t(k) * crowd.stride();
+          U draw, its;
+          std::memcpy(&draw, at + 9 * poses + 7, 4), std::memcpy(&its, at + 9 * poses + 11, 4);
+          if ((draw & 0x7FFFFFFF) == i / s.rows && its == row) return 16 << grid;
+        }
+        return 8 << grid;
+      }();
       for (U pose = 0; pose < poses; ++pose)
-        for (int c = 0; c < 4; ++c) {
-          const Leaves& l = all[i / s.rows * poses + pose];
+        for (int c = 0; c < 13 * 13; ++c) {
+          const auto& [o, a, b] = all[i / s.rows * poses + pose].of[row];
           double p[3];
-          for (int j = 0; j < 3; ++j) p[j] = l.of[row][0][j] + (c & 1 ? l.of[row][1][j] : 0) + (c & 2 ? l.of[row][2][j] : 0);
-          const double x = p[0] / p[2] * f + s.width / 2., y = p[1] / p[2] * f + s.height / 2.;
-          ASSERT_FALSE(x > 0 && x < s.width && y > 0 && y < s.height) << "row " << row << " is not listed";
+          for (int j = 0; j < 3; ++j) p[j] = o[j] + a[j] * (c % 13) / 12 + b[j] * (c / 13) / 12;
+          const double x = p[0] / p[2] * f + cx, y = p[1] / p[2] * f + cy;
+          if (!(x > 0 && x < s.width && y > 0 && y < s.height)) continue;
+          ASSERT_TRUE(cut(i) && listed[i].contains({U(x / side), U(y / side)})) << "row " << row << " is not listed at " << x << ", " << y;
         }
     }
+    std::printf("%u copies whole, %u pieces on grid %u\n", n - pieces, pieces, grid);
   }
 
   struct Error {

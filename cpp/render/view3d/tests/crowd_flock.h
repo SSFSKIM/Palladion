@@ -79,6 +79,7 @@ struct Shot {
   bool shown = true, light = false;              // as they are; or light: of a draw each where both, the second one beside the first
   double gives = 1;                              // times kGives, what a copy of light gives off
   D3 stand{};                                    // where the table stands
+  double floor = 0;                              // they lie flat so far below the camera, up to 4 mm one over another; 0: they fly
   bool everywhere = false;                       // the batches are not used, however many there are
   U width = 160, height = 96;
   U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
@@ -106,14 +107,19 @@ struct Flock : table::Rows {
     std::vector<double> at, turn, at2, turn2;
     for (U r = 0; r < s.rows; ++r) {
       const double z = s.from + (s.to - s.from) * (.5 + .5 * u(rng));
-      const double p[3] = {1.1 * half_w * z * u(rng), 1.1 * half_h * z * u(rng), -z};
-      for (const double x : p) at.push_back(x), at2.push_back(x + (s.moves ? s.shift * z / s.to * u(rng) : 0));
+      double p[3] = {1.1 * half_w * z * u(rng), 1.1 * half_h * z * u(rng), -z};
+      if (s.floor > 0) p[1] = -s.floor + .002 * (1 + u(rng));
+      for (const double& x : p) at.push_back(x), at2.push_back(x + (s.moves && !(s.floor > 0 && &x == p + 1) ? s.shift * z / s.to * u(rng) : 0));
       double q[4], n = 0;
       for (double& x : q) x = &x == q + 3 ? u(rng) + 1.5 : s.lean * u(rng), n += x * x;
       for (double& x : q) x /= std::sqrt(n);
+      if (s.floor > 0) {  // on its back, turned about the upright
+        const double b = std::numbers::pi / 2 * u(rng), half = std::sqrt(.5);
+        q[0] = -std::cos(b) * half, q[1] = std::sin(b) * half, q[2] = std::sin(b) * half, q[3] = std::cos(b) * half;
+      }
       // By a turn about an axis of its own.
       double w[4], m = 0;
-      for (int k = 0; k < 3; ++k) w[k] = u(rng), m += w[k] * w[k];
+      for (int k = 0; k < 3; ++k) w[k] = s.floor > 0 ? k == 1 : u(rng), m += w[k] * w[k];
       const double a = s.moves ? s.spin * u(rng) / 2 : 0;
       for (int k = 0; k < 3; ++k) w[k] *= std::sin(a) / std::sqrt(m);
       w[3] = std::cos(a);

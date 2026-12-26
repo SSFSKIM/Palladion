@@ -43,7 +43,6 @@ struct Varying {
     nointerpolation float3 glow : GLOW;
     nointerpolation uint2 what : WHAT;    // its draw; its slice, or in the coarse layer its level
 };
-float2 onto(float3 p) { return p.xy / p.z * gPush.head->focal + gPush.head->middle; }
 // Rows by which a pixel (x, y, 1) is taken to q.
 float3x3 back(Leaf l) {
     const float3 a = cross(l.up, l.corner), b = cross(l.corner, l.across), c = cross(l.across, l.up);
@@ -56,8 +55,9 @@ float3x3 back(Leaf l) {
     return o;
 }
 
-[shader("vertex")]
-Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+// A vertex of a copy, or of the piece of it that `piece` names: it is at `at`, px of the picture.
+Varying drawn(uint vertex, uint instance, out uint piece, out float2 at) {
+    piece = 0, at = 0.0;
     CrowdHead* head = gPush.head;
     const bool coarse = (gPush.flags & kCoarse) != 0;
     const uint i = vertex / 6 + (coarse ? found()->fine : gPush.batch == kWhole ? 0 : found()->first[gPush.batch]);
@@ -66,6 +66,7 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
     o.at = float4(0, 0, -1, 1);
     o.by = float4(words[0], words[1], words[2], words[3]);
     o.beside = float3At(words + 4), o.glow = float3At(words + 8);
+    piece = asuint(words[12]);
     o.what = uint2(asuint(words[7]) & ~kCrowdShown, coarse ? (i - found()->fine) * kCrowdLevels / found()->coarse : instance);
     // Of the coarse layer's levels the k-th holds the copies from k N / kCrowdLevels on (crowdArguments).
     if (coarse) for (const uint n = found()->coarse; (o.what.y + 1) * n / kCrowdLevels <= i - found()->fine;) ++o.what.y;
@@ -75,43 +76,36 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
         const float side = max(dot(from.across, from.across), dot(from.up, from.up)) * head->focal * head->focal;
         if (o.by.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;
     }
-    // A rectangle round all of it: along its way where that is the longer, else along its longer side.
-    float2 p[8];
-    float nearest = 1e30, farthest = -1e30;
-    [ForceUnroll] for (uint q = 0; q < 8; ++q) {
-        const Leaf l = q < 4 ? from : to;
-        const float3 x = l.corner + ((q & 1) != 0 ? l.across : 0.0) + ((q & 2) != 0 ? l.up : 0.0);
-        nearest = min(nearest, x.z), farthest = max(farthest, x.z);
-        p[q] = onto(x);
-    }
-    if (!(farthest > head->near)) return o;
-    const float2 size = float2(head->size), reach = 0.7 * (coarse ? float(head->coarse) : 1.0);
-    const float2 a = p[1] - p[0], b = p[2] - p[0], way = 0.5 * (p[4] + p[7] - p[0] - p[3]);
-    const float aa = dot(a, a), bb = dot(b, b), ww = dot(way, way);
-    const float2 d = ww > max(aa, bb) ? way : aa > bb ? a : b;
-    const float length = sqrt(dot(d, d));
-    float2 u = length < 1e-3 ? float2(1, 0) : d / length, lo = 1e30, hi = -1e30, least = 1e30, most = -1e30;
-    [ForceUnroll] for (uint q = 0; q < 8; ++q) {
-        const float2 x = float2(dot(p[q], u), dot(p[q], float2(-u.y, u.x)));
-        lo = min(lo, x), hi = max(hi, x), least = min(least, p[q]), most = max(most, p[q]);
-    }
-    // One that leaves the picture, which others lie beside, is cut to it; one that reaches behind the camera may be anywhere.
-    const bool behind = nearest <= head->near;
-    if (behind || any(least - 1.5 * reach < 0.0) || any(most + 1.5 * reach > size)) {
-        u = float2(1, 0);
-        lo = behind ? 0.0 : clamp(least, reach, size + reach), hi = behind ? size : clamp(most, -reach, size - reach);
-        if (behind) lo += reach, hi -= reach;
-    }
-    lo -= reach, hi += reach;
-    if (any(hi <= lo)) return o;
+    const float2 size = float2(head->size);
+    const Swept all = sweptOver(head, from, to, 0.7 * (coarse ? float(head->coarse) : 1.0));
+    if (!all.any) return o;
     const uint c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
-    const float2 x = float2((e & 1) != 0 ? hi.x : lo.x, (e & 2) != 0 ? hi.y : lo.y), at = u * x.x + float2(-u.y, u.x) * x.y;
+    at = sweptAt(all, bool2((e & 1) != 0, (e & 2) != 0));
     o.q0 = mul(back(from), float3(at, 1)), o.q1 = mul(back(to), float3(at, 1));
     // Its place in the target.
     const uint2 beside = coarse ? head->lowBeside : head->beside, one = coarse ? head->low * head->coarse : head->size;
     const float2 place = (at + float2(one * uint2(o.what.y % beside.x, o.what.y / beside.x))) / float2(one * beside);
     o.at = float4(place * float2(2, -2) + float2(-1, 1), 0.5 * (o.q0.z + o.q1.z) * head->near, 1);
-    if (behind) o.at.z = clamp(o.at.z, 0.0, 1.0);
+    if (all.behind) o.at.z = clamp(o.at.z, 0.0, 1.0);
+    return o;
+}
+struct Cut {
+    Varying v;
+    float within[6] : SV_ClipDistance;  // px, to the four sides of its square, from the third on: Mesa 25.3's CPU driver cuts by none of the first two
+};
+[shader("vertex")]
+Cut vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
+    Cut o;
+    [ForceUnroll] for (uint k = 0; k < 6; ++k) o.within[k] = 1.0;
+    uint piece;
+    float2 at;
+    o.v = drawn(vertex, instance, piece, at);
+    if (piece != 0) {
+        const float side = float(crowdCell(crowdGrid(gPush.head), (gPush.flags & kCoarse) != 0));
+        const float2 from = side * float2(cellOf(piece));
+        const float4 all = float4(at - from, from + side - at);
+        [ForceUnroll] for (uint k = 0; k < 4; ++k) o.within[2 + k] = all[k];
+    }
     return o;
 }
 

@@ -30,6 +30,7 @@ constexpr U kFold = 32768, kRows = 64;                       // crowd_list.slang
 constexpr U kGroup = 256, kEntries = 1024, kDigits = 256;    // crowd_sort.slang's
 constexpr U kCoarse = 4;                                     // px a side of the coarse layer's texels
 constexpr U kMostRows = 1u << 22;
+constexpr U kRoom = 1u << 17;                                // for pieces
 constexpr float kDense = 5;                                  // CrowdHead's: full pixels are then many enough to be closed
 
 // ---- which draws
@@ -381,6 +382,8 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
   h.holds = (out->light ? abi::kHoldsLight : 0) | (out->shown ? abi::kHoldsShown : 0) | (plan.more ? abi::kHoldsSecond : 0);
   h.own = count[0] > 0 ? float(own[0] / count[0]) : 0, h.own_shown = count[1] > 0 ? float(own[1] / count[1]) : 0;
   h.draws = U(out->draws.size()), h.units = U(units), h.rows = U(units) * kRows;
+  // No more than every copy in every square.
+  h.room = U((std::min<Bytes>(kRoom, Bytes(h.rows) * ((f.width + 7) / 8) * ((f.height + 7) / 8)) + kRows - 1) / kRows * kRows);
   return out;
 }
 
@@ -394,12 +397,12 @@ Cost texels(Bytes each) {
 
 // ---- engine.crowd.list
 namespace list {
-enum Slot : U { Initial, Step, Poses, Draws, Pairs, Pairs2, Table, Sums, Slots };
-enum Pass : U { Initialize, Keys, FirstSort };
+enum Slot : U { Initial, Step, Poses, Draws, Pairs, Pairs2, Table, Sums, Pieces, Slots };
+enum Pass : U { Initialize, Keys, Room, Cut, FirstSort };
 enum Sorting : U { Count, Blocks, Before, Move, Sorts };
 constexpr U kRounds = 4, Records = FirstSort + kRounds * Sorts, Arguments = Records + 1;
 struct Push {
-  Bytes head, poses, lit, pairs, copies;
+  Bytes head, poses, lit, pairs, copies, pieces;
   U base, end;
 };
 struct SortPush {
@@ -408,7 +411,7 @@ struct SortPush {
 };
 static_assert(sizeof(Push) == shaders::push::crowd_list::gPush::size && sizeof(SortPush) == shaders::push::crowd_sort::gPush::size);
 
-Bytes groups(const Crowd& c) { return (Bytes(c.head.rows) + kGroup - 1) / kGroup; }
+Bytes groups(const Crowd& c) { return (Bytes(c.records()) + kGroup - 1) / kGroup; }
 Bytes blocks(const Crowd& c) { return (kDigits * groups(c) + kEntries - 1) / kEntries; }
 
 Fragment plan(const NodeShape& node) {
@@ -417,7 +420,7 @@ Fragment plan(const NodeShape& node) {
   constexpr auto bytes = gpu::SlotKind::Bytes;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"initial", bytes, stream}, {"step", bytes, stream}, {"poses", bytes, stream}, {"draws", bytes, stream}, {"pairs"}, {"other pairs"}, {"table"}, {"sums"}};
+  f.slots = {{"initial", bytes, stream}, {"step", bytes, stream}, {"poses", bytes, stream}, {"draws", bytes, stream}, {"pairs"}, {"other pairs"}, {"table"}, {"sums"}, {"pieces"}};
   const auto own = [](U slot, gpu::Access a) { return UseTemplate{SlotRef::own(slot), a, cs}; };
   const auto out = [](U component, gpu::Access a) { return UseTemplate{SlotRef::output(Port::Main, component), a, cs}; };
   const auto pass = [&](std::string name, std::vector<UseTemplate> uses, const char* axis, Bytes unit) {
@@ -439,6 +442,8 @@ Fragment plan(const NodeShape& node) {
     f.passes.push_back(std::move(p));
   }
   pass("crowd.keys", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, Write)}), "units", 60'000'000);
+  pass("crowd.room", {out(CrowdListHead, Read), own(Pairs, Write)}, nullptr, 0);
+  pass("crowd.pieces", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, ReadWrite), own(Pieces, Write)}), "units", 60'000'000);
   for (U round = 0; round < kRounds; ++round) {
     const U from = round % 2 ? Pairs2 : Pairs, to = round % 2 ? Pairs : Pairs2;
     pass("crowd.count", {own(from, Read), own(Table, Write)}, nullptr, 0);
@@ -446,9 +451,9 @@ Fragment plan(const NodeShape& node) {
     pass("crowd.before", {own(Table, ReadWrite), own(Sums, Read)}, nullptr, 0);
     pass("crowd.move", {own(from, Read), own(Table, Read), own(to, Write)}, nullptr, 0);
   }
-  pass("crowd.write", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, Read), out(CrowdListCopies, Write)}), "units", 60'000'000);
+  pass("crowd.write", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, Read), own(Pieces, Read), out(CrowdListCopies, Write)}), "records", 60'000'000);
   pass("crowd.arguments", {out(CrowdListHead, ReadWrite), own(Pairs, Read)}, nullptr, 0);
-  f.passes[Keys].table = f.passes[Records].table = Draws;
+  f.passes[Keys].table = f.passes[Cut].table = f.passes[Records].table = Draws;
   return f;
 }
 
@@ -460,10 +465,10 @@ Sizes sizes(const SizeContext& c) {
       s.error = "engine.crowd.list: the copies need " + std::to_string(all.copy_bytes()) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
     if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.crowd.list: the frame's rows are not the node's inputs";
     if (!s.error.empty()) return s;
-    const Bytes rows = std::max<Bytes>(all.head.rows, 1);
-    s.counts = {{"units", std::max(all.head.units, 1u), std::nullopt}};
+    const Bytes rows = std::max<Bytes>(all.records(), 1);
+    s.counts = {{"units", std::max(all.head.units, 1u), std::nullopt}, {"records", U((rows + kRows - 1) / kRows), std::nullopt}};
     s.slots = {all.head_bytes(), sizeof(StepUniforms), std::max<std::size_t>(all.poses.size(), 1) * sizeof(abi::CrowdPose), 16 + all.draws.size() * sizeof(abi::CrowdDraw),
-               8 * rows, 8 * rows, 4 * 2 * kDigits * std::max<Bytes>(groups(all), 1), 4 * std::max<Bytes>(blocks(all), 1)};
+               8 * rows, 8 * rows, 4 * 2 * kDigits * std::max<Bytes>(groups(all), 1), 4 * std::max<Bytes>(blocks(all), 1), 8 * std::max<Bytes>(all.head.room, 1)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -529,14 +534,15 @@ void record(RecordContext& c) {
   };
   if (pass >= FirstSort && pass < Records) {
     const U round = (pass - FirstSort) / Sorts, what = (pass - FirstSort) % Sorts;
-    const SortPush push{address(SlotRef::own(round % 2 ? Pairs2 : Pairs)), address(SlotRef::own(round % 2 ? Pairs : Pairs2)), address(SlotRef::own(Table)), address(SlotRef::own(Sums)), all.head.rows, 8 * round};
+    const SortPush push{address(SlotRef::own(round % 2 ? Pairs2 : Pairs)), address(SlotRef::own(round % 2 ? Pairs : Pairs2)), address(SlotRef::own(Table)), address(SlotRef::own(Sums)), all.records(), 8 * round};
     const Bytes n = what == Count || what == Move ? groups(all) : blocks(all);
     if (n) e->dispatch(c.pipelines[3 + what], &push, sizeof push, U(n));
     return e->end();
   }
-  Push push{address(SlotRef::output(Port::Main, CrowdListHead)), address(SlotRef::own(Poses)), 0, address(SlotRef::own(Pairs)), address(SlotRef::output(Port::Main, CrowdListCopies)), U(c.chunk.begin), U(c.chunk.end)};
-  if (pass == Arguments) {
-    e->dispatch(c.pipelines[2], &push, sizeof push, 1);
+  Push push{address(SlotRef::output(Port::Main, CrowdListHead)), address(SlotRef::own(Poses)), 0, address(SlotRef::own(Pairs)), address(SlotRef::output(Port::Main, CrowdListCopies)), address(SlotRef::own(Pieces)), U(c.chunk.begin), U(c.chunk.end)};
+  if (pass == Arguments || pass == Room) {
+    const U n = pass == Room ? all.head.room / kRows : 1;
+    if (n) e->dispatch(c.pipelines[pass == Room ? 7 : 2], &push, sizeof push, n);
     return e->end();
   }
   const TableRow row = c.table(*e);
@@ -561,7 +567,7 @@ void record(RecordContext& c) {
   }
   push.lit = row.address;
   const U count = all.head.units ? push.end - push.base : 0;
-  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
+  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : pass == Cut ? 8 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
   e->end();
 }
 }  // namespace list
@@ -846,6 +852,7 @@ void register_crowd(Registry& r) {
     i.exec.modules = {shaders::crowd_list(), shaders::crowd_sort()};
     for (const char* entry : {"crowdKeys", "crowdWrite", "crowdArguments"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     for (const char* entry : {"sortCount", "sortBlocks", "sortBefore", "sortMove"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[1], entry, std::string("crowd.") + entry});
+    for (const char* entry : {"crowdRoom", "crowdPieces"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
     i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return list::plan(nodes.front()); };
     i.exec.sizes = list::sizes;
     i.exec.outputs = [](const SizeContext& c) {

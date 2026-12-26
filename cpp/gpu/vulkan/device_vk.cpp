@@ -171,6 +171,7 @@ const Feature kFeatures[] = {
     PLD_F0(shaderStorageImageWriteWithoutFormat, true),
     PLD_F0(shaderInt64, true),
     PLD_F0(fragmentStoresAndAtomics, true),
+    PLD_F0(shaderClipDistance, true),
     PLD_F(mut, mutableDescriptorType, true),
     // What every vertex shader Slang makes declares (SV_VertexID gives SPIR-V the DrawParameters capability; core in
     // Vulkan 1.1, VkPhysicalDeviceVulkan11Features). The plan's residue 13.

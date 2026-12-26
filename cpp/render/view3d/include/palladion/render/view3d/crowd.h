@@ -69,7 +69,7 @@ constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return 
 
 namespace abi {
 // crowd.h.slang's.
-inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 12;
+inline constexpr std::uint32_t kCrowdPoses = 5, kCrowdBatches = 4, kCrowdLevels = 16, kCrowdBins = 256, kCrowdLook = 13, kCrowdGrids = 5;
 inline constexpr std::uint32_t kCrowdPicture = 1u << 28, kCrowdGlow = 1u << 29, kCrowdSame = 1u << 30, kCrowdOneSided = 1u << 31;
 inline constexpr std::uint32_t kHoldsLight = 1, kHoldsShown = 2, kHoldsSecond = 4;
 struct CrowdHead {
@@ -83,7 +83,7 @@ struct CrowdHead {
   float dense;
   std::uint32_t holds;
   float own, own_shown;
-  std::uint32_t pad[2];
+  std::uint32_t room, pad;
   float scene[3][4];
   std::uint64_t between, unused;
 };
@@ -94,8 +94,9 @@ struct CrowdFound {
   std::uint32_t first[kCrowdBatches];
   float levels[kCrowdLevels][2];
   std::uint32_t area[kCrowdBins];
+  std::uint32_t cells[kCrowdGrids], pieces, no_pieces[2];
 };
-static_assert(sizeof(CrowdFound) == 1344);
+static_assert(sizeof(CrowdFound) == 1376);
 struct CrowdWear {
   float u[4], v[4], u2[4], v2[4];
   float most, soft;
@@ -162,7 +163,8 @@ struct Crowd {
   bool light = false, shown = false;  // whether some are light, and some are shown as they are
   std::uint32_t stride() const { return 9 * head.poses + abi::kCrowdLook; }  // words
   std::uint64_t head_bytes() const { return sizeof(abi::CrowdHead) + sizeof(abi::CrowdFound) + draws.size() * sizeof(abi::CrowdWear); }
-  std::uint64_t copy_bytes() const { return std::uint64_t(head.rows) * stride() * 4; }
+  std::uint32_t records() const { return head.rows + head.room; }  // the most copies and pieces that there may be
+  std::uint64_t copy_bytes() const { return std::uint64_t(records()) * stride() * 4; }
 };
 
 /// How the nodes are asked for: what of them a frame has.

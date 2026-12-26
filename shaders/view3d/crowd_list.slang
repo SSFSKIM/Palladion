@@ -1,6 +1,6 @@
 // Which copies of flat pictures a frame shows, how each is drawn, in what order, and where it is within the shutter (cpp's
-// crowd.h). Its passes: crowdKeys, 64 rows of one draw a group; the sort (crowd_sort.slang); crowdWrite, 64 copies a group;
-// crowdArguments; and of what hides them crowdNearFar and crowdWider.
+// crowd.h). Its passes: crowdKeys, 64 rows of one draw a group; crowdRoom and crowdPieces, which cut the large ones; the sort
+// (crowd_sort.slang); crowdWrite, 64 copies a group; crowdArguments.
 #include "scene_types.slang"
 #include "crowd.h.slang"
 #include "row_stands.h.slang"
@@ -12,8 +12,9 @@ struct Push {
     CrowdHead* head;
     CrowdPose* poses;   // of the draws, draw after draw
     Lit* lit;           // and after it the draws
-    CrowdPair* pairs;
+    CrowdPair* pairs;   // the rows', and then of the pieces
     float* copies;      // crowdStride words each, in the order of the pairs
+    uint2* pieces;      // each one's row and its square (cellWord)
     uint base, end;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
@@ -74,7 +75,10 @@ bool lookOf(CrowdDraw d, uint row, out Look look) {
         }
     return all;
 }
-float2 onto(float3 p) { return p.xy / p.z * gPush.head->focal + gPush.head->middle; }
+float2 onto(float3 p) { return crowdOnto(gPush.head, p); }
+static const uint kPiece = 0x80000000u;  // of a pair's row: before the pieces are known, that it is to be cut; and then the number of one
+static const uint kCoarseKey = 1u << 30;
+uint keyOf(float distance, bool coarse) { return (coarse ? kCoarseKey : 0) | asuint(distance) >> 1 & 0x3FFFFFFFu; }
 
 [numthreads(64, 1, 1)]
 void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
@@ -92,7 +96,7 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const CrowdHead head = *gPush.head;
     // Where it is over the whole shutter, and how far what is on it goes.
     float2 lo = 1e30, hi = -1e30, first[4], shift = 0;
-    float nearest = 1e30, farthest = -1e30, size = 0, area = 0;
+    float nearest = 1e30, farthest = -1e30, size = 0, area = 0, longest = 0, deep = 0;
     bool finite = true;
     for (uint k = 0; k < head.poses; ++k) {
         const Leaf l = leafOf(d, row, k);
@@ -106,8 +110,10 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             shift = max(shift, abs(at[c] - first[c]));
             lo = min(lo, at[c]), hi = max(hi, at[c]);
         }
+        if (k != head.poses / 2) continue;
         const float2 a = at[1] - at[0], b = at[2] - at[0];
-        if (k == head.poses / 2) size = min(length(a) / max(wear.u.w, 1.0), length(b) / max(wear.v.w, 1.0)), area = abs(a.x * b.y - a.y * b.x);
+        size = min(length(a) / max(wear.u.w, 1.0), length(b) / max(wear.v.w, 1.0)), area = abs(a.x * b.y - a.y * b.x);
+        longest = max(length(a), length(b)), deep = abs(l.across.z) + abs(l.up.z);
     }
     if (!finite || !(farthest > head.near)) return;
     const bool crosses = nearest <= head.near;  // it reaches behind the camera
@@ -124,10 +130,78 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // To the coarse layer goes what has nothing finer than its texels, whose edges are none, and what stays about where it is.
     const float finest = wear.soft * size;
     const bool coarse = head.coarse != 0 && !crosses && finest >= float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
-    to->key = (coarse ? 1u << 30 : 0) | asuint(distance) >> 1 & 0x3FFFFFFFu;
+    to->key = keyOf(distance, coarse);
+    if (!coarse && most >= 0.5) InterlockedAdd(found()->heavy, 1u);
+    if (crosses || longest >= kCrowdCut && deep > kCrowdDeep * distance) {
+        to->row |= kPiece;
+        const float2 from = max(lo - 1.0, 0.0), until = min(hi + 1.0, float2(head.size));
+        for (uint k = 0; k < kCrowdGrids; ++k) {
+            const float side = float(crowdCell(k, coarse));
+            const float2 n = max(ceil(until / side) - floor(from / side), 0.0);
+            if (found()->cells[k] <= head.room) InterlockedAdd(found()->cells[k], uint(min(n.x * n.y, float(head.room + 1))));  // no more is asked than whether there is room
+        }
+    } else count(coarse);
+}
+void count(bool coarse) {
     if (coarse) InterlockedAdd(found()->coarse, 1u);
     else InterlockedAdd(found()->fine, 1u);
-    if (!coarse && most >= 0.5) InterlockedAdd(found()->heavy, 1u);
+}
+
+[numthreads(64, 1, 1)]
+void crowdRoom(uint3 id : SV_DispatchThreadID) {
+    if (id.x < gPush.head->room) gPush.pairs[gPush.head->rows + id.x] = { kCrowdNone, 0u };
+}
+// Cuts those that are to be cut into their pieces: a row's own pair names none then.
+[numthreads(64, 1, 1)]
+void crowdPieces(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint unit = gPush.base + group.y * kFold + group.x;
+    if (unit >= gPush.end) return;
+    CrowdPair* own = gPush.pairs + 64 * unit + thread.x;
+    if (own->key == kCrowdNone || (own->row & kPiece) == 0) return;
+    own->row &= ~kPiece;
+    const CrowdHead head = *gPush.head;
+    const bool coarse = (own->key & kCoarseKey) != 0;
+    const uint grid = crowdGrid(gPush.head);
+    if (grid == kCrowdGrids) return count(coarse);
+    own->key = kCrowdNone;
+    const CrowdDraw d = draws()[drawOfUnit(unit)];
+    const uint row = own->row - 64 * d.firstUnit, slices = coarse ? 1 : head.slices, last = head.poses - 1;
+    const float reach = 0.7 * (coarse ? float(head.coarse) : 1.0), side = float(crowdCell(grid, coarse));
+    Swept way[kCrowdPoses - 1];
+    float2 lo = 1e30, hi = -1e30;
+    for (uint k = 0; k < slices; ++k) {
+        way[k] = sweptOver(gPush.head, leafOf(d, row, coarse ? 0 : min(k, last)), leafOf(d, row, coarse ? last : min(k + 1, last)), reach);
+        if (!way[k].any) continue;
+        for (uint c = 0; c < 4; ++c) {
+            const float2 at = sweptAt(way[k], bool2((c & 1) != 0, (c & 2) != 0));
+            lo = min(lo, at), hi = max(hi, at);
+        }
+    }
+    const uint2 from = uint2(max(lo, 0.0) / side), until = uint2(ceil(clamp(hi, 0.0, float2(head.size)) / side));
+    // One over the distance goes straight over the picture: at the middle of a square it is known where the copy itself isn't, and
+    // below 0 its plane lies beyond all that is far.
+    const Leaf middle = leafOf(d, row, head.poses / 2);
+    const float3 n = cross(middle.across, middle.up);
+    const float by = dot(n, middle.corner);
+    for (uint y = from.y; y < until.y; ++y)
+        for (uint x = from.x; x < until.x; ++x) {
+            const float2 corner = side * float2(x, y);
+            bool any = false;
+            for (uint k = 0; k < slices; ++k) any = any || reaches(way[k], corner, side);
+            if (!any) continue;
+            uint at;
+            InterlockedAdd(found()->pieces, 1u, at);
+            if (at >= head.room) return;  // the count before was of no fewer
+            float key = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
+            if (by != 0) {
+                static const float kLeast = 1e-7;
+                const float w = dot(n, float3((corner + 0.5 * side - head.middle) / head.focal, 1)) / by;
+                key = w >= kLeast ? 1 / w : (2 - w / kLeast) / kLeast;
+            }
+            gPush.pieces[at] = uint2(own->row, cellWord(uint2(x, y)));
+            gPush.pairs[head.rows + at] = { keyOf(key, coarse), kPiece | at };
+            count(coarse);
+        }
 }
 
 // The light at a copy's middle, which all of it takes: what its picture's colours are times, what comes to them wherever it
@@ -161,7 +235,12 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint i = (gPush.base + group.y * kFold + group.x) * 64 + thread.x, fine = found()->fine;
     if (i >= fine + found()->coarse) return;
     const CrowdHead head = *gPush.head;
-    const CrowdPair p = gPush.pairs[i];
+    CrowdPair p = gPush.pairs[i];
+    uint cell = 0;
+    if ((p.row & kPiece) != 0) {
+        const uint2 piece = gPush.pieces[p.row & ~kPiece];
+        p.row = piece.x, cell = piece.y;
+    }
     const uint index = drawOfUnit(p.row / 64);
     const CrowdDraw d = draws()[index];
     const uint flags = crowdWears(gPush.head)[index].flags, row = p.row - 64 * d.firstUnit;
@@ -182,7 +261,7 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     to[3] = saturate(look.base.w);
     const float3 most = max(by, 0.0) + max(beside, 0.0) + max(glow, 0.0);
     InterlockedMax(found()->brightest, asuint(min(max(most.x, max(most.y, most.z)), 65504.0)));
-    ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0), ((uint*)to)[11] = row;
+    ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0), ((uint*)to)[11] = row, ((uint*)to)[12] = cell;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.
     for (uint c = 0; c < 4; ++c) {
@@ -190,7 +269,13 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         if (q.z <= head.near) { lo = 0.0, hi = float2(head.size); break; }
         lo = min(lo, onto(q)), hi = max(hi, onto(q));
     }
-    const float2 side = max(min(hi, float2(head.size)) - max(lo, 0.0), 0.0);
+    lo = max(lo, 0.0), hi = min(hi, float2(head.size));
+    if (cell != 0) {
+        const float wide = float(crowdCell(crowdGrid(gPush.head), false));
+        const float2 corner = wide * float2(cellOf(cell));
+        lo = max(lo, corner), hi = min(hi, corner + wide);
+    }
+    const float2 side = max(hi - lo, 0.0);
     InterlockedAdd(found()->area[i * kCrowdBins / fine], min(uint(side.x * side.y / 16), 0xFFFFFFFFu / fine));
 }
 
