@@ -78,4 +78,4 @@
 # 84: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
 version = 84
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "d9f5e04965e652da67968a8436fcabde1975895ab3a710fc8f41cce2dcef7a0d"
