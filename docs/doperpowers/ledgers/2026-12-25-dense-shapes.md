@@ -60,7 +60,7 @@ A sea whose formula adds six waves, with no table, goes from 81 to 31.
   *Holes are exact.* A tile that a hole touches gets its triangles' own corners from the card, a missing one's all at one point; a tile without any triangle is left out. How many such tiles there are is found out by the first frame, which is drawn twice then.
   *Every hit is the same to the bit* as in the refit, in 200,000 rays for each of five shapes with and without the shutter, and so is each byte of the pictures of the `sea` by table, by formula and with holes.
   *Which surfaces:* from 131,072 cells on, and alone under their matrix. Not one that light goes through by an image: the kernels there find the place on it by the triangle's number, and a cluster numbers its own. A still surface of that size takes the same way, since a description doesn't say whether it will change. The preset names the form where the device has it, so one host gives the same bytes; Metal and other cards refit as before.
-  *Open:* on an L40S with driver 620.70.06 the answers at one shutter step are the same too, but then a submission of the same test stood on the card for 20 s, once in one try, beside other work that has dispatches without an end. Until a run on an empty card explains it, this doesn't land.
+  *It doesn't land yet:* on an L40S with driver 620.70.06 the answers at one shutter step are the same too, but at eight the first ray pass over the structures never ends, 12 times of 12 with nothing else in the card's queue, after builds that do end. On the L4 with 615.71.10 the same program passes. Whether the fault is ours or the driver's isn't known.
 
 ## What comes, in this order
 
