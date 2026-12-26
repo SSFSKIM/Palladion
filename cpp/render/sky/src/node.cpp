@@ -54,7 +54,7 @@ struct From {  // a row of its pass's table
   U draws, pad;
   A knots, fresh;
 };
-static_assert(sizeof(From) == 240 && offsetof(From, places) == 128);  // around.slang's placesOf
+static_assert(sizeof(From) == 232 && offsetof(From, places) == 128);  // around.slang's placesOf
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
 // around.slang's: a band of the surfaces that ask for themselves is a dispatch, and has its arguments in the head of `own`.
