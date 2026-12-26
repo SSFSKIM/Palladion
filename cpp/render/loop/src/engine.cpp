@@ -1445,6 +1445,11 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
+Core::Turn Engine::frameOf(std::uint32_t stream, std::uint32_t pos) const {
+  std::lock_guard l(coreM_);
+  return core_.turnOf(stream, pos);
+}
+
 std::string Engine::placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const {
   std::string name;
   {
@@ -2806,10 +2811,11 @@ void Engine::doLoad(const Effect& e) {
   a.req = e.req;
   a.att = e.att;
   std::shared_ptr<const Described> of;
+  const Core::Turn frame = frameOf(e.stream, e.pos);
   {
     std::lock_guard l(eM_);
     if (const auto job = jobs_.find(e.job); job != jobs_.end())
-      if (const auto d = job->second->described.find({e.stream, e.pos}); d != job->second->described.end()) of = d->second;
+      if (const auto d = job->second->described.find({frame.stream, frame.pos}); d != job->second->described.end()) of = d->second;
   }
   if (!of) {  // its job is over
     post(a);

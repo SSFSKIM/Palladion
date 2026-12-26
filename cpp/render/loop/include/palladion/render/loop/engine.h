@@ -503,6 +503,7 @@ class Engine {
   void failThrown(AttemptId att, const std::string& text);
   // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
   std::string placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const;
+  Core::Turn frameOf(std::uint32_t stream, std::uint32_t pos) const;  // Core::turnOf
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
