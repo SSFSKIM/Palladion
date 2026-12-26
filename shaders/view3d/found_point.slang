@@ -8,8 +8,8 @@
 MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
-    float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy), 0.0);  // the surface's point may lie past its edge
-    w /= max(w.x + w.y + w.z, 1e-30);
+    float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
+    w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = position;
     at.own = t.point(w);

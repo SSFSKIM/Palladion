@@ -61,3 +61,16 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
+
+// Shares `w` of a place past the triangle's edge, for the nearest place in it: a pixel's centre may lie outside of what the pixel
+// sees. Shares cut off at 0 are those of another place: along a long thin triangle one that is many pixels away.
+PER_PIXEL float3 nearestIn(float3 w, float3 wx, float3 wy) {
+    [ForceUnroll] for (uint k = 0u; k < 2u; ++k) {
+        const float least = min(w.x, min(w.y, w.z));
+        if (least >= 0.0) continue;
+        const float2 up = least == w.x ? float2(wx.x, wy.x) : least == w.y ? float2(wx.y, wy.y) : float2(wx.z, wy.z);  // across its edge
+        w -= (wx * up.x + wy * up.y) * (least / max(dot(up, up), 1e-30));
+    }
+    w = max(w, 0.0);
+    return w / max(w.x + w.y + w.z, 1e-30);
+}
