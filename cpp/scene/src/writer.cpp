@@ -318,6 +318,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (finish_) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
+    if (!d->scene3->shows() && e_.draws_3d()) f->beside_3d();
     if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); }, &f->earlier);
     f->hash = finish_hash(*f);
     d->finish = std::move(f);

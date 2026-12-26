@@ -1251,6 +1251,7 @@ struct SceneEvaluator::Impl {
   /// A light with a picture, or -1: no snapshot holds one.
   std::int32_t sky_picture = -1;
   /// Whether the camera sees it, wherever it is visible.
+  bool draws_3d() const;
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, which none holds either.
   bool densities = false;

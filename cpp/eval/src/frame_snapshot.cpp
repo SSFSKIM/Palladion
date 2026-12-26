@@ -1388,7 +1388,8 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
   s->finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s->finish;
-  const FinishNumbers v = n.value_or(FinishNumbers{});
+  FinishNumbers v = n.value_or(FinishNumbers{});
+  if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
   f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
   f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;

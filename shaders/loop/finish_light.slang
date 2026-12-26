@@ -62,6 +62,7 @@ struct Light {
     float3 all, seen;
     bool plain;  // the two are one
     float3 allBare, seenBare;  // before the look, in sRGB's primaries
+    float ink, seenInk;        // which part of each is shown as it was drawn, without a look
 }
 float most(float3 v) { return max(max(v.x, v.y), v.z); }
 // Of a pixel's places the most that a channel of them can show (most of O), and can be lit (most of S), by their shares.
@@ -85,10 +86,11 @@ View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow
 Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
-    Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0) };
+    Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
     if (ov.a == 1.0) {
         to.all = srgbDecode(ov.o) * gLight.exposure;
         to.allBare = to.all;
+        to.ink = 1.0;
         to.plain = false;
         return to;
     }
@@ -109,6 +111,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
     to.all = (to.plain ? B : overlayOver(ov.o, ov.a, B, above)) * gLight.exposure;
     to.seen = to.plain ? to.all : overlayOver(float3(0.0), ov.a, B, above) * gLight.exposure;
     to.allBare = (to.plain ? bare : overlayOver(ov.o, ov.a, bare, above)) * gLight.exposure;
+    to.seenInk = bright.x / max(bright.x + bright.y, 1e-6);
+    to.ink = lerp(to.seenInk, 1.0, ov.a);
     to.seenBare = to.plain ? to.allBare : overlayOver(float3(0.0), ov.a, bare, above) * gLight.exposure;
     return to;
 }
@@ -123,6 +127,10 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
     to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
     return to;
 }
+
+// Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
+// light of a white page would lie as a haze over the black words on it.
+float levelOf(float ink) { return gLight.level < 1.0 ? lerp(gLight.level, 1.0, ink) : gLight.level; }
 
 uint cellsAcross() { return ((gLight.extent & 0xffffu) + 3u) / 4u; }
 
@@ -139,7 +147,7 @@ void light<let VEIL : bool>(uint3 t) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
         if (any(xy >= extent)) continue;
         const Light one = lightAt(xy + gLight.margin, xy, true, VEIL ? min(gLight.level, 1.0) : gLight.level);
-        sum.add(at, glowOf(one.all, gLight.level));
+        sum.add(at, glowOf(one.all, levelOf(one.ink)));
         if (VEIL) veil.add(at, glareOf(one.all, one.allBare));
     }
     gLight.records[cell.y * across + cell.x] = sum.record();
@@ -273,10 +281,10 @@ void moved<let VEIL : bool>(uint3 t) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
-        const float4 glow = min(glowOf(light.all, gLight.level), 200.0);
+        const float4 glow = min(glowOf(light.all, levelOf(light.ink)), 200.0);
         const float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
-        const float4 seen = light.plain ? glow : min(glowOf(light.seen, gLight.level), glow);
+        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk)), glow);
         const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
         if (!light.plain) {
             still.add(at, glow - seen, float2(0.0), float2(0.0));
