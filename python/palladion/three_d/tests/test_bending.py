@@ -354,21 +354,17 @@ def test_what_is_wrong_is_said() -> None:
     town.bent_by(lambda x, y, z: (x, y, z * height.at(1, 1)))  # one number for all of it
 
 
-def test_what_is_cut_open_is_not_bent_yet() -> None:
-    def scene(**stiff):
+def test_what_is_cut_open_is_not_bent_yet(monkeypatch) -> None:
+    def scene(whole: bool):
         ball, box = P.Sphere(), P.Box()
         ball.cut_by(P.HalfSpace(P.RIGHT))
-        both = P.Group(ball, box).bent_by(lambda x, y, z: (x, y, z + x), **{k: ball for k in stiff})
-        P.Scene().add(both)
-        return both
+        s = P.Scene()
+        s.add(P.Group(ball, box).bent_by(lambda x, y, z: (x, y, z + x), stiff=ball if whole else None))
+        return s
 
-    s = P.Scene()
-    s.add(scene())
     with pytest.raises(DiagnosticError, match="BEND_UNSUPPORTED.*cut open"):
-        s.build()
-    s = P.Scene()
-    s.add(scene(stiff=True))  # it goes along whole
-    s.build()
+        written(scene(False), monkeypatch)
+    written(scene(True), monkeypatch)  # it goes along in one piece
 
 
 def test_a_copy_has_a_bending_of_its_own(monkeypatch) -> None:

@@ -76,7 +76,7 @@ TEST(Cuts, WhatCannotBeCutIsRefusedByName) {
            return r;
          };
          const E u = s.b.param(0), v = s.b.param(1);
-         flat.x = as({u}), flat.y = as({v}), flat.z = as({s.b.constant(0)});
+         flat.x = u.id, flat.y = v.id, flat.z = s.b.constant(0).id;
          flat.u_min = flat.v_min = 0, flat.u_max = flat.v_max = 1, flat.u_samples = flat.v_samples = 2;
          S::SurfaceT& of = *s.node(s.solid).kind.AsSurface();
          of.source.Set(std::move(flat));
