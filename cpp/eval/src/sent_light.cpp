@@ -678,10 +678,11 @@ class Gatherer {
           return out.looks[look];
         };
         if (p.color != kNone && e_.rows->value(c->table(), p.color, row, at, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
-        if (p.glow != kNone && e_.rows->value(c->table(), p.glow, row, at, own)) {
+        const bool known = e_.nodes[p.surface].shader < 0;  // else as `look` has it
+        if (p.glow != kNone && known && e_.rows->value(c->table(), p.glow, row, at, own)) {
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(to_light(out.looks[look].glow)));
         }
-        if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
+        if (p.metal != kNone && known && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));
       }
     }

@@ -472,6 +472,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
     else s.base(n, P::Translation, constant(at));
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.double_sided = true;
+    if (ask.glows) of.lights_others = 0;  // what a shader's surface sends on is not known, so neither's is
     if (ask.by == By::Own || ask.by >= By::Matter) {  // what is carved out of a matter keeps its own metal and roughness
       s.base(n, P::BaseColor, constant(ask.by == By::Matter || ask.by == By::MatterTold ? std::vector<double>{1, 0, 1} : look.base));
       s.base(n, P::Metalness, constant({look.metal}));
