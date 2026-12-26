@@ -141,15 +141,20 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     }
     [loop] for (uint n = q; n < 32u * countbits(images); n += 256u) {  // along each image's two axes
         const uint j = nthSetBit(images, n >> 5), at = placeIn(sPaint[j]), axis = 1u - ((n >> 4) & 1u), i = n & 15u;
-        uint4* place = g.places + rowOf(list[j]).at();
-        const ImageAxis a = ImageLine(place, axis).at(int((axis == 0u ? corner.x : corner.y) + i) << 8);
-        sPool[at + IMAGE_ACROSS * (1u - axis) + i] = asuint(a.weights);
-        uint cell = uint(a.cell);
-        if (axis != 0u) {
-            const uint4 rows = sRows[j];
-            cell = i < (rows.z & 255u) ? cell - rows.x : ((rows.z >> 8) & 255u) + (cell - rows.y);
+        const ImageLine line = ImageLine(g.places + rowOf(list[j]).at(), axis);
+        const int begin = int(axis == 0u ? corner.x : corner.y);
+        sPool[at + IMAGE_ACROSS * (1u - axis) + i] = asuint(line.at((begin + int(i)) << 8).weights);
+        if ((i & 3u) != 0u) continue;
+        uint4 cells;  // written by one lane: a driver may write a whole vector for one of its parts
+        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            uint cell = uint(line.at((begin + int(i + k)) << 8).cell);
+            if (axis != 0u) {
+                const uint4 rows = sRows[j];
+                cell = i + k < (rows.z & 255u) ? cell - rows.x : ((rows.z >> 8) & 255u) + (cell - rows.y);
+            }
+            cells[k] = cell;
         }
-        sPool[at + IMAGE_FIRSTS + 4u * (1u - axis) + (i >> 2)][i & 3u] = cell;
+        sPool[at + IMAGE_FIRSTS + 4u * (1u - axis) + (i >> 2)] = cells;
     }
     if (q < count && ((images >> q) & 1u) != 0u) {
         let row = rowOf(list[q]);
