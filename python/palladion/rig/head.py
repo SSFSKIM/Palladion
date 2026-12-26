@@ -808,6 +808,8 @@ class Face(Acting):
         if p.line is not None:
             h.set_stroke(p.line.colour, p.line.width / STROKE_WIDTH_UNIT, p.line.opacity)
             h.node.cap, h.node.join = p.line.cap, p.line.join
+        if p.share != 1:
+            h.node.light_share = p.share, 1.0
         h._set_points(np.c_[own @ rest, np.zeros(len(own))], breaks=breaks)
         self._pieces.setdefault(whose, []).append((h, verbs, outline @ matrix, outline @ rest, p.name))
         self._bending.append(h)
@@ -953,8 +955,12 @@ class Face(Acting):
         if them := [b.toward[how][0] for b in self._next_views if how in b.toward]:
             none = [np.zeros((len(toward), 2)) for toward in them]
             poses = [np.concatenate([p, *none]) for p in poses] + [np.concatenate([toward.halfway[0], *none[:k], toward.halfway[1], *none[k + 1:]]) for k, toward in enumerate(them)]
-        # What turns away goes behind what is nearer.
-        over = getattr(self._ways[how][0], "over", None) or (lambda p: -np.linalg.norm((p - self.form.centre) / self.form.radii[:2], axis=1))
+        up = getattr(self._ways[how][0], "over", None)
+
+        def over(p) -> np.ndarray:  # what turns away goes behind what is nearer, and a neck behind all of its head
+            out = -np.linalg.norm((p - self.form.centre) / self.form.radii[:2], axis=1)
+            return out if up is None else out + 8 * up(p)
+
         return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses, over)
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:

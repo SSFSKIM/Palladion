@@ -733,7 +733,7 @@ class EffectsMixin:
 
 
     def set_light(self, *lamps, form=None, palette=None, stuff=None, shade="#463e73", more=0.0, edge=1.0,
-                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None):
+                  grain=1.0, brush=1.0, torn=1.0, shadow=0.9, casts=None, share=None):
         """Lights it as a painter would: `fox.set_light(lamp, moon)`, the first lamp the one that counts. Its colours in the light
         and in the shade follow from its own colour, the lamps' and `shade`'s, or are said by a `P.Palette(...)`; its form is its
         outline swelled, or a `P.Form(...)`. `stuff="skin"`, "hair", "cloth" or "fur" has them painted as that is; a `P.Face` is
@@ -743,16 +743,27 @@ class EffectsMixin:
         `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
         take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
         throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
-        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `set_light(None)` ends it. What
-        `fox.light` holds may be animated:
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
+        with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `set_light(None)` ends the
+        light. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
-        from palladion.light import lit
+        from palladion.light import lit, reached
 
         from .handle import _guard_edit, is_view
 
         if is_view(self) or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError("set_light is said before it is seen: animate the lamp, `lamp.strength`, or `fox.light.more`")
         _guard_edit(self)
+        if share is not None:
+            if not lamps:
+                told = {"form": (form, None), "palette": (palette, None), "stuff": (stuff, None), "shade": (shade, "#463e73"), "more": (more, 0),
+                        "edge": (edge, 1), "grain": (grain, 1), "brush": (brush, 1), "torn": (torn, 1), "shadow": (shadow, .9), "casts": (casts, None)}
+                if odd := [name for name, (v, usual) in told.items() if v is not usual and (usual is None or v != usual)]:
+                    raise ValueError(f"set_light: {odd[0]}= is of a light, so name its lamps too, `set_light(lamp, {odd[0]}=...)`; without "
+                                     "them `share=` says how much of the figure's light a part of it takes")
+            reached(self, share)
+            if not lamps:
+                return self
         lamps = tuple(lamp for lamp in lamps if lamp is not None)
         self.__dict__["_light"] = lit(self, lamps, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow, casts)
         return self
