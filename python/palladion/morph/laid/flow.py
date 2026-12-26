@@ -7,19 +7,21 @@ import functools
 
 import numpy as np
 
+from .dense import band_factor
+
 #: How far a step goes at the most, against how far the flow goes before it is another one.
 STRIDE = .3
 #: A solution is found when what still has to be added to it is less than this, in squares: once added, far less is left.
 CLOSE = 1e-3
 
 
-def _between(at: np.ndarray, count: int) -> np.ndarray:
-    """What each of so many numbers of a smooth (cubic) line counts at these places of it, a row for each place."""
+def _between(at: np.ndarray, count: int):
+    """What each of so many numbers of a smooth (cubic) line counts at these places of it, a row for each place: a sparse matrix."""
+    from scipy import sparse
+
     i = np.floor(at).astype(int)
-    out = np.zeros((len(at), count))
-    for k, w in enumerate(_four(at - i)):
-        np.add.at(out, (np.arange(len(at)), np.clip(i + k - 1, 0, count - 1)), w)
-    return out
+    columns = np.clip(i[:, None] + np.arange(-1, 3), 0, count - 1)
+    return sparse.csr_matrix((np.stack(_four(at - i), 1).ravel(), columns.ravel(), np.arange(len(at) + 1) * 4), (len(at), count))
 
 
 def _four(u: np.ndarray) -> tuple:
@@ -52,7 +54,8 @@ class Way:
 
     def on(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """At the crossings of these columns and rows: aside and up, each rows x columns."""
-        return _between((y - self.low) / self.cell, self.count) @ self.d @ _between((x - self.low) / self.cell, self.count).T
+        up, aside = (_between((v - self.low) / self.cell, self.count) for v in (y, x))
+        return np.stack([(aside @ (up @ d).T).T for d in self.d])
 
 
 class Flow:
@@ -203,7 +206,6 @@ class _Solver:
         return spsolve(N.tocsc(), rhs).reshape(rhs.shape)
 
     def _factor(self, N, kind: type) -> bool:
-        from scipy.linalg import LinAlgError, cholesky_banded
         from scipy.sparse.csgraph import reverse_cuthill_mckee
 
         n, many = N.shape[0] // self.each, self.each  # what belongs to one place stays beside each other
@@ -215,11 +217,9 @@ class _Solver:
         r, c = place[N.row], place[N.col]
         low = r >= c
         r, c = r[low], c[low]
-        band = np.zeros((int((r - c).max()) + 1, len(place)), kind, order="F")
-        band[r - c, c] = N.data[low]
         try:
-            self.factors = cholesky_banded(band, overwrite_ab=True, lower=True, check_finite=False)
-        except LinAlgError:
+            self.factors = band_factor(r, c, N.data[low], len(place), kind)
+        except np.linalg.LinAlgError:
             self.factors = None
         return self.factors is not None
 
@@ -227,7 +227,7 @@ class _Solver:
         from scipy.linalg import cho_solve_banded
 
         out = np.empty(r.shape)
-        out[self.order] = cho_solve_banded((self.factors, True), r[self.order].astype(self.factors.dtype), overwrite_b=True, check_finite=False)
+        out[self.order] = cho_solve_banded((self.factors, False), r[self.order].astype(self.factors.dtype), overwrite_b=True, check_finite=False)
         return out
 
     def _corrected(self, N, rhs: np.ndarray, x: np.ndarray, often: int) -> np.ndarray | None:
