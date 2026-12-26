@@ -119,7 +119,7 @@ def _shape(h) -> tuple:
     if isinstance(h, Sphere):  # whose mesh has a radius of 1
         return "ball", (2.0, 2.0, 2.0)
     if isinstance(h, Cylinder):
-        if h._HULL.ball:
+        if getattr(h, "_rims", None) is not None:
             raise ValueError(f"cut_by({h!r}): a cylinder with rounded rims does not cut yet: leave its bevel= out")
         return "cylinder", (2.0, 2.0, 1.0)
     from .handle import Mobject

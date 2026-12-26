@@ -754,7 +754,7 @@ class OnRows(Rows):
         return a, b
 
     # What a row reads: ours, by a name with a space before it or where theirs is being made.
-    def _named(self, name: str) -> str:
+    def _by_name(self, name: str) -> str:
         if name in _OURS and (name in self._making or name not in self._stated):
             return _OURS[name]
         if name.startswith(" "):

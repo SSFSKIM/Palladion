@@ -192,7 +192,7 @@ class Row:
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
-        name = self._rows._named(name)
+        name = self._rows._by_name(name)
         kind, width = self._rows._column(name)
         values = [self._read(name, k) for k in range(width)]
         if kind == "color":
@@ -430,7 +430,7 @@ class Rows(AlongSamples):
             self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
         return column
 
-    def _named(self, name: str) -> str:
+    def _by_name(self, name: str) -> str:
         """The column that a row reads by `name`."""
         return name
 

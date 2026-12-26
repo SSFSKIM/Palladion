@@ -90,7 +90,7 @@ class Copies(Owner):
         names = rows.columns()
         for name, (kinds, widths, what) in _WORDS.items():
             if name in names:
-                kind, width = rows._column(rows._named(name))
+                kind, width = rows._column(rows._by_name(name))
                 if kind not in kinds or width not in widths:
                     _refuse("COPIES_INVALID", f"Copies: the rows' {name!r} is {what}, and here a {kind} of {width} numbers.")
         for name, what in _LATER.items():
@@ -111,7 +111,7 @@ class Copies(Owner):
         if rows.lies_on:  # they go by the thing, whatever is done to them
             from .strewn import in_the_copies
 
-            node.by = {**dict.fromkeys(node.by), **in_the_copies(rows, node, {w: rows._named(w) for w in ("place", "turn", "size")}),
+            node.by = {**dict.fromkeys(node.by), **in_the_copies(rows, node, {w: rows._by_name(w) for w in ("place", "turn", "size")}),
                        **{w: w for w in ("shown", "which") if w in names}}
             node.lies_on = rows.lies_on
         super().__init__(node, *(m if m.node is not None and not isinstance(m, Collection) else _One(Group(type_name="Thing"), m) for m in things))

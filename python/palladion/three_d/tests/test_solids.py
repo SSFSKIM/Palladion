@@ -230,7 +230,7 @@ def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
 @pytest.mark.parametrize("make, says", [
     (lambda t: P.Sphere(radius=0), "above 0"), (lambda t: P.Box(1, 1, 1, bevel=0.6), "0.5"),
     (lambda t: P.Cylinder(1, 1, bevel=.6), "half its height, 0.5"), (lambda t: P.Cone(1, 1, bevel=.6), "at most 0.414"),
-    (lambda t: P.Cone(1, 1, show_base=False, bevel=.1), "leave one"), (lambda t: P.Cylinder(t.value, 1, bevel=.1), "stretch the rounding"),
+    (lambda t: P.Cone(1, 1, show_base=False, bevel=.1), "leave one"), (lambda t: P.Cylinder(t, 1, bevel=.1), "stretch the rounding"),
     (lambda t: P.Box(t, 1, 1, bevel=0.1), "stretch the rounding"), (lambda t: P.Torus(t), "animate its scale"),
     (lambda t: P.Cylinder(direction=(0, 0, 0)), "no direction"), (lambda t: P.Line3D(P.UP, P.UP), "one point"),
     (lambda t: P.Sphere(resolution=2), "at least 3"), (lambda t: P.Cone(height=-1), "above 0")])
