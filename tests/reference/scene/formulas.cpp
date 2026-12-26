@@ -253,8 +253,8 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
     f.sample_step = std::llround(rows.seconds() * double(eval::kFlicksPerSecond));
     for (std::uint32_t k = 0; k < samples; ++k) {
       auto& s = *f.samples.emplace_back(std::make_unique<schema::TableSamplesT>());
-      s.values.push_back(std::make_unique<schema::ResourceRef>(keep(slopes(column, k))));
-      if (rate != kNone) s.values.push_back(std::make_unique<schema::ResourceRef>(keep(slopes(rate, k))));
+      s.values.push_back(schema::ResourceRef(keep(slopes(column, k))));
+      if (rate != kNone) s.values.push_back(schema::ResourceRef(keep(slopes(rate, k))));
     }
   }
   flatbuffers::FlatBufferBuilder b;

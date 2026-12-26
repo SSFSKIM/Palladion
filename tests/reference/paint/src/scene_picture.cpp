@@ -313,7 +313,7 @@ struct Maker {
         return runs_of(verbs, verbs.size(), points, points.size());
       }
       case Kind::Mesh:
-      case Kind::Kernel: refuse(i, std::string("a ") + S::EnumNameNodeKind(s.kind_type()) + ": 3D");
+      case Kind::Kernel: refuse(i, "a surface: 3D");
       default: refuse(i, "a shape of a kind that isn't drawn here");  // which this schema may have or not
     }
     return {};

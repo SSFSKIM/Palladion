@@ -253,7 +253,7 @@ TEST(ExactFormulas, SlopesGoAlongTimeAsTheValuesDo) {
         d.doubles = c ? (k ? change2 : change) : (k ? second : first);
         flatbuffers::FlatBufferBuilder one;
         one.Finish(S::ColumnData::Pack(one, &d));
-        to.values.push_back(std::make_unique<S::ResourceRef>(std::uint32_t(data.size()))), data.push_back(one.Release());
+        to.values.push_back(S::ResourceRef(std::uint32_t(data.size()))), data.push_back(one.Release());
       }
     }
     flatbuffers::FlatBufferBuilder packed;

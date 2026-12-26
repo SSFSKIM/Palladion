@@ -42,7 +42,7 @@ const char* kUsage =
     "of it is taken off the picture and stated as well, the rest only stated); least_share, the smallest share of a pixel's\n"
     "lens, shutter, area and directions by which a light is sure to be met: what comes by less may be missing from both.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
-    "A frame is drawn with its finish (`finish-1`, without grain and dither). Its light before that lies in DIR/unfinished; a part\n"
+    "A frame is drawn with its finish (`finish-2`, without grain and dither). Its light before that lies in DIR/unfinished; a part\n"
     "of a frame (--crop) has that alone finished with the others. For PQ (--output pq) picture.f32 is over Rec. 2020's primaries, by\n"
     "sRGB's curve, which goes on above white as the codes of error.f32 do; pq.f32 is its signal, and picture.png ends at white. A part\n"
     "of a frame is finished so:\n"
@@ -793,7 +793,7 @@ int run(int argc, char** argv) {
       if (!ask.only.empty()) j.kv("effects_are", "not done to a part of the frame: --finish-of");
     }
     if (!flat || says_finish) {
-      j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
+      j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-2" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
       if (finish_given) j.kv("given", "--finish");
       if (says_finish) {
         const auto of = [&](const char* name, const scene::Vec& v) { j.key(name).arr().val(v.x).val(v.y).val(v.z).end(); };

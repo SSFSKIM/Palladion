@@ -333,25 +333,43 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   std::vector<Vec>&more = out.light, &off = out.error;
   const auto comes = [&](const std::vector<float>& of, const std::vector<float>& error, const std::vector<float>& alike, int n, std::span<const Width> widths, auto&& add) {
     told(of, pixels * parts * std::size_t(n), "the light that spreads"), told(error, pixels * std::size_t(n), "that light's error"), told(alike, pixels * std::size_t(n), "what is off alike in that light");
-    const Spread last = spread(of, n, u.width, u.height, u.cells, widths.back().of_height * u.height, threads, &error);
-    const auto off_by = [&](const Width& width) { return spread(alike, n, u.width, u.height, 1, width.of_height * u.height, threads); };
-    const Spread last_off = off_by(widths.back());
+    std::vector<Spread> came, alike_came;
     for (const Width& width : widths) {
-      const Spread own_off = off_by(width);
-      const bool same = &width == &widths.back();
-      const Spread own = same ? Spread{} : spread(of, n, u.width, u.height, u.cells, width.of_height * u.height, threads, &error);
-      const Spread& s = same ? last : own;
-      in_rows(u.height, threads, [&](int y) {
-        for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p) {
-          // What lies past the edge is as bright as the widest width's mean near there.
-          const double beyond = std::max(0.0, 1 - s.inside[p]) / last.inside[p];
-          for (std::size_t i = 0; i < std::size_t(n); ++i) {
-            const std::size_t at = p * std::size_t(n) + i;
-            add(p, i, width.share * (s.light[at] + beyond * last.light[at]), width.share * (std::sqrt(s.squares[at]) + beyond * std::sqrt(last.squares[at]) + std::fabs(own_off.light[at] + beyond * last_off.light[at])));
+      came.push_back(spread(of, n, u.width, u.height, u.cells, width.of_height * u.height, threads, &error));
+      alike_came.push_back(spread(alike, n, u.width, u.height, 1, width.of_height * u.height, threads));
+    }
+    in_rows(u.height, threads, [&](int y) {
+      for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p)
+        for (std::size_t i = 0; i < std::size_t(n); ++i) {
+          const std::size_t at = p * std::size_t(n) + i;
+          // What lies past the edge is as bright as the widest width's mean near there, as far as the narrower ones find as much.
+          const std::size_t last = widths.size() - 1;
+          const auto mean = [&](std::size_t k, double alike) { return (came[k].light[at] + alike * alike_came[k].light[at]) / came[k].inside[p]; };
+          const auto beside = [&](double alike) {
+            const double far = mean(last, alike);
+            double near = far;
+            for (std::size_t k = 0; k < last; ++k) {
+              const double t = far != 0 ? std::clamp(mean(k, alike) / far, 0.0, 1.0) : 0;
+              near *= t * (2 - t);
+            }
+            return near;
+          };
+          const double far = mean(last, 0), near = beside(0), if_more = beside(1) - near, if_less = beside(-1) - near;
+          // By chance: t (2 - t) far for t = m / far changes by at most 2 for each of m, by less where t is near 1, and by at most 1 for each of far.
+          const auto off_by = [&](std::size_t k) { return std::sqrt(came[k].squares[at]) / came[k].inside[p]; };
+          double near_off = off_by(last);
+          for (std::size_t k = 0; k < last; ++k) {
+            const double t = far != 0 ? std::clamp(mean(k, 0) / far, 0.0, 1.0) : 0, about = far != 0 ? (off_by(k) + off_by(last)) / std::fabs(far) : 1;
+            near_off += 2 * (1 - std::max(t - about, 0.0)) * off_by(k);
+          }
+          near_off = std::min(near_off, std::fabs(far) + off_by(last));
+          for (std::size_t k = 0; k <= last; ++k) {
+            const double missing = std::max(0.0, 1 - came[k].inside[p]), alike_off = alike_came[k].light[at];
+            add(p, i, widths[k].share * (came[k].light[at] + missing * near),
+                widths[k].share * (std::sqrt(came[k].squares[at]) + missing * near_off + std::max(std::fabs(alike_off + missing * if_more), std::fabs(missing * if_less - alike_off))));
           }
         }
-      });
-    }
+    });
   };
   const auto channel = [](Vec& v, std::size_t i) -> double& { return i == 0 ? v.x : i == 1 ? v.y : v.z; };
   if (f.bloom > 0) {
@@ -584,7 +602,7 @@ void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants,
 std::string written_out(const Finish& f) {
   char text[1024];
   std::snprintf(text, sizeof text,
-                "finish-1\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
+                "finish-2\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
                 "darks %.17g %.17g %.17g\nlights %.17g %.17g %.17g\ngrain %.17g\n",
                 f.exposure, f.bloom, f.bloom_from, f.halation, f.glare, f.corners, f.contrast, f.contrast_around, f.saturation, f.darks.x, f.darks.y, f.darks.z, f.lights.x, f.lights.y, f.lights.z, f.grain);
   return text;
@@ -592,7 +610,7 @@ std::string written_out(const Finish& f) {
 Finish read_finish(const std::string& text) {
   std::istringstream in(text);
   std::string word;
-  if (!(in >> word) || word != "finish-1") throw std::runtime_error("no finish-1 is written there");
+  if (!(in >> word) || (word != "finish-2" && word != "finish-1")) throw std::runtime_error("no finish-2 is written there");
   Finish f;
   const auto number = [&](const char* name, double& to) {
     if (!(in >> word) || word != name || !(in >> to)) throw std::runtime_error(std::string("a finish without its ") + name);

@@ -1308,7 +1308,7 @@ def test_the_finish(tmp_path):
     a, z = encoded(2 * light), encoded(.18)
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
-    assert record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    assert record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
     given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
     assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
@@ -1316,7 +1316,7 @@ def test_the_finish(tmp_path):
     assert drawn()[1]["finish"]["is"] == "none"
     # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 1
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
@@ -1363,6 +1363,16 @@ def test_the_finish(tmp_path):
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
 
 
+def beside_the_edge(shares, sums, insides):
+    """What is spread, with what is missing past the frame's edge made up for: as bright as the widest finds it, as far as the narrower do."""
+    far = sums[-1] / insides[-1]
+    near = far.copy()
+    for s, i in zip(sums[:-1], insides[:-1]):
+        t = np.clip(np.divide(s / i, far, out=np.zeros_like(far), where=far != 0), 0, 1)
+        near *= t * (2 - t)
+    return sum(share * (s + (1 - i) * near) for share, s, i in zip(shares, sums, insides))
+
+
 def finished(lights, words, size, pq=False):
     """The finish's page by itself, for even rectangles that lie apart on black: `lights` are colours as sRGB has them, times what light,
     the pixels from (x0, y0) to (x1, y1) of each, and for how much of the shutter it is there (1). No outcome of the renderer is in it."""
@@ -1379,6 +1389,8 @@ def finished(lights, words, size, pq=False):
         at = np.arange(n)[:, None] + fine
         return ((erf((z - at) / (s * 2 ** .5)) - erf((a - at) / (s * 2 ** .5))) / 2).mean(1)
 
+    kBloom, kHalation = ((5, .4), (22, .33), (95, .27)), ((7, .7), (20, .3))
+    spread = {widths: [np.zeros((h, w, 3)) for _ in widths] for widths in (kBloom, kHalation)}
     x = np.zeros((h, w, 3))
     for color, (x0, y0, x1, y1), *some in lights:
         there = some[0] if some else 1
@@ -1388,13 +1400,13 @@ def finished(lights, words, size, pq=False):
         m = whole.max()
         g, r = there * whole * max(m - f, 0) / m, there * max(m - max(f, 1), 0)
         x -= b * cover[..., None] * g
-        for much, light, widths in ((b, g, ((5, .4), (22, .33), (95, .27))), (k, r * np.array([1, .22, .04]), ((7, .7), (20, .3)))):
+        for much, light, widths in ((b, g, kBloom), (k, r * np.array([1, .22, .04]), kHalation)):
             came = lambda s: along(y0, y1, h, s)[:, None] * along(x0, x1, w, s)[None]
-            inside = lambda s: along(0, h, h, s)[:, None] * along(0, w, w, s)[None]
-            last = widths[-1][0] / 1080 * h
-            for wide, share in widths:
-                s = wide / 1080 * h
-                x += (much * share * (came(s) + (1 - inside(s)) * came(last) / inside(last)))[..., None] * light
+            for (wide, share), sum_ in zip(widths, spread[widths]):
+                sum_ += much * came(wide / 1080 * h)[..., None] * light
+    for widths, sums in spread.items():
+        insides = [(along(0, h, h, wide / 1080 * h)[:, None] * along(0, w, w, wide / 1080 * h)[None])[..., None] for wide, _ in widths]
+        x += beside_the_edge([share for _, share in widths], sums, insides)
     c, z = words.get("contrast", 1), words.get("contrast_around", .18)
     if c > 1:
         a, j = enc(x), float(enc(np.array(z)))
@@ -1463,7 +1475,7 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
         seen, record, error = drawn(content(), **words)
         off = 255 * np.abs(seen - finished(lights, words, size))
         assert off.max() < .2, (words, off.max(), np.unravel_index(off.argmax(), off.shape))
-        assert record["finish"]["is"] == "finish-1" and record["flat"] and error.max() < .5, (words, error.max())
+        assert record["finish"]["is"] == "finish-2" and record["flat"] and error.max() < .5, (words, error.max())
     # A caption lies over it as it is, in a frame of several instants too.
     caption = lambda: square((0.2, 0.6, 0.4), key="caption").move_to((-4.2, .3, 0)).fix_in_frame()
     seen = drawn([*content(), caption()], bloom=1, bloom_from=.6, options=("--shutter", "4"))[0]
@@ -1605,9 +1617,7 @@ def test_the_finish_over_layers_in_the_world(tmp_path):
                 return ((ends[:, :-1] - ends[:, 1:]) / 2).reshape(m, n, -1).mean(1)
             by = [along(size[1]), along(size[0])]
             return by[0] @ v @ by[1].T, by[0].sum(1)[:, None] * by[1].sum(1)[None]
-        light, inside = came(v, widths[-1][0] / 1080 * size[1])
-        last = light / inside
-        return sum(share * (light + (1 - inside) * last) for wide, share in widths for light, inside in [came(v, wide / 1080 * size[1])])
+        return beside_the_edge([share for _, share in widths], *zip(*(came(v, wide / 1080 * size[1]) for wide, _ in widths)))
     g, r = np.maximum(h - .6, 0), np.maximum(h - 1, 0)
     glow = b * spread(g, ((5, .4), (22, .33), (95, .27))) + mean(h) - b * mean(g)
     halo = k * spread(r, ((7, .7), (20, .3)))
