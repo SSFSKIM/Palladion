@@ -144,8 +144,8 @@ struct Lowered {
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
 
-/// The nodes of a scope in an order in which few of their values are held at once: `lower` leaves every scope in it, so that the
-/// kernels and the tape work a formula out in one order. The graph's own has all of one output before the next, and what both
+/// The nodes of a scope in an order in which few of their values are held at once: `lower` leaves every scope in it unless the
+/// tape would need more registers so, and the kernels and the tape work a formula out in one order. The graph's own has all of one output before the next, and what both
 /// read is held meanwhile: of a sum of a hundred waves six hundred numbers, where a card has 255 registers and the tape 64. It
 /// is the graph's own order where none that is tried holds less, and depends on nothing but the graph. Every operation of a
 /// scope is pure, whatever its place, so a formula's values are the same in any order.

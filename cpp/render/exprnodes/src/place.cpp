@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "spirv_target.h"
 
@@ -143,7 +144,7 @@ std::shared_ptr<const gpu::ShaderModule> place_module(const gpu::ShaderModule& h
   return m;
 }
 
-PlaceCost place_cost(const gpu::ShaderModule& module) {
+PlaceCost place_cost(const gpu::ShaderModule& module, std::uint32_t most) {
   std::vector<std::uint32_t> words(module.spirv.size() / 4);
   std::memcpy(words.data(), module.spirv.data(), module.spirv.size());
   const std::vector<At> all = instructions(words);
@@ -154,21 +155,33 @@ PlaceCost place_cost(const gpu::ShaderModule& module) {
   if (!function || from == all.end()) throw std::logic_error(std::string("exprnodes: a module without ") + kPlaceFunction);
   const std::span body(from, std::ranges::find(from, all.end(), OpFunctionEnd, &At::op));
 
-  // From where to where each value is held. An address is worked out where it is read, and is none.
+  const auto value_of = [](const At& i) { return i.op == OpLabel || i.op == OpFunction || i.op == OpPtrAccessChain ? 0 : result_of(i); };
+  PlaceCost out;
+  for (const At& i : body) out.instructions += value_of(i) != 0;
+  if (out.instructions > most) return out;
+
+  // From where to where each value is held: a variable from its first store on, though all stand at the function's head. An
+  // address is worked out where it is read, and is none.
   struct Held {
     std::size_t from, to;
   };
   std::unordered_map<std::uint32_t, Held> values;
   std::unordered_map<std::uint32_t, std::size_t> labels;
   std::vector<std::pair<std::size_t, std::uint32_t>> loops;  // where each begins, and its merge's label
-  PlaceCost out;
+  std::unordered_set<std::uint32_t> variables;  // not stored to yet
   for (std::size_t k = 0; k < body.size(); ++k) {
     const At& i = body[k];
     if (i.op == OpLabel) labels[i.words[1]] = k;
     if (i.op == OpLoopMerge) loops.emplace_back(k, i.words[1]);
     for (std::uint32_t w = 1; w < i.size; ++w)
-      if (const auto it = values.find(i.words[w]); it != values.end()) it->second.to = k;
-    if (const std::uint32_t id = result_of(i); id && i.op != OpLabel && i.op != OpFunction && i.op != OpPtrAccessChain) values[id] = {k, k}, ++out.instructions;
+      if (const auto it = values.find(i.words[w]); it != values.end()) {
+        if (variables.erase(i.words[w])) it->second.from = k;
+        it->second.to = k;
+      }
+    if (const std::uint32_t id = value_of(i)) {
+      values[id] = {k, k};
+      if (i.op == OpVariable) variables.insert(id);
+    }
   }
   // What a loop reads of before it is held until the loop is done: the inner ones first, which an outer one encloses.
   for (auto it = loops.rbegin(); it != loops.rend(); ++it) {
