@@ -820,15 +820,7 @@ void register_sky(Registry& r) {
     Form form;
     Quality quality;  // where a preset names none
   };
-  std::vector<Component> kept;  // engine.light_kept's: kept.h. What it says of a place that is asked is nothing: the bits tell
-  for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
-    Component c;
-    c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
-    if (!kept.empty()) c.defined_by = "asked";
-    kept.push_back(c);
-  }
-  if (!r.form(kept::kLightKeptForm))  // register_shadows says the same of it
-    require(r.add_form({.id = kept::kLightKeptForm, .components = kept, .rounding = "", .lies_as_inputs = true}, &error));
+  if (!r.form(kept::kLightKeptForm)) require(r.add_form(kept::kept_form(), &error));  // register_shadows too: whoever comes first
   for (const auto& [id, form, preferred] : {Kind{kKeyLight, Form::Key, kKeyQuality}, Kind{kSkyNow, Form::Moving, kQualities[0]}, Kind{kSkyLight, Form::Frame, kQualities[0]}, Kind{kSkyLightOfKey, Form::Frame, kKeyQuality}}) {
     const bool key = form == Form::Key;
     NodeKind k;

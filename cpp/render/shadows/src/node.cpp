@@ -724,15 +724,7 @@ void register_shadows(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
   NodeKind k;
   k.id = kLampSharesKind;
-  if (!r.form(kept::kLightKeptForm)) {  // whoever comes first says it: kept.h's
-    std::vector<Component> of;
-    for (const char* name : {"asked", "shares", "shares rest", "knots", "round", "round rest"}) {
-      Component c;
-      c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
-      of.push_back(c);
-    }
-    require(r.add_form({kept::kLightKeptForm, of, "", false}, &error));
-  }
+  if (!r.form(kept::kLightKeptForm)) require(r.add_form(kept::kept_form(), &error));  // register_sky too: whoever comes first
   k.stage = Stage::Data;
   PortDecl surfaces;
   surfaces.name = "surfaces";
