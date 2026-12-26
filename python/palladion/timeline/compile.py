@@ -739,6 +739,8 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
+        if "shapes" in self.__dict__:
+            self.shapes.even()
         self.emit_leaves()
         self.properties.make_one(self)  # the clips that overlap, before anything reads them
         if "shapes" in self.__dict__:
