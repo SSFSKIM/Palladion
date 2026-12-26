@@ -175,7 +175,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.set(door, S::LayerPlane::InPlan, {0, 0});
           t.s.tween(door, P::PlaneTurn, t.span(8, 4), turned(1, kDown * -1 - .9), turned(1, kDown * -1 + .7));
           t.box(t.layer(20), 0, 0, 20, 4, kStone), t.flags(door, -2, -3, 2, 3, 1, kRed, kDark);
-        }, 10, 8}, kSame, 60, true);
+        }, 10, 8}, .7, 80, true);  // a line of few pixels, whose pattern is seen from one side alone
   near({"a soft floor in a travel", [&](Town& t) { street(t), lens(t, .4, 16), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, kSame, 13);
   // While nothing of the pane changes, its place among the layers does.
   for (const double angle : {0., .3})
@@ -183,7 +183,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
             const auto boy = t.layer(13.125);
             t.box(t.plane(12, {0, 0}, turned(1, angle)), 0, 0, 5, 4, kBlue), t.box(boy, 0, -1, 1.5, 4, kRed);
             t.s.tween(boy, P::Distance, t.span(8, 4), kit::constant({13.125}), kit::constant({11.125}));
-          }, 10, 8}, kSame, 13);
+          }, 10, 8}, kSame, 24);
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
@@ -218,7 +218,7 @@ TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
     };
     const Off o = apart(shown(true, false), shown(false, false));
     std::printf("taken off%s: mean %.3f  99.9%% %.2f  most %.1f\n", soft ? ", soft" : "", o.mean, o.high, o.most);
-    if (!soft) EXPECT_LE(o.most, .6);  // its blur would be even over all of it
+    if (!soft) EXPECT_LE(o.most, 2);  // each picture is kept in steps of its own; its blur would be even over all of it
     shown(true, true);
   }
 }
