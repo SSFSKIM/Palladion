@@ -6,17 +6,17 @@ For [simulation's first slice](../specs/2026-12-25-simulation-design.md), "The s
 
 **Explicit small steps.** They pass by eye on the flag, the drape and a figure's shirt, let nothing through, give the same bits, need no sum over the whole cloth, and what they show doesn't hang on the number of points: 38,000 and 151,000 points lay the linen in the same folds at the same places at every one of 12 moments. No rival was built. Where a rival could win is known and written down (stiff things, very many points), and the job doesn't ask how a solver solves, so one can stand beside this one later.
 
-*How the cost grows.* With the points: a step gets shorter as they come closer, so four times the points cost eight times as much by reckoning, 5.8 times measured (38,000 to 151,000). With stiffness: by its root. With contacts: little; a figure's shirt has 7 contacts a point and costs 1.9 times what the drape with 4 costs per point and step. With what stands around: a body costs by its pieces near the cloth, but finding where a skin has folded into itself walks all of it, 25 ms twice a frame for 66,000 points, a third of the shirt's time. That one is to be made a tree before a dressed figure stands among furniture.
+*How the cost grows.* With the points: a step gets shorter as they come closer, so four times the points cost eight times as much by reckoning, 5.8 times measured (38,000 to 151,000). With stiffness over weight: by its root. With contacts: little; a figure's shirt has 7 contacts a point and costs 1.9 times what the drape with 4 costs per point and step. With what stands around: a body costs by its pieces near the cloth, but finding where a skin has folded into itself walks all of it, 25 ms twice a frame for 66,000 points, a third of the shirt's time. That one is to be made a tree before a dressed figure stands among furniture.
 
 *What room it leaves for what films ask:*
 
 | | What this method has for it | What is still missing |
 |---|---|---|
 | a dress in a dance | layers are contact like any other; a point that moves fast is looked for further out; seams are shared points, hems are layers along an edge | gathers in the cut; the fold search as a tree |
-| a tent in a storm, a sail that bursts | steps shrink by the root of the stiffness: canvas costs 1.8 times linen. A tear is a face that is dropped and a point that is doubled, with nothing to factor anew | ropes and poles; the list of pieces made again as faces part |
+| a tent in a storm, a sail that bursts | steps shrink by the root of stiffness over weight, and canvas is both stiffer and heavier: it costs what linen does. A tear is a face that is dropped and a point that is doubled, with nothing to factor anew | ropes and poles; the list of pieces made again as faces part |
 | a knot, a wound scarf | rubbing sticks and doesn't creep (0.000 mm at 15°) | not tried under strong pull |
 | a bag, a balloon, a cushion | one sum of the volume a period, one push along each face | all of it; the sum in a fixed order |
-| paper, foil, creased leather | bending is a spring per hinge, so a bend that stays is one number a hinge more | the number. Paper resists stretch some 100 times as much as cloth: 10 times the steps. **Here a rival may win** |
+| paper, foil, creased leather | bending is a spring per hinge, so a bend that stays is one number a hinge more | the number. Paper resists stretch some 150 times as much as linen at half the weight (3 GPa, .1 mm): 18 times the steps. **Here a rival may win** |
 | knitted, quilted, fur-lined | stretch is one function in one kernel | the functions; layers sewn together at points |
 | a cloth that somebody grips | a pin is a point that goes along with a body's, by turns | pins that come and go |
 
