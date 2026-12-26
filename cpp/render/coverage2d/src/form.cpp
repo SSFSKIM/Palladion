@@ -162,7 +162,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   std::vector<Cast> casts;
   const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
   const double unit = widths(t[0], t[1], t[2], t[3])[0], soft = std::max(f.shadow_softness, unit);
-  const double softest = net && net->leans ? std::max(soft, PLANE_MOST * unit) : soft;  // of any pixel, as form_at has it
+  const double softest = net && net->leans ? std::max(soft, std::sqrt(net->covers) * unit) : soft;  // of any pixel, as form_at has it
   real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {

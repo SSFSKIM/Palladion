@@ -175,6 +175,32 @@ TEST(Image, NothingJumpsWhereTheReadersPartsChange) {
 }
 
 // Of an image that repeats, or is mirrored, past its sides: at one to one its own pixels there.
+// Of numbers that a pixel sees 16 of one way, two that meet anywhere in it are told apart, each with its share: upright and on a plane.
+TEST(Image, TwoStrokesThatMeetBesideAPixelsMiddleAreToldApart) {
+  Images images;
+  ImageStore store;
+  const std::array<Pixel, 2> of{Pixel{40 / 255., 200 / 255., 80 / 255., 1}, Pixel{220 / 255., 60 / 255., 180 / 255., 1}};
+  for (const uint32_t meet : {122u, 124u, 126u, 128u, 130u, 132u, 134u}) {  // the pixel's are 120 to 136
+    const ImageSides numbers{images.add(256, 8, [&](uint32_t x, uint32_t) { return of[x >= meet]; }), schema::Spread::Pad, schema::Spread::Pad, true};
+    for (const bool leans : {false, true}) {
+      const auto placed = place_image(numbers, false, leans ? scene::Affine2d{1, 0, 0, 1, 0, 0} : scene::Affine2d{1. / 16, 0, 0, 1, .5, 0}, images.resources(), store, leans);
+      ASSERT_TRUE(placed);
+      PixelPlace place{};
+      place.leans = leans, place.at = leans ? RestPlace{127.5f, 3.5f, {16, 0, 0, 1}} : RestPlace{8, 3};
+      const auto mean = image_spread(*placed, place);
+      const TwoStrokes two = image_two(*placed, place, mean[0], mean[1]);
+      const bool turned = two.first[0] > two.second[0];
+      const double left = (mean[0] - of[1][0]) / (of[0][0] - of[1][0]);
+      EXPECT_NEAR(left, (meet - 120) / 16., .12) << meet << leans;  // a spline's, wider than the pixel
+      for (size_t k = 0; k < 3; ++k) {
+        EXPECT_NEAR(two.first[k], of[turned][k], 1e-6) << meet << leans;
+        EXPECT_NEAR(two.second[k], of[!turned][k], 1e-6) << meet << leans;
+      }
+      EXPECT_NEAR(turned ? 1 - two.share : two.share, left, 1e-5) << meet << leans;
+    }
+  }
+}
+
 TEST(Image, ItIsThereAgainOrMirroredPastItsEdges) {
   Images images;
   ImageStore store;

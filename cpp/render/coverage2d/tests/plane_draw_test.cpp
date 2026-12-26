@@ -320,6 +320,47 @@ TEST(PlaneDraw, APaintIsThatOfThePlaceThatIsSeen) {
   }
 }
 
+// A shadow's edge is as wide as the root of what a pixel covers of the drawing, however much that is, and whole.
+TEST(PlaneDraw, AShadowsEdgeIsAsWideAsItsPixelCoversFarOff) {
+  using Shape = scene::FormPiece::Shape;
+  constexpr double f = 240, half = 3000, radius = 150;
+  scene::FormUse form;
+  form.form = scene::make_form(0, {{.shape = Shape::Swell, .from = {9e5, 9e5, 0, 1}, .to = {9e5, 9e5, 0, 1}}}), form.base = {0, 0, 0, 1};
+  scene::FormLight sun;
+  sun.stops = scene::make_stop_list({{0, {1, 1, 1, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Encoded, false), sun.far = true, sun.lamp = {0, 0, 1}, sun.softness = 1, sun.shadowed = 1;
+  form.lights = {sun}, form.shadow_reach = 5;
+  form.casters.push_back({scene::make_form(0, {{.shape = Shape::Capsule, .from = {0, -2 * half, 5000, radius}, .to = {0, 2 * half, 5000, radius}, .flat = 1}}), {1, 0, 0, 1, 0, 0}, 0, 1});
+  auto d = fill({0, 1, 1, 1}, {{-half, -half}, {half, -half}, {half, half}, {-half, half}});
+  d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(form));
+  scene::PictureContent content;
+  content.draws = {d}, content.hash = scene::card_content_hash(content.draws, {});
+  const double c = std::cos(1.4), s = std::sin(1.4);
+  constexpr uint32_t W = 200, H = 120;
+  PlaneMap map;  // the drawing's y goes away from the eye
+  const PlaneMap::Row X{1, 0, 0}, Y{0, c, 0}, Z{0, -s, -f};
+  for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
+  map.keep = {{map.w[0], map.w[1], map.w[2] - 1}};
+  const auto images = [](const ir::Hash&) { return std::span<const uint8_t>{}; };
+  const auto drawing = plane_drawing(content, map, {0, 0, W, H}, images);
+  ASSERT_TRUE(drawing);
+  SoftStore soft;
+  const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, images, soft);
+  double most = 0, widest = 0;
+  int between = 0;
+  for (uint32_t y = 22; y < H; ++y) {
+    const double v = .5 * H - y - .5, at = v * f / (f * c - v * s), w = f + s * at, across = w / f, wide = std::sqrt(across * w * w / (f * f * c));
+    widest = std::max(widest, wide / across);
+    for (uint32_t x = 0; x < W; ++x) {
+      const double off = std::fabs(across * (x + .5 - .5 * W)), dark = std::clamp((radius - off) / wide + .5, 0., 1.);
+      between += dark > .1 && dark < .9;
+      most = std::max(most, std::fabs(got.at(x, y, 0) / 65535. - (1 - dark)));
+    }
+  }
+  EXPECT_LT(most, .02);
+  EXPECT_GT(widest, 5);  // pixels
+  EXPECT_GT(between, 100);
+}
+
 // Light on strokes, and what throws a shadow on them, is averaged over what a pixel spans of the plane.
 TEST(PlaneDraw, LitStrokesAreThoseOfThePlaceThatIsSeen) {
   for (uint32_t variant = 0; variant < 18; ++variant) {

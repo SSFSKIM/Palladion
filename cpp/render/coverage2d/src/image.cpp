@@ -594,44 +594,66 @@ std::array<float, 5> image_spread(const PlacedPicture& p, const PixelPlace& plac
   return sum;
 }
 
-TwoStrokes image_two(const PlacedPicture& p, const PixelPlace& place) {
+// Where the reads of image_spread lie, and what each counts, of the finer copy: the coarser one's pixels are means of strokes.
+namespace {
+struct ImageReads {
+  std::array<int64_t, 2> at, step;
+  uint32_t reads, bits;
+  float per, last;  // what a read counts, and the first and the last beside the others
+  const uint32_t* copy;
+  size_t pitch;
+};
+ImageReads reads_of(const PlacedPicture& p, const PixelPlace& place) {
   const auto& w = p.place;
-  const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
-  const uint32_t flags = w[IMAGE_FLAGS], level = place.leans ? lean_of(p, place.at, Weigh::Spread).level : 0, bits = IMAGE_BITS(flags) + level;
-  const int64_t half = int64_t(1) << (bits - 1);
-  // The finer copy that the pixel reads.
-  const std::vector<uint32_t>& words = (**p.copies[0]).words;
-  const uint32_t* const copy = words.data() + (place.leans ? words[2 * level] : 0);
-  const size_t pitch = place.leans ? words[2 * level + 1] : (**p.copies[0]).pitch();
-  const auto first = middle_of(p, place.at.x, place.at.y);
-  const auto from = [&](size_t k, uint32_t wrap) {  // the pixel's middle, where the middle one of its reads is
-    const int64_t far = wide(IMAGE_END + 2 * k), at = first[k] + (place.leans ? 0 : int64_t(int32_t(w[IMAGE_STEP + k])) * int64_t(w[IMAGE_READS] >> 1));
-    return std::clamp(wrapped(at, far, wrap), -half, far + half) - half;
-  };
-  const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
-  const int64_t u = from(0, IMAGE_WRAP_U(flags)), v = from(1, IMAGE_WRAP_V(flags));
-  const F4 a = weights(part(u), Weigh::Spread, 1), b = weights(part(v), Weigh::Spread, 1);
-  std::array<std::array<float, 3>, 16> each;
-  std::array<float, 16> counts;
-  float mx = 0, my = 0;
-  for (uint32_t k = 0; k < 16; ++k) {
-    const uint32_t c = copy[size_t(int(v >> bits) - 1 + int(k >> 2) + IMAGE_BEFORE) * pitch + size_t(int(u >> bits) - 1 + int(k & 3u) + IMAGE_BEFORE)];
-    each[k] = {float(c & 255u) * kCode, float(c >> 8 & 255u) * kCode, float(c >> 16 & 255u) * kCode};
-    const float q = a[k & 3u] * b[k >> 2];
-    counts[k] = std::min(q * 40.f, 1.f), mx = mx + q * each[k][0], my = my + q * each[k][1];
+  ImageReads out{.at = middle_of(p, place.at.x, place.at.y), .step = {int32_t(w[IMAGE_STEP]), int32_t(w[IMAGE_STEP + 1])}, .reads = w[IMAGE_READS], .bits = IMAGE_BITS(w[IMAGE_FLAGS]),
+                 .per = std::bit_cast<float>(w[IMAGE_PER]), .last = std::bit_cast<float>(w[IMAGE_LAST]), .copy = (**p.copies[0]).words.data(), .pitch = 0};
+  if (!place.leans) out.pitch = (**p.copies[0]).pitch();
+  else {
+    const Lean l = lean_of(p, place.at, Weigh::Spread);
+    const float beside = std::ceil((l.long_ - 1.f) * .5f);
+    const auto step_of = [&](float v) { return int64_t(std::floor((v * l.side) * 256.f + .5f)) << (out.bits - 8); };
+    out.step = {step_of(l.e.x), step_of(l.e.y)};
+    for (size_t i = 0; i < 2; ++i) out.at[i] -= int64_t(beside) * out.step[i];
+    out.reads = 2 * uint32_t(beside) + 1, out.per = reads::inverse(l.long_), out.last = (l.long_ + 1.f) * .5f - beside, out.bits += l.level;
+    out.pitch = out.copy[2 * l.level + 1], out.copy += out.copy[2 * l.level];
   }
+  if (out.reads == 1) out.per = out.last = 1;
+  return out;
+}
+}  // namespace
+
+TwoStrokes image_two(const PlacedPicture& p, const PixelPlace& place, float mx, float my) {
+  const auto& w = p.place;
+  const std::array far{int64_t(uint64_t(w[IMAGE_END + 1]) << 32 | w[IMAGE_END]), int64_t(uint64_t(w[IMAGE_END + 3]) << 32 | w[IMAGE_END + 2])};
+  const std::array wrap{IMAGE_WRAP_U(w[IMAGE_FLAGS]), IMAGE_WRAP_V(w[IMAGE_FLAGS])};
+  const ImageReads walk = reads_of(p, place);
+  const int64_t half = int64_t(1) << (walk.bits - 1);
+  // The stroke that lies the farthest from there, of all that the reads take. One that a read hardly counts lies mostly in the next
+  // pixel, and so do most of an end read's: what a read counts is taken twice.
   const auto farthest = [&](float fx, float fy) {
-    uint32_t best = 0;
+    std::array<float, 3> best{};
     float most = -1;
-    for (uint32_t k = 0; k < 16; ++k) {
-      const float dx = each[k][0] - fx, dy = each[k][1] - fy, far = (dx * dx + dy * dy) * counts[k];
-      if (far > most) most = far, best = k;
+    auto at = walk.at;
+    for (uint32_t k = 0; k < walk.reads; ++k, at[0] += walk.step[0], at[1] += walk.step[1]) {
+      std::array<int, 2> first;
+      std::array<F4, 2> by;
+      for (size_t i = 0; i < 2; ++i) {
+        const int64_t in = std::clamp(wrapped(at[i], far[i], wrap[i]), -half, far[i] + half) - half;
+        first[i] = int(in >> walk.bits) - 1 + IMAGE_BEFORE, by[i] = weights(std::bit_cast<float>(uint32_t(in) << (32 - walk.bits) >> 9 | 0x3f800000u) - 1.f, Weigh::Spread, 1);
+      }
+      const float own = (k == 0 || k + 1 == walk.reads ? walk.last : 1.f) * walk.per, counts = (own * own) * 40.f;
+      for (uint32_t i = 0; i < 16; ++i) {
+        const uint32_t c = walk.copy[size_t(first[1] + int(i >> 2)) * walk.pitch + size_t(first[0] + int(i & 3u))];
+        const std::array one{float(c & 255u) * kCode, float(c >> 8 & 255u) * kCode, float(c >> 16 & 255u) * kCode};
+        const float dx = one[0] - fx, dy = one[1] - fy, off = (dx * dx + dy * dy) * std::min((by[0][i & 3u] * by[1][i >> 2]) * counts, 1.f);
+        if (off > most) most = off, best = one;
+      }
     }
     return best;
   };
   TwoStrokes out;
-  out.first = each[farthest(mx, my)];
-  out.second = each[farthest(out.first[0], out.first[1])];
+  out.first = farthest(mx, my);
+  out.second = farthest(out.first[0], out.first[1]);
   const float dx = out.first[0] - out.second[0], dy = out.first[1] - out.second[1];
   out.share = std::clamp(((mx - out.second[0]) * dx + (my - out.second[1]) * dy) * reads::inverse((dx * dx + dy * dy) + 0x1p-60f), 0.f, 1.f);
   return out;

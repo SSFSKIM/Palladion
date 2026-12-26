@@ -857,6 +857,8 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
+      constexpr S::PropertyId direction[] = {S::PropertyId::Translation};
+      if (l.light.far) values(l.lamp, Ids(direction));  // wherever it stands (reads.cpp)
       lies(l.lamp, l.apart ? -1 : l.common, l.apart);
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {

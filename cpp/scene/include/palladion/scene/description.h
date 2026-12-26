@@ -196,12 +196,13 @@ struct Draw2;
 /// draw as it is there, and a frame at rest that all of its paint is laid out in, `width` by `height` pixels large, y down.
 /// `frame` takes the drawing to that frame; `back` a place of the picture to it, (x, y, 1) times three rows, of which the
 /// third is what the first two are divided by: nowhere counted as less than `least`. `fine`: the most of the frame's pixels
-/// that the shorter side of one of the picture's spans. `shown`: what of the picture the draw shows in: x0, y0, x1, y1.
+/// that the shorter side of one of the picture's spans. `covers`: the most of them that one in which the draw shows covers.
+/// `shown`: what of the picture the draw shows in: x0, y0, x1, y1.
 struct OnPlane {
   std::shared_ptr<const Draw2> of;
   Affine2d frame{1, 0, 0, 1, 0, 0};
   std::array<double, 9> back{};
-  double least = 0, fine = 1;
+  double least = 0, fine = 1, covers = 1;
   int width = 0, height = 0;
   std::array<double, 4> shown{};
 };

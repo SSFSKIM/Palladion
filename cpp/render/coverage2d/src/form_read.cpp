@@ -181,12 +181,12 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
   // On a plane a pixel of the output covers so much of the drawing's frame, and so much of that of the strokes' picture. A shadow's
   // edge, of which `edge_pixel` lies in the pixel, is no narrower than that: `hard` is its softness as form.cpp has it over that which it
-  // needs there, for a pixel as large as PLANE_MOST by PLANE_MOST of the frame's at most.
+  // needs there.
   float covers = 1, spans = size, hard = 1, edge_pixel = real(FORM_CAST_PIXEL);
   if (place.leans) {
     const auto &on = place.on.turn, &all = place.at.turn;
     covers = std::fabs(on[0] * on[3] - on[1] * on[2]), spans = std::max(std::fabs(all[0] * all[3] - all[1] * all[2]), 0x1p-20f);
-    edge_pixel = edge_pixel * std::min(covers * inverse_root(covers + 0x1p-60f), PLANE_MOST);
+    edge_pixel = edge_pixel * (covers * inverse_root(covers + 0x1p-60f));
     hard = inverse(std::max(edge_pixel, 1.f)), edge_pixel = edge_pixel * hard;
   }
   // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
@@ -209,7 +209,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       read[0].apart = over * inverse_root(over);
       const float far = real(FORM_FAR);
       if (middles > FORM_TWO_APART && (place.leans ? far * far > (FORM_TWO_FAR * FORM_TWO_FAR) * covers : far > FORM_TWO_FAR)) {
-        const TwoStrokes two = image_two(strokes, place);
+        const TwoStrokes two = image_two(strokes, place, s[0], s[1]);
         read[0].apart = 1.f;  // it is of the one alone, or of two that are
         if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
           many = 2, first = two.share;

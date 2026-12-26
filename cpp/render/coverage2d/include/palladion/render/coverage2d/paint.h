@@ -150,7 +150,7 @@ struct PlacedNet {
   std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
   uint32_t within = 0;          // of a plane: 1 + the place among the nets of the draw's own, which is laid out in it
   bool leans = false;           // the drawing is on a plane, and what a pixel covers of it differs from place to place
-  double fine = 1;              // of a plane: scene::OnPlane's
+  double fine = 1, covers = 1;  // of a plane: scene::OnPlane's, the latter of the output's pixels
 };
 // The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
 // then along y.
