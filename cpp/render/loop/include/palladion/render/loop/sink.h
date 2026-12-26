@@ -75,6 +75,7 @@ struct Output {
   std::shared_ptr<OutputHold> bytes;  // a bytes sink's output (null on a surface sink)
   std::uint64_t frameKey = 0;         // the record's join key beside the position (never the render key alone)
   std::shared_ptr<const RowHashes> rows;  // null: not known, so nothing is said about which rows changed
+  std::shared_ptr<const SmallPicture> small;  // null: not known
 };
 
 class Sink {

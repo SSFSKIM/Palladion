@@ -14,4 +14,8 @@ constexpr std::uint32_t places_across(std::uint32_t width) { return (width + kPl
 constexpr std::uint32_t row_bands(std::uint32_t height) { return (height + kRowBand - 1) / kRowBand; }
 using RowHashes = std::vector<std::uint64_t>;
 
+// The picture made small: the mean of each of those places, in codes of 8 bits whatever its samples have. Three planes, Y,
+// Cb and Cr, one after another, each row after row from the top left.
+using SmallPicture = std::vector<std::uint8_t>;
+
 }  // namespace palladion::render::loop
