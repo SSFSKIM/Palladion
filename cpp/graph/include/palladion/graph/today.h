@@ -101,6 +101,9 @@ struct TodayRoots {
     std::vector<Input> casts;
   };
   std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
+  /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
+  /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
@@ -111,6 +114,9 @@ struct TodayRoots {
   /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
   /// their order; each its own without.
   std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
+  /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
+  /// tests of what frames share, by kinds of their own. None: nothing.
+  std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
