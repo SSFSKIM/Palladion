@@ -99,6 +99,7 @@ inline void register_some_kept(graph::Registry& r, std::shared_ptr<const Left> l
       const auto use = [&](SlotRef s, gpu::Access a) { t.uses.push_back({s, a, gpu::kStageCompute}); };
       use(out(kept::KeptSharesRest), pixels ? ReadWrite : Write);
       for (U node = 0; node < nodes; ++node) use(SlotRef::input(1, std::int32_t(node), pixels ? view3d::LampSharesLight : view3d::LampSharesRest), Read);
+      if (!pixels) for (U node = 0; node < nodes; ++node) use(SlotRef::input(1, std::int32_t(node), view3d::LampSharesLight), Read);  // it says where the rest is defined
       if (pixels) use(out(kept::KeptAsked), Read), use(out(kept::KeptShares), Write), use(SlotRef::input(0, 0, view3d::SurfacesK), Read), use(SlotRef::input(0, 0, view3d::SurfacesMore), Read);
       if (rays::parts::held(pc.device_class)) t.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
       f.passes.push_back(std::move(t));
