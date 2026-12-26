@@ -22,7 +22,7 @@ struct OnScreen::Frame {
 };
 
 struct OnScreen::Impl {
-  Impl(const SceneEvaluator& evaluator, const Each& each) : e(impl_of(evaluator)), seeing(evaluator, each), layer(e.nodes.size(), -1) {
+  Impl(const SceneEvaluator& evaluator, const Each& each) : e(impl_of(evaluator)), seeing(evaluator, Takes(e, true), each), layer(e.nodes.size(), -1) {
     if (e.layers.empty()) return;
     for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
       if (const std::int32_t holds = layer_holding(*e.pkg->composition(), i); holds >= 0) layer[i] = e.clip_graph->layer_of(std::uint32_t(holds));
@@ -35,15 +35,15 @@ struct OnScreen::Impl {
 OnScreen::OnScreen(const SceneEvaluator& evaluator, const Each& each) : impl_(std::make_unique<const Impl>(evaluator, each)) {}
 OnScreen::~OnScreen() = default;
 
-const EvaluatedScene& OnScreen::scene(const Frame& f) { return f.now.scene; }
+const EvaluatedScene& OnScreen::scene(const Frame& f) { return *f.now.scene; }
 
 std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const {
   auto out = std::make_shared<Frame>(Frame{impl_->seeing.now(frame), {}, {}});
   const SceneEvaluator::Impl& e = impl_->e;
-  EvaluatedScene& scene = out->now.scene;
+  const EvaluatedScene& scene = *out->now.scene;
   if (e.camera >= 0) out->frame = scene.nodes[std::size_t(e.camera)].world;
   for (const LayerPrep& l : e.layers) {
-    const std::array<double, 7> at = e.seen(l.node, StepScene(scene));
+    const std::array<double, 7> at = e.seen(l.node, StepScene(const_cast<EvaluatedScene&>(scene)));
     const std::optional<std::uint32_t> choice = e.choice_of(std::uint32_t(&l - e.layers.data()), scene.nodes[l.node]);
     std::optional<Flat>& flat = out->layers.emplace_back();
     if (!choice || !std::isfinite(at[0] + at[1] + at[2] + at[3] + at[4] + at[5])) continue;
