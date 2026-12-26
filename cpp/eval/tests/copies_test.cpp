@@ -232,7 +232,7 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
     return k;
   };
   const Case cases[] = {
-      {"is 2D and stands beside 3D surfaces below", [](Flat& s) { s.camera(), s.mesh(s.inner); }},
+      {"is 2D and stands beside what is of the 3D scene below", [](Flat& s) { s.camera(), s.mesh(s.inner); }},
       {"is a Camera below", [](Flat& s) { s.camera(s.inner); }},
       {"is a Copies below", [&](Flat& s) {
          S::CopiesT c;

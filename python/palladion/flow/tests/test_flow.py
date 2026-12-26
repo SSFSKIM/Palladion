@@ -112,7 +112,7 @@ def test_lines_in_space_flow_there_as_solids_do(film) -> None:
     hill = P.Curve3D(lambda t: (t, 0, np.sin(t)), (0, 6), stroke_width=3)
     f = P.Flow(P.Line3D((-.1, 0, 0), (.1, 0, 0), stroke_width=2), along=hill, count=5, speed=1)
     got = film(scene(hill, f, wait=.5), **each(f))
-    assert not f.flat and np.nanmedian(speeds(got)) == pytest.approx(1, abs=1e-4)
+    assert not f._course.flat and np.nanmedian(speeds(got)) == pytest.approx(1, abs=1e-4)
 
 
 def test_a_knot_brings_them_round_as_they_were(film) -> None:
