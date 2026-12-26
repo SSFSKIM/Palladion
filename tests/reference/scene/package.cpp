@@ -1353,10 +1353,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     const eval::EvaluatedScene& drawings = opening ? kept_->held : now;
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
+    const bool mirrors = choices.mirror_steps || choices.all_light || std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
     for (const reference::Card& c : cards(package, evaluator, drawings, 1, choices.under_finish)) {
-      if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light)) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      if (!choices.cards_mirror && mirrors) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
-      if (!(seen > 0) || !std::isfinite(seen)) continue;
+      if (!(seen > 0) || !std::isfinite(seen)) {
+        // Mirrors may show what the camera doesn't: as finely as any is drawn.
+        if (mirrors) scales[std::exp2(std::floor(std::log2(8192 / (std::max(c.box[2] - c.box[0], c.box[3] - c.box[1]) + 1))))].push_back(c.node);
+        continue;
+      }
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
         out.traced += c.picture.traced.size();  // each within that share of the frame's height, in metres of the world
         out.traced_departure = std::max(out.traced_departure, scene.frame_size()->y() * 0x1p-16 * seen / unit);
@@ -1393,7 +1398,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light))
+    if (!choices.cards_mirror && mirrors)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !(world.bodies.empty() && world.air.empty())) throw std::runtime_error("a scene with surfaces and no camera");
@@ -1503,7 +1508,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
   // What is not drawn beside a clear body, and what no clear body is.
-  if (std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); })) {
+  const bool clears = std::ranges::any_of(world.bodies, [](const Body& b) { return b.clear.has_value(); });
+  if (clears) {
     for (const Body& b : world.bodies) {
       if (b.strand) out.undrawn["hair beside a clear body"].push_back(b.name);
       if (b.written && b.written->painted()) out.undrawn["painted surface beside a clear body"].push_back(b.name);
@@ -1517,7 +1523,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (d.spreads()) out.undrawn["mist that spreads light beside a clear body"].push_back(d.name);
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
-  if (!choices.all_light && choices.mirror_steps > 0) world.open = World::Open{sky_mirrored, {.radiance = fill_mirrored, .lean = world.fill.lean}};
+  if (!choices.all_light && (choices.mirror_steps > 0 || clears)) world.open = World::Open{sky_mirrored, {.radiance = fill_mirrored, .lean = world.fill.lean}};
   if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on, choices.primaries, &sky_mirrored, &fill_mirrored);
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;

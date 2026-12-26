@@ -224,8 +224,13 @@ int run(int argc, char** argv) {
       ask.look_at = at == "place" ? scene::LookAt::Place : scene::LookAt::Pixel;
     } else if (a == "--tolerance") ask.tolerance = std::stod(next());
     else if (a == "--seed") ask.seed = std::stoull(next());
-    else if (a == "--thrown") thrown.many = std::stoull(next());
-    else if (a == "--thrown-over") thrown.radius = std::stod(next());
+    else if (a == "--thrown") {
+      thrown.many = std::stoull(next());
+      if (thrown.many < 1 || thrown.many > 1ull << 32) throw std::invalid_argument("--thrown takes 1 to 4294967296");
+    } else if (a == "--thrown-over") {
+      thrown.radius = std::stod(next());
+      if (!(thrown.radius > 0) || !std::isfinite(thrown.radius)) throw std::invalid_argument("--thrown-over takes a radius over 0");
+    }
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
     else if (a == "--crop") {
@@ -547,6 +552,14 @@ int run(int argc, char** argv) {
     scene::Choices further = choices;
     further.mirror_steps = std::max(2 * choices.mirror_steps, choices.mirror_steps + 3);
     again("mirror_steps", instants, further);
+  }
+
+  if (!flat && !unchecked && std::ranges::any_of(all.stages.front()->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); })) {
+    // Light that is thrown is told by its mean about a place: over half as far, by as many ways for each.
+    const scene::World::Thrown was = thrown;
+    thrown.radius /= 2, thrown.many *= 4;
+    again("thrown_over", instants, choices);
+    thrown = was;
   }
 
   const std::array<int, 2> whole{ask.width, ask.height};

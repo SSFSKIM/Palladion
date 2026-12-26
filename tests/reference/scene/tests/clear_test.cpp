@@ -392,6 +392,123 @@ TEST(ExactClear, AMirrorBelowIt) {
   }
 }
 
+TEST(ExactClear, WhatALampIsFor) {
+  World w = even({});
+  Lamp sun;
+  sun.name = "sun", sun.lux = 2, sun.across = 0.2, sun.to = unit({-0.6, 0, 0.8});
+  w.lamps = {sun}, w.camera = looking(unit({0.6, 0, 0.8}), 0.02, 0.05, {0, 0, -1});
+  Body mirror = sheet_of("mirror", {0, 0, -1}, 40);
+  mirror.color = kOne, mirror.metalness = 1, mirror.roughness = 0.1;
+  w.bodies = {mirror};
+  const double bare = seen(Stage(w), 1 << 14).radiance.x, f = fresnel(0.8, 1.5), lets = (1 - f) / (1 + f), back = 2 * f / (1 + f);
+  w.bodies = {clear_of(box_of("pane", {-40, -40, 0}, {40, 40, 0.1}), 1.5), mirror};
+  const auto is = [&](double want, const std::string& what) {
+    const Mean m = seen(Stage(w), 1 << 15);
+    EXPECT_NEAR(m.radiance.x, want, 0.01 * bare + 4 * m.error.x) << what << ", " << w.steps << " steps, known to " << m.error.x;
+  };
+  const Things but_pane{.all = false, .bodies = {1}}, but_mirror{.all = false, .bodies = {0}};
+  for (const int steps : {0, 1}) {
+    w.steps = steps;
+    w.lamps[0].lights = but_mirror;
+    is(0, "a mirror that the lamp isn't for");
+    w.lamps[0].lights = but_pane;
+    is(bare * lets, "a pane that it isn't for");  // and which so mirrors none of it back to the mirror
+    w.lamps[0].lights = {}, w.lamps[0].casts = but_pane;
+    is(bare * (steps ? 1 + back : 1), "a pane that isn't in its way");
+    w.lamps[0].casts = {}, w.bodies[0].casts_shadows = false;
+    is(bare * (steps ? 1 + back : 1), "a pane in no light's way");
+    w.bodies[0].casts_shadows = true;
+  }
+}
+
+TEST(ExactClear, ALampsHousingIsSeenThroughIt) {
+  // What a lamp stands in is seen as it is through glass, and the lamp adds nothing to it; a mirror in its place has the lamp once.
+  World w = even({});
+  w.camera = looking({0, 0, 1}, 0.1);
+  Body globe = matte(ball_of("globe", {0, 0, -1}, 0.4, 96), {});
+  globe.emission = kOne * 3;
+  Lamp lamp;
+  lamp.kind = Lamp::Kind::Ball, lamp.name = "lamp", lamp.middle = {0, 0, -1}, lamp.radius = 0.4, lamp.lumens = 50, lamp.stands_in = {1};
+  const double f = fresnel(1, 1.5), lets = (1 - f) / (1 + f);
+  w.bodies = {clear_of(box_of("pane", {-9, -9, 0}, {9, 9, 0.1}), 1.5), globe}, w.lamps = {lamp}, w.thrown.many = 1 << 12;
+  expect(seen(Stage(w), 1 << 15), globe.emission * lets, "through a pane", 1e-3);
+  w.lamps[0].specular = 0;
+  expect(seen(Stage(w), 1 << 15), globe.emission * lets, "of a lamp that nothing mirrors", 1e-3);
+}
+
+TEST(ExactClear, WhatIsSaidOfItsShadow) {
+  // One that casts none is nothing to a matte floor below it, by the page's own rules and with all the light, and the floor's gloss still
+  // sees it: a black one takes all that is mirrored in it but by its own faces.
+  for (const bool all_light : {false, true}) {
+    World w = even(kOne);
+    w.all_light = all_light, w.camera = looking(unit({0.3, 0, 1}), 0.02, 0.05, {0, 0, -1});
+    Body black = clear_of(box_of("black", {-900, -900, 0}, {900, 900, 1}), 1.5, 0, {}, 0.001);
+    black.casts_shadows = false;
+    w.bodies = {black, matte(sheet_of("floor", {0, 0, -1}, 900), kOne * 0.5)};
+    const std::string what = all_light ? "all light" : "the page's rules";
+    expect(seen(Stage(w), 1 << 14), kOne * 0.5, "a floor, " + what, 2e-3);
+    w.bodies[1].metalness = 1, w.bodies[1].color = kOne, w.bodies[1].roughness = 0.1;
+    const Mean m = seen(Stage(w), 1 << 14);
+    EXPECT_GT(m.radiance.x, 0.03) << what;
+    EXPECT_LT(m.radiance.x, 0.06) << what;
+    // And a lamp's bulb is nothing to its light.
+    w = even({});
+    w.all_light = all_light, w.thrown.many = 1 << 16, w.camera = looking(unit({0.6, 0, 0.8}), 0.5, 1, {1.2, 0.3, -1.5});
+    Lamp lamp;
+    lamp.kind = Lamp::Kind::Ball, lamp.name = "lamp", lamp.lumens = 50;
+    w.lamps = {lamp}, w.bodies = {matte(sheet_of("floor", {0, 0, -1.5}, 4), kOne * 0.5)};
+    const Vec bare = seen(Stage(w), 1 << 12).radiance;
+    w.bodies.push_back(clear_of(ball_of("bulb", {}, 0.5, 64), 1.5, 0.2, {0.5, 0.5, 0.5})), w.lamps[0].stands_in = {1};
+    expect(seen(Stage(w), 1 << 12), bare, "about a lamp in its bulb, " + what, all_light ? 0.05 * bare.x : 1e-9, 0.02);  // which mirrors some of the floor's own light back
+  }
+}
+
+TEST(ExactClear, WhatBendsNothingIsNotThere) {
+  // One of the index about it, solid or dull, leaves a floor and a mirror as they are.
+  World w = even(kOne);
+  w.sky.overhead = {3, 2, 1}, w.camera = looking(unit({0.6, 0, 0.8}), 0.02, 0.05, {0, 0, -1});
+  Lamp sun;
+  sun.name = "sun", sun.lux = 2, sun.across = 0.2, sun.to = unit({-0.6, 0, 0.8});
+  w.lamps = {sun};
+  for (const bool polished : {false, true}) {
+    Body ground = matte(sheet_of("floor", {0, 0, -1}, 40), kOne * 0.5);
+    if (polished) ground.metalness = 1, ground.roughness = 0.2, ground.specular = 1;
+    w.bodies = {ground};
+    const Mean bare = seen(Stage(w), 1 << 15);
+    for (const bool thin : {false, true}) {
+      w.bodies = {thin ? clear_of(sheet_of("sheet", {0, 0, 0}, 40), 1, 0.5, kOne, 0, true) : clear_of(box_of("solid", {-40, -40, 0}, {40, 40, 0.1}), 1, 0.5), ground};
+      const Mean m = seen(Stage(w), 1 << 15);
+      EXPECT_NEAR(m.radiance.x, bare.radiance.x, 4 * std::hypot(m.error.x, bare.error.x) + 1e-6) << (thin ? "a sheet over " : "a solid over ") << (polished ? "a mirror" : "a floor");
+      EXPECT_GT(bare.radiance.x, 0.1);
+    }
+  }
+}
+
+TEST(ExactClear, AGlowThatLightsNothing) {
+  // Brushed metal has none of a glow that is said to light nothing, through a sheet as without one.
+  World w = even({});
+  w.steps = 1, w.camera = looking(unit({0.3, 0, 1}), 0.02, 0.05, {0, 0, -1});
+  Body metal = sheet_of("metal", {0, 0, -1}, 40), glow = matte(sheet_of("glow", {0, 0, 1}, 40), {});
+  metal.color = kOne, metal.metalness = 1, metal.roughness = 0.5, glow.emission = kOne * 2, glow.lights_others = 0;
+  w.bodies = {metal, glow, clear_of(sheet_of("sheet", {0, 0, 0}, 40), 1.5, 0, kOne, 0, true)};
+  EXPECT_NEAR(seen(Stage(w), 1 << 12).radiance.x, 0, 1e-9);
+}
+
+TEST(ExactClear, ALeaningNormalTakesLightWhole) {
+  // Thrown light on a floor whose shading normal faces the lamp and whose triangles hardly do.
+  World w = even({});
+  Lamp sun;
+  sun.name = "sun", sun.lux = kPi, sun.across = 0.009, sun.to = unit({1, 0, 0.03});
+  w.lamps = {sun}, w.thrown.many = 1 << 22, w.thrown.radius = 0.02;
+  Body ground = matte(sheet_of("floor", {0, 0, -1}, 40), kOne * 0.5);
+  auto leant = std::make_shared<Shape>(*ground.shape);
+  leant->normals.assign(4, unit({0.6, 0, 0.8})), ground.shape = leant;
+  // An upright pane, which the light meets nearly straight on.
+  w.bodies = {clear_of(box_of("pane", {1, -2, -1.5}, {1.1, 2, 1}), 1.5), ground}, w.camera = looking(unit({-0.2, 0, 1}), 0.2, 0.3, {0, 0, -1});
+  const double f = fresnel(sun.to.x, 1.5);
+  expect(seen(Stage(w, 8), 1 << 14), kOne * (0.5 * dot(sun.to, unit({0.6, 0, 0.8})) * (1 - f) / (1 + f)), "a leaning normal", 0.02 * 0.3, 0.05);
+}
+
 TEST(ExactClear, WhatIsNotDrawn) {
   World w = even(kOne);
   Body open = box_of("open", {-1, -1, -1}, {1, 1, 1});
@@ -401,6 +518,9 @@ TEST(ExactClear, WhatIsNotDrawn) {
   EXPECT_THROW((Stage(w)), std::runtime_error);
   w.bodies[0].clear->thin = true;
   EXPECT_NO_THROW((Stage(w)));
+  auto dyed = std::make_shared<Shape>(*open.shape);
+  dyed->colors.assign(dyed->points.size(), kOne), w.bodies[0].shape = dyed;
+  EXPECT_THROW((Stage(w)), std::runtime_error);
 }
 
 }  // namespace
