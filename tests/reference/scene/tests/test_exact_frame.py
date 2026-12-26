@@ -967,6 +967,8 @@ def test_the_finish(tmp_path):
     nits = lambda v: (np.maximum(v ** (32 / 2523) - 107 / 128, 0) / (2413 / 128 - 2392 / 128 * v ** (32 / 2523))) ** (16384 / 2610) * 1e4
     assert np.allclose(nits(np.fromfile(out / "pq.f32", "f4")), 3.013054 * 203, rtol=2e-3)
     assert np.allclose(drawn(options=pq)[0], encoded(light), atol=1e-4)
+    # A word that is said and at rest for all time is no finish, on PQ either.
+    assert drawn(options=pq, bloom=0)[1]["finish"]["is"] == "none"
     # A drawing brighter than white, of which an eighth is shown; and it glows.
     lamp = lambda: square((1, 1, 1)).set_brightness(4)
     seen, _, _ = drawn(lamp, exposure=-3)
