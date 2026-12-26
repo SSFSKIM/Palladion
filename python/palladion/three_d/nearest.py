@@ -18,7 +18,7 @@ def boxes(root: N.Node, moved: set) -> list[tuple[np.ndarray, np.ndarray, np.nda
         above = np.eye(4) if parent < 0 else places[parent]
         place = None
         if above is not None and id(n) not in moved and not isinstance(n, Copies) and not any(
-                isinstance(v, N.Expr) for p in _PLACES for v in _all(n._props.get(p))):
+                isinstance(v, N.Expr) for p in _PLACES for v in _all(n.base(p))):
             try:
                 place = above @ start.placed(n)
             except (_Unknown, RecursionError, TypeError):
@@ -32,11 +32,11 @@ def boxes(root: N.Node, moved: set) -> list[tuple[np.ndarray, np.ndarray, np.nda
     return out
 
 
-_PLACES = (N.P.Translation, N.P.Rotation, N.P.Angle, N.P.Skew, N.P.Scale)
+_PLACES = ("translation", "rotation", "angle", "skew", "scale")
 
 
 def _all(v) -> tuple:
-    return v if isinstance(v, tuple) else () if v is None else (v,)
+    return tuple(v) if isinstance(v, tuple | list) else (v,)
 
 
 def nearest(way: np.ndarray, of: list, within: float) -> float:
