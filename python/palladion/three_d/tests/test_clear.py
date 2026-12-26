@@ -214,7 +214,7 @@ def test_a_mesh_with_small_holes_is_closed_with_what_lies_on_it():
 
     points, faces, normals = sphere(128)
     middle = points[faces].mean(1)
-    faces = faces[np.linalg.norm(middle - (1, 0, 0), axis=1) > .07]
+    faces = faces[np.linalg.norm(middle - (1, 0, 0), axis=1) > .04]  # the triangles round one point
     it = P.Mesh(points, faces, normals=normals, uvs=points[:, :2], clear="ruby")
     vertices = len(it.node.mesh[0]) // 3
     assert vertices > len(points) and len(it.node.uvs) == 2 * vertices and len(it.node.mesh[2]) == 3 * vertices
