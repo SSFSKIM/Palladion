@@ -263,6 +263,8 @@ class Conditioner:
         def fresh(i: int, pin: Mapping[str, Any]) -> bool:
             item = items[i]
             size = (pin["width"], pin["height"]) if "width" in pin else None
+            if size is None and item["source"]["kind"] == "render":  # it was a file as it is, and is a frame now
+                return False
             key = self.current_key(item, size if item["source"]["kind"] == "render" else None, lock)
             if key == pin["key"]:
                 return True

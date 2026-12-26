@@ -63,7 +63,7 @@ from .formats.status import LOCKED as S_LOCKED
 from .formats.status import PLACEHOLDER as S_PLACEHOLDER
 from .formats.status import REJECTED as S_REJECTED
 from .formats.status import STALE as S_STALE
-from .formats.status import BindingStatus, binding_status
+from .formats.status import BindingStatus, binding_status, same_asking
 from . import ledger as L
 from .plates import Plate, plate
 
@@ -1017,6 +1017,8 @@ class Materializer:
                 o = Outcome(rid, "rejected", st.status, st.reason)
             elif st.status == S_STALE:
                 o = Outcome(rid, "stale", STALE_CONDITIONING, st.reason + "; renew or accept")
+            elif st.status == S_PLACEHOLDER and st.entry is not None:  # it was bound as a step, and needs a name now
+                o = Outcome(rid, "candidate", blob=st.entry["blob"], message=st.reason + "; no call")
             elif st.status == S_LOCKED:
                 o = Outcome(rid, "locked", blob=st.entry["blob"],
                             message="a newer recipe or wording is there; it stands until it is renewed" if st.newer else "")
@@ -1055,23 +1057,26 @@ class Materializer:
 
     def _made_elsewhere(self, request: Mapping[str, Any], project: str, scene: str, lock: LockDirectory) -> L.Row | None:
         """The latest attempt of a thing, bound in another checkout or awaiting approval, that was made for the same words
-        and isn't stale for this one. A thing that says no words is found by its exact inputs, once its steps are here."""
+        and isn't stale for this one. A thing that says no words, or other words than that attempt, is found by its exact
+        inputs, once its steps are here."""
         if "asked" not in request:
             return None
         rows = self.ledger.find("project = ? AND scene = ? AND asset = ? AND kind = ? AND state IN (?, ?)",
                                 (project, scene, request["id"], made.KIND, L.LOCKED, L.DELIVERED))
         inner = self.conditioner.input_fresh(request, lock, remember=False)
 
-        def fresh(i: int, pin: Mapping[str, Any]) -> bool:
-            try:
-                return inner(i, pin)
-            except (ConditioningUnavailable, MaterializerError):  # not here yet: nothing here says otherwise
-                return True
-
         for row in sorted(rows, key=lambda r: (r.state == L.LOCKED, r.id), reverse=True):
             if row.approval is not None and row.approval["by"] == ON_DELIVERY:
                 continue
             entry = self._entry(row, row.approval or {"by": "nobody yet", "at": row.delivered_at, "blob": row.blob})
+            same = same_asking(request, entry)
+
+            def fresh(i: int, pin: Mapping[str, Any]) -> bool:
+                try:
+                    return inner(i, pin)
+                except (ConditioningUnavailable, MaterializerError):  # not here yet: the words alone say whether it will be
+                    return same
+
             # Whether its files can be had now is another question: one that can't is no reason to buy its steps again.
             if binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh, here=False).status == S_LOCKED:
                 return row
@@ -1247,12 +1252,7 @@ class Materializer:
         if row.state == L.LOCKED:  # adoption into this checkout, unless it already binds this blob
             if current is not None and current["blob"] == blob:
                 return Outcome(asset, "locked", tier=row.tier, attempt=row.client_request_id, blob=blob)
-            o = self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene), base)
-            if o.outcome == "adopted" and row.approval["by"] == ON_DELIVERY:
-                held, digest = lock.snapshot_asset(asset)
-                if held is not None and held["blob"] == blob and held["approval"]["by"] == ON_DELIVERY:
-                    return self._name(asset, held, digest, by, lock)
-            return o
+            return self._adopt_named(row, by, lock, base)
         claimed = self.ledger.claim(row.id, self._journal_complete)
         if claimed is None:
             return self._outcome(row, "another process holds this attempt; try again")
@@ -1263,9 +1263,9 @@ class Materializer:
             # The journaling transaction checks the attempt is still DELIVERED and held here
             # (a rejection or another approval may have landed since the lookup); nothing is
             # written before it.
-            if claimed.approval is not None and claimed.approval["by"] == ON_DELIVERY:  # a policy's write that was blocked
-                claimed = self.ledger.update(row.id, approval=None)
-            approval = claimed.approval or {"by": by, "at": L.now(), "blob": blob}
+            approval = claimed.approval
+            if approval is None or approval["by"] == ON_DELIVERY:  # a policy's whose write was blocked
+                approval = {"by": by, "at": L.now(), "blob": blob}
             note = self._intend_lock(claimed, Path(lock_dir), base, approval, create=True)
         except L.StateConflict as e:
             conflict, note = True, f"not approved: {e}"
@@ -1273,8 +1273,17 @@ class Materializer:
             self.ledger.release(row.id)
         now = self.ledger.get(row.id)
         if conflict and now.state == L.LOCKED and (current is None or current["blob"] != blob):
-            return self._adopt(now, LockDirectory.create(lock_dir, row.project, row.scene), base)
+            return self._adopt_named(now, by, lock, base)
         return self._outcome(now, note)
+
+    def _adopt_named(self, row: L.Row, by: str, lock: LockDirectory, base: str | None) -> Outcome:
+        """A bound attempt taken into this checkout by a person, whose name replaces a policy's."""
+        o = self._adopt(row, LockDirectory.create(lock.path, row.project, row.scene), base)
+        if o.outcome == "adopted" and row.approval["by"] == ON_DELIVERY:
+            held, digest = lock.snapshot_asset(row.asset)
+            if held is not None and held["blob"] == row.blob and held["approval"]["by"] == ON_DELIVERY:
+                return self._name(row.asset, held, digest, by, lock)
+        return o
 
     def _name(self, asset: str, entry: dict, base: str | None, by: str, lock: LockDirectory) -> Outcome:
         """A person's approval of what a policy had bound as a step's result: ``entry``, as it was read with ``base``,

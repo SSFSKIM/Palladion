@@ -471,6 +471,44 @@ def test_other_words_for_the_same_request_change_nothing(env):
     assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked"
 
 
+def test_other_words_in_another_checkout_get_another_thing(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid = len(env.calls())
+    m2, lock2 = env.checkout("b", manifest(*chain(prompt="an old nurse")))
+    got = outcomes(env.materialize(m2, lock2))
+    assert got["people/nurse/picture"]["outcome"] == "candidate" and got["people/nurse"]["outcome"] == "waiting"
+    assert len(env.calls()) == paid + 1
+
+
+def test_a_made_step_that_becomes_a_thing_needs_a_name_before_its_new_steps_are_bought(env):
+    asked = {"way": "person", "version": 1, "words": words("a nurse")}
+    step = {"for": "people/crowd", "asked": asked}
+    first = [{**r, **step} for r in chain()]
+    first[2]["approve"] = "on-delivery"
+    m, lock = env.checkout("a", manifest(*first, thing("people/crowd", "people/nurse", asked=asked)))
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    env.materialize(m, lock)
+    assert read_lock(lock).assets["people/nurse"]["approval"]["by"] == "policy:on-delivery"
+    paid = len(env.calls())
+    more = {**image("people/nurse/more", prompt="its back"), "for": "people/nurse", "asked": asked}
+    second = chain()
+    second[1]["conditioning"].append(asset("people/nurse/more", "view_back"))
+    m.write_bytes(dump_bytes(manifest(*second, more)))
+    got = outcomes(env.materialize(m, lock))
+    assert got["people/nurse"]["outcome"] == "candidate" and "by name" in got["people/nurse"]["message"]
+    assert len(env.calls()) == paid
+
+
+def test_a_frame_where_a_file_was_is_another_input(tmp_path):
+    from palladion_materializer.conditioning import Conditioner
+
+    c = Conditioner.__new__(Conditioner)  # nothing of it is asked: there is no size to draw the frame at
+    request = {"kind": "mesh", "conditioning": [{"role": "view_front", "source": {"kind": "render", "frame": {"marker": "m"}}}]}
+    assert not c.input_fresh(request, LockDirectory(tmp_path))(0, {"role": "view_front", "kind": "asset", "key": "k", "blob": "k"})
+
+
 def test_an_input_of_another_source_is_compared_all_the_same(env):
     m, lock = env.checkout("a", manifest(*chain()))
     finished(env, m, lock)

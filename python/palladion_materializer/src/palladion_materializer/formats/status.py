@@ -81,7 +81,7 @@ def binding_status(
         return BindingStatus(rid, LOCKED, dict(entry))
     if entry["approval"]["by"] == ON_DELIVERY and request.get("approve") != "on-delivery":
         return BindingStatus(rid, PLACEHOLDER, dict(entry), "it was bound as a step of another asset, approved by nobody by name")
-    same = _same_asking(request, entry)
+    same = same_asking(request, entry)
     if kind == MADE:
         return _made_status(request, entry, input_fresh)
     spec = call_spec(request)
@@ -108,7 +108,7 @@ def binding_status(
     return BindingStatus(rid, LOCKED, dict(entry), draft_bound=draft_bound, newer=newer)
 
 
-def _same_asking(request: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
+def same_asking(request: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
     """Whether the author said the same to the same chain, so that any difference left is the chain's own."""
     a, b = request.get("asked"), entry.get("asked")
     return bool(a and b) and (a["way"], a["words"]) == (b["way"], b["words"])
@@ -129,7 +129,7 @@ def _made_status(request, entry, input_fresh) -> BindingStatus:
     compared with what it was made of, or with what was asked when somebody last kept it (``accepted``)."""
     rid, entry = request["id"], dict(entry)
     told = (entry.get("accepted") or [entry])[-1]
-    same = _same_asking(request, told)
+    same = same_asking(request, told)
     now, then, form, was = request["recipe"], told["recipe"], request.get("form") or {}, told["form"] or {}
 
     def differ(a, b) -> bool:

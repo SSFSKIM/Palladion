@@ -35,6 +35,7 @@ from .codes import (
     UNKNOWN_PENDING_RECONCILE,
 )
 from .formats.jsonio import canonical_bytes
+from .formats.status import ON_DELIVERY
 
 RESERVED = "RESERVED"
 SUBMITTING = "SUBMITTING"
@@ -509,7 +510,9 @@ class Ledger:
                     raise StateConflict(f"attempt {attempt} is {row.state} (owner {row.owner}), expected DELIVERED")
                 if (row.approval or approval or {}).get("blob") != row.blob:
                     raise StateConflict(f"attempt {attempt}: no approval names its blob")
-                if approval is not None and row.approval is None:
+                # A person's approval takes the place of a policy's whose write was blocked, never the other way round.
+                if approval is not None and (row.approval is None or (
+                        row.approval["by"] == ON_DELIVERY and approval["by"] != ON_DELIVERY)):
                     db.execute("UPDATE attempts SET approval = ?, updated_at = ? WHERE id = ?", (jdump(approval), at, attempt))
                 db.execute(
                     "UPDATE lock_writes SET status = ?, updated_at = ? WHERE attempt = ? AND status IN (?, ?)",
