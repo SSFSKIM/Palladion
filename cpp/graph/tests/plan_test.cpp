@@ -1156,6 +1156,46 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
   }
 }
 
+// Metal's relaxed math divides as each kernel's compile has it, so a form and its chain agree only where they run the same
+// code. Vulkan has no such mode: there the mark says nothing.
+TEST(Fusion, ARelaxedEntryIsAdmittedOnMetalOnlyWhereTheNamedMemberRunsIt) {
+  auto m = std::make_shared<gpu::ShaderModule>(*module("t.shade", true));
+  m->spirv = {1, 0, 0, 0}, m->msl = "shade";
+  m->entries = {{"loose"}, {"strict"}};
+  m->entries[0].relaxedMath = true;
+  const std::shared_ptr<const gpu::ShaderModule> shade = m;
+  struct Case {
+    const char* what;
+    DeviceClass cls;
+    const char *form, *member;  // the entry of the module that each runs; "" for none
+    bool admitted;
+  };
+  const Case cases[] = {{"both run it", DeviceClass::AppleTile, "loose", "loose", true},
+                        {"the form alone", DeviceClass::AppleTile, "loose", "", false},
+                        {"the member alone", DeviceClass::AppleTile, "", "loose", false},
+                        {"the module's safe entry", DeviceClass::AppleTile, "strict", "", true},
+                        {"the form alone, on Vulkan", DeviceClass::VulkanCore, "loose", "", true},
+                        {"the member alone, on Vulkan", DeviceClass::VulkanCore, "", "loose", true}};
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    const auto also_runs = [&](Executable& x, const char* entry) {
+      if (!*entry) return;
+      x.modules.push_back(shade);
+      x.pipelines.push_back(gpu::ComputePipelineDesc{shade, entry, std::string("t.") + entry});
+    };
+    World w(false, c.cls);
+    Implementation member = impl("t.tint", "tint.shaded", "own", {"t.rgba16", "", {}}, generic);
+    member.classes = {c.cls};
+    also_runs(member.exec, c.member);
+    add(w.r, member);
+    std::string e;
+    const bool ok = fused(w.r, "t.fuse.shaded", {{"t.tint", "own", 0, 0, {}, "tint.shaded"}, {"t.offset", "t.offset", 0}}, true, &e,
+                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.form); }, {c.cls});
+    EXPECT_EQ(ok, c.admitted) << e;
+    if (!c.admitted) EXPECT_NE(e.find("RelaxedMath"), std::string::npos) << e;
+  }
+}
+
 // The other side of it: an unmarked module of the member that the form does not run is arithmetic the form replaces.
 TEST(Fusion, AMemberTheFormNamesNeedsTheMarkOnWhatTheFormDoesNotRun) {
   for (const bool form_first : {false, true}) {

@@ -57,12 +57,35 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   });
 }
 
-/// A module of `e` without the noContract mark that `shared` does not excuse, by name, or "".
+/// Whether a pipeline of `e` runs an entry of `m` in Metal's relaxed math, whose divisions round as each kernel's compile has it.
+bool relaxed(const Executable& e, const gpu::ShaderModule& m) {
+  const auto marked = [&](const std::string& entry) {
+    return std::any_of(m.entries.begin(), m.entries.end(), [&](const auto& x) { return x.relaxedMath && x.name == entry; });
+  };
+  return std::any_of(e.pipelines.begin(), e.pipelines.end(), [&](const auto& p) {
+    if (std::visit([](const auto& d) { return d.module.get(); }, p) != &m) return false;
+    if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return marked(c->entry);
+    if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return marked(t->entry);
+    const auto& r = std::get<gpu::RenderPipelineDesc>(p);
+    return marked(r.vertex) || marked(r.fragment);
+  });
+}
+
+/// A module of `e` that `shared` does not excuse and that lacks the noContract mark or, where `metal`, runs in relaxed math,
+/// by name and with which it is, or "".
 template <class Shared>
-std::string unmarked(const Executable& e, const Shared& shared) {
-  for (const auto& m : e.modules)
-    if (!m || (!m->noContract && !shared(m))) return m ? m->id : std::string("(null)");
+std::string unmarked(const Executable& e, bool metal, const Shared& shared) {
+  for (const auto& m : e.modules) {
+    if (!m) return "'(null)' lacks the noContract mark";
+    if (shared(m)) continue;
+    if (!m->noContract) return "'" + m->id + "' lacks the noContract mark";
+    if (metal && relaxed(e, *m)) return "'" + m->id + "' has a relaxed entry ([RelaxedMath])";
+  }
   return {};
+}
+
+bool on_metal(const std::vector<gpu::DeviceClass>& classes) {
+  return std::find(classes.begin(), classes.end(), gpu::DeviceClass::AppleTile) != classes.end();
 }
 
 const char* class_name(gpu::DeviceClass c) { return gpu::className(c); }
@@ -137,6 +160,8 @@ class Item {
   Item& exec(const Executable& e) {
     u32(std::uint32_t(e.modules.size()));
     for (const auto& m : e.modules) text(m ? m->id : "").u8(m && m->noContract).u8(m && m->mutationSafe);
+    for (const auto& m : e.modules)
+      if (m && relaxed(e, *m)) text("relaxed math").text(m->id);  // only where there is one, so no other item moves
     u8(e.pointwise.has_value());
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
     u8(e.regional);  // a plan's runs follow it (L8)
@@ -222,10 +247,10 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   for (const auto& [fid, f] : fused_)
     for (const ChainLink& link : f->chain)
       if (link.kind == i.kind && link.group == i.group_id() && (link.member.empty() || link.member == i.id))
-        if (const std::string m = unmarked(i.exec, [&](const auto& x) { return !link.member.empty() && runs_too(i.exec, x, f->exec); });
+        if (const std::string m = unmarked(i.exec, on_metal(i.classes) && on_metal(f->classes), [&](const auto& x) { return !link.member.empty() && runs_too(i.exec, x, f->exec); });
             !m.empty())
           return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
-                                 "' replaces, and its module '" + m + "' lacks the noContract mark");
+                                 "' replaces, and its module " + m);
   Item item(2);
   item.text(i.kind).text(i.id).text(i.group_id()).u32(std::uint32_t(i.classes.size()));
   for (gpu::DeviceClass c : i.classes) item.u32(std::uint32_t(c));
@@ -363,8 +388,8 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   };
   if (auto k = stray_pipeline(f.exec))
     return fail(error, who + " declares pipeline " + std::to_string(*k) + " from a module that is not one of its modules");
-  if (std::string m = unmarked(f.exec, named_runs); !m.empty())
-    return fail(error, who + ": its module '" + m + "' lacks the noContract mark and is not one that a member its links "
+  if (std::string m = unmarked(f.exec, on_metal(f.classes), named_runs); !m.empty())
+    return fail(error, who + ": its module " + m + " and is not one that a member its links "
                                  "name runs too, so equal bits with the chain unfused are not claimed");
   for (std::size_t l = 0; l < f.chain.size(); ++l) {
     const ChainLink& link = f.chain[l];
@@ -395,10 +420,9 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
                              "exposure)");
     for (const Implementation* m : ms)
       if (!link.member.empty() && link.member != m->id) continue;
-      else if (std::string u = unmarked(m->exec, [&](const auto& x) { return !link.member.empty() && runs_too(m->exec, x, f.exec); });
+      else if (std::string u = unmarked(m->exec, on_metal(m->classes) && on_metal(f.classes), [&](const auto& x) { return !link.member.empty() && runs_too(m->exec, x, f.exec); });
                !u.empty())
-        return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
-                               "' without the noContract mark");
+        return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces: its module " + u);
     for (const Implementation* m : ms)
       if ((link.member.empty() || link.member == m->id) && m->exec.fits && !f.exec.fits)
         return fail(error, who + " has no fit check (Executable::fits), and member '" + m->id + "' of group '" + link.group +

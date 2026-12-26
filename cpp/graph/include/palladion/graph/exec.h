@@ -1064,7 +1064,8 @@ struct Executable {
   bool regional = false;
   /// Every shader module its passes use. A fused form's, and those of every member a link may stand for (the one it
   /// names, or any of the group), must carry the layer's noContract mark (fusion's fourth condition, checked when the
-  /// form is registered), but for one that both run: see FusedForm.
+  /// form is registered), but for one that both run: see FusedForm. So, where both are for Metal, must no pipeline of theirs
+  /// run a relaxed entry (gpu::ShaderEntry::relaxedMath).
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
   /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
@@ -1102,8 +1103,8 @@ struct ChainLink {
   std::string member = {};
   bool operator==(const ChainLink&) const = default;
 };
-/// A fused form's bits are the chain's, because no module on either side contracts (the noContract mark). A module
-/// without the mark is admitted where the form and the member a link names both run it: the same code, compared by its
+/// A fused form's bits are the chain's, because no module on either side contracts (the noContract mark) and, on Metal, none
+/// divides in relaxed math ([RelaxedMath] on an entry). A module without the mark, or with such an entry, is admitted where the form and the member a link names both run it: the same code, compared by its
 /// content and never by its name, from the same entry points. That work is not fused, only its product is read by
 /// another kernel. A driver may still compile it otherwise for other render state around it (a target less), and
 /// Vulkan promises no equal positions across pipelines but for outputs marked Invariant: so the claim rests on the

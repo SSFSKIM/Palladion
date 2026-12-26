@@ -782,3 +782,102 @@ def test_a_pointer_that_the_code_reads_where_the_reflection_has_none_is_refused(
     monkeypatch.setattr(shaderc, "gpu_block_pointers", lambda *a: [p for p in held(*a) if p["name"] != "far"])
     with pytest.raises(shaderc.ShaderError, match=r"csFar reads pointers at bytes \[80\]"):
         shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False, "cat")
+
+
+# Relaxed math on Metal: two entries that share `both`, `carried` and `inlined` exact by their `precise`, `far` reached from the
+# marked one alone, and a marked entry's own division.
+MODES = """
+import palladion.gpu.push;
+struct P { float* data; uint n; };
+[[vk::push_constant]] ConstantBuffer<P> gP;
+float both(float a, float b) { return a / b; }
+float under(float a, float b) { return a / b; }
+struct Two { float high, low; float carried(float x) { precise float q = high / x; return q + under(low, x); } };
+[ForceInline] float inlined(float a, float b) { precise float q = a / b; return q; }
+float holds(float a, float b) { return inlined(a, b) + b / a; }
+float far(float a, float b) { return a / b; }
+%s
+[shader("compute")] [numthreads(8, 1, 1)] void csMarked(uint3 i : SV_DispatchThreadID) {
+    const float a = gP.data[i.x], b = gP.data[i.x + 1];
+    Two t; t.high = a; t.low = b;
+    gP.data[i.x] = both(a, b) + t.carried(b) + holds(a, b) + far(a, b) + a / b;
+}
+[shader("compute")] [numthreads(8, 1, 1)] void csBare(uint3 i : SV_DispatchThreadID) { gP.data[i.x] = both(gP.data[i.x], 3); }
+"""
+
+
+def modes_of(metal: str) -> dict[str, bool]:
+    """Each function of a Metal text, and whether it stands in relaxed math, by the pragmas before it."""
+    out, relaxed, off = {}, False, metal.startswith(shaderc.METAL_CONTRACT_OFF)
+    first_off = off
+    at = 0
+    for name, _, begin, end in shaderc.slang_functions(metal):
+        for line in re.findall(r"^#pragma .*$", metal[at:begin], re.M):
+            if "math_mode" in line:
+                relaxed, off, ordered = "relaxed" in line, False, "relaxed" not in line
+            off = off or line == "#pragma METAL fp contract(off)"
+            if line == "#pragma clang fp reassociate(off)":
+                ordered = True
+        assert not relaxed or (off and ordered), f"{name}: relaxed, and sums may be reordered or fused"
+        assert relaxed or off == first_off, f"{name}: safe, with another contraction than its module's"
+        out[re.sub(r"_\d+$", "", name)] = relaxed
+        at = end
+    assert "math_mode" not in metal[at:] or metal[at:].count("math_mode(safe)") == 1
+    return out
+
+
+@pytest.mark.parametrize("no_contract", [False, True])
+def test_only_what_marked_entries_alone_reach_is_relaxed(tmp_path, no_contract):
+    out, cpp = gpu_compile(tmp_path, MODES % "[RelaxedMath]", no_contract=no_contract)
+    text = (out / "mod.metal").read_text()
+    assert modes_of(text) == {"both": False, "under": False, "Two_carried": False, "holds": False, "far": True,
+                              "csMarked": True, "csBare": False}
+    assert re.search(r'"csMarked", .*\}, false, true\},', cpp) and re.search(r'"csBare", .*\}\}?\},\n', cpp)
+    assert not re.search(r'"csBare", .*true\},', cpp)
+    marked_spirv = (out / "mod.spv").read_bytes()
+    out, cpp = gpu_compile(tmp_path, MODES % "", name="bare", no_contract=no_contract)
+    assert "math_mode" not in (out / "bare.metal").read_text() and ", true}," not in cpp
+    assert (out / "bare.spv").read_bytes() == marked_spirv, "the mark reached the SPIR-V"
+
+
+def test_a_precise_is_relaxed_only_where_the_mark_names_its_function(tmp_path):
+    out, _ = gpu_compile(tmp_path, MODES % '[RelaxedMathWhere("holds", "far")]')
+    modes = modes_of((out / "mod.metal").read_text())
+    assert not modes["far"], "the mark keeps it safe"
+    assert modes["holds"] and modes["csMarked"] and not modes["Two_carried"] and not modes["under"]
+
+
+@pytest.mark.parametrize("text, told", [
+    (MODES % '[RelaxedMathWhere("far", "")]', "names 'far', and no function of that name has a `precise`"),
+    (MODES % '[RelaxedMathWhere("", "hold")]', "keeps 'hold' safe, and the module's MSL has no function"),
+    ((MODES % "[RelaxedMath]").replace("far(a, b) + a / b", "far(a, b) + inlined(a, b)"), "'csMarked' .* `precise` in its own code"),
+])
+def test_a_mark_that_does_not_do_what_it_says_is_refused(tmp_path, text, told):
+    with pytest.raises(shaderc.ShaderError, match=told):
+        gpu_compile(tmp_path, text)
+
+
+def test_a_library_built_as_written_has_no_relaxed_entry(tmp_path):
+    with pytest.raises(shaderc.ShaderError, match="AS_WRITTEN"):
+        gpu_compile(tmp_path, MODES % "[RelaxedMath]", as_written=True)
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("xcrun"), reason="needs Apple's Metal compiler")
+@pytest.mark.parametrize("no_contract", [False, True])
+def test_apples_compiler_takes_each_function_by_its_mode(tmp_path, no_contract):
+    """The flags on each function's arithmetic, compiled as the device compiles a module (device_mtl.mm)."""
+    ir = {}
+    for name, mark in (("mod", "[RelaxedMath]"), ("bare", "")):
+        out, _ = gpu_compile(tmp_path, MODES % mark, name=name, no_contract=no_contract)
+        cmd = ["xcrun", "metal", "-std=metal3.0", "-fmetal-math-mode=safe", "-S", "-emit-llvm", "-o", str(tmp_path / f"{name}.ll"),
+               str(out / f"{name}.metal")]  # without -fpreserve-invariance, which would keep the order of sums by itself
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        if "unable to find utility" in done.stderr or "missing Metal Toolchain" in done.stderr:
+            pytest.skip("no Metal toolchain")
+        assert done.returncode == 0, done.stderr
+        ir[name] = {re.sub(r"_\d+\w*$", "", re.sub(r"^_Z\d+", "", m[1])): re.findall(r"= f(?:add|sub|mul|div)(.*?) float", m[2])
+                    for m in re.finditer(r'^define .*?@(\w+)\((.*?)^\}', (tmp_path / f"{name}.ll").read_text(), re.M | re.S)}
+    assert ir["mod"]["far"] == [" nsz arcp afn"]
+    assert " nsz arcp afn" in ir["mod"]["csMarked"] and set(ir["mod"]["csMarked"]) <= {"", " nsz arcp afn"}
+    for safe in ("both", "under", "Two_carried", "holds", "csBare"):
+        assert ir["mod"][safe] == ir["bare"][safe] and not any(ir["mod"][safe]), safe

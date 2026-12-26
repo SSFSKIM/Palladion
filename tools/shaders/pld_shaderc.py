@@ -80,6 +80,7 @@ OP_SPEC_CONSTANT, OP_UCONVERT, OP_CONVERT_PTR_TO_U = 50, 113, 117
 OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
 OP_TYPE_BOOL, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_MATRIX, STORAGE_WORKGROUP = 20, 22, 23, 24, 4
 OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
+OP_EXT_INST = 12
 OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
 OP_COMPOSITE_CONSTRUCT, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT, OP_COPY_LOGICAL = 80, 81, 82, 400
 OP_SELECT, OP_PHI, OP_RETURN_VALUE = 169, 245, 254
@@ -924,6 +925,16 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # c - (x + d) is (c - d) - x. That rounds otherwise than the source says, though alike on every device.
 # AS_WRITTEN (--as-written): NO_CONTRACT, and the SPIR-V's optimizer keeps to every operation of the source too (Slang's
 # precise mode), for a kernel whose numbers have to be those of a C++ text of the same operations.
+# RELAXED MATH (`[RelaxedMath]` on an entry point; palladion/gpu/push.slang says what it allows and what to check first):
+# Metal alone, and nothing in the SPIR-V changes. A library is compiled with MTLMathModeSafe (device_mtl.mm), and the text
+# itself switches the mode round the functions that only such entries reach (relax_msl), so one library holds both kinds,
+# no text is compiled twice, and a module's text names its modes wherever text names a pipeline (Metal's archive, a cache).
+# Safe stay: an entry without the mark, every function that one reaches, a hand-written `//! metal` file and what it calls,
+# and every function that has a `precise` in it, its own or a [ForceInline] helper's, with what it calls. [RelaxedMathWhere] names
+# functions of the second kind that are relaxed all the same (their `precise` holds bits equal between Vulkan's kernels, not a
+# rounding error), and others that stay safe. The mode is
+# followed by contract(off) and reassociate(off) whatever the library says, which leaves of it Apple's compiler's flags nsz,
+# arcp and afn: sums and products keep their order and round one by one in both modes.
 
 MUTATION_SAFE_RE = re.compile(r"^//! mutation-safe\s*$", re.M)
 METAL_FILE_RE = re.compile(r"^//! metal (\S+)\s*$", re.M)
@@ -946,6 +957,15 @@ PREAMBLE_OPS = {OP_CAPABILITY, OP_EXTENSION, OP_EXT_INST_IMPORT, OP_MEMORY_MODEL
 GPU_HEAP_NAME = "__slang_resource_heap"
 GPU_HEAP_BINDINGS = {(0, 0), (0, 2)}  # samplers; sampled and storage images (the VkMutable preset)
 METAL_CONTRACT_OFF = "#pragma METAL fp contract(off)\n"
+# A mode sets contraction and reordering anew, so each is followed by what it is to have of them. These hold for what comes
+# after them in the file.
+METAL_RELAXED = "#pragma METAL fp math_mode(relaxed)\n" + METAL_CONTRACT_OFF + "#pragma clang fp reassociate(off)\n"
+METAL_SAFE = "#pragma METAL fp math_mode(safe)\n"
+RELAXED_MATH = ("RelaxedMath", "RelaxedMathWhere")  # the attributes of palladion/gpu/push.slang, as the reflection names them
+# A function's definition in Slang's Metal text: its head on one line (an entry's attributes may stand on lines before), and
+# its body from a brace that begins a line to the next one that does.
+SLANG_FUNCTION_RE = re.compile(r"^(?:\[\[(?P<stage>vertex|fragment|kernel)\]\]\s*)?(?:\[\[[^\]\n]*\]\]\s*)*"
+                               r"(?:[\w:<>, *&]|\[\[[^\]\n]*\]\])*?\b(?P<name>\w+)\([^\n]*\)\n\{\n", re.M)
 
 
 def no_contraction(words: list[int]) -> tuple[list[int], int]:
@@ -976,6 +996,83 @@ def spirv_names(words: list[int]) -> dict[int, str]:
         if op == OP_NAME:
             out[ops[0]] = spirv_string(ops[1:])[0]
     return out
+
+
+def slang_functions(text: str) -> list[tuple[str, bool, int, int]]:
+    """The functions that Slang's Metal text defines, in order: name, whether an entry point, and where each begins and ends."""
+    out, at = [], 0
+    while m := SLANG_FUNCTION_RE.search(text, at):
+        at = text.index("\n}\n", m.end() - 1) + 3
+        out.append((m["name"], bool(m["stage"]), m.start(), at))
+    return out
+
+
+def relaxed_entries(refl: dict | None) -> dict[str, tuple[set[str], set[str]]]:
+    """The entries marked [RelaxedMath] or [RelaxedMathWhere], each with the functions that its mark names: relaxed in spite of
+    a `precise`, and safe."""
+    return {e["name"]: tuple(set(x.split()) for x in a.get("arguments") or ("", ""))
+            for e in (refl or {}).get("entryPoints", []) for a in e.get("userAttribs", []) if a.get("name") in RELAXED_MATH}
+
+
+def precise_functions(words: list[int]) -> set[str]:
+    """The functions of unoptimised SPIR-V with a `precise` in them, by the names Slang's Metal text gives them, but for the
+    number at their end (Two.quotient is Two_quotient_0 there)."""
+    names = spirv_names(words)
+    exact = {ops[0] for _, op, ops in spirv_instructions(words) if op == OP_DECORATE and ops[1] == DEC_NO_CONTRACTION}
+    entries = {e["id"]: name for name, e in spirv_interface(words).items()}
+    out, function = set(), None
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_FUNCTION:
+            function = ops[1]
+        elif op in NO_CONTRACT_OPS or op == OP_EXT_INST:
+            if ops[1] in exact:
+                out.add(entries.get(function) or names.get(function, "").replace(".", "_"))
+    return out
+
+
+def relax_msl(module: str, text: str, relaxed: dict[str, tuple[set[str], set[str]]], exact: set[str], also: str, contract_off: bool) -> str:
+    """Slang's Metal text with relaxed math round the functions that only the entries `relaxed` reach. `exact`: functions that
+    stay safe with what they call (precise_functions). `also`: other Metal text that calls functions of this one, all safe."""
+    functions = slang_functions(text)
+    names = {name for name, *_ in functions}
+    named, kept = (set().union(*(x[i] for x in relaxed.values())) for i in (0, 1))
+    if stale := named - exact:
+        raise ShaderError(f"{module}: [RelaxedMathWhere] names {sorted(stale)[0]!r}, and no function of that name has a `precise` in it")
+    if stale := kept - {re.sub(r"_\d+$", "", name) for name in names}:
+        raise ShaderError(f"{module}: [RelaxedMathWhere] keeps {sorted(stale)[0]!r} safe, and the module's MSL has no function of that "
+                          f"name (one that is [ForceInline] has gone into its callers)")
+    exact = exact - named | kept
+    if missing := relaxed.keys() - {name for name, entry, *_ in functions if entry}:
+        raise ShaderError(f"{module}: Slang's MSL has no function for the relaxed entry {sorted(missing)[0]!r} in the form that "
+                          f"slang_functions reads")
+    if len([1 for f in functions if f[1]]) != len(SLANG_ENTRY_RE.findall(text)):
+        raise ShaderError(f"{module}: slang_functions reads other entry points in Slang's MSL than there are")
+    calls = {name: names.intersection(re.findall(r"\w+", text[a:b])) for name, _, a, b in functions}
+
+    def reach(roots) -> set[str]:
+        got, todo = set(), list(roots)
+        while todo:
+            if (name := todo.pop()) not in got:
+                got.add(name)
+                todo += calls[name]
+        return got
+
+    safe = reach([name for name, entry, *_ in functions if entry and name not in relaxed]
+                 + [name for name in names if name in exact or re.sub(r"_\d+$", "", name) in exact]
+                 + list(names.intersection(re.findall(r"\w+", also))))
+    if held := safe.intersection(relaxed):
+        raise ShaderError(f"{module}: entry {sorted(held)[0]!r} is marked [RelaxedMath] and has a `precise` in its own code, so all of "
+                          f"that would stay safe: put the exact part in a function of its own that isn't [ForceInline], or name the "
+                          f"entry in [RelaxedMathWhere] if the `precise` is no matter on Metal")
+    loose = reach(relaxed) - safe
+    back = METAL_SAFE + (METAL_CONTRACT_OFF if contract_off else "")
+    out, at, on = [], 0, False
+    for name, _, begin, _ in functions:
+        if (name in loose) != on:
+            on = not on
+            out += [text[at:begin], METAL_RELAXED if on else back]
+            at = begin
+    return "".join(out) + text[at:] + (back if on else "")
 
 
 def gpu_check_descriptors(module: str, words: list[int]) -> None:
@@ -1531,7 +1628,7 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
         out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
                    f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u, PushPointers{{'
                    + ", ".join(f'{{{at}, "{field}"}}' for at, field in e["pointers"])
-                   + f'}}{", true" if e.get("metal_only") else ""}}},')
+                   + f'}}{", true" if e.get("metal_only") else ", false, true" if e.get("relaxed") else ""}}},')
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
@@ -1625,6 +1722,10 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
     msl_text = metal = ""
+    relaxed = relaxed_entries(msl_refl)
+    if relaxed and as_written:
+        raise ShaderError(f"{name}: entry {sorted(relaxed)[0]!r} is marked [RelaxedMath] in a library built AS_WRITTEN, whose numbers "
+                          f"are those of its text")
     files = [src.parent / f for f in METAL_FILE_RE.findall(source)]
     if files and "metal" not in targets:
         raise ShaderError(f"{name}: a Metal file, in a module without a Metal target")
@@ -1636,6 +1737,12 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
             if not f.is_file():
                 raise ShaderError(f"{name}: no Metal file {f.name}")
             metal += f'\n#line 1 "{f.name}"\n' + f.read_text()
+        if relaxed:
+            plain = out_dir / f"{name}.plain.spv"  # before the optimizer, which leaves no function but the entries
+            run(common + ["-O0", "-target", "spirv", "-o", str(plain)], base)
+            exact = precise_functions(spirv_words(plain.read_bytes()))
+            plain.unlink()
+            msl_text = relax_msl(name, msl_text, relaxed, exact, metal, no_contract)
         if no_contract:
             msl_text = METAL_CONTRACT_OFF + msl_text
         msl.write_text(msl_text + metal)
@@ -1649,6 +1756,8 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         if len({e["name"] for e in entries}) != len(entries):
             raise ShaderError(f"{name}: two entries of one name")
         msl_text += metal
+    for e in entries:
+        e["relaxed"] = e["name"] in relaxed
     for b in blocks:
         b["entries"] = [e["name"] for e in entries if e["bytes"] and e["block"] == blocks.index(b)]
     layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"

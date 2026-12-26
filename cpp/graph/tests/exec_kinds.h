@@ -57,7 +57,8 @@ void line(Registry& r, const std::string& kind, std::initializer_list<std::strin
 /// on a refusal; or the registry's error when `error` is given.
 bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract = true, std::string* error = nullptr,
            bool ids = false, bool regional = false,
-           const std::function<void(const std::string& id, Executable&)>& wrap = {});
+           const std::function<void(const std::string& id, Executable&)>& wrap = {},
+           std::vector<gpu::DeviceClass> classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore});
 
 /// Test forms:
 ///   t.rgba16      RGBA16Float, rounding roundHalf          t.rgba16.raw  the same, with no rounding function

@@ -1439,6 +1439,10 @@ struct ShaderEntry {
     // Written in the Metal Shading Language beside the module's Slang (tools/shaders, `//! metal`): the module's SPIR-V
     // has no such entry, and a Vulkan device refuses a pipeline of it by name.
     bool metalOnly = false;
+    // `[RelaxedMath]` (shaders/gpu/palladion/gpu/push.slang, which says what it allows and when to mark an entry): its
+    // module's Metal text has it, and what only such entries reach, in relaxed math. An entry that says nothing is safe, and
+    // so is every kernel that another builder than the layer's shader tool made. Vulkan has no such thing.
+    bool relaxedMath = false;
 };
 // A constant of a module (Slang: `[SpecializationConstant] const bool kName = true;`) whose value a pipeline may fix as it
 // is made: the driver then compiles the code without what that value leaves out.
@@ -1452,7 +1456,8 @@ struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
     // Metal: Metal Shading Language. The Metal backend compiles every module's text as Metal 3.0, with math mode safe
-    // and invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
+    // and invariance preserved, whatever noContract says; the text itself relaxes the mode round what its relaxed entries
+    // alone reach (ShaderEntry::relaxedMath), so what tells one text from another tells the modes too. That Apple's offline compiler, given the same options, produces
     // what the device's compiler does is not promised.
     std::string msl;
     std::vector<ShaderEntry> entries;

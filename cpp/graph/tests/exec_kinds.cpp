@@ -221,13 +221,13 @@ Fragment fused_generic(std::span<const NodeShape> s, const PlanContext&, const s
 }  // namespace
 
 bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract, std::string* error, bool ids,
-           bool regional, const std::function<void(const std::string& id, Executable&)>& wrap) {
+           bool regional, const std::function<void(const std::string& id, Executable&)>& wrap, std::vector<gpu::DeviceClass> classes) {
   FusedForm f;
   f.id = std::move(id);
   f.chain = std::move(chain);
   f.ids = ids;
   f.exec.regional = regional;
-  f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  f.classes = std::move(classes);
   std::vector<std::uint32_t> ports;
   for (const ChainLink& l : f.chain) ports.push_back(l.port);
   f.exec.plan = [ports](std::span<const NodeShape> s, const PlanContext& c) { return fused_generic(s, c, ports); };

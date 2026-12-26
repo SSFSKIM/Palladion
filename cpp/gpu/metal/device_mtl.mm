@@ -1539,7 +1539,8 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
         ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
         MTLCompileOptions* co = [MTLCompileOptions new];
-        co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+        // For all that says nothing else: a module's text relaxes it round the entries that declare it (gpu.h, relaxedMath).
+        co.mathMode = MTLMathModeSafe;
         co.preserveInvariance = YES;
         // The front end takes most of its time over the texture classes of <metal_stdlib>, and from 3.1 on they grow with
         // each version: the engine's 175 modules took 57.6 s on an M2 Pro at the default version, and 12.5 s at this one,

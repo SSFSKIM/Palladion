@@ -32,3 +32,32 @@ public struct MayBeNullAttribute {};
 /// nothing: a source that is compiled several ways may leave some out.
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct MayBeNullInAttribute { public string entries; };
+
+/// `[RelaxedMath]` on an entry point: on Metal it is compiled with relaxed math, with the functions that only such entries
+/// reach. On Vulkan it changes nothing. Without the mark an entry is safe, as IEEE 754 has it, which is the default because
+/// only its author knows what its numbers are for; and safe costs, a third of a lit frame at one step on an M2 Pro, nearly all
+/// of it in divisions.
+///
+/// What relaxed math allows here: a division may be a product with an approximate reciprocal, a square root, a power or a sine
+/// may be approximate, and the sign of a zero may be lost. What it doesn't: sums and products keep their order and each is
+/// rounded by itself, as under NO_CONTRACT, and NaN and infinity keep their meaning.
+///
+/// Mark an entry whose numbers end as light or colour in a picture, once its pictures have been compared: no pixel changes by
+/// more than one code of 255. Don't mark one
+///  - whose numbers are compared with another kernel's, or with the raster's: positions and depths, a fused form and the chain
+///    it replaces (the registry refuses such a form);
+///  - whose results are counts, indices, addresses, hashes, or whether a sample is covered;
+///  - that a C++ text or a test has to agree with bit for bit.
+/// A part of a marked entry that has to be exact, one that corrects its own rounding, say, is written with `precise` in a
+/// function of its own that isn't [ForceInline]: the shader tool leaves every function that has a `precise` in it safe, its own
+/// or a [ForceInline] helper's, with what it calls. So is each function that an unmarked entry of the module reaches too.
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct RelaxedMathAttribute {};
+
+/// The same mark with exceptions, each the names of functions with a space between.
+/// `precise_too`: relaxed although they have a `precise` in them. Some `precise` is there only so that two kernels give equal
+/// bits on Vulkan (common/palladion/mirrored.slang), and it holds back the whole function it was inlined into.
+/// `kept`: safe, with what they call, although they have none: what decides whether a sample is covered, inside a kernel that
+/// shades. The tool refuses a name that fits no such function.
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct RelaxedMathWhereAttribute { public string precise_too; public string kept; };
