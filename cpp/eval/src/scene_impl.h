@@ -745,7 +745,8 @@ struct NodePrep : SourcePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
-  /// A Group that isolates or has a blend mode: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// A Group, or a Copies of 2D nodes, that isolates or has a blend mode: its Opacity, and what reaches it from above, fades
+  /// its picture and not each draw of it.
   /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
   /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
   bool fades = false, mixes = false;

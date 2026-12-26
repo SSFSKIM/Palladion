@@ -1394,7 +1394,9 @@ void Preparer::groups() {
     p.isolate = p.isolate || p.mask >= 0 || constant(p, S::PropertyId::LayerOpacity) != 1.0;
     p.picture = p.isolate || p.clip >= 0;
     if (p.blend != S::BlendMode::Normal && !p.picture) {
-      const auto never = [&](S::PropertyId id) { return constant(p, id) == 0.0; };
+      // What each copy has its own of is no value of the node (node()), and may show.
+      const auto own = [&](S::PropertyId id) { return p.copied >= 0 && e_.rows && e_.rows->own(i, id) != kNone; };
+      const auto never = [&](S::PropertyId id) { return !own(id) && constant(p, id) == 0.0; };
       const bool alone = std::none_of(p.children.begin(), p.children.end(), [&](std::uint32_t c) {
         return !is_definition(e_.nodes[c].kind) && e_.nodes[c].kind != S::NodeKind::Tracker;
       });
@@ -1409,7 +1411,7 @@ void Preparer::groups() {
       p.picture = !one_draw || leaves;
     }
     any = any || p.picture || p.part != S::Part::Content;
-    p.fades = p.kind == S::NodeKind::Group && (p.isolate || p.blend != S::BlendMode::Normal);
+    p.fades = (p.kind == S::NodeKind::Group || p.flat_copies()) && (p.isolate || p.blend != S::BlendMode::Normal);
   }
   // Up from each node whose mode asks for it, and into whatever a node that may stand elsewhere can stand in.
   std::vector<std::int32_t> into;

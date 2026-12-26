@@ -256,9 +256,11 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
   if (!e_.nodes[node].whole || !n.paints || !n.paints->fill) return box_of(n.local_bounds, m, grown);
   const eval::EvaluatedPaint& blurred = *n.paints->fill;
   eval::Bounds all;
+  bool copies = false;  // how far they reach is known where their rows are worked out alone
   const auto below = [&](const auto& self, std::uint32_t x) -> void {
     const eval::NodePrep& p = e_.nodes[x];
     if (x != blurred.source && p.part != S::Part::Content) return;
+    if (copies = copies || p.flat_copies(); copies) return;
     if (p.draws_2d()) {
       const auto own = covered(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
       for (std::size_t k = 0; k < 2; ++k) all.min[k] = std::min(all.min[k], own[k]), all.max[k] = std::max(all.max[k], own[k + 2]);
@@ -266,6 +268,7 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
     for (const std::uint32_t c : p.children) self(self, c);
   };
   below(below, blurred.source);
+  if (copies) return {-INFINITY, -INFINITY, INFINITY, INFINITY};
   for (std::size_t k = 0; k < 2; ++k) all.min[k] -= ir::kSoftReach * blurred.sigma[k], all.max[k] += ir::kSoftReach * blurred.sigma[k];
   return box_of(all, composed_affine(m, blurred.place), 0);
 }
