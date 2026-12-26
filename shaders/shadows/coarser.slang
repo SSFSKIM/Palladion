@@ -84,7 +84,7 @@ void csCoarser(uint3 id : SV_DispatchThreadID) {
             const float d = dot(at[g] - from, of[g].flat) / into;
             if (abs(d - depth) < .05 * depth) depth = d;
         }
-        const uint2 key = packK(depth, of[g].flat, many), word = packS(of[g].normal, samples[g], 0u, of[g].lit, of[g].triangle);
+        const uint2 key = packK(depth, of[g].flat, many), word = packS(of[g].normal, samples[g], 0u, of[g].lit, of[g].back, of[g].triangle);
         if (g == 0u) gCoarser.k.Store(int2(id.xy), key), gCoarser.s.Store(int2(id.xy), word);
         else gCoarser.rest[more + g - 1u] = uint4(key, word);
     }
