@@ -57,7 +57,7 @@ def panel(name):
 
 lamps = [panel(name) for name in LAMPS]
 fill = Light(kind="fill", key="fill")  # what the room and the gears send back, as the build measures it
-haze = Light(kind="fill", key="haze", color=(0.95, 0.96, 1.0))  # a little even light beside it, so that the far wall isn't black
+haze = Light(kind="environment", key="haze", color=(0.95, 0.96, 1.0), casts_shadows=True)  # a little light from all round, so that the far wall isn't black
 haze.illuminance = 0.10
 eye = view.camera()
 eye.exposure = 0.5
