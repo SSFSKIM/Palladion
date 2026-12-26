@@ -2046,6 +2046,13 @@ void Core::maybeReclaim() {
     p.returnsEpoch = returnsEpoch_;
     if (config_.mutation != Mutation::SkipTicketRecheck) r.probe = ticket;
     r.flag = true;
+  } else if (const Attempt* w = attempt(winnerAttempt());
+             w && w->death == Death::None && !w->rounds.empty() && config_.mutation != Mutation::SkipTicketRecheck) {
+    for (const Unit& u : w->rounds.back().units)
+      if (u.wait == Unit::Wait::Room || u.wait == Unit::Wait::Placement) {
+        r.probe = u.req;
+        break;
+      }
   }
   pending_[r.req] = p;
   emit(r);
