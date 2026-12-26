@@ -2,7 +2,7 @@
 # It takes a package and its evaluated values and nothing of the engine's renderer. Its authors never read cpp/render,
 # cpp/scene, cpp/curve, cpp/rhi, cpp/gpu or shaders: what those approximate, this draws from the documents.
 pld_library(pld_reference_scene
-  SOURCES tree.cpp skin.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp world.cpp frame.cpp package.cpp
+  SOURCES tree.cpp skin.cpp clear.cpp lobe.cpp look.cpp finish.cpp air.cpp lines.cpp written.cpp world.cpp frame.cpp package.cpp
   DEPS OpenColorIO::OpenColorIO pld_eval pld_reference_paint_scene PUBLIC_DEPS pld_ir)
 target_include_directories(pld_reference_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # A package's shaders are made into code for the processor as they are met, by this slangc or by SLANG_DIR's.
@@ -19,7 +19,7 @@ target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp DEPS pld_reference_scene pld_eval_depth LABELS reference)
+pld_test(pld_reference_scene_test SOURCES tests/scene_test.cpp tests/lobes_test.cpp tests/lines_test.cpp tests/finish_test.cpp tests/look_test.cpp tests/schema_test.cpp tests/skin_test.cpp tests/clear_test.cpp DEPS pld_reference_scene pld_eval_depth LABELS reference)
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 # The one file of shaders/ that is read here: what authors write against, which every package holds (C9, 2026-12-25).
 target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MODULE="${CMAKE_SOURCE_DIR}/shaders/package/palladion/shader.slang")
