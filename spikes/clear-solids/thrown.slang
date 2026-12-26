@@ -128,7 +128,7 @@ void csThrown(uint3 t : SV_DispatchThreadID) {
     const uint wide = S->width >> p.z, tall = S->height >> p.z;
     if (t.x >= wide || t.y >= tall) return;
     const uint2 px = min(uint2((float2(t.xy) + 0.5) * float(1u << p.z)), uint2(S->width, S->height) - 1u);
-    const uint body = L_.view[pixelOf(px)].body, o = (levelAt(p.z) + t.y * wide + t.x) * 3u;
+    const uint body = L_.bodies[pixelOf(px)], o = (levelAt(p.z) + t.y * wide + t.x) * 3u;
     float* l = (float*)T_.onto;
     float3 sum = float3(l[o], l[o + 1u], l[o + 2u]);
     if (body != ~0u && p.z + 1u < p.y) {
@@ -140,7 +140,7 @@ void csThrown(uint3 t : SV_DispatchThreadID) {
         [ForceUnroll] for (uint m = 0; m < 4u; ++m) {
             const int2 x = clamp(int2(floor(g)) + int2(int(m & 1u), int(m >> 1)), int2(0), size - 1);
             const uint2 at = min(uint2((float2(x) + 0.5) * float(1u << up)), uint2(S->width, S->height) - 1u);
-            if (L_.view[pixelOf(at)].body != body) continue;
+            if (L_.bodies[pixelOf(at)] != body) continue;
             const float by = ((m & 1u) != 0u ? f.x : 1.0 - f.x) * ((m >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
             const uint i = (base + uint(x.y) * across + uint(x.x)) * 3u;
             s += float3(l[i], l[i + 1u], l[i + 2u]) * by, n += by;
@@ -184,6 +184,7 @@ void csAdded(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= uint2(S->width, S->height))) return;
     const uint at = pixelOf(t.xy);
     L_.view[at].round = H3(min(float3(L_.view[at].round) + ((float3*)p.b)[at], 6e4));
+    lay(at);
 }
 // b: out, encoded: the whole picture by the view and the form. a: float4 four a pixel, csJoin's
 [shader("compute")]

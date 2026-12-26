@@ -6,7 +6,7 @@ sudo -n nvidia-smi -i 0 -lgc 1200,1200
 nvidia-smi --query-gpu=clocks.sm,power.draw,utilization.gpu --format=csv,noheader,nounits -lms 200 > log/clocks & w=\$!
 W=12
 for n in $@; do echo "== \$n"; mkdir -p out/time/\$n
-\$CS stage/\$n 1920x1080 out/time/\$n time:6,warm=\$W,times=60,there=12 time:6,warm=0,times=60,there=12,form=-DDULL=1 time:6,warm=0,times=60,there=24,form=-DDULL=1 time:6,warm=0,times=60,faces=12,there=12,form=-DDULL=1 thrown:t,6-6,kind=cells,paths=8,times=60 thrown:t64,6-6,kind=cells,cells=64,paths=8,times=60 2>&1 | grep '^."time\|^."thrown\|vk\|fail\|rror' | cut -c 3-; W=4; done
+\$CS stage/\$n 1920x1080 out/time/\$n time:6,warm=\$W,times=60,there=12,two=1,form=-DDULL=1+-DWIDER=1+-DCALM=0.0 time:6,warm=0,times=60,there=12,two=1,form=-DDULL=1 time:6,warm=0,times=60,there=12,two=1,form=-DDULL=1+-DCONE=1.0 time:6,warm=0,times=60,faces=12,there=12,two=1,form=-DDULL=1 2>&1 | grep '^."time\|^."thrown\|vk\|fail\|rror' | cut -c 3-; W=4; done
 rm -rf out/time
 awk -F', ' '\$3 > 50 { n++; c += \$1; p += \$2; if (\$1 < 1190) low++ } END { print "busy samples", n, "clock, mean", c / n, "MHz, below", low + 0, "power, mean", p / n, "W" }' log/clocks
 E

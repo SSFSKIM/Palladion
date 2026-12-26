@@ -1,0 +1,2 @@
+C="o1:there=12,two=1,variant=-DDULL=1+-DCONE=1.0 o2:there=12,two=1,variant=-DDULL=1+-DCONE=1.0+-DBEND=1 o3:there=12,two=1,variant=-DDULL=1+-DCONE=0.6"
+for n in ${SCENES:-tumbler whisky specimen optics gems frost}; do echo "== $n"; bash src/forms.sh $n 2-9 exact $C; bash src/seen.sh $n exact v2 o1 o2 o3 2>&1 | grep " 8 "; $PY src/strip.py out/$n 960x540 @350,230,220,210,2 exact v2 o1 o2 o3 > log/cone_$n.png; done

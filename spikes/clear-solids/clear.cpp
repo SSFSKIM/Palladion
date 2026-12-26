@@ -278,24 +278,24 @@ struct Clear {
 
   // The form's passes as the engine would run them (lean.slang).
   struct LeanRun {
-    struct Rec { Address lobes, vis, view, list, counts, light, missed, fills, saw; U faces; float least; U most; U places; float least_there, shared; Address settled, recs, soft, shows; };
-    static_assert(sizeof(Rec) == 128 && offsetof(Rec, settled) == 96);  // struct Lean of lean.slang says the same: a kernel that reads an address from the wrong place loses the card for everybody
+    struct Rec { Address lobes, vis, view, list, counts, light, missed, fills, saw; U faces; float least; U most; U places; float least_there, shared; U two, pad; Address settled, recs, bodies, lit, soft, shows; };
+    static_assert(sizeof(Rec) == 152 && offsetof(Rec, settled) == 104);  // struct Lean of lean.slang says the same: a kernel that reads an address from the wrong place loses the card for everybody
     Clear& c;
     Tracer& t;
     Gpu& g;
     std::size_t px;
     bool shared;
-    Buffer vis, view, list, counts, light, missed, saw, recs, soft, shows, rec;
+    Buffer vis, view, list, counts, light, missed, saw, recs, bodies, lit, soft, shows, rec;
     Push p{};
-    LeanRun(Clear& c_, U f, Buffer& settled, U faces, float least, U places, float least_there, float shared_) : c(c_), t(c_.t), g(c_.g), px(t.pixels()), shared(shared_ > 0) {
+    LeanRun(Clear& c_, U f, Buffer& settled, U faces, float least, U places, float least_there, float shared_, U two) : c(c_), t(c_.t), g(c_.g), px(t.pixels()), shared(shared_ > 0) {
       constexpr U most = 6000000;
-      vis = g.buffer(px * 80), view = g.buffer(px * 36), list = g.buffer(px * 24), counts = g.buffer(128), shows = g.buffer(px * 4), soft = g.buffer(px * 8 + 65536), light = g.buffer(px * 84), missed = g.buffer(std::size_t(most) * 48), saw = g.buffer(px * 4), recs = g.buffer(t.stage.bodies.size() * 112);
-      rec = g.upload(std::vector<Rec>{{c.lobes.a, vis.a, view.a, list.a, counts.a, light.a, missed.a, c.fills.a, saw.a, std::min(faces, 64u), least, most, std::min(places, 64u), least_there, shared_, settled.a, recs.a, soft.a, shows.a}});
+      vis = g.buffer(px * 80), view = g.buffer(px * 36), list = g.buffer(px * 24), counts = g.buffer(128), shows = g.buffer(px * 4), soft = g.buffer(px * 8 + 65536), bodies = g.buffer(px * 4), lit = g.buffer(px * 8), light = g.buffer(px * 84), missed = g.buffer(std::size_t(most) * 48), saw = g.buffer(px * 4), recs = g.buffer(t.stage.bodies.size() * 112);
+      rec = g.upload(std::vector<Rec>{{c.lobes.a, vis.a, view.a, list.a, counts.a, light.a, missed.a, c.fills.a, saw.a, std::min(faces, 64u), least, most, std::min(places, 64u), least_there, shared_, two, 0, settled.a, recs.a, bodies.a, lit.a, soft.a, shows.a}});
       p.frame = f, p.moment = c.moment, p.p[7] = rec.a, p.x = U(px);
       g.once([&](VkCommandBuffer b) { t.run(b, lean("csRecs"), p, U(t.stage.bodies.size() + 63) / 64); });
       for (U k = 0; k < 5; ++k) { Push q = p; q.z = k; g.once([&](VkCommandBuffer b) { t.run(b, lean("csIds"), q, t.across(), t.down()); }); }
     }
-    ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &recs, &soft, &shows, &rec}) g.free(*b); }
+    ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &recs, &bodies, &lit, &soft, &shows, &rec}) g.free(*b); }
     VkPipeline lean(const std::string& k, std::string d = "") { std::replace(d.begin(), d.end(), '+', ' '); return t.kernel(k, d, "lean"); }
     void indirect(VkCommandBuffer b, VkPipeline k, Push q, U at) {
       q.s = t.scene.a;
@@ -305,7 +305,7 @@ struct Clear {
     // The parts and their times. The list of pixels and their chains; with `again` four places where neighbours saw other things.
     std::vector<std::pair<std::string, double>> frame(const std::string& v, bool again) {
       const bool duty = v.find("DUTY") != std::string::npos;
-      const VkPipeline chain = lean("csChain", v), listed = lean("csList"), groups = lean("csGroups"), misses = lean("csMissed"), share = lean("csShare");
+      const VkPipeline chain = lean("csChain", v), listed = lean("csList"), groups = lean("csGroups"), misses = lean("csMissed"), share = lean("csShare", v);
       std::vector<std::string> names{"start"};
       const auto ms = g.marked([&](VkCommandBuffer b, const std::function<void()>& mark) {
         const auto part = [&](const std::string& n) { mark(), names.push_back(n); };
@@ -338,7 +338,7 @@ struct Clear {
   };
   // time:FRAME,key=value...  their times, each `times` times, after `warm` seconds
   void time(const std::vector<std::string>& a) {
-    std::map<std::string, std::string> o{{"faces", "24"}, {"least", "0.02"}, {"warm", "12"}, {"times", "100"}, {"paths", "32"}, {"form", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}};
+    std::map<std::string, std::string> o{{"faces", "24"}, {"least", "0.02"}, {"warm", "12"}, {"times", "100"}, {"paths", "32"}, {"form", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}, {"two", "0"}};
     for (std::size_t k = 1; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("time does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const U f = U(std::stoul(a.at(0)));
     middle(f), fill(f);
@@ -350,7 +350,7 @@ struct Clear {
     const auto t0 = std::chrono::steady_clock::now();
     bool warm = false;
     for (const std::string& faces : split(o["faces"], '/')) for (const std::string& least : split(o["least"], '/')) {
-      LeanRun run(*this, f, settled, U(std::stoul(faces)), std::stof(least), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]));
+      LeanRun run(*this, f, settled, U(std::stoul(faces)), std::stof(least), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]), U(std::stoul(o["two"])));
       while (!warm && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < std::stod(o["warm"])) run.frame(o["form"], true);
       warm = true;
       for (const bool again : {false, true}) {
@@ -361,7 +361,7 @@ struct Clear {
         const U* u = static_cast<const U*>(c.p);
         const auto middle_ = [](std::vector<double> x) { std::sort(x.begin(), x.end()); return x[x.size() / 2]; };
         const double px = double(t.pixels());
-        std::printf("{\"time\":\"%s\",\"faces\":%s,\"there\":%s,\"shared\":%s,\"chains\":%.4f,\"places\":%.4f", o["form"].c_str(), faces.c_str(), o["there"].c_str(), o["shared"].c_str(), u[3] / px, u[7] / px);
+        std::printf("{\"time\":\"%s\",\"faces\":%s,\"there\":%s,\"shared\":%s,\"two\":%s,\"chains\":%.4f,\"places\":%.4f", o["form"].c_str(), faces.c_str(), o["there"].c_str(), o["shared"].c_str(), o["two"].c_str(), u[3] / px, u[7] / px);
         double sum = 0;
         for (std::size_t j = 0; j < m.size(); ++j) { const double x = middle_(all[j]); sum += x, std::printf(",\"%s\":%.3f", m[j].first.c_str(), x); }
         std::printf(",\"ms\":%.3f}\n", sum), std::fflush(stdout), g.free(c);
@@ -392,7 +392,7 @@ struct Clear {
         g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, settled.b, 0, VK_WHOLE_SIZE, 0); });
         pieces(kernel("csSettle", "-DCAUST=0"), p, num("paths")), put(calm, settled, t.pixels() * sizeof(Settled));
       } else settled = g.upload(read<Settled>(calm));
-      LeanRun run(*this, f, settled, num("faces"), std::stof(o["least"]), 24, .02f, .2f);
+      LeanRun run(*this, f, settled, num("faces"), std::stof(o["least"]), 24, .02f, .2f, 0);
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, onto.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, sum.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); });
       const VkPipeline thrower = t.kernel("csThrow", "", "thrown"), together = t.kernel("csThrown", "", "thrown");
       Push p = run.p;
@@ -476,7 +476,7 @@ struct Clear {
       const auto settled = read<Settled>(out + "/" + o["view"] + "/" + number + ".view");
       if (settled.size() != t.pixels()) fail("a view of another format: " + number);
       Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
-      LeanRun run(*this, f, v, U(std::stoul(o["faces"])), std::stof(o["least"]), 24, .02f, .2f);
+      LeanRun run(*this, f, v, U(std::stoul(o["faces"])), std::stof(o["least"]), 24, .02f, .2f, 0);
       run.frame("-DFRONT=0", false);
       struct Lens { Address lobes, bent; U mode, pad; };
       Buffer rec = g.upload(std::vector<Lens>{{lobes.a, bent.a, U(std::stoul(o["mode"])), 0}});
@@ -504,7 +504,7 @@ struct Clear {
 
   void form(const std::string& out, const std::vector<std::string>& a) {
     const auto [from, to] = span_of(a.at(1));
-    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "24"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"dull", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}, {"same", "0"}, {"lean", "0"}, {"variant", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}};
+    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "24"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"dull", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}, {"same", "0"}, {"lean", "0"}, {"variant", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}, {"two", "0"}};
     for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("form does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
     std::filesystem::create_directories(out + "/" + a[0]);
@@ -561,7 +561,7 @@ struct Clear {
         g.free(rec), rows += ms;
       };
       if (num("lean")) {  // 1: one place a pixel; 2: and four where the neighbours saw other things
-        LeanRun run(*this, f, v, num("faces"), std::stof(o["least"]), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]));
+        LeanRun run(*this, f, v, num("faces"), std::stof(o["least"]), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]), U(std::stoul(o["two"])));
         run.frame(o["variant"], num("lean") == 2);
         Push j = run.p;
         j.p[0] = light.a, g.once([&](VkCommandBuffer c) { t.run(c, run.lean("csJoin"), j, t.across(), t.down()); });

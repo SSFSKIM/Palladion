@@ -1,0 +1,1 @@
+for n in tumbler gems whisky specimen optics; do echo "== $n"; for k in u4 v2; do $PY src/calm.py out/$n 960x540 $k ${k}c; done; bash src/seen.sh $n exact u4 u4c v2 v2c 2>&1 | grep " 8 "; $PY src/strip.py out/$n 960x540 @350,230,220,210,2 exact u4 u4c v2 v2c > log/dots_$n.png; done
