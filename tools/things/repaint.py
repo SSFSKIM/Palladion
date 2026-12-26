@@ -167,6 +167,24 @@ def registered(new, view, there, cut=None):
     return out if cut is None else (out, moved(cut, cv2.INTER_LINEAR))
 
 
+def toned(new, view, there):
+    """The new picture's fine part on the broad colours of what it was made from: each pass adds a little contrast and warmth, and a chain of them drifts."""
+    from scipy.ndimage import gaussian_filter as g
+    on, wide = (there > .5).astype(np.float32), len(view) / 40
+    much = g(on, wide) + 1e-3
+    broad = lambda x: np.stack([g(np.asarray(x, np.float32)[..., c] * on, wide) / much for c in range(3)], -1)  # noqa: E731
+    return picture(np.where(on[..., None] > 0, np.asarray(new, np.float32) - broad(new) + broad(view), new))
+
+
+def alike(new, view, there):
+    """How far the broad colours of the two are the same in their places, 1 at best: a figure turned round keeps its outline and not these."""
+    from scipy.ndimage import gaussian_filter as g
+    high, on = len(view), there > .5
+    a, b = (np.stack([g(np.asarray(x, np.float32)[..., c], high / 40)[on] for c in range(3)]) for x in (view, new))
+    a, b = (x - x.mean(1, keepdims=True) for x in (a, b))
+    return float((a * b).sum() / max(np.sqrt((a * a).sum() * (b * b).sum()), 1e-6))
+
+
 def picture(x):
     return Image.fromarray(np.asarray(x).clip(0, 255).astype(np.uint8))
 
@@ -194,14 +212,14 @@ class Painter:
             g, (a, b) = redrawn(text, view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high)
             files = self.comfy.run(g)
             new, cut = Image.open(files[a][0]).convert("RGB"), np.asarray(Image.open(files[b][0]).convert("L")) / 255.
-            same = judge(cut) if judge else agree(cut, there)
+            same = judge(new, cut) if judge else agree(cut, there)
             if found is None or same > found[0]:
                 found = same, new, cut
             if same >= good:
                 break
         return found
 
-    def sheet(self, sides, model, cell=800, across=3, good=.93, seeds=3):
+    def sheet(self, sides, model, cell=800, across=3, good=.9, seeds=4):
         cameras = [onto.camera(self.thing.points, *s) for s in sides]
         page = Image.new("RGB", (across * cell, -(-len(sides) // across) * cell), (200, 202, 205))
         outline = np.zeros(page.size[::-1])
@@ -213,22 +231,28 @@ class Painter:
             outline[y : y + cell, x : x + cell] = there
         page.save(self.folder / "sheet-was.png")
         cells = [np.s_[k // across * cell : k // across * cell + cell, k % across * cell : k % across * cell + cell] for k in range(len(sides))]
-        judge = lambda cut: float(np.mean([agree(cut[c], outline[c]) for c in cells]))  # noqa: E731
+        was = np.asarray(page)
+
+        def back(new, cut):
+            """Each view brought back to its place on the mesh, and how well it lies there; 0 where the model turned it round."""
+            for c in cells:
+                own, there = registered(new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop)), was[c], outline[c], cut[c])
+                yield own, there, agree(there, outline[c]) * (alike(np.asarray(own), was[c], outline[c]) > .75)
+
+        judge = lambda new, cut: float(np.mean([held for _, _, held in back(new, cut)]))  # noqa: E731
         same, new, cut = self.best(SHEET.format(n=len(sides), what=self.what), self.put(page, "sheet"), [model], None, outline, *page.size, "sheet", good, seeds, judge)
         new.save(self.folder / "sheet.png")
-        # Laid on the mesh as a first painting, from which every side begins; a view that has turned on the sheet would mislead.
+        # Laid on the mesh as a first painting, from which every side begins.
         self.model, held = [], []
-        for s, c, camera in zip(sides, cells, cameras):
-            box = (c[1].start, c[0].start, c[1].stop, c[0].stop)
-            view, own, seen = np.asarray(page.crop(box)), new.crop(box), outline[c]
-            own, there = registered(own, view, seen, cut[c])
-            held.append(agree(there, seen))
-            if held[-1] > .88:
+        for s, c, camera, (own, there, holds) in zip(sides, cells, cameras, back(new, cut)):
+            held.append(holds)
+            if holds > .85:
                 self.model.append((s, own))
-                self.photo.add(camera, np.asarray(own), (there > .5) & (seen > .5), light=.22, much=held[-1] ** 4)
+                self.photo.add(camera, np.asarray(own), (there > .5) & (outline[c] > .5), light=.22, much=holds ** 4)
         self.under, _ = self.photo.texture(self.under)
         self.now = self.under
-        picture(np.concatenate([np.asarray(m) for _, m in self.model], 1)).save(self.folder / "sheet-moved.png")
+        if self.model:
+            picture(np.concatenate([np.asarray(m) for _, m in self.model], 1)).save(self.folder / "sheet-moved.png")
         self.photo = onto.Layers(self.thing.points, self.thing.faces, self.thing.normals, self.thing.uv, self.under.shape[0])
         self.say(f"sheet, outlines {same:.3f}, brought back:", *(f"{h:.2f}" for h in held))
 
@@ -243,15 +267,16 @@ class Painter:
         text = SIDE.format(what=self.what, place=place, model=MODEL if models else "")
         same, new, cut = self.best(text, self.put(view, "now"), models, mask, there, self.high, self.high, f"side{k}", good, seeds)
         new, cut = registered(new, view, there, cut)
+        new = toned(new, view, there)
         same = agree(cut, there)
         picture(view).save(self.folder / f"{k}-was.png"), new.save(self.folder / f"{k}.png")
         self.laid(camera, new, cut, there, f"side {side[0]:.0f}:{side[1]:.0f}, outline {same:.3f}", f"{k}-colour", good=same)
 
-    def shot(self, k, camera, good=.9, seeds=2):
+    def shot(self, k, camera, good=.9, seeds=2, high=1536):
         """From near by: all of it is drawn again, finer than what is there."""
-        view, there, _ = self.thing.drawn(camera, self.now, self.high)
-        same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, self.high, self.high, f"shot{k}", good, seeds)
-        new = registered(new, view, there)
+        view, there, _ = self.thing.drawn(camera, self.now, high)
+        same, new, cut = self.best(NEAR.format(what=self.what), self.put(view, "now"), [], None, there, high, high, f"shot{k}", good, seeds)
+        new = toned(registered(new, view, there), view, there)
         picture(view).save(self.folder / f"shot{k}-was.png"), new.save(self.folder / f"shot{k}.png")
         self.laid(camera, new, np.maximum(cut, there > .5), there, f"shot {k}, outline {same:.3f}", f"shot{k}-colour", good=1, over=True)
 
