@@ -18,6 +18,13 @@ namespace palladion::eval {
 namespace S = schema;
 
 namespace {
+/// Whether a node goes with one of a stiff run's things.
+bool goes_with(const S::Composition& comp, const S::Bake* run, std::uint32_t node) {
+  const S::StiffSolver* stiff = run ? run->solver_as_StiffSolver() : nullptr;
+  for (std::int64_t a = stiff && stiff->things() && node < comp.nodes()->size() ? std::int64_t(node) : -1; a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
+    if (std::ranges::any_of(*stiff->things(), [&](const S::StiffThing* t) { return t->within() == a; })) return true;
+  return false;
+}
 /// Whether a surface is one of a stiff run's things.
 bool has(const S::Bake* run, std::uint32_t surface) {
   const S::StiffSolver* stiff = run ? run->solver_as_StiffSolver() : nullptr;
@@ -477,6 +484,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         one = refused(lead.go());
       }
     if (one) continue;
+    const S::Bake* const beside = b->with() < nodes.size() ? nodes.Get(b->with())->kind_as_Bake() : nullptr;  // what moves it moves this
     for (std::uint32_t k = 0; b->reads() && k < b->reads()->size(); ++k) {
       const S::BakeRead& r = *b->reads()->Get(k);
       if (const S::BakeWind* w = r.what_as_BakeWind()) {
@@ -484,9 +492,9 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       } else if (const S::BakePin* p = r.what_as_BakePin()) {
         ask(p->node(), K::Property, P::Strength);
         if (!b->solver_as_StiffSolver()) ask(p->node(), K::Property, P::Slack);
-        if (p->with() < nodes.size()) p->among() ? surface(p->with()) : ask(p->with(), K::Transform);
+        if (p->with() < nodes.size() && !goes_with(comp, beside, p->with())) p->among() ? surface(p->with()) : ask(p->with(), K::Transform);
       } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
-        if (!has(b->with() < nodes.size() ? nodes.Get(b->with())->kind_as_Bake() : nullptr, q->node())) surface(q->node());  // those move each other
+        if (!has(beside, q->node())) surface(q->node());
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
         for (const P id : {P::Velocity, P::Outward, P::Strength, P::Heat}) ask(v->node(), K::Property, id);
         ask(v->node(), K::Transform), ask(v->node(), K::Paint);

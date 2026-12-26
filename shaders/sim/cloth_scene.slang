@@ -16,7 +16,7 @@ struct Contact { uint a, b, c, d; V3 rub; };  // bit 31 of a: edges; of b: the s
 struct Pin {
     uint point, hold;  // a point of the cloth, which of the holds has it,
     V3 at;             // and its place in that one's space,
-    uint led;          // or one more than where it stands behind the bodies' points, for one that is led by what bends
+    uint led;          // or one more than where it stands behind the bodies' points, for one that is led by what bends; bit 31: of a stiff body in the same run, which, as bodyOf has it
     float far;         // metres that it may be from there before it is held, beside the hold's slack
 };
 struct Hold { float at0[12], rate0[12], at1[12], rate1[12]; float strength, slack0, slack1; };  // rows of a space at both ends of a step, and how fast they change; metres that it gives way, 0 none
@@ -57,6 +57,7 @@ struct Scene {
     uint* span;       // the box round the cloth as a step begins, low and high as `rank` has them, and its fastest point's speed, squared
     uint* among;      // of each cloth point, how many of this period's pairs it is in
     int* wide;        // three a cloth point: whole 65536ths of the pushes that are given in two parts
+    uint* tied;       // of each cloth point, one more than which of the pins ties it to a stiff body in this period
     int* eases;       // six a cloth point, where it meets stiff bodies: how much less it gives way to a push, the closer it is held; in kEase of a point's mass, a symmetric 3 x 3
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
@@ -149,17 +150,36 @@ float3 bodyAt(uint i, float t) {
 }
 static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
 uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }
-/// Where a point of a stiff body is at the moment, from the body's middle.
-float3 armOf(uint v, uint body) {
-    const float3 own = of(G.bodyP[v - G.base]), d = of(G.stiff.bodies[body].d);
-    return rows(G.stiff.poses[body].r, own) + rows(G.stiff.poses[body].r, turned(d, own));
-}
+/// Where a place of a stiff body, along its main axes, is at the moment, from the body's middle; and a point of one.
+float3 armTo(float3 own, uint body) { return rows(G.stiff.poses[body].r, own) + rows(G.stiff.poses[body].r, turned(of(G.stiff.bodies[body].d), own)); }
+float3 armOf(uint v, uint body) { return armTo(of(G.bodyP[v - G.base]), body); }
 /// How it turns, along the axes of the cloth's space.
 float3 spinOf(uint body) {
     const float3 w = of(G.stiff.bodies[body].w), d = of(G.stiff.bodies[body].d);
     return G.waits != 0 ? float3(0) : rows(G.stiff.poses[body].r, w + turned(d, w));
 }
 float3 speedOf(uint body) { return G.waits != 0 ? float3(0) : of(G.stiff.bodies[body].v); }
+/// What moves such a body, taken together: a change of its speed, and of its spin along its own axes by how large it is. As stiff_touch.slang's give.
+void giveBody(uint i, float3 speed, float3 spin) {
+    const float share = 2.1e9 / max(G.stiff.among[i], 1);
+    const float q[6] = { speed.x, speed.y, speed.z, spin.x, spin.y, spin.z };
+    for (uint k = 0; k < 6; k++) {
+        const float v = round(q[k] / kUnit);
+        if (v == 0) continue;
+        if (abs(v) <= share) {
+            InterlockedAdd(G.stiff.sums[13 * i + k], int(v));
+        } else {
+            const float high = floor(clamp(v / 65536, -share, share));
+            InterlockedAdd(G.stiff.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
+            InterlockedAdd(G.stiff.sums[13 * i + 6 + k], int(high));
+        }
+    }
+}
+/// A turn about an arm from its middle, along its main axes.
+float3 twistOf(uint o, float3 arm, float3 f) {
+    const float3 l = back(G.stiff.poses[o].r, cross(arm, f));
+    return l + turned(-of(G.stiff.bodies[o].d), l);
+}
 static const float kEase = .015625;
 static const float kRide = 1e-3;  // m/s
 static const int kWide = 65536;

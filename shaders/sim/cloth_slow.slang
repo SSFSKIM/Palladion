@@ -15,6 +15,7 @@ void clothRebase(uint v : SV_DispatchThreadID) {  // exact: what the new place c
     }
     G.from[v] = to(u), G.w[v] = G.free[v], G.among[v] = 0;
     if (G.ropes != 0) G.rope[v].far = -1;
+    if (G.stiff != nullptr) G.tied[v] = 0;
 }
 
 [shader("compute")]
@@ -59,6 +60,15 @@ void clothPins(uint i : SV_DispatchThreadID) {
     const Pin p = G.pins[i];
     const uint h = p.hold;
     if (G.holds[h].strength <= 0) return;
+    if ((p.led >> 31) != 0) {  // clothMoveBoth has it go with the body, small step by small step
+        const uint o = p.led & 0x7FFFFFFF;
+        if (howOf(G.stiff, o) == 2) return;
+        InterlockedAdd(G.stiff.among[o], 1);
+        G.tied[p.point] = i + 1;
+        if (max(G.holds[h].slack0, G.holds[h].slack1) + p.far > 0) return;
+        now()[p.point].v = to(speedOf(o) + cross(spinOf(o), armTo(of(p.at), o))), G.w[p.point] = 0;
+        return;
+    }
     const float3 e = heldAt(h, p.led != 0 ? bentAt(p.led - 1, P.a.z) : of(p.at), P.a.z), x = placeOf(p.point);
     const float slack0 = G.holds[h].slack0 + p.far, slack1 = G.holds[h].slack1 + p.far;
     if (slack0 > 0 || slack1 > 0) {

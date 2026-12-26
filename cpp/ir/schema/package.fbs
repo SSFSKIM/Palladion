@@ -1704,7 +1704,8 @@ table BakeWind { node:uint (id: 0); }  // a Wind
 table BakePin {
   node:uint (id: 0);              // a Pin
   points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
-  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space
+  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space. One that goes with a thing of the run that it is worked
+                                  // out `with`: what pulls at the places pulls that thing
   /// Or the places lie on `with`, a Surface that may bend, and go as it does there: each is that share (`shares`, three a point) of
   /// three of its points (`among`, three a point, as its mesh counts them).
   among:ResourceRef (id: 3);      // a RowList

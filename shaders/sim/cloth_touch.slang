@@ -272,21 +272,6 @@ float3 skin(uint v) {  // which way it faces at a point, of a body
     }
     return normalize(n + 1e-30);
 }
-void giveBody(uint i, float3 speed, float3 spin) {  // as stiff_touch.slang's give
-    const float share = 2.1e9 / max(G.stiff.among[i], 1);
-    const float q[6] = { speed.x, speed.y, speed.z, spin.x, spin.y, spin.z };
-    for (uint k = 0; k < 6; k++) {
-        const float v = round(q[k] / kUnit);
-        if (v == 0) continue;
-        if (abs(v) <= share) {
-            InterlockedAdd(G.stiff.sums[13 * i + k], int(v));
-        } else {
-            const float high = floor(clamp(v / 65536, -share, share));
-            InterlockedAdd(G.stiff.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
-            InterlockedAdd(G.stiff.sums[13 * i + 6 + k], int(high));
-        }
-    }
-}
 /// What a pair does that a stiff body may lean on, or that lies between two. Such a body weighs ten thousand times what a point of cloth does, and
 /// so the push hangs on nothing but how near the two are and how fast they part, never on how many push or how long a step is: whatever a body is given
 /// by that comes out of nothing. It grows without end as they come together, and carries any load. And the points of the cloth give way to it as far
@@ -303,8 +288,7 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
         mu = sqrt(mu * b.mu);
         arm = q;
         if (free) {
-            float3 l = back(G.stiff.poses[o].r, cross(arm, n));
-            l += turned(-of(G.stiff.bodies[o].d), l);
+            const float3 l = twistOf(o, arm, n);
             yields = b.im + dot(l * l, of(b.ii));
         }
     }
@@ -328,7 +312,10 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
     const float across = vn < parts ? h * h * K + h * f0 / max(parts, parts - vn) : 0, along = h * (h * hold + slow) * slips;
     const float unit = 1 / (G.mass * kEase);
     for (int j = 0; j < 4; j++) {
-        if (w[j] <= 0) continue;
+        if (w[j] <= 0) {
+            if (id[j] < G.cloth && G.tied[id[j]] != 0) give(id[j], push * c[j]);  // which hands it on
+            continue;
+        }
         give(id[j], push * c[j]);
         const float much = abs(c[j]) * (fixed ? 1 : 2) * unit, more = min(mostOf(id[j]), 1e9), a = much * along, d = much * (across - along);
         const float e[6] = { a + d * n.x * n.x, a + d * n.y * n.y, a + d * n.z * n.z, d * n.x * n.y, d * n.x * n.z, d * n.y * n.z };
@@ -341,9 +328,7 @@ void between(uint4 id, float4 c, float3 n, float dist, float3 v[4], float4 w, in
     const float reach = G.stiff.shapes[b.shape].reach * b.size;
     InterlockedAdd(G.stiff.sums[13 * o + 12], int(min((K + hold) * yields / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
     const float3 back3 = id.x >= G.cloth ? push : -push;
-    float3 l = back(G.stiff.poses[o].r, cross(arm, back3));
-    l += turned(-of(G.stiff.bodies[o].d), l);
-    giveBody(o, back3 * b.im, l * of(b.ii) * reach);
+    giveBody(o, back3 * b.im, twistOf(o, arm, back3) * of(b.ii) * reach);
 }
 void touched<let Both : bool>(uint2 id2) {
     const uint i = inRows(id2);

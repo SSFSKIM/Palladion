@@ -34,6 +34,7 @@ struct ClothPin {
   std::vector<std::array<float, 3>> at;  // of each, in the space of what holds it
   /// They are led by something that bends: a step names the places of each, and `at` are those they start with.
   bool led = false;
+  std::int32_t stiff = -1;               // in a run with stiff bodies (together.h), which of them holds it: `at` are places of that one's shape, and what pulls at them pulls it
   std::vector<float> far;                // of each, how many metres it may be from there before it is held, beside the hold's slack; empty: 0
 };
 

@@ -201,6 +201,66 @@ TEST(Together, ItIsPulledOutFromUnderWhatStandsOnIt) {
   }
 }
 
+// A sheet hangs from its upper edge and a box from its lower: the box feels the cloth's pull, and the cloth the box's weight.
+Together hung(float slack) {
+  Together t;
+  t.cloth.mesh = testing::sheet(3, 3, .02);  // stands in x and z, .46 m high
+  t.cloth.step = 1. / 60;
+  t.cloth.pins = {ClothPin{}, ClothPin{}};
+  t.cloth.pins[1].stiff = 0;
+  t.stiff.shapes = {box(.23f, .02f, .03f)};
+  t.stiff.bodies = {{0, .4, .5f, .2f, 0, {{.23f, 0, -.04f - slack}}, {}}};
+  for (std::uint32_t v = 0; v < t.cloth.mesh.points; ++v) {
+    V& at = t.cloth.mesh.start[v];
+    at[1] = 0;
+    if (at[2] > .4599f) t.cloth.pins[0].points.push_back(v), t.cloth.pins[0].at.push_back(at);
+    if (at[2] < 1e-6f) t.cloth.pins[1].points.push_back(v), t.cloth.pins[1].at.push_back({at[0] - .23f, 0, .04f});
+  }
+  t.cloth.steps = t.stiff.steps = 60;
+  return t;
+}
+ClothGiven tied(float slack) {
+  ClothGiven g = calm(2);
+  g.holds[1].slack0 = g.holds[1].slack1 = slack;
+  return g;
+}
+TEST(Together, ABoxHangsFromACloth) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  for (const float slack : {0.f, .1f}) {
+    const auto plan = together_plan(hung(slack), [&](std::uint32_t) { return tied(slack); }, [](std::uint32_t) { return StiffGiven{}; });
+    const auto at = all_of(*plan, *d);
+    const Pose& last = at.back().bodies[0];
+    EXPECT_NEAR(last.at[2], -.04 - slack, .015) << "it stays where it hangs, but for what the cloth stretches";
+    EXPECT_LT(last.at[2], -.04 - slack);
+    for (const Moment& m : at) EXPECT_LT(std::abs(m.bodies[0].speed[2]), .4) << "and bobs no wider than it began to";
+    for (std::uint32_t v = 0; v < at.back().cloth.size(); v += 7) EXPECT_LT(std::abs(at.back().cloth[v][1]), .02);
+  }
+}
+// What ties them pulls both alike: far from everything a box that is thrown takes the cloth along, and pays for it.
+TEST(Together, WhatIsTiedTogetherKeepsItsWay) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  for (const float slack : {0.f, .05f}) {
+    Together t = hung(slack);
+    t.cloth.pins.erase(t.cloth.pins.begin());
+    t.cloth.fabric.weight = 3;
+    t.stiff.bodies[0].going.speed = {0, 0, -1};
+    t.cloth.steps = t.stiff.steps = 20;
+    const auto plan = together_plan(t, [&](std::uint32_t) {
+          ClothGiven g = tied(slack);
+          g.holds.erase(g.holds.begin()), g.space.gravity = {};
+          return g; }, [](std::uint32_t) { return StiffGiven{{}, {}}; });
+    const auto at = all_of(*plan, *d);
+    double cloth = 0;
+    for (std::size_t v = 0; v < at[20].cloth.size(); ++v) {
+      const V& from = at[0].cloth[v];
+      cloth += (std::abs(from[0] - .23f) > .229 ? .5 : 1) * (std::abs(from[2] - .23f) > .229 ? .5 : 1) * 3 * .02 * .02 * (at[20].cloth[v][2] - at[19].cloth[v][2]) * 60;
+    }
+    const double body = .4 * (at[20].bodies[0].at[2] - at[19].bodies[0].at[2]) * 60;
+    EXPECT_GT(body, -.3) << "it has lost some";
+    EXPECT_NEAR(body + cloth, -.4, .025);
+  }
+}
+
 Together of_all_kinds() {
   Together t;
   t.cloth = lying(3, .02, .2f);
@@ -210,6 +270,9 @@ Together of_all_kinds() {
   for (int k = 0; k < 4; ++k) t.stiff.bodies.push_back({1, .3, .5f, .2f, 0, {{.02f, -.01f, .04f + .08f * float(k)}}, {}});
   t.stiff.bodies.resize(3);
   t.stiff.bodies.push_back({2, .1, .5f, .4f, 0, {{-.4f, .02f, .12f}}, {{3, 0, 1}, {}}});
+  ClothPin tie{{0, 1}, {}};
+  tie.stiff = 1, tie.at = {{-.04f, -.04f, .04f}, {-.02f, -.04f, .04f}}, tie.far = {.3f, 0};  // one on a rope and one held
+  t.cloth.pins = {tie};
   t.stiff.tries = 4;
   t.cloth.steps = t.stiff.steps = 24;
   return t;
@@ -224,12 +287,12 @@ TEST(Together, NoKernelReachesPastWhatItWasGiven) {
   for (V& p : t.cloth.mesh.start) p[2] = .165f;
   t.stiff.shapes[2].kind = StiffShape::Kind::Can, t.stiff.shapes[2].size = {.03f, .02f, 0};
   t.stiff.bodies[3].start.place[0] = -.12f;
-  const auto plan = together_plan(t, [](std::uint32_t) { return calm(0); }, [](std::uint32_t) { return StiffGiven{}; });
+  const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
   EXPECT_EQ(all_of(*plan, *d).size(), 6u);
 }
 TEST(Together, ItIsTheSameInOneGoStoppedAndGoneOnWith) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  const auto plan = together_plan(of_all_kinds(), [](std::uint32_t) { return calm(0); }, [](std::uint32_t) { return StiffGiven{}; });
+  const auto plan = together_plan(of_all_kinds(), [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
   const auto whole = plan->solver(d.get());
   whole->begin();
   std::vector<Bytes> kept{whole->keep()};

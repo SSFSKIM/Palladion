@@ -310,6 +310,8 @@ std::unique_ptr<Plan> together_plan(Together t, std::function<ClothGiven(std::ui
     b.points = stiff_places(*plans.stiff, i, std::move(s.points)), b.faces = std::move(s.faces), b.open = s.open, b.stiff = std::int32_t(i);
     t.cloth.bodies.push_back(std::move(b)), ++met;
   }
+  for (ClothPin& p : t.cloth.pins)
+    if (p.stiff >= 0) p.at = stiff_places(*plans.stiff, std::uint32_t(p.stiff), std::move(p.at));
   // A stiff body's place is the other solver's: its hold says nothing.
   const auto held = [cloth, met](std::uint32_t n) {
     ClothGiven g = cloth(n);

@@ -314,10 +314,10 @@ def settle(core) -> None:
 
 
 def _together(cloths: list[Surface], loose: dict[int, list[Node]]) -> dict[int, tuple[Node, ...]]:
-    """By a cloth's id, which loose things it meets, if any: those that it names, and all of a run that names it. What meets is worked out in one go."""
+    """By a cloth's id, the loose things with which it is worked out in one go, if any: one of them is named by it, as what it meets or hangs from, or names it."""
     out, taken = {}, {}
     for n in cloths:
-        named = {id(run := t.loose.run): run for q in (*n.cloth.touches, *n.cloth.met) if (t := _loose_at(q, loose)) is not None}
+        named = {id(run := t.loose.run): run for q in (*n.cloth.touches, *n.cloth.met, *(p.held_to for p in n.cloth.pins if p.held_to is not None)) if (t := _loose_at(q, loose)) is not None}
         for things in loose.values():
             if any(n is q or _in(n, q) for q in things[0].loose.run.touches):
                 named[id(things[0].loose.run)] = things[0].loose.run

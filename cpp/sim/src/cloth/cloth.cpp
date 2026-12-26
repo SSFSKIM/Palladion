@@ -195,7 +195,7 @@ Fixed fixed_of(Cloth c) {
       const float far = c.pins[p].far.empty() ? 0 : c.pins[p].far[i];
       if (!(far >= 0)) throw std::runtime_error("a point of the cloth may be less than nothing from where a pin holds it");
       if (std::exchange(held[v], 1)) continue;
-      pins.push_back({v, p, c.pins[p].at[i], c.pins[p].led ? std::uint32_t(i + 1) : 0, far});  // where that is, once the bodies' points are counted
+      pins.push_back({v, p, c.pins[p].at[i], c.pins[p].stiff >= 0 ? kTied | std::uint32_t(c.pins[p].stiff) : c.pins[p].led ? std::uint32_t(i + 1) : 0, far});  // where that is, once the bodies' points are counted
       out.ropes = out.ropes || far > 0;
     }
   }
@@ -245,7 +245,7 @@ Fixed fixed_of(Cloth c) {
     body.insert(body.end(), c.pins[p].at.begin(), c.pins[p].at.end());
   }
   for (PinnedPoint& p : pins)
-    if (p.led) p.led += led_from[p.hold];
+    if (p.led && !(p.led & kTied)) p.led += led_from[p.hold];
   out.at = {put(out.constant, free), put(out.constant, t.tiles), put(out.constant, t.rim), put(out.constant, t.tri), put(out.constant, t.hin), put(out.constant, t.off),
             put(out.constant, t.gat), put(out.constant, t.otri), put(out.constant, t.oedge), put(out.constant, t.near), put(out.constant, faces), put(out.constant, fold),
             put(out.constant, all_faces), put(out.constant, gat), put(out.constant, of), put(out.constant, pins), put(out.constant, body), put(out.constant, body_of)};
@@ -352,7 +352,7 @@ class ClothSolver final : public ClothPartner {
     o_.F = of(16 * n), o_.push = of(12 * n), o_.w = of(4 * n), o_.from = of(12 * n), o_.room = of(8 * n), o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.boxes = of(68ull * f_.all_tiles), o_.rope = of(28 * n), o_.crowd = of(kCrowdBytes), o_.ride = of(32 * n), o_.swing = of(36 * std::max<std::size_t>(f_.cloth.pins.size() + f_.cloth.bodies.size(), 1));
     o_.among = of(4 * n), o_.wide = of(12 * n), o_.away = of(4ull * f_.body_points), o_.span = of(28), told_ = false;
     if (std::ranges::any_of(f_.bending, &Fixed::Bending::closed)) o_.lumps = of(28ull * f_.all_tiles), o_.wound = of(4ull * f_.body_points);
-    if (beside_) o_.eases = of(24 * n);
+    if (beside_) o_.tied = of(4 * n), o_.eases = of(24 * n);
     for (Slot& s : slots_) {
       s.holds.assign(f_.bending.size(), {}), s.whole = false;
       if (!f_.bending.empty()) s.at = of(12ull * f_.body.size()), s.speed = of(12ull * f_.body.size());
@@ -699,7 +699,7 @@ class ClothSolver final : public ClothPartner {
     s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
     s.dt = dt_, s.gap = float(f_.gap), s.slack = float(f_.ahead), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
     s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * kLean), s.stand = float(.5 * kAir * kStand), s.crowded = float(f_.crowded), s.even = float(kEven), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.rub = std::min(given_.rub, .5f / dt_), s.space = given_.space;
-    if (beside_) s.eases = state(o_.eases), s.stiff = p.record + whole_bytes(sizes().record), s.waits = waits_, s.beat = beat_, s.mass = float(f_.mass);
+    if (beside_) s.eases = state(o_.eases), s.tied = state(o_.tied), s.stiff = p.record + whole_bytes(sizes().record), s.waits = waits_, s.beat = beat_, s.mass = float(f_.mass);
     std::ranges::copy(f_.cloth.home, s.home);
     std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
     std::memcpy(to.data(), &s, sizeof s);
@@ -805,7 +805,7 @@ class ClothSolver final : public ClothPartner {
   std::unique_ptr<Card> own_;  // where nobody else is on it
   Card* card_ = nullptr;
   struct {
-    std::uint64_t S0, S1, X, many, way, loose, stored, count, hits0, hits1, F, push, w, from, room, pairs, table, boxes, rope, crowd, ride, swing, among, wide, away, span, lumps, wound, eases;
+    std::uint64_t S0, S1, X, many, way, loose, stored, count, hits0, hits1, F, push, w, from, room, pairs, table, boxes, rope, crowd, ride, swing, among, wide, away, span, lumps, wound, tied, eases;
   } o_{};
   struct Slot {
     std::uint64_t at = 0, speed = 0;  // where in the state
@@ -853,7 +853,7 @@ class ClothPlan final : public Plan {
     const ClothWorn& w = f_.cloth.worn;
     number(double(w.among.size())), add(w.among.data(), w.among.size() * 12), add(w.shares.data(), w.shares.size() * 12);
     for (const ClothBody& b : f_.cloth.bodies) number(double(b.points.size())), number(double(b.faces.size())), number(b.open), number(b.bends), number(b.stiff), add(b.points.data(), b.points.size() * 12), add(b.faces.data(), b.faces.size() * 12);
-    for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), number(p.led), number(double(p.far.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12), add(p.far.data(), p.far.size() * 4);
+    for (const ClothPin& p : f_.cloth.pins) number(double(p.points.size())), number(p.led), number(p.stiff), number(double(p.far.size())), add(p.points.data(), p.points.size() * 4), add(p.at.data(), p.at.size() * 12), add(p.far.data(), p.far.size() * 4);
     return ir::blake3(all);
   }
   Bytes given(std::uint32_t n) const override { return bytes_of(given_(n)); }

@@ -575,6 +575,7 @@ struct StiffRun {
   Pose space;                      // that they lie in, which stands
   std::vector<std::string> names;  // of each
   std::map<std::uint32_t, std::vector<std::uint32_t>> of;
+  std::map<std::uint32_t, std::uint32_t> thing;  // and which each of the things that are no copies is, by the node that goes with its row
 };
 /// And a cloth: by itself, or `beside` those, in whose space it then is.
 struct ClothRun {
@@ -697,6 +698,9 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
       if (v >= points) refuse("has a pin that holds point " + std::to_string(v) + " of " + std::to_string(points));
       pin.points.push_back(v), pin.at.push_back(cloth.mesh.start[v]);
     }
+    for (std::int64_t a = beside && p.with() != kNone ? std::int64_t(p.with()) : -1; a >= 0; a = u.comp.nodes()->Get(std::uint32_t(a))->parent())
+      if (const auto thing = beside->thing.find(std::uint32_t(a)); thing != beside->thing.end()) pin.stiff = std::int32_t(thing->second);
+    if (p.among() && pin.stiff >= 0) not_yet("hangs from points of " + called(u.comp, p.with()) + ", which is loose; pin it to the thing itself");
     if (p.far()) {
       const std::span<const float> far = singles(u.container, p.far(), pin.points.size(), "how far a pin's points may be from their places");
       pin.far.assign(far.begin(), far.end());
@@ -713,7 +717,7 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
     cloth.pins.push_back(std::move(pin));
     pins.push_back(p.node());
     // What leads it is a place of its own in the run's space, also where it is that space: its points move in there.
-    with.push_back(p.with() == kNone || (p.with() == b.space() && !p.among()) ? -1 : std::int32_t(nodes.size()));
+    with.push_back(p.with() == kNone || (p.with() == b.space() && !p.among()) || cloth.pins.back().stiff >= 0 ? -1 : std::int32_t(nodes.size()));
     if (with.back() >= 0) nodes.push_back(p.with());
   }
   for (const std::uint32_t q : bodies) with.push_back(std::int32_t(nodes.size())), nodes.push_back(q);
@@ -789,7 +793,16 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
     const Pose to{after(transposed(there.turn), its.turn), turned_back(there.turn, less(its.at, there.at))};
     const auto moved = [&](std::array<float, 3>& p) { p = three(plus(turned(to.turn, {p[0], p[1], p[2]}), to.at), kPlace); };
     for (auto& p : cloth.mesh.start) moved(p);
-    for (sim::ClothPin& p : cloth.pins) std::ranges::for_each(p.at, moved);
+    for (sim::ClothPin& p : cloth.pins) {
+      std::ranges::for_each(p.at, moved);
+      if (p.stiff < 0) continue;
+      const sim::StiffBody& body = beside->run.bodies[std::size_t(p.stiff)];  // whose places they are
+      const auto& q = body.start.turn;
+      const std::array<V3, 3> turn{{{1 - 2 * double(q[2] * q[2] + q[3] * q[3]), 2 * double(q[1] * q[2] - q[0] * q[3]), 2 * double(q[1] * q[3] + q[0] * q[2])},
+                                    {2 * double(q[1] * q[2] + q[0] * q[3]), 1 - 2 * double(q[1] * q[1] + q[3] * q[3]), 2 * double(q[2] * q[3] - q[0] * q[1])},
+                                    {2 * double(q[1] * q[3] - q[0] * q[2]), 2 * double(q[2] * q[3] + q[0] * q[1]), 1 - 2 * double(q[1] * q[1] + q[2] * q[2])}}};
+      for (auto& at : p.at) at = three(times(turned_back(turn, less({at[0], at[1], at[2]}, {body.start.place[0], body.start.place[1], body.start.place[2]})), 1 / double(body.size)), kPlace);
+    }
     const V3 home = turned_back(to.turn, to.at);
     for (std::size_t r = 0; r < 3; ++r) {
       for (std::size_t c = 0; c < 3; ++c) cloth.home[4 * r + c] = float(held(to.turn[c][r], kPlace));
@@ -1457,6 +1470,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
       }
       told.body[t.to()][t.rows()->Get(j)] = body;
       for (const std::uint32_t look : *t.of()) out.of[look].push_back(body);
+      if (!starts) out.thing[t.within()] = body;
       for (const float v : one.start.place) told.start.push_back(v);
       for (const std::size_t a : {1, 2, 3, 0}) told.start.push_back(one.start.turn[a]);
       for (const float v : one.going.speed) told.start.push_back(v);
