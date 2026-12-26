@@ -453,7 +453,7 @@ class Lamp(Dot):
         most = number(self.spreads)
         if self._screens or self._soft is None:
             return most
-        ends = [c.end if c.kind == "tween" else None for c in self._soft.node._clips]
+        ends = [c.end if c.kind == "tween" else None for c in self._soft.node.clips()]
         if is_expr(self._soft.node.base("value")):
             ends.append(None)
         return max([most, *(float(v) if isinstance(v := e[0] if isinstance(e, tuple) and e else e, (int, float)) else SPREADS for e in ends)])
