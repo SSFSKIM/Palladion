@@ -77,4 +77,4 @@
 #     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 version = 73
-fingerprint = "0"
+fingerprint = "a869402db460d421c8689dfc0e8d7df2adaa7b64386c81213f237ed07156f7a4"
