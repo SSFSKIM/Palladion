@@ -269,12 +269,12 @@ TEST(ExactClear, AFloorUnderWater) {
       World w = even(kOne);
       w.all_light = true, w.camera = looking(v, 1);
       w.bodies = {clear_of(box_of("water", {-5000, -5000, -1}, {5000, 5000, 0}), index), matte(sheet_of("floor", {0, 0, -1}, 5000), kOne * d)};
-      expect(seen(Stage(w), 1 << 15), kOne * want[std::size_t(k)], "index " + std::to_string(index) + ", case " + std::to_string(k), 5e-4);
+      expect(seen(Stage(w), 1 << 17), kOne * want[std::size_t(k)], "index " + std::to_string(index) + ", case " + std::to_string(k), 5e-4);
       if (k) continue;
       // By the floor's own light alone: the sky that gets down to it, sent up once.
       const double f = fresnel(1, index);
       w.all_light = false;
-      expect(seen(Stage(w), 1 << 15), kOne * (f + (1 - f) * d * (1 - f_in)), "its own light, index " + std::to_string(index), 5e-4);
+      expect(seen(Stage(w), 1 << 17), kOne * (f + (1 - f) * d * (1 - f_in)), "its own light, index " + std::to_string(index), 5e-4);
       (void)f_out;
     }
 }
@@ -352,7 +352,7 @@ TEST(ExactClear, LampsInItsFaces) {
   w.camera = looking(unit({0.6, 0, 0.8}), 0.2);
   const double f = fresnel(0.8, index), t = 1 - f;
   // From the back face as well, and after every turn within: t² f / (1 - f²) in all.
-  expect(seen(Stage(w), 1 << 15), kOne * (radiance * (f + t * t * f / (1 - f * f))), "mirrored", radiance * 2e-3);
+  expect(seen(Stage(w), 1 << 18), kOne * (radiance * (f + t * t * f / (1 - f * f))), "mirrored", radiance * 2e-3);
   w.camera = looking(unit({0.6, 0, -0.8}), 0.2, 5, {0, 0, -1});
   expect(seen(Stage(w), 1 << 15), kOne * (radiance * t * t / (1 - f * f)), "seen through it", radiance * 5e-3);
 }
