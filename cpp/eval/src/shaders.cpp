@@ -261,8 +261,14 @@ class Check {
         } else {
           std::vector<char> have(f->elements(), 0);
           if (const auto at = numbers.find(name); at != numbers.end()) {
+            // One row of several numbers, which can only be all of an array of them.
+            const bool listed = at->second.size() == 1 && f->size() == 1 && f->elements() > 1 && at->second[0].value->size() > 1;
             for (const Given& g : at->second) {
-              if (g.value->element() >= f->elements())
+              if (listed && is_whole_array(*f, g.value->size()))
+                std::fill(have.begin(), have.end(), 1);
+              else if (listed)
+                field(g.node, "gives " + is + ", " + std::to_string(g.value->size()) + " numbers"), std::fill(have.begin(), have.end(), 1);
+              else if (g.value->element() >= f->elements())
                 field(g.node, "gives " + element_name(name, g.value->element(), true) + ", and " + is + " has " + std::to_string(f->elements()) + (f->elements() == 1 ? " element" : " elements"));
               else if (g.value->size() != f->size() && !(f->color() && g.value->size() == 4))  // a colour's alpha a float3 leaves
                 field(g.node, "gives " + is + " in " + std::to_string(g.value->size()) + " numbers, not " + std::to_string(f->size()));

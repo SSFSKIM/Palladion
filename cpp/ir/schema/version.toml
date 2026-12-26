@@ -62,5 +62,7 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 67
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+version = 69
+fingerprint = "ac42dbc6397473e4f186c121d13ddd7174d4a8c1c43ffe75ed158cea91b02892"

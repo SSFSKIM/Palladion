@@ -1,20 +1,19 @@
-"""A node's transform as a base state (C3 AD2): how an object takes a place, a turn and a size,
-each a number or a value that follows something.
+"""A node's transform as a base state (C3 AD2): how an object takes a place, a turn, a lean and a
+size, each a number or a value that follows something.
 
 An object's geometry is drawn by the engine under its node's transform, so a base edit
 composes onto it: the point map `x -> M x + t` becomes `x -> L (M x + t - c) + c` for an
-edit of linear part `L` about `c`. The node's local transform is `T · R · Rz(angle) · S`
-(the evaluator's `local_transform`).
+edit of linear part `L` about `c`. The node's local transform is `T · R · Rz(angle) · K · S`
+(the evaluator's `local_transform`), `K` the lean (`skew`): any linear map that flattens nothing
+is one turn, one lean and one size.
 
 - Where `M` and `L` are numbers, `M` is written back as a turn about the z-axis (`angle`),
-  otherwise as the quaternion `rotation`, and a scale.
-- Where either follows a value, no matrix can be taken apart: the edit is composed part by
-  part (`edit_live`), a turn as the angle it was given (`Turned`), so what is written stays
-  as short as what the author said.
+  otherwise as the quaternion `rotation`, a lean where its sides are not square, and a scale.
+- Where either follows a value, the edit is composed part by part (`edit_live`), a turn as the
+  angle it was given (`Turned`), so what is written stays as short as what the author said; an
+  edit that leans, by the parts of the product (`carried`).
 
-A stretch of a turned node is a lean (a shear), which that transform cannot hold, and is
-refused. A path's numbers go on into its points (`vmobject.py`); its node holds what
-follows a value.
+A path's numbers go on into its points (`vmobject.py`); its node holds what follows a value.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.properties import UNSET, unit_quaternion
+from palladion.core.properties import LINEAR, UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 from palladion.ir.schema_fb import ExprOp
 
@@ -40,6 +39,8 @@ _EYE = np.eye(3)
 _NONE3 = (None, None, None)
 _FLOATS = [float] * 4
 _UNTURNED = (0.0, 0.0, 0.0, 1.0)
+_UPRIGHT = (0.0, 0.0, 0.0)  # no lean
+_THIN = 1e-6  # of its length: how wide what a map flattens to a line is kept, whose lean would have no measure
 _MIRRORED = np.array([[1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0]])  # a turn in the picture seen in a mirror
 _MOST = 256  # corners of an outline whose turned extent is worked out from expressions
 
@@ -221,8 +222,8 @@ def is_live(*values) -> bool:
 
 
 def numbers(node) -> bool:
-    """Whether the node's turn and size are numbers."""
-    return not is_live(*node.current("rotation"), node.current("angle"), *node.current("scale"))
+    """Whether the node's turn, lean and size are numbers."""
+    return not is_live(*node.current("rotation"), node.current("angle"), *node.current("skew"), *node.current("scale"))
 
 
 def matrix(q) -> np.ndarray:
@@ -280,8 +281,10 @@ def turned(axis, angle) -> Turned:
 
 def parts(node) -> list:
     """The node's size and turn as edits to make one after another, each of which another node can take in."""
-    q, angle, size, _ = _authored_parts(node)
+    q, angle, skew, size, _ = _authored_parts(node)
     out = [np.diag(np.array(size, dtype=object if is_live(*size) else float))]
+    if leans(skew):
+        out.append(lean_matrix(skew))
     if is_expr(angle):
         out.append(turned((0.0, 0.0, 1.0), angle))
     elif angle != 0:
@@ -296,29 +299,43 @@ def parts(node) -> list:
     return out
 
 
+def leans(skew) -> bool:
+    """Whether a lean, as it is held, may be any."""
+    return not all(_is(v, 0.0) for v in skew)
+
+
+def lean_matrix(skew) -> np.ndarray:
+    """`K`: the identity with the skew's xy, xz and yz above its diagonal."""
+    xy, xz, yz = skew
+    return np.array([[1.0, xy, xz], [0.0, 1.0, yz], [0.0, 0.0, 1.0]], dtype=object if is_live(*skew) else float)
+
+
 def linear_of(node) -> np.ndarray:
-    """The node's linear part `R · Rz(angle) · S`, read from its base properties now
+    """The node's linear part `R · Rz(angle) · K · S`, read from its base properties now
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`). Numbers, or an object matrix where its turn or
     its size follows a value."""
     if not _IN_CALL and node.is_unturned():
         return _EYE.copy()
-    q, a, size = node.current("rotation"), node.current("angle"), node.current("scale")
-    if is_live(*q, a, *size):
+    q, a, skew, size = [node.current(name) for name in LINEAR]
+    if is_live(*q, a, *skew, *size):
         turn = _EYE if not is_live(*q) and not any(q[:3]) else matrix(q) if is_live(*q) else quaternion_matrix(q)
         a = fold(a)
         if is_expr(a) or a != 0:
             c, s = (X.cos(a), X.sin(a)) if is_expr(a) else (math.cos(a), math.sin(a))
             turn = matmul3(turn, np.array([[c, mul(-1.0, s), 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=object))
+        if leans(skew):
+            turn = matmul3(turn, lean_matrix(skew))
         return matmul3(turn, np.array([[size[0], 0.0, 0.0], [0.0, size[1], 0.0], [0.0, 0.0, size[2]]], dtype=object))
     unturned = [*map(type, q)] == _FLOATS and q == _UNTURNED
     R = _EYE if unturned else quaternion_matrix(q)
-    a = float(a)
-    if unturned and a == 0:  # only a scale
+    a, upright = float(a), not leans(skew)
+    if unturned and a == 0 and upright:  # only a scale
         return _EYE * np.array([float(k) for k in size])
     c, s = math.cos(a), math.sin(a)
     Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-    return (R @ Rz) * np.array([float(k) for k in size])
+    turned = R @ Rz if upright else R @ Rz @ lean_matrix(tuple(map(float, skew)))
+    return turned * np.array([float(k) for k in size])
 
 
 class Placed:
@@ -511,7 +528,7 @@ class Frame:
 
     def edit(self, L, about, v) -> None:
         """Composes a base edit onto the node, writing only what it changes: a shift
-        the translation, a linear edit the translation, turn and scale."""
+        the translation, a linear edit the translation, turn, lean and scale."""
         node = self.node
         if v is not None:
             self.t = [add(self.t[i], v[i]) for i in range(3)]
@@ -526,17 +543,41 @@ class Frame:
         self.t = moved_place(L, self.t, about) if is_live(*self.t, *about) else affine_vector(L, self.t, about)
         self._M = M
         node.translation = tuple(self.t)
-        node.rotation, node.angle, node.scale = linear
+        _set_linear(node, *linear)
+
+
+def _set_linear(node, q, angle, skew, size) -> None:
+    node.rotation, node.angle, node.scale = tuple(q), angle, tuple(size)
+    if leans(skew) or leans(node.current("skew")):  # a node that never leaned says nothing of it
+        node.skew = tuple(skew)
+
+
+# -- standing as something else does ----------------------------------------------------------
+def world_linear(node) -> np.ndarray:
+    """The linear map `node` lies in the scene by, live."""
+    return np.array([[node.read_world(4 * j + i) for j in range(3)] for i in range(3)], dtype=object)
+
+
+def standing(M) -> tuple:
+    """`(rotation, angle, skew, scale)` of a node that lies by the linear map `M`: every place that has a map of the scene and
+    needs a node to lie by it asks here, since a turn and two sizes read off its columns are not all of it."""
+    q, angle, skew, size = carried(_UNTURNED, 0.0, _UPRIGHT, (1.0, 1.0, 1.0), M)
+    return tuple(q), angle, tuple(skew), tuple(size)
 
 
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
+    return node.KIND == fb.NodeKind.Surface or node.in_space or any(solid(c) for c in node.children)
+
+
+def stand_plain(node) -> None:
+    """Leaves the node no turn, lean or size of its own."""
+    _set_linear(node, _UNTURNED, 0.0, _UPRIGHT, (1.0, 1.0, 1.0))
 
 
 def own_linear(node, prop: str) -> list:
-    """The components of `node`'s `rotation`, `angle` or `scale` now. One that is another node's, by a read of it, is given
+    """The components of `node`'s `rotation`, `angle`, `skew` or `scale` now. One that is another node's, by a read of it, is given
     as that node has it unless an animation changes that: what follows a node that stands level stands level itself."""
     v = node.current(prop)
     return [_followed(fold(c)) for c in (v if isinstance(v, (tuple, list)) else (v,))]
@@ -547,7 +588,7 @@ def _followed(c):
     if r is None or r.captured or r.channel != "property":
         return c
     prop = r.node.property_names()[r.property]
-    return own_linear(r.node, prop)[r.component] if prop in ("rotation", "angle", "scale") and not r.node.clips(prop) else c
+    return own_linear(r.node, prop)[r.component] if prop in LINEAR and not r.node.clips(prop) else c
 
 
 def tilted(node) -> bool:
@@ -556,7 +597,9 @@ def tilted(node) -> bool:
 
 
 def even(node) -> bool:
-    """Whether a node's size, as authored, is one number for x, y and z, mirrored or not."""
+    """Whether a node's size, as authored, is one number for x, y and z, mirrored or not, and it doesn't lean."""
+    if leans(own_linear(node, "skew")):
+        return False
     size = [_signed(c)[1] for c in own_linear(node, "scale")]
     if any(is_expr(c) for c in size):
         return size[0] is size[1] is size[2]
@@ -589,7 +632,9 @@ def _sized(k, size):
 
 
 def lengthens(node):
-    """How much longer the node's size makes every length, mirrored or not; None where it stretches."""
+    """How much longer the node's size makes every length, mirrored or not; None where it stretches or leans."""
+    if leans(node.current("skew")):
+        return None
     x, y, z = (_signed(v)[1] for v in node.current("scale"))
     if is_live(x, y, z):
         return abs(x) if x is y is z else None
@@ -661,14 +706,14 @@ def _turn_in_space(L) -> tuple | None:
     return matrix_quaternion(turn / k), k
 
 
-def _state(node) -> tuple[list, list, list]:
-    """Turn, size and place as they are authored, `angle` taken into the turn."""
-    q, angle, size, place = _authored_parts(node)
+def _state(node) -> tuple[list, list, list, list]:
+    """Turn, lean, size and place as they are authored, `angle` taken into the turn."""
+    q, angle, skew, size, place = _authored_parts(node)
     if is_expr(angle) or angle != 0:
         half = mul(0.5, angle)
         s, c = (X.sin(half), X.cos(half)) if is_expr(half) else (math.sin(half), math.cos(half))
         q = multiplied(q, (0.0, 0.0, s, c))
-    return q, size, place
+    return q, skew, size, place
 
 
 def _authored_parts(node) -> tuple:
@@ -677,24 +722,25 @@ def _authored_parts(node) -> tuple:
         q = [*_UNTURNED]
     angle = authored(node, "angle")
     angle = fold(angle[0] if isinstance(angle, (tuple, list)) else angle)
-    return q, angle, [fold(c) for c in authored(node, "scale")], [fold(c) for c in authored(node, "translation")]
+    return (q, angle, *([fold(c) for c in authored(node, name)] for name in ("skew", "scale", "translation")))
 
 
 def edit_live(node, L, about) -> None:
     """Composes `x -> L (x - about) + about` onto a transform that holds expressions, or by a turn or a factor that is
     one. What is flat and stands in the picture plane turns by its `angle`, and a mirror turns it the other way; what is
-    3D, or tilted, turns by its `rotation`. A stretch along the axes is held where no turn is in its way."""
+    3D, or tilted, turns by its `rotation`. Any other map leaves the turn, the lean and the size of the product."""
     L = unrounded(np.asanyarray(L))
-    q, angle, size, place = _authored_parts(node)
+    q, angle, skew, size, place = _authored_parts(node)
     along = along_axes(L)
     flat = not solid(node)
     if flat and not is_live(*q) and abs(q[2]) <= _TOL and abs(q[3]) <= _TOL:  # turned over by numbers: held as a mirror
         angle, size = add(2 * math.atan2(q[1], q[0]), mul(-1.0, angle)), [size[0], *(_sized(-1.0, k) for k in size[1:])]
-        q = [*_UNTURNED]
+        q, skew = [*_UNTURNED], [mul(-1.0, skew[0]), mul(-1.0, skew[1]), skew[2]]
     flat = flat and _is(q[0], 0.0) and _is(q[1], 0.0)
     if along is not None and _alike(along[0], along[1]) and _alike(along[0], along[2]):
         size = [_sized(along[0], s) for s in size]
-    elif flat and (plane := in_plane(L)) is not None:
+    elif flat and (plane := in_plane(L)) is not None and (
+            not leans(skew) or plane[2] is None and _is(plane[3], 1.0)):  # a lean lies the other way in a mirror
         turn, k, mirrored, depth = plane
         if mirrored is not None:
             angle, q = mul(-1.0, angle), [q[0], q[1], mul(-1.0, q[2]), q[3]]
@@ -703,26 +749,127 @@ def edit_live(node, L, about) -> None:
     elif (spun := _turn_in_space(L)) is not None:
         q = multiplied(spun[0], q)
         size = [_sized(spun[1], s) for s in size]
-    elif along is not None:
-        size = [_sized(k, s) for k, s in zip(_through(node, q, angle, along), size, strict=True)]
+    elif along is not None and not leans(skew) and (own := _through(q, angle, along)) is not None:
+        size = [_sized(k, s) for k, s in zip(own, size, strict=True)]
     else:
-        raise TypeError(f"{node.type_name}: this map leans it (a shear), which a node's transform cannot hold, and its turn or "
-                        "size follows a value: map it before giving it that value")
+        q, angle, skew, size = carried(q, angle, skew, size, L)
     node.translation = tuple(moved_place(L, place, about))
-    node.rotation, node.angle, node.scale = tuple(q), angle, tuple(size)
+    _set_linear(node, q, angle, skew, size)
 
 
-def _through(node, q, angle, along) -> list:
+def _through(q, angle, along) -> list | None:
     """The factors along the scene's axes as factors along the node's own: another order of them where it is turned by
-    quarters, and no order where it is turned otherwise."""
-    if not is_live(*q, angle):
+    quarters, and none where it is turned otherwise."""
+    if is_live(*q, angle):
+        return None
+    c, s = math.cos(angle), math.sin(angle)
+    U = quaternion_matrix(q) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    if np.all((np.abs(U) < 1e-9) | (np.abs(np.abs(U) - 1) < 1e-9)):
+        return [along[int(np.argmax(np.abs(U[:, j])))] for j in range(3)]
+    return None
+
+
+# -- any linear map of what is turned, leaned and sized ---------------------------------------
+def carried(q, angle, skew, size, L, turn=0.0, regular=False, flat=False) -> tuple:
+    """`(rotation, angle, skew, scale)` of `L · R(q) Rz(angle) K(skew) S(size)`, numbers or expressions.
+
+    What stands in the picture plane, under a map of that plane, keeps its `rotation`: its `angle` turns with the first of
+    its axes, by `turn` and what is left of it (so a map that turns by more than half a turn says so), and its lean and size
+    are what that leaves. Any other turns by its `rotation`; so do numbers, for a mirror, unless it is `flat`. `regular`:
+    `L` is known to flatten nothing. What another flattens for a moment stays `_THIN` wide."""
+    L = np.asarray(L)
+    if not flat and not is_live(*q, angle, *skew, *size, *L.reshape(-1), turn):
         c, s = math.cos(angle), math.sin(angle)
-        U = quaternion_matrix(q) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-        if np.all((np.abs(U) < 1e-9) | (np.abs(np.abs(U) - 1) < 1e-9)):
-            return [along[int(np.argmax(np.abs(U[:, j])))] for j in range(3)]
-    follows = "follows a value" if is_live(*node.current("rotation"), node.current("angle")) else "is not by quarters"
-    raise TypeError(f"{node.type_name}: a stretch of it along the axes is a shear, which a node's transform cannot hold, "
-                    f"since its turn {follows}: stretch it before turning it")
+        own = quaternion_matrix(q) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ lean_matrix(skew)
+        return _decompose(L.astype(float) @ (own * np.array(size, dtype=float)), "this")
+    regular = regular or not is_live(*L.reshape(-1)) and abs(np.linalg.det(L.astype(float))) > 0
+    if not is_live(*q) and all(_is(v, 0.0) for v in (*q[:2], *skew[1:], L[0, 2], L[1, 2], L[2, 0], L[2, 1])):
+        return _carried_flat(q, angle, skew, size, L, turn, regular)
+    c, s = _cos_sin(angle)
+    own = matmul3(matrix(q) if any(is_expr(v) or v for v in q[:3]) else _EYE, np.array(
+        [[c, mul(-1.0, s), 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=object))
+    if not regular:
+        most = _length(L.reshape(-1))
+        thin = X.where(abs(_inner(L[:, 0], _crossed(L[:, 1], L[:, 2]))) <= 1e-15 * most * most * most,
+                       add(mul(_THIN, most), 1e-30), 0.0)
+        L = np.array([[add(L[i, j], thin) if i == j else L[i, j] for j in range(3)] for i in range(3)], dtype=object)
+    first, second, third = (list(row) for row in matmul3(L, own).T)
+    first, a = _unit(first)
+    across = _inner(first, second)
+    second, b = _unit([add(x, mul(-1.0, mul(across, u))) for x, u in zip(second, first, strict=True)])
+    up = _crossed(first, second)
+    deep, along, over = _inner(up, third), _inner(first, third), _inner(second, third)
+    turned = matmul3(np.array([first, second, up], dtype=object).T, own.T)
+    xy, xz, yz = skew
+    return (multiplied(_quaternion_of(turned), q), angle,
+            [fold(add(mul(a, xy), across) / b), fold(add(add(mul(a, xz), mul(across, yz)), along) / deep),
+             fold(add(mul(b, yz), over) / deep)],
+            [mul(k, s) for k, s in zip((a, b, deep), size, strict=True)])
+
+
+def _carried_flat(q, angle, skew, size, L, turn, regular) -> tuple:
+    stands = angle if _is(q[2], 0.0) else add(angle, 2 * math.atan2(q[2], q[3]))
+    c, s = _cos_sin(stands)
+    first = [add(mul(L[i, 0], c), mul(L[i, 1], s)) for i in (0, 1)]
+    second = [add(mul(L[i, 1], c), mul(-1.0, mul(L[i, 0], s))) for i in (0, 1)]
+    c, s = (c, s) if _is(turn, 0.0) else _cos_sin(add(stands, turn))
+    if regular:
+        toward, a = _unit(first)
+    else:  # flattened to nothing along its first axis: that lies across the second, or as it was
+        aa, bb = _inner(first, first), _inner(second, second)
+        there, beside = X.lift(aa) > mul(1e-18, bb), X.lift(bb) > 0.0
+        one, two = (X.sqrt(X.where(ok, v, 1.0)) for ok, v in ((there, aa), (beside, bb)))
+        toward = [X.where(there, x / one, X.where(beside, y / two, z))
+                  for x, y, z in zip(first, (second[1], mul(-1.0, second[0])), (c, s), strict=True)]
+        a = _inner(toward, first)
+    across, b = _inner(toward, second), add(mul(toward[0], second[1]), mul(-1.0, mul(toward[1], second[0])))
+    if not regular:
+        most = X.sqrt(add(aa, bb))
+        least = mul(_THIN, most)
+        b = X.where(abs(b) < least, X.where(b < 0.0, mul(-1.0, least), least), b)
+    further = X.arctan2(add(mul(c, toward[1]), mul(-1.0, mul(s, toward[0]))), _inner((c, s), toward))
+    lean = add(mul(a, skew[0]), across)
+    lean = fold(lean / b) if regular else X.where(most > 0.0, lean / X.where(most > 0.0, b, 1.0), skew[0])
+    return q, add(add(angle, turn), further), [lean, 0.0, 0.0], [mul(a, size[0]), mul(b, size[1]), mul(L[2, 2], size[2])]
+
+
+def _cos_sin(a) -> tuple:
+    a = fold(a)
+    return (X.cos(a), X.sin(a)) if is_expr(a) else (math.cos(a), math.sin(a))
+
+
+def _inner(a, b):
+    return _sum(mul(x, y) for x, y in zip(a, b, strict=True))
+
+
+def _length(v):
+    return _root(_inner(v, v))
+
+
+def _unit(v) -> tuple:
+    """`v` at unit length, and its length."""
+    n = _length(v)
+    return [fold(x / n) for x in v], n
+
+
+def _crossed(a, b) -> list:
+    return [add(mul(a[i - 2], b[i - 1]), mul(-1.0, mul(a[i - 1], b[i - 2]))) for i in range(3)]
+
+
+def _quaternion_of(R) -> list:
+    """The unit quaternion of a rotation matrix of expressions, taken where it is best measured (Shepperd's method)."""
+    def less_(a, b):
+        return add(a, mul(-1.0, b))
+
+    x, y, z = R[0, 0], R[1, 1], R[2, 2]
+    w4, x4, y4, z4 = (add(add(add(1.0, mul(i, x)), mul(j, y)), mul(k, z)) for i, j, k in (
+        (1.0, 1.0, 1.0), (1.0, -1.0, -1.0), (-1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)))
+    turns = less_(R[2, 1], R[1, 2]), less_(R[0, 2], R[2, 0]), less_(R[1, 0], R[0, 1])
+    xy, xz, yz = add(R[0, 1], R[1, 0]), add(R[0, 2], R[2, 0]), add(R[1, 2], R[2, 1])
+    ways = [[fold(c * (0.5 / X.sqrt(X.maximum(n, 1e-30)))) for c in v] for n, v in (
+        (w4, (*turns, w4)), (x4, (x4, xy, xz, turns[0])), (y4, (xy, y4, yz, turns[1])), (z4, (xz, yz, z4, turns[2])))]
+    return [X.where(X.lift(w4) >= 1.0, w, X.where(X.logical_and(X.lift(x4) >= y4, X.lift(x4) >= z4), i, X.where(
+        X.lift(y4) >= z4, j, k))) for w, i, j, k in zip(*ways, strict=True)]
 
 
 def inverse(A) -> np.ndarray:
@@ -769,12 +916,11 @@ def taken_in(L, A, Ai, keeps_shape):
     if spun is None and (plane := in_plane(L)) is not None and plane[2] is None and all(
             _is(A[i, j], 0.0) for i, j in ((0, 2), (1, 2), (2, 0), (2, 1))) and (way := keeps_shape()):
         return L if way > 0 else L * _MIRRORED  # turns in one plane do not mind their order
-    raise TypeError("inside what is stretched unevenly, or turned by a value, this edit is a lean (a shear), which a node's "
-                    "transform cannot hold: edit the object before what holds it is, or edit what holds it")
+    return matmul3(matmul3(Ai, L), A)
 
 
 def _decompose(M: np.ndarray, what: str):
-    """`M` as the node's (rotation, angle, scale): `R · Rz(angle) · S`, about z as `angle`."""
+    """`M` as the node's (rotation, angle, skew, scale): `R · Rz(angle) · K · S`, about z as `angle`."""
     s = np.linalg.norm(M, axis=0)
     if np.linalg.det(M) < 0:
         s[2] = -s[2]
@@ -782,12 +928,32 @@ def _decompose(M: np.ndarray, what: str):
         raise ValueError(f"{what}: a scale by 0 leaves nothing to draw")
     Q = M / s
     if np.max(np.abs(Q.T @ Q - np.identity(3))) > 1e-9:
-        raise TypeError(f"{what}: this stretch of a turned node is a shear, which a node's transform cannot hold: "
-                        "stretch it before turning it")
+        return _leaned(M, what)
     scale = tuple(float(k) for k in s)
     if abs(Q[2, 2] - 1) < _TOL and abs(Q[0, 2]) < _TOL and abs(Q[1, 2]) < _TOL:
-        return (0.0, 0.0, 0.0, 1.0), math.atan2(Q[1, 0], Q[0, 0]), scale
-    return matrix_quaternion(Q), 0.0, scale
+        return _UNTURNED, math.atan2(Q[1, 0], Q[0, 0]), _UPRIGHT, scale
+    return matrix_quaternion(Q), 0.0, _UPRIGHT, scale
+
+
+def _leaned(M: np.ndarray, what: str):
+    """`M` of numbers, whose sides are not square: one turn of an upper triangle, its diagonal the size and the rest of it,
+    by that, the lean."""
+    most = float(np.abs(M).max())
+    if abs(np.linalg.det(M / most)) < 1e-12:
+        raise ValueError(f"{what}: a map that flattens it leaves nothing to draw")
+    if np.abs([M[0, 2], M[1, 2], M[2, 0], M[2, 1]]).max() <= _TOL * most:
+        x, y = M[:2, 0], M[:2, 1]
+        a = math.hypot(*x)
+        b = float(x[0] * y[1] - x[1] * y[0]) / a
+        return _UNTURNED, math.atan2(x[1], x[0]), (float(x @ y) / (a * b), 0.0, 0.0), (a, b, float(M[2, 2]))
+    Q, T = np.linalg.qr(M)
+    signs = np.where(np.diag(T) < 0, -1.0, 1.0)
+    Q, T = Q * signs, (T.T * signs).T
+    if np.linalg.det(Q) < 0:
+        Q[:, 2], T[2] = -Q[:, 2], -T[2]
+    size = np.diag(T)
+    return (matrix_quaternion(Q), 0.0, tuple(float(T[i, j] / size[j]) for i, j in ((0, 1), (0, 2), (1, 2))),
+            tuple(map(float, size)))
 
 
 def frame_of(handle) -> Frame:
@@ -811,9 +977,9 @@ class Hull(NamedTuple):
 
 def live_box(node, points: np.ndarray, hull: Hull | None = None) -> tuple[list, list]:
     """The least and the greatest of x, y and z that an object reaches under a transform that holds expressions."""
-    q, size, place = _state(node)
-    turned = is_live(*q) or not q[3] or any(q[:3])
-    M = matmul3(matrix(q) if turned else np.identity(3), np.diag(np.array(size, dtype=object)))
+    q, skew, size, place = _state(node)
+    turned = is_live(*q) or not q[3] or any(q[:3]) or leans(skew)
+    M = matmul3(matmul3(matrix(q), lean_matrix(skew)) if turned else np.identity(3), np.diag(np.array(size, dtype=object)))
     if hull is None and turned:
         raise TypeError(f"{node.type_name}: its turn or its size follows a value, so where its edges are is known only as "
                         "the scene plays: read it by `.live`, as `mesh.live.get_center()`")
@@ -892,7 +1058,7 @@ def edit(node, L, about, v) -> None:
     Frame(node).edit(L, about, v)
 
 
-__all__ = ["Frame", "Hull", "Placed", "Turned", "add", "add_column", "affine_vector", "along_axes", "authored", "box_under",
-           "direction_turn", "edit", "edit_live", "even", "frame_of", "in_plane", "inverse", "is_live", "lengthens", "less", "linear_of",
+__all__ = ["Frame", "Hull", "Placed", "Turned", "add", "add_column", "affine_vector", "along_axes", "authored", "box_under", "carried",
+           "direction_turn", "edit", "edit_live", "even", "frame_of", "in_plane", "inverse", "is_live", "leans", "lengthens", "less", "linear_of",
            "live_box", "map_live", "map_points", "map_rows", "mapped_vector", "matmul3", "matrix", "matrix_quaternion", "moved_place", "mul",
-           "multiplied", "numbers", "parts", "quaternion_matrix", "solid", "taken_in", "tilted", "tilts", "turned", "turned_box", "unrounded"]
+           "multiplied", "numbers", "parts", "quaternion_matrix", "solid", "stand_plain", "taken_in", "tilted", "tilts", "turned", "turned_box", "unrounded"]

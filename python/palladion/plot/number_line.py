@@ -62,6 +62,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
 from palladion.mobject.plain_reads import HOOK
 from palladion.mobject.vmobject import VMobject
+from palladion.paint.node import making
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
@@ -310,7 +311,8 @@ class NumberLine(Line):
         if self.include_ticks:
             self.add_ticks()
 
-        self.rotate(self.rotation)
+        with making():
+            self.rotate(self.rotation)
         if _plan is not None:
             self._add_planned(_plan)
         elif self.include_numbers or self.numbers_to_include is not None:

@@ -11,6 +11,7 @@ answers (`.live`, `.always`, `.animate`); a read in Python gives the same corner
 
 from __future__ import annotations
 
+import re
 import weakref
 from dataclasses import replace
 
@@ -28,23 +29,27 @@ from palladion.mobject.membership import held, looking, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr
+from palladion.tex.following import FEATURES
+from palladion.tex.mathtex import EM_PER_FONT_SIZE as EQUATION_EM
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
-from palladion.text.text import EM_PER_FONT_SIZE
+from palladion.text.text import EM_PER_FONT_SIZE, _typeface, spacing_of
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import DL, UR
+from palladion.theme.text import NORMAL
 
 from .fitting import _scene_scale
 from .rooms import Room, corners
 
 SPACE, TOUCH = .28, .07  # of an em: between two parts, and where the words written end without a space
+EQUATION = .9  # of an equation's size: words that look as large
 
 
 class Readout(Owner):
     """Words and numbers on one line, on one baseline, that stands still while the numbers change.
 
-        angle = P.DecimalNumber(theta.value, num_decimal_places=0, value_range=(0, 180), font_size=36)
-        line = P.Readout("angle ", angle, "°, of ", P.Integer(180, font_size=36), "°")
+        angle = P.DecimalNumber(theta.value, num_decimal_places=0, value_range=(0, 180))
+        line = P.Readout("angle ", angle, "°, of ", P.Integer(180), "°", font_size=36)
         line.next_to(plot, P.DOWN)         # or page.area("note").place(line)
         line.always.next_to(dot, P.UP)     # moves with the dot, and does not shake
 
@@ -57,9 +62,11 @@ class Readout(Owner):
     and what comes after it move only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
-    The strings are as large as the first number, equation or text given with them, or of
-    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does, and a number with
-    `mob_class=P.Text` has their face. `color` is the line's: the
+    Words, numbers and units are of one piece: a number has the face and the size of the words, but for what it was
+    given of its own, `font=` or `font_size=`. The words take `font`, `weight` and `slant` as `P.Text` does, and are of
+    `font_size` or, without it, as large as the first number, equation or text that has a size of its own. A number whose
+    unit only an equation can write keeps the look of an equation, and so do all where the line has no words.
+    `letter_spacing=.05` sets the whole line apart, its numbers too, but for one that says its own. `color` is the line's: the
     words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
@@ -70,19 +77,29 @@ class Readout(Owner):
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
-        size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
+        apart = spacing_of(text.get("letter_spacing", 0))
+        size = font_size or next((_size_beside(p) * (_scene_scale(p) or 1.) for p in sorted(
+            (p for p in parts if isinstance(p, Typeset)), key=lambda p: not _says_size(p))), 48)
+        words = _words_of(parts, text)
+        for n in parts:
+            if isinstance(n, DecimalNumber):
+                n._set_among_words(*_as_words(n, words, font_size, size))
         written = [p if isinstance(p, Mobject) or not p.strip() else
                    Text(p.strip(), font_size=size, color=color, **text) for p in parts]
         if color is not None:
             for p in parts:
                 if isinstance(p, Typeset):
                     _colour(p, color)
+        for p in parts:
+            if isinstance(p, DecimalNumber):
+                p._space_out(apart)
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
         em = max(line.em for line in lines) or size * EM_PER_FONT_SIZE
-        right, boxes, space = None, [], _space(written)
+        right, boxes, space, apart = None, [], _space(written), apart * size * EM_PER_FONT_SIZE
         for k, line in _with_lines(parts, lines):
             if right is not None:
-                right += (space if _spaced(parts, last, k) else TOUCH) * em
+                spaced = _spaced(parts, last, k)
+                right += (space if spaced else TOUCH) * em + apart * (1 + spaced)  # a space is a letter too
             boxes.append(line.put(0. if right is None else right, em))
             right, last = boxes[-1][2], k
         a = np.array(boxes)
@@ -230,20 +247,49 @@ def _at_start(v) -> float:
         return 0.
 
 
+def _words_of(parts, text: dict) -> dict | None:
+    """The face of the line's words, as a number takes it: of its strings, or of the first text in it; None without either."""
+    said = text if any(isinstance(p, str) and p.strip() for p in parts) or text.keys() & {"font", "weight", "slant"} else \
+        next((p._face_given for p in parts if isinstance(p, Text)), None)
+    return None if said is None else dict(font=_typeface(said.get("font") or ""), weight=said.get("weight") or NORMAL,
+                                          slant=said.get("slant") or NORMAL, features=FEATURES)
+
+
+def _says_size(p) -> bool:
+    """Whether a part has a size of its own: a number has one that was given or changed."""
+    return not isinstance(p, DecimalNumber) or p._size_given or (_scene_scale(p) or 1.) != 1.
+
+
 def _size_beside(p) -> float:
-    """The font size of words as large as `p`: digits of the text's font stand higher than an
-    equation's of the same em."""
-    em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
+    """The font size of words as large as `p`, but for its scale: digits of a text's font stand higher than an equation's
+    of the same em."""
+    em = p.node.style.font_size
+    return (em if p._KIND == "text" else EQUATION * em) / EM_PER_FONT_SIZE
+
+
+def _as_words(n, words: dict | None, given: float | None, size: float) -> tuple[float | None, dict | None]:
+    """The size and the face that a number of the line gets, None for what it keeps: the words' `size`, and its own where it
+    has one. That is counted as theirs is where the line's was `given`; else it stays as large as it looks."""
+    face = n._face_among_words(words)
+    if face is None and n._KIND != "text":  # an equation
+        if n._size_given or not given and _says_size(n):
+            return None, None
+        return (given if given and words is None else size * EM_PER_FONT_SIZE / EQUATION / EQUATION_EM), None
+    if given:
+        return (n._font_size if n._size_given else given), face
+    return (_size_beside(n) if _says_size(n) else size), face
+
+
+_SERIF = re.compile('(font-family: ")?(Noto Serif|Palladion Text)("; letter-spacing: [^;]*)?')
 
 
 def _space(parts) -> float:
-    """The room between two parts, in ems: of a face for code, what a space of its own leaves."""
+    """The room between two parts, in ems, its letters not set apart: of a face for code, what a space of its own leaves."""
     words = next((p for p in parts if isinstance(p, Text)), None)
-    if words is None or words.node.style.font_family in ("Noto Serif", "Palladion Text"):
+    if words is None or _SERIF.fullmatch(words.node.style.font_family):
         return SPACE
     a, b = ask_structure(replace(words._request(), source="n n")).items
-    return b.ink[0] - a.ink[2]
+    return b.ink[0] - a.ink[2] - 2 * words.letter_spacing
 
 
 def _colour(p, color) -> None:

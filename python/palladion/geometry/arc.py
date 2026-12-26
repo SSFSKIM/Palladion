@@ -49,6 +49,7 @@ from palladion.mobject import VGroup, VMobject
 from palladion.mobject.manim_math import onto_ends, put_on_ends, rotation_matrix
 from palladion.mobject.values import Vector, as_point, in_plane
 from palladion.mobject.vmobject import _interleave, straight
+from palladion.paint.node import making
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
@@ -191,7 +192,8 @@ class TipableVMobject(VMobject):
                 self._key_tip(tip, at_start)
         else:
             self.position_tip(tip, at_start)
-        self.reset_endpoints_based_on_tip(tip, at_start)
+        with making():
+            self.reset_endpoints_based_on_tip(tip, at_start)
         self.assign_tip_attr(tip, at_start)
         self.add(tip)
         return self
@@ -242,6 +244,7 @@ class TipableVMobject(VMobject):
             tip.set_brightness(bright)
         return tip
 
+    @making()
     def position_tip(self, tip, at_start: bool = False):
         if at_start:
             anchor = self.get_start()
@@ -310,7 +313,8 @@ class TipableVMobject(VMobject):
             result.add(self.start_tip)
             self.remove(self.start_tip)
         if result.submobjects:
-            self.put_start_and_end_on(start, end)
+            with making():
+                self.put_start_and_end_on(start, end)
         return result
 
     def get_tips(self) -> VGroup:
@@ -511,7 +515,8 @@ class ArcBetweenPoints(Arc):
         else:
             if angle == 0:
                 self.set_points_as_corners(np.array([LEFT, RIGHT]))
-            self.put_start_and_end_on(start, end)
+            with making():
+                self.put_start_and_end_on(start, end)
         if radius is None and self.expression_points:
             # The radius Manim reads from the arc's centre, in closed form (infinite at an angle of 0).
             chord = np.asarray(self.get_end() - self.get_start(), dtype=object)
