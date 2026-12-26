@@ -1229,6 +1229,19 @@ Now try `COUNTS = (1, 2, 12, 365)`: another shot, and the others stay as they we
 - **Music under the whole film:** `P.Film(..., music=P.Music("theme.mp3", gain_db=-18, fade_out=2))`. It starts and ends where you say, in seconds of the film or at a shot, `P.Music("theme.mp3", start=ask.start + 1)` with `ask = P.Shot(question)`, and goes on under the cuts.
 - **What must be seen across the change belongs in one scene:** a morph, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
 
+## Say what is true, and where it is from
+
+In a film about real things, tell the scene what a viewer will take as fact:
+
+```python
+buoy = P.Source("NDBC, station 46042", version="read 2026-12-20", address="https://www.ndbc.noaa.gov")
+bars = P.BarChart([2.1, 3.4, 5.2], y_range=[0, 6, 2])
+scene.add(bars)
+scene.claim("The waves off Monterey grew from 2 m to 5 m in a day.", "measured", source=buoy, about=bars, value=5.2, unit="m")
+```
+
+The second word is how it is known: "measured", "computed" (give `model=`), "interpolated", "staged", "not established" or "left out". `changed=` says what you altered on purpose, "height x 2.5". `P.Rows`, `P.Field` and pictures take `source=` and `unit=` themselves. Nothing drawn depends on any of it: `--storyboard` lists the claims with the stills that show them, and the numbers said or shown that no claim is about. `scene.sources()` gives every source once, for the credits.
+
 ## Review the whole film
 
 Run `tools/env python3 scene.py --storyboard --strict`. It renders one still for each picture the scene comes to rest in, so the number of pages depends on the scene, not on its length alone. Whatever rests for a second or longer is in some still, an equation that comes and goes included; what is there for less may be in none. What a shader of your own paints rests while the numbers you give it do; where they never rest there is a still about every five seconds. `--storyboard --every 1` gives a picture each second instead, twelve a page, with the words said beside each. Use it once the film moves as you want: it shows what comes too early or too late against the words, which the settled pictures do not.
