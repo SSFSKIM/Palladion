@@ -28,6 +28,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -447,6 +448,9 @@ struct SourcePrep {
   // A LinearPath (linear_path.h): as an ExprPath, made into `geometry` once when `per_instant` is not set.
   LinearPathPrep linear;
   bool linear_time = false;  // its values read time, themselves or through a read (K1.e)
+  // A MappedPath (mapped_path.h): likewise.
+  MappedPathPrep mapped;
+  bool mapped_time = false;
   /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
   /// operations cut. At an instant where they are the identity (draws_as_source) the node's
   /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
@@ -462,9 +466,9 @@ struct SourcePrep {
   std::uint32_t grain_rest = 0xFFFFFFFFu;  // the RestMesh that the grain of its edge lies on
 
   /// Its points are made anew at each instant.
-  bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
+  bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant || mapped.per_instant; }
   /// Its expressions read time, themselves or through a read (K1.e).
-  bool timed() const { return (curve && curve_time) || expr_path_time || linear_time; }
+  bool timed() const { return (curve && curve_time) || expr_path_time || linear_time || mapped_time; }
 };
 
 struct NodePrep : SourcePrep {
@@ -489,8 +493,10 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
-    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
-    bool time = false;               // the rows change by themselves as time goes on
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's

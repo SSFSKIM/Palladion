@@ -43,6 +43,10 @@ struct LinearPathPrep {
   bool per_instant = false;                // made at each instant, not once
 };
 
+/// What is wrong with a LinearData resource that holds a row for each of `rows` points, or empty; `has` says whose they
+/// are: "the path has 7 points".
+std::string linear_columns_problem(std::span<const std::uint8_t> bytes, std::size_t rows, const std::string& has);
+
 /// What is wrong with a PathVerbs resource, or empty: a verified buffer, every verb a PathVerb, the first (if any)
 /// MoveTo, and pieces, where it has them, that add up to its segments within its subpaths. `points`: how many the verbs
 /// consume.

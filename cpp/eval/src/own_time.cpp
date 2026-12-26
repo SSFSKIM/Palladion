@@ -304,6 +304,19 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
+    if (p.copies && !p.copies->tables.empty()) {
+      constexpr P stands[] = {P::SampleTime};
+      const auto each = [&](auto&& take) {
+        for (const std::uint32_t t : p.copies->tables)
+          if (!still(*this, t, stands)) take(t);
+      };
+      const std::uint32_t c = b == 0 ? kHere : seen(b, each);
+      if (const bool in = further_in(b, each); c != kHere || in) {
+        auto other = std::make_shared<NodePrep::CopiesPrep>(*p.copies);
+        other->seen_from = c, other->further_in = in;
+        p.copies = std::move(other);
+      }
+    }
     if (!p.shader_values.empty()) {
       const auto each = [&](auto&& take) {
         for (const std::uint32_t v : p.shader_values)
@@ -430,9 +443,11 @@ bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (domains.empty() || domain_of[step.node] == 0) return false;
   const TimeDomain& d = domains[domain_of[step.node]];
   if (step.kind == EvalStep::Kind::Gradient) return nodes[step.node].takes_outside();
-  if (step.kind == EvalStep::Kind::Geometry)
+  if (step.kind == EvalStep::Kind::Geometry) {
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
+    if (const auto& copies = nodes[step.node].copies; copies && copies->seen_from != kHere) return true;
+  }
   return !d.seen_from.empty() &&
          std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });
 }

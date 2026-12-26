@@ -106,3 +106,14 @@ def test_it_does_not_turn_from_a_colour_or_into_another():
 def test_where_it_does_not_go(give, says):
     with pytest.raises((TypeError, NotImplementedError, DiagnosticError), match=says):
         give(hatch())
+
+
+def test_a_texture_goes_where_a_colour_goes():
+    paper = pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    s = pl.Scene()
+    s.add(pl.Square(fill_color=paper, fill_opacity=1), pl.Circle().set_fill(paper, 1))
+    s.wait(1)
+    w = Painted(s)
+    (of,) = {u[0] for u in w.uses if u[0]}  # one paint shows it on both
+    assert w.shader(of).Point() == fb.ShaderPoint.Paint and len(w.shaders) == 2
+    assert paper.copy()._as_paint() is not paper._as_paint()

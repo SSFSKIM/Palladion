@@ -319,6 +319,7 @@ class PathSource(object):
     PathChoice = 8
     LinearPath = 9
     PathSwitch = 10
+    MappedPath = 11
 
 
 # How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -2764,6 +2765,107 @@ def LinearPathStartTermsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def LinearPathEnd(builder):
+    return builder.EndObject()
+
+
+
+# An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
+# PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
+# first). Its outputs are x and y in local units, and with a third the stroke's width there, as a share of StrokeWidth
+# from 0 to 1 (PathData.widths; clamped, NaN as 0). So a drawing is laid along a curve or on a surface that moves, or a thousand
+# points turn as one, for one formula and their numbers.
+#
+# A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
+# do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
+# live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
+# two or three outputs not given, a Param past the columns, more than 256 columns, another number of rows than the verbs
+# consume points.
+#
+# `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
+# out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
+# one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
+# Beside it the verbs are MoveTo, LineTo and Close, in one piece each, and a trim or a dash goes by length (TrimMode
+# ArcLength; a dash with a pattern or of equal lengths), since the points it would count come and go; anything else is
+# refused. It is worked out at each instant as `map` is: who writes it lets it read what holds for whole frames (a
+# StepClip under SampleMode Hold), and the outline has the same points at every step of a frame's shutter.
+class MappedPath(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MappedPath()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMappedPath(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MappedPathBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # MappedPath
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MappedPath
+    def Verbs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MappedPath
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MappedPath
+    def Map(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MappedPath
+    def Keep(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def MappedPathStart(builder):
+    builder.StartObject(4)
+
+def MappedPathAddVerbs(builder, verbs):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
+
+def MappedPathAddData(builder, data):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def MappedPathAddMap(builder, map):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(map), 0)
+
+def MappedPathAddKeep(builder, keep):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(keep), 0)
+
+def MappedPathEnd(builder):
     return builder.EndObject()
 
 
@@ -7661,7 +7763,7 @@ def TableSamplesEnd(builder):
 # draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 # Several users may name one, and each says what the columns are to it.
 #
-# At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+# At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 # after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 # column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 class Table(object):
@@ -7758,18 +7860,8 @@ class Table(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Table
-    def SampleTime(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            x = self._tab.Indirect(o + self._tab.Pos)
-            obj = ExprRef()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
 def TableStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(5)
 
 def TableAddRows(builder, rows):
     builder.PrependUint32Slot(0, rows, 0)
@@ -7791,9 +7883,6 @@ def TableStartSamplesVector(builder, numElems):
 
 def TableAddSampleStep(builder, sampleStep):
     builder.PrependInt64Slot(4, sampleStep, 0)
-
-def TableAddSampleTime(builder, sampleTime):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(sampleTime), 0)
 
 def TableEnd(builder):
     return builder.EndObject()

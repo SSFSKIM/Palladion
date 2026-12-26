@@ -110,10 +110,10 @@ def test_what_is_made_about_it_is_held_with_it(about, first):
 
 
 def in_picture(s) -> list:
-    """What the camera carries, by key or type."""
+    """What the camera carries, by key or type, but for what is only numbers and draws nothing."""
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
-    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] != "Tracker"]
+    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] not in ("Tracker", "Field")]
 
 
 def square(x):
@@ -127,6 +127,7 @@ def of_axes(*skip):
         "plot_line_graph": lambda f, a, g: f([0, 1, 2], [1, 2, 1]), "plot_implicit_curve": lambda f, a, g: f(lambda x, y: x - y),
         "plot_parametric_curve": lambda f, a, g: f(lambda t: (t, t, 0), t_range=(0, 1)),
         "plot_polar_graph": lambda f, a, g: f(lambda t: 1 + t / 9, [0, 1]),
+        "plot_field": lambda f, a, g: f(P.Field(np.ones((3, 3)), x=(0, 4), y=(0, 4))),
         "plot_derivative_graph": lambda f, a, g: f(g), "plot_antiderivative_graph": lambda f, a, g: f(g),
         "get_area": lambda f, a, g: f(g, (0, 1)), "get_riemann_rectangles": lambda f, a, g: f(g, (0, 1), dx=.5),
         "get_graph_label": lambda f, a, g: f(g, "f", x_val=1, dot=True), "get_T_label": lambda f, a, g: f(1, g, label="T"),

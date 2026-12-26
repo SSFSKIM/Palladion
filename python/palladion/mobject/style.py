@@ -138,6 +138,8 @@ def _paint_color(c, handle=None, along=None):
         if along is None:
             along = (-1.0, 1.0) if handle is None else handle.sheen_direction
         return _drawn_gradient(from_list(c, along), handle)
+    if (shows := getattr(c, "_as_paint", None)) is not None:  # a texture that a shader makes
+        return _drawn_gradient(shows(), handle)
     return _color(c)
 
 

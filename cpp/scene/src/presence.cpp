@@ -584,6 +584,8 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       case Kind::Geometry:
         if (placed || p.samples_curve()) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
+        if (p.copies)
+          for (std::uint32_t t : p.copies->tables) at(prop_step[std::size_t(t) * K + std::size_t(P::SampleTime)]);
         break;
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:

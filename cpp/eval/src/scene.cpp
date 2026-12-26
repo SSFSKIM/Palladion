@@ -254,6 +254,15 @@ void surface_points(const Program& surface, const KernelInfo& k, double seconds,
 
 // ------------------------------------------------------------------ preparation
 
+/// Whether the path, or one it chooses among, is a MappedPath that leaves rows out.
+bool keeps_rows(const S::Path2D& path) {
+  if (const auto* m = path.source_as_MappedPath()) return m->keep() != nullptr;
+  if (const auto* s = path.source_as_PathSwitch(); s && s->alternates())
+    for (const S::PathAlternate* a : *s->alternates())
+      if (const auto* m = a->source_as_MappedPath(); m && m->keep()) return true;
+  return false;
+}
+
 class Preparer {
  public:
   Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d) : e_(e), d_(d) {}
@@ -1319,10 +1328,9 @@ void Preparer::copies() {
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
     RowSources from = row_sources(*comp_, e_.graph, i);
     made->time = timed(from.outputs);
-    for (const std::uint32_t t : from.tables)
-      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
-    made->time = made->time || made->sampled_until > 0;
     made->outputs = std::move(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (e_.rows->table(t)->samples()) made->tables.push_back(t);
     e_.nodes[i].copies = std::move(made);
   }
 }
@@ -1434,6 +1442,11 @@ bool Preparer::geometry(std::uint32_t i) {
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+      const S::Dash* dash = path.dash();
+      if (declared && keeps_rows(path) &&
+          (path.trim_mode() != S::TrimMode::ArcLength || (dash && (!dash->pattern() || dash->pattern()->empty()) && !dash->equal_lengths())))
+        return invalid(name + ": a trim or a dash on a MappedPath with `keep`, whose points come and go, goes by length: "
+                              "trim_mode ArcLength, and a dash of equal lengths or with a pattern", std::int32_t(i));
       if (p.lattice && (declared || warped_.count(i)))  // the read path is not what a frame draws
         return invalid(name + ": a LatticeLines path takes no trim, dash or warp", std::int32_t(i));
       if (const S::Morph* m = path.source_as_Morph())
@@ -1689,6 +1702,31 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       if (p.geometry.path) p.local_bounds = path_bounds(*p.geometry.path);
       return true;
     }
+    case S::PathSource::MappedPath: {  // mapped_path.h
+      const S::MappedPath& src = *path.source_as_MappedPath();
+      const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
+      if (auto why = mapped_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      MappedPathPrep& x = p.mapped = prepare_mapped_path(src, resource);
+      x.program = compile(x.map, x.columns.columns, [&] { return name + "'s map"; }, std::int32_t(i));
+      if (!x.program) return false;
+      x.formula = std::make_shared<const RowFormula>(x.program);
+      if (!x.keep.empty()) {
+        x.keep_program = compile(x.keep, x.columns.columns, [&] { return name + "'s keep"; }, std::int32_t(i));
+        if (!x.keep_program) return false;
+        x.keep_formula = std::make_shared<const RowFormula>(x.keep_program);
+      }
+      std::vector<std::uint32_t> both = x.map;
+      both.insert(both.end(), x.keep.begin(), x.keep.end());
+      x.per_instant = expr_path_varies(facts_, both) || reads(both);
+      p.mapped_time = x.per_instant && timed(both);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_mapped_path(x, 0.0, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
     default:
       return invalid(name + ": a path source that has no points of its own", std::int32_t(i));
   }
@@ -1714,7 +1752,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     case S::PathSource::PathResource:
     case S::PathSource::ExprPath:
-    case S::PathSource::LinearPath: return own_points(i, name, path, p);
+    case S::PathSource::LinearPath:
+    case S::PathSource::MappedPath: return own_points(i, name, path, p);
     case S::PathSource::ParametricCurve:
     case S::PathSource::SampledCurve:
       p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
@@ -1731,6 +1770,8 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         if (!own_points(i, name + "'s alternate " + std::to_string(k + 1), alt, x)) return false;
         std::vector<std::uint32_t> roots = x.linear.values;
         roots.insert(roots.end(), x.expr_path.points.begin(), x.expr_path.points.end());
+        roots.insert(roots.end(), x.mapped.map.begin(), x.mapped.map.end());
+        roots.insert(roots.end(), x.mapped.keep.begin(), x.mapped.keep.end());
         if (const auto* c = alt.source_as_ParametricCurve()) roots.insert(roots.end(), {c->x(), c->y()});
         x.reads = reads_of(e_.graph, roots);
         x.own_time = own_time(roots);
@@ -1810,7 +1851,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return true;
     }
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::MappedPath, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
@@ -3170,6 +3211,43 @@ std::shared_ptr<const EvaluatedEdge> edge_now(const EdgePrep& prep, bool& finite
   return e;
 }
 
+/// `take` on the scene that node `i`'s uses see which have these two (PaintPrep::seen_from): `scene`, or a view of it with the
+/// steps run that `each(values, points, place)` tells (each_taken).
+template <class Each, class Take>
+auto taken_at(const SceneEvaluator::Impl& e, const StepScene& scene, std::uint32_t seen_from, bool further_in, Each&& each, Take&& take) {
+  EvaluatedScene& state = scene.state;
+  const std::uint32_t c = scene.reader == state.domain ? kHere : e.taken_from(scene, seen_from, further_in);
+  if (c == kHere) return take(scene);
+  std::vector<std::uint32_t> steps;
+  const auto wants = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId id = {}) {
+    steps.push_back(e.clip_graph->steps().position[step_index(node, kind, id)]);
+  };
+  const auto values = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
+    for (const S::PropertyId id : ids) wants(node, EvalStep::Kind::Property, id);
+  };
+  each(
+      values, [&](std::uint32_t node) { wants(node, EvalStep::Kind::Geometry); },
+      [&](std::uint32_t node) { values(node, kTransformProps), wants(node, EvalStep::Kind::Property, S::PropertyId::Choice); });
+  return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
+}
+
+/// EvaluatedNode::along of a Copies.
+std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::CopiesPrep& copies, const StepScene& scene) {
+  constexpr S::PropertyId stands[] = {S::PropertyId::SampleTime};
+  return taken_at(
+      e, scene, copies.seen_from, copies.further_in,
+      [&](auto&& values, auto&&, auto&&) {
+        for (const std::uint32_t t : copies.tables) values(t, stands);
+      },
+      [&](const StepScene& at) {
+        const std::vector<std::uint32_t>& all = e.rows->nodes();
+        auto out = std::make_shared<std::vector<double>>(all.size(), 0.0);
+        for (const std::uint32_t t : copies.tables)
+          (*out)[std::size_t(std::ranges::lower_bound(all, t) - all.begin())] = at.node(t)[S::PropertyId::SampleTime][0];
+        return std::shared_ptr<const std::vector<double>>(std::move(out));
+      });
+}
+
 std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std::uint32_t i, const EvaluatedNode& n,
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
@@ -3183,26 +3261,9 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
       g.net = e.nodes[use.rest].net, g.corners = taken.node(use.rest).geometry.path;
     return g;
   };
-  // `take` on the scene that a use sees which has these two; `each(values, points, place)` tells what it takes there.
-  const auto taken = [&](std::uint32_t seen_from, bool further_in, auto&& each, auto&& take) {
-    EvaluatedScene& state = scene.state;
-    const std::uint32_t c = scene.reader == state.domain ? kHere : e.taken_from(scene, seen_from, further_in);
-    if (c == kHere) return take(scene);
-    std::vector<std::uint32_t> steps;
-    const auto wants = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId id = {}) {
-      steps.push_back(e.clip_graph->steps().position[step_index(node, kind, id)]);
-    };
-    const auto values = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
-      for (const S::PropertyId id : ids) wants(node, EvalStep::Kind::Property, id);
-    };
-    each(
-        values, [&](std::uint32_t node) { wants(node, EvalStep::Kind::Geometry); },
-        [&](std::uint32_t node) { values(node, kTransformProps), wants(node, EvalStep::Kind::Property, S::PropertyId::Choice); });
-    return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
-  };
   const auto of = [&](const PaintPrep& use) {
-    return taken(
-        use.seen_from, use.further_in, [&](auto&&... each) { each_taken(e.nodes, i, use, each...); },
+    return taken_at(
+        e, scene, use.seen_from, use.further_in, [&](auto&&... each) { each_taken(e.nodes, i, use, each...); },
         [&](const StepScene& at) { return from(use, at); });
   };
   const SourcePrep& drawing = e.nodes[i].drawn(n);
@@ -3210,8 +3271,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   if (const auto& use = drawing.stroke_paint) out->stroke = of(*use);
   if (const auto& edge = e.nodes[i].edge) {
     bool finite = true;
-    out->edge = taken(
-        edge->seen_from, edge->further_in,
+    out->edge = taken_at(
+        e, scene, edge->seen_from, edge->further_in,
         [&](auto&& values, auto&& points, auto&&) { each_edge_taken(e.nodes[i], values, points); },
         [&](const StepScene& at) {
           auto now = edge_now(*edge, finite, at);
@@ -3226,8 +3287,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   if (const auto& given = e.nodes[i].shader_values; !given.empty())
-    out->shader = taken(
-        e.nodes[i].shader_from, e.nodes[i].shader_further_in,
+    out->shader = taken_at(
+        e, scene, e.nodes[i].shader_from, e.nodes[i].shader_further_in,
         [&](auto&& values, auto&&, auto&&) {
           for (const std::uint32_t v : given) values(v, kShaderProps);
         },
@@ -3307,6 +3368,7 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
       Bounds box;
       const std::shared_ptr<EvaluatedPath>* points = formulas ? formulas->path(std::uint32_t(s), t, box) : nullptr;
       run_geometry(scene, std::uint32_t(i), t, activation, true, points, &box);
+      if (const auto& c = nodes[i].copies; c && !c->tables.empty()) n.along = tables_stand(*this, *c, scene);
       break;
     }
     case EvalStep::Kind::Gradient:
@@ -3549,6 +3611,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     local_bounds = points ? *box : path_bounds(*n.geometry.path);
   } else if (from.linear.per_instant) {  // linear_path.h, its live reads taken (run_step)
     n.geometry.path = realize_linear_path(from.linear, seconds, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
+  } else if (from.mapped.per_instant) {  // mapped_path.h, likewise
+    n.geometry.path = realize_mapped_path(from.mapped, seconds, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
     // The node it follows may be in another domain: as far as this one sees it to be.

@@ -1563,6 +1563,42 @@ class LinearPath(_Path2D):
         return tuple(v for _, values in self.terms for v in values)
 
 
+class MappedPath(_Path2D):
+    """A 2D path whose points go through one formula (package.fbs MappedPath): `data` has a row for each point the verbs
+    take and any number of columns, and `map(*columns)` gives the point from them, `(x, y)` or `(x, y, share)`, share
+    the stroke's width there. It is traced once, on numbers that stand for a row: `lambda u, v: (u, X.sin(u + a.value))`.
+    A tuple of expressions of `param(0)`, `param(1)`, ... does too. A float32 `data` is stored as such.
+
+    `keep(*columns)`, one number likewise, says which rows are there at each moment: those where it is above 0. The
+    others are left out of the outline, which is then of lines alone, and cost nothing."""
+
+    def __init__(self, verbs, data, map, *children: Node, keep=None, **kw):
+        if keep is not None:
+            kw.setdefault("trim_mode", "arc_length")  # what a proportion would count comes and goes
+        super().__init__(*children, **kw)
+        self.verbs = _path_verbs(verbs)
+        rows = _points_used(self.verbs)
+        m = np.asarray(data)
+        self.data = m = _array(m, np.float32 if m.dtype == np.float32 else np.float64, "data")
+        if m.ndim != 2 or m.shape[0] != rows:
+            raise ValueError(f"data has shape {m.shape}; it has one row for each of the path's {rows} points")
+        if not np.all(np.isfinite(m)):
+            raise ValueError("data holds a number that is not finite")
+        columns = tuple(param(i) for i in range(m.shape[1]))
+        out = tuple(map(*columns)) if callable(map) else tuple(map)
+        if len(out) not in (2, 3):
+            raise ValueError(f"the map gives {len(out)} numbers: it gives x and y, or x, y and the stroke's width there")
+        self.map = tuple(lift(c) for c in out)
+        self.keep = None if keep is None else lift(keep(*columns) if callable(keep) else keep)
+        if self.keep is not None and np.isin(self.verbs, (fb.PathVerb.QuadTo, fb.PathVerb.CubicTo)).any():
+            raise ValueError("keep leaves points out, and between those that stay the path is straight: give it lines alone")
+
+    @property
+    def points(self) -> tuple[Expr, ...]:
+        """The expressions its points are computed from."""
+        return self.map if self.keep is None else (*self.map, self.keep)
+
+
 class PathSwitch(_Path2D):
     """One of several drawings in one node (package.fbs PathSwitch): `choice` k from 1 draws `alternates[k - 1]` as if its
     outline were this node's own, under this node's place, paint, trim and dash; 0, the base, draws nothing. Each
@@ -1575,9 +1611,9 @@ class PathSwitch(_Path2D):
         super().__init__(*children, **kw)
         self.alternates = tuple(alternates)
         for k, a in enumerate(self.alternates):
-            if not isinstance(a, (Path, ExprPath, LinearPath, ParametricCurve, SampledCurve)):
+            if not isinstance(a, (Path, ExprPath, LinearPath, MappedPath, ParametricCurve, SampledCurve)):
                 raise TypeError(f"alternate {k + 1} is a {type(a).__name__}: give a Path, ExprPath, LinearPath, "
-                                "ParametricCurve or SampledCurve")
+                                "MappedPath, ParametricCurve or SampledCurve")
             if a.children or a._clips or a.parent is not None:
                 raise ValueError(f"alternate {k + 1} has children, clips or a parent of its own: only its outline is used")
 
@@ -2534,7 +2570,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "MappedPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
