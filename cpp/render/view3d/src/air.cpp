@@ -142,7 +142,7 @@ std::array<V3, 8> corners_of(const Density& a) {
 }
 void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
   if (Map in; !inverse(m, in)) return;
-  if (a.one_way()) corner_bounds(corners_of(a), m, e, box);
+  if (a.one_way() || a.kind == Density::Kind::Shader) corner_bounds(corners_of(a), m, e, box);
   else ball_bounds(m, e, box);
 }
 
