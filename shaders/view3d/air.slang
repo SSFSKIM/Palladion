@@ -38,6 +38,8 @@ struct AirRow {
     float3 d; float pad1;  // of a body, BodyWay's
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
+// Whether the frame's air has bodies: false leaves all that reads them out of a pipeline (view.cpp, in_air).
+[SpecializationConstant] const bool kAirBodies = true;
 static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
 // Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
 // texels a pixel, and as words `a` which of the view's bodies it is, `b` its tiles in a row and in all, `start` its last texel.
@@ -450,7 +452,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             float2 at = float2(0);
             AirShare grows;
             grows.covers = covers, grows.wide = 0.0, grows.end = s, grows.all = 0.0;
-            const bool walked = (l.kind & AIR_KIND) == AIR_BODY;
+            const bool walked = kAirBodies && (l.kind & AIR_KIND) == AIR_BODY;
             float3 sent;  // its light, and of what covers as much as that
             if (walked) {
                 const BodySeen body = bodySeenFrom(air, l, line, place, q);
@@ -479,7 +481,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     float2 more;
-                    if ((layer[j].kind & AIR_KIND) == AIR_BODY) {
+                    if (kAirBodies && (layer[j].kind & AIR_KIND) == AIR_BODY) {
                         if (!walked) continue;
                         const BodySeen body = bodySeenFrom(air, layer[j], row[j], place, q);
                         more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
@@ -496,7 +498,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             // its part of what comes through those that begin before it.
             float hidden = 0.0, plainly = 0.0;
             grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
-            for (uint v = 0; v < coverWords && !walked; ++v)
+            for (uint v = 0; kAirBodies && v < coverWords && !walked; ++v)
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     if ((layer[j].kind & AIR_KIND) != AIR_BODY) break;

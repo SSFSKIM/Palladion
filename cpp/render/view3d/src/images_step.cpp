@@ -83,7 +83,23 @@ void doubled(graph::Executable& x, Twin&& own, std::span<const std::array<Module
 
 void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, of, more, ".images"); }
 
-void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, in_air, more, ".air"); }
+void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) {
+  constexpr const char* kBodies = "kAirBodies";  // air.slang
+  const std::size_t own = x.pipelines.size();
+  doubled(x, in_air, more, ".air");
+  for (std::size_t i = own; i < 2 * own; ++i) {
+    auto with = x.pipelines[i];
+    const auto of = [&](auto& p, bool bodies) {
+      std::visit([&](auto& d) {
+        if (std::ranges::find(d.module->constants, kBodies, &gpu::ShaderConstant::name) == d.module->constants.end()) return;
+        d.constants = {{kBodies, bodies}};
+        if (bodies) d.label += ".bodies";
+      }, p);
+    };
+    of(x.pipelines[i], false), of(with, true);
+    x.pipelines.push_back(std::move(with));
+  }
+}
 
 void without_images(graph::Executable& x) {
   x.pipelines.resize(x.pipelines.size() / 2);

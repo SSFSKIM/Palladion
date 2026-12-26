@@ -92,10 +92,10 @@ std::uint64_t air_bytes(const scene::FrameDescription&, const AirPicture&);
 /// The air at a step of the shutter. `own`, `look`: PreparedView's air_draw and air_look. `bodies`: from which word of the
 /// view's table its bodies' products follow, two words each.
 void put_air(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to);
-/// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold something at this step,
-/// and the others. `among`: these alone, unless there are none.
+/// The picture's tiles of 8 px, by their place in its rows, in order: those whose air may hold a body at this step (a walked
+/// cloud), those where it may hold something else, and the others. `among`: these alone, unless there are none.
 struct AirTiles {
-  std::vector<std::uint32_t> some, none;
+  std::vector<std::uint32_t> bodies, some, none;
 };
 AirTiles air_tiles(const scene::FrameDescription&, const AirPicture&, std::uint32_t step, std::span<const std::uint32_t> among);
 
