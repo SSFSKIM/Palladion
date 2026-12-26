@@ -49,6 +49,7 @@
 //     (in animals_and_people, frame 279, .22 of 255 over the whole frame).
 //   - Light that is another one from moment to moment on a surface, as a gleam while the camera turns or the glints of moving water,
 //     stands still on it.
+//   - A lamp that something hides in the middle of the shutter glows for no other part of it either (glow.h).
 //   - Copies that are read softly are a little farther from the long exposure than at eight steps, most at the edges of what moves
 //     before or behind them (1.8 of 255 for 1.7, with overlays 2.3 for 1.9).
 //   - Copies that move and cast shadows, and cards in space drawn from their paths, have no such view: their frames are drawn as without it.
