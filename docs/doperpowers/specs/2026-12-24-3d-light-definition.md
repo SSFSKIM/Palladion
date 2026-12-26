@@ -138,6 +138,7 @@ The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable 
 - Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
+- A clear thing that bends light has a rule of its own: "Clear things that bend light", below.
 
 ## What a surface mirrors (coming)
 
@@ -262,6 +263,21 @@ Two more checks. In light that is even from all sides a body of `C → 1` (`a = 
 ## See-through surfaces
 
 Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
+
+## Clear things that bend light (`clear`; coming, 53rd)
+
+*(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
+
+**What light does there,** on every way alike: seen, mirrored, matte, towards a lamp, towards a sky.
+
+- *At a face* a way goes on twice: mirrored, by Fresnel's share for the two indices, and through, bent by Snell's law, by the rest; all of it mirrored where nothing can go through. A dull face spreads both by its roughness.
+- *Between faces* it loses `e^(−σ t)` by channel over `t` metres, `σ` the clear body's own. Metres are those of "Light inside things": of the space in which it lay as it was made.
+- *Where several overlap* the smallest rules, by the box about it, and a face between two places that the same one rules is no face. So ice in water and a bubble in amber are right as they are modelled.
+- *A lamp's light* arrives at `x` by every such way that leads from the lamp to `x`, and by no other. So in its shadow a clear thing is dark where its faces send the light elsewhere, and bright where they gather it (**thrown light**: the bright line in a tumbler's shadow, sunlight on the floor of a pool). A lamp that stands in a clear thing lights the room through it.
+- *The light of a sky, an environment and of what surfaces send* goes the same ways. Thrown light is light on a surface like a lamp's: what it lights sends it on.
+- *The fill,* the one by the rule above and not the measured one, has no direction to bend: a clear thing counts among what is near it by the share that its faces and its body take from even light, one number by channel for each.
+
+**What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
 
 ## Light and mist in the air
 
