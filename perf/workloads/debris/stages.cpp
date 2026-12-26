@@ -142,6 +142,7 @@ class Jobs {
     Made made;
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
+    if (brought.finish) job.registry = source::add_finish(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
@@ -207,10 +208,10 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   for (U i = 0; i <= g.count && (i < 4 || ms(Clock::now() - begun) < 400); ++i) {
     double took = 0;
     const auto t0 = Clock::now();
-    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics) {
+    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
       const auto t1 = Clock::now();
-      auto d = worker.describe(g.first + i, blur, diagnostics);
-      took = ms(Clock::now() - t1);
+      auto d = worker.describe(g.first + i, blur, diagnostics, drawn);
+      took += ms(Clock::now() - t1);
       return middle = d;
     }, resources, workers.brought);
     require(frame->refusal.empty(), frame->refusal);

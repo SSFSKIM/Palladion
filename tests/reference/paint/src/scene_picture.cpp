@@ -1305,6 +1305,7 @@ struct Maker {
       case S::NodeKind::SampledField:
       case S::NodeKind::Cutter:
       case S::NodeKind::Rig:
+      case S::NodeKind::ColorScale:
       case S::NodeKind::FrameFinish: return;
       case S::NodeKind::Surface:
       case S::NodeKind::Copies:  // of surfaces

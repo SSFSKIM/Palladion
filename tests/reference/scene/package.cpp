@@ -991,6 +991,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Rig:

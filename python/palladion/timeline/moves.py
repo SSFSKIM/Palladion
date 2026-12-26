@@ -95,7 +95,7 @@ class _Anywhere(_Moved):
             return SimpleNamespace(value=lambda p, cur: [None if w else x for w, x in zip(which, cur, strict=True)])
 
         super().__init__({i: (n, {p: goes(w) for p, w in does.items()}) for i, (n, does) in (moved or {}).items()},
-                         base, lambda r: [r.node], (), seed)
+                         base, (), seed)
 
     def prop(self, node, name) -> tuple:
         key = id(node), name
@@ -188,10 +188,11 @@ class Edit:
 
     @property
     def returns(self) -> bool:
-        """Whether it leaves its nodes as it found them, as an accent and an entrance do."""
+        """Whether it leaves its nodes as it found them, as an accent and an entrance do. What comes in another's place
+        (the way of a `ReplacementTransform`, which only adds) is where it belongs then: what holds it takes it along."""
         if "returns" not in self._kinds:
-            self._kinds["returns"] = not any(self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values
-                                             if n not in self.back and n not in self.until)
+            self._kinds["returns"] = not self.adds and not any(
+                self._does(self.nodes[n], p, (1.,)).any() for n, p in self.values if n not in self.back and n not in self.until)
         return self._kinds["returns"]
 
     @property

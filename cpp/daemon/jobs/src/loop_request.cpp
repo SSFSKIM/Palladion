@@ -21,8 +21,8 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/look.h"
 #include "palladion/render/package/package.h"
-#include "palladion/render/view3d/lit.h"
 #include "palladion/render/traced/traced.h"
+#include "palladion/render/view3d/lit.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -159,20 +159,32 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
   return {.two_views = film, .only_3d = film};
 }
 
+// Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
+// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
+// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
+bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
+  constexpr std::uint64_t kMostPixels = 1920 * 1088;
+  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
+         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: which layers in the world its nodes draw. `all_light`: with those of all the light, and none of the other two.
+// `layers`: with those of the kept pictures of what stands still (keeps_layers).
 // `quick`: without those of what polished surfaces mirror (quick_light). Every drawing of a request has the same one.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, World world, bool all_light, bool quick) {
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, World world, bool all_light, bool quick) {
   if (all_light && g.device->deviceClass() != gpu::DeviceClass::VulkanCore)
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays; this Mac draws the picture without --light all");
   // Whose implementations the other shares, and so its pipelines.
-  const Drawing* const base = world == World::Planes ? &drawing_of(g, overlay, two_views, World::Upright, false, quick)
-                              : world == World::Upright ? &drawing_of(g, overlay, two_views, World::None, false, quick)
-                              : two_views || all_light ? &drawing_of(g, overlay, false, World::None, false, quick) : nullptr;
+  const Drawing* const base = world == World::Planes ? &drawing_of(g, overlay, layers, two_views, World::Upright, false, quick)
+                              : world == World::Upright ? &drawing_of(g, overlay, layers, two_views, World::None, false, quick)
+                              : two_views || all_light ? &drawing_of(g, overlay, layers, false, World::None, false, quick)
+                              : layers ? &drawing_of(g, overlay, false, false, World::None, false, quick) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
-  const Drawing* const steps = world != World::None && two_views ? &drawing_of(g, overlay, false, world, false, quick) : nullptr;
+  const Drawing* const steps = world != World::None && two_views ? &drawing_of(g, overlay, layers, false, world, false, quick) : nullptr;
   const std::lock_guard l(g.m);
-  const Drawing::Name name{overlay, two_views, world, all_light, quick};
+  const Drawing::Name name{overlay, layers, two_views, world, all_light, quick};
   if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
   if (base) {
     Drawing d;
@@ -181,7 +193,8 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, Worl
                  : steps ? source::add_two_views(*steps->registry)
                  : world == World::Planes ? source::add_planes(*base->registry)
                  : world == World::Upright ? source::add_world(*base->registry)
-                 : source::add_two_views(*base->registry);
+                 : two_views ? source::add_two_views(*base->registry)
+                 : source::add_kept_layers(*base->registry);
     if (!d.registry) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan alone, by a device that traces rays");
     d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
     return g.drawings.emplace(name, std::move(d)).first->second;
@@ -405,9 +418,9 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), samples(light_samples(settings)),
+      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), samples(light_samples(settings)),
       quick(quick_light(settings)),
-      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views, World::None, samples != 0, quick))),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, samples != 0, quick))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -423,12 +436,13 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 }
 
 namespace {
-// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it a picture that is
-// itself the product, one of a master preset, has them by area, and one drawn to look at a film shows what the film does. A video has not: on an L4 at 1080p areas take .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
-// There those kinds are left out, and none of their kernels made.
-void set_edges(schema::PresetT& p, const W::RenderSettings* s, bool video) {
+// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it by samples: those
+// kinds are left out, and none of their kernels made. Areas are asked for by name while the exposure's meter, the glow, and glass and cards
+// that end at such an edge still read the light of the samples or a correction made for another picture; and on an L4 at 1080p they take
+// .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
+void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
-  ir::Edges edges = !video && finished(s) ? ir::Edges::every : ir::Edges::samples;
+  ir::Edges edges = ir::Edges::samples;
   if (!asked.empty()) {
     const ir::EdgesName* const named = ir::edges_of(asked);
     if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));
@@ -459,7 +473,12 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       set_look(*p.settings, settings);
       set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
-      set_edges(p, settings, what_ == For::Video);
+      set_edges(p, settings);
+      if (!kernels_) return;
+      p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (const auto& line : p.class_preferences)
+        if (line->node == graph::kExprSurface || line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))})
+          line->implementations = {std::string(graph::expr_group(p.settings->expr_evaluator))};
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
@@ -469,11 +488,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world) const {
   if (!how.only_3d || draws_3d_) {
     const bool own = world != World::None;
-    Drawing& all = own ? drawing_of(g, overlay_of(settings), how.two_views, world, false, quick) : drawing;
+    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
     return pipelines_for(g, all, own ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
-  Drawing& steps = drawing_of(g, overlay_of(settings), false, world, false, quick);
+  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world, false, quick);
   return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
@@ -520,12 +539,16 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const bool own = world != World::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
-  const Drawing& by = own ? drawing_of(g, overlay_of(settings), how.two_views, world, false, quick) : drawing;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
+  // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
+  // drawn by the kernels, whatever its preset says.
+  const auto& formulas = brought.formulas->surfaces();
+  kernels_ = std::ranges::any_of(formulas, [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });
+  if ((kernels_ || preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel) && !formulas.empty()) {
     out.registry = source::add_kernels(*by.registry, brought.formulas);
-    out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
+    out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {
@@ -534,6 +557,11 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
+  if (kernels_ && preset->table.settings->expr_evaluator != schema::ExprEvaluator::Kernel) {  // another evaluator than the preset's: frames of their own
+    std::vector<std::uint8_t> all(out.epoch.bytes.begin(), out.epoch.bytes.end());
+    all.push_back('k');
+    out.epoch = ir::blake3(all);
+  }
   if (brought.finish || brought.shaders || brought.measured || brought.layers) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
       if (brought.finish) registry = source::add_finish(*registry);
@@ -544,7 +572,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), false, world, false, quick).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world, false, quick).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {

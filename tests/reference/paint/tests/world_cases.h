@@ -136,7 +136,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
     std::printf("in %d of them drawings meet\n", met.load());
     EXPECT_GE(met, count / 2);
   }
-  EXPECT_GT(n, 0);
+  if (kShare == 1) EXPECT_GT(n, 0);  // a share of the worlds can be of a few flat pixels alone
   EXPECT_LE(refused, 1 + count / 8);
   EXPECT_LT(std::sqrt(z2 / double(std::max(n, 1L))), most_spread(n));
 }
