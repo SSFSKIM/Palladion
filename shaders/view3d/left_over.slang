@@ -1,6 +1,7 @@
 // The pixels that a pass leaves to another. Most pixels of a view show one triangle, or one surface, and a kernel that does
 // them alone runs with half the registers of one that can do any pixel, so twice the threads: on an L4 in less than half the
-// time. It files the pixels that it cannot do, and the second kernel does those by an indirect dispatch.
+// time. It files the pixels that it cannot do, and the second kernel does those by an indirect dispatch: on Metal, where a
+// dispatch is kept short, by direct ones, a stretch of the list each, whose groups past its end do nothing.
 //
 // The words: the second's groups, in rows of kLeftAcross, 1, and how many pixels are filed, all 0 before the first pass; then
 // a word a pixel, column | row << 16, with room for every pixel of the view.
@@ -31,9 +32,14 @@ void fileLeft(uint* list, int2 p, bool left, uint lane) {
     const uint before = lane < 32u ? countbits(groupLeft[0] & ((1u << lane) - 1u)) : first + countbits(groupLeft[1] & ((1u << (lane - 32u)) - 1u));
     list[kLeftHead + groupLeftAt + before] = uint(p.x) | uint(p.y) << 16;
 }
-// The pixel of a thread of the second kernel's, whose groups have 64 in a row; false past the last.
-bool leftPixel(uint* list, uint2 at, out int2 p) {
-    const uint thread = at.x + 64u * kLeftAcross * at.y;
+// The pixel of a thread of the second kernel's, whose groups have 64 in a row; false past the last. On Metal a dispatch from
+// the picture's row `row` does as much of the list as those rows have pixels, `width` a row, made whole groups.
+bool leftPixel(uint* list, uint2 at, uint width, uint row, out int2 p) {
+    uint thread;
+    __target_switch {
+        case metal: thread = at.x + (width + 63u & ~63u) * (row + at.y);
+        default: thread = at.x + 64u * kLeftAcross * at.y;
+    }
     p = 0;
     if (thread >= list[3]) return false;
     const uint w = list[kLeftHead + thread];

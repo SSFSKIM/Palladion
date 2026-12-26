@@ -231,10 +231,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (taken && !*taken) *taken = {seen, std::move(shares), step};
     return out;
   };
-  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t step, std::uint32_t light, bool whole) {
+  const auto mirrored = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
     std::vector<Input> out;
     if (!around.empty() && roots.mirrored)
-      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, step, light, whole)) out.push_back(Input::of(*n));
+      if (const auto n = roots.mirrored(b, surfaces, seen, shares, around.front().node, materials, step, light, whole)) out.push_back(Input::of(*n));
     return out;
   };
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
@@ -283,7 +283,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
       std::vector<Input> made;
       if (!worn.empty()) made = materials(false, what, seen, shares, around, 0);
-      auto mirror = mirrored(seen, shares, around, step, step, lamps_alone);
+      auto mirror = mirrored(seen, shares, around, made, step, step, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made));
       v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
@@ -365,7 +365,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
       if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
-      auto mirror = mirrored(seen, shares, around, step, steps / 2, false);
+      auto mirror = mirrored(seen, shares, around, made, step, steps / 2, false);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror)};
       if (!worn.empty()) of.resize(8), of.push_back(std::move(made));
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));

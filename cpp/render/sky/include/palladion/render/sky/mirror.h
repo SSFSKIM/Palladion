@@ -16,7 +16,7 @@ namespace palladion::render::sky {
 
 /// In view3d::kMirrorForm, for engine.lit3d. Inputs: the frame's surfaces given as a formula, as engine.view3d has them; the
 /// view's surfaces; its lamps' shares and the kSkyLight of the same; the structure of all that is in the way; and those of what throws a lamp's
-/// shadow, what is opaque and what is not, where there are.
+/// shadow, what is opaque and what is not, where there are; and what a package's shaders make of these surfaces (view3d::kMaterialsForm), where some wear one.
 inline constexpr char kSkyMirror[] = "engine.sky_mirror";
 /// What it reads of the frame itself: what the rays of a view have heard, by the pixel. A frame that shares its light with those beside
 /// it has graph::kRecord in this one's place, which is told the same way.
@@ -30,10 +30,12 @@ struct MirrorQuality {
   std::uint32_t first, own, times, steps, least, seen;
 };
 /// What a film is drawn with; the most, for a still picture; the least; and one that tests hold the others to.
-inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 1, 4, 100, 30}, {1, 4, 4, 4, 100, 10}, {1, 0, 1, 2, 100, 0}, {64, 0, 1, 8, 0, 0}};
-std::string mirror_group(const MirrorQuality&);  // "1.4.1.4.100.30"
+inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 1, 8, 10, 50}, {1, 4, 4, 8, 10, 10}, {1, 0, 1, 2, 100, 0}, {64, 0, 1, 8, 0, 0}};
+std::string mirror_group(const MirrorQuality&);  // "1.4.1.8.10.50"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);
+/// For a package that has shaders of surfaces, after materials::add_materials. Nothing where the registry has no lit view.
+void add_mirror_materials(graph::Registry&);
 
 }  // namespace palladion::render::sky

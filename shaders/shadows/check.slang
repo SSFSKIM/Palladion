@@ -1,4 +1,3 @@
-//! targets spirv
 // What engine.lamp_shares gave a frame, beside the same light asked with many rays a surface: for its tests and
 // measurements (cpp/render/shadows/tests/world.h). Lambert's light on the draws' plain colours is all the shading here.
 #include "trace.slang"

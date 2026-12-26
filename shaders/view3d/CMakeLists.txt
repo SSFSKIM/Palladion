@@ -12,14 +12,14 @@ foreach(name opaque build_metal card_build_metal resolve
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
-             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_cards shade_cards card_ids tile_draw tile_fold
+             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_cards lit_see_metal lit_cards_metal shade_cards card_ids tile_draw tile_fold
              see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_cards_air)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
 foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
-             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see
+             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_see_metal
              count_build_metal requested_build_metal see_air shade_air shade_cards_air
              lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
@@ -27,7 +27,7 @@ foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
 endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang")
 set(_mirror "")
-foreach(name mirror mirror_images mirror_glass mirror_glass_images)
+foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images)
   list(APPEND _mirror "${_gen}/${name}.slang")
 endforeach()
 set(_traced "${_gen}/traced_show.slang")
@@ -63,7 +63,7 @@ pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::s
   addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # What surfaces mirror of the light from all round (cpp/render/sky/mirror.h): rays along their lobes, which their own shading says.
-pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
+pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_shaders pld_view3d_shaders)
 # And all the light there is, by paths (cpp/render/traced/traced.h).
 pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")

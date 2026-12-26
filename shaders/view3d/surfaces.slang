@@ -118,6 +118,21 @@ Within within(Surface s) {
     }
     return o;
 }
+float3 sight(SurfaceCamera c, float2 px) {  // the way of a line of sight for each unit of depth
+    return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead;
+}
+// A pixel's two sides on a surface's plane, `depth` off. The more it is seen from the side the longer they are, without an
+// end: 1 / .06 of the pixel is about the longest. A side cut shorter lies in the plane like any other: rays start along it,
+// and from under the plane they would meet the surface itself.
+void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 across, out float3 down) {
+    const float scale = c.perspective != 0.0 ? depth : 1.0;
+    const float into = 1.0 / min(dot(way, flat), -1e-5 * length(way)), most = scale * (1.0 + 1.0 / .06);
+    across = c.across * scale, down = c.down * scale;
+    across -= way * (dot(across, flat) * into);
+    down -= way * (dot(down, flat) * into);
+    across *= min(most * length(c.across) / length(across), 1.0);
+    down *= min(most * length(c.down) / length(down), 1.0);
+}
 // From a point of a surface to `off` above its plane, towards the camera: `way` is the line of sight to it. Between the two
 // is nothing, since the point is seen; along the normal there may be another wall. A line that lies in the plane, nearly, is
 // left as `sides` leaves it.
