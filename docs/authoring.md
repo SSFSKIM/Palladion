@@ -1045,7 +1045,7 @@ struct Strokes : ILitAtPlace {
     static const uint lamps = 1;
     static LightPlace place(Params p, PlacePoint at) {
         const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space,
-        const float3 on = middle - at.normal * dot(middle - at.own, at.normal);  // and on the surface
+        const float3 on = ontoSurface(at, middle, 0.1 * p.size);  // and on the surface, the same for all the mark's pixels
         return { on, at.normal, 0.02 };  // 0.02: what is nearer than 2 cm throws no shadow on it, the thing itself most of all
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
