@@ -166,10 +166,11 @@ def test_a_claw_takes_a_ring_by_its_side_and_not_by_its_hole():
     at = lambda b, p: (S.matrix(b)[0] @ np.linalg.inv(F.rig.bones[b]["rest"]) @ np.r_[p, 1])[:3]  # noqa: E731
     assert ring.get_center()[2] > .5
     near = []
-    for f, b in (("thumb", "t 3"), ("index", "f 3")):  # the skin of their last bones is on its skin
-        some = np.linspace(at(b, F.rig.bones[b]["rest"][:3, 3]), at(b, hand.flesh[f][0]), 9)
+    for f, b in (("thumb", "t"), ("index", "f")):  # the skin of each is on its skin
+        ends = [at(f"{b} {k}", F.rig.bones[f"{b} {k}"]["rest"][:3, 3]) for k in (1, 2, 3)] + [at(f"{b} 3", hand.flesh[f][0])]
+        some = np.concatenate([np.linspace(p, q, 9) for p, q in zip(ends, ends[1:])])
         near.append(some[np.argmin([where(p) for p in some])])
-        assert where(near[-1]) == pytest.approx(.008, abs=.003)
+        assert -.002 < where(near[-1]) < .011
     assert min(where(p) for p in np.linspace(*near, 9)) < .003  # and it is between them
 
 

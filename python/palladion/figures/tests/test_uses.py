@@ -67,6 +67,20 @@ def test_what_a_hand_has_goes_by_its_middle_again_when_it_is_told_so(file):
     assert np.allclose(pen.get_center(), (-.1, -.42, 1.15), atol=2e-3)
 
 
+def test_a_hand_lying_on_a_mug_drinks_from_it_and_puts_it_down_as_it_stood(file):
+    """It has hold of it first, then takes it without a word of where, tips it at the mouth, and stands it where it is told in a later act."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    mug = P.Cylinder(radius=.03, height=.09).move_to((-.2, -.38, 1.1))
+    s.add(girl, mug)
+    s.play(P.Act(girl, {0: {R: {"at": mug, "hold": 1}}, .5: {R: {"holds": mug}}, 1.4: {R: {"at": (-.05, -.3, 1.45), "with": (-.2, -.35, 1.145), "aims": {"up": 1, "back": 2}, "holds": mug}}}))
+    turn = np.array([holding.turned(holding.holding(mug).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn @ (np.array((0, .03, .045)) / np.hypot(.03, .045)), np.array((0, 2, 1)) / 5 ** .5, atol=.03)
+    assert np.allclose(turn[:, 0], (1, 0, 0), atol=.03)  # it tips and doesn't roll
+    s.play(P.Act(girl, {.8: {R: {"at": (-.1, -.38, 1.1), "holds": None}}, 1.6: {R: {"at": "right side"}}}))
+    turn = np.array([holding.turned(holding.holding(mug).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn, np.eye(3), atol=.02) and np.allclose(mug.get_center(), (-.1, -.38, 1.1), atol=5e-3)
+
+
 def test_what_a_hand_is_said_again_to_hold_is_used_all_the_same(file):
     s, girl, pen = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1))
     s.add(girl, pen)
