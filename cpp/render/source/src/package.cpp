@@ -617,6 +617,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
     if (reads_layers(*preset_) && !roots_.ids)  // a kept picture has the ids of nothing in it
       layers_ = kept.layers ? std::move(kept.layers) : std::make_shared<coverage2d::LayerStore>();
+    if (const auto c = graph::gpu_class(preset_->table.device_class); c && layers_) layers_->draw_on(*c);
     pictures_ = std::make_shared<coverage2d::PictureHistory>();
     refused_ = std::move(kept.refused);
   }
@@ -785,7 +786,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
   // Cards that stand in light are read as pictures too by a sharp frame's lit view, where nothing is in its air.
-  const bool sheets = roots.cards && !roots.ids && layers_ && description->scene3 && registry_->kind(shadows::kSheetCells) && !preset.group(coverage2d::kCardsKind).empty() &&
+  const bool sheets = roots.cards && !roots.ids && layers_ && description->scene3 && registry_->kind(shadows::kSheetCells) && !preset.group(shadows::kSheetCells).empty() && !preset.group(coverage2d::kCardsKind).empty() &&
                       scene::moving_steps(*description) == 1 && !view3d::asks_air(*description) &&
                       std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.domain == schema::RadiometricDomain::SceneReferred && !c.content->draws.empty(); });
   if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies || sheets)) {
@@ -890,7 +891,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::LayeredStep> read;
   const bool on_planes = description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
   if ((layers_only || !description->world.empty()) && (!layers || preset.group(on_planes ? graph::kWorld2dPlanes : graph::kWorld2d).empty()))
-    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
+    return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop draws, with layers kept and without entity ids");
   if (!layers_only && on_planes)
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes

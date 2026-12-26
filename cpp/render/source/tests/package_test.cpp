@@ -874,12 +874,13 @@ TEST_F(PackageTest, ABrightnessInsideALayerInTheWorldIsItsDraws) {
 
 // The nodes that draw such layers come with their scene alone (add_world), and so do the kept pictures they are read from: a
 // flat shot beside it in one film is described, keyed and drawn as it is alone.
-TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
-  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+static void only_a_worlds_own_scene_reads_kept_pictures(gpu::DeviceClass c) {
+  SCOPED_TRACE(gpu::className(c));
+  auto device = gpu::trace::TraceDevice::running(c);
   loop::Engine engine(*device, {});
   Parts parts;
   parts.overlay = "coverage2d";
-  const auto usual = add_finish(*make_registry(gpu::DeviceClass::VulkanCore, parts)), more = add_world(*usual);  // its picture may pass white
+  const auto usual = add_finish(*make_registry(c, parts)), more = add_world(*usual);  // its picture may pass white
   const auto world = std::make_shared<SceneWorkers>(moving_layer(true)), flat = std::make_shared<SceneWorkers>(moving_layer(false));
   ASSERT_TRUE(world->brought.world);
   ASSERT_FALSE(flat->brought.world);
@@ -948,6 +949,9 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
 }
+TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) only_a_worlds_own_scene_reads_kept_pictures(c);
+}
 
 // A scene whose only layer lies on a plane has nothing among the upright ones, and is drawn as they are: its plane sharp, in one
 // picture, through the lens where the camera has one.
@@ -987,7 +991,8 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     Parts parts;
     parts.overlay = "coverage2d";
     auto registry = add_finish(*make_registry(on, parts));
-    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_planes(*add_world(*registry)));
+    registry = add_planes(*add_world(*registry));
+    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*registry);
     PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [](schema::PresetT& x) { x.settings->shutter_steps = 8, x.settings->shutter_angle = 180; }), engine.residents(),
                          {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
     const auto described = source.describe(0, 0);
@@ -1012,11 +1017,12 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
   ir::Diagnostics told;
   in_steps->tell(told);
   EXPECT_TRUE(told.items().empty()) << "a shutter over planes is one picture, not one for each step: " << eval::test::messages(told);
-  // Where no pass draws it, it is refused by name.
-  EXPECT_NE(made(sharp, gpu::DeviceClass::AppleTile).first.find("LAYER_UNSUPPORTED"), std::string::npos);
+  // The world's own shutter is independent of the two-view 3D one.
+  EXPECT_EQ(made(sharp, gpu::DeviceClass::AppleTile), std::make_pair(no, of_sharp));
+  EXPECT_EQ(made(soft, gpu::DeviceClass::AppleTile), std::make_pair(none, of_soft));
 }
 
-// The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the
+// The 3D view reads a card from a picture where nothing is asked for: by "coverage2d", with no kept layer of the
 // overlay's. Not where the frame's ids are asked for, nor by a caller that says no.
 TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
   using eval::test::constant;
@@ -1053,7 +1059,7 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
         return n.kind->id == "engine.cards2d" || n.kind->id == "engine.layer2d" || n.kind->id == "engine.parts2d";
       });
     };
-    EXPECT_EQ(reads({{graph::OutputKind::Rgba8}, false, false}), c == gpu::DeviceClass::VulkanCore);
+    EXPECT_TRUE(reads({{graph::OutputKind::Rgba8}, false, false}));
     graph::TodayRoots paths{{graph::OutputKind::Rgba8}, false, false};
     paths.cards = false;
     EXPECT_FALSE(reads(paths)) << "nor any of what lies on the screen";
@@ -1066,10 +1072,12 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
 TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn) {
   using eval::test::constant;
   using P = schema::PropertyId;
-  constexpr auto c = gpu::DeviceClass::VulkanCore;
-  struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; };
+  struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; gpu::DeviceClass device = gpu::DeviceClass::VulkanCore; };
   for (const Case& one : {Case{"sharp", 1, true, true, view3d::kLitClean}, {"moving", 8, true, false, "engine.shutter.lookup"},
-                          {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true}}) {
+                          {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true},
+                          {"sharp on Metal", 1, true, true, view3d::kLit, false, gpu::DeviceClass::AppleTile},
+                          {"stretched and turned on Metal", 1, false, false, view3d::kLit, true, gpu::DeviceClass::AppleTile}}) {
+    const auto c = one.device;
     SCOPED_TRACE(one.name);
     eval::test::Package p;
     p.base(p.camera(), P::Translation, constant({0, 0, 10}));
@@ -1090,7 +1098,7 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
     auto device = gpu::trace::TraceDevice::running(c);
     loop::Engine engine(*device, {});
     Parts parts;
-    parts.overlay = "coverage2d", parts.rays = parts.two_views = true;
+    parts.overlay = "coverage2d", parts.rays = true, parts.two_views = c == gpu::DeviceClass::VulkanCore;
     const auto r = make_registry(c, parts);
     auto input = graph::builtin_preset("preview", *r).value();
     input.settings->shutter_steps = one.steps;
@@ -1112,18 +1120,6 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
     for (const auto& n : made->graph->nodes()) kinds += " " + n.kind->id;
     EXPECT_TRUE(has(one.turned ? "engine.cards2d" : "engine.layer2d")) << kinds;
   }
-}
-
-TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersAreDrawn) {
-  auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
-  loop::Engine engine(*device, {});
-  Parts parts;
-  parts.overlay = "coverage2d";
-  const auto registry = add_finish(*make_registry(gpu::DeviceClass::AppleTile, parts));
-  const auto shared = std::make_shared<SceneWorkers>(moving_layer(true));
-  PackageSource source(shared, {4, 6}, registry, make_preset("preview", *registry, *device), engine.residents());
-  EXPECT_EQ(source.describe(0, 0)->refusal, "");
-  EXPECT_NE(source.describe(0, 1)->refusal.find("LAYER_UNSUPPORTED"), std::string::npos);
 }
 
 // A drawing's brightness is its draw's, also where the frame reads the drawing from a picture: one kept because it holds
@@ -1296,6 +1292,19 @@ TEST_F(PackageTest, TwoDimensionalFramesCarryTheirOverlaySections) {
   EXPECT_NE(moving->frameKey, held->frameKey);
   EXPECT_EQ(held->frameKey, again->frameKey);
   EXPECT_NE(held->contexts[0]->producers.overlay, again->contexts[0]->producers.overlay);
+}
+
+// Every kind that is there on a class is named by the preset, kept layers with the frame's own parts too.
+TEST_F(PackageTest, APresetHoldsWithKeptLayersOnEveryClass) {
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    Parts parts;
+    parts.overlay = coverage2d::kGroup, parts.layers = true;
+    const auto r = add_kernels(*make_registry(c, parts), workers->brought.formulas);
+    for (const char* preset : {"preview", "master-1080p"}) {
+      std::string why;
+      EXPECT_TRUE(graph::resolve_preset(graph::builtin_preset(preset, *r).value(), *r, c, gpu::trace::factsFor(c), &why)) << gpu::className(c) << " " << preset << ": " << why;
+    }
+  }
 }
 
 // Today's nodes draw the overlay for every caller, and N5's only where they are asked for by name.

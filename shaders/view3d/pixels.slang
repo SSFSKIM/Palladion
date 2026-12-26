@@ -265,6 +265,10 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csJoinCards(uint3 t : SV_DispatchThreadID) {
+#ifdef VIEW_CARD_ROWS
+    t.y += gRes.firstRow;
+    if (t.y >= gRes.width) return;
+#endif
     const uint2 p = t.xy;
     const uint2 size = gScene.step[0].size.xy;
     if (any(p >= size)) return;
@@ -279,6 +283,10 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCardsOver(uint3 t : SV_DispatchThreadID) {
+#ifdef VIEW_CARD_ROWS
+    t.y += gRes.firstRow;
+    if (t.y >= gRes.width) return;
+#endif
     const int2 p = int2(t.xy);
     const uint2 size = gScene.step[0].size.xy;
     if (any(t.xy >= size) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
