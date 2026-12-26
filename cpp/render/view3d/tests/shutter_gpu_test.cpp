@@ -230,7 +230,7 @@ std::array<double, 2> from_exposure(Drawer& draw, const Shutter& s) {
   return {from(two), from(eight)};
 }
 
-// Wires about as thin as a px, at 1080 rows, where the moments of a tile lie up to 2.5 px apart. Before a wall that stands
+// Wires about as thin as a px, at 1080 rows, where the moments of a tile lie up to 1.25 px apart. Before a wall that stands
 // still they are read at closer ones, and where the wall goes with them each read covers the way to the next moment: read at
 // a place each 2.5 px, both show as a comb.
 TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {

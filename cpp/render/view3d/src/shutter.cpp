@@ -1208,10 +1208,13 @@ float depth_range(const void* frame, U step) { return view3d::depth_range(*regio
 constexpr float kApartOnScreen = 1;
 // And how far that is, px over the shutter: where an edge goes farther a pixel's places have seen nearly the same light.
 constexpr float kSlow = 2;
+// How far apart two of a pixel's instants lie, by what goes farthest there. At 5 a thin lit thing that turns fast is a comb of
+// single dark pixels; at half of that it is as smooth as at a tenth.
+constexpr float kApart = 2.5f;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, {}};
+  Params p{width, height, tiles(width), tiles(height), kApart * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, {}};
   if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
   if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);
