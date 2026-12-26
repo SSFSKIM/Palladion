@@ -434,6 +434,7 @@ class Preparer {
   }
   bool sum(std::uint32_t i, const std::string& what, SourcePrep& p, bool making = false);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   struct LayersStated {
     bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
@@ -1241,7 +1242,7 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
-      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::lround(1 / a.detail())), a.low() != nullptr, {}, {}};
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}};
       if (a.low()) p.density.low = {float(a.low()->x()), float(a.low()->y()), float(a.low()->z())}, p.density.high = {float(a.high()->x()), float(a.high()->y()), float(a.high()->z())};
       e_.densities = true;
       return true;
@@ -1706,6 +1707,15 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
+      p.closed = s.closed() && !p.double_sided;
+      if (const auto* box = s.closed_box(); box && box->size()) {
+        if (!s.closed() || box->size() != 6) return invalid(name + ": closed_box is six numbers, of a closed surface", std::int32_t(i));
+        for (std::uint32_t k = 0; k < 3; ++k) {
+          p.closed_box.min[k] = box->Get(k), p.closed_box.max[k] = box->Get(k + 3);
+          if (!(p.closed_box.min[k] <= p.closed_box.max[k]) || !std::isfinite(p.closed_box.max[k] - p.closed_box.min[k]))
+            return invalid(name + ": closed_box is no box", std::int32_t(i));
+        }
+      }
       p.casts_shadows = s.casts_shadows();
       p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
@@ -1731,6 +1741,10 @@ bool Preparer::geometry(std::uint32_t i) {
         if (reads & kReadsUv2) return lacks("a second set of coordinates (kReadsUv2), and a surface given as a formula has one");
         if (reads & (kReadsColor | kReadsValue)) return lacks("a colour or a value of each vertex, and a surface given as a formula has none: work it out from its u and v (kReadsUv)");
         return surface(i, *ps);
+      }
+      if (const S::SampledMesh* sm = s.source_as_SampledMesh()) {
+        if (reads & kReadsUv2) return lacks("a second set of (u, v), and a mesh whose points are given over time has one");
+        return shape(i, *sm, reads);
       }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
@@ -2184,6 +2198,57 @@ Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n
   if (s.maps())  // each multiplies what is stated
     for (const S::SurfaceMap* m : *s.maps()) out.any = out.any || m->kind() > S::SurfaceMapKind::Specular;
   return out;
+}
+
+bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  ir::Hash hash;
+  const auto* mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
+  if (!mesh) return false;
+  if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  const bool uvs = mesh->uvs() && mesh->uvs()->size();
+  const S::Surface& surface = *comp_->nodes()->Get(i)->kind_as_Surface();
+  if (surface.maps() && surface.maps()->size() && !uvs) {
+    d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no coordinates for the images on it");
+    return false;
+  }
+  if ((reads & kReadsUv) && !uvs) {
+    d_.add(ir::code("SHADER_INVALID"), name + ": its material reads (u, v), and its mesh has none");
+    return false;
+  }
+  NodePrep::ShapePrep out;
+  out.step = s.sample_step();
+  out.carried = s.between() == S::ShapeBetween::Carried, out.uv_area = s.uv_area();
+  out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
+  out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
+  for (const S::ShapeSample* k : *s.samples()) {  // check_shapes has been over them
+    ir::Hash& block = out.blocks.emplace_back();
+    std::ranges::copy(*e_.pkg->blobs()->Get(k->points())->digest()->bytes(), block.bytes.begin());
+    Bounds& box = out.boxes.emplace_back();
+    extend(box, k->low()->x(), k->low()->y(), k->low()->z());
+    extend(box, k->high()->x(), k->high()->y(), k->high()->z());
+    const S::Vec3* v = k->fastest();
+    out.fastest.push_back(v ? std::array{v->x(), v->y(), v->z()} : std::array{0., 0., 0.});
+  }
+  p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+  if (const S::ColorBy* c = surface.color_by(); c && c->value() == S::SurfaceValue::Vertex) p.shape_value = c->of();
+  if (reads & kReadsColor && !(mesh->colors() && mesh->colors()->size())) {
+    d_.add(ir::code("SHADER_INVALID"), name + ": its material reads a colour of each vertex (kReadsColor), and its mesh has none");
+    return false;
+  }
+  if (reads & kReadsValue) {
+    if (!s.values() || !s.values()->size()) {
+      d_.add(ir::code("SHADER_INVALID"), name + ": its material reads a value of each vertex (kReadsValue), and its mesh has none");
+      return false;
+    }
+    p.shape_value = 0;  // the first of them
+  }
+  p.geometry = {NodeGeometry::Kind::Shape, hash};
+  p.local_bounds = out.boxes.front();
+  p.shape = std::make_shared<const NodePrep::ShapePrep>(std::move(out));
+  e_.shapes = true;
+  return true;
 }
 
 bool Preparer::tracks() {
@@ -3768,6 +3833,27 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   return s;
 }
 
+double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
+  const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
+  const double last = double(blocks.size() - 1);
+  if (!(flicks > 0)) return 0;
+  if (flicks / double(step) >= last) return last;
+  const std::int64_t f = std::int64_t(flicks);
+  return double(f / step) + double(f % step) / double(step);
+}
+Bounds NodePrep::ShapePrep::box(double along) const {
+  const std::size_t k = std::size_t(along);
+  Bounds out = boxes[k];
+  if (const double w = along - double(k); w > 0) {
+    const double by = carried ? w * w * (3 - 2 * w) : w;  // shapes.slang's way between them
+    for (int a = 0; a < 3; ++a) {
+      const double more = carried ? w * (1 - w) * FrameGrid::seconds(step) * ((1 - w) * fastest[k][a] + w * fastest[k + 1][a]) : 0;
+      out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], by) - more, out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], by) + more;
+    }
+  }
+  return out;
+}
+
 void SceneEvaluator::Impl::run_geometry(const StepScene& scene, EvaluatedNode& n, std::uint32_t i, std::int64_t t,
                                         const Activation& activation, bool ops,
                                         const std::shared_ptr<EvaluatedPath>* points, const Bounds* box) const {
@@ -3910,6 +3996,9 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, EvaluatedNode& n
       n.geometry.path = slot.path;
     }
     curve_tolerance_used = tolerance;
+  } else if (p.shape) {
+    n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
+    local_bounds = p.shape->box(n.geometry.along);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
   } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)

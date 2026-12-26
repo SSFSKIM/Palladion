@@ -1476,7 +1476,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
-    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel || n.geometry.kind == NodeGeometry::Kind::Shape) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
       // and a formula's points always do, whose own box is an enclosure and may be larger.

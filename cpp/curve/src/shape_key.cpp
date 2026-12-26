@@ -8,6 +8,12 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+#elif defined(__ARM_FEATURE_SHA2)
+#include <arm_neon.h>
+#endif
 
 namespace palladion::curve {
 
@@ -199,12 +205,72 @@ void block(std::uint32_t h[8], const std::uint8_t* b) {
   h[0] += a, h[1] += bb, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += hh;
 }
 
+// The same for `n` blocks in a row by the processor's own instructions, where it has them; false where it has not.
+#if defined(__x86_64__)
+__attribute__((target("sha,sse4.1,ssse3"))) void blocks_by_sha(std::uint32_t h[8], const std::uint8_t* b, std::size_t n) {
+  const __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+  const auto at = [](const void* p) { return static_cast<const __m128i*>(p); };
+  __m128i t = _mm_shuffle_epi32(_mm_loadu_si128(at(h)), 0xb1), s1 = _mm_shuffle_epi32(_mm_loadu_si128(at(h + 4)), 0x1b);
+  __m128i s0 = _mm_alignr_epi8(t, s1, 8);
+  s1 = _mm_blend_epi16(s1, t, 0xf0);
+  for (; n; --n, b += 64) {
+    const __m128i a0 = s0, a1 = s1;
+    __m128i w[4];
+    for (int i = 0; i < 16; ++i) {
+      __m128i& m = w[i & 3];
+      if (i < 4) {
+        m = _mm_shuffle_epi8(_mm_loadu_si128(at(b + 16 * i)), swap);
+      } else {
+        const __m128i last = w[(i + 3) & 3];
+        m = _mm_sha256msg2_epu32(_mm_add_epi32(_mm_sha256msg1_epu32(m, w[(i + 1) & 3]), _mm_alignr_epi8(last, w[(i + 2) & 3], 4)), last);
+      }
+      const __m128i k = _mm_add_epi32(m, _mm_loadu_si128(at(kK + 4 * i)));
+      s1 = _mm_sha256rnds2_epu32(s1, s0, k);
+      s0 = _mm_sha256rnds2_epu32(s0, s1, _mm_shuffle_epi32(k, 0x0e));
+    }
+    s0 = _mm_add_epi32(s0, a0), s1 = _mm_add_epi32(s1, a1);
+  }
+  t = _mm_shuffle_epi32(s0, 0x1b), s1 = _mm_shuffle_epi32(s1, 0xb1);
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(h), _mm_blend_epi16(t, s1, 0xf0));
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(h + 4), _mm_alignr_epi8(s1, t, 8));
+}
+bool blocks(std::uint32_t h[8], const std::uint8_t* b, std::size_t n) {
+  static const bool has = [] {
+    unsigned a = 0, bx = 0, c = 0, d = 0;
+    const bool sse = __get_cpuid(1, &a, &bx, &c, &d) && (c >> 9 & 1) && (c >> 19 & 1);
+    return sse && __get_cpuid_count(7, 0, &a, &bx, &c, &d) && (bx >> 29 & 1);
+  }();
+  if (has) blocks_by_sha(h, b, n);
+  return has;
+}
+#elif defined(__ARM_FEATURE_SHA2)
+bool blocks(std::uint32_t h[8], const std::uint8_t* b, std::size_t n) {
+  uint32x4_t s0 = vld1q_u32(h), s1 = vld1q_u32(h + 4);
+  for (; n; --n, b += 64) {
+    const uint32x4_t a0 = s0, a1 = s1;
+    uint32x4_t w[4];
+    for (int i = 0; i < 16; ++i) {
+      uint32x4_t& m = w[i & 3];
+      m = i < 4 ? vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(b + 16 * i))) : vsha256su1q_u32(vsha256su0q_u32(m, w[(i + 1) & 3]), w[(i + 2) & 3], w[(i + 3) & 3]);
+      const uint32x4_t k = vaddq_u32(m, vld1q_u32(kK + 4 * i)), was = s0;
+      s0 = vsha256hq_u32(s0, s1, k), s1 = vsha256h2q_u32(s1, was, k);
+    }
+    s0 = vaddq_u32(s0, a0), s1 = vaddq_u32(s1, a1);
+  }
+  vst1q_u32(h, s0), vst1q_u32(h + 4, s1);
+  return true;
+}
+#else
+bool blocks(std::uint32_t*, const std::uint8_t*, std::size_t) { return false; }
+#endif
+
 }  // namespace
 
 std::array<std::uint8_t, 32> sha256(std::span<const std::uint8_t> bytes) {
   std::uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   const std::size_t n = bytes.size();
   std::size_t i = 0;
+  if (n >= 64 && blocks(h, bytes.data(), n / 64)) i = n / 64 * 64;
   for (; i + 64 <= n; i += 64) block(h, bytes.data() + i);
   std::uint8_t tail[128] = {};
   const std::size_t rest = n - i;

@@ -78,7 +78,9 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
-    if (d.kind == Draw3::Kind::Kernel) {
+    if (d.kind == Draw3::Kind::Shape) {
+      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+    } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
@@ -791,8 +793,14 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (t.runs[j].first != number) in.fail(rj + ".first", "is not the draws before it");
       for (const Draw3& x : r.draws) {
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
-        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
+        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel && x.kind != Draw3::Kind::Shape)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if ((x.kind == Draw3::Kind::Shape) != (x.shape != nullptr)) {
+          in.fail(at + ".shape", "is there without its kind, or missing");
+          return out;
+        }
+        const auto held = [&](const Shape::At& a) { return a.from < x.shape->samples.size() && a.to < x.shape->samples.size() && a.share >= 0 && a.share <= 1; };
+        if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
         if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
@@ -805,7 +813,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
-          r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
+          r.lit != made->lit || r.display != made->display || r.formula != made->formula || r.sampled != made->sampled ||
           r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
@@ -937,7 +945,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white), "sections digest");
-  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+  // No snapshot holds what is newer than it in 3D (bridge.cpp).
+  const bool held = !d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; });
+  if (out.items().empty() && held) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
       if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) return;

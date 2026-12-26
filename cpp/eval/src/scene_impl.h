@@ -60,7 +60,7 @@ inline constexpr std::span<const S::PropertyId> kLinearProps = std::span(kTransf
 /// The properties that can change a node's points besides its Choice: with its world transform and its geometry's own
 /// expressions, what a box read depends on.
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                                   S::PropertyId::DashOffset, S::PropertyId::Geometry};
+                                                   S::PropertyId::DashOffset, S::PropertyId::Geometry, S::PropertyId::SampleTime};
 inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                                 S::PropertyId::StrokeScale, S::PropertyId::Brightness};
 
@@ -602,6 +602,22 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    float uv_area = 0;             // SampledMesh.uv_area
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;
@@ -819,7 +835,10 @@ struct NodePrep : SourcePrep {
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
-  bool double_sided = false;
+  bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
+  Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
+  /// The box that the camera is in or not, of a closed one, `n`.
+  const Bounds& closed_in(const EvaluatedNode& n) const { return closed_box.empty() ? n.local_bounds : closed_box; }
   bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
   std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
@@ -1365,10 +1384,12 @@ struct SceneEvaluator::Impl {
   bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
+  /// A mesh whose points are given over time, which none holds either.
+  bool shapes = false;
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !cutters && !scales && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && !cutters && !scales && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

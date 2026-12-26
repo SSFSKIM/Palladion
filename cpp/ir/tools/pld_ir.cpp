@@ -421,6 +421,9 @@ int evaluate(int argc, char** argv) {
         case Kind::PathResource: line += "\"PathResource\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
+        case Kind::Shape:
+          line += "\"Shape\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"along\":" + hex_float(n.geometry.along);
+          break;
         case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
           line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
                   std::to_string(n.geometry.first) + ",\"last\":" + std::to_string(n.geometry.last);
