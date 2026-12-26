@@ -336,8 +336,9 @@ class ShaderMaterial(_Shader):
     many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
     fields are given and animated as a `ShaderEffect`'s.
 
-    It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
-    one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
+    It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. The light that it throws onto
+    its neighbours is asked of it as the package is built. A `color=` beside it is that light's one colour where it has no answer
+    (over a clip's pictures); left out, that is the mean of the material's colours.
     The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
     `opacity` below 1. One whose material can let light through throws no shadow.
 

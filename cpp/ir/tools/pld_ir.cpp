@@ -445,7 +445,8 @@ int evaluate(int argc, char** argv) {
   return report(diagnostics);
 }
 
-// The light that a built package's surfaces send on, measured again, and how long that takes.
+// The light that a built package's surfaces send on, measured again, and how long that takes. What wears a shader is its one colour here: only a
+// build has the code that is asked (cpp/daemon/jobs/src/shader_answers.cpp).
 int light(const char* path, unsigned threads) {
   ir::Diagnostics said;
   const auto bytes = read(path);

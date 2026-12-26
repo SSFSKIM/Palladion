@@ -15,6 +15,7 @@
 #include "palladion/ir/container.h"
 #include "scene_build.h"
 #include "shader_stage.h"
+#include "table_build.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
@@ -85,12 +86,12 @@ std::string said(const ir::Diagnostics& d) {
 }
 
 struct Room {
-  et::Package s;
-  std::uint32_t wall, sun;
+  et::Rows s;
+  std::uint32_t lit, wall, sun;
 
   /// `filled`: something in it asks for the light that things send on.
   explicit Room(V3 wall_colour, bool filled = true) {
-    const auto lit = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    lit = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
     const auto sheet = [&](std::vector<double> corners, V3 colour) {
       S::MeshDataT m;
       m.positions = std::move(corners), m.indices = {0, 1, 2, 0, 2, 3}, m.uvs = {0, 0, 1, 0, 1, 1, 0, 1};
@@ -144,7 +145,7 @@ struct Room {
 };
 
 /// What of a light, red, green and blue, comes back to the floor where `there` says so: the nearer places' most (sent_weight).
-V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there = [](V3) { return true; }) {
+V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there = [](V3) { return true; }, std::size_t moment = 0) {
   V3 out{};
   int many = 0;
   for (double x = -2.75; x < 5; x += .5)
@@ -159,7 +160,7 @@ V3 back(const Light& light, Light::Of of, const std::function<bool(V3)>& there =
         const double w = p * std::pow(std::max(1 - square * p, 0.), 3);
         all += w;
         for (std::size_t l = 0; l < light.lights.size(); ++l)
-          for (std::size_t c = 0; c < 3 && light.lights[l].of == of; ++c) sum[c] += w * double(light.at(0, l, k)[c][0] + light.at(0, l, k)[c][3]);
+          for (std::size_t c = 0; c < 3 && light.lights[l].of == of; ++c) sum[c] += w * double(light.at(moment, l, k)[c][0] + light.at(moment, l, k)[c][3]);
       }
       for (std::size_t c = 0; c < 3; ++c) out[c] += sum[c] / all;
     }
@@ -219,6 +220,60 @@ TEST(ShaderLight, APatternCountsWhereItIs) {
   const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
   EXPECT_GT(near[0], 1.5 * near[2]);
   EXPECT_GT(far[2], 1.5 * far[0]);
+}
+
+TEST(ShaderLight, EachCopyHasItsOwnNumbers) {
+  // The wall is two copies of its one half, the shader's colour by the row.
+  Room worn(kGrey);
+  auto& s = worn.s;
+  const auto n = worn.wear(At::SurfaceMaterial, "Even");
+  const auto colour = s.shader_value(n, "colour", {0, 0, 0});
+  const auto table = s.table(2);
+  s.constants(table, "at", et::Kind::Place, 3, {0, 0, 0, 0, 4, 0});
+  s.constants(table, "paint", et::Kind::Number, 3, {float(kRed[0]), float(kRed[1]), float(kRed[2]), float(kBlue[0]), float(kBlue[1]), float(kBlue[2])});
+  S::CopiesT c;
+  c.table = table, c.place = 0;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const auto copies = s.add(std::move(k), worn.lit, "Copies");
+  S::MeshDataT m;
+  m.positions = {-3, -4, 0, -3, 0, 0, -4, 0, 4, -4, -4, 4}, m.indices = {0, 1, 2, 0, 2, 3};
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::MeshData::Pack(fbb, &m));
+  const auto half = s.mesh(copies);
+  auto& surface = *s.pkg->composition->nodes[half]->kind.AsSurface();
+  surface.source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  surface.shader = n;
+  s.pkg->composition->nodes[worn.wall]->kind.AsSurface()->shader = 0xFFFFFFFFu;
+  s.base(worn.wall, P::Visible, et::constant({0}));
+  s.pkg->composition->nodes[colour]->properties.clear();
+  s.base(colour, P::ShaderElement, et::expr({s.b.column(s.reads(table, 1, 0)).id, s.b.column(s.reads(table, 1, 1)).id, s.b.column(s.reads(table, 1, 2)).id, s.b.constant(0).id}));
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  const V3 near = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] < -1.5; }), far = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0 && p[1] > 1.5; });
+  EXPECT_GT(near[0], 1.5 * near[2]);
+  EXPECT_GT(far[2], 1.5 * far[0]);
+}
+
+TEST(ShaderLight, ItIsAskedAtEachMoment) {
+  // A sign that goes from red to blue in a second, by night.
+  Room worn(kGrey);
+  auto& s = worn.s;
+  std::erase_if(s.pkg->composition->nodes[worn.sun]->properties, [](const auto& p) { return p->id == P::Illuminance; });
+  s.base(worn.sun, P::Illuminance, et::constant({3}));
+  const auto n = worn.wear(At::SurfaceMaterial, "Plain");
+  worn.colour(n, "colour", kGrey), s.shader_value(n, "metal", {0}), s.shader_value(n, "rough", {.5});
+  const auto shines = s.shader_value(n, "light", {0, 0, 0});
+  s.t().root = s.par({s.frames(60)});
+  s.pkg->composition->nodes[shines]->properties.clear();
+  const auto goes = [&](double from, double to) { return (s.b.constant(from) + s.b.time() * (to - from)).id; };
+  s.base(shines, P::ShaderElement, et::expr({goes(900, 20), goes(30, 30), goes(20, 900), s.b.constant(0).id}));
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  ASSERT_GT(light->frames.size(), 1u);
+  const V3 first = back(*light, Light::Of::Glow), last = back(*light, Light::Of::Glow, [](V3) { return true; }, light->frames.size() - 1);
+  EXPECT_GT(first[0], 3 * first[2]);
+  EXPECT_GT(last[2], 3 * last[0]);
 }
 
 TEST(ShaderLight, ATextureCounts) {
