@@ -107,8 +107,8 @@ class Posable(Mobject):
     def _outlined(self) -> None:
         """Has the outlines that it bends worked out, for who reads them and before a copy of it is made, which shares them."""
 
-    def pose(self, says: Mapping | str | None = None, **more) -> Pose:
-        return self._controls.pose(says, self._itself, **more)
+    def pose(self, says: Mapping | str | None = None, beside: Mapping | None = None, /, **more) -> Pose:
+        return self._controls.pose(says, self._itself, beside, **more)
 
     @property
     def rest(self) -> Pose:

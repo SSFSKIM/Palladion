@@ -514,10 +514,11 @@ class Rig(Stages, Sees):
         return points + way.weights(points) @ moves
 
     # -- its pose ------------------------------------------------------------------------
-    def pose(self, says: Mapping | None = None, **more) -> Pose:
+    def pose(self, says: Mapping | str | None = None, beside: Mapping | None = None, /, **more) -> Pose:
         """A pose: `{"right elbow": angle}` turns what hangs from a joint, a chain's name bends the chain by so much in all,
-        `{"back": {"stretch": .7}}` makes its bones that long. It names only what it moves."""
-        return super().pose(says, **more)
+        `{"back": {"stretch": .7}}` makes its bones that long. It names only what it moves. `"sit"` is how it stands in the drawings called so (`drawn`),
+        and `pose("sit", {"back": {"stretch": .8}, "head": .2})` that, squashed, and its head turned by so much from there."""
+        return super().pose(says, beside, **more)
 
     # -- the expressions -----------------------------------------------------------------
     def _write_out(self) -> None:

@@ -65,7 +65,7 @@ class Controls:
             except (KeyError, TypeError, ValueError) as e:
                 raise type(e)(f"the expression {expression!r}: {e.args[0]}") from None
 
-    def pose(self, says: Mapping[str, object] | None = None, figure=None, /, **more) -> "Pose":
+    def pose(self, says: Mapping[str, object] | None = None, figure=None, beside: Mapping[str, object] | None = None, /, **more) -> "Pose":
         """`{"right elbow": angle}` turns what hangs from a joint. A chain's name bends the chain by that angle in all, each of
         its bones by as much, and turns nothing that hangs beside it. `{"back": {"stretch": .7}}` makes its bones that long.
         `{"chest": {"twist": .5}}` turns the shoulders about the back, the left one forward, and `{"hips": {"twist": -.2}}` the hips.
@@ -74,9 +74,15 @@ class Controls:
         `{"right hand": "fist"}` is a drawing, `{"mouth": {"oh": .6}}` some way to one from the first; `{"face": "happy"}` is
         an expression and `{"face": {"happy": .5, "surprised": .3}}` some way to two. `{"right hand": {"at": (2, 1)}}` is where a hand, a
         foot or a mark is (`places`), `{"gaze": {"at": clock, "head": .3}}` what the eyes are on and how much of the way the head goes with them. What comes later in the dict goes over what came before. `figure`: whose pose it is; its own points
-        are meant by their names, and so by a copy's pose for the copy's."""
+        are meant by their names, and so by a copy's pose for the copy's. `"sit"` alone is how the figure stands in its drawings of that name (`stances`), and what is
+        said `beside` it is from there: a turn and a shift are so much more, a stretch so many times what it is, a place and a drawing as said."""
         if isinstance(says, str) and says in self.stances:
-            return Pose(self.stances[says] | self.told(more, _number, figure), self, figure)
+            out = dict(self.stances[says])
+            for c, v in self.told({**(beside or {}), **more}, _number, figure).items():
+                out[c] = v if c not in out or not isinstance(c[1], str) or c[1] not in _REST else out[c] * v if c[1] == "stretch" else out[c] + v
+            return Pose(out, self, figure)
+        if beside is not None:
+            raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that the figure is drawn in, and {says!r} is none")
         if isinstance(says, str) and self.stances and not self.alone:
             raise KeyError(f"the figure is drawn in no stance {says!r}: {_near(says, self.stances)}")
         return Pose(self.told({**({self.alone: says} if self.alone and (isinstance(says, str) or _is_number(says)) else says or {}), **more}, _number, figure), self, figure)

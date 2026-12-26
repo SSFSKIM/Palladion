@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import reduce
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
@@ -251,7 +252,10 @@ def eased(share, m=X):
 
 
 class Chooser:
-    """Which of its stances a part of a figure shows that has a drawing for each of these (`names`, None the figure's own), and how far it is on the way between any two."""
+    """Which of its stances a part of a figure shows that has a drawing for each of these (`names`, None the figure's own), and how much of each there is in how it stands.
+
+    A stance's part (`parts`) is how near the figure is to it on the ways to its neighbours, on that on which it is farthest from it; all of them together are 1.
+    A drawing goes toward each of its neighbours' by their parts, so all of them are of one shape wherever the figure stands."""
 
     def __init__(self, rig, names: tuple):
         self.names = names
@@ -260,25 +264,21 @@ class Chooser:
         loose = rig._loose
         self.between = {(i, k): Between(rig.skeleton, self.stances[i], self.stances[k], loose) for i, k in self.pairs}
         pair = lambda x=0.0, y=0.0: rig._own(Pair(x, y))  # noqa: E731
-        self.shares = {p: pair() for p in self.pairs}  # how far it is from the first to the second, and how much of it their shapes have gone
+        self.parts = [pair(float(i == 0), float(i == 0)) for i in range(len(names))]  # of each, as the figure stands, and as the shapes go
         self.shown, self.comes, self.over = pair(), pair(), pair(0.0, 1.0)  # which is seen; which before it, and how far the one has gone over into the other
 
     def much(self, i: int, k: int):
         """How much of the way to the stance `k` a drawing of `i` goes, 0 to 1."""
-        if (i, k) in self.shares:
-            return self.shares[i, k].node.read("value", 1)
-        return 1.0 - self.shares[k, i].node.read("value", 1)
+        return self.share_of(k)
 
     def share_of(self, i: int):
         """How much of a stance there is in how the figure stands: 1 in it, and with those of its neighbours 1 on the way to them."""
-        on = X.lift(1.0)
-        for p in self.pairs:
-            if i in p:
-                on = X.minimum(on, self.much(p[0] if p[1] == i else p[1], i))
-        return on
+        return self.parts[i].node.read("value", 1)
 
     def changes_at(self, i: int, k: int) -> float:
         """The share of the way from `i` to `k` at which the one takes the place of the other."""
+        if (i, k) not in self.between and (k, i) not in self.between:
+            return GOOD
         a, b = self.stances[i].good, self.stances[k].good
         if a is None and b is None:
             return GOOD
@@ -293,28 +293,30 @@ class Chooser:
         n, by_word = len(self.names), [said.get(name, 0.0) for name in self.names]
         words = any(isinstance(w, X.Expr) or w for w in by_word)
         free = X.maximum(1.0 - sum(by_word, 0.0), 0.0) if words else 1.0
-        far = {}
-        for (i, k), v in self.shares.items():
-            u = self.between[i, k].told(places, turn)
-            far[i, k] = u
-            if words:
-                a, b = free * (1.0 - u) + by_word[i], free * u + by_word[k]
-                u = X.where(a + b > 1e-6, b / X.maximum(a + b, 1e-6), u)
-            write(v.node, "value", (fold(u), fold(eased(u))))
-        # How near each is: as near as on the way to that neighbour to which the figure has gone farthest.
-        near = []
-        for i in range(n):
-            on = 1.0
-            for (a, b), u in far.items():
-                if i in (a, b):
-                    on = X.minimum(on, 1.0 - u if i == a else u)
-            near.append(free * on + by_word[i] if words else on)
-        first, best = X.lift(near[0]), X.lift(0.0)
+        far = {p: b.told(places, turn) for p, b in self.between.items()}
+
+        def parts(way) -> list:
+            """Of each stance its part, where `way(u)` is how far the figure is said to be on the ways."""
+            on = [1.0] * n
+            for (i, k), u in far.items():
+                u = way(u)
+                on[i], on[k] = X.minimum(on[i], 1.0 - u), X.minimum(on[k], u)
+            if n > 2:  # Of two that don't go over into one another only the nearer counts, so that all that do count know the way to each other; on the way between two they are 1 together.
+                on = [X.maximum(v - reduce(X.maximum, [on[k] for k in range(n) if k != i and not {(i, k), (k, i)} & self.between.keys()], 0.0), 0.0) for i, v in enumerate(on)]
+                whole = X.maximum(sum(on, 0.0), 1e-6)
+                on = [v / whole for v in on]
+            return [free * v + w for v, w in zip(on, by_word)] if words else on
+
+        for v, raw, shape in zip(self.parts, parts(lambda u: u), parts(eased)):
+            write(v.node, "value", (fold(X.lift(raw)), fold(X.lift(shape))))
+        near = [v.node.read("value", 0) for v in self.parts]
+        first, best = near[0], X.lift(0.0)
         for i, v in enumerate(near[1:], 1):
             more = v > first
             best, first = X.where(more, float(i), best), X.where(more, v, first)
         write(self.comes.node, "value", (fold(best), 0.0))
         shown, over = self.shown.node, self.over.node
+        past = lambda i, k: near[k] / X.maximum(near[i] + near[k], 1e-6) - self.changes_at(i, k)  # how far beyond the change from the one to the other  # noqa: E731
 
         def after(before):
             """Which is seen next, where that one was."""
@@ -324,10 +326,9 @@ class Chooser:
                 for k in range(n):
                     if k == i:
                         continue
-                    c = self.changes_at(i, k) if (i, k) in self.shares or (k, i) in self.shares else GOOD
-                    past = near[k] / X.maximum(near[i] + near[k], 1e-6) - (c + PAST * min(1.0, 2 * (1 - c)))
-                    goes = past > farthest
-                    to, farthest = X.where(goes, float(k), to), X.where(goes, past, farthest)
+                    beyond = past(i, k) - PAST * min(1.0, 2 * (1 - self.changes_at(i, k)))
+                    goes = beyond > farthest
+                    to, farthest = X.where(goes, float(k), to), X.where(goes, beyond, farthest)
                 out = X.where(X.eq(before, float(i)), to, out)
             return out
 
@@ -343,9 +344,8 @@ class Chooser:
             on, other = X.where(changes, X.where(X.eq(now_on, other), 1.0 - came, 0.0), came), X.where(changes, seen, other)
             gone = X.lift(0.0)
             for i, k in self.pairs:  # through well past the change it is over sooner
-                c, u = self.changes_at(i, k), self.shares[i, k].node.read("value", 0)
-                for a, b, past in ((i, k, u - c), (k, i, c - u)):
-                    gone = X.where(X.eq(now_on, float(b)) & X.eq(other, float(a)), X.clip((past - PAST) / SOON, 0.0, 1.0), gone)
+                for a, b in ((i, k), (k, i)):
+                    gone = X.where(X.eq(now_on, float(b)) & X.eq(other, float(a)), X.clip((past(a, b) - PAST) / SOON, 0.0, 1.0), gone)
             on = X.minimum(X.maximum(on + dt / LASTS if LASTS else X.lift(1.0), gone), 1.0)
             return other, on
 
