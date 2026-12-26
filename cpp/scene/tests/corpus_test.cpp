@@ -301,6 +301,12 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     s.tween(warm, P::LightGain, span(13, 2), constant({1}), constant({0.5}));
     s.tween(cold, P::LightAt, span(15, 2), constant({0.5}), constant({0.1}));
     s.tween(form, P::FormMelt, span(17, 2), constant({0}), constant({0.4}));
+    // The arm shades the face, more and more, and fades with what holds it.
+    s.cast(plain, arm, 0xFFFFFFFFu, 0.5), s.cast(plain, wall);
+    s.pkg->composition->nodes[plain]->kind.AsFormPaint()->shadow_softness = 0.1;
+    const auto shaded = s.form_light(plain, moon, stops, 0.4, 0.1);
+    s.tween(shaded, P::LightShadowed, span(1, 4), constant({0}), constant({0.5}));
+    s.tween(body, P::Opacity, span(4, 3), constant({1}), constant({0.5}));
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);
@@ -345,6 +351,13 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     EXPECT_NE(first[2].lights[1].factor, late[2].lights[1].factor);
     EXPECT_NE(first[2].shade, late[2].shade);
     EXPECT_NE(first[0].hash, lit[0].hash);
+    EXPECT_TRUE(first[1].casters.empty());  // which take nothing yet
+    ASSERT_EQ(late[1].casters.size(), 1u);  // the wall has the face's own form
+    EXPECT_NEAR(late[1].casters[0].alpha, 0.5, 1e-6);
+    EXPECT_NEAR(late[1].casters[0].rise, 0.5, 1e-12);
+    EXPECT_EQ(late[1].lights.back().shadowed, 0.5);
+    EXPECT_EQ(late[1].casters[0].form->pieces.size(), 1u);
+    EXPECT_NE(at(18)[1].hash, late[1].hash);  // the hand turns
   }
 }
 

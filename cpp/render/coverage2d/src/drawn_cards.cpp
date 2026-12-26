@@ -77,7 +77,8 @@ DrawnCards::Input DrawnCards::lay(const DrawnCard& c, const CpuResources& resour
   const auto has = [](const scene::PictureContent& a) { return parts::folds_of(a.draws, a.groups); };
   const bool folds = has(*c.content) || std::ranges::any_of(c.rows, [&](const auto& row) { return has(*row.content); });
   const auto build = [&](const CellsJob& of) {
-    return bin::build(*cells_frame(of, resources), 0, int(of.width), int(of.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr, nullptr, folds);
+    return bin::build(*cells_frame(of, resources), 0, int(of.width), int(of.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr, nullptr, folds, {}, false,
+                      bin::See::Never);  // no walk of runs: the cards' passes have it not (front.cpp)
   };
   in.upload = build(job);
   if (!in.upload) return in;

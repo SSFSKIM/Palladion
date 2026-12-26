@@ -1342,16 +1342,32 @@ std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::
   return std::array{*from, *to};
 }
 
+std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::two_of(std::uint32_t n, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
+                                                                                       const StepScene& scene) const {
+  if (!under) return lying(n, part, scene, {});
+  std::array<Lying, 2> two;  // on one plane, whatever moves it
+  const std::array<std::uint32_t, 2> of{n, part};
+  for (std::size_t k = 0; k < 2; ++k) two[k].space = (*under)[k], two[k].own = affine2(relative(scene, of[k], (*under)[k], {}));
+  return two;
+}
+
+SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
+                                                               const StepScene& scene) const {
+  const auto two = two_of(caster, part, under, scene);
+  if (!two) return {.height = std::nan("")};
+  const auto& [from, to] = *two;
+  const auto place = [&](double x, double y) {
+    const auto& o = from.own;
+    return place_between(from.plane, {o[0] * x + o[2] * y + o[4], o[1] * x + o[3] * y + o[5]}, 0, to.plane, to.own);
+  };
+  const auto at = place_by(*two, caster, scene, {}), zero = place(0, 0), x = place(1, 0), y = place(0, 1);
+  return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2]};
+}
+
 SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                            const StepScene& scene) const {
-  std::optional<std::array<Lying, 2>> two;
-  if (under) {  // on one plane, whatever moves it
-    two.emplace();
-    const std::array<std::uint32_t, 2> of{lamp, part};
-    for (std::size_t k = 0; k < 2; ++k) (*two)[k].space = (*under)[k], (*two)[k].own = affine2(relative(scene, of[k], (*under)[k], {}));
-  } else if (!(two = lying(lamp, part, scene, {}))) {
-    return {{std::nan(""), std::nan(""), std::nan("")}};
-  }
+  const auto two = two_of(lamp, part, under, scene);
+  if (!two) return {{std::nan(""), std::nan(""), std::nan("")}};
   const auto& [from, to] = *two;
   if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
   // The direction is in the coordinates of whom the lamp lies under.

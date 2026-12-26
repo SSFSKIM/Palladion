@@ -386,7 +386,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
         Group made;
         made.parent = group;
         made.opacity = r.one_in(2) ? 1 : r.unit();
-        made.blend = Blend(r.below(9));
+        made.blend = Blend(r.below(19));
         made.masked = r.one_in(3);
         f.groups.push_back(made);
       }

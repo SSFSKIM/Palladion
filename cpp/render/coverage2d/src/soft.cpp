@@ -590,7 +590,7 @@ Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer,
   in_range(d);
   const scene::PictureUse& use = *d.picture;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
   p.gradient = uint32_t(pictures.size());
   PlacedPicture& at = pictures.emplace_back();
@@ -608,14 +608,14 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
   const scene::SoftPicture& soft = *use.soft;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_PICTURE};
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_PICTURE};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
   const auto everywhere = [&] {  // the inverse of nothing
     if (!use.inverse) return nothing();
-    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
+    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = PAINT_BLENDS(uint32_t(d.blend));
     return p;
   };
   if (a == 0) return nothing();

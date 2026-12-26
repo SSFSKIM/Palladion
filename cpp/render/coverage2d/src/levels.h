@@ -188,7 +188,7 @@ class PixelWalk {
       lay(top.simple, [&](const C4& c) { below.simple = put(end.blend, below.simple, c); });
     }
     if (!BLEND_KEEPS(end.blend))
-      for (size_t j = 0; j < 4; ++j) below.keep[j] *= 1.f - (1.f - top.keep[j]) * let[j] * end.opacity;
+      for (size_t j = 0; j < 4; ++j) lets(below.keep[j], end.blend, 1.f - (1.f - top.keep[j]) * let[j] * end.opacity);
     if (top.entity != kNobody && std::ranges::any_of(let, [](float x) { return x != 0; })) below.entity = top.entity;
     levels_.resize(levels_.size() - 1 - masked);
   }
@@ -226,8 +226,13 @@ class PixelWalk {
     Level& at = levels_.back();
     if (bits && p.entity != kNobody) at.entity = p.entity;
     for (size_t j = 0; j < 4; ++j) {
-      if ((bits >> j) & 1) at.keep[j] *= p.keep[j];
+      if ((bits >> j) & 1) lets(at.keep[j], p.blend, p.keep[j]);
     }
+  }
+  // What a point still lets through once something is laid on it that itself lets `k` through.
+  static void lets(float& keep, uint32_t mode, float k) {
+    if (BLEND_SUMS(mode)) keep = std::max(keep - (1.f - k), 0.f);
+    else keep *= k;
   }
 
   std::array<uint8_t, 4> points_;

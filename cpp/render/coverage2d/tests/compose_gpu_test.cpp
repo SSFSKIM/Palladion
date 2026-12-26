@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <set>
 #include <sstream>
 
@@ -104,6 +105,43 @@ std::vector<Input> made() {
     const testing::Scene s = testing::random_scene(seed);
     out.push_back({"groups " + std::to_string(seed), testing::frame_of(s, seed % 2), 1, {uint32_t(s.width), uint32_t(s.height)}, std::cref(paths)});
   }
+  // More draws in a tile than the folds with room of their own take: blends as Illustrator writes them, each shape a
+  // little smaller and on top of the last, under clips, in groups that stay and in ones that vanish, and with a mask.
+  for (const int kind : {0, 1, 2, 3}) {
+    testing::Scene s(90, 70);
+    s.draw(testing::box(-9, -9, 99, 80), {.2f, .4f, .9f, kind == 1 ? .5f : 1.f});
+    for (int g = 0; g < 3; ++g) {
+      if (kind) s.open({.mask = kind == 3 ? MaskKind::Luminance : MaskKind::None, .clipped = g != 1, .isolate = g == 1, .opacity = kind == 2 ? .8f : 1.f},
+                       g != 1 ? testing::poly({{3.f + g, 2.3f}, {88, 9.f + g}, {41.f - g, 68}}) : curve::Path{});
+      for (int k = 0; k < 420; ++k) {
+        const float in = .06f * float(k), x = 20.f * float(g);
+        s.draw(testing::poly({{1 + x + in, 4 + .7f * in}, {70 + .2f * x - in, 11 + in}, {38 + x, 66 - .8f * in}}),
+               {.002f * float(k), .3f + .2f * float(g), .9f - .002f * float(k), kind == 1 && k % 3 ? .04f : 1.f}, k % 97 == 96 && kind == 2 ? BLEND_MULTIPLY : BLEND_NORMAL);
+      }
+      if (kind == 3) {
+        s.masks();
+        for (int k = 0; k < 40; ++k) s.draw(testing::box(5 + .5f * k, 3 + .4f * k, 80 - .3f * k, 66 - .5f * k), {.025f * k, .025f * k, .025f * k, 1});
+      }
+      if (kind) s.close();
+    }
+    out.push_back({"groups, a blend " + std::to_string(kind), testing::frame_of(s), 1, {90, 70}, std::cref(paths)});
+  }
+  {  // loops and arches of one curve, which end at the x or the y that they begin at
+    testing::Scene s(48, 40);
+    s.open({.opacity = .7f});
+    for (int k = 0; k < 720; ++k) {
+      const float x = 18.3f + .009f * k, y = 14.f - .004f * k, turn = float(k % 4) * .5f * float(std::numbers::pi);
+      const auto at = [&](float u, float v) { return curve::Point{x + u * std::cos(turn) - v * std::sin(turn), y + u * std::sin(turn) + v * std::cos(turn)}; };
+      curve::Path p;
+      p.move_to(at(0, 0));
+      if (k % 3) p.cubic_to(at(8, -12), at(-8, -12), at(0, 0));
+      else p.cubic_to(at(.2f, -13), at(.3f, -13), at(0, 0));
+      p.close();
+      s.draw(std::move(p), {.0013f * k, .7f, .9f - .001f * k, .05f});
+    }
+    s.close();
+    out.push_back({"groups, loops of one curve", testing::frame_of(s), 1, {48, 40}, std::cref(paths)});
+  }
   {  // eight levels at once
     testing::Scene s(40, 40);
     s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
@@ -169,13 +207,25 @@ std::vector<Input> made() {
   {  // groups of every blend that cover whole tiles in one colour
     testing::Scene s(60, 50);
     s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
-    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN}) {
+    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_COLOR_DODGE, BLEND_COLOR_BURN,
+                                 BLEND_HARD_LIGHT, BLEND_DIFFERENCE, BLEND_EXCLUSION, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY, BLEND_PLUS_LIGHTER}) {
       s.open({.blend = blend, .opacity = .9f});
-      s.draw(testing::box(-9, -9, 80, 80), {.7f, .1f * blend, .4f, .8f});
-      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .1f * blend, .6f});
+      s.draw(testing::box(-9, -9, 80, 80), {.7f, .05f * blend, .4f, .8f});
+      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .05f * blend, .6f});
       s.close();
     }
     out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
+  {  // alphas that add up over nothing, of draws and groups, in whole tiles and at edges
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 25, 80), {.7f, .3f, .2f, .3f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, .4f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::poly({{3, 4}, {50, 9}, {20, 44}}), {.9f, .5f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.open({.blend = BLEND_PLUS_LIGHTER, .opacity = .6f});
+    s.draw(testing::poly({{9, 2}, {57, 21}, {12, 47}}), {.1f, .8f, .3f, .7f});
+    s.draw(testing::poly({{30, 3}, {56, 33}, {5, 26}}), {.6f, .2f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.close();
+    out.push_back({"groups, alphas that add up", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
   {  // a group that adds light over 3D, and a mask, half of it white, where more draws meet in a pixel than it has fragments
     testing::Scene s(40, 40);
@@ -318,6 +368,7 @@ bool rounds_alike(uint32_t a, uint32_t b) {
 struct Differences {
   uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, makers = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
+  uint64_t roomed = 0;  // Bench's
   uint64_t all() const { return colour + points + records + ids; }
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
@@ -366,6 +417,7 @@ struct Bench {
   bool stepped, alone;
   std::string error;
   std::optional<view3d::TestStore> store;
+  uint64_t roomed = 0;  // runs again for a step's room
 
   Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
@@ -383,6 +435,12 @@ struct Bench {
     Pixels got = run(f, *made.instance, why);
     if (got.layer_words) {
       room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
+    for (int k = 0; k < 3 && (got.rooms[0] || got.rooms[1]); ++k) {
+      room_for_step(f, got.rooms), ++roomed;
       made = graph::instantiate(f.ic), why.clear();
       ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
       got = run(f, *made.instance, why);
@@ -417,6 +475,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   };
   for (const Input& in : made()) one(in);
   if (real) each_real(one);
+  d.roomed = bench.roomed;
   say(name, d, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   return d;
 }
@@ -437,6 +496,36 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// So they do where every step's draws are bounded by what can be seen of them (src/seen.h), and not deep ones alone.
+TEST(CoverageCompose, WhatCannotBeSeenIsLeftOut) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  Arm arm;
+  arm.options = fronted();
+  bin::see_as = bin::See::Always;
+  const Differences diff = against_cpu(*d, "front, what is seen", arm, true);
+  bin::see_as = bin::See::Auto;
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A step that has less room than it takes says how much that is, and is the same picture once it has it.
+TEST(CoverageCompose, AStepIsDrawnAgainWithTheRoomItAskedFor) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no front passes here";
+  Arm arm;
+  arm.options = fronted();
+  bin::see_as = bin::See::Always, bin::rough_always = true;
+  const Differences diff = against_cpu(*d, "front, little room", arm, false);
+  bin::see_as = bin::See::Auto, bin::rough_always = false;
+  EXPECT_EQ(diff.all(), 0u);
+  EXPECT_GT(diff.roomed, 50u);
+  EXPECT_LE(diff.roomed, 2 * diff.fronted);  // once a pool
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -501,7 +590,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
-      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 9);
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 19);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
     if (s.base) step = scene::with_base(std::move(step), *s.base);
@@ -553,7 +642,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
     EXPECT_EQ(wrong, 0u) << first;
     EXPECT_GT(pictures, 60u);
     EXPECT_GT(parts, 0u);
-    EXPECT_GT(by["coverage2d.layers.records"], 0u);
+    if (!front) EXPECT_GT(by["coverage2d.layers.records"], 0u);
     if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));

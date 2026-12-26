@@ -29,6 +29,7 @@ class CpuReuse;
 class LayerStore;
 class OutlineStore;
 class PictureHistory;
+class ProcessorTally;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
@@ -151,6 +152,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
+  std::shared_ptr<coverage2d::ProcessorTally> refused = {};  // not kept but told: one job's, or null
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -223,6 +225,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;
+  std::shared_ptr<coverage2d::ProcessorTally> refused_;
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
