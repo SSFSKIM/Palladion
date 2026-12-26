@@ -252,12 +252,12 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
     if not still.any():
         raise Unfit("nothing holds it")
     from_ = dijkstra(net, indices=np.flatnonzero(still), min_only=True)
-    if not skirt:  # what is called by its name and doesn't lie on it is something else
+    if not skirt:  # what is called by its name and doesn't lie on it is something else, and so is what lies on the body and isn't called so
         c, across = P[F].mean(1), np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
         by, share = Onto(Q, T, .5 * spacing)(c)
         off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c, axis=1)
-        out = ((share[..., None] * N[T[by]]).sum(1) * across).sum(1) > 0  # its inner side faces the other way, and what is under it doesn't
-        gone = gone & (out & (off < .012) | form.apart & (form.wall | ~out))
+        out = ((share[..., None] * N[T[by]]).sum(1) * across).sum(1) > 0
+        gone = gone & (form.wall | (near(c) > .012)) & (out & (off < .012) | form.apart)
     # What hangs over it by itself, a belt's end, a tassel, goes with it: it would stand in the air, led by a leg.
     c, close = P[F].mean(1), np.zeros(len(F), bool)
     if skirt:
