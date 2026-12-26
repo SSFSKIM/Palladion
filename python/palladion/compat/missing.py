@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from .row import Row
 
-_SVG = "a file is read whole: `art = SVGMobject(\"file.svg\")`, and `art[\"id\"]` is its part of that id"
 _VIEW = "a scene's camera has its 3D view as values: `scene.camera.set(azimuth=theta, elevation=90*DEGREES - phi, distance=20)`. "
 _THREE_D_SCENE = (_VIEW + "Use a plain `Scene` for it. 2D objects stay fixed in the frame without being told")
 _MOVED = _VIEW + "`scene.play(scene.camera.animate.set(azimuth=..., elevation=..., distance=...))` moves it, and `.animate.orbit(angle)` turns it"
@@ -25,7 +24,6 @@ _INSET = ("there is no second view of a scene inside its frame. Zoom the whole v
 
 _TOP = {
     "ImageMobjectFromCamera": _INSET,
-    "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
     "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",

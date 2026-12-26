@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "edge.h"
 #include "palladion/render/coverage2d/maps.h"
@@ -31,40 +32,69 @@ double half_at(std::span<const Place> places, double x, double y) {
   }
   return sum / all;
 }
-// The most that it is within `by` of a point: a mean is greatest where the places over some height count the most they can
-// and the others the least.
-double most_near(std::span<const Place> places, double x, double y, double by) {  // `places` by falling softness
-  double sum = 0, all = 0, best = 0;
-  const auto counts = [&](const Place& p, double d) { return 1 / (d * d + 0x1p-20); };
-  for (const Place& p : places) {
-    const double k = counts(p, std::hypot(x - p.x, y - p.y) + by);
-    sum += k * p.half, all += k;
+// The most that it is within `by` of each point of a row, `n` of them from `x` on, `step` apart: a mean is greatest where the
+// places over some height count the most they can and the others the least. In floats, and a little more for them.
+void most_near(std::span<const Place> places, float x, float y, float step, float by, std::span<float> out) {  // `places` by falling softness
+  const size_t n = out.size();
+  std::vector<float> all(places.size() * n + 2 * n);
+  float *const sum = all.data(), *const share = sum + n, *const far = share + n;
+  const auto counts = [](float d) { return 1 / (d * d + 0x1p-20f); };
+  for (size_t p = 0; p < places.size(); ++p) {
+    const float px = float(places[p].x), py = float(places[p].y), half = float(places[p].half);
+    for (size_t i = 0; i < n; ++i) {
+      const float dx = x + float(int(i)) * step - px, d = std::sqrt(dx * dx + (y - py) * (y - py)), k = counts(d + by);
+      far[p * n + i] = d, sum[i] += k * half, share[i] += k;
+    }
   }
-  for (const Place& p : places) {
-    const double d = std::hypot(x - p.x, y - p.y), more = counts(p, std::max(d - by, 0.)) - counts(p, d + by);
-    sum += more * p.half, all += more;
-    best = std::max(best, sum / all);
+  std::ranges::fill(out, 0.f);
+  for (size_t p = 0; p < places.size(); ++p) {
+    const float half = float(places[p].half);
+    for (size_t i = 0; i < n; ++i) {
+      const float d = far[p * n + i], near = d > by ? d - by : 0, more = counts(near) - counts(d + by);
+      sum[i] += more * half, share[i] += more;
+      const float mean = sum[i] / share[i];
+      out[i] = out[i] > mean ? out[i] : mean;
+    }
   }
-  return best;
+  for (float& r : out) r = r * 1.00001f + .01f;
 }
 
-// A contour's pieces, those left out that a soft edge does not show: a chord's points lie within a hundredth of the softness
-// of it, whose own ends then differ by less.
-void simplify(std::span<const Segment> from, std::span<const Place> places, double half, std::vector<Segment>& out) {
+int below(double v) { return int(v) - (v < int(v)); }  // floor, of what an int holds
+
+// The shortest way from one colour to another across an edge, as a share of its softness: 1 without colours of its own.
+double shortest(const scene::EdgeUse& e) {
+  double out = 1;
+  if (e.stops)
+    for (size_t i = 1; i < e.stops->stops.size(); ++i)
+      if (const auto &a = e.stops->stops[i - 1], &b = e.stops->stops[i]; a.color != b.color) out = std::min(out, (b.place - a.place) * (e.to - e.from));
+  return out;
+}
+
+// How far from its outline an edge's pieces may lie: by a hundredth of the way between two colours, where that is more than
+// the tenth of a pixel that a hard edge's may.
+double slack_of(double half, double way) { return std::max(.02 * half * way, std::min(.02 * half, .1)); }
+
+// A contour's pieces, those left out that a soft edge does not show: a chord's points lie within the slack of it, whose own
+// ends then differ by less.
+void simplify(std::span<const Segment> from, std::span<const Place> places, double half, double way, std::vector<Segment>& out) {
   constexpr size_t kAhead = 24;
-  const auto slack = [&](double x, double y) { return .02 * (places.empty() ? half : half_at(places, x, y)); };
+  std::vector<double> slack(from.size() + 1, slack_of(half, way));  // where each piece begins, and where the last ends
+  if (!places.empty()) {
+    for (size_t i = 0; i < from.size(); ++i) slack[i] = slack_of(half_at(places, from[i].x0, from[i].y0), way);
+    slack.back() = slack_of(half_at(places, from.back().x1, from.back().y1), way);
+  }
   for (size_t i = 0; i < from.size();) {
     const double x = from[i].x0, y = from[i].y0;
-    double least = slack(x, y);
+    double least = slack[i];
     size_t next = i + 1;  // one past the last piece that the chord takes
     if (least > .05)
       for (size_t j = i + 1; j < std::min(from.size(), i + kAhead); ++j) {
-        least = std::min({least, slack(from[j].x0, from[j].y0), slack(from[j].x1, from[j].y1)});
-        const double ex = from[j].x1 - x, ey = from[j].y1 - y, l = ex * ex + ey * ey;
+        least = std::min({least, slack[j], slack[j + 1]});
+        const double ex = from[j].x1 - x, ey = from[j].y1 - y, l = ex * ex + ey * ey, per = l > 0 ? 1 / l : 0;
         bool fits = least > .05;
         for (size_t k = i + 1; fits && k <= j; ++k) {
-          const double vx = from[k].x0 - x, vy = from[k].y0 - y, t = l > 0 ? std::clamp((vx * ex + vy * ey) / l, 0., 1.) : 0;
-          fits = std::hypot(vx - t * ex, vy - t * ey) <= least;
+          const double vx = from[k].x0 - x, vy = from[k].y0 - y, t = std::clamp((vx * ex + vy * ey) * per, 0., 1.), dx = vx - t * ex, dy = vy - t * ey;
+          fits = dx * dx + dy * dy <= least * least;
         }
         if (!fits) break;
         next = j + 1;
@@ -127,11 +157,24 @@ std::vector<std::vector<Segment>> oriented(std::vector<std::vector<Segment>> of,
   return made;
 }
 
-double far_from(const Segment& s, double x, double y) {
-  const double ex = double(s.x1) - s.x0, ey = double(s.y1) - s.y0, vx = x - s.x0, vy = y - s.y0;
-  const double t = std::clamp((vx * ex + vy * ey) / (ex * ex + ey * ey), 0., 1.);
-  return std::hypot(vx - t * ex, vy - t * ey);
-}
+// What lies within `by` of a piece, row by row: the disc about each end, and the strip between them.
+struct Near {
+  double x0, y0, x1, y1, by, ex, ey, wide = 0, slope = 0;  // the strip's sides cross a row `wide` left and right of the piece's line
+  Near(const Segment& s, double by_) : x0(s.x0), y0(s.y0), x1(s.x1), y1(s.y1), by(by_), ex(x1 - x0), ey(y1 - y0) {
+    if (ey != 0) slope = ex / ey, wide = by * std::sqrt(ex * ex + ey * ey) / std::fabs(ey);
+  }
+  std::array<double, 2> on(double y) const {
+    double lo = INFINITY, hi = -INFINITY;
+    for (const auto& [cx, cy] : {std::pair{x0, y0}, std::pair{x1, y1}})
+      if (const double rest = by * by - (y - cy) * (y - cy); rest >= 0) lo = std::min(lo, cx - std::sqrt(rest)), hi = std::max(hi, cx + std::sqrt(rest));
+    if (ey != 0)
+      for (const double side : {-wide, wide}) {  // where the row meets that side of the strip, if it does between its ends
+        const double x = x0 + (y - y0) * slope + side, along = ((x - x0) * ex + (y - y0) * ey) / (ex * ex + ey * ey);
+        if (along >= 0 && along <= 1) lo = std::min(lo, x), hi = std::max(hi, x);
+      }
+    return {lo, hi};
+  }
+};
 }  // namespace
 
 bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, SoftStore& store,
@@ -172,13 +215,13 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   const curve::Bounds view{-beside, -beside, float(width) + beside, float(height) + beside};
   std::vector<uint32_t> starts;
   std::vector<Segment> lines, pieces;
-  const double least = places.empty() ? half : places.back().half;
-  curve::flatten(curve::Path::from(verbs, points), {}, float(std::clamp(.01 * least, .03, double(curve::kMaxDeviceTolerance))), lines, {nullptr, &view, &starts});
+  const double least = places.empty() ? half : places.back().half, way = shortest(e);
+  curve::flatten(curve::Path::from(verbs, points), {}, float(std::clamp(.5 * slack_of(least, way), .03, double(curve::kMaxDeviceTolerance))), lines, {nullptr, &view, &starts});
   std::vector<std::vector<Segment>> contours;
   for (size_t k = 0; k < starts.size(); ++k) {
     const size_t from = starts[k], end = k + 1 < starts.size() ? starts[k + 1] : lines.size();
     if (from == end) continue;
-    simplify(std::span(lines).subspan(from, end - from), places, half, contours.emplace_back());
+    simplify(std::span(lines).subspan(from, end - from), places, half, way, contours.emplace_back());
     if (contours.back().empty()) contours.pop_back();
   }
   for (const auto& c : oriented(std::move(contours), d.fill_rule == schema::FillRule::EvenOdd)) pieces.insert(pieces.end(), c.begin(), c.end());
@@ -212,23 +255,47 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   const size_t cells = size_t(columns) * rows;
   const double by = .7072 * cell + 1;  // from its middle to all that a cell's pixels ask for
   const auto middle = [&](int c, float offset) { return float(c * cell + cell / 2) + offset; };
-  std::vector<float> reach(cells, float(most));
-  if (!places.empty())
-    for (int cy = 0; cy < rows; ++cy)
-      for (int cx = 0; cx < columns; ++cx)
-        reach[size_t(cy) * columns + cx] = float(std::max(most_near(places, middle(x0 + cx, 0), middle(y0 + cy, 0), by), double(EDGE_LEAST)));
+  std::vector<float> reach;  // squared, where it is not the same everywhere
+  if (!places.empty()) {
+    reach.resize(cells);
+    for (int cy = 0; cy < rows; ++cy) {
+      const std::span<float> row = std::span(reach).subspan(size_t(cy) * columns, size_t(columns));
+      most_near(places, middle(x0, 0), middle(y0 + cy, 0), float(cell), float(by), row);
+      for (float& r : row) r = std::max(r, EDGE_LEAST) + float(by), r *= r;
+    }
+  }
 
-  std::vector<std::vector<uint32_t>> in(cells);
+  // Each piece with each cell that it is near enough to, the pieces in their order.
+  std::vector<std::array<uint32_t, 2>> near;
+  size_t found = 0;
+  const double per_cell = 1. / cell;
+  std::vector<uint32_t> counts(cells);
   std::vector<int> turns(size_t(columns + 1) * rows);  // what the winding gains from a cell to the next
   for (uint32_t i = 0; i < pieces.size(); ++i) {
     const Segment& s = pieces[i];
-    const auto first = [&](double lo, int from) { return std::max(int(std::floor((lo - most - by) / cell)) - from, 0); };
-    const auto last = [&](double hi, int from, int n) { return std::min(int(std::floor((hi + most + by) / cell)) - from, n - 1); };
-    for (int cy = first(std::min(s.y0, s.y1), y0); cy <= last(std::max(s.y0, s.y1), y0, rows); ++cy)
-      for (int cx = first(std::min(s.x0, s.x1), x0); cx <= last(std::max(s.x0, s.x1), x0, columns); ++cx) {
-        const size_t at = size_t(cy) * columns + cx;
-        if (far_from(s, middle(x0 + cx, 0), middle(y0 + cy, 0)) <= reach[at] + by) in[at].push_back(i);
+    const Near about(s, most + by);
+    const auto first = [&](double lo, int from) { return std::max(-below((cell / 2 - lo) * per_cell) - from, 0); };
+    const auto last = [&](double hi, int from, int n) { return std::min(below((hi - cell / 2) * per_cell) - from, n - 1); };
+    const double per = 1 / (about.ex * about.ex + about.ey * about.ey);
+    for (int cy = first(std::min(about.y0, about.y1) - about.by, y0), end = last(std::max(about.y0, about.y1) + about.by, y0, rows); cy <= end; ++cy) {
+      const double my = middle(y0 + cy, 0);
+      const auto [lo, hi] = about.on(my);
+      if (!(lo <= hi)) continue;
+      const int from = first(lo, x0), to_ = last(hi, x0, columns);
+      if (from > to_) continue;
+      if (near.size() < found + size_t(columns)) near.resize(2 * near.size() + size_t(columns));
+      const uint32_t row = uint32_t(cy) * uint32_t(columns);
+      for (int cx = from; cx <= to_; ++cx) {
+        const uint32_t at = row + uint32_t(cx);
+        bool is = true;
+        if (!reach.empty()) {
+          const double vx = middle(x0 + cx, 0) - about.x0, vy = my - about.y0, t = std::clamp((vx * about.ex + vy * about.ey) * per, 0., 1.);
+          const double dx = vx - t * about.ex, dy = vy - t * about.ey;
+          is = dx * dx + dy * dy <= reach[at];
+        }
+        near[found] = {at, i}, found += is, counts[at] += is;
       }
+    }
     // The side of the cells' middles, by the arithmetic of the kernel, along each row that the piece crosses.
     const float ex = s.x1 - s.x0, ey = s.y1 - s.y0;
     const auto side = [&](int cx, float my) { return ex * (my - s.y0) - ey * (middle(x0 + cx, EDGE_MIDDLE_X) - s.x0) > 0.f; };
@@ -255,17 +322,18 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
       const size_t at = size_t(cy) * columns + cx;
       turn += turns[size_t(cy) * (columns + 1) + cx];
       w[EDGE_HEADER + 2 * at] = listed;
-      w[EDGE_HEADER + 2 * at + 1] = uint32_t(in[at].size()) << 8 | uint32_t(std::clamp(turn, -128, 127) + 128);
-      listed += uint32_t(in[at].size());
-      if (!in[at].empty() || inside(turn)) shows = {std::min(shows[0], cx), std::min(shows[1], cy), std::max(shows[2], cx), std::max(shows[3], cy)};
+      w[EDGE_HEADER + 2 * at + 1] = counts[at] << 8 | uint32_t(std::clamp(turn, -128, 127) + 128);
+      if (counts[at] || inside(turn)) shows = {std::min(shows[0], cx), std::min(shows[1], cy), std::max(shows[2], cx), std::max(shows[3], cy)};
+      listed += std::exchange(counts[at], listed);  // from here on, where the cell's next piece goes
     }
   if (shows[2] < 0) {
     if (w[EDGE_GRAIN]) to.pictures.pop_back();
     return false;
   }
   w.reserve(w.size() + listed + 4 * (pieces.size() + places.size() + 1));
-  for (const auto& l : in) w.insert(w.end(), l.begin(), l.end());
-  w.resize((w.size() + 3) / 4 * 4);
+  const size_t list = w.size();
+  w.resize((list + listed + 3) / 4 * 4);
+  for (size_t k = 0; k < found; ++k) w[list + counts[near[k][0]]++] = near[k][1];
   w[EDGE_PIECES] = uint32_t(w.size());
   for (const Segment& s : pieces) w.insert(w.end(), {word(s.x0), word(s.y0), word(s.x1), word(s.y1)});
   w[EDGE_PLACES] = uint32_t(w.size()), w[EDGE_COUNT] = uint32_t(places.size());

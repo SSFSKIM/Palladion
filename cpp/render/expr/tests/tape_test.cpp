@@ -3,6 +3,7 @@
 // the same tapes on the interpreter kernel.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -71,6 +72,27 @@ TEST(Tape, ReferenceExpressionsWithinS5Tolerance) {
     EXPECT_TRUE(c.ok()) << e.id << " " << e.name << ": " << c.json();
     EXPECT_GT(c.pos_checked, 0) << e.id;
     std::printf("%s tape %u instr %u regs %s\n", e.id.c_str(), r.tape.instructions, r.tape.registers, c.json().c_str());
+  }
+}
+
+TEST(Tape, ManyPlacesAtOnceAreTheSameToTheBit) {
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto pts = pe::testing::sample_points(e);
+    std::string err;
+    const auto l = lower(e.graph, e.outputs, e.params, err);
+    ASSERT_TRUE(l) << err;
+    auto t = compile_tape(*l, err);
+    ASSERT_TRUE(t) << err;
+    put_samples(t->words, t->headers(), *l);
+    const std::vector<float> leaves(l->leaf_count, static_cast<float>(e.time));
+    TapePlaces u, v;
+    for (std::size_t i = 0; i < kTapePlaces; ++i) u[i] = float(pts[i % pts.size()][0]), v[i] = float(pts[i % pts.size()][1]);
+    const auto all = run_tape_over(t->words, u, v, leaves);
+    for (std::size_t i = 0; i < kTapePlaces; ++i) {
+      const auto p = run_tape(t->words, u[i], v[i], leaves).p;
+      for (std::size_t a = 0; a < 3; ++a)
+        EXPECT_TRUE(std::bit_cast<std::uint32_t>(all[a][i]) == std::bit_cast<std::uint32_t>(p[a]) || (std::isnan(all[a][i]) && std::isnan(p[a]))) << e.id << " " << i << " " << a << ": " << all[a][i] << " " << p[a];
+    }
   }
 }
 

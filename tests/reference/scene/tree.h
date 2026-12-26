@@ -17,12 +17,14 @@ struct Triangle {
   std::uint32_t node = 0, index = 0;  // whose, by the package's node, and which of its triangles
 };
 
-/// Where a ray meets a triangle: its distance, and the weights of the corners b and c.
+/// Where a ray meets a triangle: its distance, and the weights of the corners b and c. Or a face that a stage's cutter left.
 struct Meeting {
   double at = std::numeric_limits<double>::infinity();
   const Triangle* triangle = nullptr;
   std::uint32_t body = 0;  // of a stage
   double b = 0, c = 0;
+  int cutter = -1;  // of a stage, and then no triangle; where in the world the face is met, and its normal towards the cutter
+  Vec on, normal;
 };
 
 class Tree {

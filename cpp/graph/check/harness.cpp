@@ -61,13 +61,17 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
     const auto& y = std::get<gpu::ComputePipelineDesc>(b);
     return x->module->id == y.module->id && x->entry == y.entry;
   }
+  if (const auto* x = std::get_if<gpu::TilePipelineDesc>(&a)) {
+    const auto& y = std::get<gpu::TilePipelineDesc>(b);
+    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples;
+  }
   const auto& x = std::get<gpu::RenderPipelineDesc>(a);
   const auto& y = std::get<gpu::RenderPipelineDesc>(b);
   const auto target = [](const gpu::ColorTargetDesc& c) { return std::tie(c.format, c.blend, c.src, c.dst, c.writeMask); };
   return x.module->id == y.module->id && x.vertex == y.vertex && x.fragment == y.fragment &&
          std::equal(x.colors.begin(), x.colors.end(), y.colors.begin(), y.colors.end(),
                     [&](const auto& c, const auto& e) { return target(c) == target(e); }) &&
-         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples && x.depthBias == y.depthBias && x.depthSlope == y.depthSlope;
 }
 }  // namespace
 
@@ -89,7 +93,7 @@ std::vector<RepeatedPipeline> repeated_pipelines(const RegistrySnapshot& registr
     std::visit(
         [&](const auto& x) {
           using T = std::decay_t<decltype(x)>;
-          if constexpr (std::is_same_v<T, gpu::ComputePipelineDesc>)
+          if constexpr (!std::is_same_v<T, gpu::RenderPipelineDesc>)
             out.push_back({it->first, owner, x.module->id, x.entry});
           else
             out.push_back({it->first, owner, x.module->id, x.vertex + "/" + x.fragment});

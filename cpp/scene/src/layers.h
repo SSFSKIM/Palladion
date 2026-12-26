@@ -37,6 +37,7 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  std::vector<StillTimes> groups;  // by Impl::grouped, when its fading changes or whether its mask is shown
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
     StillTimes content, size;
@@ -75,6 +76,29 @@ class SharedLayers {
   std::uint64_t clock_ = 0;
 };
 
+/// The frames about the one asked over which nothing changes, kept until a frame past them asks.
+struct Held {
+  Stretch frames;
+  std::int64_t asked = 0;  // of a stretch that is empty
+  bool known = false;
+  const Stretch& about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame);
+};
+
+/// Which of a scene's cards show for long enough what they show that a picture of it is kept (Card::still).
+class StillCards {
+ public:
+  explicit StillCards(const OpenedScene::Impl& o) : o_(o) {}
+  /// The shutter of the frames to come: said before the first.
+  void under(const eval::Shutter& shutter);
+  bool still(std::size_t k, std::int64_t frame);  // of the k-th of Impl::card_roots
+  std::size_t bytes() const { return sizeof *this + held_.capacity() * sizeof(Held); }
+
+ private:
+  const OpenedScene::Impl& o_;
+  eval::Shutter shutter_;
+  std::vector<Held> held_;
+};
+
 /// The rule, for one worker's frames.
 class LayerRule {
  public:
@@ -87,9 +111,6 @@ class LayerRule {
   /// The shutter of the frames to come: said before the first.
   void under(const eval::Shutter& shutter);
   std::size_t bytes() const;
-
-  /// Card::still, of the k-th of Impl::card_roots.
-  bool still_card(std::size_t k, std::int64_t frame);
 
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
@@ -107,13 +128,7 @@ class LayerRule {
                                                   std::span<const Listed> listed, const Scene& sc, std::int64_t frame, bool check);
 
  private:
-  /// The frames about the one asked over which nothing changes, kept until a frame past them asks.
-  struct Held {
-    Stretch frames;
-    std::int64_t asked = 0;  // of a stretch that is empty
-    bool known = false;
-  };
-  const Stretch& about(const StillTimes& times, Held& held, std::int64_t frame);
+  const Stretch& about(const StillTimes& times, Held& held, std::int64_t frame) { return held.about(times, shutter_, frame); }
   /// The space that the draws are still in, the lowest node above them that moves, and for how long; none: drawn.
   struct Standing {
     std::int32_t space = -1;
@@ -130,12 +145,16 @@ class LayerRule {
     bool in_view = false;  // it is Draw2::width_in_view
     double size = 1;
   };
+  /// What a node draws covers this of the space that `m` takes its own to, a blurred picture by what it is of.
+  std::array<double, 4> covered(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const;
   /// `alone`: `nodes` are all of the layer in the world `space`, whose own groups alone count.
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
   /// Those that are held for `key`, else made (LayerRule::pictures's arguments).
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
   /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// Whether any of them, or a group that holds one, adds its light to what lies below.
+  bool adds(std::span<const Listed> nodes, const OverlayStep& step) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
@@ -149,7 +168,7 @@ class LayerRule {
   const LayerTimes& times_;
   SharedLayers& shared_;
   eval::Shutter shutter_;
-  std::vector<Held> links_, sizes_, cards_;
+  std::vector<Held> links_, sizes_, groups_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {

@@ -9,7 +9,9 @@ lamp, a sky, a sun with a width, one bounce off a matte surface and off rough me
 One small scene: a floor, two boxes, a leaning plate in the air and a thin post, grey. The cases are each kind of
 light with `--surface matte` (base / pi) and `--surface mirror` (GGX, one bounce, F = 1), which pbrt has as its
 `diffuse` and its `conductor` of reflectance 1. What the engine's own definition adds to these is not pbrt's to check
-(the plan's question 4). pbrt is built in binary64. Radiance before exposure and look is compared, in linear light.
+(the plan's question 4). With `--all` the scene's surfaces throw their light on one another, too, over as many bounces as it
+takes (the light page's "All the light"; `pld-exact-frame --light all`): the same cases by the names CASE-all.
+pbrt is built in binary64. Radiance before exposure and look is compared, in linear light.
 """
 import argparse
 import json
@@ -31,6 +33,11 @@ ROUGH = {"floor": .5, "tall": .35, "low": .7, "plate": .25, "post": .5}
 LAMPS = ("panel", "panel_two_sided", "sky", "sun", "sharp_sun")
 SURFACES = ("matte", "mirror")
 RUNS, SAMPLES = 8, 4096
+BOUNCES = 200  # of light on its way, with --all: 0.8 to the 200th is nothing, and metal that takes nothing is soon left
+
+
+def case(lamp, surface, every):
+    return f"{lamp}-{surface}{'-all' if every else ''}"
 
 PANEL = dict(at=(-1.6, -.4, 3.4), turn=.45, size=(1.8, .7), power=400.0)  # turned about X
 SKY = dict(over=(.35, .55, 1.0), horizon=(.9, .8, .7), ground=(.2, .15, .1))
@@ -157,6 +164,9 @@ def read_pfm(path):
     return a[::-1].astype(np.float64)
 
 
+BLACK = 'Material "diffuse" "rgb reflectance" [0 0 0]\n'  # a lamp of ours is no thing that throws light back
+
+
 def lamp_text(lamp, directory):
     if lamp.startswith("panel"):
         w, h = PANEL["size"]
@@ -164,7 +174,7 @@ def lamp_text(lamp, directory):
         p = turned([(-w / 2, -h / 2, 0), (w / 2, -h / 2, 0), (w / 2, h / 2, 0), (-w / 2, h / 2, 0)], PANEL["turn"], "x", PANEL["at"])
         light = PANEL["power"] / (math.pi * w * h * sides)
         # In front of it is its local -Z: the corners run against the clock as seen from there.
-        return (f'AttributeBegin\nAreaLightSource "diffuse" "rgb L" [{numbers([light] * 3)}] "bool twosided" {str(sides == 2).lower()}\n'
+        return (f'AttributeBegin\n{BLACK}AreaLightSource "diffuse" "rgb L" [{numbers([light] * 3)}] "bool twosided" {str(sides == 2).lower()}\n'
                 f'Shape "trianglemesh" "point3 P" [{numbers(p)}] "integer indices" [0 2 1 0 3 2]\nAttributeEnd\n')
     if lamp == "sky":
         if not (directory / "sky.pfm").exists():
@@ -176,17 +186,17 @@ def lamp_text(lamp, directory):
     at = np.array(normal(SUN_FROM)) * d
     light = SUN_LUX / (math.pi * math.sin(half) ** 2)
     c = [*m[:, 0], 0, *m[:, 1], 0, *m[:, 2], 0, *at, 1]
-    return (f'AttributeBegin\nConcatTransform [{numbers(c)}]\nAreaLightSource "diffuse" "rgb L" [{numbers([light] * 3)}] "bool twosided" true\n'
+    return (f'AttributeBegin\n{BLACK}ConcatTransform [{numbers(c)}]\nAreaLightSource "diffuse" "rgb L" [{numbers([light] * 3)}] "bool twosided" true\n'
             f'Shape "disk" "float radius" {d * math.tan(half)!r}\nAttributeEnd\n')
 
 
-def pbrt_text(lamp, surface, directory):
+def pbrt_text(lamp, surface, directory, every):
     material = {"matte": lambda n: f'Material "diffuse" "rgb reflectance" [{numbers([GREY[n]] * 3)}]\n',
                 "mirror": lambda n: 'Material "conductor" "rgb reflectance" [1 1 1] "bool remaproughness" false '
                                     f'"float roughness" {max(ROUGH[n] ** 2, .002)!r}\n'}[surface]
     # pbrt is left-handed: the picture of a right-handed world is turned over by the first line.
     text = [f'Scale -1 1 1\nLookAt {numbers(EYE)}  {numbers(LOOK)}  0 0 1\nCamera "perspective" "float fov" {math.degrees(FOV)!r}\n'
-            'Sampler "independent" "integer pixelsamples" 1\nIntegrator "path" "integer maxdepth" 1\n'
+            f'Sampler "independent" "integer pixelsamples" 1\nIntegrator "path" "integer maxdepth" {BOUNCES if every else 1}\n'
             'PixelFilter "box" "float xradius" .5 "float yradius" .5\n'
             f'Film "rgb" "integer xresolution" {WIDTH} "integer yresolution" {HEIGHT} "string filename" "x.pfm" '
             '"string sensor" "cie1931" "bool savefp16" false\nWorldBegin\n', lamp_text(lamp, directory)]
@@ -208,7 +218,7 @@ def measure_text(kind):
             f'WorldBegin\n{MEASURE[kind]}')
 
 
-def write(directory, packages=True):
+def write(directory, packages=True, every=False):
     directory.mkdir(parents=True, exist_ok=True)
     write_pfm(directory / "one.pfm", np.ones((64, 64, 3)))
     for kind in MEASURE:
@@ -217,10 +227,10 @@ def write(directory, packages=True):
         if packages:
             package(lamp, directory / f"{lamp}.pldn")
         for surface in SURFACES:
-            (directory / f"{lamp}-{surface}.pbrt").write_text(pbrt_text(lamp, surface, directory))
+            (directory / f"{case(lamp, surface, every)}.pbrt").write_text(pbrt_text(lamp, surface, directory, every))
 
 
-def draw(directory, pbrt, threads):
+def draw(directory, pbrt, threads, every=False):
     def go(scene, out, spp, seed):
         subprocess.run([pbrt, "--quiet", "--nthreads", str(threads), "--spp", str(spp), "--seed", str(seed), "--outfile", out, scene], cwd=directory,
                        check=True)
@@ -229,9 +239,9 @@ def draw(directory, pbrt, threads):
     for lamp in LAMPS:
         for surface in SURFACES:
             for run in range(RUNS):
-                out = f"{lamp}-{surface}.{run}.pfm"
+                out = f"{case(lamp, surface, every)}.{run}.pfm"
                 if not (directory / out).exists():
-                    go(f"{lamp}-{surface}.pbrt", out, SAMPLES, run + 1)
+                    go(f"{case(lamp, surface, every)}.pbrt", out, SAMPLES, run + 1)
             print(lamp, surface, flush=True)
 
 
@@ -246,9 +256,9 @@ def scale_error(directory, lamp):
     return one.std(ddof=1) / math.sqrt(one.size) / one.mean()
 
 
-def theirs(directory, lamp, surface):
+def theirs(directory, lamp, surface, every):
     one = scale_picture(directory, lamp)
-    runs = np.stack([read_pfm(directory / f"{lamp}-{surface}.{k}.pfm") for k in range(RUNS)]) / one.mean((0, 1))
+    runs = np.stack([read_pfm(directory / f"{case(lamp, surface, every)}.{k}.pfm") for k in range(RUNS)]) / one.mean((0, 1))
     return runs.mean(0), runs.std(0, ddof=1) / math.sqrt(RUNS)
 
 
@@ -270,14 +280,14 @@ def lamp_seen(lamp):
     return seen
 
 
-def judge(directory, exact_root):
+def judge(directory, exact_root, every=False):
     """Per case: the pictures' whole light, and how far apart their pixels are in units of both errors together."""
     rows = []
     for lamp in LAMPS:
         kept = ~lamp_seen(lamp)
         for surface in SURFACES:
-            a, ae = theirs(directory, lamp, surface)
-            b, be = (read_f32(exact_root / f"{lamp}-{surface}" / f).reshape(a.shape)
+            a, ae = theirs(directory, lamp, surface, every)
+            b, be = (read_f32(exact_root / case(lamp, surface, every) / f).reshape(a.shape)
                      for f in ("radiance.f32", "radiance_error.f32"))
             a, ae, b, be = a[kept], ae[kept], b[kept], be[kept]
             error = np.hypot(ae, be)
@@ -287,12 +297,12 @@ def judge(directory, exact_root):
             # The scene is grey and a sample's three components come from the same paths: their errors add. The scale is
             # one number for all pixels.
             light_error = np.hypot(np.sqrt((error.sum(-1) ** 2).sum()) / a.sum(), scale_error(directory, lamp))
-            row = dict(case=f"{lamp}-{surface}", pixels=int(kept.sum()), light=float(b.sum() / a.sum() - 1), light_error=float(light_error),
+            row = dict(case=case(lamp, surface, every), pixels=int(kept.sum()), light=float(b.sum() / a.sum() - 1), light_error=float(light_error),
                        over3=float((apart[lit] > 3).mean()), over6=float((apart[lit] > 6).mean()), worst=float(apart.max()),
                        error=float((error[lit] / np.maximum(b[lit], floor)).mean()))
             rows.append(row)
             print(f"| {row['case']} | {row['light']:+.4%} ± {row['light_error']:.4%} | {row['error']:.2%} | {row['over3']:.2%} | {row['over6']:.3%} | {row['worst']:.1f} |")
-    (directory / "judged.json").write_text(json.dumps(rows, indent=1) + "\n")
+    (directory / f"judged{'-all' if every else ''}.json").write_text(json.dumps(rows, indent=1) + "\n")
 
 
 def main():
@@ -303,14 +313,15 @@ def main():
     p.add_argument("--pbrt", type=Path)
     p.add_argument("--threads", type=int, default=24)
     p.add_argument("--no-packages", action="store_true")
+    p.add_argument("--all", action="store_true", help="all the light, over every bounce")
     a = p.parse_args()
     a.directory = a.directory.resolve()
     if a.what == "write":
-        write(a.directory, not a.no_packages)
+        write(a.directory, not a.no_packages, a.all)
     elif a.what == "pbrt":
-        draw(a.directory, a.pbrt.resolve(), a.threads)
+        draw(a.directory, a.pbrt.resolve(), a.threads, a.all)
     else:
-        judge(a.directory, a.exact.resolve())
+        judge(a.directory, a.exact.resolve(), a.all)
 
 
 if __name__ == "__main__":

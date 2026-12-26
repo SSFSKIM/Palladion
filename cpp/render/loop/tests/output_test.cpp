@@ -329,6 +329,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void draw(gpu::Pipeline*, const void*, std::uint32_t, U, U) override { ++indirect; }
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
+  void tile(gpu::Pipeline*, const void*, std::uint32_t) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}

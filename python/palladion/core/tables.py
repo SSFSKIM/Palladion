@@ -65,12 +65,12 @@ class ColumnTarget:
 
 
 def _frozen(values, width: int | None, what: str) -> np.ndarray:
-    """The numbers of a column, a row each, 32 bits where the author's have 32 or fewer: a copy that nobody changes."""
+    """The numbers of a column, a row each, in 16 or 32 bits where those hold the author's: a copy that nobody changes."""
     a = np.asarray(values)
     if a.dtype.kind not in "biuf":
         raise TypeError(f"{what} holds {a.dtype}, not numbers")
-    a = np.array(a, dtype=np.float32 if a.dtype in (np.float32, np.float16, np.uint8, np.int8, np.uint16, np.int16, np.bool_)
-                 else np.float64, order="C")
+    a = np.array(a, dtype=np.float16 if a.dtype in (np.float16, np.uint8, np.int8, np.bool_) else
+                 np.float32 if a.dtype in (np.float32, np.uint16, np.int16) else np.float64, order="C")
     if a.ndim == 1 and width in (None, 1):
         a = a.reshape(-1, 1)
     if a.ndim != 2 or (width is not None and a.shape[1] != width):
@@ -247,19 +247,19 @@ def _write_copies(emitter, n: Copies) -> tuple[int, int]:
     return n.KIND, fb.CopiesEnd(b)
 
 
-def write(emitter, n: Table | Copies) -> tuple[int, int]:
-    """The kind of a Table or of a Copies, by the scene's emitter."""
-    if isinstance(n, Copies):
-        return _write_copies(emitter, n)
+def _row_list(emitter, a: np.ndarray) -> int:
+    return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, a)], fb.RowListEnd))
+
+
+def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
+    """What a Table and a SampledField write of their columns and samples."""
     b = emitter.b
     names = [c.name for c in n.columns]
 
     def data(a: np.ndarray) -> int:
-        add = fb.ColumnDataAddSingles if a.dtype == np.float32 else fb.ColumnDataAddDoubles
+        add = {np.dtype(np.float16): fb.ColumnDataAddHalves, np.dtype(np.float32): fb.ColumnDataAddSingles}.get(a.dtype, fb.ColumnDataAddDoubles)
+        a = a.view(np.uint16) if a.dtype == np.float16 else a
         return emitter.resource(emitter._flat_resource(fb.ColumnDataStart, [(add, a.reshape(-1))], fb.ColumnDataEnd))
-
-    def rows(a: np.ndarray) -> int:
-        return emitter.resource(emitter._flat_resource(fb.RowListStart, [(fb.RowListAddRows, a)], fb.RowListEnd))
 
     columns = []
     for c in n.columns:
@@ -283,7 +283,7 @@ def write(emitter, n: Table | Copies) -> tuple[int, int]:
         columns.append(fb.ColumnEnd(b))
     samples = []
     for s in n.samples:
-        there = None if s.rows is None else rows(s.rows)
+        there = None if s.rows is None else _row_list(emitter, s.rows)
         held = [data(s.values[c.name]) for c in n.columns if c.name in s.values]
         fb.TableSamplesStartValuesVector(b, len(held))
         for r in reversed(held):
@@ -295,9 +295,18 @@ def write(emitter, n: Table | Copies) -> tuple[int, int]:
         fb.TableSamplesAddValues(b, values)
         fb.TableSamplesAddCount(b, s.count)
         samples.append(fb.TableSamplesEnd(b))
+    return columns, samples
+
+
+def write(emitter, n: Table | Copies) -> tuple[int, int]:
+    """The kind of a Table or of a Copies, by the scene's emitter."""
+    if isinstance(n, Copies):
+        return _write_copies(emitter, n)
+    b = emitter.b
+    columns, samples = columns_and_samples(emitter, n)
     columns = emitter.vector(fb.TableStartColumnsVector, columns)
     samples = emitter.vector(fb.TableStartSamplesVector, samples)
-    numbers = None if n.numbers is None else rows(n.numbers)
+    numbers = None if n.numbers is None else _row_list(emitter, n.numbers)
     along = None if n.along is None else emitter.expr_ref((n.along,))
     fb.TableStart(b)
     fb.TableAddRows(b, n.rows)

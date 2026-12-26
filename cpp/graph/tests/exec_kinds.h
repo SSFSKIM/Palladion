@@ -79,7 +79,8 @@ void register_test_forms(Registry& r, bool lies_as_inputs = false);
 ///   t.window           stage 6: `in`, and `frames`, a list port that reads other frames (a window of k: offsets -k..k
 ///                      but 0); `strength`
 ///   t.stack            stage 6: `layers`, a list: per step, its element added into the output (an accumulator)
-void register_exec_kinds(Registry& r);
+/// Those whose names end in _shared have `shared` as their reuse.
+void register_exec_kinds(Registry& r, Reuse shared = Reuse::Shared);
 
 /// The test hook t.sneaky's fragment reads: when it points at a table holding any capacity, the fragment adds a pass.
 extern CapacityTable* sneaky_table;

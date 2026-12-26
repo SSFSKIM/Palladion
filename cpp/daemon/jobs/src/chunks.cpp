@@ -487,7 +487,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   PlannedFiles files(*plan, parts, shelf, [&] { return makes_room(q, start); });
   ChunkCounts counts;
   try {
-    counts = path.draw_planned(files);
+    counts = path.draw_planned(files, d);
   } catch (const LoopRefusal& e) {
     // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
     const bool shorter = e.of_bits && drawn.may_shorten;

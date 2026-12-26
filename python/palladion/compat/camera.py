@@ -23,9 +23,9 @@ def _view(phi=None, theta=None, gamma=None, zoom=None, focal_distance=None, fram
         out.append(f"azimuth={_angle(float(theta))}")
     if phi is not None:
         out.append(f"elevation={_angle(math.pi / 2 - float(phi))}")
-    left = [n for n, v in (("gamma", gamma), ("focal_distance", focal_distance)) if v]
-    return ", ".join(out), (f" ({' and '.join(left)} has no counterpart: the camera stands upright, and `fov=` says how strong "
-                            "its perspective is)" if left else "")
+    if gamma:
+        out.append(f"roll={_angle(float(gamma))}")
+    return ", ".join(out), " (focal_distance has no counterpart: `fov=` says how strong its perspective is)" if focal_distance else ""
 
 
 def set_camera_orientation(scene, *args, **kwargs) -> str:

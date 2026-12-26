@@ -312,6 +312,7 @@ enum class Mutation : std::uint8_t {
   ResizedEveryAsk,           // an instance may be made again at each ask, not once a turn                    -> turn
   LaterFrameFirst,           // a later frame asks for memory that one still being made ahead of it needs    -> turn
   FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
+  LeftOutStays,              // a frame waits for what was read ahead for it and it had no use for      -> reads
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
 const char* name(Mutation);
@@ -628,6 +629,7 @@ struct Event {
   JobSpec spec;
   std::vector<UnitSpec> units;
   std::shared_ptr<const RangeSet> set;  // Described: null where the position needs none
+  std::vector<Key> leftOut;  // Instantiated: of what was read ahead for it (Core::readAhead), what the walk had no use for
   std::vector<Req> detached;  // Reclaimed: no Room was or can still be posted for these obsolete subscriptions
   std::vector<Req> copies;
   std::vector<std::uint32_t> starts;  // Extend
@@ -956,6 +958,11 @@ class Core {
   // Publish (`att` claims the key at a new generation) or Read (an existing generation; `att` waits for its trust unless
   // `att` produced it). The progress winner takes over a claim not yet admitted (S3).
   Resolved resolve(AttemptId att, Key key);
+  // Before a walk asks for anything: of the products that its position may read, all that another attempt has submitted
+  // the last write of are read at once, so that the walk asks for none of them by itself. Gives the generation of each;
+  // 0: the walk asks. What it then has no use for, it hands back (Event::leftOut).
+  std::vector<std::uint64_t> readAhead(AttemptId, const ProductWalk&, const std::vector<Key>&);
+  void leaveOut(AttemptId, const std::vector<Key>&);  // ... or in the middle of the walk
   // A single critical section: ask, perform the requested acquisition
   // (if any), then commit its actual components or report its refusal.
   ProductStep productAsk(AttemptId, ProductWalk&, Key, ProductOffer);
@@ -1071,6 +1078,7 @@ class Core {
   std::vector<ReaderCount> readers() const;
   // A product's generation that failed or was abandoned, whose claim no attempt names: none stands after a step.
   std::vector<Key> finishedClaims() const;
+  std::vector<Key> waitsOn(AttemptId) const;  // the products whose trust it waits for
   // What a step walks in place of the whole (openJobs_, openStreams_, openRanges_, unfinished_), against the whole: empty
   // while they agree, else what differs.
   std::string indexFault() const;

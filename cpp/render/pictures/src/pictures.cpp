@@ -156,32 +156,84 @@ void cuts(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_
   }
 }
 
+/// A picture of linear light and its copies, with an alpha of 1.
+void lights(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> halves, std::byte* to) {
+  using Light = std::array<float, 3>;
+  const auto put = [&](const Light& c) {
+    const _Float16 v[4] = {_Float16(c[0]), _Float16(c[1]), _Float16(c[2]), 1};
+    std::memcpy(to, v, sizeof v), to += sizeof v;
+  };
+  std::vector<Light> had(std::size_t(width) * height), made;
+  for (std::size_t i = 0; i < had.size(); ++i) {
+    _Float16 v[3];
+    std::memcpy(v, halves.data() + i * sizeof v, sizeof v);
+    put(had[i] = {float(v[0]), float(v[1]), float(v[2])});
+  }
+  while (width > 1 || height > 1) {
+    const std::uint32_t w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    const std::vector<Cover> across = covers(width, w), down = covers(height, h);
+    made.assign(std::size_t(w) * h, {});
+    for (std::uint32_t y = 0; y < h; ++y)
+      for (std::uint32_t x = 0; x < w; ++x) {
+        Light& out = made[std::size_t(y) * w + x];
+        for (std::uint32_t j = 0; j < down[y].count; ++j)
+          for (std::uint32_t i = 0; i < across[x].count; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+              out[k] += had[std::size_t(down[y].from + j) * width + across[x].from + i][k] * (across[x].share[i] * down[y].share[j]);
+        put(out);
+      }
+    std::swap(had, made);
+    width = w, height = h;
+  }
+}
+
+/// What an ImageData holds for `kind`: 4 bytes a pixel, or of a Light three halves. Empty where it has not that.
+std::span<const std::uint8_t> held(Kind kind, const schema::ImageData& image) {
+  const std::uint64_t pixels = std::uint64_t(image.width()) * image.height();
+  if (kind == Kind::Light) {
+    if (!image.halves() || image.channels() != 3 || image.halves()->size() != pixels * 3) return {};
+    return {reinterpret_cast<const std::uint8_t*>(image.halves()->data()), std::size_t(image.halves()->size()) * 2};
+  }
+  if (!image.pixels() || image.pixels()->size() != pixels * 4) return {};
+  return {image.pixels()->data(), image.pixels()->size()};
+}
+
 constexpr std::uint32_t kVersion = 1;
 
 class Loader final : public loop::ResidentLoader {
  public:
   Loader(Kind kind, ResourceFn resources, std::uint8_t cut) : kind_(kind), cut_(cut), resources_(std::move(resources)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
+    if (const auto e = resources_.made(id)) return layout(id, e->width, e->height, 4);
     const auto bytes = resources_ ? resources_(id) : std::span<const std::uint8_t>{};
     flatbuffers::Verifier v(bytes.data(), bytes.size());
     if (bytes.empty() || !v.VerifyBuffer<schema::ImageData>(nullptr)) throw std::runtime_error("picture " + id.hex() + " is no ImageData");
     const auto& image = *flatbuffers::GetRoot<schema::ImageData>(bytes.data());
-    if (!image.width() || !image.height() || !image.pixels() || image.pixels()->size() != std::uint64_t(image.width()) * image.height() * 4)
+    if (held(kind_, image).empty())
       throw std::runtime_error("picture " + id.hex() + " has not the pixels of its size");
-    if (std::max(image.width(), image.height()) > kMostSide)
-      throw std::runtime_error("picture " + id.hex() + " is " + std::to_string(image.width()) + " x " + std::to_string(image.height()) + "; a texture has at most " + std::to_string(kMostSide) + " a side");
-    loop::ResidentLayout out;
-    out.texture = texture(kind_, image.width(), image.height());
-    out.bytes = gpu::textureBytes(out.texture);
-    return out;
+    return layout(id, image.width(), image.height(), 0);
   }
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
     if (to.size() != layout.bytes) throw std::invalid_argument("picture " + id.hex() + ": memory of another size");
+    if (const auto e = resources_.made(id)) {
+      const auto pixels = resources_.pixels(id);
+      return pictures::write(kind_, e->width, e->height, *pixels, to, cut_);
+    }
     const auto& image = *flatbuffers::GetRoot<schema::ImageData>(resources_(id).data());
-    pictures::write(kind_, image.width(), image.height(), {image.pixels()->data(), image.pixels()->size()}, to, cut_);
+    pictures::write(kind_, image.width(), image.height(), held(kind_, image), to, cut_);
   }
 
  private:
+  /// `nanos`: about what a pixel takes a core to make, beyond its copies.
+  loop::ResidentLayout layout(const ir::Hash& id, std::uint32_t width, std::uint32_t height, std::uint64_t nanos) const {
+    if (std::max(width, height) > kMostSide)
+      throw std::runtime_error("picture " + id.hex() + " is " + std::to_string(width) + " x " + std::to_string(height) + "; a texture has at most " + std::to_string(kMostSide) + " a side");
+    loop::ResidentLayout out;
+    out.texture = texture(kind_, width, height);
+    out.bytes = gpu::textureBytes(out.texture);
+    out.writeNs = std::uint64_t(width) * height * nanos;
+    return out;
+  }
   static constexpr std::uint32_t kMostSide = 16384;  // what every device of ours has
   const Kind kind_;
   const std::uint8_t cut_;
@@ -192,7 +244,7 @@ class Loader final : public loop::ResidentLoader {
 
 gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
   gpu::TextureDesc d;
-  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : kind == Kind::Cut ? gpu::Format::RG8Unorm : gpu::Format::RGBA8Unorm;
+  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : kind == Kind::Cut ? gpu::Format::RG8Unorm : kind == Kind::Light ? gpu::Format::RGBA16Float : gpu::Format::RGBA8Unorm;
   d.width = width, d.height = height;
   d.levels = std::uint32_t(std::bit_width(std::max(width, height)));
   d.usage = gpu::kTexSampled | gpu::kTexCopyDst;
@@ -200,6 +252,7 @@ gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
 }
 
 void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to, std::uint8_t cut) {
+  if (kind == Kind::Light) return lights(width, height, pixels, to.data());
   if (kind == Kind::Cut) return cuts(width, height, pixels, cut, reinterpret_cast<std::uint8_t*>(to.data()));
   std::memcpy(to.data(), pixels.data(), pixels.size());
   auto* rest = reinterpret_cast<std::uint8_t*>(to.data()) + pixels.size();
@@ -216,7 +269,7 @@ void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const
 }
 
 std::string layout_name(Kind k, std::uint8_t cut) {
-  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
+  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : k == Kind::Light ? "picture.light" : "picture.numbers";
 }
 
 loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut) {

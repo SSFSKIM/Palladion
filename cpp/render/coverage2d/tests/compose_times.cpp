@@ -159,7 +159,7 @@ int main(int argc, char** argv) try {
         write_streams(l, *s->drawn, std::as_writable_bytes(std::span(t)), std::as_writable_bytes(std::span(w)), std::as_writable_bytes(std::span(p)));
         return t;
       }();
-      for (const TileList* of : {&l.edged, &l.few, &l.many})
+      for (const TileList* of : {&l.edged, &l.few, &l.many, &l.drawn})
         for (uint32_t i = 0; i < of->count; ++i) {
           const uint32_t* r = view.words.data() + list[of->first + 2 * i + 1];
           const uint32_t* e = r + (r[1] & 1 ? 10 : 2);

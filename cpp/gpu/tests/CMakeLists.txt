@@ -8,6 +8,10 @@ target_compile_options(pld_gpu_pass_graph_test PRIVATE ${_pld_gpu_prefix_map})
 pld_test(pld_gpu_msaa_test SOURCES msaa_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_msaa_test PRIVATE ${_pld_gpu_prefix_map})
 
+# A tile stage's refusals, on the trace devices (the stated direction is the battery's).
+pld_test(pld_gpu_tile_test SOURCES tile_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_tile_test PRIVATE ${_pld_gpu_prefix_map})
+
 pld_test(pld_gpu_derive_test SOURCES derive_test.cpp DEPS pld_gpu)
 target_compile_options(pld_gpu_derive_test PRIVATE ${_pld_gpu_prefix_map})
 
@@ -18,7 +22,7 @@ target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # "stamp" close every generated class, sharded, on an engineering host). Not under the sanitizers: it exercises pure functions and
 # test code, and the device code it stands for runs there in the walk and the named cases.
 # Its stamp's guard (TheNeedModelsWholeWorldStampMatchesItsSources) reads the sources it digests.
-target_compile_definitions(pld_gpu_core_test PRIVATE PLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+pld_source_paths(room_model.cpp PLD_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 set(_pld_need_model "FramePool.TheRoomModelHoldsLivenessOverItsWorlds")
 set_tests_properties(pld_gpu_core_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-${_pld_need_model}")
 if(NOT PALLADION_SANITIZE AND NOT PALLADION_THREAD_SANITIZE)
@@ -59,7 +63,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
   battery/copy_order_343_test.cpp battery/kernel_probe_test.cpp battery/delivery_test.cpp battery/msaa_test.cpp
-  battery/indexed_test.cpp battery/rays_test.cpp battery/export_test.cpp battery/import_test.cpp)
+  battery/indexed_test.cpp battery/rays_test.cpp battery/tile_test.cpp battery/export_test.cpp battery/import_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp

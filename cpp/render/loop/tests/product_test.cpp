@@ -276,7 +276,7 @@ struct EngineTestPeer {
   }
 
   static products::Path drive(products::Plans& plan, const products::Scenario& s, Mutation mutation,
-                              bool winnerWalk = false, Delivery delivery = Delivery::Automatic) {
+                              bool winnerWalk = false, Delivery delivery = Delivery::Automatic, bool ahead = false) {
     using namespace products;
     plan.bytes = s.bytes;
     auto& td = *plan.w.td;
@@ -291,9 +291,12 @@ struct EngineTestPeer {
     Engine::ProductProbe hooks;
     Engine e(dev, options, &hooks);
     const auto pos = winnerWalk ? 0u : 1u;
-    e.seedJob(plan.job, pos, plan.desc);
-    auto& c = e.core_;
     const auto id = [&](unsigned i) -> Key { return s.reverse ? s.n - i : i + 1; };
+    Engine::HashedKeys wants;
+    if (ahead)
+      for (const auto& [hash, i] : plan.ids) wants.emplace_back(hash, id(i));
+    e.seedJob(plan.job, pos, plan.desc, std::move(wants));
+    auto& c = e.core_;
     const auto index = [&](Key k) -> unsigned {
       if (k < 1 || k > s.n) throw std::runtime_error("unknown dense id");
       return s.reverse ? s.n - k : k - 1;
@@ -386,7 +389,8 @@ struct EngineTestPeer {
       if (p.request != walk.request || bool(t) != walk.waiting) throw std::runtime_error("ticket changed");
       std::size_t pins = 0;
       for (const auto& [kg, entry] : e.products_) {
-        if (entry.product.use_count() == 1) continue;
+        // Read ahead, one is held before the walk comes to it, and while it does not.
+        if (entry.product.use_count() == 1 || (ahead && !walk.pins.contains(kg))) continue;
         p.pins[index(kg.first)] = kg.second;
         ++pins;
       }
@@ -618,6 +622,11 @@ void runCases(unsigned shard, bool random, bool pilot, unsigned seed = 0x588455u
       if (auto error = compare(expected, actual); !error.empty())
         throw std::runtime_error(error + " in case " + std::to_string(ordinal) +
                                  " takeover " + std::to_string(s.takeover));
+      // The same walk with what stands read ahead of it: no answer, wait or charge of it may change. (One whose claim was
+      // taken over is dropped with its answers, and those read ahead differ.)
+      if (!s.takeover)
+        if (auto error = compare(expected, EngineTestPeer::drive(plan, s, Mutation::None, false, Delivery::Automatic, true)); !error.empty())
+          throw std::runtime_error(error + ", read ahead, in case " + std::to_string(ordinal));
       ++count;
       return expected;
     };

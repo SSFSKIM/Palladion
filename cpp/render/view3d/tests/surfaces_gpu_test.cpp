@@ -170,6 +170,7 @@ struct Reader {
   std::shared_ptr<const Pipelines> pl;
   TestStore store;
   std::shared_ptr<const FrameData> data;
+  bool over = false;  // engine.surfaces.front has the raster of what is opaque from the view's own surfaces
   U attempts = 0;
   explicit Reader(gpu::Device& device) : d(device), store(device) {
     Registry r;
@@ -206,6 +207,11 @@ struct Reader {
     if (margin) inputs.emplace_back();  // `open`
     if (of == Of::Under || of == Of::Opened) inputs.back().push_back(Input::of(b.add(kOpen, view, {formulas, {}})));
     if (of == Of::Under) inputs.push_back(inputs.back());
+    const char* const own = margin ? kWideDrawnSurfaces : kDrawnSurfaces;
+    if (of == Of::Front || of == Of::Glass) {
+      const Params same(view.begin(), view.end() - 1);
+      inputs.push_back(over ? std::vector<Input>{Input::of(b.add(own, same, inputs))} : std::vector<Input>{});
+    }
     const auto found = b.add(kind, view, inputs);
     b.picture(b.add(kRead, {}, {{Input::of(found)}}));
     f.built = b.build();
@@ -232,7 +238,7 @@ struct Reader {
       std::vector<std::pair<std::string, A>> demands;
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
       if (!demands.empty()) {
-        for (const auto& [role, demand] : demands) f.capacities.learn({kind, "surfaces.ids", role, f.preset->key}, demand);
+        for (const auto& [role, demand] : demands) for (const std::string& one : {kind, std::string(own)}) f.capacities.learn({one, "surfaces.ids", role, f.preset->key}, demand);
         continue;
       }
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
@@ -360,7 +366,8 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
         {Scene{.back = true, .fov = .5f}, 128u, 72u, A(0), 48u, Of::View}, {Scene{.hills = true, .camera = .3f}, 131u, 61u, A(300'000), 21u, Of::View},
         {Scene{.back = true, .glass = true}, 250u, 141u, A(0), 0u, Of::Front}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(300'000), 21u, Of::Front}, {Scene{.glass = true}, 250u, 141u, A(0), 0u, Of::Glass}, {Scene{.glass = true, .camera = .3f}, 128u, 72u, A(0), 21u, Of::Glass}, {Scene{.glass = true}, 128u, 72u, A(0), 0u, Of::View},
         {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Under}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000), 13u, Of::Under},
-        {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Opened}}) {
+        {Scene{.back = true, .hills = true}, 250u, 141u, A(0), 24u, Of::Opened}, {Scene{.hills = true}, 44u, 25u, A(0), 0u, Of::View}}) {
+    const bool small = frame_height < 30;  // where hardly a pixel of the hills shows one triangle
     SCOPED_TRACE(::testing::Message() << frame_width << "x" << frame_height << " hills " << scene.hills << " margin " << margin << " of " << int(of));
     std::vector<Pixel> got;
     // Two tiles of three are opened, and for Of::Under each of their pixels is without its nearest draw.
@@ -380,6 +387,20 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
       return words;
     };
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+    if (of == Of::Front || of == Of::Glass) {
+      std::vector<Pixel> alone = got;
+      read.over = true;
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+      read.over = false;
+      U differ = 0;
+      for (std::size_t i = 0; i < got.size(); ++i) {
+        bool same = got[i].count == alone[i].count;
+        for (U k = 0; same && k < got[i].count; ++k) same = got[i].surfaces[k].samples == alone[i].surfaces[k].samples && got[i].surfaces[k].triangle == alone[i].surfaces[k].triangle;
+        differ += !same;
+      }
+      std::printf("[surfaces] over the view's own raster: %u of %zu pixels differ\n", differ, got.size());
+      EXPECT_LE(differ, got.size() / 1000);  // at one depth with something opaque
+    }
     if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
       const U first = read.data->source->scene3->draw_count - 6;
       const ChunkRange range = read.data->front(of == Of::Glass);
@@ -483,15 +504,19 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     std::printf("[surfaces] %ux%u: %u pixels checked, %u too close to tell; by surfaces %u %u %u %u %u; %u in the list, %u at a named sample, %u unlit, %u pairs parted and %u joined, %u wrong, %u attempts\n",
                 width, height, checked, skipped, counts[0], counts[1], counts[2], counts[3], counts[4], rest, named, unlit, parted, joined, wrong, read.attempts);
     EXPECT_EQ(wrong, 0u);
-    EXPECT_GT(checked, (width * height - closed) / 2);
-    if (tiled) EXPECT_GT(closed, width * height / 4);
-    EXPECT_GT(counts[1], 100u);
-    EXPECT_GT(counts[2], of == Of::Glass ? 50u : 100u);
-    if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
-    if (of == Of::View) EXPECT_GT(unlit, 100u);
-    EXPECT_GT(exact, of == Of::View ? 500u : 100u);
-    if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);
-    if (scene.hills) EXPECT_GT(joined, 100u);
+    if (small) {
+      EXPECT_GT(joined, 100u);
+    } else {
+      EXPECT_GT(checked, (width * height - closed) / 2);
+      if (tiled) EXPECT_GT(closed, width * height / 4);
+      EXPECT_GT(counts[1], 100u);
+      EXPECT_GT(counts[2], of == Of::Glass ? 50u : 100u);
+      if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
+      if (of == Of::View) EXPECT_GT(unlit, 100u);
+      EXPECT_GT(exact, of == Of::View ? 500u : 100u);
+      if (scene.back && of == Of::View) EXPECT_GT(behind, 100u);
+      if (scene.hills) EXPECT_GT(joined, 100u);
+    }
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }
   EXPECT_TRUE(tk::noErrors(*dev));

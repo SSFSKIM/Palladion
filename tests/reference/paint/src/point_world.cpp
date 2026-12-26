@@ -42,9 +42,11 @@ Picture moved(Picture p, const Map& m) {
     }
   }
   for (Draw& d : p.draws) {
-    const Map g = d.paint.to_gradient;
-    const P2 o = to(g, from(m, {0, 0})), x = to(g, from(m, {1, 0})) - o, y = to(g, from(m, {0, 1})) - o;
-    d.paint.to_gradient = {x.x, x.y, y.x, y.y, o.x, o.y};
+    for (Map* its : {&d.paint.to_gradient, &d.to_edge}) {
+      const Map g = *its;
+      const P2 o = to(g, from(m, {0, 0})), x = to(g, from(m, {1, 0})) - o, y = to(g, from(m, {0, 1})) - o;
+      *its = {x.x, x.y, y.x, y.y, o.x, o.y};
+    }
   }
   return p;
 }
@@ -242,7 +244,8 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           there = moved(*l.picture, map);
         } else {
           for (const Draw& d : l.picture->draws)
-            if (d.paint.image) throw Refused("an image in a sharp layer that is stretched, by points");
+            if (d.paint.image && d.paint.kind != Paint::Kind::Linear && d.paint.kind != Paint::Kind::Radial)  // whose grain is read at points
+              throw Refused("an image in a sharp layer that is stretched, by points");
         }
         Rgba v;
         for (int b = 0; b < side; ++b)

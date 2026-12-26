@@ -161,10 +161,28 @@ def _coloured_by_height(s):
     s.play(grown.animate.set_value(3), P.FadeOut(other))
 
 
+def _plot_that_values_move(s, lead=.5):
+    """A curve that moves is cut once for several frames, which say nothing of what comes before or after its move."""
+    from palladion import expr as X
+
+    dot, near = P.Dot(3 * P.UP), P.Dot()
+    ax, v, w = P.Axes((-3, 3), (-2, 2)), P.ValueTracker(0.), P.ValueTracker(1.)
+    s.add(dot, near, ax)
+    s.play(dot.animate.shift(P.RIGHT), run_time=lead)
+    s.add(ax.plot(lambda x: w.live.get_value() * X.sin(3 * x + v.live.get_value()) + near.live.get_center()[0]))
+    s.play(v.animate.set_value(1), run_time=.4)
+    s.play(v.animate.set_value(3), run_time=.5)
+    s.play(v.animate(run_time=1.2).set_value(0), P.Succession(P.Wait(.5), w.animate(run_time=.5).set_value(.4)))
+    s.play(P.Indicate(near), run_time=.5)  # which leaves nothing behind
+    s.play(near.animate.shift(P.RIGHT), run_time=.6)
+    s.wait(.2)
+
+
 @pytest.mark.usefixtures("needs_solver", "daemon")
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
-                                  _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height])
+                                  _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height,
+                                  _plot_that_values_move])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())
@@ -172,6 +190,20 @@ def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
         make(s)
         got = compare(s, builder, 12)
     assert got["moves"] > 3 and not got["wrong"] and got["whole_same"], got
+
+
+@pytest.mark.usefixtures("needs_solver", "daemon")
+def test_a_longer_play_before_a_plot_moves_leaves_its_frames_as_they_were(tmp_path) -> None:
+    """So a finished video keeps what it has of them when its beginning is edited."""
+    builder, tails = Builder(tmp_path.resolve()), []
+    for frames in (15, 16, 21, 23):
+        s = P.Scene(fps=30)
+        with using_measure_provider(DaemonMeasure(builder.runner.connect)):
+            _plot_that_values_move(s, frames / 30)
+            keys, why = builder.keys(_wire(s))
+        assert len(set(keys)) > 90, why
+        tails.append(keys[frames + 1:])
+    assert all(t == tails[0] for t in tails)
 
 
 def test_only_what_the_frame_reaches_is_written() -> None:

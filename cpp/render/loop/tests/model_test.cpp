@@ -2388,6 +2388,24 @@ TEST(Mutant, CoverAsksCountedTwice) {
               (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
   EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
 }
+// The second frame may read K and has no use for it: read ahead, handed back, and no part of its fate, though its first
+// maker overflows.
+WorldConfig leftOut() {
+  WorldConfig w = world("read-ahead/left-out", 8);
+  w.products[kK] = UnitPlan{.bytes = 1, .overflow = true, .demand = 2};
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].reads = j.positions[1].passedBy = {kK};
+  w.jobs = {j};
+  return w;
+}
+TEST(ReadAhead, LeftOut) {
+  const Result r = run(leftOut());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.leftOut, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, LeftOutStays) { expectRed(leftOut(), Mutation::LeftOutStays, "reads"); }
 TEST(Mutant, FallbackBesideDead) { expectRed(revokedUnderALease(), Mutation::FallbackBesideDead, "return"); }
 TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "return: stranded frame ticket"); }
 

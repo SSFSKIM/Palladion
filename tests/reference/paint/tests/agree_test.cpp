@@ -92,9 +92,10 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
     const int i = int(unit() * f.width), j = int(unit() * f.height);
     const double* area = &image.rgba[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
     const float* stated = &image.error[(std::size_t(j) * std::size_t(f.width) + std::size_t(i)) * 4];
-    // A sliver of the area of a few points can be missed by all of them: a pixel that is off is taken again with 64
+    // A sliver of the area of a few points can be missed by all of them: a pixel that is off is taken again with many
     // times the points before it counts.
-    for (int side : {16, 128}) {
+    const int few = wants.edges ? 8 : 16, many = wants.edges ? 32 : 128;  // a point of a soft edge takes long
+    for (int side : {few, many}) {
       const Points p = points(f, i, j, side, ground, unit);
       double worst = 0;
       std::ostringstream said;
@@ -106,18 +107,19 @@ void judge(std::uint64_t seed, const Wants& wants, int pixels, Tally& tally) {
              << p.mean[q] << ", off by " << off << " codes, points' error " << p.error[q] << ", stated " << stated[q] << "\n";
       }
       std::scoped_lock lock(tally.mutex);
-      if (side == 16)
+      if (side == few)
         for (int q = 0; q < 4; ++q)
           if (p.error[q] > 0.02) {
             tally.z2 += std::pow(255 * (area[q] - p.mean[q]) / p.error[q], 2);
             ++tally.n;
+            if (std::getenv("PLD_Z") && std::fabs(255 * (area[q] - p.mean[q])) > 2.5 * p.error[q]) std::printf("Z %llu %d,%d,%d off %.4f error %.4f stated %.4f level %d\n", (unsigned long long)seed, i, j, q, 255 * (area[q] - p.mean[q]), p.error[q], double(stated[q]), image.level[std::size_t(j) * std::size_t(f.width) + std::size_t(i)]);
           }
       if (worst <= 1) {
         tally.worst = std::max(tally.worst, worst);
         break;
       }
       ++tally.again;
-      if (side == 128 && tally.failed++ < 5) tally.failures << said.str();
+      if (side == many && tally.failed++ < 5) tally.failures << said.str();
     }
   }
 }
@@ -150,6 +152,8 @@ void tell(const Picture& f, P2 p) {
   for (std::size_t d = 0; d < f.draws.size(); ++d) {
     bool shows = covers(f.regions[f.draws[d].region], p);
     for (std::uint32_t c : f.draws[d].clips) shows = shows && covers(f.regions[c], p);
+    if (const SoftEdge* e = f.draws[d].edge.get())
+      std::printf("  its edge: softness %.4f places %zu stops %zu grain %.3f net %d in other coordinates %d\n", e->softness, e->places.size(), e->stops.size(), e->image ? e->grain : 0, e->net != nullptr, f.draws[d].to_edge[1] != 0);
     std::printf("  draw %zu in group %u: shows %d alpha %.3f paint %d space %d spread %d premultiplied %d color %.3f %.3f %.3f %.3f\n", d,
                 f.draws[d].group, shows, f.draws[d].alpha, int(f.draws[d].paint.kind), int(f.draws[d].paint.space),
                 int(f.draws[d].paint.spread), f.draws[d].paint.premultiplied, f.draws[d].paint.color[0],
@@ -212,6 +216,11 @@ TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = fals
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
 TEST(Agree, LitOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true}, 1100001, 20, 12); }
+// Fills that end softly, and grain in their edges and between their gradients' colours.
+TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 24, 12); }
+TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 24, 12); }
+TEST(Agree, GrainOnNets) { agree({.strokes = false, .gradients = true, .groups = true, .nets = true, .lit = true, .edges = true}, 1500001, 8, 10); }
+TEST(Agree, BlurredEdges) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .edges = true}, 1600001, 4, 12); }
 TEST(Agree, LitAndBlurred) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true}, 1200001, 8, 12); }
 TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 8, 12); }
 TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 20, 12); }
@@ -378,6 +387,42 @@ TEST(Overlay, PointsOfItsOwn) {
     }
     EXPECT_LE(off, 1) << "seed " << seed;  // a point between a curve and its chord
   }
+}
+
+// The same of soft edges and of grains, whose points take the most to work out.
+TEST(Overlay, PointsOfSoftEdges) {
+  double worst = 0;
+  for (std::uint64_t seed = 1; seed <= 30 / testing::kShare; ++seed) {
+    const Picture f = random_picture(1500000 + seed, {.strokes = false, .gradients = true, .groups = true, .nets = true, .lit = true, .edges = true});
+    const Overlay overlay(f);
+    int off = 0;
+    std::uint64_t s = seed;
+    const auto unit = [&] { return double(mixed(s += 0x9E3779B97F4A7C15ull) >> 11) * 0x1p-53; };
+    for (int k = 0; k < 100; ++k) {
+      const P2 p{unit() * f.width, unit() * f.height};
+      const Rgba a = overlay.at(p.x, p.y), b = at_point(f, p, false, nullptr, true);
+      const double apart = std::max({std::fabs(a.r - b.r), std::fabs(a.g - b.g), std::fabs(a.b - b.b), std::fabs(a.a - b.a)});
+      if (apart <= 2e-3) {
+        worst = std::max(worst, apart);
+        continue;
+      }
+      if (off++ == 0) std::printf("seed %d at %.6f, %.6f: %.5f %.5f %.5f %.5f and %.5f %.5f %.5f %.5f\n", int(seed), p.x, p.y, a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a), tell(f, p);
+      if (off == 1)
+        for (std::size_t d = 0; d < f.draws.size(); ++d) {
+          Picture alone = f;
+          alone.draws = {f.draws[d]};
+          alone.draws[0].group = 0;
+          alone.draws[0].clips.clear();
+          for (int with = 0; with < 2; ++with) {
+            if (with == 1) alone.draws[0].edge = nullptr;
+            const Rgba a = Overlay(alone).at(p.x, p.y), b = at_point(alone, p, false, nullptr, true);
+            std::printf("  draw %zu alone%s: %.5f %.5f %.5f %.5f and %.5f %.5f %.5f %.5f\n", d, with ? " without its edge" : "", a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a);
+          }
+        }
+    }
+    EXPECT_LE(off, 1) << "seed " << seed;
+  }
+  std::printf("at most %.6f apart\n", worst);
 }
 
 Draw plain(std::uint32_t region, std::array<double, 4> color = {1, 1, 1, 1}) {

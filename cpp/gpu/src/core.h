@@ -33,6 +33,15 @@ inline uint64_t satAdd(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UIN
 // alignUp, saturating at UINT64_MAX.
 inline uint64_t alignUpSat(uint64_t x) { return x > UINT64_MAX - (kAlign - 1) ? UINT64_MAX : alignUp(x); }
 
+// Where a thing of `bytes` goes at or after the offset `at` of a texture chunk (DeviceLimits::textureBorder, `border`
+// here): at `at`, unless it would lie across a multiple of the border there, counted from the chunk's start; then at the
+// next multiple. One larger than the border goes at a multiple. A multiple is aligned for every texture, since the
+// border is a power of two no smaller than any alignment. 0: no border.
+inline uint64_t clearOfBorder(uint64_t at, uint64_t bytes, uint64_t border) {
+    const uint64_t past = border ? at % border : 0;
+    return past && bytes > border - past ? satAdd(at, border - past) : at;
+}
+
 // The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
 // device. Only the reclaim step frees them (core.cpp).
@@ -869,11 +878,17 @@ struct SlotView {
     bool isTexture() const { return texture != 0; }
 };
 
+const char* formatName(Format);  // for a refusal's words (names.cpp)
+
 // One attachment of a render pass, resolved.
 struct AttachmentView {
     SlotView slot;
     Attachment att;
     bool depth = false;
+    bool kept = false;  // its use is a Read: the pass leaves it as it was
+    // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
+    bool resolves = false;
+    SlotView resolve;
     // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
     bool poisonClear = false;
     uint32_t poisonPattern = 0;
@@ -889,6 +904,7 @@ struct PassOpen {
     // Render (and a Native render pass): attachments and the render area (width 0: the whole target).
     std::vector<AttachmentView> attachments;
     RenderArea area;
+    uint32_t tileWidth = 0, tileHeight = 0;  // Render: its tiles (PassDecl); 0: the driver's choice
     // Render: the pass suspends at its end (the next list resumes it), or resumes the previous list's suspended pass
     // (detail::continueRenderPass, a test-only hook): the backend begins it with the API's suspending or resuming
     // option, and nothing is recorded between the two.
@@ -954,6 +970,10 @@ public:
     // a pinned Index range's, checked to hold them), a triangle list, base vertex, first index and first instance 0.
     virtual void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& indices, uint64_t offset,
                              uint32_t count, uint32_t instances) = 0;
+    // The open Render pass's tile kernel, one thread a pixel of its tiles. Only a backend whose facts give tiles is asked.
+    virtual void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t width, uint32_t height) {
+        (void)push, (void)pushBytes, (void)width, (void)height;
+    }
     // Rays: the open Build pass's work, and the value a shader's DescriptorHandle takes for a top-level structure, which
     // the list keeps until its submission has ended. Only a backend whose facts say RayFacts::enabled is asked. What the
     // driver refuses is noted (noteRefusal), and the core refuses the recording.
@@ -1042,7 +1062,8 @@ public:
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
-    // of MemKind::Textures is memory that textures are placed in (placeTexture).
+    // of MemKind::Textures is memory that textures are placed in (placeTexture): where the facts name a border, one
+    // allocation to the core however many memories the backend makes of it.
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
     // A texture of its own memory (a resident texture, a product's or a surface's texture component): out.texture is
     // its object. By default the trace device's: `allocate` of its byte size.
@@ -1236,6 +1257,11 @@ public:
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
+    // Only a backend whose facts give tiles is asked.
+    virtual std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&, std::string& error) {
+        error = "the backend has no tile kernels";
+        return nullptr;
+    }
     virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;

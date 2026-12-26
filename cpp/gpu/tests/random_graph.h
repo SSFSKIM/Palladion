@@ -167,18 +167,19 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
             }
         } else if (kind <= 6) {  // render: targets, then vertex and fragment uses
             pd.kind = PassKind::Render;
+            bool depthTarget = false;  // a pass has one
             for (uint32_t s = 0; s < n; ++s) {
                 const GenSlot& gs = slots[s];
                 const bool color = gs.role == GenSlot::Texture || gs.role == GenSlot::Surface ||
                                    (gs.role == GenSlot::Carried && gs.carriedTexture);
                 const bool depth = gs.role == GenSlot::Depth;
-                if (!(color || depth) || done[s] || !coin(35)) continue;
-                if (gs.transient && used[s]) continue;
+                if (!(color || depth) || done[s] || !coin(35) || (depth && depthTarget)) continue;
                 int a = access(s, true);
                 if (a < 0) continue;
                 if (gs.transient) a = int(Access::Write);
                 if (Access(a) == Access::Read && !depth) continue;  // a colour target is written
                 uses.push_back({s, Access(a), depth ? uint32_t(kStageDepthTarget) : uint32_t(kStageColorTarget)});
+                depthTarget |= depth;
             }
             for (uint32_t k = 0, m = pick(3); k < m; ++k) {
                 const uint32_t s = pick(n);

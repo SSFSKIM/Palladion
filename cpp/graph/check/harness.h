@@ -58,7 +58,7 @@ std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<v
 /// What Pipelines::warm makes of the world on `device` with no base set, as declarations in its order: every pipeline
 /// of each implementation that runs on the device's class and whose needs hold, then of each fused form that runs on
 /// the class. graph-cost's threaded warming creates them itself, each from its declaration, on a pool of threads.
-using PipelineDecl = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
+using PipelineDecl = PipelineDesc;
 std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device);
 /// The distinct shader modules the declarations name.
 std::size_t distinct_modules(const std::vector<PipelineDecl>& decls);

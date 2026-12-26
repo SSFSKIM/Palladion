@@ -133,10 +133,11 @@ FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_
     throw std::runtime_error("its package is not the one that its " + std::to_string(s.duration) + " frames were planned from");
   // What its two sources keep is one, where the caller keeps nothing.
   const OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
+  const auto in_steps = with_.in_steps ? std::make_shared<InSteps>(with_.in_steps, s.name) : nullptr;
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose);
+                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat, with_.whose, in_steps);
   };
   return {source(s.frames, Positions::Runs, s.keys), source(asked, Positions::Frames, {})};
 }

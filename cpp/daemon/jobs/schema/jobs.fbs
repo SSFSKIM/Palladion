@@ -309,6 +309,40 @@ table PickReply {
   renderer: string;  // "loop" or "present"
 }
 
+// meter: the exposure (the scene's camera.exposure, in stops) that brings what one frame is about to a middle grey: the light
+// before the look, of `nodes` (places in the composition's nodes, each with all below it), else of what the lens has in
+// focus, else of the middle of the frame. src/exposure.h has the measure. The frame is drawn for it, by the frame loop
+// alone and without motion blur, and no picture of it comes out. Replay::Yes: it writes nothing.
+enum Metered : ubyte { Named = 0, Focus = 1, Middle = 2 }
+// Why there is no number: too little of what is named is seen; it lies flat over 3D, which gives it no light; nothing
+// solid is seen; what is seen has no light; or the frame is drawn flat, where every colour is as it was given.
+enum Unmetered : ubyte { No = 0, Hidden = 1, Flat = 2, Empty = 3, Dark = 4, Drawn = 5 }
+table MeterRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  frame: long;
+  nodes: [uint];
+}
+table MeterReply {
+  outcome: Outcome;
+  none: Unmetered;   // but No: the rest says nothing
+  of: Metered;
+  exposure: double;  // the whole one to write, not a difference to what the scene has
+  stated: double;    // what the scene has at this frame
+  light: double;     // what was measured, before any exposure of the scene's; a middle grey is 0.18
+  share: double;     // of the frame's pixels that was
+  nearest: double;   // how far away it is, metres along the camera's axis; 0 where that is unknown
+  farthest: double;
+  above_white: double;  // of the frame's pixels under the new exposure: those above the light `white`, and
+  below_black: double;  // those below `black`, between which the look shows a grey as more than the ends of its range
+  white: double;
+  black: double;
+  backend_errors: uint;
+  job_seconds: double;
+}
+
 // frame: one frame, by its index on the package's frame grid (an anchor is resolved by keys,
 // never here), as a PNG (8-bit, sRGB-encoded; RGB when every pixel is opaque, else RGBA) at `out`,
 // by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's render key is

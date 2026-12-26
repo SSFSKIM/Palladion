@@ -104,9 +104,10 @@ struct CardPicture {
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
   std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
-  float depth;             // everywhere on it
+  float depth;             // everywhere on it; or kLeaning: then `plane` has the depth, what it gains by a pixel along x, along y, and its number at the corner of the picture
 };
 static_assert(sizeof(CardPicture) == 64);
+inline constexpr float kLeaning = -1;
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;
@@ -134,7 +135,7 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t pad;
+  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
@@ -172,9 +173,10 @@ inline constexpr std::uint32_t kPixelsSide = 8;
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
-  std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw, opaque_depth;
-  std::uint64_t ow, s, edge, entity, depth;
+  std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
+  std::uint64_t ow, s, edge, entity;
+  std::uint64_t opaque_depth;  // where cards are read as pictures
 };
-static_assert(sizeof(Resolve) == 128);
+static_assert(sizeof(Resolve) == 120);
 
 }  // namespace palladion::render::view3d::abi

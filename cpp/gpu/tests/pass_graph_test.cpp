@@ -188,7 +188,8 @@ TEST(Validate, Rule8StagesByKind) {
     expectRule(one(PassKind::Compute, R, kStageFragment), 8);
     expectRule(one(PassKind::Compute, R, kStageTile), 8);
     expectRule(one(PassKind::Render, R, kStageCompute), 8);
-    expectRule(one(PassKind::Render, R, kStageTile), 8);
+    expectRule(one(PassKind::Render, R, kStageTile), 8);                    // a Render pass's gives a tile size
+    expectRule(one(PassKind::Copy, R, kStageTile), 8);
     expectRule(one(PassKind::Copy, R, kStageCompute), 8);
     expectRule(one(PassKind::Fill, W, kStageCompute), 8);
     expectRule(one(PassKind::Compute, W, kStageIndirect), 8);                // indirect arguments are read
@@ -232,8 +233,26 @@ TEST(Validate, Rule8StagesByKind) {
     }
 }
 
+TEST(Validate, ARenderPassGivesATileSizeExactlyWhenItHasATileStage) {
+    const auto pass = [](uint32_t stages, uint32_t w, uint32_t h, PassKind k = PassKind::Render) {
+        Builder b;
+        const uint32_t t = b.texture(), s = b.scratch();
+        const uint32_t p = b.pass(k, {{t, W, kStageColorTarget}, {s, W, stages}});
+        b.g.passes[p].tileWidth = w, b.g.passes[p].tileHeight = h;
+        return b.build();
+    };
+    expectValid(pass(kStageTile, 16, 16));
+    expectValid(pass(kStageFragment | kStageTile, 32, 16));
+    expectRule(pass(kStageTile, 0, 0), 8);
+    expectRule(pass(kStageTile, 32, 32), 8);  // not measured
+    expectRule(pass(kStageTile, 16, 32), 8);
+    expectRule(pass(kStageFragment, 16, 16), 8);
+    expectRule(pass(kStageTile, 16, 16, PassKind::Native), 8);  // a native pass's tiles are its caller's
+    EXPECT_NE(shapeOf(pass(kStageTile, 16, 16)), shapeOf(pass(kStageTile, 32, 16)));
+}
+
 TEST(Validate, ANativePassWithATileStageIsValid) {
-    // The case the line above probes: a tile stage in a native pass is the one place it may appear.
+    // A tile stage in a native pass, which gives no tile size.
     Builder b;
     const uint32_t t = b.texture();
     b.pass(PassKind::Native, {{t, W, kStageColorTarget | kStageTile}});
@@ -253,7 +272,7 @@ TEST(Validate, Rule9APassHandedNoAddressUsesNoBytes) {
     expectRule(b.build(), 9);
 }
 
-TEST(Validate, Rule10ATransientTextureIsOneWriteOfOneRenderOrNativePass) {
+TEST(Validate, Rule10EveryPassWritesATransientTextureAnewARenderOrNativeOne) {
     const uint32_t usage = kTexColorTarget | kTexTransient;
     {
         Builder b;  // kept
@@ -263,11 +282,18 @@ TEST(Validate, Rule10ATransientTextureIsOneWriteOfOneRenderOrNativePass) {
         expectRule(b.build(), 10);
     }
     {
-        Builder b;  // two passes
+        Builder b;  // two passes, the second of which reads what the first left
         const uint32_t t = b.texture(usage);
         b.render({{t, W, kStageColorTarget}});
         b.render({{t, RW, kStageColorTarget}});
         expectRule(b.build(), 10);
+    }
+    {
+        Builder b;  // and two that each begin anew
+        const uint32_t t = b.texture(usage);
+        b.render({{t, W, kStageColorTarget}});
+        b.render({{t, W, kStageColorTarget}});
+        expectValid(b.build());
     }
     {
         Builder b;  // a compute pass

@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject import world
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, mul
 from palladion.mobject.values import fold, is_expr, point
@@ -25,16 +26,26 @@ class Eye:
 
     def __init__(self):
         self.camera = Camera()
+        self._saw = []  # the points it was asked for, each with where it was, for a camera that is rolled
 
     def takes(self, camera: Camera | None) -> None:
         """`camera`, or without one the view of a scene that states none."""
         mine, new, camera = self.camera, camera is None, camera or Camera()
-        for own, its in zip((*mine._target, *mine._values.values()), (*camera._target, *camera._values.values()), strict=True):
+        rolled = camera._rolled()
+        for own, its in ((*zip(mine._target, camera._target, strict=True),
+                          *((own, camera._values[n]) for n, own in mine._values.items() if n != "roll"))):
             own.node.value = (its.base if new else its.value), 0.0
+        if is_expr(rolled) or rolled:
+            mine._of_roll().node.value = rolled, 0.0
+            for p, seen in self._saw:
+                world.note_sight(camera._scene, seen, lambda p=p: mine._in_frame(p)[:2], rolled=None)
+            self._saw = []
 
     def sees(self, p) -> tuple:
         """Where a point of the scene is in the frame, and how large a unit is there."""
-        return self.camera._in_frame(p)
+        got = self.camera._in_frame(p)
+        self._saw.append((p, got[:2]))
+        return got
 
 
 def seen_way(eye: Eye, a, b) -> tuple:

@@ -114,6 +114,10 @@ class CountingDevice : public gpu::Device {
     ++created;
     return d_->renderPipeline(d);
   }
+  std::shared_ptr<gpu::Pipeline> tilePipeline(const gpu::TilePipelineDesc& d) override {
+    ++created;
+    return d_->tilePipeline(d);
+  }
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }
   std::uint64_t errorCount() const override { return d_->errorCount(); }

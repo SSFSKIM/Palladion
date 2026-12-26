@@ -198,7 +198,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       const std::vector<std::uint32_t> from = std::move(roots.back());
       roots.pop_back();
       each_reached(graph, from, [&](const ExprNode& n) {
-        sampled = sampled || n.op == ExprOp::Sampled;
+        sampled = sampled || n.op == ExprOp::Sampled || n.op == ExprOp::Field;
         if (n.op != ExprOp::Column) return;
         const S::ColumnRead& r = *comp->column_reads()->Get(n.index);
         if (r.component() != kRowItself && r.component() != kRowNumber) columns.push_back({r.table(), r.column()});

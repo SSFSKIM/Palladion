@@ -19,7 +19,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -159,6 +159,7 @@ constexpr float kClear = .8f;     // glass that lets by this much or more is ask
 constexpr U kGlassRays = 4;       // by a surface that asks for itself
 bool some_glass(const Node& n) { return n.params[kSheer].u != 0; }
 bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
+bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
 const view3d::FrameData& view_of(const void* frame) {
@@ -170,7 +171,8 @@ const view3d::FrameData& view_of(const void* frame) {
 A values_room(const Node& n, const void* frame) {
   const auto& d = *regions::FrameContext::from(frame).description;
   return sizeof(Frame) + after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[kStep].u) : Movers{},
-                                     some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0);
+                                     some_moves(n) ? view3d::chunk_draws(view_of(frame)).size() : 0) +
+         (some_answer(n) ? answers_bytes(view3d::chunk_draws(view_of(frame)).size()) : 0);
 }
 
 Sizes sizes(const SizeContext& c) {
@@ -212,8 +214,12 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
     if (taken.at_most(view3d::takes(1 - kClear))) f.apart = kGlassRays;
   }
-  const A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
+  if (some_answer(n)) {
+    f.answers = U(sizeof f + more);
+    more += put_answers(answering(*d.scene3), view3d::chunk_draws(view), c.stream[0].data() + f.answers);
+  }
   std::memcpy(c.stream[0].data(), &f, sizeof f);
   return sizeof f + more;
 }
@@ -418,6 +424,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     if (m.copies && !scenes.copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
     if (m.copies) copies.push_back(Input::of(*scenes.copies));
   }
+  ir::Hash answers{};
+  if (const std::vector<U> draws = answering(*d.scene3); !draws.empty()) answers = hash_of(draws.data(), draws.size() * sizeof(U));
   if (taken && taken->shares.size() * kNodeLamps < lamps.size()) throw std::invalid_argument("shadows: a second view of other lamps than the first");
   std::vector<NodeRef> out;
   for (U first = 0; first < lamps.size(); first += kNodeLamps) {
@@ -430,7 +438,8 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
-                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{})};
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{}),
+                              Value::of(answers)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
       continue;
@@ -489,6 +498,7 @@ void register_shadows(Registry& r) {
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
   param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
   param("sheer", ParamType::Bool), k.params.back().shape = true;
+  param("answers", ParamType::Hash);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -508,7 +518,7 @@ void register_shadows(Registry& r) {
     i.id = group_of(asked);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& x = i.exec;
     x.modules = variants();
     for (const U moves : {0u, 2u})
@@ -524,7 +534,7 @@ void register_shadows(Registry& r) {
     again.id = group_of(asked);
     again.classes = {gpu::DeviceClass::VulkanCore};
     again.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+    again.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
     auto& y = again.exec;
     y.modules = variants();
     y.modules.insert(y.modules.begin(), shaders::from_first());

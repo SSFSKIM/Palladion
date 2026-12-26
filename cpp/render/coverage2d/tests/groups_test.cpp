@@ -39,6 +39,26 @@ TEST(Coverage2dGroups, GroupsThatDoNotNestAreRefused) {
   EXPECT_THROW(group_table(std::array{clipped, Group{.first = 0, .last = 2}}, 8), std::invalid_argument);  // the clip in a group
 }
 
+// Cells of the alpha alone leave out the draws that can't change it: they are the alphas of the cells with colours, at any
+// pixel of any groups, clips, masks and blends.
+TEST(Coverage2dGroups, CellsOfAnAlphaAreThoseOfTheColours) {
+  size_t whole = 0, part = 0;
+  for (uint32_t seed = 0; seed < 400; ++seed) {
+    Scene s = random_scene(seed);
+    const Paints p = s.painted();
+    const Output out = s.render();
+    const Cells alpha = cells_of(out.view(), p, {}), colour = cells_of(out.view(), p, {.colour = true});
+    for (uint32_t y = 0; y < alpha.height; ++y)
+      for (uint32_t x = 0; x < alpha.width; ++x) {
+        const uint32_t a = alpha.words[size_t(y) * alpha.pitch() + x / 2] >> (16 * (x & 1)) & 0xffff;
+        ASSERT_EQ(a, colour.words[size_t(y) * colour.pitch() + 2 * x + 1] >> 16) << seed << ": " << x << ", " << y;
+        ++(a == 65535 ? whole : part);
+      }
+  }
+  EXPECT_GT(whole, 100000u);
+  EXPECT_GT(part, 10000u);
+}
+
 // Two shapes that share a slanted edge, inside a faded group over a dark
 // ground: the ground must not show along the edge.
 TEST(Coverage2dGroups, NoSeamInAFadedGroup) {

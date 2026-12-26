@@ -209,7 +209,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         std::vector<ir::Hash> lists;
         for (const auto& st : got->overlay) lists.push_back(st->list);
         if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
-        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists, nullptr, got->view->look, got->effects, got->world);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists, nullptr, got->view->look, got->effects, got->world, got->finish.get(), got->above_white);
       }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;

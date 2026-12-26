@@ -468,6 +468,75 @@ TEST(SceneEvaluation, TheLayoutStagesTravelVectorsPlaceTheirNode) {
   }
 }
 
+TEST(SceneEvaluation, ACurveThatFollowsATravelIsDrawnAsItWasAfterALongerLead) {
+  // Waves that read the place of a laid-out item: its travel is counted from as a clip is (ReadsAhead), and poses that are
+  // not in force over it (`more`: one before, one after) say nothing. `on`: the time moves them besides.
+  const auto shot = [](std::int64_t lead, bool more = false, bool on = false) {
+    Package s(10);
+    S::NodeKindUnion flex;
+    flex.Set(S::FlexContainerT{});
+    const auto row = s.add(std::move(flex), 0, "Row");
+    const auto item = s.path(row, unit_square());
+    auto place = std::make_unique<S::ReadT>();
+    place->node = item;
+    place->channel = S::ReadChannel::World;
+    place->component = 12;
+    s.pkg->composition->reads.push_back(std::move(place));
+    const E t = s.b.param(0), at = on ? s.b.read(0) + s.b.time() : s.b.read(0);
+    E sum = sin(2 * t);
+    for (int k = 1; k < 4; ++k) sum = sum + sin((k + 1) * 2.0 * t + double(k) * at) * std::pow(0.5, k);
+    std::vector<std::uint32_t> waves;
+    for (const double size : {1.0, 2.0, 3.0}) waves.push_back(s.curve(0, size * t, size * sum, -3, 3));
+    s.t().root = s.frames(lead + 50);
+    std::vector<Box> poses = {{item, 0, {0, 0}, {-1, -1}, {1, 1}, -1}, {item, lead + 40, {2, 0}, {1, -1}, {3, 1}, -1}};
+    if (more) {
+      poses.insert(poses.begin() + 1, {item, 3, {0, 0}, {-1, -1}, {1, 1}, -1});
+      poses.push_back({item, lead + 45, {4, 0}, {3, -1}, {5, 1}, -1});
+    }
+    return std::pair{build(s, travel(std::move(poses), {{item, lead, lead + 40, lead + 40, {0, 0}, {2, 0}}})), waves};
+  };
+  const auto [first, waves] = shot(10);
+  ASSERT_TRUE(first);
+  const auto as_it_was = evaluator(*first);
+  const auto points = [](const SceneEvaluator& e, std::uint32_t n, std::int64_t f) {
+    return e.evaluate(e.grid().frame_start(f)).nodes[n].geometry.path->points;
+  };
+  std::vector<std::vector<std::vector<double>>> want(waves.size());
+  const std::uint64_t before = curves_cut();
+  for (std::size_t k = 0; k < waves.size(); ++k)
+    for (std::int64_t f = 0; f < 50; ++f) want[k].push_back(points(*as_it_was, waves[k], 10 + f));
+  // Five runs of eight frames over the travel, two over the rest after it.
+  EXPECT_EQ(curves_cut() - before, waves.size() * 7);
+  for (const auto [later, more] : {std::pair<std::int64_t, bool>{1, false}, {3, false}, {6, false}, {0, true}, {3, true}}) {
+    const auto [longer, same] = shot(10 + later, more);
+    ASSERT_TRUE(longer);
+    const auto now = evaluator(*longer);
+    for (std::int64_t f = 0; f < (more ? 45 : 50); ++f)
+      for (std::size_t k = 0; k < waves.size(); ++k)
+        EXPECT_EQ(want[k][std::size_t(f)], points(*now, same[k], 10 + later + f)) << "frame " << f << ", " << later << " later" << (more ? ", more poses" : "");
+  }
+  const auto [plain, moving] = shot(10, false, true);
+  const auto [other, same] = shot(10, true, true);
+  ASSERT_TRUE(plain && other);
+  const auto a = evaluator(*plain), b = evaluator(*other);
+  // What it reads in the run of frames about `f`.
+  const auto about = [](const SceneEvaluator& e, std::uint32_t n, std::int64_t f) {
+    const SceneEvaluator::Impl& impl = impl_of(e);
+    const NodePrep& p = impl.nodes[n];
+    const std::int64_t t = e.grid().frame_start(f);
+    std::vector<double> values(p.curve_split->instant.output_count()), out;
+    p.curve_split->instant.evaluate(Point{FrameGrid::seconds(t), {}, e.evaluate(t).reads}, std::span<double>(values));
+    if (const auto cuts = impl.timed_cuts(p, t, values, p.last->exponent))
+      for (const Interval& v : cuts->around) out.push_back(v.lo), out.push_back(v.hi);
+    return out;
+  };
+  for (std::int64_t f = 11; f < 55; ++f) {
+    const auto want = about(*a, moving[0], f);
+    EXPECT_EQ(want.empty(), f == 50) << f;  // where it may have stood before
+    EXPECT_EQ(want, about(*b, same[0], f)) << "frame " << f << " on the clock";
+  }
+}
+
 TEST(SceneEvaluation, AStepAtATravelsStartIsWhereTheTravelLeavesFrom) {
   // A box at frame 10 and a travel from that box's origin starting at 10 (the layout
   // stage's ordinary case): the step shows at 10, in every state of the instant.
@@ -2147,6 +2216,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   using V = S::PathVerb;
   const auto pressed = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 1, 0, 1, 1}, {0.5f, 1, 0.25f}));
   s.base(pressed, P::TrimEnd, constant({0.75}));  // cut, so its points are the frame's
+  const auto finish = s.picture_finish({pressed});
+  s.base(finish, P::Bloom, constant({0.25}));
+  s.base(finish, P::FilmGrain, constant({0.01}));  // so that it holds the frame's time
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

@@ -405,27 +405,37 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
       const auto carried = [&](const Affine2d& place) {
         return after({1, 0, 0, -1, 0, 0}, after({double(d.transform[0]), double(d.transform[1]), double(d.transform[2]), double(d.transform[3]), 0, 0}, place));
       };
+      const auto carry = [&](scene::Draw2& of) {  // one that lies on no net
+        if (of.field) {
+          scene::FieldUse f = *of.field;
+          f.place = carried(f.place), f.grain_place = carried(f.grain_place);
+          of.field = scene::make_field(std::move(f));
+        } else if (of.gradient) {
+          auto g = std::make_shared<scene::Gradient>(*of.gradient);
+          g->place = carried(g->place);
+          if (g->grain.strength > 0) g->grain.place = carried(g->grain.place), g->grain = scene::make_grain(g->grain);
+          of.gradient = std::move(g);
+        } else if (of.picture) {
+          auto u = std::make_shared<scene::PictureUse>(*of.picture);
+          u->place = carried(u->place);
+          of.picture = std::move(u);
+        }
+      };
       if (d.rest) d.rest = scene::make_rest(d.rest->net, d.rest->corners, carried(d.rest->place));
       if (d.form) {  // of which the net holds the pictures alone
         scene::FormUse f = *d.form;
         f.place = carried(f.place);
         if (!d.rest) f.strokes_place = carried(f.strokes_place);
+        if (f.surface && !f.surface->at_rest) {
+          auto s = std::make_shared<scene::FormSurface>(*f.surface);
+          scene::Draw2 under = scene::surface_draw(*s, {});
+          carry(under);
+          s->gradient = under.gradient, s->picture = under.picture, s->field = under.field;
+          f.surface = std::move(s);
+        }
         d.form = scene::make_form_use(std::move(f));
-      } else if (d.rest) {  // its place alone is carried
-      } else if (d.field) {
-        scene::FieldUse f = *d.field;
-        f.place = carried(f.place), f.grain_place = carried(f.grain_place);
-        d.field = scene::make_field(std::move(f));
-      } else if (d.gradient) {
-        auto g = std::make_shared<scene::Gradient>(*d.gradient);
-        g->place = carried(g->place);
-        if (g->grain.strength > 0) g->grain.place = carried(g->grain.place), g->grain = scene::make_grain(g->grain);
-        d.gradient = std::move(g);
-      }
-      else if (d.picture) {
-        auto u = std::make_shared<scene::PictureUse>(*d.picture);
-        u->place = carried(u->place);
-        d.picture = std::move(u);
+      } else if (!d.rest) {
+        carry(d);
       }
       d.stroke.reset();
     }

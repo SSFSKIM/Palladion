@@ -66,17 +66,18 @@ inline std::shared_ptr<const pe::SampledTable> wave_table(std::uint32_t count, b
   return t;
 }
 
-inline std::vector<SurfaceCase> op_surfaces() {
+/// One operation, as a height over x from u0 to u1.
+struct Op {
+  std::string id;
+  double u0, u1;
+  std::function<pe::Builder::E(pe::Builder&, pe::Builder::E)> f;
+};
+inline std::vector<Op> operations() {
   using E = pe::Builder::E;
-  struct Op {
-    std::string id;
-    double u0, u1;
-    std::function<E(pe::Builder&, E)> f;
-  };
   auto un = [](pe::ExprOp op, double u0, double u1) {
     return Op{std::string(pe::op_row(op).name), u0, u1, [op](pe::Builder& b, E x) { return b.op(op, x); }};
   };
-  const std::vector<Op> ops = {
+  return {
       {"Add", -2, 2, [](pe::Builder&, E x) { return x + pe::sin(x); }},
       {"Sub", -2, 2, [](pe::Builder&, E x) { return x - pe::cos(x); }},
       {"Mul", -2, 2, [](pe::Builder&, E x) { return x * pe::sin(3.0 * x); }},
@@ -140,8 +141,11 @@ inline std::vector<SurfaceCase> op_surfaces() {
          })[0];
        }},
   };
+}
+
+inline std::vector<SurfaceCase> op_surfaces() {
   std::vector<SurfaceCase> out;
-  for (const Op& o : ops) {
+  for (const Op& o : operations()) {
     pe::Builder b;
     const auto x = b.param(0), y = b.param(1);
     const auto z = o.f(b, x) + 0.25 * y;
@@ -217,6 +221,30 @@ inline std::vector<SurfaceCase> seam_surfaces() {
                           return std::array{ring * pe::cos(u), ring * pe::sin(u), 0.5 * pe::sin(w)};
                         }));
   return c;
+}
+
+/// Two surfaces that keep a kernel busy: every operation in one formula, with a loop of `trips` that carries a rounding on
+/// and on, and a stepped one whose tangents are all 0, so that every normal is the fallback's.
+inline std::vector<SurfaceCase> busy_surfaces(std::uint32_t trips) {
+  std::vector<SurfaceCase> out;
+  {
+    pe::Builder b;
+    const auto u = b.param(0), v = b.param(1), t = b.time();
+    std::array<pe::Builder::E, 3> sum = {u + t, v * 1.0, u * v};
+    std::size_t k = 0;
+    for (const Op& o : operations()) sum[k % 3] = sum[k % 3] + o.f(b, o.u0 + (o.u1 - o.u0) * u) * (1.0 + 0.1 * v), ++k;
+    sum[2] = sum[2] + b.loop(trips, {b.constant(0), u}, [&](pe::Builder::E i, std::span<const pe::Builder::E> s) {
+      return std::vector<pe::Builder::E>{s[0] * 0.75 + s[1] * pe::sin(s[0] * 3.0 + i), s[1] * 0.999 + 0.001 * v};
+    })[0];
+    out.push_back(make_case("every operation at once", std::move(b), {sum[0].id, sum[1].id, sum[2].id}, 512, 256, {0, 1, 0, 1}, {0.3f, 0.7f}));
+  }
+  {
+    pe::Builder b;
+    const auto i = pe::floor(b.param(0)), j = pe::floor(b.param(1));
+    out.push_back(make_case("fallback normals", std::move(b), {(i + 0.3 * pe::sin(7.0 * i + j)).id, (j + 0.3 * pe::cos(5.0 * j - i)).id, pe::sin(3.0 * i + 2.0 * j).id},
+                            512, 512, {0.5f, 511.5f, 0.5f, 511.5f}, {}));
+  }
+  return out;
 }
 
 /// Every surface of the corpus.

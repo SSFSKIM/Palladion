@@ -139,6 +139,18 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
 enum class Of { Flat, Screen, Card, Soft, Layer };
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
+/// The scene's background then. A frame has that of its opening.
+std::array<double, 3> background_of(const S::Composition& c, const eval::EvaluatedScene& scene) {
+  std::array<double, 3> out{};
+  if (const S::Vec3* b = c.background()) out = {b->x(), b->y(), b->z()};
+  if (c.background_of() != kNone) {
+    const auto& color = scene.nodes[c.background_of()][S::PropertyId::FillColor];
+    out = {color[0], color[1], color[2]};
+  }
+  for (double& v : out) v = std::clamp(v, 0.0, 1.0);
+  return out;
+}
+
 struct Maker {
   const ir::Container& package;
   const eval::SceneEvaluator& evaluator;
@@ -163,6 +175,8 @@ struct Maker {
   std::vector<std::uint32_t> inside{};                     // the nodes whose subtrees are being drawn, from the outermost
   // The nodes whose Opacity, and whose LayerOpacity, the groups that are being drawn have already.
   std::vector<std::uint32_t> faded{}, layered{};
+  // It is the source of an inverse picture (package.fbs SoftPicture.inverse): a paint counts there as opaque however faint it is.
+  bool opaque_paints = false;
 
   const S::Node& node(std::uint32_t i) const { return *c.nodes()->Get(i); }
   std::string name(std::uint32_t i) const {
@@ -387,8 +401,9 @@ struct Maker {
   // From an image's own space, which it fills from (0, 0) to (1, 1) with its first row along y = 1, to its pixels.
   static Affine flipped(double width, double height) { return {width, 0, 0, -height, 0, height}; }
 
-  // The net now, in its user's coordinates, without the triangles that have no area or a corner that isn't finite; null: none is left.
-  std::shared_ptr<const Net> net_of(const eval::EvaluatedPaint& used) const {
+  // The net now, in its user's coordinates or where `m` takes them, without the triangles that have no area or a corner that isn't finite; null: none is left.
+  template <class Used>
+  std::shared_ptr<const Net> net_of(const Used& used, const Affine& m = {1, 0, 0, 1, 0, 0}) const {
     auto net = std::make_shared<Net>();
     const auto& places = *used.net->places();
     const auto& corners = used.corners->points;
@@ -397,7 +412,7 @@ struct Maker {
       bool there = true;
       for (std::uint32_t q = 0; q < 3; ++q) {
         const std::uint32_t c = used.net->triangles()->Get(k + q);
-        t.now[q] = {corners[2 * std::size_t(c)], corners[2 * std::size_t(c) + 1]};
+        t.now[q] = on(m, {corners[2 * std::size_t(c)], corners[2 * std::size_t(c) + 1]});
         t.rest[q] = {places.Get(2 * c), places.Get(2 * c + 1)};
         there = there && std::isfinite(t.now[q].x) && std::isfinite(t.now[q].y);
       }
@@ -423,6 +438,9 @@ struct Maker {
   // The image beside the numbers, whose place goes to the coordinates that `to_image` is asked for.
   void with_image(std::uint32_t i, Paint& p, const ir::Hash& hash, const Affine& place) const {
     if (of == Of::Card) refuse(i, "light with an image in it, on a card");
+    std::tie(p.image, p.to_image) = opaque(i, hash, place);
+  }
+  std::pair<std::shared_ptr<const Pixels>, Affine> opaque(std::uint32_t i, const ir::Hash& hash, const Affine& place) const {
     const S::ImageData& data = image_data(i, hash);
     if (!data.pixels()) refuse(i, "a grain or strokes in a picture of numbers");
     auto image = std::make_shared<Pixels>();
@@ -433,8 +451,8 @@ struct Maker {
       if (image->rgba[k] != 255) refuse(i, "a grain or strokes with an alpha");
     const auto back = inverse(place);
     if (!back) refuse(i, "a grain or strokes laid flat");
-    p.to_image = times(flipped(image->width, image->height), *back);
-    p.image = std::move(image);
+    const Affine to = times(flipped(image->width, image->height), *back);
+    return {std::move(image), to};
   }
   static Paint::Spread spread_of(S::Spread s) {
     return s == S::Spread::Pad ? Paint::Spread::Pad : s == S::Spread::Reflect ? Paint::Spread::Reflect : Paint::Spread::Repeat;
@@ -562,7 +580,6 @@ struct Maker {
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
     }
-    if (!used->grain.image.is_zero() && used->grain.strength != 0) refuse(i, "a gradient with grain");
     p.kind = used->kind == Kind::Linear ? Paint::Kind::Linear : Paint::Kind::Radial;
     p.spread = spread_of(used->spread);
     p.space = space_of(used->interpolation);
@@ -571,7 +588,13 @@ struct Maker {
     finite_or_refuse(i, {used->from[0], used->from[1], used->from[2], used->to[0], used->to[1], used->to[2]}, "a gradient's end");
     p.from = used->from;
     p.to = used->to;
-    if (used->net != nullptr) return lies() ? std::optional(p) : std::nullopt;
+    const bool grained = !used->grain.image.is_zero() && used->grain.strength > 0;
+    if (grained) {
+      p.grain = used->grain.strength;
+      p.wrap = {spread_of(used->grain.wrap_u), spread_of(used->grain.wrap_v)};
+      std::tie(p.image, p.to_image) = opaque(i, used->grain.image, used->grain.place);
+    }
+    if (used->net != nullptr || grained) return lies() ? std::optional(p) : std::nullopt;
     const auto back = inverse(times(m, used->place));
     if (!back) {  // the gradient's plane is seen edge on
       if (own == S::PropertyId::StrokeColor) refuse(i, "a stroke with a gradient whose plane is seen edge on");
@@ -579,6 +602,34 @@ struct Maker {
     }
     p.to_gradient = *back;
     return p;
+  }
+
+  // The edge of the fill whose outline is `r`, which `m` laid down; its disc is round there, as wide as one of the same area is
+  // in the path's own coordinates.
+  std::shared_ptr<const SoftEdge> edge(std::uint32_t i, const eval::EvaluatedEdge& used, Region r, const Affine& m) const {
+    auto e = std::make_shared<SoftEdge>();
+    e->outline = std::move(r);
+    e->softness = std::max(used.softness, 0.0) * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+    for (const auto& p : used.places) e->places.push_back({on(m, {p.at[0], p.at[1]}), p.share});
+    if (!opaque_paints) e->stops = stops_of(i, used.stops);
+    e->space = space_of(used.interpolation);
+    e->premultiplied = used.premultiplied;
+    e->from = used.from;
+    e->to = used.to;
+    if (!used.grain.image.is_zero() && used.grain.strength > 0) {
+      e->grain = used.grain.strength;
+      e->wrap = {spread_of(used.grain.wrap_u), spread_of(used.grain.wrap_v)};
+      std::tie(e->image, e->to_image) = opaque(i, used.grain.image, used.grain.place);
+      if (used.net != nullptr) {
+        e->net = net_of(used, m);
+        if (!e->net) refuse(i, "a grain at rest on a net that has no area now");
+      } else {
+        const auto back = inverse(m);
+        if (!back) refuse(i, "a soft edge with a grain whose plane is seen edge on");
+        e->to_image = times(e->to_image, *back);
+      }
+    }
+    return e;
   }
 
   // ---- the lines of a lattice (package.fbs LatticeLines), from the node's and the view's transforms -----------------
@@ -797,6 +848,7 @@ struct Maker {
     const Affine a = times(m, used.place);
     inner.near = near / std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
     inner.out.above_white = out.above_white;
+    inner.opaque_paints = used.tinted && used.inverse;
     inner.begin();
     inner.subtree(used.source, 0, {});
     out.traced.insert(out.traced.end(), inner.out.traced.begin(), inner.out.traced.end());
@@ -916,9 +968,27 @@ struct Maker {
       for (std::uint32_t& q : d.clips) q += regions;
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
+      d.to_edge = times(d.to_edge, *back);
       d.paint.pointwise = d.paint.image != nullptr;  // a picture of a drawing is a function of the point
       out.draws.push_back(std::move(d));
     }
+  }
+
+  // Whether in the source of an inverse picture the paint counts as opaque, and not as it shows; and the paint so.
+  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) {
+    using Kind = eval::EvaluatedPaint::Kind;
+    if (!used || !*used) return true;
+    const Kind kind = (*used)->kind;
+    return kind == Kind::Solid || kind == Kind::Linear || kind == Kind::Radial || kind == Kind::Image || (kind == Kind::Form && (*used)->color[3] > 0);
+  }
+  static void make_opaque(Paint& p) {
+    if (p.color[3] > 0) p.color[3] = 1;
+    double least = 1, most = 0;
+    for (const Paint::Stop& s : p.stops) least = std::min(least, std::clamp(s.color[3], 0.0, 1.0)), most = std::max(most, std::clamp(s.color[3], 0.0, 1.0));
+    // A gradient that is clear somewhere counts by its strongest stop.
+    if (p.kind == Paint::Kind::Linear || p.kind == Paint::Kind::Radial)
+      for (Paint::Stop& s : p.stops)
+        if (most > 0) s.color[3] = least > 0 ? 1 : std::clamp(s.color[3], 0.0, 1.0) / most;
   }
 
   void leaf(std::uint32_t i, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
@@ -933,8 +1003,12 @@ struct Maker {
     for (double v : {opacity_of(i), n[S::PropertyId::FillOpacity][0], n[S::PropertyId::StrokeOpacity][0]})
       if (std::isnan(v)) refuse(i, "an opacity that is not a number");
     const double opacity = held(opacity_of(i));
-    const double fill = held(n[S::PropertyId::FillOpacity][0]) * opacity;
-    const double stroke = held(n[S::PropertyId::StrokeOpacity][0]) * opacity;
+    const auto shows = [&](S::PropertyId own, const std::optional<eval::EvaluatedPaint>* used) {
+      const double v = held(n[own][0]);
+      return (opaque_paints && v > 0 && opaque_there(used) ? 1 : v) * opacity;
+    };
+    const double fill = shows(S::PropertyId::FillOpacity, n.paints ? &n.paints->fill : nullptr);
+    const double stroke = shows(S::PropertyId::StrokeOpacity, n.paints ? &n.paints->stroke : nullptr);
     const double width = n[S::PropertyId::StrokeWidth][0] * stroke_scale_of(i);
     const S::Path2D* p = s.kind_as_Path2D();
     if (stroke > 0) finite_or_refuse(i, {width}, "a stroke's width");
@@ -943,7 +1017,6 @@ struct Maker {
     if (!mine(i)) return;
     if (of == Of::Card ? lit(i) != lit(card) : lit(i))
       refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
-    if (fill > 0 && n.paints && n.paints->edge) refuse(i, "a fill with a soft edge");
     const Affine m = times(frame, placed(i));
     for (double v : m)
       if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
@@ -960,10 +1033,14 @@ struct Maker {
         sharp(i, **used, own, m, region, alpha, group, clips, whole);
         return;
       }
-      const auto made = paint(i, used ? *used : none, own, m);
+      auto made = paint(i, used ? *used : none, own, m);
       if (!made) return;
-      out.draws.push_back({i, region, group, *made, alpha, clips});
+      if (opaque_paints && opaque_there(used)) make_opaque(*made);
+      out.draws.push_back({i, region, group, *made, alpha, clips, nullptr, {1, 0, 0, 1, 0, 0}});
     };
+    const auto* ends = fill > 0 && n.paints ? n.paints->edge.get() : nullptr;
+    if (ends && (whole || (n.paints->fill && n.paints->fill->kind == eval::EvaluatedPaint::Kind::Soft && n.paints->fill->sigma[0] == 0 && n.paints->fill->sigma[1] == 0)))
+      refuse(i, "a soft edge about a picture that is not blurred, or has no outline");
     if (whole) {
       if (!(fill > 0)) return;
       if (n.paints->fill->inverse) refuse(i, "a whole picture that is inverse");
@@ -972,9 +1049,21 @@ struct Maker {
       add(std::uint32_t(out.regions.size() - 1), &n.paints->fill, S::PropertyId::FillColor, fill);
       return;
     }
-    if (fill > 0)
-      add(fill_region(runs, m, p && p->fill_rule() == S::FillRule::EvenOdd), n.paints ? &n.paints->fill : nullptr,
-          S::PropertyId::FillColor, fill);
+    if (fill > 0) {
+      const std::uint32_t region = fill_region(runs, m, p && p->fill_rule() == S::FillRule::EvenOdd);
+      const std::size_t before = out.draws.size();
+      add(region, n.paints ? &n.paints->fill : nullptr, S::PropertyId::FillColor, fill);
+      if (ends && out.draws.size() > before && inverse(m)) {
+        const auto e = edge(i, *ends, out.regions[region], m);
+        double widest = e->places.empty() ? 1 : 0;
+        for (const auto& q : e->places) widest = std::max(widest, q.share);
+        const auto b = box_of(e->outline);
+        const double by = 0.5 * widest * e->softness;
+        const P2 low{b[0] - by, b[1] - by}, high{b[2] + by, b[3] + by};
+        out.regions[region] = {{{low, {{1, {P2{high.x, low.y}}}, {1, {high}}, {1, {P2{low.x, high.y}}}}, true}}};
+        out.draws.back().edge = e;
+      }
+    }
     if (stroke > 0 && width > 0 && varies(i)) refuse(i, "a line whose width varies along it");
     if (stroke > 0 && width > 0)
       add(stroke_region(i, runs, m, width), n.paints ? &n.paints->stroke : nullptr, S::PropertyId::StrokeColor, stroke);
@@ -1097,6 +1186,7 @@ struct Maker {
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint:
+      case S::NodeKind::Footage:
       case S::NodeKind::FieldPaint:
       case S::NodeKind::FieldSet:
       case S::NodeKind::Form:
@@ -1110,6 +1200,7 @@ struct Maker {
       case S::NodeKind::ShaderValue:
       case S::NodeKind::Table: return;
       case S::NodeKind::Surface:
+      case S::NodeKind::Copies:  // of surfaces
         if (of == Of::Soft || ((of == Of::Flat || of == Of::Layer) && n.opacity > 0)) refuse(i, "a surface: 3D");
         break;
       default:
@@ -1156,7 +1247,7 @@ struct Maker {
       group = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
     }
-    if (s.kind_type() != S::NodeKind::Surface) leaf(i, group, clips);
+    if (s.kind_type() != S::NodeKind::Surface && s.kind_type() != S::NodeKind::Copies) leaf(i, group, clips);
     in_order(content, group, clips);
     if (of == Of::Screen && outer == 0 && group != 0 && out.draws.size() > before && s.blend() != S::BlendMode::Normal &&
         s.blend() != S::BlendMode::Plus && s.blend() != S::BlendMode::Atop)
@@ -1169,13 +1260,14 @@ struct Maker {
       g.luminance = s.mask_kind() == S::MaskKind::Luminance;
       const std::uint32_t at = std::uint32_t(out.groups.size());
       out.groups.push_back(g);
+      const bool before = std::exchange(opaque_paints, false);  // a mask is what comes and goes
       subtree(*mask, at, outside);
+      opaque_paints = before;
     }
   }
 
   void begin() {
-    if (const S::Vec3* b = c.background()) out.background = {b->x(), b->y(), b->z()};
-    for (double& v : out.background) v = std::clamp(v, 0.0, 1.0);
+    out.background = background_of(c, scene);
     if (c.generated() && c.generated()->size() > 0) throw Refused("a generated clip");
     const std::uint32_t count = c.nodes()->size();
     children.resize(count);
@@ -1269,6 +1361,9 @@ struct Maker {
       auto& g = d.paint.to_gradient;
       g[4] -= g[0] * by.x + g[2] * by.y;
       g[5] -= g[1] * by.x + g[3] * by.y;
+      auto& e = d.to_edge;
+      e[4] -= e[0] * by.x + e[2] * by.y;
+      e[5] -= e[1] * by.x + e[3] * by.y;
     }
     Card made;
     made.node = i;
@@ -1323,6 +1418,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       Maker m = maker(package, evaluator, scene);
       m.layers = &layers;
       m.make(width, height);
+      m.out.background = background_of(m.c, opening);
       out.flat.push_back(std::move(m.out));
     }
     return out;
@@ -1339,7 +1435,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   Maker flat_ones = maker(package, evaluator, middle);
   flat_ones.layers = &layers;
   flat_ones.make(width, height);
-  out.world.background = flat_ones.out.background;
+  out.world.background = background_of(flat_ones.c, opening);
   for (const Group& g : flat_ones.out.groups)
     if (g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");

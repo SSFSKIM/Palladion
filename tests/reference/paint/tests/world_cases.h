@@ -30,8 +30,8 @@ struct Random {
   bool one_in(int n) { return unit() * n < 1; }
 };
 
-/// Frames of 24 by 16 pixels, by their seeds; `pixels` of each.
-inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels) {
+/// Frames of 24 by 16 pixels, by their seeds; `pixels` of each. `long_points`: a point takes long, so fewer of them.
+inline void agree(const std::function<World(std::uint64_t, bool)>& random_world, std::uint64_t first, int count, bool moves, int pixels, bool long_points = false) {
   count = (count + kShare - 1) / kShare;
   if (const char* more = std::getenv("PALLADION_EXACT_CASES")) count = std::atoi(more);
   if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
@@ -82,7 +82,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
         for (int p : chosen) {
           bool off = true;
           for (int tries = 0; tries < 2 && off; ++tries) {
-            const int moments = moves ? tries ? 128 : 48 : 1, side = moves ? tries ? 24 : 12 : tries ? 160 : 48;
+            const int moments = moves ? tries ? 128 : 48 : 1, side = moves ? tries ? 24 : 12 : long_points ? tries ? 48 : 12 : tries ? 160 : 48;
             double sum[3] = {}, squares[3] = {};
             for (int b = 0; b < batches; ++b) {
               const auto v = light_by_points(w, p % 24, p / 24, moments, side, random);

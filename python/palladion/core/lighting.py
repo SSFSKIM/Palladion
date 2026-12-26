@@ -571,6 +571,9 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
     return tuple(float(v) for v in mean), total, tuple(float(v) for v in middle), reach
 
 
+A_VIDEO = 0.18  # what a video sends on of the light, in the mean: a middle grey, since its frames aren't read here
+
+
 def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
     """The mean colour of an image in linear light, each pixel by its alpha where that counts; none where a `cut` has a hole."""
     codes = np.arange(256) / 255
@@ -588,7 +591,7 @@ def _metal(start: _Start, n: N.Surface) -> float:
     """How much of `n` is metal, from 0 to 1."""
     metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
     for m in n.maps:
-        if m.kind == "metal_rough":  # in its blue, a plain number
+        if m.kind == "metal_rough" and m.paint.node.pixels is not None:  # in its blue, a plain number; a video's isn't known
             metal *= float(m.paint.node.pixels[..., 2].mean()) / 255
     return metal
 
@@ -600,7 +603,9 @@ def _mean_color(start: _Start, n: N.Surface, pictures: dict) -> np.ndarray:
     if share < 1:
         mean = mean + (1 - share) * np.array([float(start.component(n, N.P.BaseColor, k)) for k in range(3)])
         for m in n.maps:
-            if m.kind == "color":
+            if m.kind == "color" and m.paint.node.pixels is None:
+                mean = mean * A_VIDEO
+            elif m.kind == "color":
                 key = id(m.paint.node.pixels), m.alpha, n.cut
                 if key not in pictures:
                     pictures[key] = mean_light(m.paint.node.pixels, m.alpha, n.cut)

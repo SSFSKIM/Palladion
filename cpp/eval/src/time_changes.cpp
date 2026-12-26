@@ -6,15 +6,14 @@
 
 #include "palladion/eval/time.h"
 
-namespace palladion::scene::detail {
+namespace palladion::eval {
 namespace {
 
-using eval::ExprOp;
 constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = std::numeric_limits<std::int64_t>::max();
 // Instants are looked for within this of 0 (73 days): farther than any scene, and exact in binary64.
 constexpr std::int64_t kFar = std::int64_t(1) << 52;
 
-bool is_const(const eval::Graph& g, std::uint32_t node) { return g.nodes[node].op == ExprOp::Const; }
+bool is_const(const Graph& g, std::uint32_t node) { return g.nodes[node].op == ExprOp::Const; }
 
 }  // namespace
 
@@ -30,7 +29,7 @@ struct TimeChanges::Clock {
   bool falls = false;
 
   double at(std::int64_t t) const {
-    double x = eval::FrameGrid::seconds(t);
+    double x = FrameGrid::seconds(t);
     for (const Step& s : steps) switch (s.op) {
         case ExprOp::Add: x = s.first ? s.by + x : x + s.by; break;
         case ExprOp::Sub: x = s.first ? s.by - x : x - s.by; break;
@@ -44,10 +43,10 @@ struct TimeChanges::Clock {
     return x;
   }
 
-  static std::optional<Clock> of(const eval::Graph& g, std::uint32_t node) {
+  static std::optional<Clock> of(const Graph& g, std::uint32_t node) {
     Clock c;
     for (;;) {
-      const eval::ExprNode& n = g.nodes[node];
+      const ExprNode& n = g.nodes[node];
       if (n.op == ExprOp::Time) break;
       if (n.op == ExprOp::Neg) {
         c.steps.push_back({n.op, 0, false});
@@ -106,7 +105,7 @@ bool holds_over(std::span<const TimeChange> changes, std::int64_t t0, std::int64
   return true;
 }
 
-TimeChanges::TimeChanges(const eval::Graph& graph, std::span<const eval::NodeFacts> facts, std::int64_t frame)
+TimeChanges::TimeChanges(const Graph& graph, std::span<const NodeFacts> facts, std::int64_t frame)
     : graph_(graph), facts_(facts), shortest_(kShortest * std::max<std::int64_t>(frame, 1)), made_(graph.nodes.size(), kUnmade), lists_(2) {
   lists_[kStill] = {{kMin, kMax}};
 }
@@ -145,7 +144,9 @@ TimeChanges::Holds TimeChanges::join(Holds a, const Holds& b) {
 
 void TimeChanges::trim(Holds& holds) const {
   const auto length = [](const Hold& h) { return h.from == kMin || h.to == kMax ? kMax : h.to - h.from; };
-  std::erase_if(holds, [&](const Hold& h) { return length(h) < shortest_; });
+  // A clock comes to a number a Flick beside the instant at which it was written to: a stretch of kShortest frames, wherever
+  // it lies, is one that counts.
+  std::erase_if(holds, [&](const Hold& h) { return length(h) < shortest_ - 4; });
   if (holds.size() <= kMost) return;
   std::nth_element(holds.begin(), holds.begin() + kMost, holds.end(), [&](const Hold& a, const Hold& b) { return length(a) > length(b); });
   holds.resize(kMost);
@@ -157,11 +158,11 @@ void TimeChanges::trim(Holds& holds) const {
 // that is 0, but for a -0 at s = j with less than 0 after it: that instant is left out. Outside the domain an end's sample
 // is given as it is, a -0 too. s never turns back as its clock goes on, so each end of a stretch is found by one search
 // over the instants.
-TimeChanges::Holds TimeChanges::table_holds(const eval::ExprNode& n) const {
+TimeChanges::Holds TimeChanges::table_holds(const ExprNode& n) const {
   Holds out;
   const auto found = graph_.tables.find(n.resource);
   if (found == graph_.tables.end() || !found->second) return out;
-  const eval::SampledTable& t = *found->second;
+  const SampledTable& t = *found->second;
   const std::uint32_t count = t.count();
   if (n.index >= t.dims || count < 2) return out;
   const std::optional<Clock> clock = Clock::of(graph_, n.a);
@@ -195,7 +196,7 @@ TimeChanges::Holds TimeChanges::table_holds(const eval::ExprNode& n) const {
 
 // The lesser or larger of a clock and a number is the number wherever the clock is strictly beyond it, and a comparison of
 // the two is one truth on either side of the instant at which it turns.
-TimeChanges::Holds TimeChanges::side_holds(const eval::ExprNode& n) const {
+TimeChanges::Holds TimeChanges::side_holds(const ExprNode& n) const {
   Holds out;
   const bool first = is_const(graph_, n.a);
   if (first == is_const(graph_, n.b)) return out;
@@ -220,7 +221,7 @@ TimeChanges::Holds TimeChanges::side_holds(const eval::ExprNode& n) const {
 
 /// What `node` is at instant `t` where that is a matter of the time and constants alone.
 std::optional<bool> TimeChanges::truth(std::uint32_t node, std::int64_t t, int depth) const {
-  const eval::ExprNode& n = graph_.nodes[node];
+  const ExprNode& n = graph_.nodes[node];
   if (depth > 16) return {};
   const auto number = [&](std::uint32_t x) -> std::optional<double> {
     if (is_const(graph_, x)) return graph_.nodes[x].value;
@@ -251,7 +252,7 @@ std::optional<bool> TimeChanges::truth(std::uint32_t node, std::int64_t t, int d
 }
 
 // A choice holds, over a stretch in which its condition does, where the branch it takes there holds.
-TimeChanges::Holds TimeChanges::choice_holds(const eval::ExprNode& n) const {
+TimeChanges::Holds TimeChanges::choice_holds(const ExprNode& n) const {
   Holds out;
   for (const Hold& h : holds(n.a)) {
     const std::int64_t t = h.from != kMin ? h.from : h.to != kMax ? h.to : 0;
@@ -268,7 +269,7 @@ void TimeChanges::make(std::uint32_t node) {
     made_[node] = kStill;
     return;
   }
-  const eval::ExprNode& n = graph_.nodes[node];
+  const ExprNode& n = graph_.nodes[node];
   Holds out;
   if (n.op == ExprOp::Select) {
     out = choice_holds(n);
@@ -314,4 +315,4 @@ bool TimeChanges::of(std::span<const std::uint32_t> outputs, std::vector<TimeCha
   return true;
 }
 
-}  // namespace palladion::scene::detail
+}  // namespace palladion::eval

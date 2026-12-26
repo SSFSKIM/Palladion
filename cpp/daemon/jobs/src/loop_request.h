@@ -127,6 +127,7 @@ class LoopRequest {
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
   render::source::Blur blur;  // as it is drawn
+  const std::shared_ptr<render::source::InSteps> in_steps = std::make_shared<render::source::InSteps>();  // of its frames
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
@@ -149,8 +150,10 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // A stream's window in the engine: this machine's.
-  static std::uint32_t window();
+  // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
+  // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
+  std::uint32_t window() const;
+  static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;

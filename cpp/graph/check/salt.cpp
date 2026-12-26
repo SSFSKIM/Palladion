@@ -314,14 +314,7 @@ Pool create_on_pool(gpu::Device& d, const std::vector<PipelineDecl>& decls, std:
     for (std::uint32_t t = 0; t < threads; ++t)
       pool.emplace_back([&] {
         for (std::size_t i = next++; i < decls.size(); i = next++)
-          out.made[i] = std::visit(
-              [&](const auto& x) -> std::shared_ptr<gpu::Pipeline> {
-                if constexpr (std::is_same_v<std::decay_t<decltype(x)>, gpu::ComputePipelineDesc>)
-                  return d.computePipeline(x);
-                else
-                  return d.renderPipeline(x);
-              },
-              decls[i]);
+          out.made[i] = make_pipeline(d, decls[i]);
       });
     for (std::thread& t : pool) t.join();
   }

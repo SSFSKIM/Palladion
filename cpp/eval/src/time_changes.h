@@ -10,7 +10,7 @@
 
 #include "palladion/eval/expr_graph.h"
 
-namespace palladion::scene::detail {
+namespace palladion::eval {
 
 /// Instants over which something may change: it is the same at t0 and t1, t0 < t1, where none has first <= t1 and
 /// t0 < last (Varies::Change). The first may begin, and the last end, with time itself (the least and largest int64).
@@ -26,7 +26,7 @@ bool holds_over(std::span<const TimeChange> changes, std::int64_t t0, std::int64
 class TimeChanges {
  public:
   /// `frame`: a frame's length. A stretch of less than kShortest frames counts as changing.
-  TimeChanges(const eval::Graph& graph, std::span<const eval::NodeFacts> facts, std::int64_t frame);
+  TimeChanges(const Graph& graph, std::span<const NodeFacts> facts, std::int64_t frame);
   static constexpr std::int64_t kShortest = 4;
   /// A value that holds over more stretches than this keeps the longest ones.
   static constexpr std::size_t kMost = 256;
@@ -46,9 +46,9 @@ class TimeChanges {
   struct Clock;
 
   void make(std::uint32_t node);  // made_[node], its operands' made before
-  Holds table_holds(const eval::ExprNode& n) const;
-  Holds side_holds(const eval::ExprNode& n) const;
-  Holds choice_holds(const eval::ExprNode& n) const;
+  Holds table_holds(const ExprNode& n) const;
+  Holds side_holds(const ExprNode& n) const;
+  Holds choice_holds(const ExprNode& n) const;
   std::optional<bool> truth(std::uint32_t node, std::int64_t t, int depth = 0) const;
   const Holds& holds(std::uint32_t node) const { return lists_[std::size_t(made_[node])]; }
   static Holds meet(const Holds& a, const Holds& b);  // where both hold
@@ -56,12 +56,12 @@ class TimeChanges {
   void trim(Holds& holds) const;
 
   static constexpr std::int32_t kUnmade = -1, kStill = 0, kNever = 1;
-  const eval::Graph& graph_;
-  std::span<const eval::NodeFacts> facts_;
+  const Graph& graph_;
+  std::span<const NodeFacts> facts_;
   std::int64_t shortest_;
   std::vector<std::int32_t> made_;  // per node: its place in lists_
   std::vector<Holds> lists_;        // the first two: at all times, and never
   std::vector<std::uint32_t> stack_;
 };
 
-}  // namespace palladion::scene::detail
+}  // namespace palladion::eval

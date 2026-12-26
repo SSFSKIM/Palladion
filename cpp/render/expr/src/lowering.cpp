@@ -93,6 +93,8 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Column, "Column", T::None, F::CpuOnly, 0, "none",
      "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
      "it in a parametric surface, and lower() in any graph it is given"},
+    {ExprOp::Field, "Field", T::None, F::CpuOnly, 0, "none",
+     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other is refused"},
 };
 
 }  // namespace
@@ -264,7 +266,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column)) {
+    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;

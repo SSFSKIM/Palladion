@@ -1,6 +1,6 @@
 // The math library's identity (C12 N1, the plan's D12; contract NX2): the functions the new path
 // calls whose results the library defines (sin, cos, tan, their inverses and hyperbolics, exp,
-// expm1, log, pow, hypot, and Apple's __sincos_stret) are called inside cpp/eval/, which N1 equals
+// exp2, expm1, log, log1p, pow, hypot, and Apple's __sincos_stret) are called inside cpp/eval/, which N1 equals
 // bit for bit and does not edit; so the library's identity enters the render epoch, and whoever
 // assembles the epoch on the new path hashes this in. The functions whose results are the same
 // bits from any conforming library (sqrt, fabs, floor, ceil, nearbyint, fmod, fma, nextafter,

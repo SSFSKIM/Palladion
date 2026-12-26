@@ -5,6 +5,7 @@
 #include <numbers>
 
 #include "image.h"
+#include "trace.h"
 
 namespace palladion::reference::lit {
 namespace {
@@ -376,41 +377,13 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
     const std::size_t n = std::size_t(8) << std::min(level, 3);
     const Grid grid = grid_of(n);
     std::vector<State> here;
-    const double step = 1.0 / double(n);
+    std::vector<double> values(grid.size());
     for (const Bend& b : bends) {
-      const auto value = [&](const std::vector<State>& s) { return s[b.light].*b.of - b.at; };
-      // Where it crosses the side from corner (x, y) to the next along x, or along y.
-      const auto crossing = [&](std::size_t x, std::size_t y, bool down) -> std::optional<P2> {
-        const std::size_t k = y * (n + 1) + x;
-        double f0 = value(grid[k]), f1 = value(grid[k + (down ? n + 1 : 1)]), a = 0, c = 1;
-        if ((f0 < 0) == (f1 < 0)) return std::nullopt;
-        const auto at = [&](double t) { return down ? place(double(x) * step, (double(y) + t) * step) : place((double(x) + t) * step, double(y) * step); };
-        double t = f0 / (f0 - f1);
-        for (int k2 = 0; k2 < 40; ++k2) {
-          look(on(m, at(t)), here);
-          const double f = value(here);
-          if (f == 0) break;
-          const bool left = (f < 0) == (f0 < 0);
-          (left ? a : c) = t;
-          (left ? f0 : f1) = f;
-          double next = a + (c - a) * (f0 / (f0 - f1));
-          if (k2 % 3 == 2) next = 0.5 * (a + c);  // where it jumps the other goes nowhere
-          if (std::fabs(next - t) < 1e-7 || c - a < 1e-7) break;
-          t = next;
-        }
-        return at(t);
-      };
-      std::vector<std::optional<P2>> across(n * (n + 1)), down((n + 1) * n);
-      for (std::size_t y = 0; y <= n; ++y)
-        for (std::size_t x = 0; x < n; ++x) across[y * n + x] = crossing(x, y, false), down[x * (n + 1) + y] = crossing(y, x, true);
-      for (std::size_t y = 0; y < n; ++y)
-        for (std::size_t x = 0; x < n; ++x) {
-          std::array<P2, 4> found;
-          std::size_t count = 0;
-          for (const auto& s : {across[y * n + x], down[y * (n + 1) + x + 1], across[(y + 1) * n + x], down[y * (n + 1) + x]})
-            if (s) found[count++] = *s;
-          for (std::size_t q = 0; q + 1 < count; q += 2) chords.emplace_back(found[q], found[q + 1]);
-        }
+      for (std::size_t k = 0; k < grid.size(); ++k) values[k] = grid[k][b.light].*b.of - b.at;
+      trace(low, high, n, values, [&](P2 p) {
+        look(on(m, p), here);
+        return here[b.light].*b.of - b.at;
+      }, chords);
     }
   }
   // A picture's cells that are smaller than the box.

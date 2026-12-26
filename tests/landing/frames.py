@@ -413,6 +413,7 @@ def report(a: argparse.Namespace, scenes: dict, trees: dict[str, Tree], scratch:
                 r["pictures_left_out"] = True
     device = next((d["device"] for d in [device_of(trees["after"])] if d), "")
     said = {"before": trees["before"].commit, "after": trees["after"].commit, "device": device, "seconds": clock, "rows": rows,
+            "notes": {n: s["note"] for n, s in scenes.items() if "note" in s},
             "failures": failures(rows, tool)}
     (a.out / "report.json").write_text(json.dumps(said, indent=1) + "\n")
     text = table(said, first)
@@ -487,6 +488,7 @@ def table(said: dict, changed: list[dict]) -> str:
             out.append("\nNot told apart: the new renderer doesn't open the packages of the landing before, so a change is the renderer's or the SDK's.")
         if any(r["by"] == "another script" for r in changed):
             out.append("\nAnother script: the landing before can't run the scene's present script, so it drew the one it holds.")
+        out += [f"\nKnown of {n}: {note}" for n, note in said["notes"].items() if any(r["scene"] == n for r in changed)]
     for state, title in (("lost", "Drawn before and not now"), ("new", "Not drawn before"), ("drawn by neither", "Drawn by neither")):
         if some := [r for r in rows if r["state"] == state]:
             why: dict[str, list[str]] = {}

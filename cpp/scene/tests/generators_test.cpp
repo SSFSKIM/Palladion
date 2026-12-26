@@ -14,9 +14,11 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/moments.h"
 #include "palladion/scene/compose.h"
 #include "palladion/curve/stroke.h"
 #include "hand_glyphs.h"
+#include "scene_impl.h"  // eval::curves_cut
 #include "view_group_scene.h"
 
 namespace palladion::scene::test {
@@ -72,6 +74,19 @@ TEST(SceneGenerators, ACurveReadingTime) {
   auto b = build(s);
   ASSERT_TRUE(b);
   one_input("curve-time", *b, "geometry");
+}
+
+TEST(SceneGenerators, ACurveThatAChoiceByTheTimeHolds) {
+  // It stands until a third of a second, though the way it isn't on yet changes in every frame; where the curve has
+  // corners, one cut for a run of frames is not the one that an instant cuts.
+  Package s;
+  const E x = s.b.param(0), now = time(s);
+  const E later = s.b.op(eval::ExprOp::Lt, now, s.b.constant(1.0 / 3));
+  styled(s, s.curve(0, x, s.b.op(eval::ExprOp::Select, later, abs(sin(x * 5.0)), abs(sin(x * 5.0 + now))), -2, 2), 0.03, 1);
+  s.t().root = s.frames(40);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("curve-choice", *b, "geometry");
 }
 
 TEST(SceneGenerators, ACurveReadingATracker) {
@@ -480,6 +495,61 @@ TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
     }
     if (name != "trim") EXPECT_GT(generated, 0u) << name;
   }
+}
+
+TEST(SceneGenerators, ManyWorkersEachInAStretchOfItsOwnCutACurveOnceThere) {
+  Package s;
+  styled(s, s.curve(0, s.b.param(0), sin(s.b.param(0) * 3.0 + time(s) * 2.0), -2, 2), 0.03, 0);
+  constexpr int kWorkers = 20;
+  s.t().root = s.frames(kWorkers * 8);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const SelfCheckAs check(false);
+  const std::uint64_t before = eval::curves_cut();
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);  // which looks at frame 0
+  ASSERT_TRUE(o) << messages(d);
+  std::vector<Worker> workers;
+  for (int w = 0; w < kWorkers; ++w) workers.emplace_back(o);
+  for (int f = 0; f < 8; ++f)
+    for (int w = 0; w < kWorkers; ++w) ASSERT_TRUE(workers[std::size_t(w)].describe(8 * w + f, {1}, d)) << messages(d);
+  EXPECT_EQ(eval::curves_cut() - before, std::uint64_t(kWorkers));
+}
+
+TEST(SceneGenerators, ACurveThatMovesIsToldByTheTwoMomentsOfItsFrame) {
+  // Both moments cut it alike, so its points go from the one to the other as the curve itself does.
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 3.0 + time(s) * 2.0) * cos(time(s) * 5.0), -2, 2), 0.03, 0);
+  styled(s, s.curve(0, x, exp(x * 0.5) * sin(time(s) * 3.0 + x), -2, 2), 0.03, 0);
+  s.t().root = s.frames(48);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker worker(o);
+  const double px = 1080;
+  double farthest = 0, goes = 0;
+  for (std::int64_t f = 0; f < 48; ++f) {
+    const auto two = worker.describe(f, {2, 180}, d), every = worker.describe(f, {8, 180}, d);
+    ASSERT_TRUE(two && every) << messages(d);
+    const auto steps = overlay_moments(*two, px / two->view->frame_size[1], [](const ir::Hash&) { return std::nullopt; });
+    ASSERT_EQ(steps.size(), 8u) << f;
+    ASSERT_EQ(every->overlay.size(), 8u) << f;
+    for (std::size_t k = 0; k < 8; ++k)
+      for (std::size_t n = 0; n < 2; ++n) {
+        const Path32 &told = *steps[k]->draws[n]->geometry.path, &own = *every->overlay[k]->draws[n]->geometry.path;
+        ASSERT_EQ(told.points.size(), own.points.size()) << f;
+        for (std::size_t i = 0; i < own.points.size(); ++i) {
+          const Vec2 a = told.points[i], c = own.points[i], first = every->overlay[0]->draws[n]->geometry.path->points[i];
+          farthest = std::max(farthest, std::hypot(double(a[0]) - c[0], double(a[1]) - c[1]) * px / two->view->frame_size[1]);
+          goes = std::max(goes, std::hypot(double(first[0]) - c[0], double(first[1]) - c[1]) * px / two->view->frame_size[1]);
+        }
+      }
+  }
+  EXPECT_GT(goes, 8);  // px in a shutter
+  EXPECT_LT(farthest, 0.1);
 }
 
 // -- the resident slots under their control -----------------------------------------------------------

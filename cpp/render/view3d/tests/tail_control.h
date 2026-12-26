@@ -29,8 +29,8 @@ struct Pick final : Chooser {
   }
 };
 
-enum Plane : U { Ow, S, Edge, Depth, Store, Counts, Planes };
-constexpr U bytes[] = {8, 8, 4, 4, 64, 4};
+enum Plane : U { Ow, S, Edge, Store, Counts, Planes };
+constexpr U bytes[] = {8, 8, 4, 64, 4};
 constexpr std::string_view prefix = "tail.check.";
 using Capture = std::array<std::vector<U>, Planes>;
 

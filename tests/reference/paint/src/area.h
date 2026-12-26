@@ -280,11 +280,12 @@ struct Ready {
   std::vector<mix::Shader> shaders;
   std::vector<std::vector<std::uint32_t>> draws_of;  // by region: the draws it is the shape of
   /// `like`: of the same draws elsewhere, whose blurred pictures it takes over.
-  explicit Ready(Picture p, const Ready* like = nullptr) : picture(std::move(p)) {
+  /// `near`: how far the chords of a soft edge may lie from its curves at level 0, in the picture's coordinates.
+  explicit Ready(Picture p, double near, const Ready* like = nullptr) : picture(std::move(p)) {
     shaders.reserve(picture.draws.size());
     draws_of.resize(picture.regions.size());
     for (std::uint32_t d = 0; d < picture.draws.size(); ++d) {
-      shaders.emplace_back(picture.draws[d], picture.above_white, like ? &like->shaders[d] : nullptr);
+      shaders.emplace_back(picture.draws[d], near, picture.above_white, like ? &like->shaders[d] : nullptr);
       draws_of[picture.draws[d].region].push_back(d);
     }
   }
@@ -408,6 +409,9 @@ struct Window {
   // The cells of a blurred picture are many to a sigma, and their Gaussian mean is what counts.
   int points(int level) const { return pixels ? std::min(2 + level, 5) : 1; }
 
+  // The level at which the points of a cell are painted.
+  int painted(int level) const { return pixels ? level : through != nullptr ? 2 : std::min(level, kFineInside); }
+
   bool filled(std::uint32_t region, int wind) const {
     const Region& r = picture.regions[region];
     return r.even_odd && !r.stroke ? wind % 2 != 0 : wind != 0;
@@ -480,8 +484,21 @@ struct Window {
         if (!shader.constant()) w.detail.emplace_back(d, INFINITY);
         continue;
       }
+      const auto put = [&](const std::vector<std::pair<P2, P2>>& chords) {
+        w.near = w.near || !chords.empty();
+        for (const auto& [p, q] : chords) {
+          const auto cells = [&](P2 g) {
+            const P2 at = (through != nullptr ? on(through->forth, g) : g) - corner;
+            return P2{at.x / cell_size.x, at.y / cell_size.y};
+          };
+          seam(w, i, j, cells(p), cells(q));
+        }
+      };
       if (pixels && shader.by_pixel()) {
         if (!shader.known(0.5 * (about->first + about->second))) w.detail.emplace_back(d, INFINITY);
+        w.chords.clear();
+        if (const double periods = shader.edge_seams(about->first, about->second, painted(level), w.chords); periods > 0) w.detail.emplace_back(d, periods);
+        put(w.chords);
         continue;
       }
       if (pixels && shader.has_beside() && !shader.known(0.5 * (about->first + about->second))) {
@@ -493,16 +510,9 @@ struct Window {
       // Of an image on a plane a cell is one of many to a pixel: two points to each of its pixels do.
       std::optional<lit::Beside> beside;
       if (pixels && shader.has_beside()) beside = shader.beside(i, j, level);
-      if (const double periods = shader.seams(about->first, about->second, level, w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
+      if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
         w.detail.emplace_back(d, through != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
-      w.near = w.near || !w.chords.empty();
-      for (const auto& [p, q] : w.chords) {
-        const auto cells = [&](P2 g) {
-          const P2 at = (through != nullptr ? on(through->forth, g) : g) - corner;
-          return P2{at.x / cell_size.x, at.y / cell_size.y};
-        };
-        seam(w, i, j, cells(p), cells(q));
-      }
+      put(w.chords);
       for (const auto& c : w.circles) {
         if (through != nullptr) {
           const auto point = [&](double a) {
@@ -639,6 +649,7 @@ struct Window {
         for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}), in_cells({0, 0, 1}), l.first, l.last});
       else
         flat = flat && (shaders[d].constant() || (pixels && shaders[d].by_pixel()));
+      flat = flat && !shaders[d].has_edge();
     }
     Rgba sum;
     const auto whole = [&](const std::vector<P2>& q) {
@@ -712,7 +723,7 @@ struct Window {
     const double left = i, right = i + 1;
     const auto mix = [&](double x, double y) {
       const P2 p = place(x, y);
-      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, pixels ? level : through != nullptr ? 2 : std::min(level, kFineInside));
+      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, painted(level));
       return meant(v, means);
     };
     w.ys.assign({double(j), double(j + 1)});

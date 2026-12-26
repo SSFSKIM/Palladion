@@ -14,10 +14,11 @@ import difflib
 import re
 from xml.parsers import expat
 
-from palladion.theme.colors import COLORS, WHITE, Color, ManimColor
+from palladion.theme.colors import COLORS, Color, ManimColor
 from palladion.theme.css_colors import CSS_COLORS
 from palladion.theme.fonts import Font, weight_number
 from palladion.theme.text import NORMAL, WEIGHTS
+from palladion.theme.tokens import number_now
 
 from .ranges import Mark, Paint
 from .text import Text, _expanded, _face_of, _gradient
@@ -275,15 +276,16 @@ class MarkupText(Text):
 
     _TYPE_NAME = "MarkupText"
 
-    def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font="", weight=NORMAL, slant=NORMAL,
+    def __init__(self, text: str, *, font_size: float = 48, color=None, font="", weight=NORMAL, slant=NORMAL,
                  line_spacing: float = -1, align: str | None = None, gradient=None, disable_ligatures: bool = False,
                  tab_width: int = 4, z_index: float = 0, key: str | None = None, glyph_trim_mode: str = "proportion",
-                 justify: bool = False, shadow=None, glow=None, blend: str = "normal", **manim):
+                 justify: bool = False, shadow=None, glow=None, blend: str = "normal", brightness=1, **manim):
         if justify:
             manim["justify"] = justify
         for name in ("t2c", "t2w", "t2s", "t2f", "t2g"):
             if name in manim:
                 raise TypeError(f'MarkupText takes no {name}=: its tags say it, <span foreground="yellow">words</span>')
+        font_size = number_now(font_size, "a text's size")
         if not (isinstance(font_size, (int, float)) and font_size > 0):
             raise ValueError("font_size must be greater than 0")
         self.markup = _expanded(text, tab_width)
@@ -291,4 +293,4 @@ class MarkupText(Text):
         paints = ([Paint(0, len(words), gradient=_gradient("gradient", gradient))] if gradient is not None and words else [])
         self._make(words, said.styles(), paints + said.paints(), said.marks(), font_size=font_size, color=color, font=font,
                    weight=weight, slant=slant, line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures,
-                   z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend), manim=manim)
+                   z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)

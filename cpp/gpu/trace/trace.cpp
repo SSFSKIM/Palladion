@@ -63,6 +63,8 @@ DeviceFacts factsFor(DeviceClass c) {
         f.apiVersion = 4;
         f.appleGpu = true;
         f.appleFamily = 8;
+        f.tile = {.pixelBytes16x16 = 512, .pixelBytes32x16 = 128, .depthResolve = true};  // the Metal backend's
+        f.msaa.transientTargetRGBA32Uint = 0b111;
         for (auto& d : f.limits.maxDispatch) d = kMetalMaxDispatch;  // as the Metal backend reports it
         f.unifiedMemory = true;
         f.deviceLocalMapped = true;
@@ -78,8 +80,9 @@ DeviceFacts factsFor(DeviceClass c) {
 }
 
 namespace {
-// The facts of a device opened with `o`: rays, with their figures, where both ask for them.
+// The facts of a device opened with `o`: its texture border, and rays, with their figures, where both ask for them.
 DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
+    if (o.textureBorder) f.limits.textureBorder = *o.textureBorder;
     if (!f.rays.supported || !o.rays) return f;
     f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128,
               .instanceBytes = f.backend == Backend::Metal ? 72u : 64u,
@@ -200,6 +203,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         const uint64_t b = scriptedFootprint.load();
         return {b ? b : textureBytes(d), 1};
     }
+    std::vector<TexturePlace> texturePlaces;  // every texture placed in an arena, in order
     std::set<Serial> failSerials;
     Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
     const char* loseAs = nullptr;
@@ -458,6 +462,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
+    std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc& d, std::string&) override {
+        ++builds;
+        return std::make_shared<TracePipeline>(d.module, d.label, 512);  // what a tile of 32 x 16 asks
+    }
     // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing).
     CacheStats cacheStats() const override {
         CacheStats c;
@@ -487,10 +495,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     // A texture slot's object: made and destroyed as a driver's would be, so the core's calls are counted. Its id is
     // unique (several kept images may sit at one place in a chunk).
-    uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
+    uint64_t placeTexture(const detail::Allocation& arena, uint64_t offset, const TextureDesc& d) override {
         std::lock_guard<std::mutex> l(m);
         if (placementsAllowed == 0) return 0;  // refused, as a driver out of memory refuses an image
         if (placementsAllowed != ~uint64_t(0)) --placementsAllowed;
+        texturePlaces.push_back({arena.id, offset, footprint(d).bytes});
         detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
         ++texturesLive, ++texturesMade;
         const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
@@ -545,7 +554,7 @@ struct TraceList final : detail::NativeList {
         }
         if (b_->opensAllowed != ~uint64_t(0)) --b_->opensAllowed;
         pass_ = po.pass;
-        for (const detail::AttachmentView& a : po.attachments) note(a.slot);
+        for (const detail::AttachmentView& a : po.attachments) note(a.slot), note(a.resolve);
         note(po.src), note(po.dst);
     }
     void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
@@ -561,6 +570,9 @@ struct TraceList final : detail::NativeList {
     void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                       uint64_t) override {
         notePush(push, pushBytes, &args);
+    }
+    void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        notePush(push, pushBytes, nullptr);
     }
     // The index buffer is one more object the list names (the lifetime rule), and the draw is recorded as given.
     void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
@@ -880,6 +892,10 @@ std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) co
 }
 
 void TraceDevice::scriptFootprint(uint64_t bytes) { backend_->scriptedFootprint = bytes; }
+std::vector<TraceDevice::TexturePlace> TraceDevice::texturePlaces() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->texturePlaces;
+}
 
 void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
     backend_->watchDelivery(bound, every);

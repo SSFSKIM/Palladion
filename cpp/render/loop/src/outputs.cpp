@@ -156,12 +156,13 @@ std::vector<std::vector<std::uint64_t>> outputs(Out k, const SizeContext& c) {
   return {{0, 0}, {}};  // the surface's planes are textures
 }
 
-void record(Out k, RecordContext& c) {
+void record(Out k, RecordContext& c, const PictureOf& picture_of) {
   for (U u = 0; u < c.uses.size(); ++u)
     if (c.uses[u].size() != 1) throw std::runtime_error(std::string(implementation_of(k)) + " received a split product");
   auto* e = c.open();
   if (!e) return;
   const std::uint64_t begin = c.chunk.begin, end = c.chunk.end;
+  const std::uint64_t picture = picture_of ? picture_of(c, *e) : e->handle(c.uses[0][0]);
   if (end <= begin) {
     e->end();
     return;
@@ -169,7 +170,7 @@ void record(Out k, RecordContext& c) {
   const U units = U(end - begin);
   const bool vk = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
   if (k == Out::Rgba8) {
-    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(begin), units, e->handle(c.uses[0][0])};
+    const abi::Rgba8 p{e->address(c.uses[1][0]), c.width, c.height, U(begin), units, picture};
     const auto& group = vk ? abi::kWideGroup : abi::kRgba8Group;
     e->dispatch(c.pipelines[vk ? 1 : 0], &p, sizeof p, groups(c.width, group[0]), groups(units, group[1]));
   } else {
@@ -187,7 +188,7 @@ void record(Out k, RecordContext& c) {
       p.rows = rows;
       p.pair0 = U(begin);
       p.pairs = units;
-      p.picture = e->handle(c.uses[0][0]);
+      p.picture = picture;
       if (linear(k)) p.cells = e->address(c.uses[2][0]);
       p.output = block;
       p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
@@ -205,7 +206,7 @@ void record(Out k, RecordContext& c) {
       p.src_height = c.height;
       p.pair0 = U(begin);
       p.pairs = units;
-      p.picture = e->handle(c.uses[0][0]);
+      p.picture = picture;
       p.luma = e->handle(c.uses[1][0]);
       p.chroma = e->handle(c.uses[2][0]);
       p.output = block;
@@ -432,8 +433,7 @@ void register_output_forms(Registry& r) {
 }
 
 namespace {
-Implementation make_implementation(Out k) {
-  auto module = shaders::outputs();
+Implementation make_implementation(Out k, std::shared_ptr<const gpu::ShaderModule> module = shaders::outputs(), PictureOf picture = {}) {
   Implementation i;
   i.kind = output_kind_id(kind_of(k));
   i.id = implementation_of(k);
@@ -458,7 +458,7 @@ Implementation make_implementation(Out k) {
   i.exec.plan = [k](std::span<const NodeShape>, const PlanContext& pc) { return plan(k, pc); };
   i.exec.sizes = [k](const SizeContext& c) { return sizes(k, c); };
   i.exec.outputs = [k](const SizeContext& c) { return outputs(k, c); };
-  i.exec.record = [k](RecordContext& c) { record(k, c); };
+  i.exec.record = [k, picture = std::move(picture)](RecordContext& c) { record(k, c, picture); };
   if (linear(k)) i.exec.judge = judge_row_cells;
   if (wide(k))
     i.exec.cpu = [k](const CpuContext& c) {
@@ -472,6 +472,13 @@ Implementation make_implementation(Out k) {
 Implementation output_implementation_of(OutputKind k) { return make_implementation(out_of(k)); }
 Implementation linear_surface_implementation(U bits) { return make_implementation(bits > 8 ? Out::Linear10 : Out::Linear); }
 Implementation wide_surface_implementation(bool one_plane) { return make_implementation(one_plane ? Out::LinearWide : Out::PlanesWide); }
+
+std::vector<Implementation> output_implementations_over(const std::shared_ptr<const gpu::ShaderModule>& module, const PictureOf& picture) {
+  std::vector<Implementation> all;
+  for (Out k : {Out::Rgba8, Out::Nv12, Out::Planes, Out::Planes10, Out::PlanesWide, Out::Linear, Out::Linear10, Out::LinearWide})
+    all.push_back(make_implementation(k, module, picture));
+  return all;
+}
 
 void choose_output(schema::PresetT& preset) {
   if (ir::output_transform_of(preset.settings->output_transform).value_or(ir::OutputTransform::Srgb) == ir::OutputTransform::Srgb) return;

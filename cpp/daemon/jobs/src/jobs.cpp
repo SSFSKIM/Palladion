@@ -34,9 +34,11 @@
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/render/delegate/frame_bound.h"
+#include "palladion/render/source/package.h"
 #include "box_filter.h"
 #include "caption.h"
 #include "encode_seam.h"
+#include "exposure.h"
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "mixed.h"
@@ -1458,6 +1460,72 @@ JobReply pick_job(const JobRequest& q, std::optional<Painter> asked_for, bool) {
   return reply_of(fbb, b.Finish());
 }
 
+// ------------------------------------------------------------------ meter
+
+JobReply meter_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::MeterRequest& r = request<W::MeterRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  std::shared_ptr<const scene::FrameDescription> shown;
+  if (pkg && !eval::frame_of(*pkg->container().package(), r.frame(), d)) pkg.reset();
+  if (pkg) shown = render::source::Describer(opened_scene(*pkg)).describe(r.frame(), {}, d);
+  if (!shown) {
+    const auto oc = outcome(fbb, false, d);
+    W::MeterReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
+  require_drawable(r.settings(), *pkg, true);
+  const S::Composition& composition = *pkg->container().package()->composition();
+  if (r.nodes())
+    for (const std::uint32_t n : *r.nodes())
+      if (n >= composition.nodes()->size()) throw JobError("meter: node " + std::to_string(n) + " is none of the package's");
+  detail::Metering m;
+  detail::Ends ends;
+  const double stated = shown->finish ? std::log2(double(shown->finish->exposure)) : 0;
+  std::uint32_t errors = 0;
+  const bool drawn = !render::source::has_3d(*shown) && shown->world.empty() && !shown->finish;
+  if (!drawn) {
+    const std::unique_ptr<PicturePath> path =
+        loop_pictures({.q = q, .job = "meter", .package = *pkg, .settings = r.settings(), .measured = true, .files = {resolve(q, r.package(), "package")}});
+    path->ready(d);
+    detail::MeterAsk ask;
+    ask.width = path->maker().width, ask.height = path->maker().height;
+    const eval::EvaluatedScene now = pkg->evaluator().evaluate(pkg->evaluator().grid().frame_start(r.frame()));
+    detail::see_by(ask, r.nodes() ? std::span(r.nodes()->data(), r.nodes()->size()) : std::span<const std::uint32_t>(), composition,
+                   pkg->evaluator(), now, *shown);
+    const std::string look = r.settings() && r.settings()->look() ? std::string(ir::look_view_transform(r.settings()->look()->string_view())) : "";
+    ends = detail::ends_of(ask.has_3d ? ir::shown_by(look, shown->view->look) : "");
+    const std::int64_t frames[] = {r.frame()};
+    path->draw(frames, {.cache = false}, [&](const Picture& f) {
+      ask.numbers = f.pixels().rgba8;
+      m = detail::meter(ask, ends);
+    }, d);
+    errors = path->errors();
+  }
+  const auto oc = outcome(fbb, true, d);
+  W::MeterReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_none(drawn ? W::Unmetered::Drawn : W::Unmetered(m.none));
+  b.add_of(W::Metered(m.of));
+  b.add_exposure(m.stops);
+  b.add_stated(stated);
+  b.add_light(m.light);
+  b.add_share(m.share);
+  b.add_nearest(m.nearest);
+  b.add_farthest(m.farthest);
+  b.add_above_white(m.above);
+  b.add_below_black(m.below);
+  b.add_white(ends.white);
+  b.add_black(ends.black);
+  b.add_backend_errors(errors);
+  b.add_job_seconds(seconds_since(job_start));
+  return reply_of(fbb, b.Finish());
+}
+
 // ------------------------------------------------------------------ blobs
 
 JobReply blobs_job(const JobRequest& q) {
@@ -1527,6 +1595,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, painted<W::PickRequest, pick_job>, Lane::Picture);
+  registry.add_flatbuffer<W::MeterRequest>("meter", Replay::Yes, meter_job, Lane::Picture);
   detail::register_chunk_jobs(registry);
   registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<W::FrameRequest, frame_job>, Lane::Picture);
 }

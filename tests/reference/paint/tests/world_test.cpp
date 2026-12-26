@@ -17,7 +17,7 @@ World random_world(std::uint64_t seed, bool moves) {
   for (int k = 0; k < n; ++k) {
     WorldLayer l;
     const bool images = r.one_in(3);
-    Picture p = testing::random_picture(seed * 31 + std::uint64_t(k), {.groups = r.one_in(2), .images = images});
+    Picture p = testing::random_picture(seed * 31 + std::uint64_t(k), {.groups = r.one_in(2), .images = images, .edges = seed > 9000});
     p.above_white = true;
     for (Draw& d : p.draws)
       if (r.one_in(3)) d.paint.bright = std::exp(r.in(-1, 1.5));
@@ -44,6 +44,7 @@ World random_world(std::uint64_t seed, bool moves) {
 
 TEST(World, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(World, Moving) { agree(random_world, 5001, 8, true, 3); }
+TEST(World, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 

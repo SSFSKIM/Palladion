@@ -91,7 +91,6 @@ struct ViewPush {
     DescriptorHandle<RWTexture2D<float4>> ow;
     DescriptorHandle<RWTexture2D<float4>> s;
     DescriptorHandle<RWTexture2D<uint>> edge;
-    DescriptorHandle<RWTexture2D<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<ViewPush> gView;
 
@@ -107,7 +106,6 @@ void csView(uint3 t : SV_DispatchThreadID) {
     // A third of the pixels are edges; some others hold an index past the store, as one left unwritten may.
     const uint kind = pcg(i ^ 0x5bd1e995u) % 12u;
     gView.edge[t.xy] = kind < 4u ? i + 1u : kind == 4u ? gView.records + 1u + (i & 7u) : kind == 5u ? 0xffffffffu : 0u;
-    gView.depth[t.xy] = 0.0;
     for (uint j = 0; j < 4u; ++j) {
         const uint k = 8u + j * 8u;
         const float w = float(pcg(i + j * 977u) & 1u);

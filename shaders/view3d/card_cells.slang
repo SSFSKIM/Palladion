@@ -14,7 +14,7 @@ float4 cardWeights(float t) {
 // or with BETWEEN, for a card that has moved since it was drawn, those round the place.
 float4 cardCells<let BETWEEN : bool>(LayerSpot spot) {
     if (spot.word == 0u) return float4(0);
-    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.5) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.2) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
     const uint4 ends = ((uint4*)spot.words)[0];
     const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
     float4 bytes = layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]);
@@ -41,7 +41,7 @@ float4 cardBetween4(uint* cells, float2 q) {
 // `exact`: that mean all the same.
 float4 cardCellsNear(LayerSpot spot, bool exact) {
     const float wide = asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]), h = 0.25 * wide;
-    if (exact || (spot.word & 7u) != LAYER_FULL || wide < 1.5) return cardCells<true>(spot);
+    if (exact || (spot.word & 7u) != LAYER_FULL || wide < 1.2) return cardCells<true>(spot);
     const uint4 ends = ((uint4*)spot.words)[0];
     uint* cells = spot.words + 4;
     const float4 b = 0.25 * (cardBetween4(cells, spot.q + float2(-h, -h)) + cardBetween4(cells, spot.q + float2(h, -h)) +

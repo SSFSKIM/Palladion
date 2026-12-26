@@ -249,6 +249,31 @@ TEST(SampledExpr, AnIntervalDerivativeHoldsBothSidesOfACorner) {
   }
 }
 
+/// A box over many samples is bounded by blocks of them, to the same bits as by each of them, signs of zero too.
+TEST(SampledExpr, ABoxOverManySamplesIsBoundedByBlocksAsByEachSample) {
+  std::uint64_t seed = 7;
+  const auto draw = [&](std::uint64_t below) { return seed = seed * 6364136223846793005u + 1442695040888963407u, (seed >> 33) % below; };
+  for (const std::uint32_t count : {2u, 63u, 64u, 65u, 4095u, 4096u, 4097u, 300'001u}) {
+    std::vector<double> v(std::size_t(count) * 3);
+    for (std::size_t k = 0; k < v.size(); ++k)
+      v[k] = k % 3 == 0 ? double(draw(2'000'001)) - 1e6 : k % 3 == 1 ? (draw(2) ? 0.0 : -0.0) : double(k) - 1000;
+    const auto by_each = table(0, count - 1, 3, v), by_blocks = table(0, count - 1, 3, v);
+    by_blocks->find_ranges();
+    EXPECT_EQ(by_blocks->ranges.empty(), count < 64);
+    for (std::uint32_t c = 0; c < 3; ++c) {
+      const One a = program(by_each, c), b = program(by_blocks, c);
+      for (int k = 0; k < 200; ++k) {
+        const double from = double(draw(count)) + (k % 3) * .25, to = k == 0 ? count : k % 2 ? from + double(draw(200)) : from + double(draw(count));
+        const Interval box[1] = {Interval::of(k == 0 ? -1 : from, to)};
+        Interval x[1], y[1];
+        a.p.evaluate(Box{Interval::point(0), box}, std::span<Interval>(x, 1)), b.p.evaluate(Box{Interval::point(0), box}, std::span<Interval>(y, 1));
+        ASSERT_EQ(std::bit_cast<std::uint64_t>(x[0].lo), std::bit_cast<std::uint64_t>(y[0].lo)) << count << " from " << from << " to " << to << " component " << c;
+        ASSERT_EQ(std::bit_cast<std::uint64_t>(x[0].hi), std::bit_cast<std::uint64_t>(y[0].hi)) << count << " from " << from << " to " << to << " component " << c;
+      }
+    }
+  }
+}
+
 /// On a sample, and one ulp to either side, the bound is that sample and the slopes on its two
 /// sides: nothing of the segment after them. (A read of the clock lands on a sample at most frames
 /// of a film whose table holds one or more a frame; a bound a whole step wide there cost a curve
