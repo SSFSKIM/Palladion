@@ -6,10 +6,10 @@
 //   pld-exact-judge PACKAGE --frame N --size WxH --screen X,Y  (the overlay of a frame with 3D, at a point)
 //   pld-exact-judge PACKAGE --frame N --cards PPU --local X,Y  (each card at a point of its own plane)
 //
-// Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of
-// 16 batches of 256 points; with --draws D, of 16 points at each of which a blurred picture is the mean over D. With layers in
-// the world a batch has 32 instants with 64 points of each layer, or one with 1,024 where nothing moves. Exit status 1
-// where one is further off than the two errors allow.
+// Takes N pixels, most of them where something changes from one pixel to the next, and for each the mean of 16 batches of
+// 256 points (of 256 batches where 16 don't agree with the picture); with --draws D, of 16 points at each of which a blurred
+// picture is the mean over D. With layers in the world a batch has 32 instants with 64 points of each layer, or one with
+// 1,024 where nothing moves. Exit status 1 where one is further off than the two errors allow.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -97,18 +97,33 @@ Tally judge(const std::vector<double>& image, const std::vector<float>& error_of
           const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
           const auto batch = batches(i, j);
           double sum[3] = {}, squares[3] = {};
-          for (int b = 0; b < 16; ++b) {
-            const std::array<double, 3> part = batch(r);
-            for (std::size_t q = 0; q < 3; ++q) {
-              sum[q] += part[q] / 16;
-              squares[q] += part[q] * part[q] / 16;
+          int drawn = 0;
+          const auto draw_until = [&](int last) {
+            for (; drawn < last; ++drawn) {
+              const std::array<double, 3> part = batch(r);
+              for (std::size_t q = 0; q < 3; ++q) {
+                sum[q] += part[q];
+                squares[q] += part[q] * part[q];
+              }
             }
-          }
+          };
+          const auto measured = [&](std::size_t q) {
+            const double mean = sum[q] / drawn;
+            const double error = 255 * std::sqrt(std::max(0.0, squares[q] / drawn - mean * mean) / (drawn - 1));
+            return std::array<double, 3>{mean, error, 6 * error + double(error_of[p * 3 + q]) + 255.0 / (drawn * points)};
+          };
+          draw_until(16);
+          // Sixteen batches that all missed a corner agree with each other and say nothing of it: a pixel that would fail is
+          // measured by sixteen times as many before it is judged.
+          for (std::size_t q = 0; q < 3; ++q)
+            if (const auto m = measured(q); std::fabs(255 * (image[p * 3 + q] - m[0])) > m[2]) {
+              draw_until(256);
+              break;
+            }
           std::scoped_lock lock(mutex);
           for (std::size_t q = 0; q < 3; ++q) {
-            const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
-            const double off = 255 * (image[p * 3 + q] - sum[q]);
-            const double bound = 6 * error + double(error_of[p * 3 + q]) + 255.0 / (16 * points);
+            const auto [mean, error, bound] = measured(q);
+            const double off = 255 * (image[p * 3 + q] - mean);
             if (error > 0.02) {
               z2 += off * off / (error * error);
               ++n;
@@ -116,7 +131,7 @@ Tally judge(const std::vector<double>& image, const std::vector<float>& error_of
             worst = std::max(worst, std::fabs(off) / bound);
             if (std::fabs(off) > bound && failed++ < 10)
               std::printf("pixel %d,%d channel %zu: area %.6f, points %.6f, off by %.3f codes (points' error %.3f, stated %.3f)\n", i, j,
-                          q, image[p * 3 + q], sum[q], off, error, double(error_of[p * 3 + q]));
+                          q, image[p * 3 + q], mean, off, error, double(error_of[p * 3 + q]));
           }
         }
       } catch (...) {
