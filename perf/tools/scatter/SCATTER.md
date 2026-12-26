@@ -29,6 +29,7 @@ One frame of each scene at 960 × 540, on the body alone, averaged over 9 × 9 p
 | `tissue`: folds with vessels in them | 6.6 | 5.2 | 4.0 | **.48** | .06 |
 | `fish`: fins, bones, bent by swimming | 14.6 | 14.4 | 2.5 | **.41** | .04 |
 | `grapes`: 100 copies of one | 6.1 | 4.7 | 4.7 | **.19** | .07 |
+| `mouth`: open, in the dark, a lamp beside the cheek | 2.8 | | | **.24** (places alone .35) | .17 |
 
 ![exact, ours, today](light-inside-things.jpg)
 
@@ -65,7 +66,7 @@ On `palladion-l4`, alone under its lock, warm, the best tenth of 40 frames, mill
 
 So the cost is set by **covered pixels**: about .5 ms for the bodies themselves (more with many lamps or a thick crowd of hair to ask rays through), and 2 ms for each fifth of a 1080p picture that they fill; 100 grapes take 1.2 ms for all of them, in any size of picture. The wide levels of the spreading on smaller pictures made the face 9.1 → 6.8 and the fingertip 8.3 → 5.0 with the same picture to the third digit.
 
-**At build**, a body takes 384 million walks: .9 s (the face's head), 1.9 s (fish), 2.4 s (jade), 3.0 s (hand), 4.8 s (candle, whose ways are long) on the L4 alone; the corners' factors about 1 s more (on the shared card). Placing the points and choosing the rows' entries is done here in Python and numba on the processor: 3 to 10 s and 5 to 15 s a body; both belong on the card or in C++. *Give each place many threads:* a dispatch of one thread a place left the card nearly idle and took 13 to 40 times as long.
+**At build**, a body takes 384 million walks: .9 s (the face's head), 1.9 s (fish), 2.4 s (jade), 3.0 s (hand), 4.8 s (candle, whose ways are long) on the L4 alone; the corners' factors about 1 s more (on the shared card). Placing the points and choosing the rows' entries is done here in Python and numba on the processor: 3 to 10 s and 5 to 15 s a body; both belong in C++ on the processor, deterministic and in threads (decided). *Give each place many threads:* a dispatch of one thread a place left the card nearly idle and took 13 to 40 times as long.
 
 ## The form
 
@@ -112,6 +113,14 @@ Why the fine part is a difference: the kept light already holds everything wide.
 - **A hidden or resting body**: places under lamps that rest, on a body that rests, needn't be asked again; the time in step 1 is then nothing. A body that no camera sees and that throws no light on others needs no places.
 - **Thousands of things** (snow, grapes, cells). Copies share their shares, and the exchange can run on a coarser level where that level's distance is under a pixel (a grape 20 pixels wide needs its 400 groups, one of 5 pixels its 60). Below that, a body is the matte surface with its colour, which the definition says is the same picture. The first is what `grapes` shows; choosing the level by distance is written, not run.
 - **A formula surface** is a mesh at build, with the same triangles in every frame: as a mesh.
+
+- **A figure's skin** gets this without a word from the author (wanted from landing 1 on; from its two makers' answers, 2026-12-26, none of it run but `mouth`):
+  - *Which meshes.* The figure's card names those that are flesh; the SDK gives them one `Inside`, so they are one body. A figure without such a list gets nothing: a robot is a figure too.
+  - *They lie over each other and are open* at necks, sockets and sleeves, a face a few millimetres over a head. So where a walk meets a sheet of its own body, and within a few millimetres further the inner side of another one, that sheet is not the outside: it goes on. A walk that leaves by a hole is lost, as absorbed.
+  - *Skin, hair and cloth can be one mesh and one picture.* A mask then says how much is flesh: the light page's amount `w`, which `Inside` has no field for. Where it is 0 nothing enters and nothing comes out.
+  - *Size.* Ways of 5.5, 2.0, 1.0 mm times the width of the face over .145 m, not times the height: a drawn child of 1.22 m has a face 20 cm wide. A number in the card overrules.
+  - *Rest is open.* Find shares with the lips and lids apart: closed lips that touch would let light straight across.
+  - *Mouth and nostrils:* in `mouth` the nostril's far side glows red where today it is black, as in the exact picture; the depth of the mouth stays black in both, since here no light reaches it but by the air.
 
 ## Faster, and what it gives up
 
@@ -172,7 +181,7 @@ A scene that isn't in metres to scale (a cell a metre wide) sets one number, `si
 7. **By distance and by need**: resting places kept, coarser levels for far copies, tiles whose `D` is nowhere above a thousandth left out, places packed to 16 bytes, step 4's rays only where the layer spreads less than two pixels on every pixel and else on every fourth.
 8. **More times** for bodies that melt; the word for meshes given anew.
 
-*Later, behind the same steps:* the reading and step 4 together are half of the cost at 1080p and both ask the same few places many times; asking by blocks of 4 × 4 pixels and between them where the hat is wide should halve it.
+*The time to aim for:* a face in 2 to 3 ms at 1080p and 6 to 8 at 4K, from 6.8 and 20.0. The fine part is even away from shadow edges, so steps 3 to 5 needn't run on every pixel: read and ask through on coarser places (render-delivery's) and on its list of fresh places, whole pixels only in tiles where `D` differs between neighbours. The lamps at the places (1.4 ms on the face, for rays through hair) needn't be asked again where lamp, body and what stands between rest. First the places alone.
 
 ### As landings in the engine, for the 53rd
 
@@ -181,7 +190,7 @@ Where it goes: `engine.lit3d` shades a pixel's surfaces from the lamps' arriving
 0. **The sheet,** first and smallest: `c` · the light on the seen side + `T` · the light on the other (light page, "A sheet"). `C5-3d-content` writes the word and the record in the material (one share, one colour, a map each); the engine asks lamps, sky and measured fill on the far side too, with what is in the way there, *for such surfaces alone*, and lights the scene's fill with what the sheet sends, both ways. No places, no build. The far side has no fine part to spread, so its shadow borders are as sharp as the near side's; right for paper and linen, and for a leaf under about two pixels thick. Cost: a second set of lamp rays on the pixels that are sheets, so at most the lamps' part of the frame once more where a tree fills the picture; what faces away from every lamp on both sides asks none. *Judged on* a tree against the sun that fills the picture (its time), a lampshade with a lamp in it, a petal, a curtain before a lit window. The kernels here leave sheets out but for `Obj.pass` in `frame.slang`, which is this rule in one line.
    *How it may go in, from reading the 52nd's code (not tried):* a small lamp stands on one side of a sheet only, so one share a lamp serves both sides and no second set of rays is needed. In `shadows/trace.slang` a lamp's point weighs `max(dot(normal, d), 0)`; for a sheet `|dot(normal, d)|`, with the ray started on the side that `d` points to. `litLight` then gives such a surface `c` × (lamp at `n`) + `T` × (lamp's matte part at `−n`), both times that share. Only a large lamp that the sheet's own plane cuts gets a mean of two sides; weigh its points by `c` and `T` there. The sky and the measured fill do need a second half sphere (`sky/around.slang` and the fill's read, asked at `−n`), and that is the cost to measure on the tree. Tiles without a sheet must not pay for it: a kernel of its own, as for `GLASS`. `c5/far-side-52` (what a see-through thing's near side lets by) changes the same lines of `shared_rays.slang` and `trace.slang`, so it comes first.
 1. **A hand before a candle.** `Inside` with constant `color`, `way`, `forward` on a mesh, whole or posed by points; a node of data `engine.inside_shares` (places, groups, walks, rows) keyed by the mesh at rest, `Inside`, lengths and the version of its code; then `engine.inside_light` (steps 1 and 2: lamps and sky at the places, exchange) each frame, and step 3 in `lit3d`, with the fine part left out ("the places alone" above: .28 to .84 off, where today is 1.3 to 37). One set of shares, one moment (the middle of the shutter) for the kept light. New shaders: `kept.slang` less its last kernel. *Done when* `hand@cut` and `candle` are within .6, drawn by the engine from the same scene. A shadow's edge on lit skin is softer than it should be. SDK: `Skin`, `Wax`, `Marble`, `Milk`, `Jade`. It touches `lit.slang` in one place, and needs nothing of `C5-cut-open`'s but the record. Refused by name: `shader`, a change in time, translucent bodies.
-   *Where the shares live:* they are thrown by chance, so two kinds of card give rows that differ in the third digit, and a film whose frames come from two of them would show it. The first worker that needs them writes them to the blob store by their key, and the others read them: same bytes everywhere, and a second film finds them.
+   *Where the shares live* (decided 2026-12-26): walks thrown on two kinds of card differ in the third digit, and a film whose frames come from both would show it. So the first worker that needs a body's shares writes them to the blob store under a key of (shape at rest, `Matter`, sheet of places, the walk's version), and all others read them.
 2. **Fine shadows and thin things:** steps 4 and 5 (`fast.slang` as it is), for both views of a blurred frame (the kept light is shared between them, the fine part isn't). Leaves, fins, the red rim of a hard shadow on skin.
 3. **Rims and folds, and close-ups:** the corners' factors, places by the film's cameras.
 4. **glTF's two extensions** and the named materials in the guide for authors. Independent of 1 to 3.

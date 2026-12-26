@@ -145,6 +145,14 @@ class Scene:
         s.rain(); s.lamps = lambda t: [s.lamp('candle', t, 'ball', 1.), s.lamp('brass-back', t, 'rect', 1.), s.lamp('skylight', t, 'rect', .8), s.lamp('moon-rim', t, 'rect', .5)]
         def cam(t): e, d, f = s.shotcam(t); look = s.z['head.v126'].mean(0) + (.012, 0, .01); return e + (look - e) * .30, look + .004 * math.sin(t) * np.array((1, 0, 0)), 20.5
         s.cam = cam; s.sky = ((.006, .008, .014), (.004, .003, .002)); s.ev = 2.3
+    def mouth(s):
+        """Her mouth stands open in the dark, a lamp beside the cheek and behind the lips: what is seen in the mouth and the nostrils came through the flesh. mouth@shut: at rest the lips are closed."""
+        from scipy.sparse import coo_matrix, diags; from scipy.sparse.linalg import spsolve
+        s.rain(hair=False); h = s.things[0]; V, F = h.V, h.F; k = np.unique(np.round(V, 6), axis=0, return_index=True, return_inverse=True); at, k = k[1], k[2].reshape(-1); P = V[at]; f = k[F]; n = len(at); e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (n, n)).tocsr(); A = ((A + A.T) > 0).astype(float)
+        jaw = (np.abs(P[:, 0] - .036) < .030) & (P[:, 1] < -.262) & (P[:, 2] < .152) & (P[:, 2] > .125); still = (P[:, 2] > .186) | (P[:, 1] > -.19) | (P[:, 2] < .100); fix = jaw | still; free = np.flatnonzero(~fix); L = (diags(np.asarray(A.sum(1)).ravel()) - A).tocsr(); w = jaw.astype(float); w[free] = spsolve(L[free][:, free].tocsc(), -(L[free][:, np.flatnonzero(jaw)] @ np.ones(jaw.sum()))); w = w[k]  # the skin's own smooth passage from the jaw to the head: along the surface, so the lips part
+        def open_(a): R, c = rot((1, 0, 0), a, (0, -.205, .200)); return V + w[:, None] * (V @ R.T + c - V)
+        big = math.radians(17); h.at = lambda t: open_(big * (.80 + .20 * math.sin(3 * t))); h.V = V if 'shut' in s.how else open_(big * .8); h.N = smooth(h.V, h.F); s.things = [q for q in s.things if q.name in ('head', 'eyes')]; s.things[1].at = None; s.things[1].V = s.z['eyes.v100'].astype(float)
+        s.lamps = lambda t: [Lamp('ball', np.array((1., .62, .30)) * .022, at=(.142 + .006 * math.sin(2 * t), -.272, .158), radius=.006), Lamp('rect', np.array((.35, .5, 1.)) * .02, at=(-.4, -.6, .5), look=(.04, -.3, .17), size=(.3, .3))]; s.sky = ((.0008, .001, .0016), (.0004, .0003, .0002)); s.bg = (.0004, .0005, .0008); s.ev = 2.2; c = np.array((.040, -.300, .160)); s.cam = lambda t: (c + (.03 - .02 * t, -.23, -.006), c, 20)
     def hand(s):
         """Her fingers with the flame right behind them: the light that comes through is most of what is seen."""
         s.rain(head=False, hair=False); c = np.array((-.110, -.505, .214))
