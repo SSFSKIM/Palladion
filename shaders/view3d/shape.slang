@@ -2,18 +2,9 @@
 // no matrix: each of the view's samples of them gets, beside its depth and its draw's code, how far the place it shows goes
 // on the screen over the view's part of the shutter, from where the surface's formula puts its corners at the two ends.
 #include "draw_code.slang"
-struct Ends {
-    float4 clip[4];         // the draw's matrix to clip, column after column
-    float4 from[4], to[4];  // object space to (x px, y px, 1, depth) times w
-    float3 originHigh;      // of copies: all three from the scene's space about this origin, and whether the view turns front faces round
-    uint mirrored;
-    float3 originLow;
-    uint extent;  // the raster target: width | height << 16
-};
+#include "shape_ends.slang"
 #ifdef SHAPE_COPIES
-struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
-struct Mesh { uint* vertices; uint* indices; };
 static const uint kFlagDoubleSided = 512u;
 struct ShapePush {
     Ends* ends;
@@ -69,22 +60,7 @@ float4 here(float4 clip) {
     const float2 size = float2(g.ends->extent & 65535u, g.ends->extent >> 16u);
     return float4((clip.w + float2(clip.x, -clip.y)) * (0.5 * size), clip.w, clip.z);
 }
-float4 ended(float3 p, float4 rows[4]) {
-    const float4 q = float4(p, 1.0);
-    return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
-}
 #ifdef SHAPE_COPIES
-// Where a place puts a point, from the origin; false where the copy is not there at that step.
-bool placed(Place* places, uint place, float3 p, inout float3 to) {
-    const Place at = places[place];
-    float3 x = float3(at.turn[0], at.turn[1], at.turn[2]), y = float3(at.turn[3], at.turn[4], at.turn[5]), z = float3(at.turn[6], at.turn[7], at.turn[8]);
-    if (all(x == 0.0) && all(y == 0.0) && all(z == 0.0)) return false;
-    precise float3 high = float3(at.high[0], at.high[1], at.high[2]) - g.ends->originHigh;
-    precise float3 low = float3(at.low[0], at.low[1], at.low[2]) - g.ends->originLow;
-    precise float3 middle = high + low;
-    to = x * p.x + y * p.y + z * p.z + middle;
-    return true;
-}
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
@@ -96,11 +72,11 @@ Corner vsShape(uint v : SV_VertexID) {
     float* at = (float*)(mesh.vertices + 6u * mesh.indices[chunk.indices + 3u * k + v % 3u]);
     const float3 p = float3(at[0], at[1], at[2]);
     float3 now;
-    if (!placed(g.now, chunk.place, p, now)) return o;
+    if (!placed(g.ends, g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
     o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
-    const bool had = placed(g.from, chunk.place, p, from), has = placed(g.to, chunk.place, p, to);
+    const bool had = placed(g.ends, g.from, chunk.place, p, from), has = placed(g.ends, g.to, chunk.place, p, to);
     if (g.ahead < 0.0) {
         if (!had) from = 2.0 * now - to;
         if (!has) to = 2.0 * now - from;
@@ -117,20 +93,18 @@ bool left(Corner i, bool front) { return (i.faces & (front ? 1u : 2u)) != 0u; }
 float codeOf(Corner i) { return drawCode(i.faces >> 2, false); }
 uint thingIn(Corner i, float code) { return i.thing; }
 #else
-float3 at(float* points, uint i) { return float3(points[6u * i], points[6u * i + 1u], points[6u * i + 2u]); }
-bool has(float3 p) { return abs(p.x) + abs(p.y) + abs(p.z) < 1e30; }
 // A corner that the surface doesn't have at that end stays where the view has it.
 float4 there(float* points, uint i, float3 now, float side, float4 rows[4]) {
-    float3 p = at(points, i);
-    if (g.ahead > 0.0) p = now + g.ahead * side * (at(g.to, i) - at(g.from, i));
-    if (g.ahead < 0.0) p = 3.0 * (p - now) + at(side < 0.0 ? g.to : g.from, i);
-    if (!has(p)) p = now;
+    float3 p = cornerAt(points, i);
+    if (g.ahead > 0.0) p = now + g.ahead * side * (cornerAt(g.to, i) - cornerAt(g.from, i));
+    if (g.ahead < 0.0) p = 3.0 * (p - now) + cornerAt(side < 0.0 ? g.to : g.from, i);
+    if (!isThere(p)) p = now;
     return ended(p, rows);
 }
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     const uint i = g.indices[v];
-    const float3 p = at(g.now, i);
+    const float3 p = cornerAt(g.now, i);
     Corner o;
     o.pos = g.ends->clip[0] * p.x + g.ends->clip[1] * p.y + g.ends->clip[2] * p.z + g.ends->clip[3];
     o.here = here(o.pos);

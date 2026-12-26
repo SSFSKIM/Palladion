@@ -22,7 +22,7 @@ using enum gpu::Access;
 
 enum Port : U { Formulas, Seen, Layer, First };  // First: engine.shutter.need's, of the second view alone
 enum Param : U { View, Scene, Steps, Width, Height, Overlays, Behind };  // Behind: engine.shutter.need's
-enum Slot : U { Motions, Chunks, Values, Refs, Counts, Over, Given, kRigid, Shapes = kRigid, ShapeDepth, ShapeMeshes, kAll, ShapeDeep = kAll, kDeep };
+enum Slot : U { Motions, Chunks, Values, Refs, Counts, Over, Given, kRigid, Shapes = kRigid, ShapeDepth, ShapeMeshes, kAll, ShapeDeep = kAll, Corners, kDeep };
 enum Pass : U { ClearLists, ClearKinds, CopyLists, CopyKinds, ClearView, DrawShapes, Move, ShapesOfGlass, MoveGlass, Views, ClearCounts, ClearOver, Sweep, Clear, Again, Distinct,
                 ClearTiles, Need, ClearQueue, Sort, Search, Count, Open };
 constexpr const char* kNames[] = {"clear.lists", "clear.kinds", "copy.lists", "copy.kinds", "clear.view", "shapes", "moved", "shapes.glass", "moved.glass", "views.given", "clear.counts", "clear.over",
@@ -36,9 +36,7 @@ struct Asked {
   std::vector<Pass> order() const {
     std::vector<Pass> out;
     if (middle) {
-      out = {ClearKinds, ClearTiles, ClearQueue, ClearView};
-      if (shapes) out.push_back(DrawShapes);
-      out.push_back(Move);
+      out = {ClearKinds, ClearTiles, ClearQueue, ClearView, Move};  // a pixel's triangle tells where a shape goes: only what is transparent is drawn
       if (glass && shapes) out.push_back(ShapesOfGlass);
       if (glass) out.push_back(MoveGlass);
       for (Pass p : {ClearCounts, ClearOver, Sweep, Clear, Again, Distinct, Need, Sort}) out.push_back(p);
@@ -103,7 +101,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
   if (a.shapes)
     f.slots.insert(f.slots.end(), {{"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"shapes.meshes", Bytes, Stream}});
-  if (a.shapes && a.middle) f.slots.push_back({"shapes.deep", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4});
+  if (a.shapes && a.middle) f.slots.push_back({"shapes.deep", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4}), f.slots.push_back({"shapes.corners", Bytes, Stream});
   const auto own = [](U s, gpu::Access a, U stage) { return UseTemplate{SlotRef::own(s), a, stage}; };
   const auto product = [](U k, gpu::Access a, U stage) { return UseTemplate{out(k), a, stage}; };
   const auto compute = [](std::vector<UseTemplate> uses, U dispatches, Address pixel_fs) {
@@ -146,8 +144,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         const gpu::Access to = a.later ? ReadWrite : Write;
         auto p = compute({own(Chunks, Read, cs), product(ViewLists, a.middle ? Write : ReadWrite, cs), own(Motions, Read, cs), product(ViewNear, to, cs), product(ViewMotion, to, cs)}, 1, a.later ? 50'000 : 200'000);
         for (U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, component), Read, cs});
-        if (a.shapes) p.uses.push_back(own(Shapes, Read, cs));
-        if (a.shapes && a.middle) p.uses.push_back(own(ShapeDeep, Read, cs));
+        if (a.shapes && !a.middle) p.uses.push_back(own(Shapes, Read, cs));
+        if (a.shapes && a.middle) p.uses.push_back(own(Corners, Read, cs)), p.table = Corners;
         shape_uses(p, nodes.front(), cs);
         if (a.later) p.uses.push_back({first(ViewTiles), Read, indirect});
         return p;
@@ -223,9 +221,13 @@ Sizes sizes(const SizeContext& c, Member member) {
   if (shapes) {
     s.slots[ShapeMeshes] = shape_meshes(*data.view);
     s.extents[Shapes] = s.extents[ShapeDepth] = {c.width, c.height};
-    if (a.middle) s.extents[ShapeDeep] = s.extents[Shapes];
     Address corners = 0;
     for (U draw : data.changing) corners += data.view->index_count(draw);
+    if (a.middle) {
+      s.extents[ShapeDeep] = s.extents[Shapes], s.slots[Corners] = bent_bytes(data);
+      const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
+      if (std::ranges::none_of(data.changing, [&](U draw) { return scene.draw(draw).translucent; })) s.absent.insert(s.absent.end(), {Shapes, ShapeDepth, ShapeMeshes, ShapeDeep});
+    }
     s.counts.push_back({"changing", corners / 3, std::nullopt});
   }
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
@@ -294,7 +296,11 @@ void record(RecordContext& c, Member member) {
       PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), own, lists + kAllThings * Address(n),
                    {depth[0], depth[1]}, (eye.projection == schema::Projection::Perspective ? 1u : 0u) | a.layers() << 1, copied.count ? copied.count : ~0u, 0, copied.chunks,
                    by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(out(ViewNear)), by.handle(out(ViewMotion))};
-      if (shapes) p.shapes = by.handle(SlotRef::own(Shapes)), p.deep = by.handle(SlotRef::own(ShapeDeep));
+      if (shapes) {
+        const TableRow row = c.table(*e);
+        if (row.bytes.empty() || !put_bent(c, *e, row.bytes, row.address)) return;
+        p.bent = row.address;
+      }
       e->dispatch(c.pipelines[CsMoved], &p, sizeof p, tiles(c.width), tiles(c.height));
       e->end();
       return;
@@ -312,7 +318,7 @@ void record(RecordContext& c, Member member) {
   }
   if (pass == MoveGlass && a.middle) {
     PosedGlassPush p{by.address(SlotRef::own(Motions)), own, by.address(layer(GlassTiles)), lists + kAllThings * Address(n), by.handle(layer(GlassNear)), by.handle(out(ViewMotion)), by.handle(out(ViewGlass)), 0, 0};
-    if (shapes) p.shapes = by.handle(SlotRef::own(Shapes)), p.deep = by.handle(SlotRef::own(ShapeDeep));
+    if (shapes) p.shapes = c.handle(*e, SlotRef::own(Shapes), {.may_be_missing = true}), p.deep = c.handle(*e, SlotRef::own(ShapeDeep), {.may_be_missing = true});  // missing: nothing transparent changes its shape
     e->dispatchIndirect(c.pipelines[CsGlassMotion], &p, sizeof p, by.use(layer(GlassTiles)), 0);
     e->end();
     return;

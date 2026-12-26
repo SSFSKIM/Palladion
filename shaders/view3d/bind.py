@@ -262,6 +262,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_motion_posed", "#define POSED\n" + (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_moved_posed", "#define POSED\n" + (here / "moved.slang").read_text())
+    emit("shape_ends", (here / "shape_ends.slang").read_text())
+    emit("bent", (here / "bent.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())

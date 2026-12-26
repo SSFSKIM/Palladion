@@ -95,7 +95,10 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         const uint set = setsOf(g.posed)[drawOf(code)];
         bool curved;
         float2 from;
-        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, code, g.shapes, g.deep, g.ways, curved, from);
+        float4 ways = float4(0.0);
+        float2 depths = float2(1.0);
+        if (bends(set)) shapeWays(g.shapes, g.deep, xy, code, ways, depths);
+        motion = wayOver(g.posed, set, float2(xy) + 0.5, near, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
@@ -281,7 +284,10 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
             const uint set = setsOf(layer.posed)[drawOf(near.y)];
             const float depth = depthOf(near.x, range);
             float2 from;
-            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, near.y, layer.shapes, layer.deep, layer.ways + size.x * size.y, curved, from));
+            float4 ways = float4(0.0);
+            float2 depths = float2(1.0);
+            if (bends(set)) shapeWays(layer.shapes, layer.deep, int2(xy), near.y, ways, depths);
+            const float2 motion = resting(wayOver(layer.posed, set, float2(xy) + 0.5, depth, ways, depths, layer.ways + size.x * size.y, curved, from));
             layer.motion.Store(xy, motion);
             sharedMotion[i] = packed(motion);
             sharedSet[i] = set;

@@ -153,7 +153,8 @@ struct PosedMoved {
   U flags, count;
   Address tiles;  // csMovedUnder's
   Address copies;
-  Address k, s, more, near, motion, shapes = 0, deep = 0;
+  Address k, s, more, near, motion;
+  Address bent = 0;  // bent.slang's, for each of ShutterData::changing (put_bent)
 };
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {
@@ -237,6 +238,10 @@ struct CopiedChunks {
 CopiedChunks copied_chunks(const graph::RecordContext&, const gpu::PassEncoder&);
 /// Bytes of the table that record_shapes writes: where the meshes are.
 Address shape_meshes(const FrameData&);
+/// For one view in the middle, whose pixels say their triangles: where the corners of each draw that changes its shape are at its three
+/// steps. The table of the pass, which has shape_uses. False where something cannot be pinned: the recording is refused.
+Address bent_bytes(const ShutterData&);
+bool put_bent(graph::RecordContext&, const gpu::PassEncoder&, std::span<std::byte> table, Address at);
 
 /// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
 struct Named {

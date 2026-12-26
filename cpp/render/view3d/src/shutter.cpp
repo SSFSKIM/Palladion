@@ -1371,7 +1371,7 @@ void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::spa
       if (count > kMostPoses || first >> 24) throw std::length_error("shutter: more poses than a pixel's word tells");
       sets[i] = count ? count << 24 | first : kAtRest;
     }
-    for (U draw : s.changing) sets[draw] = kBends | draw;
+    for (std::size_t k = 0; k < s.changing.size(); ++k) sets[s.changing[k]] = kBends | U(k);
     std::memcpy(to.data() + sizeof head, sets.data(), sets.size() * 4);
     // Where the frame begins `margin` px in, as ShutterData has it for the motions.
     std::vector<PoseRows> rows = s.poses.rows;
@@ -1411,6 +1411,60 @@ CopiedChunks copied_chunks(const RecordContext& c, const gpu::PassEncoder& e) {
   const Address product = e.address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1)));
   return {view.chunk_count(), product + 4 * Address(Copies::of_frame(c.frame, view).head.chunks_at)};
 }
+// Where a surface's corners are: its points at each step, and the triangles among them; none where they cannot be pinned.
+struct Streams { Address points = 0, corners = 0; };
+static Streams streams_of(RecordContext& c, const gpu::PassEncoder& e, const DrawList::Surface& surface, U step) {
+  const auto& data = *regions::FrameContext::from(c.frame).producers.view;
+  const auto& list = c.nodes.front()->inputs.at(Surfaces);
+  std::size_t same = 0;
+  while (list[same].node != list[surface.group].node) ++same;
+  const Address at = e.address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
+  if (!surface.is_mesh()) return {at, at + surface.triangles(step)};
+  const gpu::Pin faces = data.residents()->pin(c, data.residence->faces.at(surface.faces));
+  return {at, faces.ok() ? faces.address : 0};
+}
+static bool put_shape_meshes(RecordContext& c, std::span<std::byte> to) {
+  const auto& data = *regions::FrameContext::from(c.frame).producers.view;
+  const std::span<const Address> kept = data.residents()->pin(c);
+  if (kept.size() != data.residents()->size()) return false;
+  for (std::size_t i = 0; i < data.set->meshes.size(); ++i) {
+    const Address mesh = kept[data.residence->meshes[i]];
+    const abi::Mesh m{mesh, mesh + data.set->meshes[i].packed.index_offset};
+    std::memcpy(to.data() + i * sizeof m, &m, sizeof m);
+  }
+  return true;
+}
+// bent.slang's.
+struct Bent {
+  Address now, from, to, indices;
+  U first, copies, pad[2]{};
+};
+static_assert(sizeof(Bent) == 48);
+Address bent_bytes(const ShutterData& s) { return std::max<Address>(1, s.changing.size()) * sizeof(Bent) + shape_meshes(*s.view); }
+bool put_bent(RecordContext& c, const gpu::PassEncoder& e, std::span<std::byte> table, Address at) {
+  const auto& f = regions::FrameContext::from(c.frame);
+  const auto& s = *f.producers.shutter;
+  const auto& data = *s.view;
+  const Address meshes = s.changing.size() * sizeof(Bent);
+  bool copies = false;
+  for (std::size_t i = 0; i < s.changing.size(); ++i) {
+    const U draw = s.changing[i];
+    Bent b;
+    if (f.description->scene3->draw(draw).copied) {
+      const Copies& all = Copies::of_frame(c.frame, data);
+      const Address product = e.address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(c.nodes.front()->inputs.at(Surfaces).size()) - 1)));
+      b = {product + all.places_of(1), product + all.places_of(0), product + all.places_of(2), at + meshes, 0, 1};
+      copies = true;
+    } else {
+      const auto* surface = data.view3d.list->surface(draw);
+      const Streams in = streams_of(c, e, *surface, 1);
+      if (!in.corners) return false;
+      b = {in.points + surface->vertices(1), in.points + surface->vertices(0), in.points + surface->vertices(2), in.corners, std::max(1u, data.triangle_ids().first.at(draw)) - 1, 0};
+    }
+    std::memcpy(table.data() + i * sizeof b, &b, sizeof b);
+  }
+  return !copies || put_shape_meshes(c, table.subspan(meshes));
+}
 void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
@@ -1421,23 +1475,15 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
   const bool any = std::ranges::any_of(s.changing, [&](U draw) { return f.description->scene3->draw(draw).translucent == translucent; });
   auto* e = c.list.render(c.pass, targets, s.changing.empty() ? gpu::RenderArea{} : gpu::RenderArea{0, 0, width, height});
   if (!e) return;
-  const auto& list = c.nodes.front()->inputs.at(Surfaces);
   const Part p = part(view, steps);
   const Address nearest = under ? e->handle(c.uses.back()[0]) : 0;
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
     if (f.description->scene3->draw(draw).translucent != translucent || f.description->scene3->draw(draw).copied) continue;
     const auto* surface = data.view3d.list->surface(draw);
-    std::size_t same = 0;
-    while (list[same].node != list[surface->group].node) ++same;
-    const Address streams = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
     const auto& models = f.description->scene3->draw(draw).model;
-    Address corners = streams + surface->triangles(p.step);
-    if (surface->is_mesh()) {
-      const gpu::Pin faces = data.residents()->pin(c, data.residence->faces.at(surface->faces));
-      if (!faces.ok()) return;  // the recording is refused
-      corners = faces.address;
-    }
+    const auto [streams, corners] = streams_of(c, *e, *surface, p.step);
+    if (!corners) return;  // the recording is refused
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
     const ShapePush push{e->address(c.uses[targets.size()][0]) + ends_in(s, view) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
@@ -1449,15 +1495,9 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
   const auto moving = std::ranges::find_if(s.changing, [&](U draw) { return f.description->scene3->draw(draw).copied && f.description->scene3->draw(draw).translucent == translucent; });
   if (moving != s.changing.end()) {
     const TableRow row = c.table(*e);
-    std::span<const Address> kept;
-    if (row.bytes.empty() || (kept = data.residents()->pin(c)).size() != data.residents()->size()) return;  // the recording is refused
-    for (std::size_t i = 0; i < data.set->meshes.size(); ++i) {
-      const Address mesh = kept[data.residence->meshes[i]];
-      const abi::Mesh m{mesh, mesh + data.set->meshes[i].packed.index_offset};
-      std::memcpy(row.bytes.data() + i * sizeof m, &m, sizeof m);
-    }
+    if (row.bytes.empty() || !put_shape_meshes(c, row.bytes)) return;  // the recording is refused
     const Copies& all = Copies::of_frame(c.frame, data);
-    const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1));
+    const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(c.nodes.front()->inputs.at(Surfaces).size()) - 1));
     const Address at = e->address(product);
     ShapeCopiesPush push{e->address(c.uses[targets.size()][0]) + ends_in(s, view) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
                          at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
