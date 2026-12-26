@@ -39,6 +39,7 @@ constexpr double kLean = .5, kStand = .9;  // how a wind presses on a sheet by w
 constexpr double kEven = .7;  // how much of a wind goes by the cloth in the large, against the triangle's own face
 constexpr double kCrowd = .15, kMostCrowd = .4;  // the side of the cubes in which layers share the wind: of the side of a square as large as the cloth, and metres at most
 constexpr std::uint32_t kCrowdEvery = 4;  // periods
+constexpr std::uint64_t kMostPairs = 60, kMostHits = 200;  // of tiles that come near each other, a tile; of places that nearly touch, a point
 constexpr std::uint64_t kCrowdBytes = 12ull * 4 * 32 * 32 * 32;
 constexpr float kResting = 2e-5f;   // metres: a sample whose points all lie so near the last one's is that one
 constexpr float kFar = 1e5f;        // where the last sample's points are before there was one
@@ -307,6 +308,9 @@ class ClothSolver final : public Solver {
       const bool over = pairs > most_pairs_ || hits > most_hits_;
       if (astray && !over) cut(2 * course_.periods);
       if (over) {  // a list that ran over is made longer, so no pair is ever left out
+        // A cloth crumpled up on the floor has some 40 a point. One dispatch goes over a list, and must not hold the card for long.
+        if (pairs > kMostPairs * f_.all_tiles + 4096 || hits > kMostHits * std::uint64_t(n_) + 65536)
+          throw std::runtime_error("the cloth is balled up or gone to pieces: its " + std::to_string(n_) + " points nearly touch in " + (hits > most_hits_ ? std::to_string(hits / 1000) + " thousand" : "far too many") + " places");
         const Bytes state = keep();
         most_pairs_ = std::max(most_pairs_, pairs + pairs / 2), most_hits_ = std::max(most_hits_, hits + hits / 2);
         const Course course = course_;

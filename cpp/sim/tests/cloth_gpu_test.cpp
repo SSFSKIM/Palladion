@@ -328,6 +328,20 @@ TEST(Cloth, ASkirtWrungRoundAPoleStaysOutsideOfIt) {
   EXPECT_LT(most, .003);
 }
 
+// Nine layers weigh nine times as much and pull as much harder, so they wobble as fast as one and ask for steps as short.
+TEST(Cloth, WhatIsSewnOfSeveralLayersHangsStill) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Cloth c = flag(4, 3, .02, 20);
+  c.mesh.layers.assign(c.mesh.faces.size(), {9, 27});
+  const auto plan = cloth_plan(c, [](std::uint32_t) { ClothGiven g; g.holds = {{still(), {}, still(), {}, 1}}; return g; });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  double fast = 0;
+  for (const ir::ShapePoint& p : points(f.at, drawn(f.at, *plan).back())) fast = std::max(fast, std::hypot(double(p.speed[0]), p.speed[1], p.speed[2]));
+  std::printf("the fastest point goes %.2f m/s after a third of a second\n", fast);
+  EXPECT_LT(fast, 4);
+}
+
 // As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
 // one it stands out. Were each fold to meet the whole wind, it would fly in both.
 TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {

@@ -274,7 +274,7 @@ Wobble fastest_of(const ClothMesh& m, const Edges& edges, const std::vector<std:
   std::vector<Slopes> slopes(m.faces.size());
   for (std::size_t f = 0; f < m.faces.size(); ++f) {
     const V2 a = m.pattern[3 * f + 1] - m.pattern[3 * f], b = m.pattern[3 * f + 2] - m.pattern[3 * f];
-    const double det = cross2(a, b), r = std::sqrt(std::abs(det) / 2);
+    const double det = cross2(a, b), r = std::sqrt(std::abs(det) / 2 * (m.layers.empty() ? 1. : double(m.layers[f][0])));  // layers pull as they weigh
     Slopes& s = slopes[f];
     s.u[1] = b[1] / det * r, s.u[2] = -a[1] / det * r, s.v[1] = -b[0] / det * r, s.v[2] = a[0] / det * r;
     s.u[0] = -s.u[1] - s.u[2], s.v[0] = -s.v[1] - s.v[2];

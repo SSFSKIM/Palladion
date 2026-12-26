@@ -49,6 +49,7 @@ void clothBoxes(uint i : SV_DispatchThreadID) {
         const uint3 e = bytes3(G.otri[t.otri0 + k]);
         cone = min(cone, dot(axis, normalize(cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]) + 1e-30)));
     }
+    if (!all(abs(lo0) < 1e5) || !all(abs(hi0) < 1e5) || !all(abs(lo1) < 1e5) || !all(abs(hi1) < 1e5)) lo0 = lo1 = 1e30, hi0 = hi1 = -1e30;  // no numbers: near nothing, not near everything
     Box b;
     b.lo0 = to(lo0), b.hi0 = to(hi0), b.lo1 = to(lo1), b.hi1 = to(hi1), b.axis = to(axis), b.cone = cone, b.loose = loose;
     G.boxes[i] = b;
@@ -121,8 +122,8 @@ float3 onFace(float3 p, float3 a, float3 b, float3 c) {  // the shares of the cl
     float v = vb / (va + vb + vc), w = vc / (va + vb + vc);
     const float3 n = cross(ab, ac), r = ap - v * ab - w * ac;
     v = max(v + dot(cross(r, ac), n) / dot(n, n), 0), w = max(w + dot(cross(ab, r), n) / dot(n, n), 0);
-    const float s = max(v + w, 1);
-    return float3(1 - v / s - w / s, v / s, w / s);
+    if (!(v + w < 1)) return v + w > 1 ? float3(0, v / (v + w), w / (v + w)) : float3(0, .5, .5);  // beside it after all, and a sliver has no inside
+    return float3(1 - v - w, v, w);
 }
 float2 onEdges(float3 a, float3 b, float3 c, float3 d) {
     const float3 u = b - a, v = d - c, r = a - c;
@@ -310,7 +311,8 @@ void clothTouch(uint i : SV_DispatchThreadID) {
             L[i].b = id.y | (side < 0 ? 0x80000000u : 0), L[i].c = id.z | 0x80000000u;
         }
         n *= side, dist = dot(n, d);
-        if (dist < -6 * G.gap) return;
+        // Further behind a body's face is the other side of a thin plate, and not a place that anything got to.
+        if (dist < (id.x >= G.cloth || id.w >= G.cloth ? -1 : -6) * G.gap) return;
     } else {
         dist = length(d);
         if (dist < 1e-9) return;
