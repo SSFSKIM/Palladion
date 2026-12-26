@@ -397,12 +397,12 @@ schema::BakedT& baked(PackageBuild& build) {
 
 }  // namespace
 
-/// The other scenes that views show (package.fbs View.shot): packages that this engine built, each once.
+/// The other scenes that views show (package.fbs View.shot): packages that this engine built, each read whole once.
 static bool check_shots(PackageBuild& build, Diagnostics& diagnostics) {
   const schema::Composition* comp = build.view().composition();
   std::set<std::uint32_t> met;
   for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size(); ++i)
-    if (const schema::View* v = eval::view_of(*comp, i); v && v->shot() && met.insert(v->shot()->index()).second && !eval::shot_in(build.resource(v->shot()->index()), false, *v, diagnostics)) return false;
+    if (const schema::View* v = eval::view_of(*comp, i); v && v->shot() && !eval::shot_in(build.resource(v->shot()->index()), !met.insert(v->shot()->index()).second, *v, diagnostics)) return false;
   return true;
 }
 
