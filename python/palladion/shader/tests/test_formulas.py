@@ -18,7 +18,7 @@ LOOK = Path(__file__).parent / "look" / "formulas.slang"
 
 
 def flow(way, **fields):
-    return pl.ShaderEffect(LOOK, "Flow", **dict(way=way, ink=None, strength=1) | fields)
+    return pl.ShaderEffect(LOOK, "Flow", **dict(way=way, ink=None, strength=1, when=0) | fields)
 
 
 def numbers(formula_: formula.Formula, *at) -> list[float]:
@@ -34,7 +34,7 @@ def test_one_rule_moves_a_dot_and_is_the_shaders_too():
     def way(x, y, t):
         return -spin.get_value() * y + np.sin(t), spin.get_value() * x
 
-    dot, e = pl.Dot(), flow(way, ink=lambda v: pl.interpolate_color(pl.RED, pl.BLUE, v))
+    dot, e = pl.Dot(), flow(way, when=pl.time(), ink=lambda v: pl.interpolate_color(pl.RED, pl.BLUE, v))
     s.camera.add_effects(e)
     s.add(dot)
     dot.add_updater(lambda m: m.move_to((*way(1, 0, pl.time()), 0)))
@@ -46,7 +46,7 @@ def test_one_rule_moves_a_dot_and_is_the_shaders_too():
     assert {k: (f.Takes(), f.Formula().OutputsLength()) for k, f in got.items()} == {"way": (3, 2), "ink": (1, 4)}
     # What it goes by of the scene is a value of the shader; the text of the formula is one, whatever the tracker does.
     names = [w.table(k, fb.ShaderValue).Field().decode() for k, n in enumerate(w.nodes) if n.Parent() == i]
-    assert sorted(names) == ["strength", "way.given", "way.given"]
+    assert sorted(names) == ["strength", "way.given", "way.given", "when"]
     assert not [n for n, prop in w.tracks if prop == NUMBERS]  # each reads the tracker, and has no track of its own
 
 
@@ -96,7 +96,7 @@ def test_a_copy_has_the_function_too():
     s.camera.add_effects(e, e.copy())
     w = Wire(s)
     assert [w.shader(i).FormulasLength() for i in w.effects] == [1, 1]
-    assert sum(n.KindType() == fb.NodeKind.ShaderValue for n in w.nodes) == 4
+    assert sum(n.KindType() == fb.NodeKind.ShaderValue for n in w.nodes) == 6
 
 
 def test_a_body_is_made_of_functions():

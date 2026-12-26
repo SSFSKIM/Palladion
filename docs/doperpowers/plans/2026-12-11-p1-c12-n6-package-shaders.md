@@ -34,6 +34,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-25) M10 on `c12/n6-space`, schema 62 until the 52nd gives its number, over `c12/n6-tones` and C12-densities' `c12/bodies`: what a shader draws in space, `P.ShaderVolume`, on Vulkan. As built: Milestones, M10.
 - [x] (2026-12-26) M11 on `c12/n6-one-walk`: one walk through a body for a blurred frame, clouds and gases alike.
 - [x] (2026-12-26) M14 on `c12/n6-matter`, schema 70 until its landing gives the number: what a body is made of, `P.ShaderMatter`, and in the engine a surface carved out of it, on Vulkan. Reviewed once, seven findings, all taken. Metal comes with the materials' own. As built: Milestones, M14.
+- [x] (2026-12-26) M15 on `c12/n6-formula-fields`, schema 71 until its landing gives the number: a function of the script's as a field of `Params`, and the engine's own `Matter` made of three of them. As built: Milestones, M15.
 - [ ] Left of M10: `through` by colour behind it (one share by brightness today; a planet's air reddens itself and not yet the moon behind it); the lens; the light it throws and takes (`casts_shadows`, the lamps asked at a place); mirrors; Metal; `P.ShaderSolid`.
 - [x] (2026-12-25) From a film's author, on `c12/n6-tables`. Compile and trial of an effect that loops over `float4 rows[N]`, both targets, on a busy 16-core machine: 24 rows 0.18 s, 240 rows 0.18 s (41 s before, so out of its time), 1000 rows 0.34 s (out of its time before). The trial meets what a value is while it is animated. A `Tex2D` takes an array of floats, exact: a constant column of a `SampledField` with two axes, so no change of the schema's records.
 - [ ] Left of the tables: a timed row on an NVIDIA GPU and a run on Metal.
@@ -408,6 +409,19 @@ The point `Matter` of [Inside](../specs/2026-12-25-inside-a-body.md): `static Ma
 - **Tried on** `church_window` (walls and columns of sandstone), `diorama` (34 bodies of two types, strata in what was one colour) and `gearbox` (24 bodies: veins go along with the turning wheels, metal stays metal behind the glass).
 
 **A cut face asks for:** `scene::detail::material_at(plan, shader, value, Stated{way, light, rest})`: the `Inside`'s two, and `at_rest`, which is all that metres need; `base_color` of the face's look as the `Inside`'s colour, else the cut's, else the skin's; metalness and roughness the skin's; and `writeDepth(point, reads, depth)` where `reads & kReadsDepth`, by any pass between the finding and the shading.
+
+### M15: a formula as a field (2026-12-26, `c12/n6-formula-fields`)
+
+[A rule said once](../specs/2026-12-25-data-from-data.md#a-rule-said-once): the script gives a function, `way=lambda x, y: ...`, for a field `Formula2<float2> way`, and the shader asks `p.way.at(...)`.
+
+- **In Slang** `Formula1` to `Formula4` hold a number that the compiler knows. The text of all of a shader's formulas is one type, `PldFormulas`, which `palladion.shader` leaves open and each kernel's own module closes when it is linked (a link-time type). The choice between them folds away, so a formula may be handed to another function, and a kernel holds nothing but the arithmetic. One that isn't given (`None`) is known when the code is compiled as well: `p.way.given` costs nothing, and a type that says something only where a formula is given is seen by `reads` as one that doesn't say it.
+- **Its text** is written by the walker of a surface's kernel (`codegen.h`, `lower_place`, `emit_slang`), beside MSL and SPIR-V: one translator. Its constants stand in the text, where the compiler folds them.
+- **What it goes by of the scene** is worked out by the SDK's split and not by the shader: every greatest part of the function that doesn't hang on its arguments is a `ShaderValue` named `<field>.given`, element by element. It is evaluated once a frame in 64 bits, has its own time and keys as any value, is in the trial at the film's moments, and no code is made anew when it moves. In the record the formula is over Params alone: the first `takes` are the arguments.
+- **Names:** `Shader.formula_key`, a hash of the formulas by content, is part of the program's hash, of the row in `Baked.shaders` and of what is asked of the compiler; two effects of one type with two functions are two programs. A scene without formulas keeps its keys.
+- **Refused, by name:** a table or a solved field that is looked up at the arguments (give the shader the numbers); a function whose numbers in or out are not the field's; a field that isn't given and never asks whether it is.
+- **`matter_by(color=, way=, light=)`** (`python/palladion/shader/effects.py`) makes the engine's `Matter` of functions of `x, y, z` or `x, y, z, depth` (`matter.slang`, `ByFormula`): what `inside=lambda x, y, z: ...` is to name. A colour is the mean of four places within the width that is asked for, or an edge in a formula would be steps; the way is asked once.
+- **Held to:** the twenty expressions of the evaluators' own tests, each as a field, against the 64-bit evaluator (`PackageGpu.AFormulaIsWhatTheScriptsFunctionGives`).
+- **Later, with their gain:** `Field` leaves in a formula (a solved flow within a function: today two fields and an addition in Slang); the bounds of a `way` by formula from its intervals, which a march needs to know its finest step.
 
 ## A table along a surface
 
