@@ -26,6 +26,19 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
+def on_stage(node) -> list:
+    """What this line of the script has on the stage by itself, in the scene that a node is in."""
+    from palladion.timeline.scene import scenes
+
+    if (state := _script()) is not None:
+        facts = state.facts
+        return [state.state(h) for k, h in list(facts.pinned.items()) if k in facts.put and facts.there(h)]
+    while node.parent is not None:
+        node = node.parent
+    made = scenes()
+    return list(next((s for s in made if s.core.root is node), made[-1])._handles) if made else []
+
+
 def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
     """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on.
     `instead`: other numbers of what some of their reads give."""

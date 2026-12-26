@@ -203,9 +203,9 @@ class Held:
         for which, when, new in ((IN, who > .5, lies), (AT, who > -1.0, before)):  # a hand that takes it goes on being where it was then
             for i, v in enumerate((*new[0], *new[1])):
                 out.append((self.kept[which, i].node, lambda s, when=when, v=v: (X.where(changed & when, v, s.value[0]), 0.0)))
-        calm = self._along(enumerate(self.hands, 1), True)[0]
+        calm = self._along(enumerate(self.hands, 1), True)
         out += [(self.kept[SEEN, i].node, lambda s, v=v: (v, 0.0)) for i, v in enumerate((*there[0], *there[1]))]
-        out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(there[0], calm))]
+        out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(self.seen(there), self.seen(calm)))]  # of its middle, for a hand may be turned otherwise too
         for n, (f, hand) in enumerate(self.hands, 1):
             if (KEEP, n, 0) in self.kept:
                 as_taken = changed & X.eq(who, float(n))
@@ -519,6 +519,7 @@ class Hands:
         the second at which a hand is where a pose of the second `t` has it. `when` it is played (`When`), None for a pose that is set."""
         it = self._itself
         has, steps, lies = self._in_hands(start, when), {}, {}
+        self._taken_at = {}  # where each thing is as a hand takes it: `{(the hand, the pose's second): (the thing's `holding`, its place)}`
         value = lambda of, hand, which: [steps[c][-1][1] if (c := ("holds", (of, of.number(it, hand), which, i))) in steps else start.get(c, r) for i, r in enumerate(REST[which])]  # noqa: E731
 
         def step(t, of, hand, which, values):
@@ -605,6 +606,7 @@ class Hands:
             step(comes, of, hand, GRIP, self._gripped(stands, hand, what, of, hand_at, there))
             step(comes, of, hand, TOOK, [number])
             lies[of], has[hand] = there, of
+            self._taken_at[hand, t] = of, there
             on_its_way(hand, of, t, next_of(hand, of, t))
             had.append((comes, of, hand))
         plans: dict = {}

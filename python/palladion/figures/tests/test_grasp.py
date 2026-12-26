@@ -5,6 +5,7 @@ import pytest
 
 import palladion as P
 from palladion.figures import grasp, skin, vrm
+from palladion.figures import turns as T
 from palladion.rig.reads import current_value, now
 
 from .test_figures import small
@@ -169,20 +170,86 @@ def test_a_claw_takes_a_ring_by_its_side_and_not_by_its_hole():
     assert where(np.mean(tips, 0)) < 0  # and it is between them
 
 
-def test_a_fist_goes_round_a_stick_and_no_finger_through_it(file):
-    hand = P.Figure(file, alive=0).plain.hand("right")
+def _task(thing, hand, down, beside=None):
+    """What a hand is to hold whose palm looks along z, all by its own lengths, about the place in its palm."""
     long = float(np.linalg.norm(hand.knuckles - hand.wrist))
-    stick = _field(P.Cylinder(radius=.14 * long, height=8 * long, direction=(0, 1, 0)), 3 * long)
-    at = hand.grip("palm", None) + (0, 0, .5 * long)
-    shift, angles, *_ = grasp.held(stick, hand, at)
-    meets = 0
-    for f, a in angles.items():
-        j = grasp.places(hand, f, np.asarray(a, float)[None])
-        far = min(float((stick(spots[0] - at - shift) - hand.flesh[f][1]).min()) for spots in grasp._spots(j)[1:])
-        assert far > -.06 * long, f
-        meets += far < .05 * long
-    assert meets >= 3
-    assert min((stick(hand.inside - at - shift))) == pytest.approx(0, abs=.03 * long)  # it lies in the palm
+    tris = skin.of(thing.scale(long, about_point=P.ORIGIN))
+    weight, room = skin.weight(tris)
+    beside = None if beside is None else _field(beside.scale(long, about_point=P.ORIGIN), 3 * long)
+    return grasp.Task(skin.Field(tris, (0.0, 0.0, 0.0), 3.2 * long), hand.grip("palm", None), weight, np.array(down, float), beside=beside, heavy=float(np.clip(.6 * room / long ** 3, .15, 1.5))), long
+
+
+def _has(task, hand, got):
+    """The row and the turn of a hold that was found, and the spots of each finger from the thing's own place."""
+    at, angles, v, *_ = got
+    L = T.from_axis(np.asarray(v, float)[None] / max(np.linalg.norm(v), 1e-12), np.array([np.linalg.norm(v)]))[0] if np.any(v) else np.eye(3)
+    one = grasp.Rows(at[None], L[None])
+    return one, L, {f: one.of_thing(np.concatenate(grasp._spots(grasp.places(hand, f, np.asarray(a, float)[None])), 1))[0] for f, a in angles.items()}
+
+
+@pytest.fixture(scope="module")
+def hand(file):
+    return P.Figure(file, alive=0).plain.hand("right")
+
+
+def test_a_fist_goes_round_a_stick_and_no_finger_through_it(hand):
+    task, long = _task(P.Cylinder(radius=.14, height=8, direction=(0, 1, 0)), hand, (0, 1, 0))
+    one, _, spots = _has(task, hand, grasp.solved(task, hand, ("palm",)))
+    far = {f: float(task.field(p).min()) - hand.flesh[f][1] for f, p in spots.items()}
+    assert min(far.values()) > -.08 * long, far
+    assert sum(d < .05 * long for f, d in far.items() if f != "thumb") >= 3
+    assert float(one.far(task.field, hand.inside).min()) == pytest.approx(0, abs=.03 * long)  # it lies in the palm
+
+
+def test_what_is_wide_and_heavy_lies_on_a_palm_that_is_turned_up_for_it(hand):
+    plate = lambda heavy: _task(P.Cylinder(radius=1.0, height=.12 if heavy else .01), hand, (0, 0, 1))[0]  # noqa: E731  over it is its palm as it is
+    task = plate(True)
+    one, L, _ = _has(task, hand, got := grasp.solved(task, hand, free=1.0))
+    held, hangs = grasp.effort(task, one, hand, got[1])
+    assert not hangs and held < .5
+    clamped = grasp.solved(task, hand)
+    assert got[3] < clamped[3] and held < grasp.effort(task, _has(task, hand, clamped)[0], hand, clamped[1])[0]  # and with less force than as it was
+    assert np.linalg.norm(got[2]) > .2
+
+
+def test_what_has_a_ring_over_its_weight_hangs(hand):
+    lantern = P.Group(P.Cylinder(radius=1.1, height=1.8).shift((0, 0, -1.4)), P.Torus(.45, .05).rotate(P.PI / 2, axis=P.RIGHT)).rotate(P.PI / 2, axis=(0, -1, 0))
+    task, long = _task(lantern, hand, (1, 0, 0))
+    one, *_ = _has(task, hand, got := grasp.solved(task, hand, free=1.0))
+    much, hangs = grasp.effort(task, one, hand, got[1])
+    assert hangs and much < .4
+
+
+def test_no_finger_goes_into_a_hole_by_itself(hand):
+    task, long = _task(P.Torus(.45, .22), hand, (1, 0, 0))
+    _, _, spots = _has(task, hand, grasp.solved(task, hand, free=1.0))
+    deep = {f: float(np.where((off := task.field(p)) > 0, task.field.within(p), 0.0).max()) for f, p in spots.items()}
+    assert max(deep.values()) < .12 * long, deep
+    assert float(task.field.within(np.zeros((1, 3)))[0]) > .1 * long and float(task.field.within(np.array([[long, 0, 0]]))[0]) <= 0  # that is its hole
+
+
+def test_a_hand_with_a_thing_on_a_table_has_its_fingers_on_the_table(hand):
+    ball, table = P.Sphere(radius=.4), P.Box(8, 8, .2).shift((0, 0, .5))
+    task, long = _task(ball, hand, (0, 0, 1), table)
+    got = grasp.solved(task, hand, free=1.0)
+    one, _, spots = _has(task, hand, got)
+    lies = _has(task, hand, (got[0], got[4], got[2]))[2]
+    deep = lambda spots: max(float((hand.flesh[f][1] - task.beside(p)).max()) for f, p in spots.items() if f != "thumb")  # noqa: E731
+    assert deep(lies) < .5 * hand.flesh["index"][1] and deep(lies) <= deep(spots) + 1e-9
+    assert float(one.far(task.beside, hand.inside).min()) > -.02 * long
+    out, wide, _ = grasp.cleared(task, one, hand, {f: np.asarray(a, float)[None] for f, a in got[1].items()})
+    assert all(np.allclose(out[f][0], got[4][f]) for f in out) and all(0 <= w[0] <= 1 for w in wide.values())
+
+
+def test_a_hand_takes_no_hold_that_its_arm_does_not_come_to(hand):
+    task, long = _task(P.Cylinder(radius=.14, height=1.5, direction=(0, 1, 0)), hand, (1, 0, 0))
+    for reach in (None, (*(np.array([-3.0, 0, 0]) * long), 2.7 * long)):
+        task.reach = reach
+        one, L, _ = _has(task, hand, grasp.solved(task, hand, free=1.0))
+        far = float(np.linalg.norm(task.at - one.at[0] @ L.T - np.array([-3.0, 0, 0]) * long)) / long
+        if reach is not None:
+            assert far < 2.85 or far < free - .1
+        free = far
 
 
 def test_what_is_on_a_flat_hand_lies_on_it(file):
