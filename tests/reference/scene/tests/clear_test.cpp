@@ -163,7 +163,7 @@ World even(const Vec& light) {
   return w;
 }
 struct Mean {
-  Vec radiance, display, error;
+  Vec radiance, display, error;  // the error of both together
 };
 /// Of the whole picture, by so many points, each with the next of the light that lamps threw.
 Mean seen(const Stage& stage, std::uint32_t many = 1 << 14, std::uint32_t ways = 1) {
@@ -172,13 +172,17 @@ Mean seen(const Stage& stage, std::uint32_t many = 1 << 14, std::uint32_t ways =
     const Point point(11 + k % 16, k / 16);
     const Pair p = point.pair(0);
     const Stage::Seen s = stage.see(p.a, p.b, 1, point, {.ways = ways, .store = k % Stage::kStores});
-    all += s.radiance / many, squares += s.radiance * s.radiance / many, display += s.display / many;
+    const Vec both = s.radiance + s.display;
+    all += s.radiance / many, squares += both * both / many, display += s.display / many;
   }
   const auto off = [&](double q, double m) { return std::sqrt(std::max(0.0, q - m * m) / many); };
-  return {all, display, {off(squares.x, all.x), off(squares.y, all.y), off(squares.z, all.z)}};
+  const Vec both = all + display;
+  return {all, display, {off(squares.x, both.x), off(squares.y, both.y), off(squares.z, both.z)}};
 }
-void expect(const Mean& m, const Vec& want, const std::string& what, double slack = 1e-6) {
-  for (int k = 0; k < 3; ++k) EXPECT_NEAR(m.radiance[k], want[k], slack + 4 * m.error[k]) << what << ", channel " << k << ", known to " << m.error[k];
+/// `known`: how well it must be known at the least, as a share.
+void expect(const Mean& m, const Vec& want, const std::string& what, double slack = 1e-6, double known = 0.01) {
+  for (int k = 0; k < 3; ++k) EXPECT_LE(m.error[k], known * want[k]) << what << ", channel " << k;
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(m.radiance[k] + m.display[k], want[k], slack + 4 * m.error[k]) << what << ", channel " << k << ", known to " << m.error[k];
 }
 const Vec kOne{1, 1, 1};
 
@@ -192,10 +196,9 @@ TEST(ExactClear, InEvenLightItIsNotSeen) {
       expect(seen(Stage(w)), kOne, "a ball, " + what, 2e-3);
       // A cube in which light that comes in by one face may never leave by the next, a drop in it and a hollow in that.
       w.bodies = {clear_of(box_of("cube", {-1, -1, -1}, {1, 1, 1}), 2.42, roughness), clear_of(ball_of("drop", {0.2, 0.1, 0}, 0.7), 1.333, roughness), clear_of(ball_of("hollow", {0.1, 0, 0.1}, 0.4), 1, roughness)};
-      expect(seen(Stage(w)), kOne, "one in another, " + what, 2e-3);
+      expect(seen(Stage(w)), kOne, "one in another, " + what, 2e-3, 0.03);
       w.bodies = {clear_of(box_of("shell", {-1, -1, -1}, {1, 1, 1}), 1.5, roughness, kOne, 0, true)};
-      const Mean m = seen(Stage(w));  // what a smooth one lets through is shown as it is
-      for (int k = 0; k < 3; ++k) EXPECT_NEAR(m.radiance[k] + m.display[k], 1, 2e-3 + 4 * m.error[k]) << "a shell, " << what;
+      expect(seen(Stage(w)), kOne, "a shell, " + what, 2e-3);
       // And a mirror beside a ball mirrors nothing of it.
       w.bodies = {clear_of(ball_of("ball", {}, 1), 1.5, roughness), sheet_of("mirror", {0, 0, -1.2}, 5)};
       w.bodies[1].color = kOne, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0.05, w.steps = 1;
@@ -216,9 +219,16 @@ TEST(ExactClear, APane) {
   // Two that overlap are one where they are of one stuff, and a face within them is none.
   w.bodies = {clear_of(box_of("one", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5), clear_of(box_of("other", {-5, -5, -0.3}, {5, 5, 0.05}), 1.5)};
   expect(seen(Stage(w), 1 << 16), kOne * 0.92308, "of two");
+  // The smaller of two rules where they overlap, whichever is written first: a quarter of the way is through it.
+  for (const bool first : {false, true}) {
+    w.bodies = {clear_of(box_of("large", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5, 0, {0.5, 1, 0.5}, 0.2), clear_of(box_of("small", {-5, -5, 0}, {5, 5, 0.05}), 1.5, 0, {0.5, 0.25, 1}, 0.05)};
+    if (first) std::swap(w.bodies[0], w.bodies[1]);
+    const double rest = std::pow(0.5, 0.75);
+    expect(seen(Stage(w), 1 << 16), {lets(rest * 0.5), lets(0.25), lets(rest)}, "with another in it");
+  }
   // One that fades in.
   w.bodies = {clear_of(box_of("pane", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5)}, w.bodies[0].opacity = 0.25;
-  expect({seen(Stage(w), 1 << 16).display + seen(Stage(w), 1 << 16).radiance, {}, seen(Stage(w), 1 << 16).error}, kOne * (0.75 + 0.25 * 0.92308), "that fades in");
+  expect(seen(Stage(w), 1 << 16), kOne * (0.75 + 0.25 * 0.92308), "that fades in");
   // A sheet, before what is shown and not lit, and under a sky that it mirrors.
   w = even({});
   w.sky.overhead = {1, 1, 1}, w.background = {0.2, 0.4, 0.8}, w.camera = looking({0, 0, 1}, 0.5);
@@ -236,7 +246,7 @@ TEST(ExactClear, ABallGathersRays) {
   w.camera = looking({0, 0, 1}, 0.04);
   Body light = sheet_of("light", {0, 0, -1.5}, 2e-5);
   light.emission = kOne;
-  w.bodies = {clear_of(ball_of("ball", {}, 1, 1024), 1.5), light};
+  w.bodies = {clear_of(ball_of("ball", {}, 1, 512), 1.5), light};
   const Mean m = seen(Stage(w), 1 << 12);
   EXPECT_NEAR(m.radiance.x, 0.9216, 0.02);
   w.bodies[1] = sheet_of("light", {0, 0, -1.4}, 2e-5), w.bodies[1].emission = kOne;
@@ -290,10 +300,8 @@ TEST(ExactClear, LightThrownThroughIt) {
   expect(seen(Stage(w, 8), 1 << 14), kOne * (d / (index * index) * out), "whose water stands in no light's way", 1e-6);
   // A smooth sheet bends nothing, and light goes straight through it.
   w.bodies = {clear_of(sheet_of("sheet", {0, 0, 0}, 3), 1.5, 0, {0.5, 1, 0.5}, 0, true), ground};
-  w.camera = looking({1, 0, 0}, 0.8, 5, {0, 0, 0}), w.camera.place = Camera{looking(unit({0.9, 0, 0.1}), 0.1, 5, {0, 0, -1})}.place;
-  w.camera.height = 0.1;
-  Mean m = seen(Stage(w, 8), 1 << 12);
-  EXPECT_GT(m.radiance.y, m.radiance.x * 1.8);
+  w.bodies[1] = matte(sheet_of("floor", {0, 0, -1}, 30), kOne * d), w.camera = looking(unit({0.9, 0, 0.1}), 0.01, 5, {0, 0, -1});  // from under it
+  expect(seen(Stage(w, 8), 1 << 14), Vec{0.46098, 0.92308, 0.46098} * d, "under a sheet", 1e-4);
   // A lamp in the middle of a ball lights what is around as if that were not there, whatever goes to and fro in it.
   w = even({});
   Lamp lamp;
@@ -306,6 +314,32 @@ TEST(ExactClear, LightThrownThroughIt) {
     w.bodies = {clear_of(ball_of("ball", {}, 0.5, 512), 1.5, roughness), around};
     if (roughness > 0) w.bodies[0].shape = ball_of("ball", {}, 0.5, 512).shape;
     expect(seen(Stage(w, 8), 1 << 14), bare.radiance, "about a lamp in glass", 0.02 * bare.radiance.x);
+  }
+}
+
+TEST(ExactClear, ThrownLightIsWhatWaysFromTheFloorFind) {
+  // The same light by ways that go the other way round: a lamp whose light is followed through a ball, and in its place a ball that
+  // glows, which ways from the floor meet through it.
+  const double lumens = 100, radius = 0.4;
+  for (const auto& [roughness, thin] : {std::pair{0.0, false}, {0.3, false}, {0.0, true}, {0.35, true}}) {
+    World w = even({});
+    w.all_light = true, w.thrown.many = 1 << 21, w.thrown.radius = 0.03;
+    w.camera = looking(unit({0.95, 0.1, 0.31}), 0.25, 5, {0.15, 0, -0.9});
+    const Body ground = matte(sheet_of("floor", {0, 0, -0.9}, 6), {0.5, 0.25, 0.1});
+    Lamp lamp;
+    lamp.kind = Lamp::Kind::Ball, lamp.name = "lamp", lamp.middle = {0, 0.3, 1.6}, lamp.radius = radius, lamp.lumens = lumens;
+    Body glows = matte(ball_of("glows", lamp.middle, radius, 128), {});
+    glows.emission = kOne * (lumens / (4 * kPi * kPi * radius * radius));
+    const Body lens = clear_of(ball_of("lens", {}, 0.5), 1.5, roughness, {0.9, 0.6, 1}, thin ? 0 : 0.5, thin);
+    w.bodies = {lens, ground}, w.lamps = {lamp};
+    const Mean thrown = seen(Stage(w, 8), 1 << 15);
+    w.bodies = {lens, ground, glows}, w.lamps = {};
+    const Mean met = seen(Stage(w), 1 << 17);
+    const std::string what = std::string(thin ? "a shell" : "a ball") + " of roughness " + std::to_string(roughness);
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_LT(met.error[k], 0.02 * met.radiance[k]) << what;
+      EXPECT_NEAR(thrown.radiance[k], met.radiance[k], 4 * std::hypot(met.error[k], thrown.error[k]) + 0.01 * met.radiance[k]) << what << ", channel " << k << ", known to " << met.error[k] << " and " << thrown.error[k];
+    }
   }
 }
 
@@ -324,6 +358,20 @@ TEST(ExactClear, LampsInItsFaces) {
   expect(seen(Stage(w), 1 << 15), kOne * (radiance * (f + t * t * f / (1 - f * f))), "mirrored", radiance * 2e-3);
   w.camera = looking(unit({0.6, 0, -0.8}), 0.2, 5, {0, 0, -1});
   expect(seen(Stage(w), 1 << 15), kOne * (radiance * t * t / (1 - f * f)), "seen through it", radiance * 5e-3);
+}
+
+TEST(ExactClear, TheFillLosesWhatItKeeps) {
+  // Below a wide pane that keeps some of even light, out of the fill's reach it is less by just that; and one that keeps none is nothing to it.
+  World w = even({});
+  w.fill.radiance = kOne, w.fill.reach = 0.1, w.camera = looking(unit({1, 0, 0.05}), 0.001, 5, {0, 0, -1});
+  const Body ground = matte(sheet_of("floor", {0, 0, -1}, 300), kOne * 0.5);
+  w.bodies = {clear_of(box_of("pane", {-900, -900, 0}, {900, 900, 1}), 1.5), ground};
+  w.bodies[0].color = {1, 0.5, 0}, w.bodies[0].clear->depth = 1;
+  const Mean m = seen(Stage(w), 1 << 14);
+  EXPECT_NEAR(m.radiance.x, 0.5, 1e-9);
+  // What is mirrored at its faces is not kept: F_e of what is black within, and of one that leaves some a little more.
+  EXPECT_NEAR(m.radiance.z, 0.5 * 0.0918, 0.004);
+  EXPECT_GT(m.radiance.y, 0.5 * 0.35), EXPECT_LT(m.radiance.y, 0.5 * 0.55);
 }
 
 TEST(ExactClear, WhatIsNotDrawn) {
