@@ -33,6 +33,8 @@ constexpr double kMostSteps = 4096;  // of the flow, in a step
 constexpr std::uint64_t kMoments = 40 * 512, kStuff = 8 * 512, kWay = 12 * 512;  // bytes a brick
 constexpr std::uint64_t kChunk = 8u << 20;
 constexpr std::uint32_t kAtOnce = 8192, kWork = 16384;  // bricks in a dispatch, and steps of a flow's brick in a submission
+constexpr std::uint32_t kMostSources = 32;     // that the kernels look at
+constexpr std::uint32_t kMostBricks = 400000;  // there may be half as many slots again, and the kernels number a flow's moments, ten a cell, in 32 bits
 
 struct Fixed {
   Gas gas;
@@ -61,6 +63,8 @@ Fixed fixed_of(Gas g) {
   if (!(g.cell > 0) || !(g.step > 0) || !(g.unit > 0) || !(g.warm > 0) || !(g.viscosity >= 0) || !(g.rough > 0) || g.bricks < 1000) throw std::runtime_error("the smoke's cells, steps or air are none");
   if (g.shapes.size() > 32) throw std::runtime_error("the smoke has " + std::to_string(g.shapes.size()) + " things that it comes out of or goes round, and 32 at most fit");
   if (g.sources.empty()) throw std::runtime_error("the smoke comes out of nothing");
+  if (g.sources.size() > kMostSources) throw std::runtime_error("the smoke comes out of " + std::to_string(g.sources.size()) + " places, and " + std::to_string(kMostSources) + " at most fit in one; make two smokes of it");
+  if (g.bricks > kMostBricks) throw std::runtime_error("the smoke may have " + std::to_string(kMostBricks) + " bricks of 512 cells at most, not " + std::to_string(g.bricks));
   std::vector<float> grids;
   for (const GasShape& s : g.shapes) {
     Shape r{};
@@ -273,7 +277,7 @@ class GasSolver final : public Solver {
       return true;
     }
     card_->fill(o_.count, 32, 0);
-    since_ = 0;
+    since_ = 0, fastest_ = 0;
     const std::uint32_t often = std::max(kCycle, std::uint32_t(6. / (1u << kFirst) / (1.2 * kPace)) / kCycle * kCycle);
     for (std::uint32_t i = 0; i < steps_; i += kCycle) {
       cycle(kTop, i, 0);
@@ -281,7 +285,12 @@ class GasSolver final : public Solver {
       if (end % often != 0 && end != steps_) continue;
       if (since_) carry(end);
       read_most();
-      if (end != steps_) turn(end);
+      if (end == steps_) break;
+      turn(end);
+      if (keys_.empty()) {  // the last of it is gone, and nothing comes out until the step ends
+        fastest_ = 0, since_ = 0;
+        break;
+      }
     }
     measures_.fastest = fastest_, measures_.shortest = dt_;
     return true;
@@ -565,7 +574,10 @@ class GasSolver final : public Solver {
     run(k_.born, kFirst, {.c = 8}, 1);
     since_ = 0;
   }
+  // What the carryings since the bricks were last looked at said of each, and how fast the step went so far: `fastest_` goes up over
+  // a step, as the card's own number begins anew where the bricks got more room in the middle of it.
   void read_most() {
+    if (slots_.empty()) return;
     const std::uint32_t slots = 1 + *std::ranges::max_element(slots_);
     card_->read(o_.most, 36ull * slots), card_->read(o_.count, 8);
     const Bytes back = card_->finish();
@@ -574,7 +586,7 @@ class GasSolver final : public Solver {
     std::uint32_t count[2];
     std::memcpy(count, back.data() + 36ull * slots, 8);
     if (count[1]) throw std::runtime_error("the smoke blew up: " + std::to_string(count[1]) + " of its cells are no numbers");
-    fastest_ = count[0] / 1e6 * h_ / dt_;
+    fastest_ = std::max(fastest_, count[0] / 1e6 * h_ / dt_);
   }
 
   // ---- The card's side ----

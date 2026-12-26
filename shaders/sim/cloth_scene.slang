@@ -9,7 +9,7 @@ float3 of(V3 v) { return float3(v.x, v.y, v.z); }
 V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
 
 struct State { V3 u, v; };  // from the place at the period's start; speed
-struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, solid, none; };  // solid: which closed body its faces help to close, 0 none
+struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, none[2]; };
 struct Fold { float c[4]; };           // a hinge's four weights times the root of its stiffness
 struct Face { float inv[4]; float area; };  // of the pattern: rows of its inverse; m2, times its layers
 struct Box { V3 lo0, hi0, lo1, hi1, axis; float cone, loose; };
@@ -41,7 +41,7 @@ struct Scene {
     V3* stored;       // where the points were in the last sample that was stored
     uint* count;      // 0 pairs, 1 and 2 the most of pairs and hits, 3 a point went astray, 7 hits, 11 the table was too small, 12 the fastest, 13 the farthest from `stored`, squared, 14 points that are no numbers
     // What a step makes for itself.
-    int* F;           // contact's push and how many gave it, four a point
+    int* F;           // contact's push and how many gave it, and kWide for each that gave it in two parts; four a point
     V3* push;         // what a period keeps: gravity, air
     float* w;         // 1 / mass, 0 of what is held
     V3* from;         // where in u each cloth point began the period
@@ -54,7 +54,11 @@ struct Scene {
     int* crowd;       // twelve a cube of space, in millionths of a side of it: how much cloth lies there and which way it faces, a symmetric 3 x 3 of areas times normals twice; the sum of areas times normals; that of areas times speeds, a tenth as finely
     int* ride;        // eight a cloth point: how the bodies near it go, each as much as it is near, and how much that is in all; and so the cloth that is very near together with it
     float* swing;     // nine a hold: the 3 x 3 that takes a way from one place of its space to another to how much faster the other goes
-    uint* away;       // of a body's point, 1: its skin has folded into itself there, no obstacle
+    uint* away;       // of a body's point, 1: its skin has folded into itself there in this step, no obstacle
+    float* wound;     // of a body's point, how often the skin winds round the place outside of it, as far as it is added up
+    uint* span;       // the box round the cloth as a step begins, low and high as `rank` has them, and its fastest point's speed, squared
+    uint* among;      // of each cloth point, how many of this period's pairs it is in
+    int* wide;        // three a cloth point: whole 65536ths of the pushes that are given in two parts
     // What never changes.
     float* free;      // 1 / mass of each point that nothing holds
     Tile* tiles;
@@ -95,7 +99,7 @@ struct Scene {
 struct Push {
     Scene* g;
     uint flip, sub, turn, which;
-    uint none[2];
+    uint first, end;  // tiles that a dispatch of several goes over
     float4 a;  // the step's seconds, where in it the period begins and ends (0 to 1), the period's seconds
     float4 b, c;
 };
@@ -103,9 +107,10 @@ struct Push {
 #define G (*P.g)
 
 // No kernel loops over a number from memory without a ceiling: a wrong one must give a wrong cloth and not a card that hangs.
+// What a tile has at most is what tiles.h says, and as many as a group's memory holds.
 Tile tileAt(uint i) {
     Tile t = G.tiles[i];
-    t.own = min(t.own, 64), t.rim = min(t.rim, 192), t.tris = min(t.tris, 1023), t.hins = min(t.hins, 1023);
+    t.own = min(t.own, 64), t.rim = min(t.rim, 256 - t.own), t.tris = min(t.tris, 1023), t.hins = min(t.hins, 1023);
     t.otris = min(t.otris, 256), t.oedges = min(t.oedges, 256);
     return t;
 }
@@ -139,4 +144,5 @@ float3 bodyAt(uint i, float t) {
 static const int kCrowd = 32;  // cubes along each axis before they come round again: some five times the cloth's own side
 uint cube(int3 c) { return 12 * uint((c.x & (kCrowd - 1)) + kCrowd * ((c.y & (kCrowd - 1)) + kCrowd * (c.z & (kCrowd - 1)))); }
 static const float kRide = 1e-3;  // m/s
+static const int kWide = 65536;
 float3 going(uint v) { return v < G.cloth ? of(G.way[v]) : of(G.S0[v].v); }

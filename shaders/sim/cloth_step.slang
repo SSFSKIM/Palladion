@@ -58,7 +58,10 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
                 if (i < kHinges) f -= G.fold[t.hin0 + i].c[k] * gh[i];
             } else if (i < kFaces) f += k == 0 ? -(gf[2 * i] + gf[2 * i + 1]) : gf[2 * i + k - 1];
         }
-        const float3 c = float3(G.F[4 * v], G.F[4 * v + 1], G.F[4 * v + 2]) * G.quantum;
+        const int3 pushed = int3(G.F[4 * v], G.F[4 * v + 1], G.F[4 * v + 2]);
+        float3 c = float3(pushed);
+        if (G.F[4 * v + 3] >= kWide) c = float3((pushed >> 16) + int3(G.wide[3 * v], G.wide[3 * v + 1], G.wide[3 * v + 2])) * 65536 + float3(pushed & 0xFFFF);
+        c *= G.quantum;
         sv += G.dt * (w * (f + c) + of(G.push[v]));
         const float a = length(sv);
         sv *= a > 0 ? max(0, 1 - G.still * G.dt / a) : 0;
@@ -81,7 +84,9 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             if (way > far) sv = ride + (sv - ride) * (far / way);
         }
     }
-    G.room[2 * v] = ~0u, G.room[2 * v + 1] = ~0u, G.many[v] = uint(G.F[4 * v + 3]);
+    G.room[2 * v] = ~0u, G.room[2 * v + 1] = ~0u, G.many[v] = uint(G.F[4 * v + 3]) & 0xFFFFu;
+    if (G.F[4 * v + 3] >= kWide)
+        for (uint k = 0; k < 3; k++) G.wide[3 * v + k] = 0;
     for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[8 * v + k] = 0, G.ride[8 * v + 4 + k] = 0;
     su += G.dt * sv;
     State s;

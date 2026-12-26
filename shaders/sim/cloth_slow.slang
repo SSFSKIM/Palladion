@@ -13,7 +13,7 @@ void clothRebase(uint v : SV_DispatchThreadID) {  // exact: what the new place c
         u = (a - (x - bb)) + (u - bb);
         G.X[v] = to(x), now()[v].u = to(u);
     }
-    G.from[v] = to(u), G.w[v] = G.free[v];
+    G.from[v] = to(u), G.w[v] = G.free[v], G.among[v] = 0;
     if (G.ropes != 0) G.rope[v].far = -1;
 }
 

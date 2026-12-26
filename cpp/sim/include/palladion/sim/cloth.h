@@ -38,7 +38,8 @@ struct ClothPin {
 };
 
 /// What the cloth can't go through, and that it doesn't move: triangles that turn their fronts outward. Closed, it is outside of it
-/// that the cloth lies; of an open skin on whichever side it comes from.
+/// that the cloth lies; of an open skin on whichever side it comes from. Where a closed one that bends has folded into itself, as an
+/// armpit does, its skin is no obstacle.
 struct ClothBody {
   std::vector<std::array<float, 3>> points;            // in the body's own space, no place twice
   std::vector<std::array<std::uint32_t, 3>> faces;
