@@ -97,16 +97,17 @@ def _skins(file, name, levels):
 _NONE = np.zeros(9), np.arange(3, dtype=np.uint32), np.zeros(0)
 
 
-def _dressed(plain, name, says, meshes):
-    """A garment of a figure, kept between runs."""
+def _dressed(plain, name, says, meshes, all_=()):
+    """A garment of a figure, kept between runs. `all_`: what is said of all that are worked out."""
     from palladion.three_d import cloth
 
     of = says.get("of", "cotton")
     fabric, spacing, what = of if isinstance(of, cloth.Fabric) else cloth.Fabric(of), says.get("spacing"), f"Figure's {name!r}"
     cloth.numbers_said(what, **{k: says[k] for k in ("inertia", "hem", "spacing") if k in says})
     where = {k: says[k] for k in ("mesh", "part") if k in says}
-    by = (plain.file.key, name, where, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), Path(cloth.__file__).with_name("even.py").read_bytes())
-    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes))
+    beside = tuple(sorted(o["part"] for o in all_ if o is not says and "part" in o and "part" in says and o.get("mesh") == says.get("mesh")))
+    by = (plain.file.key, name, where, beside, meshes, repr(fabric), spacing, cloth.spaced_for(1e6, fabric, spacing), Path(cloth.__file__).with_name("even.py").read_bytes())
+    got = _kept("garment", by, lambda: garments.dressed(plain, name, where, lambda area: cloth.spacing_for(what, area, fabric, spacing), meshes, beside))
     for n, (A, meta) in got.unseen.items():
         if n not in plain.file.skins.unseen:
             plain.file.skins.hide(n, A, meta)
@@ -238,7 +239,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self.meshes = [n for n in F.file.skins.meshes if n not in F.card.hidden and n not in F.file.apart]
         self._drawn, worn = [], getattr(F.file, "worn", {})
         says = garments.said_of(cloth, F.card, self.meshes, F.name)
-        self._clothes = {n: _dressed(F, n, of, self.meshes) for n, of in says.items()}
+        self._clothes = {n: _dressed(F, n, of, self.meshes, says.values()) for n, of in says.items()}
         unseen, self.meshes = len(self.meshes), [*self.meshes, *dict.fromkeys(n for w in self._clothes.values() for n in (w.guide[0], *(m for m, *_ in w.meets)) if n not in self.meshes)]
 
         def bent(name, triangles, levels):

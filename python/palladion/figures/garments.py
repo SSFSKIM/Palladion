@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -383,6 +383,33 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
     return Garment(e.points, e.faces, flat, held, guide[e.on[held]], e.share[held], far[held], rim[sewn], _area(e.points, e.faces), D, drawn_faces, uv, on, over)
 
 
+def let_go(g: Garment, places: np.ndarray, give: float = 1.25) -> Garment:
+    """The garment without the holds that would tear it: `places` is where the guide has the held points as the figure stands. A sleeve that a maker's mesh hangs together with
+    the side goes one way with the arm and the other with the chest, further apart than there is cloth between; there it hangs from what is held round it."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    n, held = len(g.points), g.held
+    E, _, _ = edges_of(g.faces, n)
+    long = np.linalg.norm(g.points[E[:, 0]] - g.points[E[:, 1]], axis=1)
+    net = coo_matrix((np.concatenate([long, long]), (np.concatenate([E[:, 0], E[:, 1]]), np.concatenate([E[:, 1], E[:, 0]]))), (n, n)).tocsr()
+    which = np.full(n, -1)
+    which[held] = np.arange(len(held))
+    pairs = []
+    for k in range(0, len(held), 1000):
+        there = dijkstra(net, indices=held[k:k + 1000], limit=6 * np.median(long))[:, held]
+        i, j = np.nonzero(np.isfinite(there))
+        way, i = there[i, j], i + k
+        torn = (j > i) & (np.linalg.norm(places[i] - places[j], axis=1) - g.far[i] - g.far[j] > give * way)
+        pairs.append(np.stack([i[torn], j[torn]], 1))
+    pairs, stays = np.concatenate([np.zeros((0, 2), int), *pairs]), np.ones(len(held), bool)
+    while len(pairs):  # those first that are at odds with most
+        many = np.bincount(pairs.reshape(-1), minlength=len(held))
+        stays &= many < max(1, .7 * many.max())
+        pairs = pairs[stays[pairs].all(1)]
+    return replace(g, held=held[stays], among=g.among[stays], shares=g.shares[stays], far=g.far[stays])
+
+
 def _inside(Q: np.ndarray, T: np.ndarray, p: np.ndarray) -> np.ndarray:
     """Whether places lie in what a skin shuts in: by how much of all that is seen from there it covers. The way that its nearest triangle faces says it only close by."""
     out = np.zeros(len(p), bool)
@@ -511,11 +538,11 @@ def said_of(cloth, card, meshes, name: str) -> dict:
     return own
 
 
-def _as_it_stands(file, name: str, levels: int):
-    """A mesh at rest in the figure's space, divided so often: its points, triangles, and the picture's coordinates of their corners."""
+def _as_it_stands(file, name: str, levels: int, state=None):
+    """A mesh in the figure's space, at rest or in some state of its rig, divided so often: its points, triangles, and the picture's coordinates of their corners."""
     K = file.skins
     m = K.mesh(name)
-    P = K.points(name, file.rig({}, 1), "cage")[0]
+    P = K.points(name, file.rig({}, 1) if state is None else state, "cage")[0]
     P = record._moved(m.own[0] if m.own else None, P)
     look = file.looks.get(m.of, {})
     sizes, corners, own = K.cage(name)
@@ -680,8 +707,8 @@ def _led_by(m, bones, tops) -> np.ndarray:
     return got / np.maximum(all_, 1e-9)
 
 
-def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
-    """`says`: a card's table of a garment. `spaced`: from its area to how far apart its points lie."""
+def dressed(plain, name: str, says: dict, spaced, meshes, beside=()) -> Worn:
+    """`says`: a card's table of a garment. `beside`: other parts of its mesh that are cloth too. `spaced`: from its area to how far apart its points lie."""
     file, card, B = plain.file, plain.card, plain.rig.bones
     K, mesh = file.skins, says.get("mesh", "figure" if "figure" in file.skins.meshes else None)
     if mesh is None or mesh not in K.meshes:
@@ -749,6 +776,12 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         waist, rest = E[inside & outside], F[~cut & ~gone]
         if part is None:
             waist = waist[P[waist][..., 2].mean(1) > found.waist - .03]
+        else:  # legs never hold it, though it ends at a shoe, and nor does other cloth, which goes its own way
+            other = np.isin(of, [named.index(n) for n in beside if n in named])
+            next_ = np.zeros(len(E), bool)
+            next_[of_[other]] = True
+            waist = E[inside & outside & ~next_]
+            waist = waist[_led_by(m, B, legs)[waist].max(1) < .5]
         # What stays goes on for a little way under the cloth, so that nothing is seen between the two.
         below = cut & (_off_line(P[waist], P[F].mean(1), .01) < .012) if len(waist) else ~cut & False
         keep, guide = ~cut & ~gone | below, (mesh, cut_out(s, cut), 0)
@@ -811,7 +844,11 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         start = np.cumsum([0, *(len(q) for q, *_ in holds)])
         held = [by[T].max(1) < .5 for _, T, by in holds]
         body = np.concatenate([q for q, *_ in holds]), np.concatenate([T + a for (_, T, _), a in zip(holds, start)]), np.concatenate(held)
-    return Worn(name, mesh, keep, garment(P, F[cut], F[gone], np.concatenate([uv[cut], uv[gone]]), spacing, body, waist, made), guide, meets, unseen, draft)
+    g = garment(P, F[cut], F[gone], np.concatenate([uv[cut], uv[gone]]), spacing, body, waist, made)
+    if len(g.held):
+        at, _, _ = _as_it_stands(file, guide[0], levels, plain.state())
+        g = let_go(g, (g.shares[..., None] * at[g.among]).sum(1))
+    return Worn(name, mesh, keep, g, guide, meets, unseen, draft)
 
 
 def put_on(node, worn: Worn, bent, says: dict, solids=()) -> None:

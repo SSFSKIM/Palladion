@@ -257,6 +257,48 @@ def test_two_garments_of_one_skin_and_no_body_under_them():
     assert drawn.bent.mesh == _cut_out(plain.file, "figure", gown.keep & scarf.keep)
 
 
+def test_a_part_is_sewn_neither_to_a_shoe_nor_to_other_cloth():
+    """One skin of a bodice, a belt that is cloth, a gown that is cloth, and a shoe that a leg leads, each beginning where the last one ends."""
+    whole = cone(.05, 1.35, .30, .05, m=78)
+    high = whole.node.mesh[0].reshape(-1, 3)[whole.node.mesh[1].reshape(-1, 3), 2].mean(1)
+
+    def change(made, m):
+        made.skins.meshes["figure"] = made.skins.meshes.pop("skirt")
+        made.looks["figure"] = made.looks["skirt"]
+        made.worn.clear()
+        m.name = m.of = "figure"
+        m.meta = m.meta | {"parts": ["shoe", "gown", "belt", "bodice"], "groups": [*m.meta["groups"], "shin.L"]}
+        m.part = np.digitize(high, (.2, .95, 1.1))
+        m.weight_group = np.where(m.points[m.weight_point][:, 2] < .21, len(m.meta["groups"]) - 1, m.weight_group)
+
+    plain, _ = plain_dancer(whole, change)
+    sewn = {}
+    for says in (("gown",), ("gown", "belt")):
+        plain.card.data["cloth"] = {n: {"mesh": "figure", "part": n} for n in says}
+        g = P.Figure(plain)._clothes["gown"].cloth
+        z = g.points[g.held[g.far == 0]][:, 2]
+        sewn[says] = z
+        assert (z > .5).all()
+    assert (np.abs(sewn[("gown",)] - .95) < .01).sum() > 20 > (np.abs(sewn[("gown", "belt")] - .95) < .01).sum()
+
+
+def test_holds_that_would_tear_it_let_go():
+    """Of a strip whose right half its guide leads 5 cm down those are left that there is cloth enough between."""
+    i, j = (k.ravel() for k in np.meshgrid(np.arange(40), np.arange(10), indexing="ij"))
+    points = np.array([(.01 * x, .01 * y, 0) for x in range(41) for y in range(11)])
+    faces = np.concatenate([np.stack([11 * i + j, 11 * i + 11 + j, 11 * i + 12 + j], 1), np.stack([11 * i + j, 11 * i + 12 + j, 11 * i + 1 + j], 1)])
+    held, right = np.arange(len(points)), points[:, 0] > .205
+    n = np.zeros((len(points), 3))
+    g = garments.Garment(points, faces, n, held, held[:, None].repeat(3, 1), n, np.zeros(len(points)), None, .04, None, None, None, None, None)
+    assert len(garments.let_go(g, points * (1.1, 1, 1)).held) == len(points)
+    places = points - np.where(right, .05, 0)[:, None] * (0, 1, 0)
+    left = garments.let_go(g, places)
+    assert .75 * len(points) < len(left.held) < len(points)
+    a, b = left.held[~right[left.held]], left.held[right[left.held]]
+    way = np.linalg.norm(points[a][:, None] - points[b][None], axis=2)
+    assert (np.linalg.norm(places[a][:, None] - places[b][None], axis=2)[way < .04] < 1.5 * way[way < .04]).all()
+
+
 def test_a_copy_wears_its_own():
     f, skirt = dancer()
     g = f.copy().shift((2, 0, 0))
