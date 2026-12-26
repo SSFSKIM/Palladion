@@ -198,7 +198,7 @@ def uncover(node, who: str, start, end) -> None:
 
 def wear(handle, image: ImagePaint) -> None:
     """`handle.set_color(image)`, where `handle` is one surface."""
-    handle.node.base_color, handle.node.color_by = (1.0, 1.0, 1.0), None
+    handle.node.base_color, handle.node.color_by, handle.node.color_scale = (1.0, 1.0, 1.0), None, None
     handle._style.pop("material_color", None)
     lay(handle.node, type(handle).__name__, image, "color", closes=getattr(handle, "_closes", (False, False)))
     tidy(handle.node)

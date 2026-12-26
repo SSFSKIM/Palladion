@@ -143,6 +143,7 @@ enum PropertyId : ushort {
   TintLights = 71,    // 3: added to the light part. Base 0
   FilmGrain = 72,     // 1: the film's grain, its deviation in encoded values. Base 0
   Exposure = 73,      // 1: stops, by which all light is multiplied. Base 0
+  ScaleRange = 74,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -654,6 +655,25 @@ table LinearGradient {
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
   grain:PaintUse (id: 4);
+}
+
+/// How far a number lies along a ColorScale: evenly between the ends of its range, or by its ratio to them.
+enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
+
+/// One colour for one number, for everything that names it: a definition, as a gradient is. The colour of a value v is its
+/// StopList's at the place
+///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
+/// low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. At a place where two stops lie it is
+/// the second's. Where t is no number it is the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no
+/// colour, and what has no other is not drawn there. ScaleRange alone may move: the stops and the scale's own colour are
+/// constants, and refused otherwise.
+///
+/// Who has one value reads it by a ScaleColor leaf (expr.fbs). Who mixes between places, a surface (ColorBy.scale), mixes the
+/// numbers and names the scale, since the way from one colour to another leads through colours that aren't on it.
+table ColorScale {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  interpolation:Interpolation = OkLab (id: 1);
+  spacing:ScaleSpacing (id: 2);
 }
 
 /// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
@@ -1170,12 +1190,15 @@ table ColorBy {
   value:SurfaceValue (id: 0);
   formula:uint = 4294967295 (id: 1);  // SurfaceValue.Formula of a ParametricSurface: a node of the scene's graph, of
                                       // Param 0 = u and Param 1 = v; else 0xFFFFFFFF
-  palette:[PaletteStop] (id: 2);      // one at least
+  palette:[PaletteStop] (id: 2);      // one at least; none beside a scale
   interpolation:Interpolation = OkLab (id: 3);
   /// The build finds the range (Baked.color_ranges), and low and high hold zero.
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  /// A ColorScale in place of a palette, an interpolation and a range of its own, which are then none, OkLab and 0. Where the
+  /// number is none the scale's own colour lies over BaseColor by its opacity, so there is never a hole.
+  scale:uint = 4294967295 (id: 7);
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1438,9 +1461,10 @@ table SampledField {
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
+/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column. What a
+/// ScaleColor leaf reads: of a ColorScale, whose column is 0, components 0 to 2 the colour and 3 its opacity.
 table ColumnRead {
-  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField
+  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField, of a ScaleColor leaf a ColorScale
   column:uint (id: 1);
   component:uint (id: 2);
 }
@@ -1492,6 +1516,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density, FrameFinish, Footage,
+  ColorScale,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

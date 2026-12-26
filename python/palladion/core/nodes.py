@@ -146,6 +146,8 @@ class LightColor(Prop):
         from palladion.expr import where
         from palladion.theme.colors import Color, LiveColor, color, srgb_to_linear
 
+        if (light := getattr(value, "light", None)) is not None:  # `P.color_of`: as it is, past white and what a screen has
+            return light
         if isinstance(value, LiveColor):
             return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
                          srgb_to_linear((c,))[0] for c in value)
@@ -2298,6 +2300,8 @@ class Surface(Node):
     multiply `base_color`, and the opacity the surface's own, unless that is 1. `values`: a number for each position, which
     a `color_by` of "vertex" colours it by.
 
+    `color_scale`: the `ColorScale` (core/scales.py) that gives the colours of the numbers of `color_by`, in place of its own.
+
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
     over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
 
@@ -2305,9 +2309,10 @@ class Surface(Node):
     all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps", "shader")
+    NAMES = ("maps", "shader", "color_scale")
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
+    color_scale: Node | None = None
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays

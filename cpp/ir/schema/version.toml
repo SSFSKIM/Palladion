@@ -68,5 +68,7 @@
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
 #     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
-version = 69
-fingerprint = "e70263dc60dff153bd8d50f5d5a52cdfdf0afb556fed0ddd4fe172fbd9e20ce4"
+# 70: one scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+version = 70
+fingerprint = "f3e181c1c2acd413655dc7fece2094d9ae3ce1ffca7d94433215d144d9add655"
