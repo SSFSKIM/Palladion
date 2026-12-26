@@ -226,9 +226,10 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
             falling = [falling[i] + _sum(answers[i][j] * pushed[j] for j in range(n)) for i in range(n)]
         # As it swings by itself, where it isn't limp.
         carrier, places, free, turned = between(hangs.carrier), [root], [], []
+        keeps = m.where(thrown > .5, 1.0, 1 - limp * (1.0 if rope else st[-1]))  # what lies folds farther than a spring lets it (`FOLD`), and a small pose of it doesn't snap that back
         for i, b in enumerate(bones):
             t, speed, to, *more = swung[i]
-            it = swing(i, b, how, h, places[-1], carrier, between(hangs.lies[i]), Swung(t, speed, to, tuple(more[:2]), tuple(more[2:])), inwards, tilt, elapsed - dt + (k + 1) * h, m)
+            it = swing(i, b, how, h, places[-1], carrier, between(hangs.lies[i]), Swung(t, speed, to, tuple(more[:2]), tuple(more[2:])), inwards, tilt, elapsed - dt + (k + 1) * h, m, m.where(posed[i] > 0, keeps, 1.0))
             goes_by = (it.to - to) / h  # what a pose has comes to where that has it and doesn't swing past
             it = it._replace(speed=it.speed - posed[i] * calms * (it.speed - goes_by))
             off = it.turn - falling[i]

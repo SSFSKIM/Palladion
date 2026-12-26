@@ -74,9 +74,10 @@ class Swung(NamedTuple):
     went: tuple
 
 
-def swing(i: int, bone: tuple[float, float], how: Spring, dt: float, base: tuple, carrier, lies, state: Swung, inwards: Callable, tilt, elapsed, m=X) -> Swung:
+def swing(i: int, bone: tuple[float, float], how: Spring, dt: float, base: tuple, carrier, lies, state: Swung, inwards: Callable, tilt, elapsed, m=X,
+          keeps=None) -> Swung:
     """What `dt` seconds do to the bone `i` of a loose chain, `bone` at rest, whose root is now at `base` in the scene, on what has turned by `carrier`; `lies`: how far
-    from there the pose has it."""
+    from there the pose has it; `keeps`: how much of what turns it back past its `bend` there is, None for all."""
     bx, by = float(bone[0]), float(bone[1])
     size, f, (t, speed, lay, was, went) = math.hypot(bx, by), how.frequency * how.slower ** i, state
     w, limit = 2 * math.pi * f, 1.2 if how.limit is None else how.limit
@@ -106,8 +107,9 @@ def swing(i: int, bone: tuple[float, float], how: Spring, dt: float, base: tuple
         before = carrier + lies
         past = m.maximum(abs(t - before) - how.bend, 0.0) / how.bend
         held = m.exp(-stiff * past)
-        t = m.where(past > 0, before + m.sign(t - before) * how.bend * (1 + m.minimum((1 - held) / stiff, 1.0)), t)
-        speed = speed * held
+        back = before + m.sign(t - before) * how.bend * (1 + m.minimum((1 - held) / stiff, 1.0))
+        t = m.where(past > 0, back if keeps is None else t + keeps * (back - t), t)
+        speed = speed * (held if keeps is None else 1 - keeps * (1 - held))
     return Swung(t, m.where(still, 0.0, speed), to, tuple(m.where(cut, base[k], was[k] + new * (base[k] - was[k])) for k in (0, 1)),
                  tuple(went[k] + new * faster[k] for k in (0, 1)))
 
