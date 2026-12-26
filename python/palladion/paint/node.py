@@ -703,6 +703,11 @@ def room(node, part: str, ends, who: str, line: int) -> None:
                                   "across), and a shape that turns into another carries only one that lies in its own box "
                                   "(direction, center)")
     own, use = read(node, part), paint_of(node, part)
+    if isinstance(own, Gradient):  # one that shows one colour now has its stops all the same
+        most = max((len(g.stops) for n in others if isinstance(g := read(n, part), Gradient)), default=0)
+        if most > len(own.stops):
+            lay(node, part, own, most, use)
+            own, use = read(node, part), paint_of(node, part)
     if not found:
         return
     for g in found:

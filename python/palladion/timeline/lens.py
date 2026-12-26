@@ -223,12 +223,16 @@ class Lens:
             a, b = frames.get(id(item)), frames.get(id(play))
             return a is not None and b is not None and a[1] <= b[0]
 
-        def check(node, exprs, item=None):
+        shapes = compiler.__dict__.get("shapes")
+        begins = {id(s.clock.interval) for s in shapes.all} if shapes is not None else ()
+
+        def check(node, exprs, item=None, taken=False):
+            """`taken`: a change of shape's own clip, which takes how its ends stand as it begins."""
             for read in _read_targets(exprs):
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel == "world" and all(made(n) is not read.node for n in _above(node)) and (
+                if not taken and read.channel == "world" and all(made(n) is not read.node for n in _above(node)) and (
                         play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
                 paint = read.channel == "property" and read.property in paints
@@ -253,7 +257,8 @@ class Lens:
             check(node, [x for x in _stated_exprs(node) if id(x) not in taken], drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
-                check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
+                item = compiler.item_of.get(id(clip.interval))
+                check(node, _exprs(fields, []), item, getattr(item, "_changes_shape", False) or id(clip.interval) in begins)
 
         def gone(follower, play):
             # Presence retains removed nodes. A leaf may go before the
