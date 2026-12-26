@@ -773,7 +773,7 @@ static std::mutex drawn_m;
 static std::string drawn;
 void frame(std::string scene, std::int64_t f) {
   const std::lock_guard l(drawn_m);
-  drawn = quoted(scene) + ",\"frame\":" + std::to_string(f);
+  drawn = survey::quoted(scene) + ",\"frame\":" + std::to_string(f);
 }
 void label(std::string fields) { state.label = std::move(fields); }
 void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> b) { state.bound = b; }
