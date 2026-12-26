@@ -1312,11 +1312,12 @@ def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, t
     """gen0434: the clean-up of the first TransformMatchingShapes takes the second's groups
     apart; the property has the first begin after the second ends (the other way round
     from the authored order), and the owner refusals it then meets, each satisfied by
-    hand, lead to a build."""
+    hand, lead to a build. (The two ReplacementTransforms of the group go from what it holds by
+    then, and ask for nothing.)"""
     e, script, path, at_line = _stop("gen0434", tmp_path)
     assert e.kind == "neighbour" and at_line[e.site[1]] == "a8"
     ns, met, other = _remedied(script, path, "gen0434")
-    assert other is None and len(met) == 5
+    assert other is None and len(met) == 3
     assert "Sequential(i_a8, i_a7)" in path.read_text()
     _package(pld_ir, ns["s"])
 
@@ -1903,13 +1904,16 @@ def test_a_transform_the_tree_proves_after_a_manim_raise_is_no_stop():
     """Manim raises at the replacement of `p` by the group that holds it; the Parallel
     after it is in no order Manim plays, so the fade-in beside the TransformMatchingShapes
     there is no possible stop. The scene meets only the SDK's own refusal of that fade-in
-    (a morph's source faded while it plays), not a stop."""
+    (a source faded in while something takes its place), not a stop."""
     p, a, b, z = Square(), Square(), Square(), Dot()
     g = VGroup(p)
     s = scene(g, a, timeline=Sequential(ReplacementTransform(p, g), Parallel(
         TransformMatchingShapes(a, b), Sequential(Hold(), FadeIn(VGroup(a, z))))))
     assert isinstance(Compiler(s).owners.stopped, SL.ManimRaises)
-    with pytest.raises(NotImplementedError, match="FadeIn changes its source's opacity while it plays"):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="FadeIn at .* changes the opacity of Square, and while it runs "
+                                               "TransformMatchingShapes .* puts .* in its place"):
         s.to_wire()
 
 
@@ -2652,13 +2656,13 @@ def _plays_as_in_manim(case) -> bool:
         "raises" in a for a in case["after"])
 
 
-def _built_today(path: Path) -> bool:
+def _built_today(path: Path, wire=lambda scene: scene.to_wire()) -> bool:
     import palladion.timeline.owners as owners
 
     real_table, real_refuse = owners.table, owners.refuse
     owners.table, owners.refuse = (lambda compiler: owners.Owners()), (lambda compiler: None)
     try:
-        runpy.run_path(str(path))["s"].to_wire()
+        wire(runpy.run_path(str(path))["s"])
         return True
     except Exception:
         return False
@@ -3531,19 +3535,39 @@ _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
-    # through one stops the model. (gen0158 and own0446, whose two also change one object's opacity at once, are
-    # refused for that with no table either, `timeline.takeover`.)
+    # through one stops the model. (gen0158, gen0419, own0446 and own0685, whose two also change one object's
+    # opacity at once, are refused for that with no table either, `timeline.takeover`.)
+    "gen0006": _MET,
     "gen0027": _MET,
     "gen0134": _MET,
     "gen0372": _MET,
+    "gen0551": _MET,
+    "gen0581": _MET,
+    "own0001": _MET,
+    "own0023": _MET,
+    "own0115": _MET,
+    "own0184": _MET,
     "own0223": _MET,
+    "own0239": _MET,
+    "own0300": _MET,
+    "own0302": _MET,
+    "own0336": _MET,
     "own0457": _MET,
+    "own0500": _MET,
+    "own0508": _MET,
     "own0609": _MET,
     "own0644": _MET,
+    "own0652": _MET,
     "own0827": _MET,
     "own0868": _MET,
+    "own0869": _MET,
     "own0893": _MET,
 }
+
+
+# What takes the matching's groups apart is a member of its own Succession (gen0212: only two plays
+# satisfy it); a group holds one dot twice, which is what is said (gen0158).
+OTHER_REFUSALS = {"gen0158", "gen0212"}
 
 
 def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
@@ -3562,7 +3586,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
         script = Script(case)
         path = tmp_path / f"{name}.py"
         path.write_text(script.source()[0])
-        if not _built_today(path):
+        if name in OTHER_REFUSALS or not _built_today(path, _fixed_family_wire):
             continue
         _, met, other = _remedied(script, path, name)
         refused_scenes += bool(met)
@@ -3612,8 +3636,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
           f"{refused_fades} refused, {as_manim} with Manim's members; {len(blocked)} remedied scenes met another "
           "refusal of the SDK")
-    # in 72 fades a selection, or what is on screen, moved Manim's write
-    assert judged >= 500 and refused_fades >= 25 and judged - as_manim <= 72
+    # in 96 fades a selection, or what is on screen, moved Manim's write
+    assert judged >= 900 and refused_fades >= 50 and judged - as_manim <= 100
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if getattr(e, "kind", None) == "unresolved":
             assert e.owner is not None and not e.members and "raises" in _recorded(name)["after"][-1]

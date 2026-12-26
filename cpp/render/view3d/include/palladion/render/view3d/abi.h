@@ -134,6 +134,7 @@ static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
+inline constexpr std::uint32_t kSky = UINT32_MAX;  // of ImageHead::list
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
@@ -142,7 +143,9 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
+  std::uint32_t list;            // the first record of a scale's colours, or 0. With one and no `value`, `stride` is the
+                                 // coordinate before the model that it takes for its number. Or kSky: its image is a sky's
+                                 // (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];

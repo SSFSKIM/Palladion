@@ -249,6 +249,35 @@ TEST(Lint, ACrossingThatComesBackCountsAllItsPasses) {
 
 // ---------------------------------------------------------------- lines and shapes on text
 
+TEST(Lint, WhatBecomesATextIsThatTextOnceItIsThere) {
+  // Four squares away from a text become the letters of another, which is hidden and lies over it: on their way letters of
+  // nothing, and then a text printed over it. Letters that become squares over it are shapes that cover it.
+  for (const bool letters : {false, true}) {
+    SCOPED_TRACE(letters);
+    et::Package p;
+    text(p, 0, 0);
+    const std::uint32_t over = text(p, 0.1, 0.1);
+    const std::uint32_t go = p.frames(30), rest = p.frames(3 * kSecond);
+    std::vector<std::uint32_t> now;
+    if (!letters) p.base(over, P::Visible, constant({0}));
+    for (std::uint32_t k = 1; k <= 4; ++k) {
+      const std::uint32_t square = shape(p, 0.5 * k - 1.25, letters ? 0 : 4, 0.5, 0.5);
+      if (letters) p.base(square, P::Visible, constant({0}));
+      now.push_back(p.become(letters ? over + k : square, {letters ? square : over + k}, go));
+    }
+    p.t().root = p.seq({p.par(now), go, rest});
+    const ir::Diagnostics d = lint_of(p);
+    const std::string found = codes(d);
+    EXPECT_NE(found.find(letters ? "TEXT_STRUCK" : "TEXT_OVERLAP"), std::string::npos) << et::messages(d);
+    EXPECT_EQ(found.find(letters ? "TEXT_OVERLAP" : "TEXT_STRUCK"), std::string::npos) << et::messages(d);
+    for (const ir::Diagnostic& x : d.items())
+      if (std::string(x.code->code) == "TEXT_OVERLAP") {
+        EXPECT_NE(x.message.find("text" + std::to_string(over)), std::string::npos) << x.message;
+        EXPECT_NE(x.message.find("frames 30 to "), std::string::npos) << x.message;
+      }
+  }
+}
+
 TEST(Lint, ALineThroughAText) {
   et::Package p;
   line(p, -3, -1, 3, 1);
@@ -813,6 +842,32 @@ TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
     EXPECT_EQ(m.find("nothing changes but what a shader draws for 5.5 s") != std::string::npos, moves) << m;
     EXPECT_NE(m.find(", after \"then a quarter\""), std::string::npos) << m;  // where to find it in the script
   }
+}
+
+TEST(Lint, CopiesThatGoTheirWayAreMotionAndStandNowhereElse) {
+  // A mark copied for the rows of a table, itself far outside the frame, whose place along the way is a formula of the time.
+  const auto flow = [](bool moves) {
+    return quiet(9, [&](et::Package& p) {
+      S::TableT t;
+      t.rows = 5;
+      auto at = std::make_unique<S::ColumnT>();
+      at->name = "at", at->kind = S::ColumnKind::Place, at->width = 2, at->source = S::ColumnSource::Formula;
+      at->formula = std::make_unique<S::ExprRefT>();
+      at->formula->outputs = {(p.b.param(0) - 30. + (moves ? p.b.time() * .1 : p.b.constant(0))).id, p.b.constant(-3).id};
+      t.columns.push_back(std::move(at));
+      S::NodeKindUnion k, u;
+      k.Set(std::move(t));
+      S::CopiesT c;
+      c.table = p.add(std::move(k), 0, "Table"), c.place = 0;
+      u.Set(std::move(c));
+      const std::uint32_t copies = p.add(std::move(u), 0, "Copies");
+      const std::uint32_t mark = p.path(copies, box(0.2, 0.2));
+      paint(p, mark, 1, 0);
+      p.base(mark, P::Translation, constant({30, 0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(flow(true)), "");
+  EXPECT_EQ(codes(flow(false)), "DEAD_AIR");
 }
 
 TEST(Lint, ACutThatGoesThroughABodyIsMotion) {

@@ -11,9 +11,11 @@ import threading
 
 import pytest
 
+from palladion.ir import schema_fb as fb
 from palladion.mobject import (MeasureProviderUnavailable, RecordedBoxes, register_default_measure_provider,
                                using_measure_provider)
-from palladion.tex import MathTex
+from palladion.mobject.typeset import asks_still, node_request
+from palladion.tex import MathTex, Tex
 from palladion.text import Text
 
 
@@ -143,3 +145,43 @@ def test_handover_after_an_em_edit_does_not_depend_on_an_earlier_read():
 
     with using_measure_provider(Counting()):
         assert position(True) == position(False)
+
+
+def test_a_node_asks_still_what_it_asked_until_one_of_its_inputs_changes() -> None:
+    """`asks_still` against the request made anew, for each field a request has."""
+    def changed(t, name, value):
+        if name in ("weight", "italic", "font_family"):
+            t.node.style = dataclasses.replace(t.node.style, **{name: value})
+        else:
+            setattr(t.node, name, value)
+
+    makes = {"text": lambda: Text("words"), "math": lambda: MathTex("x"), "tex": lambda: Tex("so $x$ is")}
+    edits = dict(source="y", weight=700, italic=True, font_family="Other", engine=fb.TexEngine.Tex, environment="flushleft",
+                 markers=(0,), mode=fb.EquationMode.TexParagraph)
+    for name, make in makes.items():
+        kind = "text" if name == "text" else "math"
+        for field, value in edits.items():
+            t = make()
+            request = node_request(t.node, kind)
+            assert asks_still(t.node, kind, request)
+            if name != "text" or field in ("source", "weight", "italic", "font_family"):
+                changed(t, field, value)
+            assert asks_still(t.node, kind, request) == (node_request(t.node, kind) == request), (name, field)
+
+
+def test_a_class_that_asks_its_own_way_is_measured_by_what_it_asks() -> None:
+    class Other(Text):
+        says = "small"
+
+        def _request(self):
+            return dataclasses.replace(super()._request(), source=self.says)
+
+    class ByLength(RecordedBoxes):
+        def ink_box(self, request):
+            return 0.0, 0.0, float(len(request.source)), 1.0
+
+    with using_measure_provider(ByLength()):
+        t = Other("words")
+        narrow = t.width
+        t.says = "longer text"
+        assert t.width > narrow

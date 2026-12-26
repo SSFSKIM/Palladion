@@ -158,10 +158,11 @@ class PhaseFlow(ManimAnimation):
         for e in live_reads(self._velocity):
             varying = e.op == X.Op.Time
             for node, prop in ([] if varying else _inputs(e.owner)):
+                changes = compiler.shapes.changing(node) if prop == "choice" else []
                 if any(not (compiler.before(w, at) or compiler.before(self, w)) or w is self
-                       for w in compiler.writers(node, prop)):
+                       for w in (*compiler.writers(node, prop), *changes)):
                     varying = True
-                elif prop != "geometry" and compiler.held(node, prop, at=at) is None:
+                elif prop != "geometry" and not changes and compiler.held(node, prop, at=at) is None:
                     varying = True
                 if varying:
                     break
@@ -246,7 +247,7 @@ class PhaseFlow(ManimAnimation):
 
 # What else shapes a node's points, as the evaluator's box read depends on it
 # (reads.cpp, kGeometryProps): a reveal writes the trim, not the geometry.
-_SHAPING = ("trim_start", "trim_end", "dash_offset", "morph_progress")
+_SHAPING = ("trim_start", "trim_end", "dash_offset", "choice")
 
 
 def _inputs(target) -> list:
@@ -254,7 +255,7 @@ def _inputs(target) -> list:
     transform, the transform properties of its node and every node above; a box, those
     and the geometry and transform properties of every node below too (a box is of the
     node and its descendants, in the world), with what else shapes their points (trim,
-    dash offset, morph progress)."""
+    dash offset, which of its drawings it shows)."""
     node, above, n = target.node, [], target.node
     while n is not None:
         above.append(n)

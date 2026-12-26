@@ -71,6 +71,15 @@ enum ExprOp : ushort {
                      // number for each axis in its units, then the seconds along the samples (mostly a Read of the field's
                      // SampleTime, so that a formula sees it as everything else does; another number reads another moment).
                      // The component there, mixed between places and samples as the field says; NaN where an operand is
+  // One scale from value to colour (package.fbs ColorScale).
+  ScaleColor = 43,   // `index`: an entry of Composition.column_reads, whose table is a ColorScale; its component is 0 to 2 for
+                     // the colour, sRGB-encoded, and 3 for its opacity. `a`: the value; `b` and `c`: the scale's low and high,
+                     // mostly Reads of its ScaleRange, so that what a formula waits for stands in it, as with a Field's moment.
+                     // Of a value without a colour the opacity is 0 and the colour NaN
+  // Chance.
+  Random = 44,       // `index`: the seed. `a`, `b` and `c`, of which the last ones may be absent and are then 0, each to the
+                     // nearest whole number floor(x + 0.5) modulo 2^32: random(index, 0, int3(a, b, c)) of the shader module
+                     // palladion.shader, the same bits, in [0, 1); NaN where one is not finite. A threshold op like Floor
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.
@@ -85,7 +94,7 @@ table ExprNode {
   b:uint = 4294967295 (id: 3);
   c:uint = 4294967295 (id: 4);
   value:double (id: 5);   // Const only
-  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column, Field
+  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column, Field, ScaleColor, Random (its seed)
   args:[uint] (id: 7);    // Loop and Field only
   resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource; in a kernel an entry of its graph's `tables`
 }

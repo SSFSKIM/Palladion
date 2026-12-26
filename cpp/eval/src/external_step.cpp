@@ -215,6 +215,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   };
 
   auto defect = [&](const StepClipPlan& at, std::int64_t k) {
+    if (met_late_outline(e, at, k, d)) return true;
     if (!e.step_defect.set) return false;
     const auto& x = e.step_defect;
     const TrackEval& tr = e.tracks[x.track];
@@ -346,24 +347,16 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     Memo reader;
   };
   // What a read may not take, asked once a read, before any value of it is served (the stage
-  // page's refusals 7 and 8 of the traced kind, which the external kind refuses the same): a
-  // bake made after this stage (a Morph: reaches_no_later_bake), a StepTrail's geometry (drawn
-  // from the step clips' samples).
+  // page's refusal 8 of the traced kind, which the external kind refuses the same): a StepTrail's
+  // geometry (drawn from the step clips' samples).
   const TrailReach trails(*e.pkg);
   std::map<std::uint32_t, bool> allowed;  // read -> whether it may be served
   auto read_allowed = [&](std::uint32_t r, const StepClipPlan& at, const std::string& as) {
     if (auto it = allowed.find(r); it != allowed.end()) return it->second;
     const Entry& re = entry_of(r);
-    const ReadAt ra{re.node, re.channel, re.property, re.frame};
-    const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
+    const ReadAt ra{re.node, re.channel, re.property, re.frame, re.drawing};
     bool ok = true;
-    ir::Diagnostics why;
-    for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
-      ok = reaches_no_later_bake(evaluator, at.node, n, box, why) && ok;
-    if (!ok) {
-      for (const ir::Diagnostic& x : why.items())
-        at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
-    } else if (const auto trail = trails.of(ra)) {
+    if (const auto trail = trails.of(ra)) {
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
                   ": trails are drawn from step clips' samples, baked after them, so the builder cannot read one");
@@ -445,7 +438,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     while (!todo.empty()) {
       const Memo m = todo.back();
       todo.pop_back();
-      if (!seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
+      if (m.of_outline() || !seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
       if (graph.instant(m) != k) continue;
       const ClipGraph::Plan p = graph.plan(m);
       if (p.walk)
@@ -460,18 +453,10 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     return false;
   };
 
-  // -- before any call: each piece's own node, and what its start reads (refusals 7 and 8, as the
-  // traced loop asks of a step clip and its start); its declared reads are asked as they are served.
+  // -- before any call: what each piece's start reads (refusal 8, as the
+  // traced loop asks of a step clip's start); its declared reads are asked as they are served.
   for (const Piece& pc : pieces) {
     const StepClipPlan& p = pc.plan->clip;
-    ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, p.node, p.node, false, why)) {
-      for (const ir::Diagnostic& x : why.items())
-        at_clip(d, *x.code, comp, p,
-                "the external StepClip on " + subject(comp, p.node, p.property) + " at " +
-                    written_at(comp, p.track, p.clip) + " reaches a bake made after the step stage: " + x.message);
-      return out;
-    }
     const ClipGraph::Track& gt = graph.tracks()[p.track];
     for (const auto* list : start_reads(gt, gt.clips[p.clip]))
       for (std::uint32_t r : *list)
@@ -630,7 +615,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         for (std::uint32_t i = 0; i < e.read_entries.size() && r < 0; ++i) {
           const auto& re = e.read_entries[i];
           if (!re.captured && re.node == key.node && re.channel == key.channel && re.property == key.property &&
-              re.component == key.component && re.frame == key.frame)
+              re.component == key.component && re.frame == key.frame && re.drawing == kAnyDrawing)
             r = i;
         }
         if (r < 0) {
@@ -639,7 +624,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
             r = it->second;
           } else {
             std::optional<std::string> why =
-                read_entry_invalid(comp, key.node, key.channel, key.property, key.component, key.frame);
+                read_entry_invalid(comp, {key.node, key.channel, key.property, key.frame}, key.component);
             if (!why && key.node == beats[0]->plan->clip.node) why = "it reads the heartbeat";
             if (!why && key.channel == S::ReadChannel::Seen)
               why = "it asks how a layer is seen (Seen), which a step answers only for a read that the package declares";
@@ -676,7 +661,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
               return std::nullopt;
             }
             AdHoc a{{key.node, key.channel, key.property, key.component, false, key.frame}, {}};
-            for (std::size_t dep : read_dependencies(comp, key.node, key.channel, key.property, key.frame,
+            for (std::size_t dep : read_dependencies(comp, {key.node, key.channel, key.property, key.frame},
                                                      e.children, graph.steps().unplaced))
               a.positions.push_back(graph.steps().position[dep]);
             std::sort(a.positions.begin(), a.positions.end());

@@ -7,7 +7,7 @@ answered again after, whatever the item's state then. Nothing is installed on an
 no copy of one carries a compile's answer into another.
 
 A replacement is trusted only where it is the SDK's own code, matched by identity
-(`TRUSTED`): the base `Animation.replaces` (none), a group's (its members', which this
+(`TRUSTED`): the base `Animation.replaces` and a `Transform`'s (none), a group's (its members', which this
 resolves member by member, each judged), and a morph's, on the SDK's own class with none
 of its methods set on the instance (an author's subclass can override what the morph's
 `replaces` calls). Any other (an override, an attribute set on the instance, a property,
@@ -24,9 +24,11 @@ import types
 
 # The SDK's own `replaces`, matched by identity ("module:Class.attr" under `palladion.`).
 TRUSTED = {
-    "none": ("timeline.animation:Animation.replaces",),
+    "none": ("timeline.animation:Animation.replaces", "morph.transform:Transform.replaces",
+             "morph.kin:TransformFromCopy.replaces"),
     "group": ("timeline.composition:AnimationGroup.replaces", "timeline.composition:Succession.replaces"),
-    "morph": ("morph.morphing:Morphing.replaces", "morph.matching:TransformMatchingShapes.replaces"),
+    "morph": ("morph.morphing:Morphing.replaces", "morph.transform:ReplacementTransform.replaces",
+              "morph.matching:TransformMatchingShapes.replaces"),
 }
 
 _ABSENT = object()

@@ -405,7 +405,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     if (!placed.run->coloured) continue;
     for (std::size_t i = 0; i < placed.run->draws.size(); ++i) {
       const scene::Draw3& draw = placed.run->draws[i];
-      if (!draw.color_by) continue;
+      if (!draw.color_by || draw.color_by->scale) continue;
       auto at = std::ranges::find_if(lists, [&](const auto* d) { return alike(*d, draw); });
       if (at == lists.end()) at = lists.insert(at, &draw);
       look_at(p, placed, r, i).meta[3] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
@@ -413,11 +413,21 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
+  std::vector<std::vector<std::array<float, 4>>> scales;  // and each distinct scale
+  std::vector<uint32_t> scale_at;
+  const auto scale_of = [&](const scene::Draw3& d) -> uint32_t {
+    if (!d.color_by || !d.color_by->scale) return 0;
+    auto list = scene::scale_list(*d.color_by, d.material.base_color);
+    const size_t at = size_t(std::ranges::find(scales, list) - scales.begin());
+    if (at == scales.size()) scale_at.push_back(p.record_count), p.record_count += uint32_t(list.size() + 3) / 4, scales.push_back(std::move(list));
+    return scale_at[at];
+  };
   const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
       if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
-        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
+        const uint32_t scale = scale_of(d);  // before the draw's own
+        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord, scale});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
         const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
@@ -470,6 +480,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         std::copy_n(table[e].data(), 4,
                     p.records[size_t(k) * p.record_count + first_colour + l * kColourRecords + e / 4].mvp + 4 * (e % 4));
   }
+  for (size_t l = 0; l < scales.size(); ++l)
+    for (uint32_t k = 0; k < p.steps3d; ++k)
+      for (size_t e = 0; e < scales[l].size(); ++e)
+        std::copy_n(scales[l][e].data(), 4, p.records[size_t(k) * p.record_count + scale_at[l] + e / 4].mvp + 4 * (e % 4));
   std::vector<double> margins(p.glyphs.size());
   for (uint32_t k = 0; k < p.steps3d; ++k) {
     const auto& cam = at_step(view.steps, k);
@@ -774,13 +788,13 @@ static uint32_t flags_of(const scene::Draw3& d) {
   return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
-static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
+static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by && !d.color_by->scale ? kFlagColoured : 0u); }
 abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
   std::copy_n(mat.base_color.data(), 4, l.base);
   if (colours_turn(d)) ir::turn_to_light(l.base);
-  if (d.color_by) {
+  if (d.color_by && !d.color_by->scale) {
     const auto place = scene::value_place(*d.color_by);
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];

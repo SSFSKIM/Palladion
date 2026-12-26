@@ -24,7 +24,7 @@ lint::Motion moves(et::Package& p, std::int64_t first = 0, std::int64_t last = 1
   auto built = et::build(p);
   auto e = built ? et::evaluator(*built) : std::nullopt;
   EXPECT_TRUE(e);
-  return e ? lint::motion(*built->container->package()->composition(), *e, first, last) : lint::Motion{};
+  return e ? lint::motion(*built->container->package(), *e, first, last) : lint::Motion{};
 }
 
 std::uint32_t square(et::Package& p, double size, const char* name, std::uint32_t parent = 0) {

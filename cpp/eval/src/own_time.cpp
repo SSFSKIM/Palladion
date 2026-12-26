@@ -30,7 +30,7 @@ std::optional<std::int64_t> flick(double seconds) {
 }
 
 /// The properties a node's points follow, its curves' stretch not among them (reads.cpp each_source).
-constexpr P kPointProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry, P::Choice};
+constexpr P kPointProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::Geometry, P::Choice};
 constexpr P kChoice[] = {P::Choice};  // which places a Glyph
 
 /// Whether none of `ids` of node `i` can differ from one time to another.
@@ -38,8 +38,7 @@ bool still(const SceneEvaluator::Impl& e, std::uint32_t i, std::span<const P> id
   const NodePrep& p = e.nodes[i];
   return std::none_of(ids.begin(), ids.end(), [&](P id) {
     const std::int32_t t = p.track[std::size_t(id)];
-    return p.base[std::size_t(id)].time || (t >= 0 && !e.tracks[std::size_t(t)].clips.empty()) ||
-           (p.morph && is_morph_style(id));
+    return p.base[std::size_t(id)].time || (t >= 0 && !e.tracks[std::size_t(t)].clips.empty());
   });
 }
 bool placed_still(const SceneEvaluator::Impl& e, std::uint32_t i) {

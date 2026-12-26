@@ -677,22 +677,13 @@ TEST(StepTrail, TrimDashAndWarpAreNotBuiltYet) {
   }
 }
 
-TEST(StepTrail, AMorphOfATrailIsAMorphEndpointRefusal) {
+TEST(StepTrail, AnOutlineFromATrailIsAMorphEndpointRefusal) {
   Trails f;
   const std::uint32_t a = f.span(0, 4), m = f.span(5, 3);
   f.step(a);
   const std::uint32_t t = f.trail();
   const std::uint32_t target = f.s.path(0, unit_square());
-  S::MorphT morph;
-  morph.source = t;
-  morph.target = target;
-  morph.interval = m;
-  S::Path2DT path;
-  path.source.Set(std::move(morph));
-  S::NodeKindUnion k;
-  k.Set(std::move(path));
-  const std::uint32_t n = f.s.add(std::move(k), 0, "Morph");
-  f.s.tween(n, P::MorphProgress, m, constant({0}), constant({1}));
+  f.s.mixture(0, t, target, m);
   f.finish(9);
   const auto d = build_fails(f);
   EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << messages(d);

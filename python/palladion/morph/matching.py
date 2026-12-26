@@ -22,10 +22,10 @@ The keyword arguments go to those animations (`run_time`, `rate_func`, `lag_rati
 off and the target is put on screen at the top (a target drawn inside an owner as
 `FadeTransform`'s is, `fade.py`).
 
-Here the morphs are one animation's morph nodes (`morphing.py`), drawing the matched
-members in the place of the source's first, brought to the top as Manim's play does; the
-fades are `FadeOut` and `FadeIn` of the members themselves (Manim fades a copy of the
-target's, which draws the same); the pieces are `FadeTransformPieces`'s.
+Here the target is on the screen from the start, in the source's place: its matched members
+draw the morphs (`morphing.py`), and the others fade in where they stand; the source's
+matched members leave as it comes, and the others fade out. The pieces are
+`FadeTransformPieces`'s, and the target's own are not seen until those are over.
 
 **Keys** (AD8) are Manim's, of the base state (`shape_key`, which a `key_map` is written
 with; Manim's `get_mobject_key` and `get_mobject_parts`, hooks a subclass overrides, are
@@ -120,7 +120,7 @@ straight).
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -130,9 +130,9 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.animation.fading import FadeIn, FadeOut
 from palladion.rate import linear, smooth
 from palladion.theme.constants import ORIGIN
-from palladion.timeline.animation import _handles_only
+from palladion.timeline.animation import Change, _handles_only
 
-from .fade import FadeTransformPieces, check_copied
+from .fade import FadeTransformPieces, family_nodes_outermost
 from .family import align, group, tree
 from .morphing import Morphing, child_key
 
@@ -255,18 +255,12 @@ class _Matched(Morphing):
     """The morphs of a `TransformMatchingShapes`: pairs aligned key by key, each
     `Transform` of Manim's group lagging its own members."""
 
-    _player = None  # the TransformMatchingShapes that plays this and writes its clips
+    _moves = False  # each part goes its own way, and what has no partner stands where it is
 
-    def _families(self):
+    def _families(self, tree):
         return self._ends
 
-    def _owner(self):
-        return self._player if self._player is not None else self
-
-    def _replaced(self):
-        return self._from
-
-    def _progress(self, p, index: int, count: int):
+    def _progress(self, p, index: int, count: int, when=None):
         i, n = self._slots[index]
         return self.alpha(p, i, n)
 
@@ -278,6 +272,7 @@ class TransformMatchingShapes(ManimAnimation):
     # The inner morphs and copies declare their presence at hand-over.
     # An item-time re-key would leave that declaration on the old parts.
     _requires_authored_family = True
+    _changes_shape = True
 
     key_map = ScoreValue()
     _member = ScoreValue()
@@ -458,8 +453,7 @@ class TransformMatchingShapes(ManimAnimation):
         m = self._morph
         m.key, m.site = self.key, self.site
         if ends:
-            m._ends, m._slots, m._from, m._player = ends, slots, _collection(*moved), self
-            m._prepare()
+            m._ends, m._slots, self._leaving = ends, slots, _collection(*moved)
         pieces = bool(km_source) or any(kind == "pieces" and (o or i) for kind, o, i in fades)
         if pieces and m._arc:
             raise NotImplementedError(
@@ -486,55 +480,36 @@ class TransformMatchingShapes(ManimAnimation):
                         "True (which morphs them along the arc)")
                 toward = _collection(*in_parts) if in_parts else ORIGIN
                 inner.append(FadeOut(_collection(*out_parts), target_position=toward, **self._for(None)))
-            if in_parts:  # Manim fades in a copy (`fade_target.copy()`); the clean-up adds the target
-                tops = _outermost(in_parts)  # a part's family is copied with it, once
-                # one copy of the group (Manim's `fade_target.copy()`): glyphs of one typeset copy it once
-                fade_in = FadeIn(_collection(*tops).copy(), **self._for(None))
-                fade_in._target_copy, fade_in._originals = True, tops
-                inner.append(fade_in)
+            if in_parts:  # Manim fades in a copy (`fade_target.copy()`), which draws the same
+                inner.append(FadeIn(_collection(*_outermost(in_parts)), **self._for(None)))
         for j, a in enumerate(inner):
             a.site = self.site
             a.key = child_key(self.key, f"part.{j}")
-            if getattr(a, "_target_copy", False):
-                for i, m in enumerate(a.mobject.family_members_with_points()):
-                    m.node.key = child_key(a.key, f"target.{i}")
             a._prepare()
         return (bool(ends), inner)
 
     # -- presence (AD5) --------------------------------------------------------------
-    def _parts(self):
-        morphed, inner = self._ready()
-        return (self._morph._stand() if morphed else None), inner
+    def _pieces(self) -> list:
+        return [a for a in self._ready()[1] if isinstance(a, FadeTransformPieces)]
 
     def replaces(self):
-        stand, _ = self._parts()
-        return [(stand, self._morph._from)] if stand is not None else []
+        return [(self.target_mobject, self._leaving)] if self._ready()[0] else []
 
     def introduces(self):
-        stand, inner = self._parts()
-        out = list(self._morph._point_group()) if stand is not None else []
-        for a in inner:
-            out.extend(a.introduces())
-        return out
+        on = [] if self._ready()[0] else [self.target_mobject]
+        return [*on, *self._morph._carrier(), *(h for a in self._pieces() for h in a.introduces())]
+
+    def _out_of(self, end: bool = False) -> dict:
+        return self._morph._out_of(end)
 
     def _takes_place_of(self):  # `FadeTransform._takes_place_of`
         return self.mobject
 
-    def introduces_at_end(self):
-        return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`
-
     def removes(self):
-        stand, inner = self._parts()
-        out = [stand, *self._morph._point_group()] if stand is not None else []
-        for a in inner:
-            if isinstance(a, FadeTransformPieces):  # its copy of the target's pieces
-                out.extend(a._copies())
-            elif getattr(a, "_target_copy", False):  # the copy of the target's unmatched parts
-                out.append(a.mobject)
-        return [*out, self.mobject]
+        return [self.mobject, *self._morph._carrier(), *(h for a in self._pieces() for h in a._copies())]
 
     def _handles(self) -> list:
-        return [self.mobject, self.target_mobject, *self._morph._handles()[2:]]
+        return [self.mobject, self.target_mobject]
 
     def drawn_elsewhere(self) -> list:
         # `ReplacementTransform.drawn_elsewhere`: the matched parts, through the play
@@ -542,35 +517,31 @@ class TransformMatchingShapes(ManimAnimation):
         return [(p, q, "play") for p, q in self._drawn]
 
     # -- change (AD7, AD8) -----------------------------------------------------------
-    def _write_clips(self, compiler, interval) -> None:
-        morphed, _ = self._ready()
-        if morphed:
-            self._morph._write_clips_as(compiler, interval, self)
+    def _writes_own_clips(self) -> bool:
+        return self._morph._writes_own_clips()
 
     def changes(self):
-        morphed, inner = self._ready()
-        out = list(self._morph.changes()) if morphed else []
-        for a in inner:
-            out.extend(a.changes())
+        out = []
+        for a in self._ready()[1]:  # what fades in is in Manim a copy: the target itself comes on at the end, or is there
+            its = a.changes()
+            out += its if not isinstance(a, FadeIn) else [
+                replace(c, tween=None, finish=lambda cur: cur) for c in its if not self._shows(c.node)]
+        for a in self._pieces():  # the target's own pieces, which its copy stands for until then
+            out += [Change(n, "opacity", lambda p, cur: (0.0,), finish=lambda cur: cur)
+                    for n in family_nodes_outermost(a.target_mobject)]
         return out
 
     def _plan(self, compiler) -> None:
-        self._morph._plan_as(compiler, self)
+        stage = compiler.shapes.stage
+        self._shows = lambda node: stage.shows(self, node) and not stage.puts(self, node, away=True)
+        if self._ready()[0]:
+            self._morph._plan_as(compiler, self)
+        else:
+            self._morph.__dict__.pop("_shape", None)
 
     def _check(self, compiler) -> None:
-        morphed, inner = self._ready()
-        if morphed:
-            self._morph._check_as(compiler, self)
-        for a in inner:  # the pieces' copies are of their targets as authored
-            if isinstance(a, FadeTransformPieces):
-                a._check_as(compiler, self)
-            elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
-                check_copied(compiler, self, a._originals)
-
-    def _check_placed(self, compiler) -> None:
-        morphed, _ = self._ready()
-        if morphed:
-            self._morph._placed_as(compiler, self)
+        for a in self._pieces():  # the pieces' copies are of their targets as authored
+            a._check_as(compiler, self)
 
 
 def _unread(h) -> str:

@@ -15,6 +15,14 @@
 
 namespace morph_check {
 
+// The aligned points at progress t along Manim's straight path: (1 - t) * source + t * target for each coordinate,
+// which is the source at 0 and the target at 1 exactly.
+inline std::vector<double> morph_points(const palladion::curve::Aligned& aligned, double t) {
+  std::vector<double> out(aligned.source.size());
+  for (std::size_t i = 0; i < out.size(); ++i) out[i] = (1 - t) * aligned.source[i] + t * aligned.target[i];
+  return out;
+}
+
 struct Polygon {
   std::vector<std::array<double, 2>> v;
   bool closed = false;

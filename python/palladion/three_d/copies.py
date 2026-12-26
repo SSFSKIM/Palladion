@@ -7,10 +7,9 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject.constant_points import mapped
 from palladion.mobject.cuts import refuse_copied
-from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject, is_view
-from palladion.mobject.membership import to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
@@ -33,19 +32,40 @@ class _One(Owner):
 
 
 class Copy:
-    """One of the copies, to read: where it stands, `field[17].get_center()`. Words stay beside it by
-    `scene.camera.label(words, at=field[17])`, and the camera follows it by `look_at=field[17]`."""
+    """One of the copies, to read: where it stands, `field[17].get_center()`. It is taken wherever a point is,
+    `mark.always.move_to(field[17])`. Words stay beside it by `scene.camera.label(words, at=field[17])`, and the camera follows it by
+    `look_at=field[17]`."""
 
     def __init__(self, copies: Copies, number):
         self._copies, self._number = copies, number
 
     def get_center(self) -> np.ndarray:
-        """Where its row puts the thing's origin, at each moment."""
+        """Where its row puts the thing's origin, at each moment, wherever the whole has been moved and turned to."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row = copies.rows[self._number]
-        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
-        (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
-        return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
+        row, node = copies.rows[self._number], copies._real.node
+        at = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+        world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
+        return point(mapped(world, [*at, 0.0][:3]))
+
+    def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
+        return iter(self.get_center())
+
+    def _stands_for(self) -> np.ndarray:
+        return self.get_center()
+
+    def __array__(self, dtype=None, copy=None) -> np.ndarray:
+        return np.array(list(self), dtype=object if dtype is None else dtype)
+
+    def __add__(self, other):
+        return self.get_center() + other
+
+    def __sub__(self, other):
+        return self.get_center() - other
+
+    __radd__ = __add__
+
+    def __rsub__(self, other):
+        return other - self.get_center()
 
     def __getattr__(self, name: str):
         if name.startswith("_") or not hasattr(Mobject, name) and not hasattr(Copies, name):
@@ -56,12 +76,15 @@ class Copy:
 
 
 class Copies(Owner):
-    """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, once for each row of `rows`. Tens of thousands cost a
-    script and a frame hardly more than one.
+    """`Copies(P.Model("rock.glb"), rocks)`: a thing of the 3D scene, or a drawing, once for each row of `rows`. Tens of thousands
+    cost a script hardly more than one, and of solids a frame too.
 
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+
+    A drawing is made the same way, `Copies(lambda r: P.Dot(color=r.tint, fill_opacity=r.dim), rows)`: any shape, text or group of
+    them, on the plane. Later rows lie over earlier ones, all of them where the whole does among the other objects.
 
     The whole moves, turns and fades as one object. `field[17]` is one copy, by its row's number, to read where it is."""
 
@@ -74,7 +97,7 @@ class Copies(Owner):
                 made = thing(Row(rows))
         things = list(made) if isinstance(made, (list, tuple)) else [made]
         if not things or not all(isinstance(m, Mobject) for m in things):
-            raise TypeError("Copies(thing, rows): an object of the 3D scene, a list of them, or a function of a row that makes one")
+            raise TypeError("Copies(thing, rows): an object, a list of them, or a function of a row that makes one")
         names = rows.columns()
         for name, (kinds, widths, what) in _WORDS.items():
             if name in names:

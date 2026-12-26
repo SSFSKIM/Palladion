@@ -767,8 +767,8 @@ TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsRe
   EXPECT_DOUBLE_EQ(sc.nodes[reader].world[13] / 3, 4);          // max y
 }
 
-/// The refusal of `s`: the build's diagnostics where the build refuses it (a morph is baked
-/// there), else the evaluator's, as messages() gives them.
+/// The refusal of `s`: the build's diagnostics where the build refuses it (an outline is
+/// captured there), else the evaluator's, as messages() gives them.
 std::string refusal_of(Package& s) {
   ir::Diagnostics d;
   auto built = ir::build_package(s.wire(), d);
@@ -789,25 +789,17 @@ TEST(LatticeSnapshot, ATrimDashOrWarpOnALatticeIsRefused) {
   EXPECT_NE(m.find("a LatticeLines path takes no trim, dash or warp"), std::string::npos) << m;
 }
 
-TEST(LatticeSnapshot, AMorphNamingALatticeIsRefused) {
+TEST(LatticeSnapshot, AnOutlineFromOrToALatticeIsRefused) {
   for (const bool as_source : {true, false}) {
     Package s;
     const auto l = LatticeScene::lattice_node(s, 0, 0.04, 1);
     const auto sq = s.path(0, unit_square());
     const auto iv = s.frames(10);
     s.t().root = iv;
-    S::MorphT mt;
-    mt.source = as_source ? l : sq;
-    mt.target = as_source ? sq : l;
-    mt.interval = iv;
-    S::Path2DT p;
-    p.source.Set(std::move(mt));
-    S::NodeKindUnion k;
-    k.Set(std::move(p));
-    s.add(std::move(k), 0, "Morph");
+    s.mixture(0, as_source ? l : sq, as_source ? sq : l, iv);
     const std::string m = refusal_of(s);
     EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
-    EXPECT_NE(m.find("a Morph names a LatticeLines path, whose drawn lines are not its points"), std::string::npos)
+    EXPECT_NE(m.find("is a LatticeLines path, whose drawn lines are not its points"), std::string::npos)
         << as_source << m;
   }
 }

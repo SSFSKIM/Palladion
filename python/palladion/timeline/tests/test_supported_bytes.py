@@ -59,6 +59,9 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
 # at a frame's opening (tex/following.py), in one group of their own; without that each gives the digest this replaced.
+# Every one but foundation_seams', circle_area's and odd_sum's was retaken when a change of shape came into the object itself
+# (docs/doperpowers/specs/2026-12-24-c3-change-of-shape.md): the wire says a change another way, and each scene draws the outlines,
+# paint and order it drew.
 DIGESTS = {
     "linux": {
         "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
@@ -66,26 +69,26 @@ DIGESTS = {
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
         # identity warps for drop and tangent. No other track changed.
-        "vertex_form": "97a1cff67de434a57348ba0806e8e2f67bb28a3d41d2f45860439ffb8d7fd347",
+        "vertex_form": "117e2b6844491eeca1f8e66b50ed0614df550a56a0b5eae67ab76794e59d3e7b",
         "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
-        "camera_pixels": "d7bf87e478b208a85473e9c366c2c501a83e260f273172e4467490a5db6d0947",
+        "camera_pixels": "b9c4d52dedcf588882c407c0934d9fecca73a6bafac51c33f08c4b2feb875ce8",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes.
-        "live_tangent": "90876550e66f921f01173a4be8db1f341900400af3d4a87a453452527fcf303f",
-        "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
-        "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
-        "ranked_dice": "4d0ca65eb9672532da73e9028c6fb4b3658686273e0641b04b04f2a01d621070",
-        "line_pencil": "c42725002d230a9d4ccf270a4dd261d9220b122fcdb06dd00f651fd474422d27",
-        "birthday": "ecebf2519123bc4f4f29d2b86b5be64146e5d001e2819e839c5e8635cc56e45c",
-        "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
-        "orbit": "b56c4942a2e761ab3ea2814ddd32ce0361e4b7ab4db174e78ac4f926c714a44f",
-        "tangent_zoom": "845af2a29d54683e600926842455ecad6994665d3b29ea262e669d22b4d6132c",
-        "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
-        "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
+        "live_tangent": "0c9dfb214b85c55fb3fa4945f5680d25c3e3083d405c77e90c3348e9b07dcbe5",
+        "like_terms": "e974760f4fa51079243bd2f835934eec6fe19ce2c5c357f2c2523ffd83044ac5",
+        "matrix_slot": "6f9903d58f3f099ef826d142375f3f18d933a66c76539f06487e380fc4b32c74",
+        "ranked_dice": "5695e43d8d6d2dea9df64f0a211bda4af4a46ac3b71158e36e2f912a5bf8d292",
+        "line_pencil": "8322044c759cf4365a20f14b4a31ffe1f644e96f21348d01ecdba6cdc621ee63",
+        "birthday": "bc7cddf1bb0d64eede3488da938be77ee466efe7c45908e40adea9a70fce19a9",
+        "one_stroke": "d7befaab9fe2ea1c79a928b66e1a0bb6e04e2a87caac7976a5d9cb85903bf3ae",
+        "orbit": "f88801c00ec5a168a342ccb365f978fc12a0f9ec4f00c56c47903a0c15fc3cf1",
+        "tangent_zoom": "0b9d3fd913cfb475e39978d565ec9e028cad5b57d12da024b87219c01cddef23",
+        "routes": "eeadd8d60bc2d8391f7e17f1898494aa4e0432816f9f511cce73fb4a98cc4cd0",
+        "shear": "9027cdc7c1b062bb47ce5b170bd809e3aa880549ec44afc264d1d10ced39d0df",
         # A strip takes its width from the partition, not the sampled point.
         # This changes its corner expressions; all 160 frame keys
         # match the previous wire's (20a1e6614).
-        "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
+        "midpoint": "be59c2eed1287650ddaa6db2ecea8f7427b193174c77dd0fca508ec0a8c04068",
         # The cells that come on after the formula are over it by their paint ranks; they share no pixel.
         "odd_sum": "39d174919237849a083736d6b2ad4647be4296a3ee60082cdc62733ef9d0e710",
         "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU

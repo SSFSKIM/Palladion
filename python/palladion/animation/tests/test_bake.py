@@ -1378,7 +1378,7 @@ def test_a_do_cannot_change_authoring_defaults_for_later_scenes(pld_ir, target):
 
 
 @pytest.mark.parametrize("read", ["get_fill_opacity", "get_start", "get_x", "node"])
-def test_a_python_step_cannot_sample_a_retired_drawing(pld_ir, read):
+def test_a_python_step_cannot_sample_a_changing_shape(pld_ir, read):
     import palladion as P
 
     s = P.Scene(fps=10)
@@ -1393,7 +1393,7 @@ def test_a_python_step_cannot_sample_a_retired_drawing(pld_ir, read):
     s.add(a, probe)
     s.play(P.Transform(a, P.Square(fill_opacity=.7).shift(P.RIGHT)))
     s.wait(.2)
-    with pytest.raises(UpdaterRefused, match="Transform.*outside the step"):
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ.*step.* of <?Line"):
         bake.record(s)
 
 

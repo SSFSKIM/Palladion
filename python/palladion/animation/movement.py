@@ -45,7 +45,7 @@ runs.
   parallel), or after one that leaves it partial (an `Uncreate` before), the move is
   refused with `WALKS_WHOLE_PATH` once the clips are written (`_check`). The shape
   walked is the one Python holds: after or beside a warp of the path's geometry or a
-  morph of it, where Manim walks the changed shape, the move is refused with
+  `Transform` of it, where Manim walks the changed shape, the move is refused with
   `WALKS_BUILT_SHAPE`.
 - A plot (`ax.plot`) is walked by its Manim control points, a sampled one by the
   segments it is drawn in. One whose shape follows a value is refused, naming the form
@@ -91,7 +91,7 @@ WALKS_WHOLE_PATH = ("MoveAlongPath walks the whole of its path, and this path's 
 
 # What the move's check raises after or beside a change of its path's shape (`_check`).
 WALKS_BUILT_SHAPE = ("MoveAlongPath walks its path's points as they were built, and an animation before the move or "
-                     "beside it changes the path's shape (a warp of its geometry, or a morph of it): Manim walks the "
+                     "beside it changes the path's shape (a warp of its geometry, or a `Transform`): Manim walks the "
                      "changed shape. To walk the shape as built, move along a copy of the path that nothing changes "
                      "(`path.copy()`, taken before the change); to walk the changed shape, build it as a path of its "
                      "own and move along that")
@@ -120,9 +120,8 @@ class MoveAlongPath(ManimAnimation):
     def _check_view_operands(self, views):
         if views[id(self.path)] is not self.path:
             raise NotImplementedError(
-                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} needs a path's "
-                "points before the morph is baked. Use ReplacementTransform for the earlier play "
-                "and follow its target instead.")
+                f"TRANSFORM_POINTS: MoveAlongPath at {self.site[0]}:{self.site[1]} walks a path that another takes the "
+                "place of while it plays. Move along one of the two after that, or along a copy of it (`path.copy()`).")
 
     def _plan(self, compiler) -> None:
         """Before the compile emits anything: whether the path's transform, or an
@@ -144,8 +143,7 @@ class MoveAlongPath(ManimAnimation):
         trim beside the move, and the trim it holds when the move starts covers [0, 1]
         (`trim_start <= 0`, `trim_end >= 1`: a lagged reveal that overshoots leaves 2); and
         its shape is the one Python holds (`WALKS_BUILT_SHAPE`): nothing before the move or
-        beside it warps the node's geometry or morphs it (a morph of the path takes it off
-        screen, and Manim's path is left with the morph's last shape)."""
+        beside it warps the node's geometry, transforms it, or puts another in its place."""
         super()._check(compiler)
         for inside in self.__dict__.get("_inside_moving", ()):
             moving = D.owner_moving(compiler, inside, self)

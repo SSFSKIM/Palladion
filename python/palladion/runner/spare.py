@@ -56,7 +56,7 @@ EACH: str
 EXTRAS = ("palladion.narration", "palladion.runner.measure", "palladion.runner.first", "palladion.runner.early",
           "palladion.timeline.oneframe",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
-          "palladion.expr.containers", "palladion.timeline.lens",
+          "palladion.expr.containers", "palladion.timeline.lens", "palladion.timeline.shapes",
           "palladion.animation.captured", "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
           "palladion.animation.callform", "palladion.timeline.script_state", "palladion.timeline.order",
           "palladion.timeline.settled", "palladion.timeline.asked", "palladion.timeline.regroup",

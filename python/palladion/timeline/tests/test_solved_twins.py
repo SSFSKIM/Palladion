@@ -146,23 +146,15 @@ def test_the_solve_orders_a_fade_of_the_source_after_its_matching_and_the_scene_
     assert comp.owners.stopped is None
 
 
-def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
+def test_the_solve_orders_the_raise_pair_and_the_fade_beside_the_replacement_plays(needs_solver) -> None:
     """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
-    holds of none), the fade of `p` playing while its replacement morphs it: the morph's
-    refusal of an opacity that changes during it is the next refusal."""
+    holds of none), the fade of `p` playing while `t` takes its place. The later use of their
+    group is what is refused; without it the two play."""
     missing, h = _refusal("raise_in_some_orders", O.OwnerRefused)
     assert missing.kind == "unresolved" and missing.owner is h["g"]
-    # Remove the unresolved later group use to expose the independent conflict.
     scene, h = SCENES["raise_in_some_orders"]()
     scene.timeline = scene.timeline.items[0]
-    with pytest.raises(NotImplementedError) as error:
-        scene.to_wire()
-    e = error.value
-    assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
-                      "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
-                      "result after it: ReplacementTransform(...) plays from 0.00 to 1.00 s; FadeOut(...) plays from "
-                      "0.00 to 1.00 s. Put the two in a Sequential, in the order they should play, or write "
-                      "`FadeOut(...).at(first.end)`, `first` being the ReplacementTransform(...)")
+    scene.to_wire()
 
 
 def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_solver) -> None:
@@ -276,10 +268,12 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # gen0352 joined it when its TransformFromCopy of a source never on screen came to build: the solve
 # draws its record, and the windows route differs as listdiff_windows.json lists.
 # gen0040, own0081 and own0506: the solve also puts a morph after the animation of its source, which
-# the tree leaves beside it and the morph's check refuses. own0886: which of two fades that start together has the
-# opacity, and what it is then as a morph starts, is only known where the frames are.
-NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0506", "own0577", "own0863",
-                 "own0886", "own0890"}
+# the tree leaves beside it and the check of the change refuses.
+# own0503 and own0544 joined it when what a fade or an accent does beside a replacement
+# came to play on, and own0602 when a fade that plays before a change no longer had to be written
+# before it too: they were refused before the model was asked.
+NEWLY_DECIDED = {"gen0040", "gen0079", "gen0352", "own0081", "own0120", "own0348", "own0503", "own0506",
+                 "own0544", "own0577", "own0602", "own0863", "own0890"}
 
 
 def test_an_absent_indicate_subject_is_not_introduced_by_the_list_replay(needs_solver):

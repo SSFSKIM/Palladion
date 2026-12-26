@@ -202,6 +202,8 @@ class FadeTransform(ManimAnimation):
     def _copies(self) -> list:
         """The copies of the target this hand-over made, which the play brings on and
         takes off."""
+        if vars(self).get("_deferred") and "_prepared" not in vars(self):
+            return []  # asked who is in sight while it is being set up (`onstage.OnStage`): no one else knows them
         self._ready()
         return [self._copy]
 

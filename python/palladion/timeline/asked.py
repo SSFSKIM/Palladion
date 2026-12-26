@@ -16,6 +16,8 @@ _PLAIN = (str, bytes, int, float, complex, type, types.ModuleType, types.CodeTyp
 def reaches(fns, ids: set) -> bool:
     """Whether one of `fns` can come to an object of `ids`, or to what holds one, by the names it uses and by
     what it holds. A name taken from an object is one the functions spell."""
+    if not fns:
+        return False
     from palladion.animation.updaters import _author_object, _global_names
     from palladion.expr import Expr
     from palladion.mobject.handle import Mobject

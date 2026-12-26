@@ -46,10 +46,10 @@ std::array<double, 6> plane(const eval::Mat4& m) { return {m[0], m[1], m[4], m[5
 
 class Looking {
  public:
-  Looking(const S::Composition& c, const eval::SceneEvaluator& evaluator)
-      : c_(c), e_(c), evaluator_(evaluator),
+  Looking(const S::ScenePackage& pkg, const eval::SceneEvaluator& evaluator)
+      : c_(*pkg.composition()), e_(pkg, evaluator.grid()), evaluator_(evaluator),
         screen_(evaluator, [](std::size_t n, const std::function<void(std::size_t)>& f) { in_parallel(n, [] { return 0; }, [&](std::size_t k, int) { f(k); }, 1); }),
-        width_(c.frame_size()->x()), height_(c.frame_size()->y()) {}
+        width_(c_.frame_size()->x()), height_(c_.frame_size()->y()) {}
 
   Motion run(std::int64_t first, std::int64_t last) {
     Motion out;
@@ -276,9 +276,10 @@ class Looking {
 
 }  // namespace
 
-Motion motion(const S::Composition& composition, const eval::SceneEvaluator& evaluator, std::int64_t first, std::int64_t last) {
-  if (!composition.nodes() || !composition.nodes()->size() || !composition.frame_size()) return {};
-  return Looking(composition, evaluator).run(first, last);
+Motion motion(const S::ScenePackage& package, const eval::SceneEvaluator& evaluator, std::int64_t first, std::int64_t last) {
+  const S::Composition* c = package.composition();
+  if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size()) return {};
+  return Looking(package, evaluator).run(first, last);
 }
 
 }  // namespace palladion::daemon::lint

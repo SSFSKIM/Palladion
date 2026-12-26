@@ -1,5 +1,5 @@
 """What every 3D surface is as an object: its place and size, and what an author says of its colour, one `color=`, or
-`color_by=` with a `palette=` and a `color_range=`."""
+`color_by=` with a `palette=` and a `color_range=`, or with a `ColorScale` as its palette."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
+from palladion.scale import ColorScale
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from .depth import Deep
@@ -450,6 +451,14 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
         node.base_color = srgb_to_linear(_color(color))
         return
     value = _value(node, color_by, what)
+    if isinstance(palette, ColorScale):
+        if color_range is not None:
+            _refuse(f"{what}(palette={palette!r}, color_range=...): the scale has the range of its own, one for all that wears it: "
+                    "`P.ColorScale(..., range=(0, 40))`")
+        node.color_scale, stops = palette.node, palette.node.stops
+        node.color_by = ColorBy(value, stops)
+        node.base_color = srgb_to_linear(palette.missing or (0.5, 0.5, 0.5))
+        return
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:
