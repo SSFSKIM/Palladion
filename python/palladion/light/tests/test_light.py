@@ -9,10 +9,11 @@ import palladion as P
 from palladion import expr as X
 from palladion import light as module
 from palladion.core import nodes as N
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import STUFFS, Stuff, _made
+from palladion.light import STUFFS, Stuff
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
 from palladion.rig.reads import as_it_begins
@@ -156,6 +157,12 @@ def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
     assert bare[0] < 1e-4 < bare[1]  # and every place is of a mark: its very middle leads nowhere too
 
 
+def _made(node) -> None:
+    """The nodes of its light, with their marks, of a shape in no film."""
+    module._made(node)
+    module._brushed(next(c for c in node.children if isinstance(c, N.FormPaint)))
+
+
 def pictures(*roots, made: bool = True) -> list:
     """The pictures of brush marks that the light of what is lit has, one of each."""
     out = {}
@@ -249,6 +256,50 @@ def test_a_picture_of_marks_is_as_fine_as_the_film_shows_it() -> None:
     assert seen_as(still, lambda: small().set_light(P.Lamp((2, 2))).scale(4), light=False) == pytest.approx(4 * first, abs=2)
     assert seen_as(lambda s, h: s.play(v.animate.set_value(4)), lambda: small().scale(v.value)) == pytest.approx(4 * first, abs=2)
     assert 1400 <= seen_as(lambda s, h: s.play(h.animate.scale(100)), small) < 1600
+
+
+def close(s, h) -> None:
+    """The camera goes close within one play, and back."""
+    s.play(s.camera.frame.animate(rate_func=P.there_and_back).scale(.25))
+
+
+def by_a_value(s, h) -> None:
+    v = P.ValueTracker(1)
+    h.scale(v.value)
+    s.play(v.animate(rate_func=P.there_and_back).set_value(4))
+
+
+@pytest.mark.parametrize("play, larger", [
+    (close, 4),
+    (lambda s, h: s.play(h.animate(rate_func=P.there_and_back).scale(4)), 4),
+    (lambda s, h: (s.play(h.animate.scale(4)), s.play(h.animate.scale(.25))), 4),
+    (by_a_value, 4),
+    (lambda s, h: (h.scale(1 + 3 * X.sin(P.time())), s.wait(4)), 4),
+    (lambda s, h: (s.play(h.animate.scale(4)), s.play(h.animate.scale(.25)), close(s, h)), 4),  # neither is large in the other's time
+    (lambda s, h: (h.scale(2), close(s, h), s.play(h.animate.scale(.5))), 8),
+    (lambda s, h: s.play(close(s, h) or h.animate(rate_func=P.there_and_back).scale(1.05)), 4),
+    (lambda s, h: s.play(h.animate(rate_func=P.there_and_back).scale(1.05)), 1),  # a breath leaves the marks as they are
+    (lambda s, h: (h.fix_in_frame(), s.add(P.Dot()), close(s, h)), 1),
+])
+def test_marks_are_as_fine_as_what_is_large_in_between_shows_them(play, larger, pld_ir) -> None:  # noqa: F811
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+    assert seen_as(play, small) == pytest.approx(larger * first, abs=3)
+
+
+def test_marks_are_as_the_script_leaves_a_thing_where_its_size_is_not_known_between(pld_ir, monkeypatch) -> None:  # noqa: F811
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+
+    def with_a_box(s, h):
+        s.add(box := P.Rectangle(width=2, height=1))
+        h.scale(box.live.get_width())
+        s.wait(1)
+
+    assert seen_as(with_a_box, small) == pytest.approx(2 * first, abs=3)
+    assert seen_as(lambda s, h: (with_a_box(s, h), close(s, h)), small) == pytest.approx(8 * first, abs=3)  # and the camera's is
+    monkeypatch.setattr("palladion.timeline.solve.tool", lambda: None)
+    assert seen_as(close, small) == first
 
 
 @pytest.mark.parametrize("grown, each_in_its_place", [
