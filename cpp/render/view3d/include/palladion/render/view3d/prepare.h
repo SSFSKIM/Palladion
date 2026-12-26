@@ -87,6 +87,8 @@ static_assert(sizeof(SurfaceCamera) == 64);
 SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
+/// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
+double unit_ahead(const scene::CameraStep&);
 
 // The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0, but of the fill
 // how far off, in metres, things take from it (scene::Around::reach).

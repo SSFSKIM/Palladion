@@ -161,13 +161,15 @@ struct FrameReach {
 
 class LightSteps {
  public:
-  /// `lights`: the scene's Light nodes in node order.
-  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights) : e_(e) {
+  /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
+  /// all of its own, and there is no fill.
+  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e) {
     for (const std::uint32_t i : lights)
-      if (const auto kind = e.nodes[i].light; ir::is_lamp(kind))
+      if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
-        around_.push_back(i), darkened_ = darkened_ || kind == Kind::Fill || e.nodes[i].casts_shadows, parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
+        around_.push_back(i), darkened_ = darkened_ || (!all && (kind == Kind::Fill || e.nodes[i].casts_shadows)), parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
   }
 
   /// The next step: `node(i)` is the EvaluatedNode of i at it, `world(i)` its world transform, `origin` the view's.

@@ -164,6 +164,7 @@ struct Casters {
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
     bool between = false;
+    bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
