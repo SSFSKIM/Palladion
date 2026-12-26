@@ -268,7 +268,7 @@ class ViewPaint(VideoPaint):
         lens = P.Circle(1, fill_color=P.ViewPaint(leaf, only=leaf, width=2), fill_opacity=1)
 
     It takes what `P.View` takes to say what is seen and when, `ratio=` for how many times as wide as high its picture is, and lies as an
-    `ImagePaint` does, by the same words but `color=` and `crop=`. Of a surface it is the colour or the emission; what of its light falls
+    `ImagePaint` does, by the same words but `color=`, `crop=` and `pixelated=`. Of a surface it is the colour or the emission; what of its light falls
     on other things is a mean grey's. It doesn't show what wears it. A shader reads one as a texture:
     `P.ShaderPaint("glass.slang", "Rain", behind=P.ViewPaint())`."""
 
