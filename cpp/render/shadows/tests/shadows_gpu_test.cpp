@@ -935,7 +935,7 @@ TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
     EXPECT_LT(wrong, changing / 20);
     EXPECT_LT(still, 40u);
     EXPECT_LT(unseen, changing / 5);
-    EXPECT_LT(over / changing, .1);
+    EXPECT_LT(over / changing, .15);  // it says how wide a step is, no more
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

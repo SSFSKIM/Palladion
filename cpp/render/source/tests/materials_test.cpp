@@ -902,15 +902,16 @@ TEST_F(Materials, AShadowThatHardlyMovesIsDrawnAsOneThatStands) {
   // pixel to the next, and must not tear the edges between the colours.
   std::array<Pictures, 2> out;
   for (const bool moves : {false, true}) {
-    Ask ask{.moves = true, .steps = moves ? 4u : 1u, .frames = 1, .two_views = moves};
-    ask.more = [&](eval::test::Package& s, U hills, U card) {
+    Ask ask{.steps = moves ? 4u : 1u, .frames = 1, .two_views = moves};
+    ask.more = [&](eval::test::Package& s, U, U) {
       const double way = moves ? 0.04 : 0;
       const U sun = in_soft_shadow(s, {-0.6, -0.8, 1.6}), over = U(s.pkg->composition->nodes.size()) - 1;
       s.tween(over, P::Translation, s.t().root, constant({-0.6 - way / 2, -0.8, 1.6}), constant({-0.6 + way / 2, -0.8, 1.6}));
       const U shader = s.shader(At::PaintedSurface, "Halves", kLook);
       s.shader_of(shader).lamps = {sun};
       s.shader_value(shader, "least", {0.35});
-      for (const U n : {hills, card}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      for (U n = 0; n < over; ++n)
+        if (auto* of = s.pkg->composition->nodes[n]->kind.AsSurface()) of->shader = shader;
     };
     ASSERT_NO_FATAL_FAILURE(draw(ask, out[moves]));
   }
