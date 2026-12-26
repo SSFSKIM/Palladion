@@ -56,12 +56,10 @@ def lantern(h, at, tin):
             P.Sphere(at(-.36, -.26, .58), .05*h, color=LAMP, glow=P.Glow(size=.5*h, white=1, strength=2))]
 
 
-def far_lamp(round_, high, lux, color, wide=.03):
+def lamp(round_, high, lux, color, wide=.03):
     """A lamp as far off as the sun, `round_` and `high` in degrees as the camera's azimuth and elevation are."""
     a, b = math.radians(round_), math.radians(high)
-    lamp = Light(kind="directional", color=color, angular_size=wide, casts_shadows=True)
-    lamp.translation = (math.cos(a)*math.cos(b), math.sin(a)*math.cos(b), math.sin(b))
-    return P.Mobject(lamp.aim((0, 0, 0), illuminance=lux))
+    return P.Lamp(direction=(math.cos(a)*math.cos(b), math.sin(a)*math.cos(b), math.sin(b)), illuminance=lux, color=color, angular_size=wide)
 
 
 def build():
@@ -78,7 +76,7 @@ def build():
     # The light: the main lamp 45 degrees from where the small one looks, a cool edge from behind, a little from all round.
     fill = Light(kind="fill", color=SKY)
     fill.illuminance = .4
-    light = [far_lamp(-142, 28, 9, SUN, wide=.1), far_lamp(50, 22, 2, SKY), P.Mobject(fill)]
+    light = [lamp(-142, 28, 9, SUN, wide=.1), lamp(50, 22, 2, SKY), P.Mobject(fill)]
 
     s = P.Scene(fps=60, background=MIST)
     s.camera.set(distance=far, look_at=(0, 0, .5 + .09*far), azimuth=P.stops({-1: -112, 9: -72})*P.DEGREES, elevation=P.stops({1: 3, 5: -4})*P.DEGREES)
