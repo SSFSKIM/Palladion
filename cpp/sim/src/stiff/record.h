@@ -35,7 +35,7 @@ struct Pose {
 };
 struct Touch {
   std::uint32_t a, b, part;
-  float s, loss, was, over;
+  float s, held, was, over, back;
   V3 rub;
 };
 struct Led {
@@ -44,7 +44,7 @@ struct Led {
   std::array<float, 4> q0{}, r0{}, q1{}, r1{};
   V3 push{}, twist{};
 };
-static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 40 && sizeof(Led) == 140);
+static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 44 && sizeof(Led) == 140);
 
 struct Scene {
   std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed;

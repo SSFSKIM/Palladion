@@ -16,7 +16,7 @@ const Program* Formulas::program_of(std::uint32_t s) const {
   if (step.kind != EvalStep::Kind::Property || step.property == P::Geometry) return nullptr;
   const std::size_t k = std::size_t(step.property);
   if (p.track[k] >= 0 || p.morph) return nullptr;  // a morph's style may be its bake's (base_value_of)
-  return p.base[k].program.get();
+  return p.base[k].rows ? nullptr : p.base[k].program.get();  // one that reads rows of tables takes them itself (RowTables::evaluate)
 }
 
 Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode> base, std::span<const std::uint64_t> part)

@@ -202,6 +202,28 @@ TEST(Stiff, MarblesStayInACup) {
   }
 }
 
+// What a knock gives back is the stuff's, for a ball and for a box that lands on four corners and four edges at once.
+TEST(Stiff, AKnockGivesBackWhatTheStuffDoes) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].bounce = 0;
+  s.shapes.push_back(ball(.1f)), s.shapes.push_back(box(.1f, .1f, .1f));
+  const float shares[]{0, .3f, .6f, .9f};
+  for (int k = 0; k < 4; ++k)
+    for (int j = 0; j < 2; ++j) s.bodies.push_back({std::uint32_t(1 + j), 2, .4f, shares[k], 0, {{.6f * float(k) - 1, .8f * float(j), .6f}}, {}});
+  s.steps = 90;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  for (std::size_t i = 1; i < s.bodies.size(); ++i) {
+    std::size_t low = 0;
+    while (at[low + 1][i].at[2] < at[low][i].at[2] || low < 5) ++low;
+    float high = 0;
+    for (std::size_t n = low; n < at.size() && (n < low + 3 || at[n][i].at[2] >= at[n - 1][i].at[2]); ++n) high = std::max(high, at[n][i].at[2]);
+    const float share = s.bodies[i].bounce;
+    EXPECT_NEAR(std::sqrt(std::max(high - .1f, 0.f) / .5f), share, share > 0 ? .06f : .11f) << i;
+  }
+}
+
 // A sheet holds what lies on it, whichever way its faces look.
 TEST(Stiff, ASheetHoldsWhatFallsOnIt) {
   PLD_GPU_OPEN(d, gpu::testkit::options());

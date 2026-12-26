@@ -514,7 +514,7 @@ import palladion as P
 
 scene = P.Scene()
 floor = P.Box(6, 6, .1, color="#8d8377").shift(.05 * P.IN)
-blocks = P.Group(*[P.Box(.08, .04, .04, color="#c89b6a").shift((0, 0, .02 + .04 * k)) for k in range(12)])
+blocks = P.Group(*[P.Box(.08, .04, .04, color=("#c89b6a", "#9a6b3f")[k % 2]).shift((0, 0, .02 + .04 * k)) for k in range(12)])
 ball = P.Sphere(radius=.03, color=P.GREY_B, metalness=1, roughness=.2).shift((-.7, 0, .25))
 loose = P.Loose(blocks, ball, touches=floor, held=ball, kind={blocks: "oak", ball: "steel"}, velocity={ball: (4, 0, .5)})
 scene.add(floor, loose)

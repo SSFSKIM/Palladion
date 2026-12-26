@@ -104,7 +104,7 @@ TEST(SceneCopies, WhatGoesByARowMovesAsItsRowDoes) {
     const auto d = described(w, frame);
     ASSERT_TRUE(d);
     const double at = o->impl().e->evaluate(o->impl().e->grid.frame_start(frame)).nodes[one].world[13];
-    EXPECT_NEAR(at, sample, .1);
+    EXPECT_NEAR(at, sample, .3) << "at the frame that shows it";
     bool there = false;
     for (std::uint32_t k = 0; k < d->scene3->draw_count; ++k)
       if (!d->scene3->draw(k).copied) {

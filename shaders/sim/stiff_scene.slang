@@ -29,7 +29,7 @@ struct Motion {
     float quiet;    // seconds that it has been slow; kRest and more: it rests, and nothing of it changes until it is stirred
 };
 struct Pose { float r[9]; float go, fast; V3 low, high; };  // the rows of what Q turns; how far it is looked for in this period; how fast its fastest place goes; the box round where that may be
-struct Touch { uint a, b, part; float s, loss, was, over; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. loss: below 0, they don't touch. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep it already was when they were put there, of which less and less is let be
+struct Touch { uint a, b, part; float s, held, was, over, back; V3 rub; };  // a's part against b's skin. s: where along the part. was: how hard it pushed when both last moved, 0: not at all. held: how long they have touched, 1: kSettle and more, -1: they don't. back: what part of its push a knock gives back once they part; 2 more until then. rub: how far a was dragged along b since it took hold, in b's axes. over: how deep it already was when they were put there, of which less and less is let be
 struct Led { uint how; V3 x0, v0, x1, v1; float q0[4], r0[4], q1[4], r1[4]; V3 push, twist; };  // how: 0 loose, 1 led, 2 away
 
 struct Scene {

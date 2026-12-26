@@ -363,7 +363,7 @@ class StiffSolver final : public Solver {
       const Bytes back = card_->finish();
       std::memcpy(reinterpret_cast<std::uint8_t*>(touches.data()) + from, back.data(), piece);
     }
-    std::erase_if(touches, [](const Touch& t) { return t.loss < 0; });  // it would be found again as it was
+    std::erase_if(touches, [](const Touch& t) { return t.held < 0; });  // it would be found again as it was
     std::ranges::sort(touches, [](const Touch& a, const Touch& b) { return std::tie(a.a, a.b, a.part) < std::tie(b.a, b.b, b.part); });
     Kept head{};
     std::memcpy(head.magic, kMagic, sizeof kMagic);
