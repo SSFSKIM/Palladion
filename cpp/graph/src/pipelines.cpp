@@ -33,6 +33,7 @@ struct Asker {
   std::size_t first = ~std::size_t(0);  // the place of the first refused one
   std::string refused;
   std::function<void(const std::string&)> then;
+  std::shared_ptr<const void> edit;  // held where somebody sits before the frame (Maker::State::edits)
 };
 
 }  // namespace
@@ -78,6 +79,7 @@ struct Pipelines::Maker {
     std::deque<std::weak_ptr<Slot>> rest;
     std::size_t size(For f) const { return f == For::Nobody ? rest.size() : queues[std::size_t(f)].size(); }
     std::array<std::uint32_t, 3> threads{};  // on each of the three
+    std::weak_ptr<const void> edits;  // there while an edit's frame waits: who asks holds it, and may go before it is told
     std::uint32_t& on(For f) { return threads[std::size_t(f)]; }
     // What the sets have begun, by the registered item: the newest set's that has it. For as long as somebody holds either.
     struct Begun {
@@ -139,6 +141,8 @@ struct Pipelines::Maker {
           if (s.rest.empty()) return;
           s.cv.wait_for(l, kAsks);
         }
+      if (whom == For::Later)
+        while (!s.stop && !s.edits.expired()) s.cv.wait_for(l, kAsks);
       if (s.stop) return;
       const std::shared_ptr<Slot> slot = whom == For::Nobody ? take(s.rest) : take(s.of(whom));
       if (!slot) return;
@@ -165,6 +169,7 @@ struct Pipelines::Maker {
       l.unlock();
       for (const auto& w : over) w->then(w->refused);
       over.clear();
+      s.cv.notify_all();  // for who waits for an edit's to be over
       l.lock();
     }
   }
@@ -217,7 +222,7 @@ struct Pipelines::Maker {
     start(For::Later, every());
   }
 
-  void wait(std::span<const std::shared_ptr<Slot>> slots, bool hurry, std::function<void(const std::string&)> then) {
+  void wait(std::span<const std::shared_ptr<Slot>> slots, bool hurry, bool edit, std::function<void(const std::string&)> then) {
     const auto w = std::make_shared<Asker>();
     w->then = std::move(then);
     bool alone = false;  // no thread but this one to make them
@@ -239,7 +244,8 @@ struct Pipelines::Maker {
       }
       longest_first(more);
       auto& queue = s->of(For::Waiting);
-      queue.insert(queue.end(), more.begin(), more.end());
+      queue.insert(edit ? queue.begin() : queue.end(), more.begin(), more.end());
+      if (edit && w->left && !(w->edit = s->edits.lock())) s->edits = w->edit = std::make_shared<int>();
       alone = !more.empty() && !start(For::Waiting, every());
       if (w->left && !alone) return;
     }
@@ -377,7 +383,7 @@ void Pipelines::settled(std::function<void(const std::string&)> then) const {
   if (!maker_) return then({});
   std::vector<std::shared_ptr<Slot>> slots;
   for (const auto& [_, e] : body_->entries) slots.insert(slots.end(), e.slots.begin(), e.slots.end());
-  maker_->wait(slots, false, std::move(then));
+  maker_->wait(slots, false, false, std::move(then));
 }
 
 bool Pipelines::refused() const {
@@ -393,9 +399,9 @@ std::vector<std::shared_ptr<Pipelines::Slot>> Pipelines::slots_of(std::span<gpu:
   return slots;
 }
 
-void Pipelines::first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string&)> then) const {
+void Pipelines::first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string&)> then, bool edit) const {
   if (!maker_) return then({});
-  maker_->wait(slots_of(wanted), true, std::move(then));
+  maker_->wait(slots_of(wanted), true, edit, std::move(then));
 }
 
 void Pipelines::later(std::span<gpu::Pipeline* const> wanted) const {

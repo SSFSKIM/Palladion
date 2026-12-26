@@ -1164,8 +1164,9 @@ class Pipelines {
   /// Has those of `wanted` that are not made yet made before any other, each on a thread of its own as far as the host has
   /// processors, and calls `then` once none of them is outstanding: here and now where none is, otherwise on the thread
   /// that made the last. It gets the refusal of the first of `wanted` that was refused, by name, or nothing. It throws
-  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first.
-  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then) const;
+  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first. `edit`: somebody
+  /// sits before the frame. Then they go before other frames' too, and until they are there none is begun for a later one.
+  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then, bool edit = false) const;
   /// The same, waited for: "" or the refusal.
   std::string await(std::span<gpu::Pipeline* const> wanted) const;
   /// All of the set's, asked for and waited for like a frame's own: it ends however long others draw.
