@@ -28,6 +28,7 @@ using namespace cloth;
 
 // The study's numbers. Each is said there with what it was tried against.
 constexpr double kSoft = .25;       // of the fabric's stretch: nobody sees half a percent, and a step may be twice as long
+constexpr double kUneven = 2.5;     // the square of how much faster than its middle point's a point's wobble may be
 constexpr double kSafety = .55;     // of the longest step that the fastest wobble allows
 constexpr double kPeriod = 1e-3;    // seconds: how often pairs are looked for and air is felt
 constexpr double kDamp = .3;        // of a step
@@ -81,6 +82,27 @@ std::uint64_t put(Bytes& out, const std::vector<T>& v) {
   return at;
 }
 
+/// The small step is as short as the fastest wobble anywhere asks, and a needle of a triangle, which a mesh that nobody cut for cloth has a few of, wobbles
+/// a hundred times as fast as the others. Its points are made as heavy to push as it takes for them to go along with the rest; they fall as fast as any.
+void slowed(const ClothMesh& m, std::vector<double>& mass) {
+  std::vector<double> pull(m.points, 0);  // no wobble is faster than the root of the greatest of these over the mass
+  for (std::size_t f = 0; f < m.faces.size(); ++f) {
+    double long_[3], all = 0;
+    const auto side = [&](int a, int b) { return std::hypot(m.pattern[3 * f + b][0] - m.pattern[3 * f + a][0], m.pattern[3 * f + b][1] - m.pattern[3 * f + a][1]); };
+    for (int k = 0; k < 3; ++k) all += long_[k] = side((k + 1) % 3, (k + 2) % 3);
+    const auto &q0 = m.pattern[3 * f], &q1 = m.pattern[3 * f + 1], &q2 = m.pattern[3 * f + 2];
+    const double twice = std::abs((q1[0] - q0[0]) * (q2[1] - q0[1]) - (q1[1] - q0[1]) * (q2[0] - q0[0]));
+    for (int k = 0; k < 3; ++k) pull[m.faces[f][std::size_t(k)]] += (m.layers.empty() ? 1 : m.layers[f][0]) * long_[k] * all / twice;
+  }
+  std::vector<double> fast(m.points);
+  for (std::size_t v = 0; v < m.points; ++v) fast[v] = pull[v] / mass[v];
+  std::vector<double> all = fast;
+  std::nth_element(all.begin(), all.begin() + std::ptrdiff_t(all.size() / 2), all.end());
+  const double most = kUneven * all[all.size() / 2];
+  for (std::size_t v = 0; v < m.points; ++v)
+    if (fast[v] > most) mass[v] *= fast[v] / most;
+}
+
 Fixed fixed_of(Cloth c) {
   Fixed out;
   const ClothMesh& m = c.mesh;
@@ -112,6 +134,7 @@ Fixed fixed_of(Cloth c) {
     std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end());
     return v[v.size() / 2];
   };
+  slowed(m, mass);
   const std::vector<std::array<double, 4>> folds = folds_of(m, edges, c.fabric.bend_warp, c.fabric.bend_weft);
   const Wobble wobble = fastest_of(m, edges, folds, mass, {kSoft * c.fabric.stretch_warp, kSoft * c.fabric.stretch_weft, kSoft * c.fabric.shear});
   out.gap = std::min(kMostGap, kGapShare * median(lengths)), out.ahead = std::max(out.gap, kAhead * median(lengths)), out.longest = kSafety * 2 / wobble.along, out.folding = wobble.across, out.mass = median(mass);
@@ -660,6 +683,7 @@ class ClothPlan final : public Plan {
   ClothPlan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, Points points) : f_(fixed_of(std::move(cloth))), given_(std::move(given)), points_(std::move(points)) {
     settle = f_.cloth.settle, steps = f_.cloth.steps, a_second = std::uint32_t(std::lround(1 / f_.cloth.step));
   }
+  double longest() const { return f_.longest; }
   ir::Hash start() const override {
     Bytes all;
     const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
@@ -704,6 +728,7 @@ class ClothPlan final : public Plan {
 std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points) {
   return std::make_unique<ClothPlan>(std::move(cloth), std::move(given), std::move(points));
 }
+double cloth_small_step(const Plan& plan) { return dynamic_cast<const ClothPlan&>(plan).longest(); }
 std::vector<std::array<ClothPoints, 2>> cloth_bends(const Plan& plan, std::uint32_t n) { return dynamic_cast<const ClothPlan&>(plan).bends(n); }
 
 }  // namespace palladion::sim

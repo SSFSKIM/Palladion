@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 _LONG, _SHORT = 4 / 3, 4 / 5  # of the spacing: what is split and what is drawn together
-_STEP, _NONE = .5, .05
+_STEP, _NONE = .5, .3
 
 
 @dataclass
@@ -346,7 +346,7 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         if not turn(rng):
             break
     for _ in range(12):  # what the last steps have laid upon each other
-        if not (np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2) < 2 * _NONE * spacing).any() or not draw_together(rng):
+        if not (np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2) < _NONE * spacing).any() or not draw_together(rng):
             break
 
     N = np.zeros_like(P)

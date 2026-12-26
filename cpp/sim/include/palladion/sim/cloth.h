@@ -91,5 +91,7 @@ std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint
                                  std::function<ClothPoints(std::uint32_t body, const ir::Hash& name)> points = {});
 /// Of such a plan, where the points of what bends are, in the order of ClothGiven::bends, as step n begins and as it ends: for whoever looks at a run.
 std::vector<std::array<ClothPoints, 2>> cloth_bends(const Plan& plan, std::uint32_t n);
+/// And how long its small steps may be, in seconds: what a run costs goes by it.
+double cloth_small_step(const Plan& plan);
 
 }  // namespace palladion::sim

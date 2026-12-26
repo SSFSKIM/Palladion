@@ -342,6 +342,25 @@ TEST(Cloth, WhatIsSewnOfSeveralLayersHangsStill) {
   EXPECT_LT(fast, 4);
 }
 
+// A mesh that nobody cut for cloth has needles among its triangles. One of them doesn't make the whole cloth's steps short.
+TEST(Cloth, ANeedleOfATriangleDoesntSetThePace) {
+  Cloth c = flag(2, 2, .02, 1);
+  const double even = cloth_small_step(*cloth_plan(c, {}));
+  const std::array<std::uint32_t, 3> f = c.mesh.faces[60];
+  const auto at = [&](std::size_t k) { return c.mesh.pattern[180 + k]; };
+  const std::array<double, 2> a = at(0), b = at(1), d = at(2), p = {(a[0] + b[0]) / 2 + .002 * (d[0] - a[0]), (a[1] + b[1]) / 2 + .002 * (d[1] - a[1])};
+  const std::uint32_t v = std::uint32_t(c.mesh.points++);
+  c.mesh.start.push_back({float(p[0]), 0, float(p[1])});
+  c.mesh.faces[60] = {f[0], f[1], v}, c.mesh.pattern[182] = p;
+  for (const int k : {1, 2}) {
+    c.mesh.faces.push_back({f[std::size_t(k)], f[std::size_t((k + 1) % 3)], v});
+    for (const auto& q : {k == 1 ? b : d, k == 1 ? d : a, p}) c.mesh.pattern.push_back(q);
+  }
+  const double needle = cloth_small_step(*cloth_plan(c, {}));
+  std::printf("small steps of %.1f us, and of %.1f us with a needle in it\n", 1e6 * even, 1e6 * needle);
+  EXPECT_GT(needle, .3 * even);
+}
+
 // As a flag of nylon does: in a wind that one hardly feels it hangs from its pole, its folds one behind the other, and in a fresh
 // one it stands out. Were each fold to meet the whole wind, it would fly in both.
 TEST(Cloth, AFlagHangsInALightWindAndFliesInAFreshOne) {
