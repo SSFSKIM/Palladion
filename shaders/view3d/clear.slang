@@ -190,6 +190,25 @@ float3 straightThrough(float3 from, float3 way, float reach, uint moment) {
     }
     return left;
 }
+// What the bodies on a way leave of light, their faces apart, up to the first thing that isn't clear.
+float3 leftStraight(float3 from, float3 way, uint moment) {
+    float3 left = 1.0;
+    float t = 0.0, before = 0.0;
+    Held in = { kNone };
+    [loop] for (uint k = 0; k < 12u; ++k) {
+        const Hit h = firstOn(from, way, t, 1e6, moment);
+        if (h.far >= 1e9) break;
+        const uint which = solidOf(h.draw);
+        if (which == ~0u) break;
+        const Body b = g.bodies[which];
+        const Face s = faceOf(b, h.triangle, h.corner, h.placed, -way);
+        Held then = in;
+        if (s.within) in = in.with(which, b.rank), then = in.without(which); else then = in.with(which, b.rank);
+        if (in.rules() != kNobody) left *= exp(-g.bodies[in.rules()].absorbs * (h.far - before));
+        in = then, before = h.far, t = h.far * 1.000002 + 1e-6;
+    }
+    return left;
+}
 // What a met thing sends on of the lamps' light, each asked by a ray where it brings a fiftieth of all.
 float3 fromLamps(Met m, uint draw, uint moment) {
     const Lobe lobe = shapedLobe(m.s);
@@ -338,8 +357,10 @@ groupshared float3 gCame[kFillThreads * kFillEach];
 groupshared float4 gStood[kFillThreads * kFillEach];  // what the way ended on: its normal, and whether it is lit; and what light it gets from all round
 groupshared float3 gRound[kFillThreads * kFillEach];
 groupshared float3 gShone[kFillThreads][4];           // the lamps' light, over all ways and by the axes
+groupshared float3 gLeft[kFillThreads];               // what the bodies leave of light that goes straight through all of them
 // A solid's fill in three parts, each as a + b . d, four numbers a colour: what comes to it from all round but for the lamps, by the way; what
-// the things about it get from all round, by their normals; and what comes from the lamps, spread out as far as that goes.
+// the things about it get from all round, by their normals; and what comes from the lamps, spread out as far as that goes;
+// beside the last, a channel each, what the bodies leave of what goes through them.
 static const uint kFills = 12u, kGets = 4u, kShone = 8u;
 // The least squares of a + b . d, held to a little where the ways that count leave a direction open.
 void fitted(uint to_, bool stood) {
@@ -368,6 +389,7 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     const Placed place = placeOf(chunkOf(SHADED, (words() + g.frame->things)[3u * s.draw]));
     const float3x4 placed = float3x4(place.x.x, place.y.x, place.z.x, place.at.x, place.x.y, place.y.y, place.z.y, place.at.y, place.x.z, place.y.z, place.z.z, place.at.z);
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) gShone[thread][i] = 0.0;
+    gLeft[thread] = 1.0;
     [loop] for (uint k = 0; k < kFillEach; ++k) {
         const uint n = thread * kFillEach + k;
         gStood[n] = 0.0, gRound[n] = 0.0;
@@ -383,6 +405,7 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         const Hit h = firstOn(from, way, 0.0, 1e6, g.frame->moment);
         float3 light = skyAlong(way);
         if (k == 0u) {
+            gLeft[thread] = leftStraight(f.at - f.flat * (2.0 * slack(f.at)), -way, g.frame->moment);
             const uint2 mine = lampsFor(b.draw);
             for (uint l = 0; l < g.frame->lamps; ++l) {
                 if (!hasLamp(mine, l)) continue;
@@ -420,8 +443,9 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     fitted(kFills * which, false), fitted(kFills * which + kGets, true);
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
         float3 all = 0.0;
-        [loop] for (uint n = 0; n < kFillThreads; ++n) all += gShone[n][i];
-        g.fills[kFills * which + kShone + i] = float4(all * ((i == 0u ? 1.0 : 3.0) * 2.0 / (4.0 * kLampPi * float(kFillThreads))), 0.0);
+        float left = 0.0;
+        [loop] for (uint n = 0; n < kFillThreads; ++n) all += gShone[n][i], left += gLeft[n][min(i, 2u)];
+        g.fills[kFills * which + kShone + i] = float4(all * ((i == 0u ? 1.0 : 3.0) * 2.0 / (4.0 * kLampPi * float(kFillThreads))), left / float(kFillThreads));
     }
 }
 float3 fitAlong(uint at, float3 way) {
@@ -429,8 +453,12 @@ float3 fitAlong(uint at, float3 way) {
     return max(f[0].rgb + f[1].rgb * way.x + f[2].rgb * way.y + f[3].rgb * way.z, 0.0);
 }
 float3 fillAlong(uint which, float3 way) { return fitAlong(kFills * which, way); }
-// What a way brings that isn't followed any more; it could have met a lamp.
-float3 leftAlong(uint which, float3 way) { return fitAlong(kFills * which, way) + fitAlong(kFills * which + kShone, way); }
+// What a way brings that isn't followed any more; it could have met a lamp. One within a solid comes out who knows where.
+float3 leftAlong(uint which, float3 way, bool within) {
+    float4* f = g.fills + kFills * which + kShone;
+    if (!within) return fitAlong(kFills * which, way) + fitAlong(kFills * which + kShone, way);
+    return (fitAlong(kFills * which, way) + f[0].rgb) * float3(f[0].w, f[1].w, f[2].w);
+}
 
 // ---- the lists --------------------------------------------------------------------------------------------------------------
 // An entry: the pixel, from the 24th bit on which of its surfaces, from the 26th on 0 for that surface's own place or one more than the sample's.
@@ -532,7 +560,7 @@ float3 filtered(Main m, Apart a, out float small) {
 struct Lies { Main to; uint ends; float3 more; };
 int2 pairOf(uint2 aside, uint k) { return aside.x != 0u && aside.y != 0u ? int2(1, k == 0u ? 1 : -1) : int2(aside); }
 // How far off a place may be, squared: more where a pixel sees more of the view than one of its pixels.
-float near2(float2 way, int2 d) { return g.frame->straight * g.frame->straight * (g.frame->filters != 0u ? max(dot(way, way) / float(4 * dot(d, d)), 1.0) : 1.0); }
+float near2(float2 way, int2 d) { return g.frame->straight * g.frame->straight * (g.frame->filters != 0u ? max(dot(way, way) / float(4 * (d.x * d.x + d.y * d.y)), 1.0) : 1.0); }
 bool liesBetween(int2 p, out Lies o) {
     o = (Lies)0;
     const uint2 aside = asideOf(p);
@@ -558,7 +586,7 @@ bool liesBetween(int2 p, out Lies o) {
         } else if (dot(way, way) > 64.0 * near2(way, d)) return false;
         const float4 sa = shownAt(a.at, a.draw), sb = shownAt(b.at, a.draw);
         if (sa.w == 0.0 || sb.w == 0.0) return false;
-        if (dot(way, way) * g.frame->large * g.frame->large < float(4 * dot(d, d)) && bright(abs(sa.rgb - sb.rgb)) > g.frame->even * bright(sa.rgb + sb.rgb)) return false;
+        if (dot(way, way) * g.frame->large * g.frame->large < float(4 * (d.x * d.x + d.y * d.y)) && bright(abs(sa.rgb - sb.rgb)) > g.frame->even * bright(sa.rgb + sb.rgb)) return false;
         o.more += 0.5 * (a.light - a.through * sa.rgb + b.light - b.through * sb.rgb);
     }
     const float by = pairs != 0u ? 0.5 : 1.0;
@@ -691,7 +719,7 @@ struct Walk {
     }
     static Main nowhere() { return Main(); }
     static Main even() { Main o = Main(); o.draw = 1u; return o; }
-    float3 fill(float3 way) { return leftAlong(body, way); }
+    float3 fill(float3 way, uint in_) { return leftAlong(body, way, (in_ & 1023u) != kNobody); }
     [mutating] void push(float3 at, float3 flat, float3 way, float3 through, uint in_, uint tree_) {
         if (shared > 0.0 && (tree_ & kFor) == 0u && (tree_ & kTurns) >= 4u && bright(through) < shared) {
             if ((mixed(tree_) >> 7 & phases) != phase) return;
@@ -701,7 +729,7 @@ struct Walk {
         if (n >= kStack) {  // full: the weakest of all gives way
             float weakest = bright(through);
             [loop] for (uint m = 0; m < kStack; ++m) { const float l = bright(q[m].through); if (l < weakest) weakest = l, k = m; }
-            const float3 l = k == n ? through * fill(way) : q[k].through * fill(q[k].way);
+            const float3 l = k == n ? through * fill(way, in_) : q[k].through * fill(q[k].way, q[k].in_);
             if (((k == n ? tree_ : q[k].tree) & kFor) != 0u) side += l; else light += l;
             if (k == n) return;
         } else ++n;
@@ -742,14 +770,14 @@ struct Walk {
         wide = sqrt(before_ * before_ + 4.0 * width * width);
 #endif
         seen = mixed(before + 1u);
-        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (tree & ~kTurns) | (tree << 1 & kTurns)); else add(a * fill(w.back));
+        if (first || la > least) push(s.at, s.flat, w.back, a, in_, (tree & ~kTurns) | (tree << 1 & kTurns)); else add(a * fill(w.back, in_));
 #ifdef VIEW_DULL
         // A slope of the face turns what goes through by 1 - eta of itself, and what came in spread out leaves spread by eta.
         const float turn = abs(1.0 - eta) * width;
         wide = sqrt(before_ * before_ * eta * eta + turn * turn);
 #endif
         seen = mixed(before);
-        if (first || lb > least) push(s.at, s.flat, w.on, b, then.w, (tree & ~kTurns) | (tree << 1 & kTurns) | 1u); else if (lb > 0.0) add(b * fill(w.on));
+        if (first || lb > least) push(s.at, s.flat, w.on, b, then.w, (tree & ~kTurns) | (tree << 1 & kTurns) | 1u); else if (lb > 0.0) add(b * fill(w.on, then.w));
     }
     [mutating] void begins(uint entry, uint slot) {
         const uint pixel = entry & 0xffffffu, k = entry >> 24 & 3u, place = entry >> 26;
@@ -789,8 +817,8 @@ struct Walk {
         Going b = q[best];
         q[best] = q[--n];
         if (done++ >= budget) {
-            tree = b.tree, add(b.through * fill(b.way));
-            [loop] for (uint m = 0; m < n; ++m) tree = q[m].tree, add(q[m].through * fill(q[m].way));
+            tree = b.tree, add(b.through * fill(b.way, b.in_));
+            [loop] for (uint m = 0; m < n; ++m) tree = q[m].tree, add(q[m].through * fill(q[m].way, q[m].in_));
             n = 0u;
             return false;
         }

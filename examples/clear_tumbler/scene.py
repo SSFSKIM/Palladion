@@ -54,7 +54,7 @@ def straw():
     foot, rim, radius = (-.66, FLOOR + .06), (inside(HEIGHT) - .1, HEIGHT), .075
     lean = np.arctan2(rim[0] - foot[0], rim[1] - foot[1])
     tube = P.ParametricSurface(lambda u, v: (radius * X.cos(u), radius * X.sin(u), v), u_range=(0, P.TAU), v_range=(0, 4.9),
-                               resolution=(48, 8), color=P.ImagePaint(stripes, repeat=(1, 9)), roughness=.45)
+                               resolution=(48, 64), color=P.ImagePaint(stripes, repeat=(1, 9)), roughness=.45)
     return tube.rotate(lean, axis=P.UP, about_point=P.ORIGIN).shift((foot[0], 0, foot[1]))
 
 
