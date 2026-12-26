@@ -665,6 +665,56 @@ TEST(DefinedBy, ATargetDrawnInPartsIsAcceptedUnderTheFill) {
   }
 }
 
+// ---- A component of several samples --------------------------------------------------------------------------------------
+
+// A raster that one node draws and another reads: its textures are made with their form's samples, and nobody else's are.
+TEST(Samples, AProductsTextureHasItsComponentsSamples) {
+  Options o;
+  o.form = "d.raster";
+  o.ink = [] {
+    Fragment f;
+    f.passes = {pass("draw", gpu::PassKind::Render, {use(SlotRef::output(Port::Main, 0), W, gpu::kStageColorTarget), use(SlotRef::output(Port::Main, 1), W, gpu::kStageDepthTarget)}),
+                pass("mean", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, 0), R, kC), use(SlotRef::output(Port::Main, 2), W, kC)})};
+    return f;
+  };
+  World w;
+  Component ids, depth;
+  ids.name = "ids", ids.format = gpu::Format::R32Uint, ids.usage = gpu::kTexColorTarget | gpu::kTexSampled, ids.samples = 4;
+  depth.name = "depth", depth.format = gpu::Format::Depth32Float, depth.usage = gpu::kTexDepthTarget | gpu::kTexSampled, depth.samples = 4;
+  std::string e;
+  ASSERT_TRUE(w.r.add_form({"d.raster", {ids, depth, texture_of("mean", gpu::Format::RGBA16Float)}, "", false}, &e)) << e;
+  register_ink(w.r, o);
+  FixedResolver keep(w.td->device(), Answer::Keep);
+  const auto m = make(w, sum_of(*w.snapshot(), {1}), keep);
+  ASSERT_TRUE(m->in.instance);
+  std::map<std::string, std::uint32_t> samples;
+  const Unit& u = m->in.instance->units.back();
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && u.graph.slots[s].kind == gpu::SlotKind::Texture)
+      for (const char* name : {"ids", "depth", "mean"})
+        if (u.labels.slots[s].ends_with("d.raster." + std::string(name))) samples[name] = u.graph.slots[s].texture.samples;
+  EXPECT_EQ(samples, (std::map<std::string, std::uint32_t>{{"ids", 4}, {"depth", 4}, {"mean", 1}}));
+  runs_on_trace(w, *m);
+}
+
+TEST(Samples, TheyAreATexturesAndTheFormsIdentity) {
+  const auto add = [](Component c, bool surface, std::string& e) {
+    Registry r;
+    const bool ok = r.add_form({"f", {std::move(c)}, "", surface}, &e);
+    return std::pair{ok, r.content_hash()};
+  };
+  std::string e;
+  Component c = texture_of("ids", gpu::Format::R32Uint), four = c, none = c, words = bytes_of("words", 4);
+  four.samples = 4, none.samples = 0, words.samples = 4;
+  const auto one = add(c, false, e), more = add(four, false, e);
+  EXPECT_TRUE(one.first && more.first) << e;
+  EXPECT_NE(one.second, more.second);
+  for (const auto& [bad, surface] : {std::pair{none, false}, {words, false}, {four, true}}) {
+    EXPECT_FALSE(add(bad, surface, e).first);
+    EXPECT_NE(e.find("samples"), std::string::npos) << e;
+  }
+}
+
 // ---- What the undefined part holds shows in no reader that tests -------------------------------------------------------
 
 /// A frame of d.inks folded, on the trace device and then on the model.

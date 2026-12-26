@@ -146,7 +146,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
   const Case cases[] = {
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0; }, "is no Shader"},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 99; }, "does not have"},
-      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is not an ISurfaceMaterial's"},
+      {[](Package& s, Surface& m, Surface&, U) { m.shader = s.shader(At::DataTexel, "Paper", "paper"); }, "is no ISurfaceMaterial and no IPaintedSurface"},
       {[](Package& s, Surface&, Surface&, U of) { s.pkg->composition->effects = {of}; }, "is a surface's material; an effect is"},
       {[](Package& s, Surface&, Surface&, U of) { s.base(of, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
       {[](Package&, Surface& m, Surface&, U) { m.color_by = std::make_unique<S::ColorByT>(); }, "a shader's material and a colour by value"},
@@ -155,6 +155,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
       {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
       {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
+      {[](Package&, Surface&, Surface&, U) {}, "can return an opacity below 1", kLetsThrough},
   };
   for (const Case& c : cases) {
     const std::string said = worn(c.change, c.reads);

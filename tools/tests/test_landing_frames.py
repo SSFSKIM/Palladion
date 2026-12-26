@@ -228,3 +228,12 @@ def test_a_scene_whose_script_changed_with_the_sdk_says_so(tmp_path, run):
         (at / "tests/landing/scenes/paints.py").write_text(SCENE if at is b else SCENE.replace('"green": GREEN', '"green": 50'))
     code, rows, _ = run(a, b)
     assert rows["held-3-64x36"]["by"] == "another script" and code == 0
+
+
+def test_what_the_set_knows_of_a_scene_is_told_where_it_changed(tmp_path, run):
+    said = json.loads((tmp_path / "set.json").read_text())
+    said["scenes"]["moved"]["note"], said["scenes"]["held"]["note"] = "it flips by itself", "it never changes"
+    (tmp_path / "set.json").write_text(json.dumps(said))
+    run(landing(tmp_path / "a"), landing(tmp_path / "b", shift=1))
+    text = (tmp_path / "out/report.md").read_text()
+    assert "Known of moved: it flips by itself" in text and "it never changes" not in text

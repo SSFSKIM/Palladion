@@ -65,6 +65,13 @@ table Gather {
 
 The words are `C3-Manim-Advisor`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): numpy's and pandas' for sums, ranks and histograms, `P.Field.density`, `P.FieldLines`, and `P.ShaderField` and `P.ShaderRows` for who writes Slang.
 
+## A rule said once
+
+All four authors of [the trial by lot](../ledgers/2026-12-24-science-animation-study.md) wrote a rule twice, in Python for the things and in Slang or numpy for the picture: a camera, a flow, a pendulum and its colour, the hollows of a casting. It was their largest work.
+
+- **A formula handed to a shader.** A field of a shader's `Params` may be a formula of the shader's own arguments: the script gives a Python function as it gives one to a surface, and the build writes its Slang, as it does for a surface's kernel. `p.way.at(float3(x, y, t))` then is the rule by which the things move. In the record a list beside `Shader.textures`, `{field, formula:ExprRef}`, the arguments its Params in order; the formula's reads are values of the shader at the frame's moment; the formula's hash is part of the shader's name. By it, field lines are walked through a formula too. `C12-package-shaders`.
+- **What a shader makes, read by a label or a flat drawing,** is refused today (above). That is the first form and no rule: the exact renderer has authors' functions compiled for the processor already, and the same road can carry this when a film needs it.
+
 ## In steps, by who needs one first
 
 1. A field that an author's or the engine's shader works out at a frame's moment: `C5-water`'s sea; then smoke that dims its own light (`C12-package-shaders`, `C12-densities`).

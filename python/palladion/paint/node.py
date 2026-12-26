@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import weakref
 from dataclasses import replace
+from typing import Callable
 
 import numpy as np
 
@@ -92,21 +93,27 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
-    numbers, where its owners stand before the timeline. Not `placed`: only how they turn and scale it, and what follows a
-    value does neither."""
+    numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
+    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins."""
     from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
-    from palladion.mobject.membership import _is_root
+    from palladion.rig.reads import as_it_begins, is_scene
+
+    read = number or as_it_begins
 
     def number(v) -> float:
-        if isinstance(v, Expr):
-            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows a value: {instead}")
-        return float(v)
+        if not isinstance(v, Expr):
+            return float(v)
+        try:
+            return read(v)
+        except (NotImplementedError, ValueError) as e:
+            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
+                                      f"{instead}") from None
 
     m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
-    while n is not None and not _is_root(n):
+    while n is not None and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
         if not placed and any(isinstance(v, Expr) for p in ("rotation", "angle", "scale") for v in _base(n, p)):
@@ -128,10 +135,14 @@ def _box_of(other) -> tuple:
     """The box of an object, as a map from a gradient's -1 to 1."""
     from palladion.theme.constants import DL, UR
 
-    low, high = other.get_critical_point(DL), other.get_critical_point(UR)
-    if any(isinstance(v, Expr) for v in (*low[:2], *high[:2])):
-        raise NotImplementedError(f"a gradient across {other!r}, whose box follows a value: give it start and end (at and "
-                                  "radius for a radial one)")
+    from palladion.rig.reads import as_it_begins
+
+    ends = [other.get_critical_point(d)[:2] for d in (DL, UR)]
+    try:
+        low, high = ([as_it_begins(v) if isinstance(v, Expr) else v for v in end] for end in ends)
+    except (NotImplementedError, ValueError) as e:
+        raise NotImplementedError(f"a gradient across {other!r}, whose box follows what is not known before the film ({e}): give it "
+                                  "start and end (at and radius for a radial one)") from None
     w, h = (float(high[k] - low[k]) / 2 for k in (0, 1))
     if w <= 0 and h <= 0:
         raise ValueError(f"a gradient across {other!r}, which has no size")
@@ -187,14 +198,15 @@ def _seen(node, at) -> tuple:
     return (d * x - c * y) / area, (a * y - b * x) / area
 
 
-def _outline_box(node, place, what: str | None = None) -> tuple:
+def outline_box(node, place, what: str | None = None) -> tuple:
     """The box in the scene of what `node` draws, as a map from -1 to 1; `place` takes the scene to its own."""
-    if not isinstance(node, Path) or not len(node.points):
+    points = node.points if isinstance(node, Path) else node.terms[0][0].reshape(-1) if node.__dict__.get("bent") else ()  # what bends, as drawn
+    if not len(points):
         raise NotImplementedError(what.format(_named(node)) if what else
                                   f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
                                   "and how large it is, `P.ImagePaint(..., width=3, at=P.ORIGIN)`")
     a, b, c, d, e, f = _inverse(place)
-    x, y = node.points[::2], node.points[1::2]
+    x, y = points[::2], points[1::2]
     points = np.stack([a * x + c * y + e, b * x + d * y + f], 1)
     low, high, k, last = np.full(2, np.inf), np.full(2, -np.inf), 0, points[0]
     for verb in node.verbs:
@@ -234,7 +246,7 @@ class Sheet(InScene):
         at, sized = self.paint.at, self.paint.sized
         if at is not None and sized == "units":
             return (1.0, 0.0, 0.0, 1.0, *at)
-        w, _, _, h, x, y = _outline_box(node, place) if self.across is None else _box_of(self.across)
+        w, _, _, h, x, y = outline_box(node, place) if self.across is None else _box_of(self.across)
         x, y = at or (x, y)
         if sized == "units":
             return (1.0, 0.0, 0.0, 1.0, x, y)
@@ -265,7 +277,7 @@ def _box_as_seen(node) -> tuple:
     if abs(seen[0] * seen[3] - seen[1] * seen[2]) < 1e-6 * max(map(abs, seen)) ** 2:
         return whole  # seen from its side
     back = _inverse(seen)
-    return _through(_inverse(shares(_outline_box(node, whole))), _through(back, shares(_outline_box(node, back))))
+    return _through(_inverse(shares(outline_box(node, whole))), _through(back, shares(outline_box(node, back))))
 
 
 def lie_flat(node) -> None:
@@ -327,7 +339,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
         remove(node, part)
         paint = ImageNode(gradient.pixels, pixelated=gradient.pixelated, tinted=gradient.color is not None, wrap=gradient.spread,
                           type_name=f"{part.title()}Image")
-        paint.said = gradient
+        paint.said, paint.claims = gradient, gradient.claims
         node.add(paint)
         paint.translation, (paint.angle,), paint.scale = gradient.moves()
         setattr(node, f"{part}_paint", _use(paint, gradient) if of is None else replace(of, node=paint))
