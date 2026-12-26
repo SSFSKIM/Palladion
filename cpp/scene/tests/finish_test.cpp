@@ -18,7 +18,7 @@ struct Shot {
   Package s;
   std::uint32_t plate, square, title;
 };
-Shot shot(bool finish = true, bool grain = true, bool camera = true) {
+Shot shot(bool finish = true, bool grain = true, bool camera = true, double title = 0) {  // `title`: its opacity as the shot opens
   Shot x;
   Package& s = x.s;
   Spans span{s, {}};
@@ -30,8 +30,8 @@ Shot shot(bool finish = true, bool grain = true, bool camera = true) {
   styled(s, x.square);
   s.tween(x.square, P::Translation, span(0, 4), constant({0, 0, 0}), constant({1, 0, 0}));
   const auto titles = s.group();  // fades as one
-  s.base(titles, P::LayerOpacity, constant({0}));
-  s.tween(titles, P::LayerOpacity, span(8, 4), constant({0}), constant({1}));
+  s.base(titles, P::LayerOpacity, constant({title}));
+  s.tween(titles, P::LayerOpacity, span(8, 4), constant({title}), constant({1}));
   x.title = s.path(titles, unit_square());
   styled(s, x.title);
   s.tween(x.title, P::Translation, span(20, 4), constant({0, 0, 0}), constant({0, 1, 0}));
@@ -100,10 +100,9 @@ TEST(SceneFinish, WhatIsFixedToTheFrameLiesOverItAndTheRestUnderIt) {
 // drawings have no such light.
 TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
   for (const bool shines : {true, false}) {
-    Shot x = shot();
+    Shot x = shot(true, true, true, shines ? 0.5 : 0);
     Spans span{x.s, {x.s.t().root}};
-    if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3})),
-                  x.s.base(x.s.pkg->composition->nodes[x.title]->parent, P::LayerOpacity, constant({0.5}));  // it is there from the start
+    if (shines) x.s.tween(x.square, P::Brightness, span(12, 4), constant({1}), constant({9})), x.s.base(x.title, P::Brightness, constant({3}));
     else x.s.base(x.square, P::Brightness, constant({0.5}));
     span.finish(32);
     const auto b = build(x.s);
