@@ -490,13 +490,15 @@ struct Planes {
             const float r = linear(disc.xyz, p) / (1.0f + dot(l.lens, disc.xy));
             const float2 off = l.lens * clamp(r, -disc.w, disc.w);
             p -= off, near[i] += linear(far, q - off) - a.near;
-            // Between four cells: how much is covered, and where that grows.
-            const float2 at = (p - float2(int2(P[PLANE_SHARP_CORNER / 4].xy)) + 0.5f) / cell[i] - 0.5f, low = floor(at), f = at - low;
+            // How much is covered in its cell, and where that grows: evenly over the cell, and no steeper than that it stays between
+            // nothing and all, so that the looks in a cell have its cover together.
+            const float2 at = (p - float2(int2(P[PLANE_SHARP_CORNER / 4].xy)) + 0.5f) / cell[i], low = floor(at), f = at - low - 0.5f;
             const int2 c = int2(low);
-            float4 v = float4(0.0f);
             const bool coloured = (flagsOfPlane(P) & PLANE_IS_COLOURED) != 0u;
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-                const int2 one = c + int2(int(k & 1u), int(k >> 1));
+            float v[5];  // itself, left, right, above, below
+            [ForceUnroll] for (uint k = 0u; k < 5u; ++k) {
+                const int2 one = c + int2(k == 1u ? -1 : k == 2u ? 1 : 0, k == 3u ? -1 : k == 4u ? 1 : 0);
+                v[k] = 0.0f;
                 if (any(one < 0) || any(one >= int2(size[i]))) continue;
                 const uint2 word = first[i][uint(one.y) * size[i].x + uint(one.x)];
                 const float2 last = unpackHalf2(word.y);
@@ -505,12 +507,11 @@ struct Planes {
                     v[k] = (1.0f / 3.0f) * (two.x + two.y + last.x);
                 } else v[k] = last.y;
             }
-            const float2 down = lerp(v.xz, v.yw, f.x), gx = v.yw - v.xz;
-            e[i] = lerp(down.x, down.y, f.y);
-            const float2 grows = float2(lerp(gx.x, gx.y, f.y), down.y - down.x);
-            const float steep = length(grows), room = max(min(e[i], 1.0f - e[i]), 1e-3f);
+            const float2 grows = 0.5f * float2(v[2] - v[1], v[4] - v[3]);
+            const float steep = length(grows), room = min(v[0], 1.0f - v[0]);
+            e[i] = v[0] + dot(grows, f) * min(1.0f, 2.0f * max(room, 0.0f) / max(abs(grows.x) + abs(grows.y), 1e-6f));
             // An edge covers all or nothing within a cell or two; what is half clear changes slowly.
-            if (steep > 1e-4f) n[i] = grows * (saturate(steep / room) / steep);
+            if (steep > 1e-4f) n[i] = grows * (saturate(steep / max(room, 1e-3f)) / steep);
         }
         for (uint i = 0u; i < many; ++i)
             if (crosses[i] != kNone) e[i] = near[crosses[i]] > near[i] ? sides[i].y : sides[i].x;
