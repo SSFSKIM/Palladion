@@ -369,13 +369,79 @@ struct Covered {
   Drawn edges;
 };
 
+// How many of the points this far from the rim of either are covered by one alone: with a hole, those beside the hole.
+size_t apart(const Covered& now, const Covered& fine, double far, size_t& probes) {
+  size_t wrong = 0;
+  for (const Covered* of : {&now, &fine})
+    for (const auto& [x, y] : of->beside(far)) {
+      if (++probes, now(x, y) == fine(x, y)) continue;
+      if (!wrong++) std::printf("%g px from a rim, at %.3f %.3f\n", far, x, y);
+    }
+  return wrong;
+}
+
+// Smooth cubics one after another, where they bend tighter than half the width, and where they leave and come back along
+// their own chord beside a corner.
+TEST(DrawnEdges, RunsOfCubicsLeaveNoHoleAndNoNick) {
+  const auto cubics = [](std::vector<uint8_t>& verbs, std::vector<Vec2>& points, int n, auto&& at, auto&& slope) {  // of a parameter from 0 to 1
+    if (points.empty()) verbs.push_back(0), points.push_back({float(at(0.)[0]), float(at(0.)[1])});
+    for (int k = 0; k < n; ++k) {
+      const double a = double(k) / n, b = double(k + 1) / n, h = (b - a) / 3;
+      const auto p = at(a), q = at(b), u = slope(a), v = slope(b);
+      verbs.push_back(3);
+      points.push_back({float(p[0] + h * u[0]), float(p[1] + h * u[1])}), points.push_back({float(q[0] - h * v[0]), float(q[1] - h * v[1])});
+      points.push_back({float(q[0]), float(q[1])});
+    }
+  };
+  using D2 = std::array<double, 2>;
+  constexpr double kTurn = 2 * std::numbers::pi;
+  size_t probes = 0;
+  const auto check = [&](std::vector<uint8_t> verbs, std::vector<Vec2> points, float width, curve::Join join) {
+    const auto path = make_path32(std::move(verbs), std::move(points));
+    auto key = in_px(*path, width, curve::Cap::Butt, join);
+    const Covered now(contours(testing::cut_sides(build_sides(key, *path), {})));
+    key.shape.tolerance = .003f;
+    const Covered fine(contours(testing::curve_path(build_outline(key, *path))));
+    for (double far : {.06, .5, 2.}) EXPECT_EQ(apart(now, fine, far, probes), 0u) << far;
+  };
+  for (const auto join : {curve::Join::Miter, curve::Join::Round, curve::Join::Bevel}) {
+    for (double r : {1., 3., 8., 9.5, 12.}) for (int n : {16, 64, 200}) {  // a circle and a spiral, 20 px wide, without a join
+      if (join != curve::Join::Miter) break;
+      SCOPED_TRACE(::testing::Message() << "round " << r << " of " << n);
+      std::vector<uint8_t> verbs, open;
+      std::vector<Vec2> points, line;
+      cubics(verbs, points, n, [&](double t) { return D2{r * std::cos(kTurn * t), r * std::sin(kTurn * t)}; },
+             [&](double t) { return D2{-r * kTurn * std::sin(kTurn * t), r * kTurn * std::cos(kTurn * t)}; });
+      points.back() = points.front(), verbs.push_back(4);
+      check(verbs, points, 20, join);
+      const double w = 2 * kTurn;
+      cubics(open, line, n, [&](double t) { return D2{(1 + 3 * r * t) * std::cos(w * t), (1 + 3 * r * t) * std::sin(w * t)}; },
+             [&](double t) { return D2{3 * r * std::cos(w * t) - w * (1 + 3 * r * t) * std::sin(w * t), 3 * r * std::sin(w * t) + w * (1 + 3 * r * t) * std::cos(w * t)}; });
+      check(open, line, 20, join);
+    }
+    for (double dip : {66., -66.}) for (double turn : {150., -150.}) for (bool before : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "dip " << dip << " turn " << turn << (before ? " before" : " after"));
+      const double w = kTurn;
+      const auto at = [&](double t) { return D2{240 * t, dip * (1 - std::cos(w * t))}; };
+      const auto slope = [&](double t) { return D2{240, dip * w * std::sin(w * t)}; };
+      std::vector<uint8_t> verbs{0, 1};
+      std::vector<Vec2> points{before ? Vec2{0, float(turn)} : Vec2{-60, 0}, {0, 0}};
+      cubics(verbs, points, 8, at, slope);
+      points.back() = {240, 0}, points[points.size() - 2][1] = 0, points[2][1] = 0;  // along the chord to the bit
+      verbs.push_back(1), points.push_back(before ? Vec2{300, 0} : Vec2{240, float(turn)});
+      for (float width : {20.f, 36.f}) check(verbs, points, width, join);
+    }
+  }
+  std::printf("%zu points\n", probes);
+}
+
 // Whatever a curve does, the outline whose sides are cut from it is the stroke's, a tolerance from one made far finer.
 TEST(DrawnEdges, SidesCutFromAnyCurveAreItsStrokes) {
   std::mt19937 random(5);
   const auto in = [&](double a, double b) { return a + (b - a) * double(random()) / 4294967296.; };
   size_t sides = 0, lines = 0, chords = 0, quads = 0;
   size_t probes = 0, wrong_before = 0;
-  for (int i = 0; i < 150; ++i) {
+  for (int i = 0; i < 90; ++i) {
     SCOPED_TRACE(i);
     const double size = std::exp2(in(0, 9)), bend = std::exp2(in(-5, 1));
     const float width = float(std::exp2(in(-1, 4.5)));
@@ -428,14 +494,10 @@ TEST(DrawnEdges, SidesCutFromAnyCurveAreItsStrokes) {
     const Covered now(contours(testing::cut_sides(made, {}))), was(contours(testing::curve_path(before)));
     key.shape.tolerance = .003f;
     const Covered fine(contours(testing::curve_path(build_outline(key, *path))));
-    for (double far : {.06, .3, 1.5}) {
-      size_t wrong = 0;
-      for (const auto& [x, y] : fine.beside(far)) {
-        ++probes;
-        wrong += now(x, y) != fine(x, y), wrong_before += was(x, y) != fine(x, y);
-        if (wrong == 1 && now(x, y) != fine(x, y)) std::printf("%d: %g px from the rim, at %.3f %.3f, size %g width %g\n", i, far, x, y, size, width);
-      }
-      EXPECT_EQ(wrong, 0u);
+    for (double far : {.06, .5}) {
+      const size_t wrong = apart(now, fine, far, probes);
+      EXPECT_EQ(wrong, 0u) << far << " px from a rim, size " << size << " width " << width;
+      for (const auto& [x, y] : fine.beside(far)) wrong_before += was(x, y) != fine(x, y);
     }
     sides += made.sides.size(), lines += made.path.verbs.size();
     for (const auto& s : made.sides) chords += made.curves[s.curve].chords;

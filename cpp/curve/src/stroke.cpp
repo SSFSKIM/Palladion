@@ -1029,6 +1029,7 @@ class Outline {
     const bool flip = b.smooth && (b.cusp || same_dir(u, v * -1.0));
     if (flip && !back) return round_and_on(b.p, rot_ccw(u), rot_ccw(v));
     const auto straight = [](const Vertex& s, const Vertex& e) {
+      if (e.curve || e.run) return false;  // it may leave and come back along its own chord
       const V2 d = unit(e.p - s.p);
       return same_dir(s.out, d) && same_dir(e.in, d);
     };
@@ -1214,7 +1215,8 @@ class Sides {
 
 // The same of cubics one after another, eight at once and in binary32, for those that are cut as they are: how many chords
 // each takes (0: Sides::cut is to say), its tangent where it ends, and whether it goes on from the one before without a join.
-// A plotted curve is nearly all of these.
+// One that may turn tighter than half the width is left to the other too, however short, since its inner side goes back
+// (Outline::step). A plotted curve is nearly all of these.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
 class Cubics {
@@ -1263,7 +1265,7 @@ class Cubics {
       const I whole = __builtin_convertvector(steps < float(kMostChords) ? steps : steps * 0, I);
       const I up = whole - (__builtin_convertvector(whole, F) < steps);  // its ceiling
       const I wide = (r * d * ll <= 1.35f * g * g) & (steps < float(kMostChords));  // it doesn't turn within .9 of its radius
-      const I chords = easy & (steps <= 1 ? up * 0 + 1 : (wide & up));
+      const I chords = easy & wide & (steps <= 1 ? up * 0 + 1 : up);
       std::memcpy(to->chords, &chords, sizeof chords);
       const F s = 1 / root(hx[0] * hx[0] + hy[0] * hy[0]), e = 1 / root(hx[2] * hx[2] + hy[2] * hy[2]);
       const F sx = hx[0] * s, sy = hy[0] * s, ex = hx[2] * e, ey = hy[2] * e;
