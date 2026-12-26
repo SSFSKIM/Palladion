@@ -134,7 +134,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
       return false;
     case Kind::Geometry: {
       if (p.source_timed() || (p.surface && p.surface_time)) return true;
-      if (p.copies && p.copies->time) return true;  // its rows
+      if (p.uses_rows() && p.uses_rows()->time) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
@@ -198,9 +198,9 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      // Copies stand by the rows of their tables, at the moment each is at (package.fbs SampleTime).
+      // Copies and clouds stand by the rows of their tables, at the moment each is at (package.fbs SampleTime).
       out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet) ||
-            (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
+            (p.uses_rows() && std::ranges::any_of(p.uses_rows()->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
       v.geometry = out;
       return out;
     case Kind::Gradient:
@@ -279,7 +279,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
                      step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor))))
     return true;
-  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
+  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength || step.property == P::Age)) || step.kind == Kind::Geometry)) return true;
   if (p.copies && p.copies->looks) return step.kind == Kind::Geometry;  // what its rows make of the surfaces below it
   if (p.card < 0) return false;
   if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step

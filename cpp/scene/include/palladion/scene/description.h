@@ -30,8 +30,10 @@
 // frames share holds it, and one to a frame's own (`serial` 0) holds nothing.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -576,16 +578,46 @@ struct Card {
   Hash leaf;
 };
 
-/// What a cloud is made of, in a space of its own: balls, each (1 - r^2)^2 thick, that add up to no more than one where they
-/// lie in each other.
+/// What a cloud is made of, in a space of its own: balls. Without billows each is (1 - r^2)^2 thick, and they add up to no
+/// more than one where they lie in each other. With them the balls give the cloud's common surface alone. Round heads stand
+/// on that, the largest a lump wide, on those others half as wide, and so on: down to twice a billow once for its form
+/// (shaders/view3d/cloud_shape.slang), and from a billow on where it is seen (cloud.slang). A cloud needs every size between
+/// its own and a droplet's.
 struct Cloud {
   struct Ball {
     std::array<float, 3> at{};
     float radius = 0;
+    float flat = 1;   // how high it is, of how wide
+    float lumps = 1;  // how high the heads on it are, of as high as they may be
+    float torn = 0;   // 0: round heads, 1: torn threads
+    float thin = 1;   // how thick its mist is, of `Density::amount`
+    float sheet = 0;  // 1: its heads are drawn out along the wind
+    std::array<float, 3> moved{};  // how far it has come from where the noise has its heads, which come with it
     bool operator==(const Ball&) const = default;
   };
   std::vector<Ball> balls;
+  float billow = 0;  // how wide the largest heads are that its form hasn't, in that space; 0: it has none, nor a surface
+  float lump = 0;    // and the largest heads of its form, as many times twice as wide as wanted; 0: none, its form is the balls' own
+  float soft = 0;    // over what depth it comes to its whole thickness, with billows; the least is a tenth of a billow
+  float torn = 0;    // how much of what has stopped growing, low on its sides, is torn; with lumps
+  float floor = -std::numeric_limits<float>::infinity();  // where all of it ends below, with billows; none unless stated
+  std::array<float, 2> wind{1, 0};  // where it blows to, level, a unit long
+  std::array<float, 3> seed{};      // which place of the noise, in its tiles
+  /// Whether it is one moment of a cloud that grows or goes about: then `low` to `high` is where all of it ever is, balls and what
+  /// they reach, so that the cells it is worked out in stay where they are.
+  bool ages = false;
+  std::array<float, 3> low{}, high{};
   Hash hash;  // cloud_hash's
+  /// How far heads stand out from the balls' common surface, and that from the balls where they run into each other, in lumps: a
+  /// head, its half and its quarter come to .95 where all three are at their highest.
+  static constexpr double kHeads = 1;
+  /// A ball's radius where it is drawn: larger by this much of a lump, as heads take that away on the average.
+  double wide(const Ball& b) const { return b.radius + .25 * lump * (1 - b.sheet); }
+  /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake.
+  std::array<double, 2> reach(const Ball& b) const {
+    const double rim = lump > 0 ? kHeads * lump : billow > 0 ? .1 * b.radius : 0;
+    return {wide(b) + rim, wide(b) * b.flat + rim};
+  }
 };
 
 /// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
@@ -610,6 +642,11 @@ struct Density {
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
   std::shared_ptr<const Cloud> cloud;
+  /// Of a Cloud: whether the frame's lamps, sky and fill light it, and `color` is what goes on at a throw of the light in it, 1 of a
+  /// white one. shape[0] is how many pixels a line of sight stands for along a side, and shape[1] how much of its picture shows.
+  bool lit = false;
+  /// And which of the frame's lamps do, a bit for each (as DrawLamps.lights, which a density has none of).
+  std::uint64_t lamps = ~std::uint64_t{0};
   /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
   /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
   std::shared_ptr<const ShaderCall> shader;
@@ -745,6 +782,14 @@ struct Scene3 {
       for (std::uint32_t k = 0; k < p.run->draws.size(); ++k) f(p.first + k, p.run->draws[k]);
   }
 };
+
+/// Where a lamp stands in the world, from the three numbers that say it in a frame's view (LampValue): to a 4096th of a metre,
+/// so that it is the same from wherever the view is seen.
+inline Vec3d lamp_place(const Scene3& s, const float* at) {
+  Vec3d out{};
+  for (std::size_t k = 0; k < 3; ++k) out[k] = std::nearbyint((double(at[k]) + s.origin[k]) * 4096) / 4096;
+  return out;
+}
 
 /// What a draw in view inherits from the view group at one shutter step (D18): the group's world
 /// transform as a 2D affine and its inherited stroke scale, both binary64.

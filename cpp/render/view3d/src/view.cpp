@@ -402,7 +402,7 @@ bool reads_view(std::string_view kind) {
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass || kind == kShutterMaterialGlass ||
-         kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
+         kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kCloudsGrown || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
          kind.starts_with(kKeySurfaces);
 }

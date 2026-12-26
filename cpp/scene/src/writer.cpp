@@ -24,6 +24,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
+#include "cloud_rows.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -393,10 +394,10 @@ eval::Mat4 Writer::below(const Scene& sc, std::uint32_t i, std::uint32_t above) 
   return m;
 }
 
-void Writer::step(eval::RowWorking& rows, const Scene& sc, std::uint32_t copies) const {
-  const Scene its = e_.seen_by(sc, copies);
-  const auto& along = node(sc, copies).along;
-  rows.step({its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}});
+eval::RowTables::Instant Writer::rows_at(const Scene& sc, std::uint32_t user) const {
+  const Scene its = e_.seen_by(sc, user);
+  const auto& along = node(sc, user).along;
+  return {its.time, its.reads, along ? std::span<const double>(*along) : std::span<const double>{}};
 }
 
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
@@ -404,7 +405,7 @@ Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   Rows3 out{copies, {e_.rows, c.places}, nullptr};
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
-    step(looks, sc, copies);
+    looks.step(rows_at(sc, copies));
     out.looks = std::make_shared<const eval::RowWork>(looks.done());
   }
   return out;
@@ -452,7 +453,7 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Rows3& r : rows3_) step(r.places, sc, r.node);
+  for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
@@ -3277,7 +3278,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          step(at->first.places, sc, std::uint32_t(over));
+          at->first.places.step(rows_at(sc, std::uint32_t(over)));
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -3508,6 +3509,8 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
       t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
       for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      for (std::size_t k = 0; k < airs3_.size(); ++k)
+        if (t.densities[k].lit) t.densities[k].lamps = reach.lights(airs3_[k]);
       reach.done();
       t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
     }
@@ -3631,6 +3634,28 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
       return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
     });
     return a;
+  }
+  if (a.kind == Density::Kind::Cloud) {
+    const auto& use = o_.clouds.at(i);
+    const float depth = p.density.cloud->thick;
+    const Pose at = pose(s0, i);
+    const auto t = [&](std::size_t k) { return double(at.turn[k]); };
+    const double size = std::cbrt(std::fabs(t(0) * (t(5) * t(10) - t(9) * t(6)) - t(4) * (t(1) * t(10) - t(9) * t(2)) + t(8) * (t(1) * t(6) - t(5) * t(2))));
+    a.cloud = use.cloud, a.lit = a.domain == S::RadiometricDomain::SceneReferred;
+    a.shape = {float(p.density.divide), f32(opacity)}, a.amount = f32(std::max(n[P::Strength][0], 0.) * depth / std::max(size, 1e-30));
+    if (a.lit)  // what is left at each throw of what a thick piece sends back: the light page's formula, "Light inside things"
+      for (float& c : a.color) {
+        const double C = std::min(double(c), .999), s = 4.09712 + 4.20863 * C - std::sqrt(9.59217 + 41.6808 * C + 17.7126 * C * C);
+        c = f32((1 - s * s) / (1 - kCloudForward * s * s));
+      }
+    if (!(opacity > 0) || !(size > 0)) return std::nullopt;
+    const double age = n[P::Age][0];
+    if (!use.cloud) {
+      a.cloud = std::make_shared<const Cloud>(cloud_of(puffs_at(*e_.rows, *p.density.cloud, rows_at(s0, i), use.from), age, use.always ? &*use.always : nullptr));
+    } else if (use.always) {
+      a.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs, age, &*use.always));
+    }
+    if (a.cloud->balls.empty()) return std::nullopt;
   }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;

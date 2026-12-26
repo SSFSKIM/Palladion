@@ -39,6 +39,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 #include "palladion/ir/footage.h"
@@ -491,20 +492,22 @@ struct NodePrep : SourcePrep {
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
   std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
   std::uint32_t child = 0;   // and which of that one's children it is or lies below
+  /// What the Geometry step of who uses a table's rows follows: the rows, as another node's follows its shape (row_sources).
+  struct RowsUse {
+    std::vector<std::uint32_t> outputs;
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
+  };
   /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
-  struct CopiesPrep {
+  struct CopiesPrep : RowsUse {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
     /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
-    // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
-    std::vector<std::uint32_t> outputs;
-    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
-    bool time = false;                  // the time itself is in what works the rows out
-    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
-    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
@@ -784,7 +787,18 @@ struct NodePrep : SourcePrep {
     std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
     bool boxed = false;
     std::array<float, 3> low{}, high{};
+    /// Of a Cloud: the table whose rows are its balls, by which columns (cloud_columns), and what it is like all over.
+    struct Cloud : RowsUse {
+      std::uint32_t table = kNone;
+      std::array<std::uint32_t, kCloudColumns> columns{};
+      float heads = 0, edge = 0, thick = 0, ragged = 0;
+      bool base = false;
+      std::array<float, 2> wind{1, 0};
+      std::array<float, 3> seed{};
+    };
+    std::shared_ptr<const Cloud> cloud;
   } density;  // a Density's
+  const RowsUse* uses_rows() const { return copies ? static_cast<const RowsUse*>(copies.get()) : density.cloud.get(); }
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
