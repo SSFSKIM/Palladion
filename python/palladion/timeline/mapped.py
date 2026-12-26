@@ -1243,6 +1243,8 @@ class _Before:
                     top = n
                 n = n.parent
             top = r.frame or top
+        while isinstance(top, N.Glyph):  # a letter is drawn in its text alone
+            top = top.parent
         if any(id(n) not in self.copies for n in (r.node, top)):
             self._keep(top)
         return self.copies[id(r.node)]
