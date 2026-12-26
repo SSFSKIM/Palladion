@@ -266,7 +266,7 @@ class Head(Acting):
             been = X.where(here, been, X.where(far < .5, 0.0, 1.0))
             goal = X.where(been < .5, X.where(far > .5 + STAYS, 1.0, 0.0), X.where(far < .5 - STAYS, 0.0, 1.0))
             been = been + X.clip(goal - been, -dt / LASTS, dt / LASTS)
-            return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 2 * far - 1), X.minimum(1.0, 2 * far))), 1.0
+            return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 4 * far - 3), X.minimum(1.0, 4 * far))), 1.0
 
         now._stepped = Stepped(lambda dt: [(now, lambda was: step(was, dt))], hold=True)
 
@@ -391,13 +391,14 @@ def _join(seen: tuple, meets: np.ndarray, mirrors: Mapping[int, int]) -> tuple[l
         ways = made[a, b]
         for k, other, way in ((i, j, 1), (j, i, -1)):
             first = k == i if (a, b) == (i, j) else k != i
-            beside[k].append((list(made).index((a, b)), first, other, ways[first], _near(seen[k], way, half) / 2))
+            turns = tuple(_turned(seen[n], yaw, _whole(meets, n, yaw)) for n in (k, other))
+            beside[k].append((list(made).index((a, b)), first, other, turns, ways[first], _near(seen[k], way, half) / 2))
         changes.append((_round(yaw), i, j))
     for s, them in zip(seen, beside):
         them.sort(key=lambda b: b[:2])  # as in its mirror picture
         Mi = np.linalg.inv(s.M)
-        s.view._goes_toward([Beside(seen[k].view, Mi @ seen[k].M, Mi @ (seen[k].t - s.t), s.way != seen[k].way, ways) for *_, k, ways, _ in them], outlines)
-    return [[(k, much) for *_, k, _, much in them] for them in beside], changes
+        s.view._goes_toward([Beside(seen[k].view, Mi @ seen[k].M, Mi @ (seen[k].t - s.t), s.way != seen[k].way, ways, turns) for *_, k, turns, ways, _ in them], outlines)
+    return [[(k, much) for _, _, k, *_, much in them] for them in beside], changes
 
 
 def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict[bool, dict]:
@@ -510,10 +511,14 @@ def _whole(meets: np.ndarray, view: int, yaw: float) -> np.ndarray:
     return np.array([np.interp(_round(yaw), ROUND, meets[:, view, k]) for k in (0, 1)])
 
 
+def _turned(s: _Seen, yaw: float, off: np.ndarray) -> Turn:
+    """How a view is turned, and moved, in the head that is turned so."""
+    return Turn(_round(s.way * yaw - s.view.form.view[0]), 0.0, 0.0, *s.inwards(*off))
+
+
 def _lies(s: _Seen, how: tuple, yaw: float, off: np.ndarray) -> Lies:
     """How a drawing of a view lies in the head that is turned so."""
-    form, (way, _, late) = s.view.form, s.view._ways[how]
-    turn = Turn(_round(s.way * yaw - form.view[0]), 0.0, 0.0, *s.inwards(*off))
+    (way, _, late), turn = s.view._ways[how], _turned(s, yaw, off)
     if isinstance(way, UnderJaw) or how[2] == "body":
         _, upper, round_ = s.view._stand.poses(0.0, 0.0, 0.0)
         below = upper, (s.view._collar_now(np), round_)
