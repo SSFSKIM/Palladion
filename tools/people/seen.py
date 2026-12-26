@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import coo_matrix
 
 from palladion.figures.draft import _pieces
 
@@ -27,6 +28,14 @@ def triangles(m):
     four = m.F[:, 2] != m.F[:, 3]
     T.append(m.F[four][:, [0, 2, 3]]), uv.append(m.uv[four][:, [0, 2, 3]])
     return np.concatenate(T), np.concatenate(uv)
+
+
+def joined(m):
+    """Which points of a mesh are neighbours, as a matrix."""
+    T = triangles(m)[0]
+    E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    E = np.unique(np.sort(E[E[:, 0] != E[:, 1]], 1), axis=0)
+    return coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (len(m.P),) * 2).tocsr()
 
 
 def looked_up(im, uv):

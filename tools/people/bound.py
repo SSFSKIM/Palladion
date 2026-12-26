@@ -75,8 +75,9 @@ class Inside:
         return out
 
 
-def by_surface(m, P, T, W0, names, inside=None):
-    """The bones of a mesh's points from our body `(P, T)` with weights `W0`."""
+def by_surface(m, P, T, W0, names, inside=None, told=None, ask=False):
+    """The bones of a mesh's points from our body `(P, T)` with weights `W0`. `told`: for each point 1 where it is an arm's for sure, -1 where it is
+    surely none's; `ask`: only which part each point lies nearest to, and the names of the parts."""
     parts = sorted({part_of(n) for n in names})
     of = np.array([parts.index(part_of(n)) for n in names])
     share = np.stack([W0[:, of == i].sum(1) for i in range(len(parts))], 1)
@@ -97,6 +98,15 @@ def by_surface(m, P, T, W0, names, inside=None):
         far = inside.far(m.P, [P[q] for q in lots], 90 * inside.a)
         led = np.isfinite(far).any(1)
         near[led] = far[led]
+    # A limb is thin: what lies further from it than a thick sleeve does (a pack beside the shoulder, a coat's skirt) is the trunk's.
+    limb = np.array([not q.startswith(("trunk", "head")) for q in parts])
+    x = np.clip((near / np.ptp(P[used, 2]) - .048) / .04, 0, 1)
+    near = near * (1 + 2.5 * limb * x)
+    if ask:
+        return near, parts
+    if told is not None:
+        arms = np.array([q.startswith(("arm", "finger")) for q in parts])
+        near = np.where((told == 1)[:, None] & ~arms | (told == -1)[:, None] & arms, 9.0, near)
     X = by[np.arange(len(m.P)), near.argmin(1)].astype(float)
     two = np.sort(near, 1)[:, :2]
     sure = np.clip(1.25 - 1.5 * two[:, 0] / two[:, 1], 0, 1)
@@ -118,11 +128,38 @@ def by_surface(m, P, T, W0, names, inside=None):
 
 def _joined(m):
     """Each point's neighbours along the faces, and their mean as a matrix."""
-    T = S.triangles(m)[0]
-    E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
-    E = np.unique(np.sort(E[E[:, 0] != E[:, 1]], 1), axis=0)
-    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (len(m.P),) * 2).tocsr()
+    A = S.joined(m)
     return A, diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+
+
+class Arm:
+    """An arm that hangs on the flank as one piece with it, as generators melt a thick sleeve and a coat together. `on`: its points; `seam`: the faces
+    below the armpit that lie half on it, or None where it hangs free."""
+
+    FREE = .38  # of the upper arm's length: what lies nearer to the shoulder is the armpit, and stays
+
+    def __init__(self, m, near, parts, joints, side):
+        self.a, self.b = joints[f"upperarm01.{side}"], joints[f"lowerarm01.{side}"]
+        arm = [i for i, q in enumerate(parts) if q.endswith(side) and q.startswith(("arm", "finger"))]
+        rest = [i for i in range(len(parts)) if i not in arm]
+        _, mean = _joined(m)
+        x = (near[:, arm].min(1) < near[:, rest].min(1)).astype(float)
+        for _ in range(12):
+            x = .5 * x + .5 * (mean @ x)
+        self.on = x > .5
+        k = self.on[m.F[:, :3]].sum(1)
+        self.seam = (k > 0) & (k < 3) & (self.along(m.P)[m.F[:, :3]] > self.FREE).all(1)
+        self.grown = self.seam.sum() > 24
+
+    def along(self, P):
+        v = self.b - self.a
+        return (P - self.a) @ v / (v @ v)
+
+    def told(self, P, on, tall):
+        """1 for what is this arm's for sure, -1 for what is next to it and isn't."""
+        u = self.along(P)
+        far = np.linalg.norm(P - self.a - np.maximum(u, 0)[:, None] * (self.b - self.a), axis=1)
+        return np.where(u < self.FREE + .06, 0, np.where(on, 1, np.where(far < .12 * tall, -1, 0)))
 
 
 class Braid:
@@ -199,8 +236,9 @@ def braids(meshes, hair, chin, ear, tall, log=print):
     return out
 
 
-def _rings(F, at):
-    """The closed rings that the edges `at` (face, corner) make, each a list of (point, face, corner)."""
+def _rings(F, at, open_too=False):
+    """The closed rings that the edges `at` (face, corner) make, each a list of (point, face, corner); `open_too`: a long line that doesn't close too, as
+    a seam that ends at an armpit."""
     a, b = F[at[:, 0], at[:, 1]], F[at[:, 0], (at[:, 1] + 1) % 3]
     out, left = [], {}
     for i, p in enumerate(a):
@@ -222,6 +260,8 @@ def _rings(F, at):
                 for q in way[k:]:
                     seen.pop(int(a[q]), None)
                 way = way[:k]
+        if open_too and len(way) > 12:
+            out.append(way)
     return [at[r] for r in out]
 
 
@@ -278,16 +318,54 @@ def _finer(X, t, rounds=3):
     return w @ X, t, w
 
 
-def cut_loose(m, on, braid, hair, number, top):
+def _stamp(P, F, uv, clean):
+    """Colours a sheet as a piece of cloth of its size beside it is coloured, the whole pattern of it taken over: `(points, triangles) -> their places in
+    the picture`."""
+    G = np.nonzero(clean[F].all(1))[0]
+    mids = P[F[G]].mean(1)
+    tree = cKDTree(mids)
+
+    def look(q, t):
+        X = q[t].mean(1)
+        c = X.mean(0)
+        wide = max(np.percentile(np.linalg.norm(X - c, axis=1), 95), 1e-3)
+        _, _, V = np.linalg.svd(X - c, full_matrices=False) if len(X) > 2 else (0, 0, np.eye(3))
+        best = None
+        for a in np.arange(16) / 16 * 2 * np.pi:
+            for far in (1.3, 1.8, 2.4, 3.2):
+                by = (np.cos(a) * V[0] + np.sin(a) * V[1]) * far * wide
+                d, i = tree.query(X + by)
+                cost = np.percentile(d, 90) / wide + .12 * far
+                if best is None or cost < best[0]:
+                    best = cost, i, by
+        _, i, by = best
+        A, B, C = (P[F[G[i], k]] for k in range(3))
+        ua, ub, uc = (uv[G[i], k] for k in range(3))
+        out = np.zeros((len(t), 3, 2))
+        e, f = B - A, C - A
+        ee, ef, ff = (e * e).sum(1), (e * f).sum(1), (f * f).sum(1)
+        det = np.maximum(ee * ff - ef * ef, 1e-18)
+        for k in range(3):
+            v = q[t[:, k]] + by - A
+            x, y = (v * e).sum(1), (v * f).sum(1)
+            r, s = np.clip((ff * x - ef * y) / det, -.4, 1.4), np.clip((ee * y - ef * x) / det, -.4, 1.4)
+            out[:, k] = ua + r[:, None] * (ub - ua) + s[:, None] * (uc - ua)
+        return out
+    return look
+
+
+def cut_loose(m, on, braid, hair, number, top=(), seam=None):
     """Takes a braid off the cloth that a generated mesh melts it into: each gets the faces between them, the cloth is closed where the braid lay on
-    it, and the braid at its back. `m.W` holds arrays by point, "#bones" and "#on"; `top`: which bones are the head's and the neck's."""
+    it, and the braid at its back. `m.W` holds arrays by point, "#bones" and "#on"; `top`: which bones are the head's and the neck's. An
+    arm comes off a flank in the same way: `braid` is None then, and `seam` says at which faces."""
     from people import Mesh
 
     F, uv = m.F[:, :3], m.uv[:, :3]
-    on = on & (braid.weights(m.P)[:, 0] < .85)  # near its root it goes with the head as the hair beside it does
+    if braid is not None:
+        on = on & (braid.weights(m.P)[:, 0] < .85)  # near its root it goes with the head as the hair beside it does
     mine = on[F]
     k = mine.sum(1)
-    mixed = (k > 0) & (k < 3)
+    mixed = (k > 0) & (k < 3) if seam is None else seam
     _, mean = _joined(m)
     P, W, faces, uvs, n = [m.P], {k: [v] for k, v in m.W.items()}, [F[~mixed]], [uv[~mixed]], len(m.P)
     holes = 0
@@ -296,9 +374,7 @@ def cut_loose(m, on, braid, hair, number, top):
     for _ in range(4):
         by = np.maximum(by, (mean @ by > 0) * 1.0)
     clean = ~on & (by == 0) & (hair < .15) & (m.W["#skin"] < .4)
-    f, c = np.nonzero(clean[F])
-    q, i = np.unique(F[f, c], return_index=True)
-    cloth = (cKDTree(m.P[q]), uv[f[i], c[i]]) if len(q) > 50 else None
+    cloth = _stamp(m.P, F, uv, clean) if clean.sum() > 200 else None
     for own, sign in ((on, 1), (~on, -1)):
         # This side's faces up to the last that has a point of it; the points beyond are its own again, drawn in half way and coloured as it is.
         f, u = F[mixed], uv[mixed]
@@ -324,17 +400,17 @@ def cut_loose(m, on, braid, hair, number, top):
         at = np.argwhere(np.array([(int(b), int(a)) not in key for a, b in E]).reshape(-1, 3) & new.reshape(-1, 3))
         soft = np.concatenate(W["#hair"]) < .5
         X = np.concatenate(P)
-        for r in _rings(g, at):
+        for r in _rings(g, at, braid is None):
             if not 3 <= len(r) <= 900:
                 continue
-            if sign < 0:  # what hair is in the ring is stepped over: the cloth goes on under it
+            if braid is not None and sign < 0:  # what hair is in the ring is stepped over: the cloth goes on under it
                 r = r[soft[g[r[:, 0], r[:, 1]]]]
                 if len(r) < 3:
                     continue
             p = g[r[:, 0], r[:, 1]]
             t, tone = _sheet(X[p])[:, ::-1], c[r[:, 0], r[:, 1]]
             bones = np.concatenate(W["#bones"])[p]
-            if sign < 0:  # no web from the hair to the cloth, none from the head to a shoulder
+            if braid is not None and sign < 0:  # no web from the hair to the cloth, none from the head to a shoulder
                 far = np.ptp(bones[:, top].sum(1)[t], axis=1)
                 t = t[far < .35]
                 if not len(t):
@@ -342,10 +418,9 @@ def cut_loose(m, on, braid, hair, number, top):
             q, t, w = _finer(X[p], t)
             P.append(q[len(p):]), W["#bones"].append((w @ bones)[len(p):])
             new = len(q) - len(p)
-            W["#hair"].append(np.full(new, float(sign > 0))), W["#on"].append(np.full(new, number if sign > 0 else -1)), W["#skin"].append(np.zeros(new))
-            mid = q[t].mean(1)
-            look = tone[cKDTree(X[p]).query(mid)[1]] if sign > 0 or cloth is None else cloth[1][cloth[0].query(mid)[1]]
-            faces.append(np.r_[p, n + np.arange(new)][t]), uvs.append(np.repeat(look[:, None], 3, 1))
+            W["#hair"].append(np.full(new, float(sign > 0 and braid is not None))), W["#on"].append(np.full(new, number if sign > 0 else -1)), W["#skin"].append(np.zeros(new))
+            look = np.repeat(tone[cKDTree(X[p]).query(q[t].mean(1))[1]][:, None], 3, 1) if (sign > 0 and braid is not None) or cloth is None else cloth(q, t)
+            faces.append(np.r_[p, n + np.arange(new)][t]), uvs.append(look)
             n += new
             holes += 1
     F, uv = np.concatenate(faces), np.concatenate(uvs)

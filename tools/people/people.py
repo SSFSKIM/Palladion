@@ -168,10 +168,10 @@ class Person:
         self._skin = im, rough
         return self
 
-    def eyes(self, iris="#5a4632", size=.0, pupil=.38, white="#efe9e2", ring=.55):
+    def eyes(self, iris="#5a4632", size=.0, pupil=.38, white="#e3dcd3", ring=.55):
         """Two balls with a painted iris that each turn in their socket, and a clear front."""
         P = self.body.P
-        im = iris_picture(iris, pupil=pupil, white=white, ring=ring)
+        ims = {s: iris_picture(iris, pupil=pupil, white=white, ring=ring, look=.60 + size, nose=-1 if s == "L" else 1) for s in "LR"}
         names = self.rig[0]
         for s, (c, r) in B.balls(P).items():
             c, r = OURS(c), r * .1
@@ -179,7 +179,7 @@ class Person:
                 V, F, uv = eyeball(r, clear, look=.60 + size)
                 W = {f"eye.{s}": np.ones(len(V))}
                 look = dict(rough=.12 if clear else .35, picture=None if clear else "iris")
-                self.meshes[f"{part}.{s}"] = Mesh(V + c, F, uv, W, {}, look, {} if clear else {"iris": im}, divide=0)
+                self.meshes[f"{part}.{s}"] = Mesh(V + c, F, uv, W, {}, look, {} if clear else {"iris": ims[s]}, divide=0)
             setattr(self, "eye_" + s, (c, r))
         self._names = names
         return self
@@ -311,6 +311,8 @@ class Person:
         rows += ["", "[stands]", '"left hand" = { at = "left side", relaxed = 1.0 }', '"right hand" = { at = "right side", relaxed = 1.0 }', '"left foot" = { at = "left foothold" }', '"right foot" = { at = "right foothold" }', ""]
         for n, of in getattr(self, "hangs", {}).items():
             rows += [f'[hangs."{n}"]', *(f"{k} = {json.dumps(v)}" for k, v in of.items()), ""]
+        if size := getattr(self, "flesh", None):
+            rows += ["[flesh]", f"size = {size:.3g}   # as wide a face as so many men's: how far light goes into the skin", ""]
         rows.append("[face]")
         done = set()
         for n in B.FACE:
@@ -377,7 +379,7 @@ def write_figure(folder, meshes, names, ups, heads):
         if m.look.get("picture"):
             look["picture"], look["tint"] = f"{n}/color", [1, 1, 1, 1]
             pictures[f"{n}/color"] = m.pictures[m.look["picture"]]
-        for k in ("normal", "rough"):
+        for k in ("normal", "rough", "flesh"):
             if k in m.pictures:
                 pictures[f"{n}/{k}"] = m.pictures[k]
         if "alpha" in m.look:
@@ -415,8 +417,9 @@ def eyeball(r, clear, look=.62, rings=28, around=32):
     return V, F, U[F]
 
 
-def iris_picture(color, pupil=.38, white="#efe9e2", ring=.55, size=768):
-    """The iris fills the middle half of the picture, the white of the eye the rest."""
+def iris_picture(color, pupil=.38, white="#e3dcd3", ring=.55, size=768, look=.60, nose=0):
+    """The iris fills the middle half of the picture, the white of the eye the rest; `look`, how wide the iris is seen from the ball's middle. The upper
+    lid's shade is in it, for a lid goes down with the eye, and on the side of the `nose` the red of the corner."""
     y, x = np.mgrid[:size, :size] / (size - 1) - .5
     q, a = np.hypot(x, y) / .25, np.arctan2(y, x)
     rng = np.random.default_rng(3)
@@ -428,5 +431,13 @@ def iris_picture(color, pupil=.38, white="#efe9e2", ring=.55, size=768):
     step = lambda lo, hi: np.clip((q - lo) / (hi - lo), 0, 1)[..., None]  # noqa: E731
     iris = iris * step(pupil * .94, pupil * 1.04) + .012 * (1 - step(pupil * .94, pupil * 1.04))
     ball = hexed(white) * (1 - np.array([.02, .16, .18]) * np.clip((q - 1.25) / .75, 0, 1)[..., None])
+    turn = np.where(q < 1, q * look, look + (q - 1) * (np.pi - look) / .96)  # how far from the middle of the look, and that by its two ways
+    high, side = (turn * v / np.maximum(q * .25, 1e-6) for v in (-y, x))
+    soft = lambda t, lo, hi: (u := np.clip((t - lo) / (hi - lo), 0, 1)) * u * (3 - 2 * u)  # noqa: E731
+    if nose:
+        red = (.62 * soft(side * nose, .72, 1.02))[..., None]
+        ball = ball * (1 - red) + np.array([.80, .50, .46]) * red
+    ball = ball * (1 - .22 * soft(np.abs(side), .55, 1.0))[..., None]
     im = iris * (1 - step(.95, 1.05)) + ball * step(.95, 1.05)
+    im = im * (1 - .50 * soft(high, .02, .46)[..., None] * (.90, 1, 1))
     return (np.clip(im, 0, 1) * 255 + .5).astype(np.uint8)[::-1]

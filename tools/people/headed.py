@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.sparse import coo_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
@@ -18,6 +18,7 @@ import wrap as W
 from body import OURS
 from people import Mesh, _find, material, picture
 
+BROWS = (([70, 63, 105, 66, 107], [46, 53, 52, 65, 55]), ([300, 293, 334, 296, 336], [276, 283, 282, 295, 285]))  # upper and lower edge
 LIPS_IN = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191]
 
 
@@ -186,15 +187,36 @@ class Headed:
         ratio = np.clip(look / np.median(S.looked_up(theirs, uv.reshape(-1, 2)[cheek]) / 255, 0), np.where(mix((of_rim < .2).astype(float))[:, None] > .5, .62, .35), 1.25)
         b = mix(bad)[:, None]
         col = col * (1 - b) + b * np.clip(mix(smooth) * ratio, 0, 1)
+        brows = [(face.at[a] + face.at[b]) / 2 for a, b in BROWS]
+        brows = [np.concatenate([[b[0] + (b[0] - b[1])], b]) for b in brows]  # its tail goes further than the detector's last point
+        # A brow stands before the skin, and what looks down of it a generator leaves pale: it is painted as one sees it from in front.
+        brow = np.min([from_line(Q, b) for b in brows], 0) / wide
+        k = mix(np.clip((.085 - brow) / .03, 0, 1) * (of_rim > .012))
+        if (k > .02).any():
+            mid_ = np.concatenate(brows).mean(0)
+            v = S.View([m], mid_, 1.25 * wide, size=1500, light=0)
+            on = np.nonzero(k > .02)[0]
+            px = v.pixels(X[on])
+            seen = np.stack([map_coordinates(v.picture[..., i].astype(float), [px[:, 1] - .5, px[:, 0] - .5], order=1, mode="nearest") for i in range(3)], 1) / 255
+            col[on] = col[on] * (1 - k[on, None]) + seen * k[on, None]
         # The edge of the lids, dark as lashes make it from a step away.
         over, under = (np.min([from_line(Q, rim[i]) for rim in rims.values()], 0) / wide for i in (slice(0, 25), slice(25, 50)))
         line = np.maximum(np.exp(-(over / .0085) ** 2), .38 * np.exp(-(under / .006) ** 2)) * (eyed(Q) < 1.5)
+        for c0, _ in B.balls(person.body.P).values():  # not on the lids' lining: a fold of it would show as a dark splinter
+            v_ = Q - OURS(c0)
+            line = line * np.where((np.linalg.norm(v_, axis=1) < .3 * wide) & (np.einsum("ni,ni->n", S.normals(Q, T), v_) < 0), 0, 1)
         col = col * (1 - edge_dark * mix(line)[:, None] * (1, 1.05, 1.08))
         out, k = np.stack([np.bincount(at, col[:, i], size * size) for i in range(3)], 1), np.bincount(at, minlength=size * size)
         out = (out / np.maximum(k, 1)[:, None]).reshape(size, size, 3)
         i, j = distance_transform_edt((k == 0).reshape(size, size), return_distances=False, return_indices=True)
         skin_picture = (np.clip(out[i, j], 0, 1) * 255 + .5).astype(np.uint8)
         # -- ours as a mesh
+        # A smile draws the cheeks back over the mouth's inside, which stays: at its corners that lies further in and deeper, or it comes out there.
+        corner = face.at[[61, 291]]
+        mid_, half = corner[:, 0].mean(), np.ptp(corner[:, 0]) / 2
+        x = Q[:, 0] - mid_
+        aside = np.clip((np.abs(x) / half - .66) / .34, 0, 1.5) * inner * np.clip((of_lips - .006) / .02, 0, 1)
+        Q = Q + np.stack([-.5 * np.sign(x) * np.maximum(np.abs(x) - .66 * half, 0) * (aside > 0) * np.minimum(aside * 4, 1), .035 * wide * aside, 0 * x], 1)
         DW = np.asarray(M @ D[used])
         kk = {k: np.asarray(M @ OURS(d[used])) for k, d in keys.items()}
         kk = {k: np.where(np.linalg.norm(d, axis=1, keepdims=True) > 1e-6, d, 0) for k, d in kk.items() if np.abs(d).max() > 1e-5}
@@ -227,9 +249,14 @@ class Headed:
         cut = (deep > 1.2) & (over < .008) & (dist < .12) & ~within | within & (dist < .045)
         cut |= (deep > 1.2) & (eyed(mid[idx], .015 * wide) < 1.15) & (dist < .12)
         cut |= (deep > 2) & ((of_lips[T[tq]] * sq).sum(1) < .05) & (over < .02) & (dist < .12)
+        over_brow = np.min([from_line(mid[idx], b) for b in brows], 0) / wide
+        cut |= (over_brow < .05) & (deep > .2) & (over < .035) & (over > np.where(deep > 1.2, -1, .001)) & (dist < .06) & ~within  # a modelled brow: ours is painted and moves
         dark = face.colours[FT[idx]].mean(1)
         dark = dark.mean(1) < .72 * np.median(face.colours[c.ravel()].mean(1)[(of_rim[:, None] > .1).repeat(3, 1).ravel() & (skinny[:, None] > .8).repeat(3, 1).ravel()])
+        cut |= (eyed(mid[idx], .02 * wide) < 1.6) & (deep > 1.2) & (over < .05) & (dist < .08)  # nothing of the generated lids stays before ours
         cut |= dark & (eyed(mid[idx], .02 * wide) < 1.35) & (dist < .12) & (deep > .5)  # painted and modelled lashes
+        # Hair over the forehead stays, or its edge is torn: it lies before our skin there.
+        cut &= ~((face.skin[FT[idx]].mean(1) < .35) & (mid[idx, 2] > np.concatenate(brows)[:, 2].max() + .03 * wide) & (over_brow > .07) & (over > -.002))
         for c0, r in B.balls(person.body.P).values():
             cut |= (np.linalg.norm(mid[idx] - OURS(c0), axis=1) < 1.05 * r * .1) & (deep > .5)
         self.gone = np.zeros(len(FT), bool)

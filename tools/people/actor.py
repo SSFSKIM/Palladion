@@ -19,7 +19,9 @@ from scipy.spatial import cKDTree
 
 import body as B
 import bound
+import finish
 import glb
+import hands
 import paint
 import play
 import seen as S
@@ -56,10 +58,17 @@ class Skeleton:
                 self.J[f"{name}.{s}"], self.thick[f"{name}.{s}"] = inside(xy[i, :2])
         for s in "LR":  # an ankle and a toe lie near the ground; a wrist in the arm, not in the coat behind it
             self.J[f"toes.{s}"][2] = low[2] + .02 * tall
-        hands = 0
+        found, self.hands, self.bare = 0, {}, {}
         for s in "LR":
             w, e = self.J[f"wrist.{s}"], self.J[f"lowerarm01.{s}"]
             along = (w - e) / np.linalg.norm(w - e)
+            f = self.hands[s] = hands.Found(m, w, e, tall)
+            if (got := hands.fingers(f)) is not None:
+                found += 1
+                for n, q in got.items():
+                    for k in range(4):
+                        self.J[f"finger{n}-{k + 1}.{s}"] = q[k]
+                continue
             c, wide = w + along * .055 * tall, .17 * tall
             best = None
             for turn in (0, 25 if s == "L" else -25, 60 if s == "L" else -60, -30 if s == "L" else 30):
@@ -78,14 +87,14 @@ class Skeleton:
                 if far < .06 and .02 < long < .09 and (best is None or far < best[0]):
                     best = far, X
             if best is not None:
-                hands += 1
+                found += 1
                 for n, (a, b_, c_) in FINGERS.items():
                     for k, i in zip((1, 2, 3), (a, b_, c_)):
                         self.J[f"finger{n}-{k}.{s}"] = best[1][i]
         # The trunk hangs between hips and shoulders.
         hip, top = (self.J["upperleg01.L"] + self.J["upperleg01.R"]) / 2, (self.J["upperarm01.L"] + self.J["upperarm01.R"]) / 2
         self.hip, self.top = hip, top
-        log(f"a body of {tall:.2f} m, shoulders {np.linalg.norm(self.J['upperarm01.L'] - self.J['upperarm01.R']):.2f} wide, {hands} hands found")
+        log(f"a body of {tall:.2f} m, shoulders {np.linalg.norm(self.J['upperarm01.L'] - self.J['upperarm01.R']):.2f} wide, {found} hands found")
 
 
 def turn_to(a, b):
@@ -145,6 +154,23 @@ def posed(person, sk, face_at):
         put(f"toes.{s}", A, sk.J[f"toes.{s}"])
         A = M[f"lowerarm01.{s}"][0]
         put(f"lowerarm02.{s}", A, A @ H[at[f"lowerarm02.{s}"]] + M[f"lowerarm01.{s}"][1])
+        if s in sk.bare:  # ours, as large as the generated one, as it hangs from our arm
+            f, w = sk.hands[s], H[at[f"wrist.{s}"]]
+            v = H[at[f"finger3-1.{s}"]] - w
+            v /= np.linalg.norm(v)
+            y = H[at[f"finger2-1.{s}"]] - H[at[f"finger5-1.{s}"]]
+            y = (y - y @ v * v) / np.linalg.norm(y - y @ v * v)
+            X = P[D[:, [i for n, i in at.items() if n.startswith(("wrist", "finger")) and n.endswith(s)]].sum(1) > .5] - w
+            far = 1.03 * (X @ v).max()
+            across = np.ptp(np.percentile(X[(X @ v > .35 * far) & (X @ v < .5 * far)] @ y, (3, 97)))
+            size = np.clip(f.far / far, .8 * long, 1.45 * long)
+            thick = np.clip(f.wide / (size * across), .9, 1.25)
+            U, _, Vt = np.linalg.svd(M[f"lowerarm01.{s}"][0])
+            put(f"wrist.{s}", U @ Vt @ (size * thick * np.eye(3) + size * (1 - thick) * np.outer(v, v)), sk.J[f"wrist.{s}"])
+            for n in FINGERS:
+                for i in (1, 2, 3):
+                    M[f"finger{n}-{i}.{s}"] = M[f"wrist.{s}"]
+            continue
         # The hand: by its knuckles where they were found.
         mine = [f"finger{n}-1.{s}" for n in (2, 3, 4, 5)]
         if mine[0] in sk.J:
@@ -152,7 +178,20 @@ def posed(person, sk, face_at):
             b = np.array([sk.J[n] for n in mine] + [sk.J[f"wrist.{s}"], sk.J[f"finger1-1.{s}"]])
             kh, Rh, th = W.similar(a, b, np.array([1, 1, 1, 1, 2, .7]))
             M[f"wrist.{s}"] = kh * Rh, th
-            for n in FINGERS:
+            traced = f"finger2-4.{s}" in sk.J
+            for n in FINGERS if traced else ():
+                for i in (1, 2, 3):
+                    b_, h = f"finger{n}-{i}.{s}", H[at[f"finger{n}-{i}.{s}"]]
+                    if i < 3:
+                        v = H[at[f"finger{n}-{i + 1}.{s}"]] - h
+                    else:  # to the finger's end
+                        v = h - H[at[f"finger{n}-2.{s}"]]
+                        v = v / np.linalg.norm(v)
+                        v = v * ((P[D[:, at[b_]] > .5] - h) @ v).max()
+                    u = sk.J[f"finger{n}-{i + 1}.{s}"] - sk.J[b_]
+                    q, e = np.linalg.norm(u) / np.linalg.norm(v), v / np.linalg.norm(v)
+                    put(b_, turn_to(kh * Rh @ v, u) @ Rh @ (kh * np.eye(3) + (q - kh) * np.outer(e, e)), sk.J[b_])
+            for n in () if traced else FINGERS:
                 for i in (1, 2, 3):
                     b_ = f"finger{n}-{i}.{s}"
                     put(b_, kh * Rh, sk.J[b_] if i == 1 and False else M[f"wrist.{s}"][0] @ H[at[b_]] + M[f"wrist.{s}"][1] if i == 1 else M[f"finger{n}-{i - 1}.{s}"][0] @ H[at[b_]] + M[f"finger{n}-{i - 1}.{s}"][1])
@@ -328,7 +367,7 @@ def shut(P, keys, balls, k):
         way, t = np.linalg.norm(line(D, up), axis=1), np.clip(share(P), 0, 1)
         w = np.clip(np.linalg.norm(D, axis=1) / np.interp(t, grid, np.maximum(way, .2 * way.max())), 0, 1) * near * (D[:, 2] < 0)
         for _ in range(3):
-            lack = line(P + D, low) - line(P + D, up) - np.outer(np.sin(np.pi * grid), (0, 0, .0003 * k))
+            lack = line(P + D, low) - line(P + D, up) - np.outer(np.sin(np.pi * grid), (0, 0, .0007 * k))
             D = D + w[:, None] * np.stack([np.interp(t, grid, lack[:, i]) for i in range(3)], 1)
 
         def clear(Y, least=np.where(skin, W.over_ball(), 1.0)):
@@ -370,10 +409,14 @@ def headed(face, numbers, iris=None, lashes=None, picture=None, log=print, **loo
     angle, pupil, tone = eyes_of(p, face, balls, iris, picture, log)
     p.eyes(**dict(dict(iris=np.clip(np.asarray(tone) * .85, 0, 1) if iris is None else iris, size=float(np.arcsin(min(np.sin(angle) * 1.06, .9))) - .60, pupil=pupil), **look))
     man = numbers.get("gender", .5) >= .5
-    if lashes or not man:
-        p.wear(lashes or "eyelashes01")
+    eye = np.mean([np.ptp((P[c] * w[..., None]).sum(1)[:, 0]) for c, w in (W.our_rims()[s][0] for s in "LR")]) / face.wide
+    if lashes:
+        p.wear(lashes)
+    else:
+        p.meshes["lashes"] = finish.lashes(P, keys, balls, man, drawn=eye > .225)
     p.wear("teeth_base").wear("tongue01")
-    h = Headed(p, face, edge_dark=.45 if man else .75, log=log)
+    p.meshes["teeth_row"] = finish.teeth(p.meshes["teeth_base"], W.size_of(P), drawn=eye > .225)
+    h = Headed(p, face, edge_dark=.40 if man else .55, log=log)
     rest = play.at_rest(P, balls, angle)
     log("at rest it has " + ", ".join(f"{a:.2f} of {k}" for k, a in rest.items() if k.endswith("Left")))
     return p, face, h, balls, put, plain, rest
@@ -400,6 +443,9 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     laid = OURS(p.body.P)
     names, ups, _, D = p.rig
     q = Person("one", **numbers)
+    flesh = np.median(W._lab(face.colours[face.skin > .9]), 0)
+    lab = W._lab(face_colours(M))
+    sk.bare = {s: c for s, f in sk.hands.items() if f.ok and (c := hands.bare(f, lab, flesh)) is not None}
     Q, joints = posed(q, sk, put)
     at = {n: i for i, n in enumerate(names)}
     DA = all_weights()
@@ -437,6 +483,9 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         return np.maximum((R - np.linalg.norm(X - base, axis=1)) / (.3 * half), (f - .5) / .3)
     log(f"head and body meet {R * 100:.0f} cm round the neck")
     HM = without(face.mesh, h.gone)
+    if locks is not None:
+        tone = np.median(W._lab(face.colours[locks > .9]), 0)
+        HM = finish.combed(HM, np.clip(1.8 - np.linalg.norm((W._lab(face_colours(HM)) - tone) / (30, 14, 14), axis=1), 0, 1), face.wide, face.mesh, log)
     fH = of_top(HM.P, of_head(HM.P))
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
     t = t * t * (3 - 2 * t)
@@ -450,9 +499,31 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     like = lambda m: np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - tone) / (30, 14, 14), axis=1), 0, 1) if tone is not None else np.zeros(len(m.P))  # noqa: E731
     more = bound.braids((HM, M), (like(HM), like(M)), face.at[152], face.at[[234, 454]].mean(0), height, log)
     bare = np.median(W._lab(h.face.pictures["skin"][::64, ::64].reshape(-1, 3) / 255.0), 0)
-    inside = bound.Inside(M, height)
+    inside, M0 = bound.Inside(M, height), M
+    fleshy = lambda m: np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - bare) / (40, 11, 11), axis=1), 0, 1)  # noqa: E731
+    M.W = {"#bones": np.zeros((len(M.P), 1)), "#hair": like(M), "#skin": fleshy(M), "#on": np.full(len(M.P), -1)}
+    told = np.zeros(len(M.P), int)
+    for s_ in "LR":
+        arm = bound.Arm(M, *bound.by_surface(M, Q, W.skin_triangles(), D, names, inside, ask=True), joints, s_)
+        if arm.grown:
+            M.W["#on"] = np.where(arm.on, 9, -1)
+            M, a, b = bound.cut_loose(M, arm.on, None, np.zeros(len(M.P)), 9, seam=arm.seam)
+            told = np.r_[told, np.zeros(len(M.P) - len(told), int)] + arm.told(M.P, M.W["#on"] == 9, height)
+            log(f"the {'left' if s_ == 'L' else 'right'} arm taken off the flank along {a} faces, {b} holes closed")
     for m in (M, HM):
-        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside), "#hair": like(m), "#skin": np.clip(1.6 - np.linalg.norm((W._lab(face_colours(m)) - bare) / (40, 11, 11), axis=1), 0, 1), "#on": np.full(len(m.P), -1)}
+        m.W = {"#bones": bound.by_surface(m, Q, W.skin_triangles(), D, names, inside, np.clip(told, -1, 1) if m is M else None), "#hair": like(m), "#skin": fleshy(m), "#on": np.full(len(m.P), -1)}
+        # Clothes at the neck stand on the shoulders: a collar, a tie, a helmet's ring don't stretch when the head goes up.
+        # What is of the chin's own colour there is a beard and goes with it.
+        lab_, chin = W._lab(face_colours(m)), face.at[152]
+        beard = np.median(lab_[np.argsort(np.linalg.norm(m.P - chin, axis=1))[:40]], 0)
+        cloth = (1 - m.W["#skin"]) * (1 - np.clip(m.W["#hair"] * 1.5, 0, 1)) * np.clip(np.linalg.norm((lab_ - beard) / (2.5, 1, 1), axis=1) / 10 - 1, 0, 1) * np.clip((chin[2] + .005 * height - m.P[:, 2]) / (.02 * height), 0, 1)
+        _, mean = bound._joined(m)
+        for _ in range(4):
+            cloth = .5 * cloth + .5 * (mean @ cloth)
+        necks = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
+        go = m.W["#bones"][:, necks] * (.9 * cloth)[:, None]
+        m.W["#bones"][:, necks] -= go
+        m.W["#bones"][:, at["spine01"]] += go.sum(1)
         for j, b in enumerate(more):
             m.W["#on"][b.of(m, m.W["#hair"])] = j
     k = (t * ok)[:, None]
@@ -463,8 +534,14 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         HM, *a = bound.cut_loose(HM, HM.W["#on"] == j, b, HM.W["#hair"], j, top)
         M, *c = bound.cut_loose(M, M.W["#on"] == j, b, M.W["#hair"], j, top)
         log(f"the {b.side} braid taken off along {a[0] + c[0]} faces, {a[1] + c[1]} holes closed")
+    ours, off = {}, np.zeros(len(M.P), bool)
+    old = {0: "young", 1: "middleage", 2: "old"}[int(numbers.get("age", 30) > 42) + int(numbers.get("age", 30) > 62)] + "_caucasian_" + ("male" if numbers.get("gender", .5) >= .5 else "female")
+    for s, tone_ in sk.bare.items():
+        one = ours[f"hand.{s}"] = hands.Ours(Q, DA, names, s, joints, sk.hands[s], M0, lab, paint.rgb(.6 * tone_ + .4 * flesh), old)
+        off[:len(M0.P)] |= one.gone
+        log(f"{'left' if s == 'L' else 'right'} hand: ours, {'out of a sleeve' if one.sleeve else 'on a bare arm'}, for {one.gone.sum()} points")
     fH, fM = of_top(HM.P, of_head(HM.P)), of_top(M.P, of_head(M.P))
-    HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < 0), 60), pieces(without(M, fM[M.F[:, :3]].min(1) > .06), 60)
+    HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < 0), 60), pieces(without(M, (fM[M.F[:, :3]].min(1) > .06) | off[M.F].any(1)), 60)
     keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
     for m, kk in ((HM, keys), (body, {})):
         on, bones = m.W["#on"], m.W["#bones"] * (m.W["#on"] < 0)[:, None]
@@ -488,9 +565,12 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     for m, (hair, skin) in zip((HM, body), likes):
         paint.stuffs(m, skin, hair)
     paint.skin_of_face(h.face, face)
+    for m in (h.face, *(v.mesh for v in ours.values())):
+        m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)
+    p.flesh = face.wide / .145
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
-    return p, {"face": h.face, "head": HM, "figure": body, **p.meshes}, sk, face
+    return p, {"face": h.face, "head": HM, "figure": body, **{k: v.mesh for k, v in ours.items()}, **p.meshes}, sk, face
 
 
 def shaped(m, **by):
@@ -520,7 +600,7 @@ def main():
     write_figure(a.out, meshes, names, ups, OURS(heads))
     surface = np.concatenate([meshes[k].P for k in ("face", "head", "figure")])
     p.name = a.out.name
-    (a.out / f"{a.out.name}.card.toml").write_text(p.card(surface, inside=["teeth_base", "tongue01"]))
+    (a.out / f"{a.out.name}.card.toml").write_text(p.card(surface, inside=["teeth_base", "teeth_row", "tongue01"]))
     say("written", a.out)
     np.savez(a.out / "joints.npz", names=names, at=OURS(heads), up=[-1 if u is None else u for u in ups])
 

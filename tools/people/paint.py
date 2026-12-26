@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image
 from scipy.cluster.vq import kmeans2
 from scipy.ndimage import distance_transform_edt, map_coordinates
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from palladion.figures.draft import _pieces
@@ -125,6 +126,17 @@ def hair(m, P, face, log=print):
     lab = W._lab(face.colours)
     if share > .5:
         return None
+    # A forehead is no gap between locks: what is bare as widely as it, and hangs together with it, stays skin; a parting or a thin place doesn't.
+    open_ = bare > .5
+    deep = np.zeros(len(m.P))
+    if (~open_).any():
+        deep = cKDTree(m.P[~open_]).query(m.P)[0]
+    core = np.nonzero(open_ & (deep > .055 * face.wide))[0]
+    A = S.joined(m)
+    _, of = connected_components(A[core][:, core], directed=False)
+    if len(core):
+        brow_ = core[of == of[np.linalg.norm(m.P[core] - face.at[151], axis=1).argmin()]]
+        bare = bare * np.clip(cKDTree(m.P[brow_]).query(m.P)[0] / (.02 * face.wide) - 3.4, 0, 1)
     mids, n = kmeans2(lab[on & (bare < .1)], 4, minit="++", seed=1)
     of = np.bincount(n)
     tone = mids[of.argmax()]
@@ -151,7 +163,7 @@ def paint(m, share, colour, flat=False):
     m.pictures = {**m.pictures, m.look["picture"]: im}
 
 
-def rough(m, value, size=1024):
+def rough(m, value, size=1024, name="rough"):
     """How rough a mesh is, told at each point, as a picture beside its colours."""
     T, uv = S.triangles(m)
     V = np.concatenate([uv * size, np.ones((*uv.shape[:2], 1))], 2).reshape(-1, 3)
@@ -159,13 +171,14 @@ def rough(m, value, size=1024):
     k = np.bincount(at, minlength=size * size)
     out = np.bincount(at, (value[T[t]] * sh).sum(1), size * size) / np.maximum(k, 1)
     i, j = distance_transform_edt((k == 0).reshape(size, size), return_distances=False, return_indices=True)
-    m.pictures = {**m.pictures, "rough": np.clip(out.reshape(size, size)[i, j] * 255 + .5, 1, 255).astype(np.uint8)}
+    m.pictures = {**m.pictures, name: np.clip(out.reshape(size, size)[i, j] * 255 + .5, 1 if name == "rough" else 0, 255).astype(np.uint8)}
 
 
 def stuffs(m, skin, hair):
-    """Hair shines, skin a little, cloth hardly: by how much of either each point is."""
+    """Hair shines, skin a little, cloth hardly: by how much of either each point is; and which of it is skin, for the light that goes into that."""
     h, s = np.clip(hair, 0, 1), np.clip(skin, 0, 1) * (1 - np.clip(hair, 0, 1))
     rough(m, .40 * h + .50 * s + .74 * (1 - h - s))
+    rough(m, s, name="flesh")  # where light goes into it, not cloth or hair
 
 
 def skin_of_face(m, face):

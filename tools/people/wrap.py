@@ -454,16 +454,17 @@ def set_back(P, keys, log=print):
     c, s = our_landmarks()
     lips = (P[c[LIPS]] * s[LIPS][..., None]).sum(1)
     low, high = lips.min(0), lips.max(0)
-    for names in ((), ("mouthSmileLeft", "mouthSmileRight"), ("mouthFrownLeft", "mouthFrownRight"), ("mouthStretchLeft", "mouthStretchRight"), ("mouthRollLower", "mouthRollUpper"), ("mouthPressLeft", "mouthPressRight"), ("mouthShrugLower",)):
-        Q = P + sum((OURS(keys[n]) for n in names), np.zeros_like(P))
+    whole = np.unique(np.concatenate([teeth, np.unique(g["helper-tongue"][..., 0]), bag]))
+    T = T[~_inside()[T].any(1)]  # the skin that is seen, not the pouch round them
+    for names in ((), ("mouthSmileLeft", "mouthSmileRight"), ("mouthFrownLeft", "mouthFrownRight"), ("mouthStretchLeft", "mouthStretchRight"), ("mouthRollLower", "mouthRollUpper"), ("mouthPressLeft", "mouthPressRight"), ("mouthShrugLower",), ("mouthSmileLeft", "mouthSmileRight", "jawOpen")):
+        Q = P + sum(((.3 if n == "jawOpen" else 1) * OURS(keys[n]) for n in names), np.zeros_like(P))
         N = S.normals(Q, skin_triangles())
         X = Q[teeth]
         cc, ss = nearest(Q, T, X)
         n = (N[cc] * ss[..., None]).sum(1)
         out = np.einsum("ni,ni->n", X - (Q[cc] * ss[..., None]).sum(1), n) / np.maximum(-n[:, 1], .5)
         most = max(most, float(np.percentile(out[n[:, 1] < -.3], 99)) + .0012 * k)
-    most = min(most, .005 * k)
-    whole = np.unique(np.concatenate([teeth, np.unique(g["helper-tongue"][..., 0]), bag]))
+    most = min(most, .006 * k)
     P[whole] += (0, most, 0)
     log(f"the teeth stand {most * 1000:.1f} mm further back than a man's")
     return P

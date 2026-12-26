@@ -13,6 +13,7 @@ model, which is how the head and the figure come to be the same person.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import time
 import tomllib
@@ -22,6 +23,9 @@ from comfy import ROOT, Comfy, Graph
 
 HERE = Path(__file__).resolve().parent
 SUBJECTS = tomllib.loads((HERE / "subjects.toml").read_text())
+if own := os.environ.get("SUBJECTS"):  # an author's file: subjects of its own, with the sentences and styles of ours
+    own = tomllib.loads(Path(own).read_text())
+    SUBJECTS = {**SUBJECTS, "styles": SUBJECTS["styles"] | own.pop("styles", {}), "subject": own}
 SIZE = {"person": (896, 1536), "bust": (1024, 1024), "animal": (1280, 1024), "thing": (1280, 1024)}
 
 
