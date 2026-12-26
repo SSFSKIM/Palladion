@@ -110,6 +110,8 @@ And the stills, percent of the pixels off by more than 4, 8 and 16 codes:
 - The card failed once while these ran, most likely by this branch's own loop check of #1019 beside them. A second run with the next build gave today's rows to the last digit, `hub_gear`'s and nearly the others' for the trial.
 - **Tried and left out:** a slope that is only steep, told by the sixteen places about a pixel lying on a line, read in place of asked. It saved 1.7 ms of own rays in `gearbox`, .2 or less elsewhere, cost .8 to 1 ms in the joins, and `gearbox` swung in 165 tiles in place of 113.
 
+Over 24 frames of `forces` (36 to 59, both cures, limit .06), by the brightness of large tiles, against 128 rays, today's 4K / trial: tiles of 24 pixels that swing by more than .34 codes (rms) 49 / 73 of 14,400, and by more than .9 none / none; of 48 pixels none / none, the worst peak to peak .99 / 1.11 codes. `container_port` 2708 to 2731 has today's side alone (155 of 14,400 at 24 pixels, none at 48): the trial's frames asked for more room and the tool that draws them could not make a frame again; mended.
+
 ### Times
 
 The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames, ms:
@@ -190,7 +192,7 @@ By 1 the estimate becomes: materials at every pixel as now (7.7, or 3.8 once the
 
 ## 6. Next
 
-1. The pictures and times with cure 2; then 48 frames of `forces` from 36 and `container_port` from 2708 by 3d-light's measure.
+1. `container_port` from 2708 again.
 2. Section 5 as a trial on the 52nd's joined head, light first, with those who own the files.
 3. Whole films at 1080p and 4K by pass on that head, all eight, packages built from the same tree.
 4. Textures at 4K: where the light is smooth but the material has detail, only the material is asked.
