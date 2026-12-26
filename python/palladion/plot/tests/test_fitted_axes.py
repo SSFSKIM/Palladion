@@ -210,7 +210,7 @@ def test_numbers_are_written_as_their_values_need() -> None:
         return written(P.Axes(terms, (0, 1), within=Area(-6, -3, 6, 3), numbers=(True, False), **kw).x_axis)
 
     assert xs(2000, 2020, 10) == ["2000", "2010", "2020"]
-    assert xs(0, 40000, 20000) == ["0", "20,000", "40,000"]
+    assert xs(0, 40000, 20000) == ["0", "20{,}000", "40{,}000"]  # as TeX sets a comma between figures
     assert xs(0, .5, .25) == ["0.00", "0.25", "0.50"]
     assert xs(1.5, 4.5, 1) == ["1.5", "2.5", "3.5", "4.5"]
     assert xs(0, 6e-7, 3e-7) == ["0", r"3\times 10^{-7}", r"6\times 10^{-7}"]

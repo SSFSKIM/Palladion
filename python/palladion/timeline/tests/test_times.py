@@ -329,7 +329,9 @@ def _plays(*items):
     (_plays(lambda a, b: (x := _on(a), y := _on(b), P.Parallel(x.at(y.end), y.at(x.end)))[-1]), "wait for each other"),
     (_plays(lambda a, b: P.Sequential(P.LaggedStart(_on(a), P.Succession(_on(b)), lag_ratio=.4).until(.3, late=1),
                                       P.Wait(.1).delay(-.9))), r"delay\(-0\.9\) would start"),
-    (_plays(lambda a, b: _on(a).until(3)), r"'a'\.until\(3\) ends 2\.5 s too early\..*Hold")])
+    (_plays(lambda a, b: _on(a).until(3)), r"'a'\.until\(3\) ends 2\.5 s too early\..*run_time=\(0\.5, 3\).*Hold"),
+    (_plays(lambda a, b: _on(a, (1, 2)).until(5)), r"'a'\.until\(5\) .*run_time=\(1, 5\)"),
+    (_plays(lambda a, b: P.Sequential(_on(a), _on(b)).until(3)), r"Let what is in it last 2 s longer")])
 def test_a_moment_that_is_never_met_is_refused_in_a_line(play, said):
     s, a, b = _scene(*"ab")
     with pytest.raises(DiagnosticError, match=said) as e:

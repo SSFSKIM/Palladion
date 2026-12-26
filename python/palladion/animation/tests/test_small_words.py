@@ -204,3 +204,194 @@ def film(pld_ir, tmp_path, seed: int) -> None:
 @pytest.mark.parametrize("seed", range(24))
 def test_a_random_film_shows_what_its_script_says(pld_ir, tmp_path, seed) -> None:
     film(pld_ir, tmp_path, seed)
+
+
+# -- `a.become(b, match_center=True)`: at a line and as an animation ------------------------------------
+A, B = [(0, 0, 0), (2, 0, 0), (0, 1, 0)], [(3, 2, 0), (4, 2, 0), (4, 4, 0)]
+
+
+def poly(points, **kw) -> P.Polygon:
+    return P.Polygon(*points, **kw)
+
+
+def flat(points) -> np.ndarray:
+    return np.array(points, float)[:, :2]
+
+
+def about(points, at) -> np.ndarray:
+    return flat(points) - middle(flat(points)) + at
+
+
+def shown(ev, key, f) -> np.ndarray:
+    return ev.points(key, f)[::4, :2]
+
+
+def test_a_thing_becomes_another_where_it_stands(pld_ir, tmp_path) -> None:
+    s, a = P.Scene(fps=10), poly(A, key="a")
+    s.add(a)
+    s.play(a.animate(rate_func=R.linear).become(poly(B), match_center=True))
+    plain = poly(A).become(poly(B), match_center=True)
+    np.testing.assert_allclose(a.get_vertices(), plain.get_vertices(), atol=1e-9)
+    s.wait(.2)
+    ev, here = Evaluated(pld_ir, s, tmp_path), middle(flat(A))
+    for f in range(11):
+        np.testing.assert_allclose(shown(ev, "a", f), (1 - f / 10) * flat(A) + f / 10 * about(B, here), atol=1e-6, err_msg=str(f))
+
+
+def test_wherever_it_goes_meanwhile(pld_ir, tmp_path) -> None:
+    """A move that begins with it, one that begins later and holds what holds it, and a turn."""
+    s, a = P.Scene(fps=10), poly(A, key="a")
+    g = P.VGroup(a, poly(A).shift(3 * P.LEFT))
+    s.add(g)
+    turn_it = a.animate(rate_func=R.linear).become(poly(B), match_center=True)
+    s.play(turn_it, a.animate(rate_func=R.linear).shift(2 * P.RIGHT), g.animate(rate_func=R.linear, run_time=.5).shift(P.UP).delay(.5))
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in range(11):
+        at = middle(flat(A)) + (2 * f / 10, max(0, f - 5) / 5)
+        np.testing.assert_allclose(shown(ev, "a", f), (1 - f / 10) * about(A, at) + f / 10 * about(B, at), atol=1e-6, err_msg=str(f))
+
+
+def test_in_a_group_that_was_placed_sized_and_turned(pld_ir, tmp_path) -> None:
+    def film(motion):
+        s, a = P.Scene(fps=10), poly(A, key="a")
+        g = P.VGroup(a, P.Square()).scale(.5).rotate(1).shift(P.UP)
+        s.add(g)
+        s.play(g.animate.shift(P.LEFT).scale(2))
+        if motion:
+            s.play(a.animate.become(poly(B), match_center=True))
+        else:
+            a.become(poly(B), match_center=True)
+            s.wait(1)
+        s.wait(.2)
+        (tmp_path / str(motion)).mkdir()
+        return shown(Evaluated(pld_ir, s, tmp_path / str(motion)), "a", 21), middle(flat(poly(A).get_vertices())), a
+
+    (played, _, a), (placed, _, b) = film(True), film(False)
+    np.testing.assert_allclose(played, placed, atol=1e-6)
+    np.testing.assert_allclose(a.get_vertices(), b.get_vertices(), atol=1e-9)
+    np.testing.assert_allclose(played - middle(played), about(B, (0, 0)), atol=1e-6)  # as large as `b` is
+
+
+def test_parts_that_go_one_after_another_arrive_about_the_middle_of_the_whole(pld_ir, tmp_path) -> None:
+    s = P.Scene(fps=10)
+    g = P.VGroup(poly(A, key="a"), poly(A, key="b").shift(3 * P.RIGHT))
+    to = P.VGroup(poly(B), poly(B).shift(P.DOWN))
+    at, want = g.get_center()[:2], np.concatenate([flat(B), flat(B) - (0, 1)])
+    s.add(g)
+    s.play(g.animate(lag_ratio=1, rate_func=R.linear).become(to, match_center=True))
+    s.wait(.2)
+    ev, want = Evaluated(pld_ir, s, tmp_path), about(np.c_[want, np.zeros(6)], at)
+    np.testing.assert_allclose(shown(ev, "a", 5), want[:3], atol=1e-6)
+    np.testing.assert_allclose(shown(ev, "b", 5), flat(A) + (3, 0), atol=1e-6)
+    np.testing.assert_allclose(shown(ev, "b", 10), want[3:], atol=1e-6)
+
+
+def test_a_group_sized_between_two_changes_of_shape_at_one_line(pld_ir, tmp_path) -> None:
+    """What the second one passes over is what the group's box has in it."""
+    s, a = P.Scene(fps=10), poly(A, key="a")
+    g = P.VGroup(a, poly(A, key="b").shift(3 * P.LEFT))
+    s.add(g)
+    s.wait(.2)
+    a.become(poly(B))
+    g.scale(2)
+    s.play(P.Transform(a, poly(A), run_time=.2))
+    s.wait(.2)
+    whole = np.concatenate([flat(B), flat(A) - (3, 0)])
+    want = middle(whole) + 2 * (whole - middle(whole))
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(shown(ev, "a", 2), want[:3], atol=1e-6)
+    np.testing.assert_allclose(shown(ev, "b", 2), want[3:], atol=1e-6)
+
+
+# -- `P.GrowFromEdge(things, P.DOWN, stretch=True)` ------------------------------------------------------
+def bars() -> P.VGroup:
+    return P.VGroup(*[P.Rectangle(width=.6, height=1 + k, key=f"bar{k}").move_to((k, k / 2, 0)) for k in range(3)])
+
+
+@pytest.mark.parametrize("lag", [0, .5, 1])
+def test_bars_rise_each_from_its_own_edge_at_their_full_width(pld_ir, tmp_path, lag) -> None:
+    s, g = P.Scene(fps=10), bars()
+    s.play(P.GrowFromEdge(g, P.DOWN, stretch=True, lag_ratio=lag, rate_func=R.linear))
+    s.wait(.2)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for f in range(11):
+        for k, bar in enumerate(bars()):
+            p = min(max(f / 10 * (1 + 2 * lag) - lag * k, 0), 1)
+            want = flat(bar.get_vertices())
+            want[:, 1] = -.5 + p * (want[:, 1] + .5)
+            np.testing.assert_allclose(shown(ev, f"bar{k}", f), want, atol=1e-6, err_msg=f"{k} at {f}")
+
+
+def test_a_solid_rises_from_the_ground_and_a_text_letter_by_letter() -> None:
+    s = P.Scene(fps=10)
+    s.play(P.GrowFromEdge(P.Box(1, 2, 3), P.IN, stretch=True), P.GrowFromEdge(P.Text("words"), P.DOWN, stretch=True, lag_ratio=.3))
+    s.to_wire()
+
+
+def test_an_edge_to_rise_from_is_a_direction() -> None:
+    with pytest.raises(ValueError, match="P.DOWN"):
+        P.GrowFromEdge(P.Square(), P.ORIGIN, stretch=True)
+
+
+# -- a share of an action's way ---------------------------------------------------------------------------
+def begins(pld_ir, tmp_path, make, **kw) -> int:
+    """The frame before the first one that shows `b` elsewhere."""
+    s = P.Scene(fps=10)
+    a, b = poly(A, key="a"), poly(A, key="b")
+    s.add(a, b)
+    s.play(*make(a, lambda at: b.animate(rate_func=R.linear).shift(P.RIGHT).at(at)), **kw)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    return next(f for f in range(len(ev.frames)) if abs(ev.points("b", f)[0][0]) > 1e-9) - 1
+
+
+def _share(k, plus=0.):
+    def make(a, b):
+        walk = a.animate(run_time=6).shift(P.UP)
+        return walk, b(walk.start + k * (walk.end - walk.start) + plus)
+    return make
+
+
+def _in_a_row(a, b):
+    walk = P.Sequential(a.animate(run_time=2).shift(P.UP), a.animate.shift(P.UP).delay(1))
+    return walk, b(walk.end - (walk.end - walk.start) / 4)
+
+
+def _lagged(a, b):
+    walk = P.LaggedStart(P.FadeIn(P.Dot()), P.FadeIn(P.Dot()), lag_ratio=1)
+    return walk, b(walk.start + .5 * (walk.end - walk.start))
+
+
+@pytest.mark.parametrize("make, kw, first", [
+    (_share(.3), {}, 18), (_share(.5, .2), {}, 32), (_share(0), {}, 0), (_share(1), {}, 60), (_share(.5), {"run_time": 2}, 10),
+    (_in_a_row, {}, 30), (_lagged, {}, 10)], ids=["a share", "and more", "none", "all", "the play's own time", "in a row", "lagged"])
+def test_an_animation_begins_a_share_of_the_way_into_another(pld_ir, tmp_path, make, kw, first) -> None:
+    assert begins(pld_ir, tmp_path, make, **kw) == first
+
+
+def test_a_share_needs_a_length_that_is_a_number_and_one_animation_s_own() -> None:
+    s, a, b = P.Scene(fps=10), P.Square(), P.Square()
+    walk, other = a.animate(run_time=(1, 3)).shift(P.UP), a.animate.shift(P.UP).delay(3)
+    with pytest.raises(ValueError, match="run_time"):
+        s.play(walk, b.animate.shift(P.UP).at(walk.start + .5 * (walk.end - walk.start)))
+        s.to_wire()
+    with pytest.raises((TypeError, ValueError)):
+        s.play(walk, other, b.animate.shift(P.UP).at(walk.start + .5 * (other.end - walk.start)))
+        s.to_wire()
+
+
+# -- two bends of one thing at a time -----------------------------------------------------------------------
+@pytest.mark.parametrize("gap", [0, .5])
+def test_two_waves_through_one_thing_at_a_time_are_said_at_their_line(gap) -> None:
+    s, q = P.Scene(fps=10), P.Square()
+    s.add(q)
+    s.play(P.ApplyWave(q), P.ApplyWave(q, direction=P.RIGHT).delay(gap))
+    with pytest.raises(NotImplementedError, match="(?s)ApplyWave.*test_small_words.py"):
+        s.to_wire()
+
+
+def test_one_wave_after_the_other_is_fine() -> None:
+    s, q = P.Scene(fps=10), P.Square()
+    s.add(q)
+    s.play(P.ApplyWave(q), P.ApplyWave(q).delay(2))
+    s.to_wire()

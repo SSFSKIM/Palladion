@@ -240,20 +240,15 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
 
 
 def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
-    """`become`'s rows name what to write instead, and each remedy, applied as worded, builds: `dst` in `mob`'s
-    place before the first play, `mob.become(other)` after one, `Do(mob.become, other)` in a timeline, and for a
-    chain `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
-    from palladion import Do, FadeOut, ReplacementTransform, Sequential, Square, Wait
-    from palladion import rate as R
+    """`become`'s row names what to write instead, and each remedy, applied as worded, builds: `dst` in `mob`'s
+    place before the first play, `mob.become(other)` after one, and `Do(mob.become, other)` in a timeline. As
+    `.animate.become(other)` it is an animation, whose name goes on being `mob`'s."""
+    from palladion import Do, FadeOut, Sequential, Square, Wait
 
     mob, other = Square(), Square().shift((2, 0, 0))
     _raises(lambda: mob.become(other), "`mob.become(other)` is as Manim's", "`Do(mob.become, other)`", "other.copy()")
-    _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, dst, run_time=..., rate_func=...)` where "
-            "the chain was", "`dst = other.copy().shift(RIGHT)`")
     for r in ROWS:
-        if r.name == "become" and r.receiver == "animate":
-            assert "become" not in r.form, r
-        elif r.name in ("restore", "save_state", "match_points", "generate_target"):
+        if r.name in ("restore", "save_state", "match_points", "generate_target"):
             assert "become" not in r.form, r  # the shared rows lose only the become clause
     s = Scene()  # before the timeline: `dst` in `mob`'s place
     dst = other
@@ -273,11 +268,12 @@ def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
     s.add(mob)
     s.timeline = Sequential(Wait(1), Do(mob.become, other), Wait(1))
     s.to_wire()
-    mob, other = Square(), Square().shift((2, 0, 0))  # the chain's form: its later calls on `dst` first
-    dst = other.copy().shift((1, 0, 0))
+    mob = Square()
     s = Scene()
     s.add(mob)
-    s.timeline = Sequential(ReplacementTransform(mob, dst, run_time=2, rate_func=R.linear), FadeOut(dst))
+    s.play(mob.animate(run_time=2).become(other))
+    assert mob.get_center()[0] == 2
+    s.play(FadeOut(mob))
     s.to_wire()
 
 
