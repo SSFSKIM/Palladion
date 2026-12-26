@@ -61,6 +61,10 @@ struct Print : IPaintedSurface {
     static const uint reads = kReadsUv;
     static const uint lamps = 0u;
     static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        // Gradients run along the tile, not screen axes. A small tile and a turned
+        // one disagree with the projected pixel footprint in both size and direction.
+        if (abs(at.ownX.x * .4 - at.uvX.x) > .001 || abs(at.ownY.y * .6 - at.uvY.y) > .001 ||
+            abs(at.ownX.y) + abs(at.ownY.x) > .002 || any(at.normalX != 0.0) || any(at.normalY != 0.0)) return shown(float3(1.0, 0.0, 1.0));
         return shown(float3(at.own.x + p.ink.x, at.own.y + p.ink.y, at.uv.x + 4.0 * at.uv.y)).withOpacity(p.share);
     }
 };

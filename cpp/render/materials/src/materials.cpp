@@ -155,7 +155,7 @@ struct MergePush {
 static_assert(sizeof(MergePush) == view3d::shaders::push::merge_places::g::size && sizeof(MergePush) == view3d::shaders::push::merge_through::g::size);
 constexpr Bytes slots_for(Bytes places) { return std::bit_ceil(2 * places); }
 constexpr Bytes places_bytes(Bytes places) { return sizeof(shadows::LightPlacesHead) + places * sizeof(shadows::LightPlace) + 2 * sizeof(U) * slots_for(places); }
-// cpp/shaderc/src/wrapper.cpp's, for painted_surface.v3, and for surface_material.v2.
+// cpp/shaderc/src/wrapper.cpp's, for painted_kernel() and surface_kernel().
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
 };

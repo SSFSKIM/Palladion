@@ -117,6 +117,14 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
+// On a flat tile the normal is constant. In its place keep the changes in
+// position along the two axes of a texel. The normal occupies only 28 bits.
+static const uint kTileFootprint = 1u << 31;
+public void tileFootprint(uint* to, float3 x, float3 y) {
+    to[8] |= kTileFootprint;
+    to[10] = halves(x.x, x.y), to[11] = halves(x.z, y.x), to[12] = halves(y.y, y.z);
+}
+
 // A point that was never written, held to as many bits as one that was. `none` is 0, and no compiler knows it: where the two
 // halves of a pair of words are seen to undo each other a driver leaves both out, and the numbers keep bits that they lose elsewhere.
 float2 heldHalves(float a, float b, uint none) { return fromHalves(halves(a, b) ^ none); }
@@ -180,7 +188,13 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
     if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
     if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
-    return completed(at, *view, look);
+    at = completed(at, *view, look);
+    if ((from[8] & kTileFootprint) != 0u) {
+        at.positionX = at.normalX, at.positionY = at.normalY;
+        at.normalX = at.normalY = 0.0;
+        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    }
+    return at;
 }
 
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------
@@ -229,7 +243,8 @@ public void writeArrivingShare(uint* l, Amount arrives) {
 public struct MaterialNormals { public float3 normal, x, y; };
 public MaterialNormals fromMaterialNormals(uint* point) {
     const float2 a = fromHalves(point[10]), b = fromHalves(point[11]), c = fromHalves(point[12]);
-    const MaterialNormals n = { fromOctahedral(point[9]), float3(a, b.x), float3(b.y, c) };
+    const bool flat = (point[8] & kTileFootprint) != 0u;
+    const MaterialNormals n = { fromOctahedral(point[9]), flat ? float3(0) : float3(a, b.x), flat ? float3(0) : float3(b.y, c) };
     return n;
 }
 public Arriving nothingArrives() {

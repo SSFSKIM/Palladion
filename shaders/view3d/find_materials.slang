@@ -116,6 +116,7 @@ void writeTile(uint* to, uint index, uint look, uint reads, uint own) {
         p.uv2X = step.x * shape.uv[1][1], p.uv2Y = step.y * shape.uv[1][2];
     }
     writeMaterialPoint(to, reads, kOfRest | index, g.tables[4] + i, p);
+    tileFootprint(to, step.x * t.across, step.y * t.up);
     const PaintedAsk ask = { int2(0), 0u, kNone };
     writePaintedAsk(to + own, ask);
 }

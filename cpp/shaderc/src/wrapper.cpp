@@ -356,7 +356,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return surface_kernel();  // found_points.slang's and material_points.slang's layout
-  if (p == kPainted) return "painted_surface.v3";
+  if (p == kPainted) return painted_kernel();
   if (p == kAlongRay) return "along_ray.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";
