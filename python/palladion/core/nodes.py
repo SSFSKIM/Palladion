@@ -2179,6 +2179,7 @@ class ClearBody:
     ior: float = 1.5     # glass; air is 1, a bubble in another
     depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
     thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
 
 
 class Surface(Node):
@@ -2555,7 +2556,7 @@ class Density(Node):
     KIND = fb.NodeKind.Density
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength = Prop(P.Strength, 1)
-    maps, color_by, shader = (), None, None  # what else a surface's colour may come from
+    maps, color_by, shader, clear = (), None, None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
                  height: float | None = None, color=None, **kw):

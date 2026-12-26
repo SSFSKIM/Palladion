@@ -12,10 +12,13 @@ from palladion import files
 from palladion.core import Group, ImagePaint, PaintUse, Surface
 from palladion.core.nodes import SurfaceMap
 from palladion.expr import call_site
+from palladion.mobject.frame import quaternion_matrix
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .clear import Clear, ClearParts, clear_of, encoded, make_clear
+from .closing import closed, thickness
 from .motion import ModelMotion
 from .solids import _Closed
 
@@ -23,7 +26,10 @@ from .solids import _Closed
 _LACKS = ("textures", "KTX2 textures", "a third set of texture coordinates", "vertex colors", "points", "lines", "unlit materials", "specular-glossiness materials", "specular",
           *(x.replace("_", " ") for x in gltf._LAYERS))
 _HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved",
-         "hidden parts": "which `.set_opacity(1)` shows"}
+         "hidden parts": "which `.set_opacity(1)` shows",
+         "partly clear materials": "drawn as wholly clear", "slightly clear materials": "drawn as matte",
+         "images and light of their own on clear materials": "whose mean colour and roughness stand for them",
+         "open clear parts": "drawn as thin sheets, since a body that light bends in is closed"}
 
 
 # What a motion moves that is not drawn moving yet.
@@ -136,15 +142,34 @@ class ModelSurface(_Named, _Closed):
     material: str | None = None
     _hidden = False  # in the file, by itself or by what it hangs from
 
+    def _called(self) -> str:
+        return f"the model's part {self._name!r}"
 
-class ModelPart(_Named, Owner):
+
+class ModelPart(ClearParts, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
     def _has_own_points(self) -> bool:
         return False
 
 
-def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
+def _wear_inside(node, m: gltf.Material, called: str, over: np.ndarray, left: dict) -> None:
+    """Makes `node` clear as its file says. What its light has become is stated for the way through the body itself, in place of so
+    many metres of the file, so that a model made larger keeps its look, as a named one does. `over`: its size and turn in the file."""
+    i, tint = m.inside, m.color
+    thin = not i.thick
+    if not thin and (closed(node.mesh).open or not closed(node.mesh).thickness):
+        thin = True
+        found = left.setdefault("open clear parts", [])
+        if called not in found:
+            found.append(called)
+    if i.after < np.inf:
+        share = (i.thick if thin else thickness(closed(node.mesh).mesh, over)) / i.after
+        tint = tuple(c * max(a, 1e-30) ** share for c, a in zip(tint, i.tint))
+    make_clear(node, called, Clear(ior=i.ior, tint=encoded([max(c, 1e-30) for c in tint]), roughness=m.roughness, thin=thin))
+
+
+def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool, over: np.ndarray, left: dict) -> ModelSurface:
     m = piece.material
     uvs, uvs2, tangents = piece.skin
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
@@ -162,6 +187,8 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
         if image.kind == "color" and m.cut:
             node.maps += (SurfaceMap("cut", PaintUse(laid[same], image.place), image.uv_set),)
             node.cut = m.cut
+    if m.inside is not None:
+        _wear_inside(node, m, name, over, left)
     made = ModelSurface(node)
     made._name, made.material, made._hidden = name, m.name or None, hidden
     return made
@@ -182,17 +209,18 @@ def _keys(names) -> list:
     return out
 
 
-def _made(part: gltf.Part, key: str, found: dict, hidden: bool = False):
+def _made(part: gltf.Part, key: str, found: dict, left: dict, hidden: bool = False, over: np.ndarray | None = None):
     hidden = hidden or not part.shown
+    over = (np.identity(3) if over is None else over) @ (quaternion_matrix(part.rotation) * np.array(part.scale))
     name = part.name or f"node {part.number}"
     if len(part.pieces) == 1 and not part.children:
-        made = _surface(part.pieces[0], name, key, hidden)
+        made = _surface(part.pieces[0], name, key, hidden, over, left)
     else:
         called = [p.material.name or f"surface {i + 1}" for i, p in enumerate(part.pieces)]
         called += [p.name or f"node {p.number}" for p in part.children]
         keys = _keys(called)
-        held = [_surface(p, n, k, hidden) for p, n, k in zip(part.pieces, called, keys)]
-        held += [_made(p, k, found, hidden) for p, k in zip(part.children, keys[len(held):])]
+        held = [_surface(p, n, k, hidden, over, left) for p, n, k in zip(part.pieces, called, keys)]
+        held += [_made(p, k, found, left, hidden, over) for p, k in zip(part.children, keys[len(held):])]
         made = ModelPart(Group(key=key, type_name="ModelPart"), *held)
         made._name = name
     # Whoever plays the file's animations finds the part and its place in the file by its number there.
@@ -214,9 +242,13 @@ class Model(ModelPart):
     says how much. Its cameras and
     lamps are not brought: the scene has its own.
 
+    `clear="ruby"`, or a `P.Clear`, makes all of it a clear solid that bends what is seen through it, a cut stone say, in place of the
+    file's materials; `lamp.made_of("glass").set(clear="glass")` does it to the parts in one material. What a file itself has as
+    glass, `KHR_materials_transmission` with its volume and its index, comes with it.
+
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
+    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, clear=None, without=(), key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
@@ -234,12 +266,14 @@ class Model(ModelPart):
                     "without.")
         kept = _keys(p.name or f"node {p.number}" for p in found.parts)
         numbered: dict = {}
-        super().__init__(Group(key=key, type_name="Model"), *(_made(p, k, numbered) for p, k in zip(found.parts, kept)))
+        super().__init__(Group(key=key, type_name="Model"), *(_made(p, k, numbered, found.left) for p, k in zip(found.parts, kept)))
         self._parts_moved = numbered
         if not any(isinstance(m, ModelSurface) for m in self.get_family()):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
+        if clear is not None:
+            self.clear = clear_of(clear)
         if found.left:
             from palladion.ir.diagnostics import warn_at
 

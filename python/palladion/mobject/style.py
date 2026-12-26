@@ -356,6 +356,10 @@ class StyleMixin:
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
+        if name == "fill_color" and node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(self).__name__, "color", node._clear_said)
         if name == "fill_color" and node.shader is not None:
             from palladion.three_d.materials import refuse_color
 

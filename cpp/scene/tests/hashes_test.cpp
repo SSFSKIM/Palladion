@@ -1031,6 +1031,22 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
 }
 
+/// What a clear solid is of is hashed whole, and a draw that is none is as it was, by the bytes restated above and the goldens.
+TEST(SceneHashes, WhatAClearSolidIsIsHashedWhole) {
+  World w;
+  EXPECT_EQ(draw3_hash(w.m), draw3_hashes(std::vector<Draw3>{w.m})[0]);
+  Draw3 d = w.m;
+  d.translucent = d.glass = true;
+  std::set<Hash> seen{draw3_hash(d)};
+  for (const Clear& c : {Clear{}, Clear{1.333f}, Clear{1.5f, .25f}, Clear{1.5f, 0, true}, Clear{1, 0, true}}) {
+    d.clear = c;
+    EXPECT_TRUE(seen.insert(draw3_hash(d)).second) << c.ior << ' ' << c.depth << ' ' << c.thin;
+    Bytes b;
+    draw3_hash(d, &b);
+    EXPECT_EQ(b.size() % 64, 0u);
+  }
+}
+
 TEST(SceneHashes, GoldenBytesOfEveryKind) {
   const World w;
   const auto got = computed(w, nullptr);

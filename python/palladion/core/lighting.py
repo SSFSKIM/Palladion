@@ -591,7 +591,9 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
 
 
 def _metal(start: _Start, n: N.Surface) -> float:
-    """How much of `n` is metal, from 0 to 1."""
+    """How much of `n` is metal, from 0 to 1; a clear solid is as one, since it sends no light back evenly."""
+    if n.clear is not None:
+        return 1.0
     metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
     for m in n.maps:
         if m.kind == "metal_rough" and m.paint.node.pixels is not None:  # in its blue, a plain number; a video's isn't known

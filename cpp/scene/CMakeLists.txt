@@ -59,7 +59,7 @@ endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
   tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp tests/footage_test.cpp
-  tests/copies_test.cpp tests/sky_picture_test.cpp tests/finish_test.cpp tests/own_times_test.cpp
+  tests/copies_test.cpp tests/sky_picture_test.cpp tests/finish_test.cpp tests/own_times_test.cpp tests/clear_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 

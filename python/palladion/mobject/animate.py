@@ -1827,6 +1827,10 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
+        if name == "fill_color" and self._material() and real.node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(real).__name__, "color", real.node._clear_said)
         if self._material() and isinstance(value, Paint):
             raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
                                       "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
@@ -1929,10 +1933,23 @@ class _View:
     def _set_shine(self, name: str, value) -> None:
         from palladion.three_d.images import shone
 
+        if self._real.node.clear is not None:
+            from palladion.three_d.clear import refuse_beside
+
+            refuse_beside(type(self._real).__name__, name, self._real.node._clear_said)
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
         self._values[name] = (fold(value),)
+
+    # And the tint and the roughness of a clear one.
+    def _said_clear(self):
+        return self._real._said_clear()
+
+    def _set_clear(self, value) -> None:
+        from palladion.three_d.clear import toward
+
+        self._values.update(toward(self._real, value))
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:

@@ -16,7 +16,8 @@ from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import PURE_YELLOW
 
 from . import shapes, tubes
-from .coloring import SurfaceHandle, surface_color
+from .clear import ROUGHNESS
+from .coloring import SurfaceHandle, surface_color, surface_look
 from .solids import _number, _refuse, _size
 
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
@@ -53,10 +54,11 @@ class Curve3D(SurfaceHandle):
     it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
     `closed=True` joins the last to the first. `Create` draws either on.
     `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
-    The thickness may follow a value on a curve given by a function."""
+    The thickness may follow a value on a curve given by a function.
+    `clear="glass"`, or a `P.Clear`, makes it a clear rod that bends what is seen through it."""
 
-    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
+    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=None, *, closed: bool = False, smooth: bool = True,
+                 samples: int | None = None, metalness: float = 0.0, roughness: float = ROUGHNESS, clear=None, casts_shadows: bool = True,
                  key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
@@ -70,9 +72,17 @@ class Curve3D(SurfaceHandle):
             node = self._of_function(curve, t_range, r, samples, look, what)
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
-        surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness = metalness, roughness
+        self._thick = r
+        if clear is not None:
+            surface_look(node, what, material=None, color=color, default=PURE_YELLOW, metalness=metalness, roughness=roughness, clear=clear,
+                         own_thickness=self._own_thickness())
+        else:
+            surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
+            node.metalness, node.roughness = metalness, roughness
         super().__init__(node)
+
+    def _own_thickness(self) -> float | None:
+        return None if self._formula is None or is_expr(self._thick) else 2 * self._thick  # a rod's
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
@@ -154,6 +164,9 @@ class Curve3D(SurfaceHandle):
             return super()._reveal(start, end)
         from palladion.timeline.animation import Change
 
+        if self.node.clear is not None:
+            raise NotImplementedError(f"{self!r} is a clear rod through points, which is not drawn on bit by bit: bring it in with FadeIn, or "
+                                      "give the curve as a function, which Create draws on")
         if start is not None:
             raise NotImplementedError(f"a part of {self!r}, a curve through points, that leaves its start: it is drawn on from "
                                       "its start (Create), and does not leave it. A Curve3D of a function does")
@@ -198,18 +211,18 @@ class Curve3D(SurfaceHandle):
         node.mesh = start.mesh
 
 
-def _at_start(traced, at: np.ndarray) -> np.ndarray | None:
-    """The formula's points over its range as the scene starts, or None where that is not known."""
+def _at_start(traced, *at: np.ndarray) -> np.ndarray | None:
+    """The formula's points, at these values of its parameters, as the scene starts, or None where that is not known."""
     from palladion.layout.ink import _Over
 
     class Start(_Over):
         def value(self, e, frame):
             return 0.0 if e.op == X.Op.Time else super().value(e, frame)
 
-    over = Start([at], {})
+    over = Start(list(at), {})
     try:
         with np.errstate(all="ignore"):
-            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(c), None), float), at.shape) for c in traced], 1)
+            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(c), None), float), at[0].shape) for c in traced], 1)
     except Exception:  # noqa: BLE001 -- it reads where another object is, which the engine alone knows
         return None
 

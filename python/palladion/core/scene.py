@@ -891,6 +891,18 @@ WIRE_CHECKS: list = []
 WRITTEN_CHECKS: list = []
 
 
+def _enlarged(n: N.Node) -> float:
+    """How many times as large as by its own numbers `n` stands in the scene, along the three axes in the mean, by the sizes that it
+    and what it hangs from are made with; one that follows a value, or is 0, counts as 1."""
+    by = 1.0
+    while n is not None:
+        size = n.base("scale")
+        if not any(isinstance(s, Expr) for s in size) and (all_ := abs(float(np.prod(size)))) > 0:
+            by *= all_ ** (1 / 3)
+        n = n.parent
+    return by
+
+
 class _Emitter:
     def __init__(self, scene: Scene, at=None):
         self.s, self.at = scene, at
@@ -1232,7 +1244,7 @@ class _Emitter:
             if n.clear is not None:
                 fb.ClearBodyStart(b)
                 fb.ClearBodyAddIor(b, float(n.clear.ior))
-                fb.ClearBodyAddDepth(b, float(n.clear.depth))
+                fb.ClearBodyAddDepth(b, float(n.clear.depth) * (_enlarged(n) if n.clear.own else 1.0))
                 fb.ClearBodyAddThin(b, bool(n.clear.thin))
                 clear = fb.ClearBodyEnd(b)
             fb.SurfaceStart(b)
