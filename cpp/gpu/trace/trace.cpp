@@ -244,6 +244,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
+    std::vector<TraceDevice::QueueHead> queueHeads;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
@@ -556,6 +557,9 @@ struct TraceList final : detail::NativeList {
         pass_ = po.pass;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot), note(a.resolve);
         note(po.src), note(po.dst);
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.queue)
+                b_->queueHeads.push_back({recording_, po.pass, {po.dead.begin(), po.dead.end()}});
     }
     void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
         notePush(push, pushBytes, nullptr);
@@ -880,6 +884,10 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
 std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->indexedDraws;
+}
+std::vector<TraceDevice::QueueHead> TraceDevice::queueHeads() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->queueHeads;
 }
 
 std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {

@@ -131,6 +131,9 @@ struct Unit {
     const GenGraph* G = nullptr;
     std::vector<std::shared_ptr<Product>> products;
 };
+// On a device with the queue's memory (gpu.h) three units in four have a share of it, and so meet each other's bytes there,
+// and the fourth has its memory for itself; and half the units' graphs go to the queue whole, all segments of one in a
+// submission, the others' in pieces. By the unit's index and packSeed, apart from what the packing draws.
 // runPacks over units: a unit's successive graphs (its parts) are recorded on its frame one after another, each when
 // its first segment is due, and its segments go in order into the packs, so that other units' segments are submitted
 // between a unit's graphs. Units are recorded in order at the start of their pack, so a producer unit placed before

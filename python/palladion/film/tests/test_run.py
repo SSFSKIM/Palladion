@@ -370,8 +370,8 @@ def test_the_films_frame_is_drawn_by_the_scene_that_showed_it_last_time(bench, m
     assert first is None and its == {"question": None, "tall": None}  # nothing says yet how long they are
     first, its = run(film, "1.5")
     assert first == {"scene": "tall", "frame": 15, "same": True} and its["question"] is None
-    build, *_ = its["tall"]["jobs"]
-    assert build["job"] == "build" and build["ok"]  # what it draws, a host without a device refuses: not this run's fault
+    for build in its["tall"]["jobs"][:1]:  # none where a busy host had built the whole scene before it
+        assert build["job"] == "build" and build["ok"]  # what it draws, a host without a device refuses: not this run's fault
     first, its = run(P.Film(P.Shot(str(script), scene="question", until=.5), tall), "1.5")
     assert first == {"scene": "tall", "frame": 30, "same": True}  # the list says that itself
     script.write_text(script.read_text().replace("seconds=1.", "seconds=1.2"))

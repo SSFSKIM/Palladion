@@ -73,12 +73,14 @@
 # 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 73: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point of light: DensityKind.Point.
-#     A shape that turns into another inside the object, an outline the build captures and pairs
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74: a shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
 #     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
 #     One scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
 #     chance in a formula: ExprOp.Random.
-version = 73
-fingerprint = "75597444343cfedc2b9a77f606bbb33a064a6db7589f1ec45e8642480e0917da"
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point of light: DensityKind.Point.
+version = 75
+fingerprint = "0"

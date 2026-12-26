@@ -315,7 +315,7 @@ struct DrawEnds {
   float origin_high[3]{};
   std::uint32_t mirrored = 0;
   float origin_low[3]{};
-  std::uint32_t pad = 0;
+  std::uint32_t extent = 0;  // set when clip is widened: width | height << 16 of the raster target, not the scissor
 };
 static_assert(sizeof(DrawEnds) == 224);
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws, ViewPart);
