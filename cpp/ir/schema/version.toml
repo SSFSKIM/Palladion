@@ -78,5 +78,7 @@
 # 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
 #     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-version = 74
-fingerprint = "698b61354546f150968803160af8a36adde83398c74c54d719dda28a9ef6019d"
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
+#     of light: DensityKind.Point.
+version = 75
+fingerprint = "1f4a4ba231f81e2c6c26ffa49e6f02a2c4e90d9dcd309c53a405ef1642e8f0ef"

@@ -255,7 +255,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                     // there would cost a quarter more rays of their own.
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
-                    width[j] = o.width;
+                    width[j] = o.met > 0.0 ? widthBy(o.width, 1.0) : 0.0;
                     if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
             }
@@ -294,7 +294,7 @@ void csThrough(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at 
                 Asked o = {};
                 ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), o, light[j] > 0.0);
                 if (o.sent <= 0.0) continue;
-                if (o.width > 0.0) light[j] = o.arrived / o.sent, width[j] = o.width;
+                if (o.met > 0.0) light[j] = o.arrived / o.sent, width[j] = widthBy(o.width, o.met);
                 if ((mine >> j & 1u) != 0u) low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             keepLight(p, s.index, packLight(light));
@@ -461,7 +461,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     float far, weight;
                     const CastLamp l = lampAt(f, j, a);
                     towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
-                    if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
+                    if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j] > 0.0 ? narrowness(width0[j]) : 0.0, o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS
 #ifdef MOVES
@@ -482,12 +482,12 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
 #endif
                 for (uint t = 1; t < rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
-                if (o.met > 0.0) width[j] = o.width / o.met;
+                if (o.met > 0.0) width[j] = widthBy(o.width, o.met);
             }
             keepLight(p, s.index, packLight(light));
             keepWord(p, s.index, packWidth(weight) | kWeighs);
             low = min(low, light), high = max(high, light);
-            widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
+            widths += select(width > 0.0, narrowness(max(width, 1e-12)), float3(0.0)), met += select(width > 0.0, float3(1.0), float3(0.0));
         }
     }
     groupLow[at] = low, groupHigh[at] = high, groupWidth[at] = widths, groupMet[at] = met;
@@ -498,7 +498,9 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
     widths = 0.0, met = 0.0;
     for (uint q = 0; q < 16; ++q) widths += groupWidth[inQuarter(quarter, q)], met += groupMet[inQuarter(quarter, q)];
     const uint2 b = tile * 2u + quarter;
-    if (all(b < blocks())) setEdge(int2(b), select(high - low > 2e-3, max(widths / max(met, 1.0), 1e-6), float3(0.0)));
+    if (any(b >= blocks())) return;
+    const float3 narrow = select(high - low > 2e-3, select(met > 0.0, max(widthBy(max(widths, 1e-30), max(met, 1.0)), 1e-6), float3(1e-6)), float3(0.0));
+    setEdge(int2(b), narrow);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -534,9 +536,9 @@ float3 widthNear(int2 p) {
             const int2 q = clamp(t + int2(x, y), 0, last);
             const float2 d = 1.0 - abs((float2(p) + .5) / 4.0 - (float2(q) + .5));
             const float3 v = edgeAt(q), w = max(d.x * d.y, 1e-3) * select(v > 0.0, float3(1.0), float3(0.0));
-            sum += v * w, all += w;
+            sum += w * narrowness(max(v, 1e-9)), all += w;
         }
-    return sum / max(all, 1e-6);
+    return select(all > 0.0, widthBy(max(sum, 1e-30), max(all, 1e-6)), float3(0.0));
 }
 
 // A step on a surface is one over the lamp, as seen by what stands between. An edge is as wide along a way as the lamp is
@@ -728,7 +730,7 @@ void ownRays<let behind : bool>() {
     const uint many = min(g.own[(back ? kOwnThrough : 0u) + kOwnCount], f->list), until = g.seen.y != 0u ? g.seen.x : ~0u;
     uint next = 0u;
     int2 p = 0;
-    uint index = 0u, what = 0u, set = 0u, asks = 0u;
+    uint index = 0u, what = 0u, set = 0u;
     uint left = 0u, j = 0u, asked = 0u;  // its lamps still to ask, the one asked now, and that one's rays so far
     Spot spot = {};
     float3 light = 0.0, lets = 1.0;
@@ -749,11 +751,12 @@ void ownRays<let behind : bool>() {
             if (behind) lets = letsPast(p, s.index, (what >> 7 & 1u) != 0u);
             widen(p, x, what & 3u, s, spot.within);
             const uint goes = what >> 5 & 3u;
-            asks = f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+            set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
             for (uint k = 0; k < f->lamps; ++k) if ((what >> (2u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;
             j = firstbitlow(left), asked = 0u, o = {}, by = {};
         }
         if (left != 0u) {
+            const uint asks = f->own;
             const CastPoint a = pointAt(f, pointsFor(f->lamp[j]), (16u * set + (asked < asks ? asked : asked - asks)) & (kPoints - 1u), spot);
             uint all = asks;
 #ifdef GLASS

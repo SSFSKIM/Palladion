@@ -66,7 +66,9 @@
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -85,6 +87,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
@@ -453,6 +456,45 @@ int evaluate(int argc, char** argv) {
   return report(diagnostics);
 }
 
+// The light that a built package's surfaces send on, measured again, and how long that takes.
+int light(const char* path, unsigned threads) {
+  ir::Diagnostics said;
+  const auto bytes = read(path);
+  const auto package = bytes ? ir::parse_container(*bytes, ir::Verify::Full, said) : std::nullopt;
+  ev::SentLightOptions::Times t;
+  ev::SentLightOptions options{.threads = threads, .times = &t};
+  const auto given = [](const char* name, std::uint32_t& to) { if (const char* v = std::getenv(name)) to = std::uint32_t(std::atoi(v)); };
+  given("STILL", options.still), given("MOVING", options.moving), given("RAYS", options.rays), given("CHECK", options.check), given("PLACES", options.most_places), given("MOMENTS", options.most_moments);
+  const auto began = std::chrono::steady_clock::now();
+  const auto sent = package ? ev::bake_sent_light(*package, said, options) : std::nullopt;
+  const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+  if (!sent) {
+    for (const auto& i : said.items()) std::fprintf(stderr, "%s\n", i.message.c_str());
+    return 1;
+  }
+  std::printf("%s", ev::wants_sent_light(*package->package()) ? "" : "(its build doesn't measure it) ");
+  std::printf("%.0f ms: gathered %.0f, traced %.0f, fitted %.0f; %u triangles, %u points, %zu places, %zu moments of %zu lights\n", all,
+              t.gathered * 1e3, t.traced * 1e3, t.fitted * 1e3, t.triangles, t.points, sent->places.size(), sent->frames.size(), sent->lights.size());
+  std::printf(" near %.3g of %.3g:", sent->near, t.middle);
+  for (const double l : t.nears) std::printf(" %.1f", l);
+  std::printf("; places");
+  for (const double l : t.lacked) std::printf(" %.1f", l);
+  std::printf(" codes;");
+  for (const double l : t.against) std::printf(" %.1f", l);
+  std::printf(" at frames");
+  for (const auto f : sent->frames) std::printf(" %lld", (long long)f);
+  std::printf("\n");
+  for (std::size_t m = 0; m < sent->frames.size(); ++m)
+    for (std::size_t l = 0; l < sent->lights.size(); ++l) {
+      std::array<double, 3> mean{};
+      for (std::size_t k = 0; k < sent->places.size(); ++k)
+        for (std::size_t c = 0; c < 3; ++c) mean[c] += double(sent->at(m, l, k)[c][0]) / double(sent->places.size());
+      if (mean[0] != 0 || mean[1] != 0 || mean[2] != 0)
+        std::printf("  frame %lld, light %d of node %u: %.4g %.4g %.4g\n", (long long)sent->frames[m], int(sent->lights[l].of), sent->lights[l].node, mean[0], mean[1], mean[2]);
+    }
+  return 0;
+}
+
 int field(const char* path) {
   auto bytes = read(path);
   if (!bytes) return 1;
@@ -585,6 +627,7 @@ int main(int argc, char** argv) {
                 built->package_hash.hex().c_str());
     return report(diagnostics);
   }
+  if (cmd == "light" && (argc == 3 || argc == 4)) return light(argv[2], argc == 4 ? unsigned(std::atoi(argv[3])) : 0);
   if ((cmd == "verify" || cmd == "hash" || cmd == "dump") && argc == 3) {
     auto bytes = read(argv[2]);
     if (!bytes) return 1;

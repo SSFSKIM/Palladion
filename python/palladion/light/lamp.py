@@ -40,8 +40,9 @@ from . import form as F
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-ONE = lighting.LAMPS[0][6]  # the lux of `strength=1` on what a lamp is aimed at: what the default key lamp gives
-WHITE = linear_to_srgb(lighting.LAMPS[0][5])  # and its colour
+ONE = 4.0  # the lux of `strength=1` on what a lamp is aimed at: a white thing that faces it is well exposed by it alone
+WARM = (1.0, 0.94, 0.86)  # and its colour, linear: the default light's main lamp's
+WHITE = linear_to_srgb(WARM)
 _MADE = [False]  # whether a lamp was ever made here that solids know
 _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 

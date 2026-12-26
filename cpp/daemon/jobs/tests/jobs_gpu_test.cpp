@@ -734,6 +734,110 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "ALL_LIGHT_UNSUPPORTED");
 }
 
+// A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.
+std::vector<std::uint8_t> metal_beside_red() {
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(2);
+  const auto camera = p.camera(), sky = p.light(0, S::LightKind::Sky);
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.base(camera, P::Translation, et::constant({0, 0, 20})), p.base(camera, P::ExposureEv100, et::constant({0}));
+  for (const P part : {P::LightColor, P::HorizonColor, P::GroundColor}) p.base(sky, part, et::constant({.3, .4, .5}));
+  p.base(sky, P::Illuminance, et::constant({1}));
+  const auto plate = [&](std::array<double, 3> at, std::array<double, 4> turned, std::array<double, 3> color, double metal, double rough) {
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(p.ref(et::mesh_data({-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, 2, 0}, {0, 1, 2, 0, 2, 3})));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    const auto n = p.add(std::move(k), 0, "Mesh");
+    p.base(n, P::Translation, et::constant({at[0], at[1], at[2]})), p.base(n, P::Rotation, et::constant({turned[0], turned[1], turned[2], turned[3]}));
+    p.base(n, P::BaseColor, et::constant({color[0], color[1], color[2]})), p.base(n, P::Metalness, et::constant({metal})), p.base(n, P::Roughness, et::constant({rough}));
+  };
+  // Turned by half a right angle to the camera, the metal shows what stands on its right, face to face with it.
+  plate({-1, 0, 0}, {0, std::sin(M_PI / 8), 0, std::cos(M_PI / 8)}, {1, 1, 1}, 1, .05);
+  plate({3, 0, 0}, {0, std::sin(M_PI / 4), 0, std::cos(M_PI / 4)}, {.9, .05, .05}, 0, 1);
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+// RenderSettings.light: "quick" leaves out what polished things mirror of those beside them. It is another picture under
+// other keys, in a video's plan too; no word is "full".
+TEST(JobsGpu, QuickLightMirrorsNoThingsAndSharesNoFrames) {
+  if (!have_loop_device()) GTEST_SKIP();
+  {
+    palladion::gpu::DeviceOptions o;
+    if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+    o.rays = true;
+    const auto device = palladion::gpu::Device::create(o);
+    if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
+    if (device->deviceClass() != palladion::gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "things are mirrored on Vulkan alone";
+  }
+  Daemon daemon;
+  const fs::path lit = daemon.dir / "lit.pldn", flat = daemon.dir / "flat.pldn", out = daemon.dir / "picture.png";
+  const std::string lit_hash = write_package(lit, metal_beside_red()), flat_hash = write_package(flat, sliding_square(2));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* light, const char* preset = "preview") {
+    return W::CreateRenderSettingsDirect(b, preset, 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, 0, light);
+  };
+  struct Drawn {
+    std::string epoch, key, bytes;
+    bool operator==(const Drawn&) const = default;
+  };
+  const auto draw = [&](const char* light) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), lit.c_str(), lit_hash.c_str(), settings(b, light), 0, out.c_str()));
+    const auto* r = daemon.call<W::FrameReply>("frame", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->renderer()->str(), "loop");
+    EXPECT_EQ(r->backend_errors(), 0u);
+    std::ifstream file(out, std::ios::binary);
+    return Drawn{r->render_epoch()->str(), r->render_key()->str(), std::string(std::istreambuf_iterator<char>(file), {})};
+  };
+  const Drawn unsaid = draw(nullptr), full = draw("full"), quick = draw("quick");
+  EXPECT_EQ(unsaid, full);
+  EXPECT_EQ(draw("quick"), quick);
+  EXPECT_NE(quick.epoch, full.epoch);
+  EXPECT_NE(quick.key, full.key);
+  EXPECT_NE(quick.bytes, full.bytes);
+  EXPECT_FALSE(quick.bytes.empty());
+
+  // A finished video's 3D is drawn from two views and its flat frames are not: each by the same light's nodes.
+  std::map<std::string, std::string> epochs, chunks;
+  for (const auto& [pkg, hash] : {std::pair{lit, lit_hash}, std::pair{flat, flat_hash}})
+    for (const char* light : {"", "full", "quick"}) {
+      SCOPED_TRACE(pkg.filename().string() + " " + light);
+      flatbuffers::FlatBufferBuilder b;
+      b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, light, "master-1080p"), "readback", "loop"));
+      const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+      ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+      ASSERT_EQ(plan->chunks()->size(), 1u);
+      const std::string name = pkg.stem().string() + light, epoch = plan->render_epoch()->str(), key = plan->chunks()->Get(0)->key()->str();
+      const std::int64_t frames = plan->chunks()->Get(0)->count();
+      epochs[name] = epoch, chunks[name] = key;
+      if (std::string(light) == "full") continue;
+      const fs::path made = daemon.dir / ("chunks" + name);
+      fs::create_directories(made);
+      flatbuffers::FlatBufferBuilder e;
+      const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
+      e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, light, "master-1080p"), "readback", epoch.c_str(), &specs,
+                                                 made.c_str(), nullptr, true, false, "loop", nullptr, 8));
+      const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
+      EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+      EXPECT_EQ(r->frames(), std::uint64_t(frames));
+      EXPECT_EQ(r->backend_errors(), 0u);
+    }
+  for (const std::string of : {"lit", "flat"}) {
+    EXPECT_EQ(epochs[of], epochs[of + "full"]);
+    EXPECT_EQ(chunks[of], chunks[of + "full"]);
+    EXPECT_NE(epochs[of], epochs[of + "quick"]);
+    EXPECT_NE(chunks[of], chunks[of + "quick"]);
+  }
+}
+
 TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {
   if (!have_device()) GTEST_SKIP();
   Daemon daemon;

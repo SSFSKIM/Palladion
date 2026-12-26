@@ -35,7 +35,7 @@ struct Frame {
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
-  std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
+  std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
@@ -87,6 +87,10 @@ bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
 
 /// Whether a lamp that casts differs within the shutter: a shadow then goes past though no thing does.
 bool lamps_move(const scene::FrameDescription&);
+/// engine.many_lamps' part of add_shares, and its kind.
+graph::NodeRef add_many(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const CastScenes> scenes, std::uint32_t step,
+                        bool whole, float opacity);
+void register_many(graph::Registry&);
 
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
 /// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.

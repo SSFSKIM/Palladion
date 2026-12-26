@@ -319,6 +319,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (finish_) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
+    if (!d->scene3->shows() && e_.draws_3d()) f->beside_3d();
     if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); }, &f->earlier);
     f->hash = finish_hash(*f);
     d->finish = std::move(f);
@@ -508,7 +509,7 @@ void Writer::sections_at(const Scene& sc) {
       sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
     }
     camera_steps_.push_back(step);
-    light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+    light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
     for (std::size_t c = 0; c < o_.cutters.size(); ++c) {
       const std::uint32_t i = o_.cutters[c];
@@ -3433,6 +3434,8 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   for (const std::uint32_t i : o_.densities)
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
+  if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light);
+  light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
 }
 
 void Writer::tier1_first() {
@@ -3461,8 +3464,7 @@ void Writer::tier1_first() {
       if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.shown = shown.get();
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
-  if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights, ctx_.all_light);
+  light_->clear();
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];
@@ -3610,6 +3612,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
+    t.sent = std::move(light.sent);
     if (e_.sky_picture >= 0 && !light.picture.dark()) {
       const eval::NodePrep::SkyImage& of = *prep(std::uint32_t(e_.sky_picture)).sky_image;
       SkyPicture& sky = t.picture.emplace(SkyPicture{of.image, of.seen, {}, std::move(light.picture)});
@@ -3650,6 +3653,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
+  if (d.material.emission != Vec3{} && p.shader < 0) d.material.throws = p.lights_others;
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
@@ -3659,6 +3663,11 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
+  if (p.overlaid && p.domain != S::RadiometricDomain::DisplayReferred) {
+    const auto& sheen = n[P::Sheen];
+    d.layers = std::make_shared<const SurfaceLayers>(SurfaceLayers{f32(n[P::Coat][0]), f32(n[P::CoatRoughness][0]), f32(n[P::Anisotropy][0]), f32(n[P::AnisotropyTurn][0]),
+                                                                   {f32(sheen[0]), f32(sheen[1]), f32(sheen[2])}, f32(n[P::SheenRoughness][0])});
+  }
   d.vertex_colors = p.vertex_colors;
   d.translucent = alpha < 1.0f;
   const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;
@@ -3682,7 +3691,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;
-    d.material.specular = 1;
+    d.material.specular = 1, d.material.throws = 1;
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
