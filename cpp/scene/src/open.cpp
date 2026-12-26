@@ -299,7 +299,7 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 }  // namespace detail
 
 struct OpenedScene::Beside {
-  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> made;   // by the Footage
+  std::map<std::pair<const eval::OpenedPackage*, std::uint32_t>, std::shared_ptr<const OpenedScene>> made;  // by the package that it is a view of, and the Footage
   std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> shots;  // another scene's, by the resource that it is
 };
 
@@ -335,7 +335,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
 
   for (const std::uint32_t node : o.package->views()) {
-    if (!beside.made[node]) {
+    auto& seen = beside.made[{o.package->whole(), node}];
+    if (!seen) {
       const schema::View& v = *eval::view_of(*o.package->container().package()->composition(), node);
       const std::shared_ptr<const OpenedScene> known = v.shot() ? beside.shots[v.shot()->index()] : nullptr;
       auto of = known ? nullptr : eval::OpenedPackage::view(o.package, node, diagnostics);
@@ -343,9 +344,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       auto made = of ? open(std::move(of), diagnostics, options, v.shot() ? its : beside) : known;
       if (!made) return nullptr;
       if (v.shot()) beside.shots[v.shot()->index()] = made;
-      beside.made[node] = std::move(made);
+      seen = std::move(made);
     }
-    o.views.push_back({node, beside.made[node]});
+    o.views.push_back({node, seen});
   }
 
   t = Clock::now();

@@ -23,7 +23,8 @@ std::shared_ptr<const OpenedPackage> OpenedPackage::open(std::vector<std::uint8_
 std::shared_ptr<const OpenedPackage> OpenedPackage::view(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node,
                                                          ir::Diagnostics& diagnostics) {
   std::shared_ptr<OpenedPackage> out(new OpenedPackage());
-  const std::shared_ptr<const OpenedPackage>& own = package->of_ ? package->of_ : package;
+  std::shared_ptr<const OpenedPackage> own = package->of_ ? package->of_ : package;
+  if (const schema::View& v = *view_of(*own->container_.package()->composition(), node); v.given() && v.given()->size()) own = given(own, node);
   const schema::ScenePackage& whole = *own->container_.package();
   if (const schema::View& v = *view_of(*whole.composition(), node); v.shot()) {
     auto shot = shot_of(own->container_, v, diagnostics);
@@ -41,6 +42,17 @@ std::shared_ptr<const OpenedPackage> OpenedPackage::view(const std::shared_ptr<c
   const std::string name = "palladion.view.v0 " + out->container_.package_hash.hex() + " " + std::to_string(node);
   out->container_.package_hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(name.data()), name.size()});
   out->views_ = views_shown(*whole.composition(), node);
+  return out;
+}
+
+std::shared_ptr<const OpenedPackage> OpenedPackage::given(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node) {
+  std::shared_ptr<OpenedPackage> out(new OpenedPackage());
+  out->around_ = package;
+  out->bytes_ = given_scene(*package->container_.package(), node);
+  out->container_ = package->container_;
+  out->container_.ir = out->bytes_;
+  const std::string name = "palladion.given.v0 " + package->container_.package_hash.hex() + " " + std::to_string(node);
+  out->container_.package_hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(name.data()), name.size()});
   return out;
 }
 

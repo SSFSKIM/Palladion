@@ -38,7 +38,7 @@
 //   pld-ir snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]
 //                                       one frame's FrameSnapshot: its bytes to <out>, else
 //                                       its JSON (floats as exact bits) to stdout
-//   pld-ir evaluate <file.pldn> [--frames a:b] [--view node]
+//   pld-ir evaluate <file.pldn> [--frames a:b] [--view node]...
 //                                       the evaluated scene at the start of each of frames
 //                                       a..b-1 (default: the scene's frames and the frame at
 //                                       its end). One JSON line per frame, in double
@@ -96,7 +96,7 @@ int usage() {
       "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--shutter-angle a] [--frames a:b] [--reverse]"
       " | snapshot <file.pldn> --frame f [--steps n] [--shutter-angle a] [-o <out>]"
-      " | evaluate <file.pldn> [--frames a:b] [--view node]\n",
+      " | evaluate <file.pldn> [--frames a:b] [--view node]...\n",
       stderr);
   return 2;
 }
@@ -357,7 +357,7 @@ std::string hex_floats(const Range& values, std::size_t count) {
 /// evaluate: the evaluated scene in double precision, frame by frame, each node under its id.
 int evaluate(int argc, char** argv) {
   std::optional<std::int64_t> first, last;
-  std::optional<std::uint32_t> view;
+  std::vector<std::uint32_t> views;  // each seen in the one before
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
@@ -369,8 +369,9 @@ int evaluate(int argc, char** argv) {
       last = integer<std::int64_t>(range.substr(colon + 1));
       if (!first || !last || *last < *first) return usage();
     } else if (a == "--view" && more) {
-      view = integer<std::uint32_t>(argv[++k]);
+      const auto view = integer<std::uint32_t>(argv[++k]);
       if (!view) return usage();
+      views.push_back(*view);
     } else {
       return usage();
     }
@@ -379,10 +380,10 @@ int evaluate(int argc, char** argv) {
   if (!bytes) return 1;
   ir::Diagnostics diagnostics;
   auto package = ev::OpenedPackage::open(std::move(*bytes), diagnostics);
-  if (package && view) {
+  for (std::size_t k = 0; package && k < views.size(); ++k) {
     const auto& shown = package->views();
-    if (std::ranges::find(shown, *view) == shown.end()) return std::fprintf(stderr, "pld-ir: the scene shows no view of node %u\n", *view), 1;
-    package = ev::OpenedPackage::view(package, *view, diagnostics);
+    if (std::ranges::find(shown, views[k]) == shown.end()) return std::fprintf(stderr, "pld-ir: the scene shows no view of node %u\n", views[k]), 1;
+    package = ev::OpenedPackage::view(package, views[k], diagnostics);
   }
   if (!package) return report(diagnostics) | 1;
   const auto* evaluator = package->evaluator(diagnostics);

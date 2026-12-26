@@ -398,7 +398,7 @@ schema::BakedT& baked(PackageBuild& build) {
 }  // namespace
 
 /// The other scenes that views show (package.fbs View.shot): packages that this engine built, each once.
-static bool check_shots(const PackageBuild& build, Diagnostics& diagnostics) {
+static bool check_shots(PackageBuild& build, Diagnostics& diagnostics) {
   const schema::Composition* comp = build.view().composition();
   std::set<std::uint32_t> met;
   for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size(); ++i)
@@ -599,6 +599,16 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
       return false;
     }
     if (any) {
+      // What those are for a view that gives values inside one that does would be a third set.
+      std::vector<std::uint32_t> inner = eval::views_shown(*build.view().composition(), i);
+      for (std::size_t n = 0; n < inner.size(); ++n) {
+        if (std::ranges::find(views, inner[n]) != views.end()) {
+          diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value and shows " + name(inner[n]) + "which does too, in a scene with springs, morphs or trails, which are worked out for one of them at a time: leave that view out of this one, exclude=");
+          return false;
+        }
+        for (const std::uint32_t more : eval::views_shown(*build.view().composition(), inner[n]))
+          if (std::ranges::find(inner, more) == inner.end()) inner.push_back(more);
+      }
       const auto bytes = eval::view_scene(build.view(), i, diagnostics);
       if (!bytes) return false;
       PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
@@ -629,10 +639,14 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
   if (!so_far) return false;
   const auto opened = eval::OpenedPackage::open(so_far->file, diagnostics, eval::OpenedPackage::Bytes::Known);
   if (!opened) return false;
+  const std::function<bool(const std::shared_ptr<const eval::OpenedPackage>&, std::uint32_t, Diagnostics&)> works =
+      [&](const auto& package, std::uint32_t i, Diagnostics& said) {  // that view, and those that it shows
+        const auto scene = eval::OpenedPackage::view(package, i, said);
+        return scene && scene->evaluator(said) && std::ranges::all_of(scene->views(), [&](std::uint32_t v) { return works(scene, v, said); });
+      };
   for (const std::uint32_t i : views) {
     Diagnostics said;
-    const auto scene = eval::OpenedPackage::view(opened, i, said);
-    if (scene && scene->evaluator(said)) continue;
+    if (works(opened, i, said)) continue;
     std::string why;
     for (const Diagnostic& d : said.items()) why += (why.empty() ? "" : "; ") + d.message;
     diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "with the values that its view gives, the scene can't be worked out: " + why);

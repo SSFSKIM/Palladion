@@ -29,6 +29,9 @@ class OpenedPackage {
   /// resources under a scene of its own (view_scene.h), or another scene's package, which lies in this one. Nothing, with the diagnostics, for a view that it refuses.
   static std::shared_ptr<const OpenedPackage> view(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node,
                                                    ir::Diagnostics& diagnostics);
+  /// What the views that this one shows are views of: itself, or of a view the package that it is one of. Two that show the view
+  /// of one node show the same where this is the same.
+  const OpenedPackage* whole() const { return of_ ? of_.get() : this; }
   /// The Footage nodes whose views the scene shows.
   const std::vector<std::uint32_t>& views() const { return views_; }
   OpenedPackage(const OpenedPackage&) = delete;
@@ -44,8 +47,9 @@ class OpenedPackage {
  private:
   OpenedPackage() = default;
   std::vector<std::uint8_t> bytes_;  // of a view its IR alone
-  std::shared_ptr<const OpenedPackage> of_;      // that it is a view of
-  std::shared_ptr<const OpenedPackage> around_;  // of a shot: in whose bytes it lies
+  static std::shared_ptr<const OpenedPackage> given(const std::shared_ptr<const OpenedPackage>& package, std::uint32_t node);
+  std::shared_ptr<const OpenedPackage> of_;      // that it is a view of, with the values that it gives (given_scene)
+  std::shared_ptr<const OpenedPackage> around_;  // in whose bytes its resources lie: of a shot, or with given values
   std::vector<std::uint32_t> views_;
   ir::Container container_;
   mutable std::mutex mutex_;

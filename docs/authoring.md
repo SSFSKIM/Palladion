@@ -692,6 +692,7 @@ P.run(scene)
 - **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
 - Of a clip with another shape than the frame's the edges are cut away.
 - `P.VideoMobject(lake, width=5)` stands where you put it and needs no `scene.play(lake)`; `P.VideoPaint(lake)` is on a wall. Both are the clip as [your own video](#your-own-video) is.
+- **A picture** is made alike: `sky = scene.image("sky/dawn", "a pale dawn over a lake", aspect=(16, 9))`, then `P.ImageMobject(sky, height=5)`, or `P.ImagePaint(sky)` on a shape or a surface. A draft costs about $0.02, a final picture up to $0.10; `model="openai/gpt-image-2.6-sunburst"` is the other model there is.
 
 ### A drawn picture as shapes
 

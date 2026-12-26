@@ -37,6 +37,11 @@ bool check_views(const schema::ScenePackage& package, ir::Diagnostics& diagnosti
 /// passes check_views. Nothing, with VIEW_UNSUPPORTED, for one that hides what it cannot.
 std::optional<std::vector<std::uint8_t>> view_scene(const schema::ScenePackage& package, std::uint32_t node, ir::Diagnostics& diagnostics);
 
+/// The package as the view of Footage `node`, which gives trackers other values (View.given), has it: the trackers have those, the
+/// engine's bakes are theirs, and the view gives nothing any more. So what that view sees is a view of this one, and so are the
+/// views that it sees in turn. `package`: one that passes check_views.
+std::vector<std::uint8_t> given_scene(const schema::ScenePackage& package, std::uint32_t node);
+
 /// The Footage nodes whose views the package's own scene may show, or the one that view `of` sees: never that view, itself or
 /// through others.
 std::vector<std::uint32_t> views_shown(const schema::Composition& comp, std::optional<std::uint32_t> of);

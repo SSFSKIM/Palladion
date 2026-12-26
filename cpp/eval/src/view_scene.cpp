@@ -371,16 +371,12 @@ bool told_by_the_scene(const S::Composition& comp, const flatbuffers::Vector<std
   return false;
 }
 
-/// Whether each view that gives trackers another value can be shown by what is worked out anew for it. `t`'s package, whose views
-/// are valid otherwise and whose expressions are.
+/// Whether each view that gives trackers another value can be worked out with it. `t`'s package, whose views and expressions are
+/// valid otherwise.
 bool check_given(const S::ScenePackage& pkg, const Tree& t, ir::Diagnostics& d, const auto& fail) {
-  const auto given_of = [&](std::uint32_t i) {
-    const S::View* v = view_of(t.comp, i);
-    return v ? v->given() : nullptr;
-  };
   std::vector<std::uint32_t> views;
   for (std::uint32_t i = 0; i < t.count; ++i)
-    if (given_of(i)) views.push_back(i);
+    if (const S::View* v = view_of(t.comp, i); v && v->given()) views.push_back(i);
   if (views.empty()) return true;
   const std::optional<NodeReach> reach = NodeReach::of(pkg, d);
   if (!reach) return false;
@@ -390,10 +386,10 @@ bool check_given(const S::ScenePackage& pkg, const Tree& t, ir::Diagnostics& d, 
   bool ok = true;
   const auto refuse = [&](std::uint32_t at, const std::string& why) { fail(at, why), ok = false; };
   for (const std::uint32_t at : views) {
-    std::vector<std::uint32_t> trackers;
-    for (const S::ViewGiven* g : *given_of(at)) trackers.push_back(g->tracker());
-    const auto is_given = [&](std::uint32_t n) { return std::ranges::find(trackers, n) != trackers.end(); };
-    // What a given value is told by has the scene's own values, and only the trackers have those beside the given ones.
+    const auto& given = *view_of(t.comp, at)->given();
+    const auto is_given = [&](std::uint32_t n) { return std::ranges::any_of(given, [&](const S::ViewGiven* g) { return g->tracker() == n; }); };
+    // A given value is told by the scene's own, which of all that follows a given tracker only the trackers keep. Theirs count
+    // where one is read.
     const auto follows = [&](std::uint32_t read) {
       std::vector<char> met(t.comp.reads()->size(), 0);
       std::vector<std::uint32_t> stack{read};
@@ -409,55 +405,53 @@ bool check_given(const S::ScenePackage& pkg, const Tree& t, ir::Diagnostics& d, 
       }
       return false;
     };
-    for (const S::ViewGiven* g : *given_of(at)) {
-      const auto said = roots.property(g->tracker(), P::Value);
-      std::vector<std::uint32_t> all(said.begin(), said.end());
-      all.insert(all.end(), g->value()->outputs()->begin(), g->value()->outputs()->end());
-      for (const std::uint32_t r : reads_of(graph, all)) {
+    for (const S::ViewGiven* g : given) {
+      std::vector<std::uint32_t> own;  // the given trackers whose own values are read
+      std::vector<std::uint32_t> left = reads_of(graph, std::vector<std::uint32_t>(g->value()->outputs()->begin(), g->value()->outputs()->end()));
+      while (!left.empty()) {
+        const std::uint32_t r = left.back();
+        left.pop_back();
         const S::Read& read = *t.comp.reads()->Get(r);
-        if ((read.channel() == S::ReadChannel::Property && is_given(read.node())) || !follows(r)) continue;
-        refuse(at, "its view gives " + name(g->tracker()) + " a value that is told by " + name(read.node()) + ", which follows a tracker that the view gives another value too: tell it by the trackers themselves");
-        break;
-      }
-    }
-    const std::vector<char> follow = reach->reaching(trackers);
-    const std::vector<char> seen = seen_of(t, at);
-    for (std::uint32_t i = 0; i < t.count; ++i) {
-      const S::Avoid* a = t.node(i).avoid();
-      if (!a || !seen[i]) continue;
-      std::vector<char> by(t.count, 0);
-      t.under(i, by, 1);
-      if (a->obstacles())
-        for (const std::uint32_t o : *a->obstacles())
-          if (o < t.count) t.under(o, by, 1);
-      for (std::uint32_t k = 0; k < t.count; ++k)
-        if (by[k] && follow[k]) {
-          refuse(at, "its view gives a tracker another value, and sees " + name(i) + ", whose place is chosen clear of things once, with the scene's own value, which " + name(k) + " follows: leave it out of the view, or place it by hand");
+        if (read.channel() == S::ReadChannel::Property && is_given(read.node())) {
+          if (std::ranges::find(own, read.node()) != own.end()) continue;
+          own.push_back(read.node());
+          const auto more = reads_of(graph, roots.property(read.node(), P::Value));
+          left.insert(left.end(), more.begin(), more.end());
+        } else if (follows(r)) {
+          refuse(at, "its view gives " + name(g->tracker()) + " a value that is told by " + name(read.node()) + ", which follows a tracker that the view gives another value too: tell it by the trackers themselves");
           break;
         }
+      }
     }
-    // A view that it sees shows the scene as it is, but for what that one gives by itself: so nothing else there may follow the trackers.
-    std::vector<std::uint32_t> inner = views_shown(t.comp, at);
-    for (std::size_t n = 0; n < inner.size(); ++n) {
-      const S::View& v = *view_of(t.comp, inner[n]);
-      if (v.shot()) continue;
-      const std::vector<char> there = seen_of(t, inner[n]);
-      const std::uint32_t camera = v.camera() != kNone ? v.camera() : eye_of(t.comp).camera;
-      std::vector<std::uint32_t> left = trackers;
-      if (v.given())
-        for (const S::ViewGiven* g : *v.given())
-          if (!told_by_the_scene(t.comp, *g->value()->outputs())) std::erase(left, g->tracker());
-      const std::vector<char> goes = reach->reaching(left);
+    // What `avoid` places stands where the scene's own values had it chosen: so nothing that is seen may go by such a place that
+    // would be chosen by the tracker, itself or by way of another such place.
+    std::vector<std::uint32_t> moved, placed;
+    for (const S::ViewGiven* g : given) moved.push_back(g->tracker());
+    for (bool more = true; more;) {
+      more = false;
+      const std::vector<char> follow = reach->reaching(moved);
       for (std::uint32_t i = 0; i < t.count; ++i) {
-        const S::NodeKind k = t.node(i).kind_type();
-        const bool counts = i == camera || i == v.frame() || i == t.comp.view_group() || (is_definition(k) ? k != S::NodeKind::Footage : there[i] && draws(t.node(i)));
-        if (!counts || !goes[i]) continue;
-        refuse(at, "its view gives a tracker another value, and sees another view, " + name(inner[n]) + ", which shows " + name(i) + " with the scene's own: leave that view out of this one");
+        const S::Avoid* a = t.node(i).avoid();
+        if (!a || std::ranges::find(placed, i) != placed.end()) continue;
+        std::vector<char> by(t.count, 0);
+        t.under(i, by, 1);
+        if (a->obstacles())
+          for (const std::uint32_t o : *a->obstacles())
+            if (o < t.count) t.under(o, by, 1);
+        for (std::uint32_t k = 0; k < t.count; ++k)
+          if (by[k] && follow[k]) {
+            placed.push_back(i), moved.push_back(i), more = true;
+            break;
+          }
+      }
+    }
+    if (placed.empty()) continue;
+    const std::vector<char> goes = reach->reaching(placed), seen = seen_of(t, at);
+    for (std::uint32_t i = 0; i < t.count; ++i)
+      if (seen[i] && goes[i] && draws(t.node(i))) {
+        refuse(at, "its view gives a tracker another value, and sees " + name(i) + ", whose place goes by " + name(placed.front()) + ": that one is placed clear of other things once, by the scene's own value. Leave it out of the view, or place it by hand");
         break;
       }
-      for (const std::uint32_t more : views_shown(t.comp, inner[n]))
-        if (std::ranges::find(inner, more) == inner.end()) inner.push_back(more);
-    }
   }
   return ok;
 }
@@ -687,9 +681,36 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok && check_given(pkg, t, d, [&](std::uint32_t i, const std::string& why) { at = i, fail(ir::code("VIEW_UNSUPPORTED"), why); });
 }
 
+static std::vector<std::uint8_t> packed(const S::ScenePackageT& made) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::ScenePackage::Pack(fbb, &made), S::ScenePackageIdentifier());
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+std::vector<std::uint8_t> given_scene(const S::ScenePackage& pkg, std::uint32_t node) {
+  const std::unique_ptr<S::ScenePackageT> made(pkg.UnPack());
+  std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> given;
+  for (const S::ViewGiven* g : *view_of(*pkg.composition(), node)->given()) given.emplace_back(g->tracker(), std::vector<std::uint32_t>(g->value()->outputs()->begin(), g->value()->outputs()->end()));
+  Giving(*made->composition, given);
+  made->composition->nodes[node]->kind.AsFootage()->view->given.clear();
+  // What was worked out in steps for the scene's own values the build has worked out for these too.
+  if (made->baked) {
+    for (auto& own : made->baked->given)
+      if (own->view == node)
+        made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
+    made->baked->given.clear();
+  }
+  return packed(*made);
+}
+
 std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, std::uint32_t node, ir::Diagnostics& d) {
   const S::Composition& comp = *pkg.composition();
   const S::View& v = *view_of(comp, node);
+  if (v.given() && v.given()->size()) {
+    const std::vector<std::uint8_t> there = given_scene(pkg, node);
+    return view_scene(*S::GetScenePackage(there.data()), node, d);
+  }
   const Tree t(comp);
   const std::vector<char> seen = seen_of(t, node);
   const std::unique_ptr<S::ScenePackageT> made(pkg.UnPack());
@@ -725,22 +746,8 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   to.effects.clear();
   for (std::uint32_t i = 0; i < t.count; ++i)  // a scene has one sky's picture: that which is seen
     if (S::LightT* l = to.nodes[i]->kind.AsLight(); l && !seen[i]) l->picture = nullptr, l->caps.clear(), l->unseen = false;
-  if (v.given()) {
-    std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> given;
-    for (const S::ViewGiven* g : *v.given()) given.emplace_back(g->tracker(), std::vector<std::uint32_t>(g->value()->outputs()->begin(), g->value()->outputs()->end()));
-    Giving(to, given);
-    // What was worked out in steps for the scene's own values the build has worked out for these too.
-    if (made->baked)
-      for (auto& own : made->baked->given)
-        if (own->view == node)
-          made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
-  }
   to.finish = kNone;  // the node stays, with its values, which something may read
-
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.ForceDefaults(true);
-  fbb.Finish(S::ScenePackage::Pack(fbb, made.get()), S::ScenePackageIdentifier());
-  return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  return packed(*made);
 }
 
 static std::vector<char> bright_of(const Tree& t) {

@@ -101,19 +101,38 @@ def test_a_place_that_was_chosen_clear_of_what_moves(pld_ir):
         seen(pld_ir, scene(True))
 
 
-def test_a_view_in_it_that_shows_the_scenes_own(pld_ir):
-    def scene(**inner):
+def test_a_view_in_it_shows_what_is_there(pld_ir):
+    """Its things have the value that the view round it gives, and what it gives itself is told by that."""
+    def scene(inner):
         s = P.Scene(fps=60)
         t = P.ValueTracker(1)
         dot, still = P.Dot((t.value, 0, 0), key="dot"), P.Square(0.4)
-        small = P.View(only=[dot] if "still" not in inner else [still], width=3, **{k: {t: v} for k, v in inner.items() if k == "given"})
+        small = P.View(only=[dot, still], width=3, given=inner and {t: inner(t)})
         s.add(dot, still, small, P.View(given={t: 3}, width=5))
         s.wait(0.1)
         return s
 
-    refused(pld_ir, scene(), "leave that view out")
-    for fine in ({"still": True}, {"given": 2}):  # nothing there follows it, or it has a value of its own there
-        assert len(seen(pld_ir, scene(**fine))) == 3
+    for inner, at in ((None, 3), (lambda t: 2, 2), (lambda t: 2 * t.value, 6)):
+        s = scene(inner)
+        whole = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+        two = [str(i) for i, n in enumerate(whole.nodes) if n["kind"]["type"] == "Footage"]
+        big = next(v for v, w in zip(two, (n for n in whole.nodes if n["kind"]["type"] == "Footage")) if "sees" not in w["kind"]["value"]["view"])
+        small = next(v for v in two if v != big)
+        said = subprocess.run([pld_ir.exe, "evaluate", str(whole.package), "--view", big, "--view", small], capture_output=True, text=True)
+        assert said.returncode == 0, said.stderr
+        one = copy.copy(whole)
+        one.frames = [json.loads(line)["nodes"] for line in said.stdout.splitlines()]
+        assert np.allclose(middle(one, "dot", 0), (at, 0), atol=1e-5)
+
+
+def test_a_given_value_that_needs_no_other(pld_ir):
+    """`c` follows `a` in the scene, and in the view it is told by a number."""
+    s = P.Scene(fps=60)
+    a, c = P.ValueTracker(1), P.ValueTracker(0)
+    c.set_value(a.value + 1)
+    s.add(P.Dot((c.value, a.value, 0), key="dot"), P.View(given={a: 3, c: 5}, width=5))
+    s.wait(0.1)
+    assert np.allclose(middle(seen(pld_ir, s)[1], "dot", 0), (5, 3), atol=1e-5)
 
 
 def test_a_tracker_with_moments_of_its_own(pld_ir):
