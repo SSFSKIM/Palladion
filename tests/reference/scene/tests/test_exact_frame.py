@@ -192,6 +192,19 @@ def test_what_is_not_drawn_is_refused_by_name(tmp_path):
     assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
 
 
+def test_a_lamp_that_is_a_ball_or_for_some_things_is_refused_by_name(tmp_path):
+    ball = Light(kind="ball", key="bulb")
+    ball.translation, ball.power = (0, 0, 2), 100.0
+    run, _, _ = draw(tmp_path, sheet(), ball, sun(), camera())
+    assert run.returncode == 3 and "lamp that is a ball: bulb" in run.stderr
+    for word in ("only", "exclude", "casts_shadows"):
+        lit = sheet()
+        some = Light(kind="directional", key="some", angular_size=0.0, **{word: [lit]})
+        some.illuminance = 1.0
+        run, _, _ = draw(tmp_path, lit, some, camera())
+        assert run.returncode == 3 and "lamp for some things alone, or whose shadows only some throw: some" in run.stderr, run.stderr
+
+
 def test_an_image_in_an_overlay(tmp_path):
     # Laid from 0 to 1 of the frame's units, whose colours change at 0.5: a pixel and an eighth right of the middle.
     image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)

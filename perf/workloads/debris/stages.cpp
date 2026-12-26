@@ -52,6 +52,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/regions/context.h"
@@ -145,6 +146,7 @@ class Jobs {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
         p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+        if (const char* places = std::getenv("MOVING_PLACES")) p.settings->moving_places = ir::moving_places_of(places)->id;
         if (timed) source::rate::time_nodes(p);
       });
     };

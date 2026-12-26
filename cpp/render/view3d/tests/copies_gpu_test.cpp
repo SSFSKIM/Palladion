@@ -4,6 +4,7 @@
 #include <random>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
 #include "raster_frames.h"
@@ -352,7 +353,8 @@ class CopiesOnTheGpu : public ::testing::Test {
           double tint[3], size;
           tables->value(field.table, Field::kTint, row, at[0], tint), tables->value(field.table, Field::kSize, row, at[0], {&size, 1});
           const abi::Look& l = looks[place];
-          for (int a = 0; a < 3; ++a) ASSERT_EQ(l.base[a], float(tint[a])) << "row " << row << " place " << place << " thing " << i << " own " << d.draw.own[0] << " values " << d.values << ": " << l.base[0] << " " << l.base[1] << " " << l.base[2] << " " << l.base[3] << " " << l.emission[3] << " of " << tint[0] << " " << tint[1] << " " << tint[2];
+          const auto light = ir::to_light(std::array{tint[0], tint[1], tint[2]});
+          for (int a = 0; a < 3; ++a) ASSERT_NEAR(l.base[a], light[a], 1e-6) << "row " << row << " place " << place << " thing " << i << " own " << d.draw.own[0] << " values " << d.values << ": " << l.base[0] << " " << l.base[1] << " " << l.base[2] << " " << l.base[3] << " " << l.emission[3] << " of " << tint[0] << " " << tint[1] << " " << tint[2];
           ASSERT_EQ(l.base[3], 1.f);
           ASSERT_EQ(l.emission[3], i == 1 ? float(size) : .4f);
         }

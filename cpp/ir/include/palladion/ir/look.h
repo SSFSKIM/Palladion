@@ -17,7 +17,7 @@ struct Look {
 };
 
 inline constexpr std::array kLooks = {
-    Look{schema::Look::Film, "film", "AgX film"},              // AgX with more contrast and saturation around the same middle grey
+    Look{schema::Look::Film, "film", "film 2"},                // AgX with more contrast and saturation around the same middle grey, whose strong colours keep theirs in the lights
     Look{schema::Look::Vivid, "vivid", "Khronos PBR Neutral"},  // a surface in white light keeps the colour it was given
     Look{schema::Look::Soft, "soft", "AgX"},                   // AgX alone: low contrast, highlights that fade to white
 };
@@ -35,6 +35,32 @@ constexpr std::string_view shown_by(std::string_view asked, schema::Look look) {
   for (const Look& l : kLooks)
     if (l.id == look) return l.view_transform;
   return {};
+}
+
+// Whether a video in PQ can show light by that transform: the looks alone have a form for a display that is brighter than white.
+constexpr bool shows_on_pq(std::string_view view_transform) {
+  for (const Look& l : kLooks)
+    if (l.view_transform == view_transform) return true;
+  return false;
+}
+// That form's name in the frame pipeline's table is the transform's with this after it.
+constexpr std::string_view kOnPq = " on PQ";
+
+// Where the edges of what moves in 3D are developed place by place, as a command names it (preset.fbs).
+struct MovingPlacesName {
+  schema::MovingPlaces id;
+  std::string_view name;
+};
+inline constexpr std::array kMovingPlaces = {
+    MovingPlacesName{schema::MovingPlaces::resting, "resting"},
+    MovingPlacesName{schema::MovingPlaces::full, "full"},
+    MovingPlacesName{schema::MovingPlaces::none, "none"},
+};
+constexpr std::string_view kMovingPlacesNames = "resting, full, none";
+constexpr const MovingPlacesName* moving_places_of(std::string_view name) {
+  for (const MovingPlacesName& m : kMovingPlaces)
+    if (m.name == name) return &m;
+  return nullptr;
 }
 
 // "film, vivid, soft", for a message that refuses another name.

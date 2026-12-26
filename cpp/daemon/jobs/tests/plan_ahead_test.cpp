@@ -208,6 +208,25 @@ TEST_F(Film, EveryFrameIsDescribedOnce) {
     EXPECT_TRUE(plan.whole(0));
     EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(a)));
   }
+  // Those too that a shot's first and last frames are only made from, wherever a block is taken apart: of these, no
+  // description is kept.
+  blur.beside = true;
+  static int made = 0;  // each is another package, as above
+  for (int round = 0; round < 40; ++round) {
+    SCOPED_TRACE(round);
+    ++made;
+    const int first = round % 5, frames = 1 + round * 7 % 60, after = round % 4;
+    std::vector<double> x;
+    for (int f = 0; f < first + frames + after; ++f) x.push_back(f + .001 * made);
+    const std::uint32_t a = add(placed_3d(x));
+    described = 0;
+    PlanAhead plan(with({shot(a, first, first + frames)}));
+    all_of(plan);
+    EXPECT_EQ(described, std::min(first, 3) + frames + std::min(after, 3));
+    EXPECT_TRUE(plan.whole(0));
+    EXPECT_TRUE(std::ranges::equal(plan.keys(0), keys_of(shot(a, first, first + frames))));
+    for (int f = 0; f < int(x.size()); ++f) EXPECT_EQ(plan.description(a, f) != nullptr, f >= first && f < first + frames) << f;
+  }
 }
 
 // A film of 40 frames is more than two threads' work, and what one thread is slow at is not left to it.

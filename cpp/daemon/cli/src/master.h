@@ -18,6 +18,7 @@ struct MasterOptions {
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
   std::string build_id;                // refused through a daemon of another build; empty: any
   std::string preset, look, sink;
+  std::string moving_places;  // empty: the preset's
   std::uint32_t width = 0, height = 0;
   std::uint32_t bits = 0;    // of the picture's samples (PictureOptions::bits)
   std::string output_transform;  // of the video; empty: sRGB

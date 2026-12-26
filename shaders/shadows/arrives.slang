@@ -7,17 +7,18 @@ struct LampShare {  // one engine.lamp_shares' product
 };
 // shadows.h's LampShares, whose `fill` writes it.
 struct LampShares {
-    uint where;  // four bits a lamp: 0 for one that does not cast, else 1 + 3 times its product's place + its own in that
-    uint room;   // records of `rest`
-    LampShare part[3];
+    uint where[2];  // eight bits a lamp: 0 for one that does not cast, else 1 + 3 times its product's place + its own in that
+    uint room;      // records of `rest`
+    uint pad;
+    LampShare part[8];
 };
-// 1: all of it, as of a lamp that does not cast. `lamp`: its place in the frame's list.
-float lampArrives(LampShares v, int2 p, Surface s, uint lamp) {
-    const uint at = v.where >> (4u * lamp) & 15u;
-    if (at == 0u || !s.lit) return 1.0;
-    const LampShare share = v.part[(at - 1u) / 3u];
+// A reader takes a lamp's place out of LampShares::where (`word`: its where[lamp >> 2]) and, where that is not 0 and the surface is
+// lit, the product and the share it names; elsewhere all of the light arrives. It reads those words alone and copies no table.
+uint lampPlace(uint word, uint lamp) { return word >> (8u * (lamp & 3u)) & 255u; }
+// `share`: part[(place - 1) / 3].
+float lampArrives(LampShare share, uint room, uint place, int2 p, Surface s) {
     uint w = ~0u;
     if (s.index == kFirstSurface) w = share.first.Load(int3(p, 0));
-    else if (s.index < v.room) w = share.rest[s.index];
-    return float(w >> (10u * ((at - 1u) % 3u)) & 1023u) * (1.0 / 1023.0);
+    else if (s.index < room) w = share.rest[s.index];
+    return float(w >> (10u * ((place - 1u) % 3u)) & 1023u) * (1.0 / 1023.0);
 }

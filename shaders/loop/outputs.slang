@@ -157,14 +157,14 @@ void pack10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 group, 
     Kept42 kept;
     if (mine) {
         const Block42 b = block42(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), video.topLeft(), t.x * 4u, pair * 2u);
-        kept = keep42<64>(gNv12.rows, b, place, gNv12.bytes, stride, pair, t.x);
+        kept = keep42<64>(gNv12.rows, b, video.topLeft(), place, gNv12.bytes, stride, pair, t.x);
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 part = uint2(0u);
     if (mine) {
         const uint2 first = uint2(t.x * 2u, pair) - place * uint2(2u, 1u), whole = uint2(gNv12.width, gNv12.height) / 2u;
         uint2 words[3];
-        write42<64>(kept, place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
+        write42<64>(kept, video.topLeft(), place, int2(first), int2(whole), gNv12.bytes, stride, gNv12.height * stride, pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
     const uint across = (gNv12.width + 127u) / 128u, row = gNv12.pair0 / 2u + 4u * group.y;
@@ -224,10 +224,10 @@ void planes10<P : IPicture, S : IVideo>(P picture, S video, uint2 t, uint2 place
     ChromaRises rises;
     if (mine) {
         const Block22 b = block22(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), video.topLeft(), block);
-        rises = keep22(gPlanes.rows, b, place, gPlanes.luma, block);
+        rises = keep22(gPlanes.rows, b, video.topLeft(), place, gPlanes.luma, block);
     }
     GroupMemoryBarrierWithGroupSync();
-    const ChromaPlace at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    const ChromaPlace at = { video.topLeft(), place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
     if (mine) write22(rises, at, gPlanes.chroma, block);
 }
 [shader("compute")]

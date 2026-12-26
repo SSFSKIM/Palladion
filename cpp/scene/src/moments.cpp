@@ -306,6 +306,31 @@ std::array<double, 16> thickened(const std::array<double, 16>& m) {
   return out;
 }
 
+double largest_side(const std::array<double, 16>& m) {
+  double most = 0;
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double *a = &m[4 * c], *b = &m[4 * ((c + 1) % 3)];
+    most = std::max(most, std::hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]));
+  }
+  return most;
+}
+
+bool comes_or_goes(const Scene3& s) {
+  const auto one = [](const auto& places, const auto& turn) {
+    double least = INFINITY, most = 0;
+    for (const auto& p : places) {
+      std::array<double, 16> m;
+      std::ranges::copy(turn(p), m.begin());
+      const double side = largest_side(m);
+      least = std::min(least, side), most = std::max(most, side);
+    }
+    return most > 0 && least <= kNoSide * most;
+  };
+  return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
+         }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); });
+}
+
 static Between::Place place_of(const Pose& p) {
   Between::Place out;
   std::ranges::copy(p.turn, out.begin());

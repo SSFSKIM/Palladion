@@ -29,21 +29,22 @@ struct MotionPush {
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
-    DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
+    DescriptorHandle<WTexture2D<float4>> s;  // bound where a pixel can have both lights alone (regions/shutter.slang's ONE_LIGHT and NO_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
 
-// What a pixel of the raster holds, and its motion.
-float2 resolve<let one : bool>(int2 xy) {
+// What a pixel of the raster holds, and its motion. `lights`: which it can have, light and what is shown as it is.
+static const uint kTwo = 0u, kLit = 1u, kShown = 2u;
+float2 resolve<let lights : uint>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
     float4 ow = float4(0);
     float3 s = float3(0);
     for (int k = 0; k < 4; ++k) {
-        if (c[k].w > 0.0) {
+        if (lights != kShown && c[k].w > 0.0) {
             s += c[k].rgb;
             ow.w += 1.0;
         } else ow.rgb += c[k].rgb;
@@ -65,9 +66,9 @@ float2 resolve<let one : bool>(int2 xy) {
         else motion = motionOf(d, xy, near, g.scale);
         motion = resting(motion);
     }
-    if (one) ow.rgb = s;
+    if (lights == kLit) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
-    if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+    if (lights == kTwo) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
     g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, g.range)) : -1.0, abs(code)));  // -1: farther than any surface
     return motion;
@@ -113,7 +114,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
-void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
+void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
     if (g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
@@ -123,7 +124,7 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
-    if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
+    if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
     distinct(i, ours, kMost, g.tolerance, g.own + at);
@@ -134,17 +135,23 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false>(gid.xy, lid.xy, i); }
+void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kTwo, false>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false>(gid.xy, lid.xy, i); }
+void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kLit, false>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kShown, false>(gid.xy, lid.xy, i); }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true>(gid.xy, lid.xy, i); }
+void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kTwo, true>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
+void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kLit, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionGlassShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kShown, true>(gid.xy, lid.xy, i); }
 
 // The tickets by themselves, for a view that is given (engine.shutter.glass): of a raster of g.size.
 [shader("compute")]
@@ -253,14 +260,17 @@ void csFinishGiven(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finis
 void csFinishGivenOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finishedGiven<true>(gid.x, lid.xy); }
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
-void under<let one : bool>(uint group, uint2 place) {
+void under<let lights : uint>(uint group, uint2 place) {
     const uint at = ((uint*)g.own)[group];
     const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
-    if (all(xy < g.size)) resolve<one>(int2(xy));
+    if (all(xy < g.size)) resolve<lights>(int2(xy));
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false>(gid.x, lid.xy); }
+void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kTwo>(gid.x, lid.xy); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
+void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kLit>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnderShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kShown>(gid.x, lid.xy); }

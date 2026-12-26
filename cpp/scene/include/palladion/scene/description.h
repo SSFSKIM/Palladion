@@ -476,7 +476,9 @@ struct Draw3 {
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
-inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
+inline bool has_holes(const Draw3& d) {
+  return std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
+}
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.
@@ -588,14 +590,15 @@ using ir::PictureValue;
 using ir::SkyValue;
 using ir::Within;
 
-/// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
+/// A sun, a panel or a ball (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
   float width = 0, height = 0;
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
-  std::uint32_t named = 0;  // 1 + its place among the scene's suns and panels where a painted surface names it (ShaderCall::lamps), else 0
+  std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
+  std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
 };
 
 /// A Directional lamp that holds still.
@@ -640,6 +643,11 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
+  /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
+  /// row. Both empty in any other frame.
+  std::vector<ir::DrawLamps> draw_lamps;
+  std::vector<std::uint16_t> lamps_of;
   std::vector<Density> densities;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
@@ -662,6 +670,11 @@ struct Scene3 {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
     runs.push_back({std::move(run), first});
+  }
+  /// The lamps of a draw, or of card k as draw_count + k.
+  ir::DrawLamps lamps_at(std::uint32_t number) const {
+    const std::uint16_t row = lamps_of.empty() ? 0 : lamps_of[number];
+    return row ? draw_lamps[row - 1u] : ir::DrawLamps{ir::all_lamps(lamps.size()), ir::all_lamps(lamps.size())};
   }
   /// The draw of a number below draw_count. A reader of all of them goes through the runs.
   const Draw3& draw(std::uint32_t number) const;
@@ -942,6 +955,8 @@ class DescriptionBuilder {
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);
+  /// Scene3's draw_lamps and lamps_of.
+  void draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of);
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);

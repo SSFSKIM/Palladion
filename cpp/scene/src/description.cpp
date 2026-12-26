@@ -290,7 +290,7 @@ bool only_dims(const Scene3& s) {
     for (const LampValue& v : l.value.values) {
       if (ir::same_light(v, LampValue{})) continue;
       if (!first) first = &v;
-      if (v.direction != first->direction || v.place != first->place) return false;
+      if (v.direction != first->direction || v.place != first->place || v.at != first->at || v.radius != first->radius || v.angle != first->angle || v.softness != first->softness) return false;
     }
     return true;
   });
@@ -318,6 +318,8 @@ void DescriptionBuilder::sky(SkyPicture p) { scene3_->picture = std::move(p); }
 void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
 
 void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
+
+void DescriptionBuilder::draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of) { scene3_->draw_lamps = std::move(rows), scene3_->lamps_of = std::move(of); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }
 
@@ -812,6 +814,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       for (const LampValue& v : t.lamps[k].value.values)
         if (t.lamps[k].kind != schema::LightKind::Rectangle && v.place != Mat4{})
           in.fail("tier1.lamps[" + std::to_string(k) + "].values", "a place on a lamp that is no Rectangle");
+        else if (t.lamps[k].kind != schema::LightKind::Ball && (v.at != Vec3{} || v.radius != 0 || v.angle != 0 || v.softness != 0 || !t.lamps[k].stands_in.empty()))
+          in.fail("tier1.lamps[" + std::to_string(k) + "].values", "what a Ball has on a lamp that is none");
+    if (!t.lamps_of.empty() || !t.draw_lamps.empty()) {
+      std::uint64_t shadowless = 0;
+      for (std::size_t k = 0; k < t.lamps.size(); ++k) shadowless |= std::uint64_t(!t.lamps[k].casts_shadows) << k;
+      const auto lit = [&](std::size_t k) { return (k < t.draw_count ? t.draw(std::uint32_t(k)).domain : t.cards[k - t.draw_count].domain) == schema::RadiometricDomain::SceneReferred; };
+      const auto throws = [&](std::size_t k) { return k < t.draw_count && t.draw(std::uint32_t(k)).casts_shadows; };
+      if (t.draw_lamps.empty() || t.lamps_of.size() != t.draw_count + t.cards.size()) in.fail("tier1.lamps_of", "not one for each draw and card, or of no row");
+      else if (const char* why = ir::reach_problem(t.draw_lamps, t.lamps_of, t.lamps.size(), shadowless, lit, throws)) in.fail("tier1.draw_lamps", why);
+    }
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";

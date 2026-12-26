@@ -14,7 +14,7 @@ name = "build"
 hosts = ["mac", "linux", "l4", "mac-hosted"]
 run = "cmake --preset release && cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
-timeout = 90
+timeout = 150  # a hosted runner that has nothing of it kept: 90 and more
 
 [[job]]
 name = "build-sanitize"

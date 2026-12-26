@@ -6,14 +6,17 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <span>
 #include <vector>
+
+#include "palladion/ir/schema.h"
 
 namespace palladion::ir {
 
 /// The real sun's disc, radians across: Light.angular_size where none is stated.
 inline constexpr double kSunAngularSize = 0.0093;
-/// The most suns and rectangles that shine in one frame, whether they cast shadows or not.
+/// The most lamps that shine in one frame, whether they cast shadows or not.
 inline constexpr std::uint32_t kMostLamps = 8;
 
 /// A lamp's light at one shutter step (snapshot.fbs LampValue).
@@ -21,12 +24,38 @@ struct LampValue {
   std::array<float, 3> direction{};  // a Directional's: unit, towards the light
   std::array<float, 16> place{};     // a Rectangle's: local -> view-relative world, column-major
   std::array<float, 3> color{};      // linear
-  float strength = 0;                // lux of a Directional, lumens of a Rectangle
+  float strength = 0;                // lux of a Directional, lumens of a Rectangle or a Ball
+  std::array<float, 3> at{};         // a Ball's: its middle, view-relative; and in metres
+  float radius = 0;
+  float angle = 0, softness = 0;     // of the cone about -direction: radians, all of it, and the share of that at its rim
+};
+
+/// Whether a kind is a lamp: light from somewhere, which can be in shadow; the other kinds come from all round.
+constexpr bool is_lamp(schema::LightKind k) {
+  return k == schema::LightKind::Directional || k == schema::LightKind::Rectangle || k == schema::LightKind::Ball;
+}
+
+/// The cone of a Ball (package.fbs ConeAngle): of its light, `at(cosine)` goes along a way that lies so far from its axis. It is
+/// even up to `inner` and nothing past `outer`, and between them a smooth step over the cosine.
+struct Cone {
+  double inner = -1, outer = -1;  // cosines
+  static Cone of(double angle, double softness) {
+    const double half = std::clamp(angle, 0.0, 2 * std::numbers::pi) / 2;
+    return {std::cos((1 - std::clamp(softness, 0.0, 1.0)) * half), half < std::numbers::pi ? std::cos(half) : -1};
+  }
+  double at(double cosine) const {
+    if (std::max(cosine, -1.0) >= inner) return 1;
+    const double t = std::max((cosine - outer) / (inner - outer), 0.0);
+    return t * t * (3 - 2 * t);
+  }
+  /// Of all the light, how much leaves it.
+  double share() const { return (2 - inner - outer) / 4; }
 };
 
 /// A sky's picture at one step (package.fbs Light.picture): its radiance is the picture's value times `color`, and `turn`,
 /// column-major, takes a direction of the node's own space to the world's. A turn of 0: no picture is there at that step. One
-/// that the camera sees and that gives no light is there, and black.
+/// that the camera sees and that gives no light is there, and black. The two are colours as the package states them: their
+/// product is light once light_colour.h has turned it.
 struct PictureValue {
   std::array<float, 3> color{};
   std::array<float, 9> turn{};
@@ -129,5 +158,36 @@ struct Within {
     return nullptr;
   }
 };
+
+/// Which of a frame's lamps light a thing and which have it in their way, a bit a lamp (snapshot.fbs DrawLamps).
+struct DrawLamps {
+  std::uint64_t lights = 0, casts = 0;
+  friend bool operator==(const DrawLamps&, const DrawLamps&) = default;
+};
+inline constexpr std::size_t kMostLampBits = 64;
+constexpr std::uint64_t all_lamps(std::size_t n) { return n < kMostLampBits ? (std::uint64_t(1) << n) - 1 : ~std::uint64_t(0); }
+
+/// Why the rows and each thing's place among them (0: every lamp) are not in the one form of a frame with `lamps` lamps, of
+/// which those of `shadowless` cast none; or null. `lit(k)` and `throws(k)`: whether light shows on thing k, whether it casts.
+template <class Lit, class Throws>
+const char* reach_problem(std::span<const DrawLamps> rows, std::span<const std::uint16_t> of, std::size_t lamps, std::uint64_t shadowless, Lit&& lit, Throws&& throws) {
+  const std::uint64_t all = all_lamps(lamps);
+  for (std::size_t r = 0; r < rows.size(); ++r) {
+    if (rows[r] == DrawLamps{all, all}) return "a row of all lamps, which is none";
+    if (((rows[r].lights | rows[r].casts) & ~all) != 0) return "a bit past the lamps";
+    if ((rows[r].casts & shadowless) != shadowless) return "a lamp without shadows that something is told not to be in the way of";
+    for (std::size_t k = 0; k < r; ++k)
+      if (rows[k] == rows[r]) return "one row twice";
+  }
+  std::size_t taken = 0;
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    if (of[k] > taken + 1 || of[k] > rows.size()) return "rows that are not in the order in which things first have them";
+    taken += of[k] == taken + 1;
+    if (!of[k]) continue;
+    if (!lit(k) && rows[of[k] - 1u].lights != all) return "a lamp told not to light what no lamp shows on";
+    if (!throws(k) && rows[of[k] - 1u].casts != all) return "a lamp told not to be blocked by what throws no shadow";
+  }
+  return taken == rows.size() ? nullptr : "a row that nothing has";
+}
 
 }  // namespace palladion::ir

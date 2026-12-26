@@ -84,7 +84,6 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
-  bool light = false;                     // it has 3D that light falls on or that gives light, in some frame or none
   std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)

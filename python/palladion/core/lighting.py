@@ -96,7 +96,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
         return []
     if stated := [n for n, _ in order if isinstance(n, N.Light)]:
         if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
-                fb.LightKind.Directional, fb.LightKind.Rectangle}:
+                fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
@@ -310,8 +310,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
 
 def aim(lamp: N.Light, point, illuminance: float | None) -> None:
     """`Light.aim`."""
-    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
-        raise TypeError("aim: a rectangle or a directional light shines somewhere; this kind comes from all round")
+    if lamp.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
+        raise TypeError("aim: a rectangle, a ball or a directional light shines somewhere; this kind comes from all round")
 
     def fixed(value, count, what):
         value = N.coerce(value, count, f"Light.aim: {what}")
@@ -346,6 +346,9 @@ def aim(lamp: N.Light, point, illuminance: float | None) -> None:
         return
     if lamp.light_kind == fb.LightKind.Directional:
         lamp.illuminance = float(illuminance)
+        return
+    if lamp.light_kind == fb.LightKind.Ball:
+        lamp._props[strength.pid] = AimedPower((float(illuminance * 4 * math.pi * distance * distance),))
         return
     width, height = lamp.size[0] * abs(scale[0]), lamp.size[1] * abs(scale[1])
     luminance = illuminance / on_the_axis(width, height, distance)

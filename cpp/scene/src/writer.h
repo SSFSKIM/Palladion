@@ -604,7 +604,7 @@ class Writer {
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
-  bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
+  bool boxes_ = false;               // whether the scene has a light that asks for drawn_: one from all round, or a ball in a thing
   std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
   std::vector<Drawn3> drawn_;
   struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step

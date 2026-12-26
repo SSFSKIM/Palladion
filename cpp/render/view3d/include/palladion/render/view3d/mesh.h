@@ -33,4 +33,12 @@ PackedMesh packed_mesh(const loop::ResidentLayout&);
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources,
                                                          std::vector<loop::ResidentRequest> also = {});
 
+/// Which triangle lies on the other side of each side of each triangle, for a pass that wants a triangle's neighbours
+/// (edge_step.h): three 32-bit numbers a triangle, by the sides from corner to corner in their order; the triangle's own
+/// where the surface ends. By the places of the corners, since those of a hard edge are apart. Kept beside the mesh of the
+/// same name, and only for frames that ask.
+inline constexpr char kRingLayout[] = "view3d.mesh.ring";
+loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources);
+std::vector<std::uint32_t> rings_of(std::span<const double> positions, std::span<const std::uint32_t> indices);
+
 }  // namespace palladion::render::view3d
