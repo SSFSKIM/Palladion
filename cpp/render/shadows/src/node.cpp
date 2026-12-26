@@ -569,8 +569,6 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     return {add_many(b, d, surfaces, scenes, step, whole, opacity)};
   }
   const auto nodes = view3d::share_nodes(*d.scene3);
-  if (!nodes.empty() && !view3d::kManyDrawn && d.scene3->lamps.size() > view3d::kMaxLights)
-    throw std::invalid_argument("the scene has " + std::to_string(d.scene3->lamps.size()) + " lamps, and some cast shadows: a Mac draws eight such yet, a Linux GPU 64");
   if (nodes.size() > kMostNodes)
     throw std::invalid_argument("shadows: lamps that cast in " + std::to_string(nodes.size()) + " nodes of " + std::to_string(kNodeLamps) + ", past " + std::to_string(kMostNodes));
   if (scenes.size() != nodes.size()) throw std::invalid_argument("shadows: scenes of " + std::to_string(scenes.size()) + " nodes for " + std::to_string(nodes.size()));

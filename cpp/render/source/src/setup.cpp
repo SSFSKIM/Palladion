@@ -238,7 +238,8 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
                                         {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
                                         {sky::kSkyMirror, sky::mirror_group(sky::kQuickMirror)},
                                         {sky::kMirrorRays, sky::mirror_group(sky::kQuickMirror)},
-                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
+                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)},
+                                        {shadows::kManyLampsKind, shadows::group_of(shadows::kQuickRays)}})
         if (line->node == node) line->implementations = {group};
       if (line->node == graph::kRecord) line->implementations.clear();  // a frame looked at alone has none beside it to share rays with
     }

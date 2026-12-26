@@ -767,7 +767,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
   for (const U steps : {1u, 4u}) {
     std::vector<std::vector<std::array<float, 8>>> alone;
     std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
-    for (U k = 0; k < 4; ++k) frames.push_back(heap(k, steps, k == 2 && view3d::kManyDrawn ? 30 : k % 2 ? 5 : 3));
+    for (U k = 0; k < 4; ++k) frames.push_back(heap(k, steps, k == 2 ? 30 : k % 2 ? 5 : 3));
     U retried = 0;
     for (const auto& d : frames) {
       World w(*dev);
@@ -875,7 +875,6 @@ TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
 // Thirty lamps of all kinds over the heap: each surface's light of all of them, beside the same with many rays a lamp. What one
 // lamp's share is off by counts as it shows beside the others' light.
 TEST(ShadowsGpu, ManyLampsGiveWhatManyRaysFind) {
-  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac draws eight";
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256;

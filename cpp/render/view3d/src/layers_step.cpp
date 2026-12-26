@@ -20,7 +20,7 @@ Module layered(const Module& images) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_lit_around_images(), view_lit_around_layers()}, {view_opaque_lit_around_images(), view_opaque_lit_around_layers()},
       {view_lit_around_suns_images(), view_lit_around_layers()}, {view_opaque_lit_around_suns_images(), view_opaque_lit_around_layers()},
-      {view_lit_left_around_images(), view_lit_left_around_layers()}, {view_lit_see_images(), view_lit_see_layers()},
+      {view_lit_left_around_images(), view_lit_left_around_layers()}, {view_lit_see_images(), view_lit_see_layers()}, {view_lit_see_metal_images(), view_lit_see_metal_layers()},
       {view_lit_materials_around_images(), view_lit_materials_around_layers()}, {view_opaque_lit_materials_around_images(), view_opaque_lit_materials_around_layers()},
       {view_lit_left_materials_around_images(), view_lit_left_materials_around_layers()},
       {view_lit_around_air_images(), view_lit_around_air_layers()}, {view_opaque_lit_around_air_images(), view_opaque_lit_around_air_layers()},

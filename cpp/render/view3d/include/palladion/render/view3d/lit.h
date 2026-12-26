@@ -105,16 +105,10 @@ struct ManyPlaces {
 };
 /// Whether a frame's lamps are asked that way: some of them is a ball, whose shadow in what a surface mirrors lies elsewhere than in what
 /// it scatters, so that a surface needs two shares of it; or there are more, or they meet more different things, than the other can hold.
-/// Not on a Mac, whose lit view asks lamps by nodes of three alone (kManyDrawn): eight there, a ball as any other.
 bool many_lamps(const scene::Scene3&);
 /// Whether share_nodes holds all of a frame's lamps, so that places can be asked for theirs (cpp/render/shadows/src/placed.cpp), whoever
 /// asks for the pixels'. Where it doesn't, a place is told what its pixel is.
 bool nodes_hold(const scene::Scene3&);
-#ifdef __APPLE__
-inline constexpr bool kManyDrawn = false;
-#else
-inline constexpr bool kManyDrawn = true;
-#endif
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);

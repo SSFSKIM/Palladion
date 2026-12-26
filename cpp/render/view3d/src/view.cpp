@@ -1213,8 +1213,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = has_lines(*f.source) ? "lines in space are drawn by Vulkan alone as yet" : "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
-  if (apple && f.source->scene3 && has_layers(*f.source->scene3)) {
-    s.error = "a coat, a sheen and a gloss drawn out one way (anisotropy) are not drawn on a Mac yet";
+  if (!shaded && f.source->scene3 && has_layers(*f.source->scene3)) {
+    s.error = "a coat, a sheen and a gloss drawn out one way (anisotropy) are drawn by a Mac that traces rays, and this one doesn't";
     return s;
   }
   s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), lit ? numbered_records(f) : whole_records(f), v.glyphs.size() * sizeof(CardGlyph),
