@@ -171,7 +171,10 @@ TEST(Package, LampShares) {
       for (const auto& [name, ns] : w.times) {
         const std::string pass = name.substr(name.find('.', name.find('#')) + 1);  // kind#node.pass
         of[pass] += double(ns) / 1e6;
-        if (pass.starts_with("shadows.")) all += double(ns) / 1e6;
+        if (!pass.starts_with("shadows.")) continue;
+        all += double(ns) / 1e6;
+        const std::string node = name.substr(name.find('#'), name.find('.', name.find('#')) - name.find('#'));
+        of[(pass.starts_with("shadows.fresh") ? "shadows/fresh" : "shadows/whole") + node] += double(ns) / 1e6;
       }
       of["shadows"] = all;
       for (const auto& [name, ms] : of) took[name].push_back(ms);
