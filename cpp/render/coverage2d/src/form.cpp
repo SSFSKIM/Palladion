@@ -177,7 +177,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       out.under = paint_shader(d, *under.shader, px, width, height, resources, to.pictures);
       for (float& c : out.under->color) c = under.color[3];
     } else {
-      out.under = paint_draw(under, px, width, height, resources, store, to);
+      out.under = paint_draw(under, px, width, height, resources, store, to, false, nullptr, true);
     }
     out.under->what &= ~PAINT_BLEND_BITS;
     w[FORM_UNDER] = 1;

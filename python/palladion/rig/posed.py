@@ -8,7 +8,7 @@ spoken of (`_settle`), before anything reads them."""
 from __future__ import annotations
 
 import weakref
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -28,7 +28,7 @@ from .places import Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
 from .reads import Pair, all_captured, current_value, now, place_of, taken
-from .sheet import Nets, Sheet
+from .sheet import Laid, Nets, Sheet
 from .skeleton import _list, _near
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -179,7 +179,7 @@ class Posable(Mobject):
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
         hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
-        return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
+        return self._pose_of(dict.fromkeys((*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1])))))
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
@@ -273,14 +273,17 @@ class Posed(Posable, Layer):
         """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
         return True
 
-    def _layer(self, path) -> tuple | None:
-        """Of what is laid on one another on it and throws shadows there, in light: what names the layer that a path is of, and how high over the lowest
-        that lies. None for what takes none and throws none."""
+    def _layer(self, path) -> Laid | None:
+        """Of what is laid on one another on it and throws shadows there, in light: the layer that a path is of. None for what takes none and throws none."""
         return None
 
-    def _ridges(self) -> list:
-        """What stands out of the lowest of these layers by itself and shades the rest of it, in light: each by places along it in the drawing, (x, y) and how
-        thick it is there."""
+    def _overhang(self) -> float:
+        """How high these layers lie over what they stand before, a head's chin over its neck, where they throw their outline."""
+        return 0.0
+
+    def _ridges(self, holds: Callable) -> list:
+        """What stands out of its own drawing by itself and shades the rest of that, in light: each by places along it in the drawing, (x, y), how thick it is
+        there, and how much higher than what the light has there. `holds`: whether that drawing covers a place, whatever is laid on it or lies behind."""
         return []
 
     def _stuff(self, path) -> str | None:

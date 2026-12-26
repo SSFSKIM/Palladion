@@ -72,9 +72,9 @@ class Nets:
     def __init__(self):
         self._of: dict = {}
 
-    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net], lit: bool = False) -> Net:
-        """The net under these outlines, bent in the way `name`; `make` gives the first. `lit`: light lies on it."""
-        key = name, lit, *map(id, outlines)
+    def under(self, name, outlines: Sequence[np.ndarray], make: Callable[[], Net]) -> Net:
+        """The net under these outlines, bent in the way `name`; `make` gives the first."""
+        key = name, *map(id, outlines)
         if key not in self._of:
             self._of[key] = make(), tuple(outlines)  # kept, or another could come to have the id of one of them
         return self._of[key][0]
@@ -83,6 +83,15 @@ class Nets:
 def changes(node) -> bool:
     """Whether a path ever has another outline than the one it was given, in its own coordinates: it bends, or is drawn anew."""
     return isinstance(getattr(node, "points", None), tuple) or node.clips("geometry")
+
+
+class Laid(NamedTuple):
+    """A layer of what is laid on one another on a figure: its `name`, how `high` it lies over the lowest, and whether it is the figure's `own` drawing, on which
+    the others are laid."""
+
+    name: Hashable
+    high: float
+    own: bool
 
 
 @dataclass
@@ -103,7 +112,7 @@ class Lying:
     points: np.ndarray | None
     throws: bool = True
     turns: tuple = ()
-    layer: tuple | None = None
+    layer: Laid | None = None
 
 
 def lying(path, number: Callable | None = None) -> Lying | None:
@@ -238,9 +247,8 @@ def _nets(by) -> dict:
     for name, them in paths.items():
         sheet, outlines = by._sheet(name), [h.node.terms[0][0] for h in them]
         lines = ((h.node.verbs, p @ h._bent.M.T + h._bent.t) for h, p in zip(them, outlines))  # for a new net alone
-        lit, rim = any(h.node.__dict__.get("lit") is not None for h in them), any(_picture(h) is not None for h in them)
-        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them),
-                                                               rim=rim, lit=lit), lit), sheet
+        rim = any(_picture(h) is not None for h in them)
+        out[name] = by._nets.under(name, outlines, lambda: net(list(lines), sheet.way, moves=sheet.poses, over=sheet.over, seen=sheet.over and _seen(them), rim=rim)), sheet
     return out
 
 

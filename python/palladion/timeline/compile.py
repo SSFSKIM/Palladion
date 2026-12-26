@@ -776,6 +776,9 @@ class Compiler(PresenceMixin):
             from palladion.sound import write_sounds
 
             write_sounds(self)
+        from palladion import light
+
+        light.finer(self)  # by every clip of the film, those that one frame leaves out as well
         if self.only is not None:
             self.only.leave_the_rest()
         elif "lens" in self.__dict__ or self.owners:

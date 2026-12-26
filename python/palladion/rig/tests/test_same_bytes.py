@@ -1,0 +1,70 @@
+"""A script's package is the same bytes in every process: frames and pictures are kept by them. What another process may do otherwise is the order
+in which a set gives its strings (a string's hash is another in each) or its objects (their addresses), and how many threads numpy sums in."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+FILMS = '''
+import hashlib
+import palladion as P
+from palladion.rig.tests.test_figure import girl
+from palladion.rig.tests.test_head import face
+from palladion.rig.tests.test_heads_on_bodies import figure
+from palladion.rig.tests.test_turnaround import head, view
+
+
+def film(name, *things):
+    s = P.Scene(fps=20)
+    s.add(*things)
+    return name, s
+
+
+def written(film):
+    name, s = film
+    print(name, hashlib.md5(s.to_wire()).hexdigest(), sep=": ")
+
+
+# Where two views change places they meet in the middle of three features, a mean that is rounded by the order they are added in.
+written(film("heads that stand turned", *(P.Head(view(.6, size=1.1 + d), view(0), view(1.57, size=.9)).set(turn=.35 + d) for d in (0, .03, .07, .11))))
+
+tuft = lambda: P.Triangle(fill_color=P.RED, fill_opacity=1, stroke_width=0).scale(.4).move_to((0, 1.5, 0))
+turning = P.Head(*(view(a).add(tuft(), over=1.3, loose=P.Spring(2.4, .3)) for a in (.6, 0, 1.57)), alive=1).set_light(P.Lamp((3, 2)))
+one = film("a lit head that turns", turning)
+one[1].play(P.Act(turning, {.3: {"happy": 1, "turn": 1.5}, .8: {"angry": 1, "turn": -.4, "nod": -.1}}))
+written(one)
+
+g, f = girl(), face()
+g.add(f.scale(.3).move_to(g["head"].get_center()), on="head")
+for name, it in (("a figure's looks", g), ("a head's looks", head())):
+    a, b = P.Dot((3, 4, 0)), P.Dot((-3, 5, 0))
+    two = film(name, it, a, b)
+    two[1].play(P.Act(it, {.3: {"gaze": a}, .5: {"gaze": b, "mouth": "oh"}}))
+    two[1].play(it.animate(run_time=.6).set_pose({"gaze": {"at": a, "head": 0}, "brows": "up"}))
+    written(two)
+
+h, _ = figure()
+h.set_light(P.Lamp((2, 5)), P.Lamp(direction=(-1, 1, .5), strength=.4))
+a, b = P.Dot((3, 4, 0)), P.Dot((-3, 5, 0))
+three = film("a lit figure that walks and reaches", h, a, b)
+three[1].play(P.Act(h, {.4: {"right hand": {"at": a}, "body": .1}, .9: {"right hand": {"at": b}, "left arm": .5}}))
+three[1].play(P.Walk(h, (2, 0)))
+written(three)
+'''
+
+
+def test_a_film_is_the_same_bytes_in_every_process() -> None:
+    def process(seed: int, threads: int) -> subprocess.Popen:
+        env = {**os.environ, "PYTHONHASHSEED": str(seed), "OPENBLAS_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
+        return subprocess.Popen([sys.executable, "-c", FILMS], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    said = []
+    for p in [process(seed, threads) for seed, threads in ((1, 1), (2, 7), (3, 2), (4, 16), (5, 1), (6, 3))]:
+        out, err = p.communicate(timeout=300)
+        assert p.returncode == 0, err[-2000:]
+        said.append(out.splitlines())
+    assert len(said[0]) == 5
+    for films in zip(*said, strict=True):
+        assert len(set(films)) == 1, films
