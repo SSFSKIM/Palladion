@@ -1,9 +1,9 @@
 // Which renderer draws: the present one, or the frame loop (C12). $PALLADION_FRAME_PATH, by command:
 //
-//              master, chunks, frame, sheet (jobs.fbs gives those a `renderer`)     everything else
-//   unset      the loop, and the present one for what it refuses                     the present one
-//   present    the present one                                                      the present one
-//   loop       the loop, and what it refuses fails                                  render and keys by the loop, the rest refused
+//              master, chunks, frame, sheet, storyboard, pick                      render, keys
+//   unset      the loop, and the present one for what it refuses                   the present one
+//   present    the present one                                                     the present one
+//   loop       the loop, and what it refuses fails                                 the same
 //
 // Where it is unset, a package that holds what the present renderer cannot draw (jobs' frame_keys.h, loop_only: a gradient,
 // a group that shows as one, ...) has its render and keys by the loop too.

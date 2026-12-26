@@ -6,6 +6,13 @@
 #define LAYER_PITCH 22  // LAYER_TILE and a border on each side
 #define LAYER_NEAR 16   // of 65535, a quarter of a 10-bit step: how far apart the values of LAYER_ONE are
 #define LAYER_CURVE 40  // and how far off those of LAYER_EIGHTH: the overlay's halves alone are off by 16
+// The nine values of LAYER_EIGHTH are fitted to the tile's cells, borders and all: what the LAYER_PITCH cells of a row, from
+// the first border's on, count for the value at cell 0, at 8 and at 16, by least squares, of 1 << LAYER_FIT_BITS. Read from
+// three cells alone, the halves' own steps would grow past LAYER_CURVE at the borders of most tiles of a bright gradient.
+#define LAYER_FIT_BITS 13
+#define LAYER_FIT_0 1425, 1263, 1110, 967, 832, 708, 592, 486, 388, 301, 222, 153, 92, 42, 0, -32, -56, -69, -74, -70, -56, -32
+#define LAYER_FIT_8 -486, -250, -37, 153, 319, 463, 583, 680, 754, 805, 833, 837, 819, 777, 712, 625, 513, 379, 222, 42, -162, -389
+#define LAYER_FIT_16 194, 88, 0, -69, -120, -153, -167, -162, -139, -97, -37, 42, 139, 254, 389, 541, 712, 902, 1110, 1337, 1582, 1846
 #define LAYER_STILL 1000.0f  // the square, over four channels, of how far apart cells are that show no edge
 // A tile's word: what it is, LAYER_OPAQUE, and from bit 4 the first of its words.
 #define LAYER_EMPTY 0

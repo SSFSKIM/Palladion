@@ -128,6 +128,9 @@ class ResidentStore {
   // The most that one frame's sets may come to, with the staging of one range beside them. More ends the job, so a client
   // that can also do without asks for less.
   virtual std::uint64_t limit() const { return ~std::uint64_t{0}; }
+  // The most that the products which frames share may come to on this device, as it was opened: what they hold now is in no
+  // answer here, so that what a frame keeps by it is the same in every job.
+  virtual std::uint64_t shared_limit() const { return ~std::uint64_t{0}; }
   virtual std::uint64_t sampler(const gpu::SamplerDesc&) const = 0;  // gpu::Device::samplerHandle
 };
 

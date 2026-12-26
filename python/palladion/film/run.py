@@ -391,8 +391,8 @@ def film_file(film: Film, built: list[Built], reel: Reel, music: list[dict], out
 def _refused(flags: argparse.Namespace) -> str | None:
     if os.environ.get(INSIDE):
         return "a film can't be a shot of a film: list its scenes in the film that holds it"
-    if flags.strip:
-        return "--strip shows frames of one scene: say which, --scene NAME --strip A-B"
+    if flags.strip is not None:
+        return "--strip shows frames of one scene: say which, --scene NAME --strip"
     if flags.measure_exposure is not None:
         return "--measure-exposure measures a frame of one scene: say which, --scene NAME --at SECONDS --measure-exposure"
     return None
