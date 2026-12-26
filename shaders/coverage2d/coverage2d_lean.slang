@@ -271,10 +271,8 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
                     bits = v >> 17;
                 }
                 c = scaled(c, cover);
-                if ((bits & 1u) != 0u) {
-                    on.top.at.keep.x *= keep;
-                    if ((g.base >> 31) != 0u) on.top.at.entity = rowOf(w.record[w.first + from + j]).entity();
-                }
+                if (bits != 0u && (g.base >> 31) != 0u) on.top.at.entity = rowOf(w.record[w.first + from + j]).entity();
+                if ((bits & 1u) != 0u) on.top.at.keep.x *= keep;
                 if ((bits & 2u) != 0u) on.top.at.keep.y *= keep;
                 if ((bits & 4u) != 0u) on.top.at.keep.z *= keep;
                 if ((bits & 8u) != 0u) on.top.at.keep.w *= keep;
