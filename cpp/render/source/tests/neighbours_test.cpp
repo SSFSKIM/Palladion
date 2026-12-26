@@ -80,7 +80,10 @@ class Neighbours : public ::testing::Test {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    registry = add_shares(*make_registry(device->deviceClass()));
+    draw_by({});
+  }
+  void draw_by(const Parts& parts) {
+    registry = add_shares(*make_registry(device->deviceClass(), parts));
     preset = make_preset("preview", *registry, *device, [](schema::PresetT& p) {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = 1;
       shares(p);
@@ -213,6 +216,9 @@ TEST_F(Neighbours, AViewInAFrameIsDrawnByItself) {
   p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
   const Scene shown = opened(p);
   ASSERT_TRUE(shown);
+  Parts parts;
+  parts.overlay = "coverage2d.front", parts.layers = true;  // which shows pictures
+  draw_by(parts);
   std::map<std::string, U> works;
   const auto all = drawn(shown, frames(0, 9), Positions::Frames, &works);
   ASSERT_EQ(all.size(), 9u);
