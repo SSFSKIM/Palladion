@@ -153,7 +153,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     const float3 x = view.across * depth, y = view.down * depth;
     at.positionX = x - way * (dot(x, at.flatNormal) / edge);
     at.positionY = y - way * (dot(y, at.flatNormal) / edge);
-    if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    if (all(at.ownX == 0.0) && all(at.ownY == 0.0)) at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);  // else it says them
     at.toEye = -normalize(way);
     at.frame = length(x) * view.high;
     at.steps = 1.0;

@@ -13,6 +13,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/scene/description.h"
 
@@ -53,6 +55,7 @@ struct Surface {
   std::uint32_t kernel = 0;              // its index in Package::structures()
   std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count
   std::uint64_t tape_operations = 0;     // Tape: tape instructions a sample runs (tape_operations)
+  bool slopes = false;                   // expr::slopes_are_meant
   std::string error;                     // the lowering refused it (then nothing above but the key is set)
   std::string tape_error;                // the tape compiler refused it (the Tape evaluator then refuses the node)
 };
@@ -62,8 +65,7 @@ class Package {
   /// The surfaces of `keys`, each lowered once (two parameters: a surface's u and v); `resources` gives the bytes of the
   /// ExprGraph resources, and of the tables that those name, by hash. A key whose resource is missing or is no ExprGraph, or that the lowering refuses, is kept
   /// with its error, so a node of it fails by name.
-  static std::shared_ptr<const Package> open(const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources,
-                                             std::vector<SurfaceKey> keys);
+  static std::shared_ptr<const Package> open(const ir::ResourceFn& resources, std::vector<SurfaceKey> keys);
   /// The surfaces of all of them, each once: what one registry takes for a job over several packages.
   static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
   /// The surface of a draw's kernel and ordered outputs, or null.
@@ -97,6 +99,21 @@ class Package {
   friend std::optional<std::array<float, 6>> about(const Package&, const scene::Kernel&, std::uint32_t);
   mutable std::mutex asked_;
   mutable std::map<ir::Hash, std::optional<std::array<float, 6>>> about_;
+};
+
+/// What an evaluator reads of some surfaces beside their leaves, in words of one buffer: every distinct one's tape or constants
+/// once, then the samples of every table that they read, once (expr/columns.h).
+struct Auxiliary {
+  Auxiliary(std::span<const Surface* const> surfaces, bool tape, std::uint64_t from);
+  std::vector<std::uint32_t> at;  // each surface's, from the buffer's beginning
+  std::uint64_t words = 0;        // where it ends
+  void write(std::byte* buffer) const;
+
+ private:
+  const std::vector<std::uint32_t>& own(const Surface& s) const { return tape_ ? s.tape : s.constants; }
+  bool tape_;
+  std::vector<std::pair<const Surface*, std::uint64_t>> distinct_;
+  std::map<const std::vector<std::uint32_t>*, std::uint64_t> samples_;
 };
 
 /// The Kernel evaluator's operations a sample of a lowering: each scope's nodes, plus a loop body's state moves and

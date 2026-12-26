@@ -5,6 +5,7 @@
 //! from its tree; `source.rs` holds the file to account. Nothing outside the file is read: an address of
 //! another file or a site is reported.
 mod clip;
+mod colors;
 pub mod document;
 mod fonts;
 mod import;
@@ -56,21 +57,25 @@ pub struct Import {
     pub reports: Vec<Report>,
 }
 
-/// The fonts text is set in: Liberation's and Noto's stand in for a family that isn't among them (`fonts::Faces`).
+/// The fonts text is set in; those of `fonts/` stand in for a family that isn't among them (`fonts::Faces`).
 #[derive(Debug)]
 pub struct Fonts(fonts::Faces);
 
 /// `fonts/`, each file by its name.
-pub const LIBERATION: [(&str, &[u8]); 8] = [
-    ("LiberationSans-Bold.ttf", include_bytes!("../../fonts/LiberationSans-Bold.ttf")),
-    ("LiberationSans-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSans-BoldItalic.ttf")),
-    ("LiberationSans-Italic.ttf", include_bytes!("../../fonts/LiberationSans-Italic.ttf")),
-    ("LiberationSans-Regular.ttf", include_bytes!("../../fonts/LiberationSans-Regular.ttf")),
-    ("LiberationSerif-Bold.ttf", include_bytes!("../../fonts/LiberationSerif-Bold.ttf")),
-    ("LiberationSerif-BoldItalic.ttf", include_bytes!("../../fonts/LiberationSerif-BoldItalic.ttf")),
-    ("LiberationSerif-Italic.ttf", include_bytes!("../../fonts/LiberationSerif-Italic.ttf")),
-    ("LiberationSerif-Regular.ttf", include_bytes!("../../fonts/LiberationSerif-Regular.ttf")),
-];
+pub const FACES: [(&str, &[u8]); 28] = {
+    macro_rules! faces {
+        ($($name:literal)*) => { [$(($name, include_bytes!(concat!("../../fonts/", $name, ".ttf")))),*] };
+    }
+    faces!(
+        "Caladea-Bold" "Caladea-BoldItalic" "Caladea-Italic" "Caladea-Regular"
+        "Carlito-Bold" "Carlito-BoldItalic" "Carlito-Italic" "Carlito-Regular"
+        "DejaVuSans" "DejaVuSans-Bold" "DejaVuSans-BoldOblique" "DejaVuSans-Oblique"
+        "DejaVuSansMono" "DejaVuSansMono-Bold" "DejaVuSansMono-BoldOblique" "DejaVuSansMono-Oblique"
+        "LiberationMono-Bold" "LiberationMono-BoldItalic" "LiberationMono-Italic" "LiberationMono-Regular"
+        "LiberationSans-Bold" "LiberationSans-BoldItalic" "LiberationSans-Italic" "LiberationSans-Regular"
+        "LiberationSerif-Bold" "LiberationSerif-BoldItalic" "LiberationSerif-Italic" "LiberationSerif-Regular"
+    )
+};
 
 impl Fonts {
     pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Self {
@@ -242,8 +247,9 @@ impl Fonts {
     /// no font has.
     fn missing(&self, t: &usvg::Text, line: u32, reports: &mut source::Reports) {
         for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-            if let (Some(first), Some(name)) = (font.families().first(), self.0.instead(font.families())) {
-                let set_in = format!("set in {name}");
+            if let (Some(first), Some((name, as_wide))) = (font.families().first(), self.0.instead(font.families())) {
+                let widths = if as_wide { "which is as wide" } else { "which may be wider or narrower" };
+                let set_in = format!("set in {name}, {widths}");
                 reports.add("SVG_FONT_SUBSTITUTED", first.to_string().trim_matches('"'), &set_in, line);
             }
         }

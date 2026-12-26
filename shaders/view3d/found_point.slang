@@ -3,13 +3,15 @@
 // too. The includer has scene_types.slang's records, triangles.slang and surfaces.slang.
 #pragma once
 #include "corner_values.slang"
+#include "moved_place.slang"
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
-// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0.
-MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
+// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0. `moved`: movedWord's, or 0.
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
     float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
-    w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
+    const bool onto = unpackMoved(moved, w);
+    if (!onto) w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = position;
     at.own = t.point(w);
@@ -18,7 +20,7 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.flatNormal = s.flat;
     const float3 n = place.normal(t.normal(w)) * side;
     const float size = max(length(n), 1e-30);
-    at.normal = n / size;
+    at.normal = onto ? s.normal : n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     if (of->bits != 0u) {  // its triangles are too thin to tell a place by
@@ -28,16 +30,18 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         at.color = 1.0;
         return at;
     }
-    const uint rest = asuint(of->scale);
-    if (rest != 0u) {
+    const ImageHead head = *of;
+    const uint rest = head.place[0];
+    if (rest != 0u) {  // its corners have been moved, each by its own way: where they were lies beside them
         uint* places = t.vertices + rest;
-        const uint3 k = t.at * asuint(of->shift);
-        const float3 a = words3(places + k.x), b = words3(places + k.y) - a, c = words3(places + k.z) - a;
-        at.own = a + b * w.y + c * w.z;
-        at.ownX = b * wx.y + c * wx.z, at.ownY = b * wy.y + c * wy.z;  // (a pixel's changes add up to 0)
+        const uint3 k = t.at * head.place[1];
+        const float3 a = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u]));
+        const float3 b = float3(asfloat(places[k.y]), asfloat(places[k.y + 1u]), asfloat(places[k.y + 2u]));
+        const float3 c = float3(asfloat(places[k.z]), asfloat(places[k.z + 1u]), asfloat(places[k.z + 2u]));
+        at.own = a * w.x + b * w.y + c * w.z;
+        at.ownX = (b - a) * wx.y + (c - a) * wx.z, at.ownY = (b - a) * wy.y + (c - a) * wy.z;  // (a pixel's changes add up to 0)
     }
     if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
-    const ImageHead head = *of;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
         const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;

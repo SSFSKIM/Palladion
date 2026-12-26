@@ -89,6 +89,10 @@ fix = "Take it out of the group that is cut, or name it in `leave=`; cut with fo
 severity = "warning"
 summary = "What is cut open gets no face there: a surface said to be closed bounds no volume or faces inwards, or the parts that bound one body together go separate ways."
 fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."
+[ROWS_ON_INVALID]
+severity = "error"
+summary = "Rows are to lie on a thing in a way that it does not give: it has no surface, no u and v, fewer places than were asked for, or a word is given what it does not take. The message says which."
+fix = "\"Scatter things over a surface\" in the guide says what each word takes and what a row has."
 
 [DENSITY_INVALID]
 severity = "error"
@@ -99,3 +103,13 @@ fix = "Give what the message asks for; and draw a film that has a glow, a haze o
 severity = "error"
 summary = "Something that bends holds what cannot bend yet: a line drawn in space, an image by a second set of coordinates, or a function that reads a grid of numbers at the place it is told."
 fix = "Give a line in space a thickness, name what is to go along in one piece as stiff=, and read what was measured as curves of numbers, X.sampled(X.SampledTable(low, high, numbers), x)."
+
+[LINES_INVALID]
+severity = "error"
+summary = "Lines in space were given what they cannot have: a table that is none, or of more than 2^20 rows; no place; a column that there is not, or of another kind or width than what it is for; dots that are closed; a brightness by the row on lines that are drawn and send no light; or a limit to their smear that is below 0 or no number. The message names the node and the column. Or a renderer was asked for them that draws none."
+fix = "Give a table of at most 2^20 rows with a place (3 numbers a row), and each other column in the kind and width that the message asks for; and draw a film that has lines in space with the frame loop, which is the default."
+
+[RIG_INVALID]
+severity = "error"
+summary = "A figure's rig, which bends its meshes and moves what it holds, does not hang together: no program, values for other inputs than it is told, or a number asked of it that it has not. The message names the rig and what is wrong."
+fix = "A rig is written by the SDK from a figure's file: import the figure again, and say which figure it was if that does not help."

@@ -192,7 +192,7 @@ def test_riders_keep_their_shape_and_turn_with_the_ground(monkeypatch) -> None:
 def test_copies_ride_by_their_places_and_turns(monkeypatch) -> None:
     scene = P.Scene()
     at = np.array([(0., 0, 0), (1, 2, .5), (-2, 0, 1)])
-    turns = P.quaternion(np.array([0, .5, 1.]), P.UP)
+    turns = P.turn(np.array([0, .5, 1.]), P.UP)
     trees = P.Copies(P.Cone(.1, .4), P.Rows(place=at, turn=turns)).shift(P.RIGHT)
     wood = P.Group(trees)
     k = .3
@@ -201,13 +201,13 @@ def test_copies_ride_by_their_places_and_turns(monkeypatch) -> None:
     n = next(n for n in written(scene, monkeypatch) if isinstance(n, Copies))
     columns = {c.name: c for c in n.table.columns}
     assert columns["place"].values is not None and n.by["place"] != "place"
-    q = P.quaternion(k, P.UP)
+    q = P.turn(k, P.UP)
     for row in range(3):
         value = lambda word: np.array([At(row=row).at_start(e) for e in columns[n.by[word]].formula])  # noqa: E731, B023
         x, y, z = at[row] + (1, 0, 0)
         there = np.array((x * math.cos(k) + z * math.sin(k), y, z * math.cos(k) - x * math.sin(k)))
         assert np.allclose(value("place") + (1, 0, 0), there, atol=1e-9)
-        want = P.quaternion(k + [0, .5, 1.][row], P.UP)
+        want = P.turn(k + [0, .5, 1.][row], P.UP)
         assert min(np.abs(value("turn") - want).max(), np.abs(value("turn") + want).max()) < 1e-6, q
 
 
@@ -235,7 +235,7 @@ def test_one_copy_is_seen_where_it_has_gone(monkeypatch) -> None:
 def test_a_copy_that_nothing_bends_is_read_as_before() -> None:
     P.Group(P.Box(1, 1, 1)).bent_by(wave)
     field = P.Copies(P.Cone(.1, .4), P.Rows(place=np.array([(1., 2, 3)])))
-    assert [float(v) for v in field[0].get_center()] == [1, 2, 3]
+    assert [float(At().at_start(X.lift(v))) for v in field[0].get_center()] == [1, 2, 3]
     bare = P.Copies(P.Cone(.1, .4), P.Rows(size=[1., 2.]))
     P.Group(bare).bent_by(wave)
     assert all(isinstance(v, X.Expr) for v in bare[1].get_center())  # rows that say no place are at the origin, which is bent too
@@ -354,6 +354,19 @@ def test_what_is_wrong_is_said() -> None:
     town.bent_by(lambda x, y, z: (x, y, z * height.at(1, 1)))  # one number for all of it
 
 
+def test_what_is_cut_open_is_not_bent_yet(monkeypatch) -> None:
+    def scene(whole: bool):
+        ball, box = P.Sphere(), P.Box()
+        ball.cut_by(P.HalfSpace(P.RIGHT))
+        s = P.Scene()
+        s.add(P.Group(ball, box).bent_by(lambda x, y, z: (x, y, z + x), stiff=ball if whole else None))
+        return s
+
+    with pytest.raises(DiagnosticError, match="BEND_UNSUPPORTED.*cut open"):
+        written(scene(False), monkeypatch)
+    written(scene(True), monkeypatch)  # it goes along in one piece
+
+
 def test_a_copy_has_a_bending_of_its_own(monkeypatch) -> None:
     scene = P.Scene()
     town = P.Group(P.Box(1, 1, 1))
@@ -413,7 +426,8 @@ def test_a_bent_crowd_is_looked_at_all_at_once(monkeypatch):
     assert steps[1] < 1.2 * steps[0]
     monkeypatch.setattr(lighting._OfRows, "tell", lambda self, column, component: None)
     asked[0] = 0
-    assert scene(256).to_wire() == wire
+    each = scene(256).to_wire()  # but for the last bits of a number, as they are added up in another order
+    assert len(each) == len(wire) and sum(a != b for a, b in zip(each, wire, strict=True)) <= 4
     assert asked[0] > 10 * steps[1]
 
 

@@ -10,13 +10,17 @@ struct ImageHead {
     uint* skin;          // what lies on a mesh, whose points may be the frame's own
     uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
     uint bits;           // kHead..., from kHeadCuts on how many cutters take part of the draw away, whose CutterShapes and as many
-                         // CutterPlaces come last, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
+                         // CutterPlaces come last, kHeadScale, from kHeadStride on how many words the numbers are apart, and from kHeadLater on
                          // the kinds of its images after Cut (furtherKinds). Of a shader's look another thing (found_point.slang)
-    float scale, shift;  // which make its place in the colours of it. Of a look that a shader gives: the bits of whole numbers,
-                         // where the corners are at rest, in words from the draw's vertices, and how many words apart; 0: there
+    uint place[2];       // of the number, as floats: times the first and the second added is its place in the colours of it. Or, with
+                         // kHeadScale, first the first record of a scale's colours (images.slang, ScaleColours); without a `value`
+                         // the stride is then the coordinate before the model that it takes for its number. Of a look
+                         // that a shader gives: where the corners are at rest, in words from the draw's vertices, and how
+                         // many words apart; 0: there
 };
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
+static const uint kHeadScale = 32u;  // a scale gives its colour
 static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
 static const uint kHeadSheet = 32u;        // a SurfaceSheet (images.slang) comes after the layers
 static const uint kHeadLayers = 1u << 31;  // SurfaceLayers (images.slang) come after the lines
@@ -56,15 +60,21 @@ PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
 PER_PIXEL bool hasTangents(ImageHead h) { return h.across != 0u || h.tangent != 0u; }
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
-// s are linear in the place.
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
-    const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-    const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
+// s are linear in the place, by nx and ny.
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy, out float3 n, out float3 nx, out float3 ny) {
+    n = t.products(place, size);
     const float s = 1.0 / (n.x + n.y + n.z);
-    const float3 nx = float3(t.bc.x, t.ca.x, t.ab.x) * (2.0 / size.x), ny = float3(t.bc.y, t.ca.y, t.ab.y) * (-2.0 / size.y);
+    // Of the corners as they are: these are as small as the triangle is wide, and not as its area, and lose little.
+    const float3 a = t.ca, b = t.cb, c = t.cc;
+    nx = float3(b.y * c.z - b.z * c.y, c.y * a.z - c.z * a.y, a.y * b.z - a.z * b.y) * (2.0 / size.x);
+    ny = float3(b.z * c.x - b.x * c.z, c.z * a.x - c.x * a.z, a.z * b.x - a.x * b.z) * (-2.0 / size.y);
     const float3 w = n * s;
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
+}
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+    float3 n, nx, ny;
+    return sharesAt(t, place, size, wx, wy, n, nx, ny);
 }
 // The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
 // pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of

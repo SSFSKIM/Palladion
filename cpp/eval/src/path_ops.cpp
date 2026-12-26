@@ -10,6 +10,7 @@
 
 #include "palladion/curve/spline.h"
 #include "palladion/curve/warp.h"
+#include "palladion/eval/reads.h"
 
 namespace palladion::eval {
 
@@ -41,12 +42,6 @@ std::string dash_problem(const S::Dash& dash) {
   return {};
 }
 
-// An undeclared trim mode never gets here: parse_container's enum walk refuses it
-// at load, for the wire and the package alike.
-std::string path_ops_problem(const S::Path2D& path) {
-  return path.dash() ? dash_problem(*path.dash()) : std::string{};
-}
-
 // Bit equality: a cached result is served only for inputs that yield the same bytes.
 bool same_bits(double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); }
 template <class T>
@@ -62,10 +57,15 @@ bool check_path_ops(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   if (!comp) return true;
   if (const auto* nodes = comp->nodes())
     for (std::uint32_t i = 0; i < nodes->size(); ++i) {
-      const S::Path2D* path = nodes->Get(i)->kind_as_Path2D();
-      if (!path) continue;
-      if (auto why = path_ops_problem(*path); !why.empty())
-        ok = invalid(d, "node " + std::to_string(i) + ": " + why, nodes->Get(i)->id()) && ok;
+      const auto check = [&](const S::Dash* dash, const std::string& whose) {
+        if (const std::string why = dash ? dash_problem(*dash) : std::string{}; !why.empty())
+          ok = invalid(d, "node " + std::to_string(i) + ": " + whose + why, nodes->Get(i)->id()) && ok;
+      };
+      if (const S::Path2D* path = nodes->Get(i)->kind_as_Path2D()) check(path->dash(), "");
+      if (const auto* alternates = alternates_of(*nodes->Get(i)))
+        for (std::uint32_t k = 0; k < alternates->size(); ++k)
+          if (const S::PathLook* look = alternates->Get(k)->look())
+            check(look->dash(), "its alternate " + std::to_string(k + 1) + "'s look: ");
     }
   return ok;
 }
@@ -91,19 +91,11 @@ struct PathOpsPrep::Cache {
   std::shared_ptr<const SourceSpline> spline;
 };
 
-bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics) {
-  out = {};
-  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
-  PathOpsSpec spec;
-  spec.mode = path.trim_mode();
-  spec.dash = path.dash();
-  return prepare_path_ops(spec, node, tracked, out, node_name, node_index, diagnostics);
-}
-
 bool prepare_path_ops(const PathOpsSpec& spec, const S::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string&, std::int32_t, ir::Diagnostics&) {
+                      const std::string& node_name, ir::Diagnostics& diagnostics) {
   out = {};
+  if (const std::string why = spec.dash ? dash_problem(*spec.dash) : std::string{}; !why.empty())
+    return invalid(diagnostics, node_name + ": " + why, node.id());
   out.mode = spec.mode == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
   bool trim_set = false;
   if (const auto* props = node.properties())
@@ -173,6 +165,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
     out->verbs = source.verbs;
     out->points = source.points;
+    out->pieces = source.pieces;
     out->widths = source.widths;
     return out;
   }
@@ -187,8 +180,10 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     }
     const auto span = curve::trim_span(spline, prepared->lengths ? &*prepared->lengths : nullptr, a, b, ops.mode);
     curve::PathD t;
-    spline.extract(span->from, span->to, t);
+    std::vector<std::uint32_t> pieces;
+    spline.extract(span->from, span->to, t, source.pieces ? &pieces : nullptr);
     take(*out, std::move(t));
+    if (source.pieces) out->pieces = std::make_shared<const std::vector<std::uint32_t>>(std::move(pieces));
     return out;
   }
   curve::ManimDash manim = ops.manim_dash;

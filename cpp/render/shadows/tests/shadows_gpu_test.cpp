@@ -812,7 +812,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       ASSERT_NO_FATAL_FAILURE(w.open(steps));
       for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, group_of(w.ask->rays), room, w.preset->key}, 64);
       for (const char* room : {"own", "rest", "alone"}) w.capacities.learn({kManyLampsKind, group_of(kRays[0]), room, w.preset->key}, 64);
-      w.capacities.learn({view3d::kSurfaces, "surfaces.ids", "rest", w.preset->key}, 64);  // the surfaces come in another order then
+      w.capacities.learn({view3d::kSurfaces, view3d::surfaces_implementation(dev->deviceClass()), "rest", w.preset->key}, 64);  // the surfaces come in another order then
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
       retried += w.attempts > 2;
       alone.push_back(told(w));

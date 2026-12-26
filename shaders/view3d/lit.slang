@@ -6,6 +6,10 @@
 import palladion.shader;
 #endif
 #include "lamps_of.slang"
+#include "moved_place.slang"
+#ifndef MOVED_OF
+#define MOVED_OF lit->moved  // where the view's hits were moved to, or null
+#endif
 #ifndef MATERIAL_OF
 #define MATERIAL_OF lit  // what has the three words of Lit that say where the records of a package's materials are
 #endif
@@ -47,12 +51,15 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
         const Corners t = cornersOf(f.triangle, chunk, place);
+        float3 moved = t.shares(float2(p) + f.place, pictureSize());  // the shares of the surface's point, and then of the place that it was moved to
+        const bool onto = unpackMoved(movedWord(MOVED_OF, uint2(pictureSize()), f, p), moved);
         if (d.meta.w != 0u) {
-            float3 wx, wy, w = sharesAt(t, float2(p) + f.place, pictureSize(), wx, wy);
-            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(nearestIn(w, wx, wy))) + d.params.y);
+            float3 wx, wy;
+            const float3 w = sharesAt(t, float2(p) + f.place, pictureSize(), wx, wy);
+            d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(onto ? moved : nearestIn(w, wx, wy))) + d.params.y);
         }
         float3 leant;
-        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
+        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant, onto, moved, t.front == place.mirrored ? -f.normal : f.normal)) {
             normal = normalize(leant);
             if (t.front == place.mirrored) normal = -normal;
         }
@@ -119,11 +126,11 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     const uint2 k = surfaces.k.Load(int3(p, 0));
     if (k.y >> 28 == 0u) return true;
     const uint2 s = surfaces.s.Load(int3(p, 0));
-    if (k.y >> 28 != 1u || (s.x >> 22 & 127u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
+    if (k.y >> 28 != 1u || (s.x >> 22 & 63u) != 15u) return false;  // several, or not all of the samples, or a point at one of them
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = isLit(s), f.back = false, f.sheet = isThrough(s), f.triangle = s.y, f.index = kFirstSurface;
+    f.lit = isLit(s), f.back = false, f.sheet = isThrough(s), f.lift = 0.0, f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

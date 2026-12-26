@@ -31,15 +31,15 @@ def as_array(values, width: int) -> np.ndarray:
     return a.reshape(-1, width) if in_rows else a
 
 
-def numbers(values, what: str, each: int, of: str) -> np.ndarray:
-    """`values` as float64 rows of `each`, finite."""
+def numbers(values, what: str, each: int, of: str, holes: bool = False) -> np.ndarray:
+    """`values` as float64 rows of `each`, finite, or with `holes` none at all (nan) in some places."""
     a = as_array(values, each)
     if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
         refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
     a = a.astype(np.float64, order="C").reshape(-1, each)  # np.array would leave a Mac's longdouble
-    finite = np.isfinite(a)
+    finite = np.isfinite(a) | holes & np.isnan(a)
     if not finite.all():
         bad = np.flatnonzero(~finite.all(1))
         refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
@@ -109,9 +109,9 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
     return n
 
 
-def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
+def per_vertex(values, what: str, each: int, vertices: int, holes: bool = False) -> np.ndarray:
     a = numbers(values, what, each, {"values": "a number for each position", "tangents": "x, y, z and 1 or -1 for each position",
-                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"))
+                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"), holes)
     if len(a) != vertices:
         refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each" +
                (". A corner that lies in two places on an image is a position written twice" if what.startswith("uvs") else ""))
@@ -330,41 +330,6 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     return positions[source], rank[name.reshape(-1)].astype(np.uint32).reshape(-1, 3), normal, source.astype(np.uint32)
 
 
-def divided(points: np.ndarray, tri: np.ndarray, more: list, most: float) -> tuple[np.ndarray, np.ndarray, list]:
-    """The same mesh with every edge longer than `most` halved, and halved again, until none is: finer where it has to bend.
-    `more`: what else each point has, rows of numbers or None, mixed halfway as the places are. What two triangles have at one
-    place they still have after it, by whatever numbers they name their corners, so no gap opens."""
-    points, tri = np.asarray(points, dtype=np.float64), np.asarray(tri, dtype=np.int64)
-    more = [None if a is None else np.asarray(a, dtype=np.float64) for a in more]
-    if not most > 0 or not len(tri):
-        return points, tri, more
-    sides = points[tri[:, [1, 2, 0]]] - points[tri]
-    area = float(np.linalg.norm(np.cross(sides[:, 0], sides[:, 1]), axis=1).sum()) / 2
-    most = max(most, math.sqrt(area / (.2 * MOST_DIVIDED)))
-    for _ in range(24):
-        ends = np.stack([tri, tri[:, [1, 2, 0]]], 2)
-        long = ((points[ends[..., 0]] - points[ends[..., 1]]) ** 2).sum(2) > most * most
-        if not long.any():
-            break
-        ends = np.sort(ends[long], axis=1)
-        _, first, name = np.unique(ends[:, 0] << 32 | ends[:, 1], return_index=True, return_inverse=True)
-        pairs, middle = ends[first], np.full(tri.shape, -1)
-        middle[long] = len(points) + name.reshape(-1)
-        points = np.concatenate([points, (points[pairs[:, 0]] + points[pairs[:, 1]]) / 2])
-        more = [None if a is None else np.concatenate([a, (a[pairs[:, 0]] + a[pairs[:, 1]]) / 2]) for a in more]
-        count, out = long.sum(1), [tri[~long.any(1)]]
-        for halved, turn in ((1, long.argmax(1)), (2, (long.argmin(1) + 1) % 3), (3, np.zeros(len(tri), int))):
-            of = count == halved
-            corner = (turn[of, None] + np.arange(3)) % 3  # so that its first edges are the long ones
-            (a, b, c), (ab, bc, ca) = np.take_along_axis(tri[of], corner, 1).T, np.take_along_axis(middle[of], corner, 1).T
-            out += [np.stack(t, 1) for t in {
-                1: ((a, ab, c), (ab, b, c)),
-                2: ((ab, b, bc), (a, ab, bc), (a, bc, c)),
-                3: ((a, ab, ca), (ab, b, bc), (bc, c, ca), (ab, bc, ca))}[halved]]
-        tri = np.concatenate(out)
-    return points, tri, more
-
-
 # -- whether a mesh bounds a body ---------------------------------------------------------------
 _MIX = np.uint64(0x9E3779B97F4A7C15), np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB)
 
@@ -513,3 +478,38 @@ class BoundsBody:
             positions, corners = self.mesh[:2]
             self.known, self.mesh = volume(positions, corners) > 0 and closed(positions, corners), None
         return self.known
+
+
+def divided(points: np.ndarray, tri: np.ndarray, more: list, most: float) -> tuple[np.ndarray, np.ndarray, list]:
+    """The same mesh with every edge longer than `most` halved, and halved again, until none is: finer where it has to bend.
+    `more`: what else each point has, rows of numbers or None, mixed halfway as the places are. What two triangles have at one
+    place they still have after it, by whatever numbers they name their corners, so no gap opens."""
+    points, tri = np.asarray(points, dtype=np.float64), np.asarray(tri, dtype=np.int64)
+    more = [None if a is None else np.asarray(a, dtype=np.float64) for a in more]
+    if not most > 0 or not len(tri):
+        return points, tri, more
+    sides = points[tri[:, [1, 2, 0]]] - points[tri]
+    area = float(np.linalg.norm(np.cross(sides[:, 0], sides[:, 1]), axis=1).sum()) / 2
+    most = max(most, math.sqrt(area / (.2 * MOST_DIVIDED)))
+    for _ in range(24):
+        ends = np.stack([tri, tri[:, [1, 2, 0]]], 2)
+        long = ((points[ends[..., 0]] - points[ends[..., 1]]) ** 2).sum(2) > most * most
+        if not long.any():
+            break
+        ends = np.sort(ends[long], axis=1)
+        _, first, name = np.unique(ends[:, 0] << 32 | ends[:, 1], return_index=True, return_inverse=True)
+        pairs, middle = ends[first], np.full(tri.shape, -1)
+        middle[long] = len(points) + name.reshape(-1)
+        points = np.concatenate([points, (points[pairs[:, 0]] + points[pairs[:, 1]]) / 2])
+        more = [None if a is None else np.concatenate([a, (a[pairs[:, 0]] + a[pairs[:, 1]]) / 2]) for a in more]
+        count, out = long.sum(1), [tri[~long.any(1)]]
+        for halved, turn in ((1, long.argmax(1)), (2, (long.argmin(1) + 1) % 3), (3, np.zeros(len(tri), int))):
+            of = count == halved
+            corner = (turn[of, None] + np.arange(3)) % 3  # so that its first edges are the long ones
+            (a, b, c), (ab, bc, ca) = np.take_along_axis(tri[of], corner, 1).T, np.take_along_axis(middle[of], corner, 1).T
+            out += [np.stack(t, 1) for t in {
+                1: ((a, ab, c), (ab, b, c)),
+                2: ((ab, b, bc), (a, ab, bc), (a, bc, c)),
+                3: ((a, ab, ca), (ab, b, bc), (bc, c, ca), (ab, bc, ca))}[halved]]
+        tri = np.concatenate(out)
+    return points, tri, more

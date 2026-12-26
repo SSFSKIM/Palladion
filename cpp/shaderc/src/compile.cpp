@@ -219,6 +219,10 @@ class Job {
       point_ = kAlongRay;
       return is("IAlongRay") || say(q_.type_name + " is no IAlongRay, which something in space is: import palladion.space;");
     }
+    if (q_.paint) {
+      point_ = kPaint;
+      return is("IPaint") || say(q_.type_name + " is no IPaint, which a shape's paint is");
+    }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
     point_ = is("IFrameEffect") ? kFrameEffect : kFrameFilter;
@@ -620,7 +624,7 @@ class Job {
       const Given with = given(block);
       const std::vector<Fault> faults = scan(*m, with);
       for (const Fault& f : faults) fault(f);
-      if (faults.empty() && block.surface && !reads(*m, with, block)) return;
+      if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
       if (faults.empty() && later) {
         if (!(shipping = linked_far())) return;
         if (q_.metal) metal.emplace(*this, shipping, kMetal);
@@ -719,9 +723,20 @@ class Job {
     return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
+  /// What a paint says it reads of the stroke it is on: nothing yet.
+  bool reads_stroke(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    push[kPaintAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
+    if (!o.stored) return say("does not say whether it reads where along a stroke it is: static const uint reads = 0;");
+    if (o.bits[0] == 16) return say("has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;");
+    return !o.bits[0] || say("has a `reads` of " + std::to_string(o.bits[0]) + "; a paint's is 0");
+  }
+
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
   /// lacks the rest.
   bool reads(const Module& m, const Given& with, const Block& block) {
+    if (block.paint) return reads_stroke(m, with, block);
     std::vector<std::uint32_t> push(block.leaves());
     push[kPointAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
@@ -732,7 +747,11 @@ class Job {
     if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
-    if (std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; })) out_->reads |= kReadsOwnWays;
+    // Of the points that an own pass writes, whose words the kernels that read them have to agree on: `place` is one of them.
+    static const std::regex ways("\\bown[XY]\\b");
+    if (std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; }) ||
+        (placed_ && std::any_of(q_.files.begin(), q_.files.end(), [](const auto& f) { return std::regex_search(code_of(f->text), ways); })))
+      out_->reads |= kReadsOwnWays;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;
@@ -785,7 +804,7 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && !b.space && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && !b.paint && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});

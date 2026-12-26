@@ -39,6 +39,7 @@ struct Seen {
     bool lit, sheet;
     Corners t;
     float3 flat;
+    bool back;  // seen from the side that its normals point away from
 };
 Seen seenOf(uint id, Chunk chunk) {
     Seen o;
@@ -48,10 +49,11 @@ Seen seenOf(uint id, Chunk chunk) {
     o.t = cornersOf(id, chunk, o.place);
     const float3 flat = o.place.normal(cross(o.t.pb - o.t.pa, o.t.pc - o.t.pa));
     o.flat = flat / max(length(flat), 1e-30);
-    if (dot(o.flat, toCamera(o.place.point(o.t.pa))) < 0.0) o.flat = -o.flat;
+    o.back = dot(o.flat, toCamera(o.place.point(o.t.pa))) < 0.0;
+    if (o.back) o.flat = -o.flat;
     return o;
 }
-bool behind(Seen v) { return v.t.front == v.place.mirrored; }
+bool behind(Seen v) { return v.back; }
 // The shading normal, turned as sceneRadiance turns it.
 float3 normalOf(Seen v, float3 shares) {
     const float3 n = normalize(v.place.normal(v.t.normal(shares)));
