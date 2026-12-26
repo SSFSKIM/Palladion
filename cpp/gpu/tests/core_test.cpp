@@ -52,7 +52,7 @@ namespace {
 using namespace testing;
 using trace::TraceDevice;
 
-constexpr uint64_t KiB = 1024;
+constexpr uint64_t KiB = 1024, MiB = 1024 * KiB;
 
 // The text of an incident the device's record still holds (gpu.h, Device::errors); empty when it holds none of that id.
 std::string textOf(Device& d, uint64_t id) {
@@ -4976,15 +4976,174 @@ TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) 
     const PassGraph g = b.build();
     const Reservation of = needOf(g, f.d().deviceClass());
     EXPECT_EQ(f.d().need(g).textures, of.textures) << "the trace device's footprint is the texture's bytes";
-    f.t->scriptFootprint(4 * KiB);
-    const Reservation n = f.d().need(g);
+    const auto scripted = [&](uint64_t bytes) {  // a device of its own: one keeps what it has placed
+        Fixture other;
+        other.t->scriptFootprint(bytes);
+        return other.d().need(g);
+    };
+    const Reservation n = scripted(4 * KiB);
     EXPECT_GE(n.textures, of.textures);
     EXPECT_EQ(n.scratch, of.scratch);
     EXPECT_EQ(n.stream, of.stream);
     EXPECT_EQ(n.readback, of.readback);
-    f.t->scriptFootprint(64 * KiB);
-    EXPECT_EQ(f.d().need(g).textures, 64 * KiB) << "a larger footprint is counted whole";
+    EXPECT_EQ(scripted(64 * KiB).textures, 64 * KiB) << "a larger footprint is counted whole";
+}
+
+// ---- The border no texture lies across (DeviceLimits::textureBorder) -------------------------------------------------
+
+// Textures of these many KiB each in a graph of their own, each written once: one byte a texel, 1024 a row.
+PassGraph texturesOf(const std::vector<uint64_t>& kib, uint64_t scratch = 0) {
+    Builder b;
+    for (uint64_t k : kib) b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, uint32_t(k)), W, kStageCompute}});
+    if (scratch) b.compute({{b.scratch(scratch), W, kStageCompute}});
+    return b.build();
+}
+DeviceOptions bordered(uint64_t border, uint64_t budget = 256 * MiB) {
+    DeviceOptions o;
+    o.textureBorder = border;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = budget;
+    return o;
+}
+// The textures the device made, none across a multiple of `border`; how many arenas they are in.
+size_t arenasClearOf(const TraceDevice& t, uint64_t border) {
+    std::set<uint64_t> arenas;
+    for (const TraceDevice::TexturePlace& p : t.texturePlaces()) {
+        arenas.insert(p.arena);
+        EXPECT_EQ(p.offset / border, (p.offset + p.bytes - 1) / border)
+            << p.bytes << " bytes at " << p.offset << " lie across a multiple of " << border;
+    }
+    return arenas.size();
+}
+
+TEST(TextureBorder, APlaceMovesUpOnlyWhereItWouldLieAcross) {
+    using detail::clearOfBorder;
+    EXPECT_EQ(clearOfBorder(900, 500, 0), 900u) << "no border";
+    EXPECT_EQ(clearOfBorder(0, 1000, 1000), 0u) << "as large as the border, at a multiple";
+    EXPECT_EQ(clearOfBorder(500, 500, 1000), 500u) << "it ends at the multiple";
+    EXPECT_EQ(clearOfBorder(501, 500, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(1000, 1, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(2300, 800, 1000), 3000u) << "the next multiple, wherever it is";
+    EXPECT_EQ(clearOfBorder(0, 2500, 1000), 0u) << "larger than the border: at a multiple";
+    EXPECT_EQ(clearOfBorder(1, 2500, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(UINT64_MAX - 1, 100, uint64_t(1) << 32), UINT64_MAX) << "saturates";
+}
+
+// The two sum to 1.25 MiB, a size class, which leaves nothing for the 256 KiB that the second leaves free before the
+// border: counted, one chunk holds both and the frame grows by nothing. A third that fits there costs nothing more.
+TEST(TextureBorder, AnAdmissionCountsWhatABorderLeavesFree) {
+    struct Case {
+        std::vector<uint64_t> kib;
+        uint64_t border, need;
+    };
+    for (const Case& c : {Case{{768, 512}, MiB, 1536 * KiB}, Case{{768, 512, 256}, MiB, 1536 * KiB},
+                          Case{{768, 512}, 0, 1280 * KiB}, Case{{768, 256}, MiB, 1 * MiB}}) {
+        Fixture f(DeviceClass::VulkanCore, bordered(c.border));
+        const PassGraph g = texturesOf(c.kib);
+        const Reservation need = f.d().need(g);
+        EXPECT_EQ(need.textures, c.need);
+        EXPECT_GE(need.textures, needOf(g, f.d().deviceClass()).textures);
+        Admission a = f.d().admit(f.d().frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t reserved = a.frame->reserved();
+        EXPECT_EQ(a.frame->shortfall(g), 0u);
+        auto r = f.record(a.frame, g);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        EXPECT_EQ(a.frame->reserved(), reserved) << "charged for a chunk more";
+        EXPECT_EQ(a.frame->held(), need.textures) << "one chunk of its size class";
+        EXPECT_EQ(arenasClearOf(*f.t, c.border ? c.border : uint64_t(1) << 40), 1u);
+    }
+}
+
+// Other kinds have no border: their part is their sum, and a slot lies across one.
+TEST(TextureBorder, OnlyTexturesAreHeldToIt) {
+    Fixture f(DeviceClass::VulkanCore, bordered(64 * KiB));
+    const PassGraph g = texturesOf({48, 48}, 300 * KiB);
+    const Reservation need = f.d().need(g);
+    EXPECT_EQ(need.scratch, 300 * KiB);
+    EXPECT_EQ(need.textures, 112 * KiB);
+    Admission a = f.d().admit(f.d().frameBudget(), need);
+    ASSERT_TRUE(a.frame) << a.what;
+    auto r = f.record(a.frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(arenasClearOf(*f.t, 64 * KiB), 1u);
+}
+
+// Over drawn graphs: a frame admitted for one records it in one chunk; a second graph beside it, live, is granted its
+// dry run's shortfall and then records with no charge beyond the grant, so the dry run placed as the record does; and
+// no texture lies across a border.
+TEST(TextureBorder, TheDryRunPlacesAsRecordDoes) {
+    std::mt19937 rng(20251226);
+    uint64_t moved = 0, grown = 0;
+    for (int round = 0; round < 300; ++round) {
+        const uint64_t border = (64 * KiB) << (rng() % 5);
+        const auto draw = [&] {
+            std::vector<uint64_t> kib(1 + rng() % 12);
+            for (uint64_t& k : kib) k = 1 + rng() % (rng() % 3 ? border / KiB / 3 : border / KiB);
+            return kib;
+        };
+        Fixture f(round % 2 ? DeviceClass::VulkanCore : DeviceClass::AppleTile, bordered(border));
+        const PassGraph one = texturesOf(draw()), two = texturesOf(draw());
+        const Reservation need = f.d().need(one);
+        moved += need.textures > needOf(one, f.d().deviceClass()).textures;
+        Admission a = f.d().admit(f.d().frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t admitted = a.frame->reserved();
+        EXPECT_EQ(a.frame->shortfall(one), 0u);
+        auto r = f.record(a.frame, one);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        EXPECT_EQ(a.frame->reserved(), admitted);
+        EXPECT_EQ(arenasClearOf(*f.t, border), 1u);
+        const uint64_t more = a.frame->shortfall(two);
+        ASSERT_EQ(a.frame->grow(two, nullptr), Grow::Granted);
+        EXPECT_EQ(a.frame->reserved(), admitted + more);
+        auto s = f.record(a.frame, two);
+        ASSERT_EQ(s->state(), RecordingState::Recording) << s->refusal();
+        EXPECT_EQ(a.frame->reserved(), admitted + more) << "the record was charged beyond its dry run";
+        grown += more > 0;
+        arenasClearOf(*f.t, border);
+        if (HasFailure()) FAIL() << "round " << round << ", border " << border;
+    }
+    EXPECT_GT(moved, 50u);
+    EXPECT_GT(grown, 50u);
+}
+
+TEST(TextureBorder, ATextureLargerThanItIsRefusedByName) {
+    Fixture f(DeviceClass::VulkanCore, bordered(256 * KiB));
+    const std::string named = "is larger than 262144, a border no texture may lie across";
+    auto frame = f.admit(0, 0, 0, 4 * MiB);
+    EXPECT_EQ(f.record(frame, texturesOf({256}))->state(), RecordingState::Recording) << "as large as the border";
+    const PassGraph g = texturesOf({4, 257});
+    auto r = f.d().record(frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("slot"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
+    EXPECT_EQ(frame->grow(g, nullptr), Grow::Refused);
+    TextureDesc d;
+    d.format = Format::R8Unorm, d.width = 1024, d.height = 257, d.usage = kTexSampled;
+    auto range = f.d().allocateTexture(f.d().residentBudget(), d, "wide");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_TRUE(range->refused().never());
+    EXPECT_NE(range->refusal().find(named), std::string::npos) << range->refusal();
+    // Within it by its bytes, larger as the device places it: refused for good, not for want of room.
+    f.t->scriptFootprint(257 * KiB);
+    const PassGraph small = texturesOf({4});
+    EXPECT_EQ(frame->grow(small, nullptr), Grow::Refused);
+    r = f.d().record(frame, small);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_TRUE(r->refused().never());
+    EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
     f.t->scriptFootprint(0);
+}
+
+TEST(TextureBorder, IsAPowerOfTwoOfAtLeast64KiB) {
+    for (uint64_t b : {uint64_t(1), 32 * KiB, 96 * KiB, 3 * MiB})
+        EXPECT_EQ(TraceDevice::create(DeviceClass::VulkanCore, bordered(b)), nullptr) << b;
+    for (uint64_t b : {uint64_t(0), 64 * KiB, uint64_t(1) << 32}) {
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, bordered(b));
+        ASSERT_TRUE(t) << b;
+        EXPECT_EQ(t->device().facts().limits.textureBorder, b);
+    }
+    EXPECT_EQ(trace::factsFor(DeviceClass::VulkanCore).limits.textureBorder, 0u);
 }
 
 // The device refusing a frame's memory part-way: what was made for it goes back, a rollback (D12: its free is no room
@@ -5333,7 +5492,6 @@ TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
 
 // ---- The frame pool (gpu.h, "Release") -------------------------------------------------------------------------------
 
-constexpr uint64_t MiB = 1024 * KiB;
 
 // One frame of `scratch` and `readback` bytes: admitted, a graph writing both recorded and submitted. Its frame is
 // released at once; its memory returns when the test completes its submission.
@@ -6017,6 +6175,54 @@ TEST(FramePool, ABatchRetiresTheLeastRecentlyUsedChunksUpToItsShortfall) {
     EXPECT_EQ(f.t->framePool().idleBytes, 256 * KiB);
     Admission again = f.d().admit(f.d().frameBudget(), unit), beside = f.d().admit(f.d().frameBudget(), unit);
     EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
+}
+
+// Which idle chunks a batch frees: the least recently used first until they cover the shortfall, but none that the rest
+// cover it without. So small chunks a loop takes in every frame stay when a large one is needed, however old they are at
+// that moment, and a large one that nothing uses any more goes before a small one in use that would just cover it.
+TEST(FramePool, ABatchFreesNoChunkThatTheOthersCoverItsShortfallWithout) {
+    namespace np = detail::needplan;
+    using detail::MemKind;
+    const auto freed = [](uint64_t shortfall, std::vector<np::Idle> idle, uint64_t keepScratch = 0) {
+        np::Plan p;
+        p.outcome = np::Outcome::Batch, p.shortfall = shortfall, p.keep[0] = keepScratch;
+        std::vector<size_t> v = np::victims(p, idle);
+        std::sort(v.begin(), v.end());
+        return v;
+    };
+    const np::Idle s1{MemKind::Stream, 300, 1}, s2{MemKind::Stream, 1000, 2}, large{MemKind::Textures, 30000, 3};
+    EXPECT_EQ(freed(20000, {s1, s2, large}), std::vector<size_t>{2}) << "small ones went with the large one that covers";
+    EXPECT_EQ(freed(900, {s1, s2, large}), std::vector<size_t>{1}) << "an older small one covers: the large one stays";
+    EXPECT_EQ(freed(200, {s1, s2, large}), std::vector<size_t>{0});
+    EXPECT_EQ(freed(31000, {s1, s2, large}), (std::vector<size_t>{1, 2}));
+    // The stale one is the oldest: it goes, and what the loop takes every frame stays.
+    EXPECT_EQ(freed(900, {{MemKind::Textures, 30000, 1}, {MemKind::Stream, 1000, 2}}), std::vector<size_t>{0});
+    // What the plan keeps never goes, whatever covers.
+    EXPECT_EQ(freed(900, {{MemKind::Scratch, 1000, 1}, {MemKind::Stream, 600, 2}, {MemKind::Stream, 700, 3}}, 1000), (std::vector<size_t>{1, 2}));
+}
+
+// The same on a device: at its bound, a request that needs a large chunk's room frees that chunk alone, and the small
+// stream chunks, idle for longer, serve the next frame without a make.
+TEST(FramePool, ABatchForALargeChunkLeavesTheSmallIdleOnes) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto small = f.admit(0, 256 * KiB), large = f.admit(4 * MiB);
+    ASSERT_TRUE(small && large);
+    small->release(), large->release();
+    Reservation other;
+    other.textures = 5 * MiB;
+    Admission w = f.d().admit(fb, other);
+    ASSERT_FALSE(w.frame || w.refused.never()) << w.what;
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 0u) << "a small chunk went that the large one made needless";
+    w = f.d().admit(fb, other);
+    ASSERT_TRUE(w.frame) << w.what;
+    const uint64_t made = f.t->framePool().made;
+    EXPECT_TRUE(f.admit(0, 256 * KiB));
+    EXPECT_EQ(f.t->framePool().made, made);
 }
 
 // A chunk an admission makes outside the lock is its own until its frame takes it: another call's refusal at the bound

@@ -361,8 +361,7 @@ struct World {
     std::map<CapacityId, A> out;
     for (const UnitOutcome& u : outcomes)
       for (const SegmentOutcome& s : u)
-        for (U k = 0; k < s.verdict.count; ++k)
-          out[inst.capacities[s.verdict.demands[k].first]] = std::max(out[inst.capacities[s.verdict.demands[k].first]], s.verdict.demands[k].second);
+        for (const auto& [c, demand] : s.verdict.demands) out[inst.capacities[c]] = std::max(out[inst.capacities[c]], demand);
     return out;
   }
 

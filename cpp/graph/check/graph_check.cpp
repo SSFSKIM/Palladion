@@ -224,6 +224,7 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
     if (!ex.device) return testkit::Captures{};
     ex.reuse_scratch = reuse_scratch;
     ex.lifetime_fill = lifetime_fill;
+    const std::uint64_t shared = slotsThatShared();
     testkit::Captures out = job_captures(ex);
     // The oracle's submit waits for its own delivery, so nothing is in flight there (reuse.h, Bench::submit_waits).
     const bool submit_waits = testkit::fullBarriers(d) != 0;
@@ -237,6 +238,10 @@ testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill =
     std::vector<std::uint8_t> bytes(w.size() * 4);
     if (!w.empty()) std::memcpy(bytes.data(), w.data(), bytes.size());
     out.push_back(std::move(bytes));
+    // Where the device's slots may share memory, a job in which none does shows nothing of it.
+    if (d.options().shareMemory) EXPECT_GT(slotsThatShared(), shared) << "no slot of the job shared memory";
+    std::printf("graph-check whole job, reuse %s: %llu slots shared memory (the device's slots %s)\n", reuse_scratch ? "on" : "off",
+                (unsigned long long)(slotsThatShared() - shared), d.options().shareMemory ? "may" : "lie apart");
     return out;
   };
 }

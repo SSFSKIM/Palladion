@@ -155,7 +155,7 @@ TEST_F(Traced, AMeshIsStoredAtTheSizeItIsFoundToTake) {
       if (work.nodes[0]->params[0].hash != meshes().hills) continue;
       mesh = &u;
       Verdict& v = outcomes.back()[u.judged[0].segment].verdict;
-      v.retry = v.reject = true, v.count = 1, v.demands[0] = {work.capacities[0], 100'001};
+      v.retry = v.reject = true, v.demands = {{work.capacities[0], 100'001}};
       ++told;
     }
     ASSERT_TRUE(mesh);
@@ -261,7 +261,7 @@ TEST_F(Traced, ARetryBuildsAPrivateSceneAgain) {
     for (const JudgedSegment& j : of.judged)
       if (j.segment == 1) {
         Verdict& v = outcomes.back()[1].verdict;
-        v.retry = true, v.count = 1, v.demands[0] = {in.instance->works[j.work].capacities[0], 512}, ++told;
+        v.retry = true, v.demands = {{in.instance->works[j.work].capacities[0], 512}}, ++told;
       }
     w->resolver.forget();  // the meshes'
     const Instantiated again = retry(*in.instance, outcomes, c);

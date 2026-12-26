@@ -45,9 +45,7 @@
 //       - the instance reads a product that is not trusted (Resolution::trusted): nothing is hosted. A frame that hosts
 //         so waits for no other frame, and no circle of waits closes through it: with q made from p, frame A hosting p,
 //         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
-//       - a unit of its own reads it: that unit comes before the frame's;
-//       - the works of the frame's unit, kept products', ids' and shadow productions' included, can report more than
-//         kMaxCapacitiesPerSegment capacities: nothing is hosted, since a unit that hosts is one judged segment.
+//       - a unit of its own reads it: that unit comes before the frame's.
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
 //     anew in products the resolver gives it. What that unit carried from an attempt before stays the frame unit's.
@@ -85,7 +83,7 @@
 //     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
 //     where that would pass a Producer unit's product's last write or a Readback root's. A product slot whose last
 //     write lies before the unit's last segment, and a root's other than a Readback root's, is kept, so a retry can
-//     carry it; a shadow slot never is. A Readback root is so never kept: its owner holds its bytes in the last
+//     carry it; a shadow slot never is, and with InstanceContext::keep_roots_only the roots alone are. A Readback root is so never kept: its owner holds its bytes in the last
 //     segment's hook (gpu::Recording::holdReadback refuses a kept slot), and a retry writes it again.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
@@ -100,7 +98,7 @@
 //                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
 //                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
 //                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
-//       L5.reservation  each unit's reservation is at least the sum of its slots
+//       L5.reservation  each unit's reservation is at least what its slots need at once
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
 //     before a unit is recorded (prepare): L5.read, every product it reads from the store is complete or being
@@ -366,8 +364,22 @@ struct InstanceContext {
   /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
   /// device-free (L1).
   gpu::Device* device = nullptr;
+  /// Keeps nothing for a retry but the roots and what this instance was carried itself (SlotDecl::kept): the rest has to
+  /// last no longer than the unit that made it, so its memory needn't be the frame's own. A retry after an overflow then
+  /// makes all of the frame's unit again; the store's products stand, and so does what the verdict taught. For frames that
+  /// are seldom made again. It changes no byte of any product. Each attempt goes by its own: a retry with this off keeps
+  /// for the next one.
+  bool keep_roots_only = false;
+  /// Every segment of a unit's recording is submitted in one gpu::Device::submit, one after another, so its temporaries
+  /// may all lie in the queue's memory (gpu.h). Off: the segments may go apart (gpu::PassGraph::pieces).
+  bool submitted_whole = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// The device places a graph's slots in memory they share by their lifetimes (gpu.h, "Slots that share memory";
+  /// Device::options().shareMemory). reuse_scratch then gives one slot to a recycled group's products alone, whose order
+  /// is made for it; every other temporary keeps its own, since one for several would live from the first's first use to
+  /// the last's last.
+  bool placed_by_lifetime = false;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
   /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
@@ -635,6 +647,7 @@ struct RunSite {
 struct JudgedSegment {
   std::uint32_t segment = 0, work = 0, point = 0;
   std::vector<std::uint32_t> readbacks;  // graph slots
+  std::vector<std::uint32_t> places;     // of each of its work's capacities, in the segment's list (Unit::reported)
 };
 
 /// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
@@ -717,6 +730,9 @@ struct Unit {
   std::vector<UsePart> parts;    // per graph use
   std::vector<std::uint32_t> works;  // in program order
   std::vector<JudgedSegment> judged;
+  /// Per segment: the capacities that its judges can report, each once (Instance::capacities), which is what a verdict
+  /// needs room for (room). As many as the segment's works have, hundreds where a unit makes hundreds of parts.
+  std::vector<std::vector<std::uint32_t>> reported;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
   std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
@@ -897,21 +913,13 @@ bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& record
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 
-/// The distinct capacities one judged segment's judges can report (a Verdict's entries; the judge's limits, exec.h).
-/// Above a fragment's limit, since a producer unit's last segment may judge several works, and the one segment of a
-/// frame's unit that hosts products judges all of them.
-inline constexpr std::size_t kMaxCapacitiesPerSegment = 16;
-
 struct Verdict {
-  static constexpr std::size_t kMax = kMaxCapacitiesPerSegment;
   bool retry = false;   // judged to have overflowed: the frame is instantiated again (retry)
   bool reject = false;  // retry, and the unit publishes a product (Unit::products), all of which it would leave bad
-  std::uint8_t count = 0;
-  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> demands;  // Instance::capacities index, demand: each once
   /// What a frame that is not retried needed of its capacities, where a judge told (Judgement::needed): for the loop's
   /// table, whose sizes would otherwise only grow. Empty with `retry`.
-  std::uint8_t needed = 0;
-  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> needs{};
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> needs;
   /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
   /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.
@@ -919,7 +927,7 @@ struct Verdict {
   std::uint32_t stray_work = 0, stray_capacity = 0;
   /// A judge found more than its executable promised (Judgement::exceeded): the first such report of the segment, by its
   /// work (Instance::works), the figure's name and both values, `reported` a lower bound. It sets `retry`, and `reject`
-  /// as an overflow would, and leaves the verdict no demands (`count` 0). retry() refuses the frame for it by name, typed
+  /// as an overflow would, and leaves the verdict no demands. retry() refuses the frame for it by name, typed
   /// Defect, before it reads any demand or a stray report of any unit or segment. None of the frame's demands is worth
   /// learning then: a caller that reads verdicts itself looks for this one first, in all of them.
   struct BrokenFit {
@@ -933,13 +941,18 @@ struct Verdict {
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
 /// (recording.readback, inside its onSegment hook). It runs in the layer's Delivering role, inside onSegment, where
 /// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
-/// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
-/// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
-/// demand is never dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
+/// (the layer's readback is its one call out), which is why `into` comes from `room`, called before the segment is
+/// submitted. A segment that is not judged is accepted. Every capacity a segment's judges can report has a place of its own
+/// (Unit::reported, JudgedSegment::places), so its cost is one step a report however many they are, and a demand is never
+/// dropped (but where a judge reports a wrong promise, whose segment gives none: broken_fit). N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
 /// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
 /// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
 /// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
-Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording) noexcept;
+void judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording, Verdict& into) noexcept;
+/// A verdict with room for all that a segment's judges can report. Copying one doesn't copy its room.
+Verdict room(const Unit& unit, std::uint32_t segment);
+/// Both, for a caller that no one waits behind.
+Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording);
 
 struct SegmentOutcome {
   bool submitted = true;

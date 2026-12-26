@@ -13,7 +13,8 @@
 //    memory (the frame pool, the staging pool), and only its reclaim step frees.
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
-//    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
+//    then: rule 3), and never changes layout again; one in the queue's memory instead leaves UNDEFINED in every recording
+//    that uses it, in the dependency that recording begins with (recordBarrier). A frame's texture is placed in its texture arena
 //    (vkBindImageMemory at an offset; size and alignment from vkGetDeviceImageMemoryRequirements, core in 1.3 through
 //    maintenance4). A texture's handle (the DescriptorHandle<T> value) is its slot in the global table: set 0, binding
 //    0 samplers, binding 2 one VK_EXT_mutable_descriptor_type binding of {sampled image, storage image} (where Slang
@@ -434,7 +435,12 @@ struct VkBuf {
     uint64_t size = 0, address = 0;
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     MemKind kind = MemKind::Scratch;
-    bool images = false;  // an arena of MemKind::Textures: memory only
+    bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
+    // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
+    // (DeviceLimits::textureBorder) one for each stretch between two of its multiples. The image at offset o of the arena
+    // is bound to pieces[o / pieceBytes], at o % pieceBytes.
+    std::vector<VkDeviceMemory> pieces;
+    uint64_t pieceBytes = 0;
 };
 
 struct VkTex {
@@ -489,6 +495,10 @@ public:
     // its destruction then gives nothing back.
     void giveBack();
     void open(const PassOpen&) override;
+    void record(const PassOpen&);
+    void fillLives(std::span<const SlotView>, uint32_t pattern);
+    std::vector<SlotView> fillAfter;  // the open pass's (PassOpen)
+    uint32_t pattern = 0;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
@@ -506,7 +516,7 @@ public:
     void close() override;
     void end() override;
 
-    void barriers(std::span<const Command>);
+    void barriers(std::span<const Command>, std::span<const uint64_t> dead, std::span<const uint64_t> begins);
     void bind(VkPipe&, const void* push, uint32_t bytes);
     void mark(const VkPipe&);
     void markIndexed();
@@ -563,7 +573,10 @@ public:
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
+    TextureDesc placedDesc(TextureDesc) const;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    uint64_t placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    void becomesQueue(const Allocation&) override;
     Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
@@ -640,7 +653,7 @@ public:
     // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
     // nothing.
     void mark(const CmdSet& s, std::string name);
-    void recordBarrier(VkCommandBuffer, const Barrier&);
+    void recordBarrier(VkCommandBuffer, const Barrier&, std::span<const uint64_t> dead = {});
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
@@ -731,6 +744,7 @@ public:
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
     uint32_t queriesPerList = 0;             // DeviceOptions::timestampsPerList
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
+    bool fillsLives = false;                 // DeviceOptions::fillLives
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
@@ -747,8 +761,11 @@ private:
     // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
     // is freed (the arena it is bound to among them).
     void undoMade(VkTex& t);
-    void undoKept();  // without `m`: what undoMade kept
+    void undoKept();  // without `m`: what undoMade and undoPieces kept
     std::vector<VkTex> undoLater;  // under m
+    // A refused arena's pieces that were made: freed, or under the core's lock kept until the next free or make outside it.
+    void undoPieces(std::vector<VkDeviceMemory>& pieces);
+    std::vector<VkDeviceMemory> piecesLater;  // under m
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
@@ -949,6 +966,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     validation = opt.validation, guard = opt.guard;
     submissionTiming = opt.submissionTiming, queriesPerList = std::max(2u, opt.timestampsPerList);
     poison = opt.poison;
+    fillsLives = opt.fillLives.has_value();
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -1245,6 +1263,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
     F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
+    F.limits.textureBorder = opt.textureBorder.value_or(props.vendorID == 0x10DE ? uint64_t(1) << 32 : 0);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
@@ -1291,7 +1310,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
           << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
-          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"textureBorder\":" << F.limits.textureBorder
+          << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
           << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
           << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
@@ -1657,11 +1677,20 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     if (kind == MemKind::Textures) {
         out.images = true;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
-        countDriver(DriverOp::Made, DriverClass::Memory);
-        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+        out.pieceBytes = facts_.limits.textureBorder ? facts_.limits.textureBorder : size;
+        for (uint64_t at = 0; at < size; at += out.pieceBytes) {
+            mai.allocationSize = std::min(out.pieceBytes, size - at);
+            VkDeviceMemory piece = VK_NULL_HANDLE;
+            countDriver(DriverOp::Made, DriverClass::Memory);
+            if (vkAllocateMemory(dev, &mai, nullptr, &piece) != VK_SUCCESS) {  // the arena refused whole
+                undoPieces(out.pieces);
+                return false;
+            }
+            out.pieces.push_back(piece);
+        }
+        return true;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
@@ -1729,10 +1758,12 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     }
     countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
     // Unmapped and freed: both the memory's.
-    countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Memory,
+                uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE) + b.pieces.size());
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
+    for (VkDeviceMemory piece : b.pieces) vkFreeMemory(dev, piece, nullptr);
     b = {};
 }
 
@@ -1753,6 +1784,7 @@ ExportedPlane VkBackend::exportMemory(const Allocation& a) {
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
+    if (!layerLocksHeld()) undoKept();  // memory a refused arena still has is not held against this one
     VkBuf b;
     if (!makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
@@ -1792,11 +1824,13 @@ Serial VkBackend::free(const Allocation& a) {
         auto it = buffers.find(a.id);
         if (it == buffers.end()) return 0;
         if (it->second.images) {  // an arena: no image in it may be one a submission's head still initialises
-            if (const Serial s = pinnedMemory(it->second.memory)) return s;
+            const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+            Serial s = 0;
+            for (VkDeviceMemory piece : pieces) s = std::max(s, pinnedMemory(piece));
+            if (s) return s;
             // Nor will one: an image still waiting to be initialised (one the core has not unplaced yet, a kept image
             // evicted past its chunk's cap among them) loses its entry with its memory, in this same hold.
-            const VkDeviceMemory mem = it->second.memory;
-            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.memory == mem; });
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
         }
         b = it->second;
         buffers.erase(it);
@@ -1804,6 +1838,20 @@ Serial VkBackend::free(const Allocation& a) {
     destroyBuffer(b);
     releasedHere(a.bytes, a.speculative);
     return 0;
+}
+
+// An image from UNDEFINED to GENERAL, behind the work at `stages` and its `access`.
+static VkImageMemoryBarrier2 firstUse(VkImage image, VkImageAspectFlags aspect, VkPipelineStageFlags2 stages, VkAccessFlags2 access) {
+    VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    x.srcStageMask = stages, x.srcAccessMask = access;
+    x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    x.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    x.image = image;
+    x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    return x;
 }
 
 // A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
@@ -1971,14 +2019,27 @@ void VkBackend::undoMade(VkTex& t) {
     t.bound = VK_NULL_HANDLE;
 }
 
+void VkBackend::undoPieces(std::vector<VkDeviceMemory>& pieces) {
+    if (layerLocksHeld()) {  // as undoMade's
+        std::lock_guard<std::mutex> l(m);
+        piecesLater.insert(piecesLater.end(), pieces.begin(), pieces.end());
+    } else {
+        countDriver(DriverOp::Released, DriverClass::Memory, pieces.size());
+        for (VkDeviceMemory piece : pieces) vkFreeMemory(dev, piece, nullptr);
+    }
+    pieces.clear();
+}
+
 void VkBackend::undoKept() {
     std::vector<VkTex> kept;
+    std::vector<VkDeviceMemory> pieces;
     {
         std::lock_guard<std::mutex> l(m);
-        if (undoLater.empty()) return;
-        kept.swap(undoLater);
+        if (undoLater.empty() && piecesLater.empty()) return;
+        kept.swap(undoLater), pieces.swap(piecesLater);
     }
     for (VkTex& t : kept) undoMade(t);  // named by nothing: no submission can hold it
+    undoPieces(pieces);
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -2006,7 +2067,7 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
     // and the recording that binds it is refused by name (msaaRefusal).
     if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
-    const VkImageCreateInfo ci = imageInfo(d);
+    const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
     VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
@@ -2014,19 +2075,49 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     return {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 
+// A frame's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
+TextureDesc VkBackend::placedDesc(TextureDesc d) const {
+    if (fillsLives) d.usage |= kTexCopyDst;
+    return d;
+}
+
 uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+    const uint64_t id = placeInQueue(arena, offset, d);
+    if (id) reuseTexture(id);  // its first use starts as a kept image's does
+    return id;
+}
+
+void VkBackend::becomesQueue(const Allocation& arena) {
+    std::lock_guard<std::mutex> l(m);
+    const auto it = buffers.find(arena.id);
+    if (it == buffers.end() || !it->second.images) return;
+    // A recording that never went to the queue left its images waiting for the next head, which would now run beside
+    // the work that uses the chunk.
+    const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+    std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
+}
+
+uint64_t VkBackend::placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc& asked) {
     auto t = std::make_unique<VkTex>();
     VkDeviceMemory mem = VK_NULL_HANDLE;
+    const TextureDesc d = placedDesc(asked);
     if (arena.id) {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
         if (it == buffers.end() || !it->second.images) return 0;
-        mem = it->second.memory;
+        const VkBuf& b = it->second;
+        if (offset / b.pieceBytes >= b.pieces.size()) return 0;
+        mem = b.pieces[offset / b.pieceBytes], offset %= b.pieceBytes;
+    }
+    // The core's to keep (clearOfBorder), and not to be seen in a picture where it does not: a card is lost by some such
+    // images and not by others.
+    if (const uint64_t border = facts_.limits.textureBorder; mem && border && offset + std::max<uint64_t>(footprint(asked).bytes, 1) > border) {
+        noteRefusal("it would lie across the border of its memory (DeviceLimits::textureBorder)", false);
+        return 0;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[id] = std::move(t);
     return id;
 }
@@ -2342,7 +2433,11 @@ void VkBackend::mark(const CmdSet& s, std::string name) {
     k.names.push_back(std::move(name));
 }
 
-void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
+// `dead`: textures whose contents end here (of a barrier that begins a recording's use of the queue's memory, or one after
+// which textures begin in memory that other slots had: Barrier::queue, ::begins). Each leaves
+// UNDEFINED behind what the barrier waits for: a transition writes, and earlier work may be using the memory still, so a
+// source stage of NONE would let it run beside that work whatever barrier is recorded before it.
+void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br, std::span<const uint64_t> dead) {
     const Dep& d = br.dep;
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     if (br.full) full.fetch_add(1);  // the Oracle's, by its mark (a merged list head as wide is not one)
@@ -2354,11 +2449,16 @@ void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
         mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
         mb.dstStageMask = vkStages(d.dstStages);
         mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
-        if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
+        if ((!mb.srcStageMask || !mb.dstStageMask) && dead.empty()) return;  // stages Vulkan has none of (the tile stage)
     }
+    std::vector<VkImageMemoryBarrier2> images;
+    for (uint64_t id : dead)
+        if (const VkTex* t = tex(id)) images.push_back(firstUse(t->image, aspectOf(t->desc.format), mb.srcStageMask, mb.srcAccessMask));
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
+    di.memoryBarrierCount = mb.srcStageMask && mb.dstStageMask;
     di.pMemoryBarriers = &mb;
+    di.imageMemoryBarrierCount = uint32_t(images.size());
+    di.pImageMemoryBarriers = images.data();
     vkCmdPipelineBarrier2(cb, &di);
 }
 
@@ -2378,9 +2478,14 @@ void VkList::giveBack() {
     structures.clear();
 }
 
-void VkList::barriers(std::span<const Command> cmds) {
-    for (const Command& c : cmds)
-        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
+void VkList::barriers(std::span<const Command> cmds, std::span<const uint64_t> dead, std::span<const uint64_t> begins) {
+    for (const Command& c : cmds) {
+        if (c.kind != Command::Barrier) continue;
+        std::vector<uint64_t> here;
+        if (c.barrier.queue) here.assign(dead.begin(), dead.end());
+        if (c.barrier.begins) here.insert(here.end(), begins.begin(), begins.end());
+        b.recordBarrier(set.cb, c.barrier, here);
+    }
 }
 
 void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
@@ -2407,9 +2512,35 @@ void VkList::markIndexed() {
     indexedDraws = 0;
 }
 
+// DeviceOptions::fillLives.
+void VkList::fillLives(std::span<const SlotView> slots, uint32_t pattern) {
+    if (slots.empty()) return;
+    b.recordBarrier(set.cb, {Barrier::Pipeline, kFullDep});
+    for (const SlotView& s : slots) {
+        VkTex* t = s.isTexture() ? b.tex(s.texture) : nullptr;
+        if (t) {
+            const VkClearValue v = poisonClear(t->desc.format, pattern);
+            const VkImageSubresourceRange all{aspectOf(t->desc.format), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+            if (isDepth(t->desc.format)) vkCmdClearDepthStencilImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.depthStencil, 1, &all);
+            else vkCmdClearColorImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.color, 1, &all);
+        } else if (const uint64_t size = s.bytes / 4 * 4; size && s.buffer) {
+            vkCmdFillBuffer(set.cb, reinterpret_cast<VkBuffer>(s.buffer), s.offset, size, pattern);
+        }
+    }
+    b.recordBarrier(set.cb, {Barrier::Pipeline, kFullDep});
+}
+
 void VkList::open(const PassOpen& po) {
     pass = po.pass;
-    barriers(po.lowered);
+    barriers(po.lowered, po.dead, po.begins);
+    fillLives(po.fillBefore, po.pattern);
+    record(po);
+    const bool whole = po.kind == PassKind::Copy || po.kind == PassKind::Fill || po.kind == PassKind::HandOff || po.kind == PassKind::Timestamp;
+    if (whole) fillLives(po.fillAfter, po.pattern);
+    else fillAfter = po.fillAfter, pattern = po.pattern;
+}
+
+void VkList::record(const PassOpen& po) {
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
         case PassKind::Compute:
@@ -2816,6 +2947,7 @@ void VkList::close() {
     // whatever its second half names (this one, the least). Rays.WaitForABuildThatAnotherDispatchFollowed shows it.
     if (std::exchange(built, false))
         b.recordBarrier(set.cb, {Barrier::Pipeline, {kStageStructure, kAccStructureWrite, kStageStructure, kAccStructureRead}, false});
+    fillLives(std::exchange(fillAfter, {}), pattern);
     bound = VK_NULL_HANDLE;
     tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
 }
@@ -2882,18 +3014,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
-            for (const InitEntry& e : init) {
-                VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-                x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-                x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                x.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-                x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-                x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                x.image = e.image;
-                x.subresourceRange = {e.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-                ib.push_back(x);
-            }
+            for (const InitEntry& e : init) ib.push_back(firstUse(e.image, e.aspect, VK_PIPELINE_STAGE_2_NONE, 0));
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = uint32_t(ib.size());
             di.pImageMemoryBarriers = ib.data();

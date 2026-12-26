@@ -284,10 +284,11 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // slot (Fragment::recyclable): declared as above, and a candidate beside the own
 // temporaries, sharing only with slots of its descriptor and its component.
 // `slot_of`, when given, receives per slot of the unit as it was the physical slot it became.
+// `recycled_alone`: the recycled products' slots only, where the device places the rest by lifetime (InstanceContext::placed_by_lifetime).
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
                    const std::vector<std::uint32_t>& cut_group, const std::vector<std::uint8_t>& whole,
                    std::vector<std::uint32_t>* slot_of = nullptr,
-                   std::vector<std::uint8_t>* cut_slot = nullptr) {
+                   std::vector<std::uint8_t>* cut_slot = nullptr, bool recycled_alone = false) {
   if (slot_of) {
     slot_of->resize(u.graph.slots.size());
     for (std::uint32_t s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = s;
@@ -296,7 +297,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
-    return (u.slots[s].role == SlotSite::Role::Own || declared[s] == 2) && d.own == gpu::Ownership::FrameLocal &&
+    return ((u.slots[s].role == SlotSite::Role::Own && !recycled_alone) || declared[s] == 2) && d.own == gpu::Ownership::FrameLocal &&
            !d.kept && !d.carried && d.memory == gpu::Memory::Scratch && !(d.texture.usage & gpu::kTexTransient);
   };
   unsigned count = 0;
@@ -444,6 +445,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   gpu::PassGraph out;
   out.slots = std::move(g.slots);
   out.segments = std::move(g.segments);
+  out.pieces = g.pieces;
   std::vector<UsePart> parts;
   std::vector<std::string> labels;
   std::vector<PassSite> sites;
@@ -1635,19 +1637,8 @@ class Build {
       // The unit's works, its ids' and shadow productions' included, are those units() then records.
       std::vector<std::uint32_t> frame = needed(kFrameUnit, frame_starts());
       if (std::string e = ids_side(frame); !e.empty()) return "the frame's unit: " + e;
-      std::set<std::uint32_t> caps;
-      for (std::uint32_t w : frame)
-        if (const Work& W = I_.works[w]; !W.fragment->judged.empty()) caps.insert(W.capacities.begin(), W.capacities.end());
-      if (caps.size() <= kMaxCapacitiesPerSegment) {
-        frame_works_ = std::move(frame);
-        break;
-      }
-      none_hosted("the frame's unit, one segment where it hosts, could report " + std::to_string(caps.size()) +
-                  " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
-                  " a verdict holds (kMaxCapacitiesPerSegment)");
-      // Its works are drafted anew: none was sized.
-      I_.works.clear();
-      I_.capacities.clear();
+      frame_works_ = std::move(frame);
+      break;
     }
     for (std::size_t v = 0; v < work_of_.size(); ++v)
       if (work_of_[v] != kNone) {
@@ -2758,9 +2749,7 @@ class Build {
     std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      // A row is one segment, and judges with capacities of each node's own could report more than one holds
-      // (kMaxCapacitiesPerSegment).
-      if (W.fragment->abreast && !W.fragment->node_capacities && !run_of(u, w)) alike[W.implementation].push_back(w);
+      if (W.fragment->abreast && !run_of(u, w)) alike[W.implementation].push_back(w);
     }
     const auto scratch = [&](std::uint32_t w) {
       std::uint64_t bytes = 0;
@@ -3805,6 +3794,7 @@ class Build {
           first_list = l;
         }
     }
+    g.pieces = !ctx_.submitted_whole && g.segments.size() > 1;
     const std::int32_t last_seg = g.segments.empty() ? 0 : std::int32_t(g.segments.size() - 1);
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
       if (last_write[s] >= 0) u.slots[s].last_segment = std::int32_t(seg_of[std::size_t(last_write[s])]);
@@ -3827,7 +3817,7 @@ class Build {
       // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
       if (form && (form->names_inputs || form->lies_as_inputs)) continue;
-      d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
+      d.kept = d.carried || root || (!ctx_.keep_roots_only && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
@@ -3846,20 +3836,20 @@ class Build {
         u.judged.push_back(std::move(js));
       }
     }
-    // The verdict holds each capacity a segment's judges can report in fixed storage (judge allocates nothing), so a
-    // segment whose judged works could report more than it holds is refused here rather than have a demand dropped.
+    // What a verdict on each segment needs room for, and where each judge's reports go in it.
+    u.reported.resize(g.segments.size());
     for (const JudgedSegment& j : u.judged) {
-      std::set<std::uint32_t> caps;
-      for (const JudgedSegment& k : u.judged)
-        if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
-      if (caps.size() > kMaxCapacitiesPerSegment) {
-        const std::string e = "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
-                              std::to_string(caps.size()) + " capacities, past the " +
-                              std::to_string(kMaxCapacitiesPerSegment) +
-                              " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
-        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, e);
-      }
+      const std::vector<std::uint32_t>& caps = I_.works[j.work].capacities;
+      u.reported[j.segment].insert(u.reported[j.segment].end(), caps.begin(), caps.end());
     }
+    for (std::vector<std::uint32_t>& all : u.reported) {
+      std::ranges::sort(all);
+      const auto rest = std::ranges::unique(all);
+      all.erase(rest.begin(), rest.end());
+    }
+    for (JudgedSegment& j : u.judged)
+      for (const std::uint32_t c : I_.works[j.work].capacities)
+        j.places.push_back(std::uint32_t(std::ranges::lower_bound(u.reported[j.segment], c) - u.reported[j.segment].begin()));
     // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
     // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
     // one's (as L5 sees them). A Write by rows is a part.
@@ -3956,7 +3946,7 @@ class Build {
     }
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot, ctx_.placed_by_lifetime);
     // The recycled groups hold, component by component, no more storage than one batch of each group, its largest: reuse
     // and the recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next batch may
     // take storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
@@ -4681,18 +4671,20 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     // L5.validate
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
-  // L5.reservation: against needOf, the device-free lower bound every device's need meets (a reservation sized by
-  // Device::need passes it by construction; this catches an implementation's reserve below its stream bytes).
-  const gpu::Reservation need = gpu::needOf(g, cls);
+  // L5.reservation: against leastOf, the device-free lower bound every device's need meets, a share of the queue's memory
+  // counted with its kind (a reservation sized by Device::need passes it by construction; this catches an implementation's
+  // reserve below its stream bytes).
+  const gpu::Reservation need = gpu::leastOf(g, cls);
   const gpu::Reservation& r = u.reservation;
   const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
            std::to_string(want);
   };
-  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
+  // What a frame shares of the queue's memory is beside its own (gpu::Reservation::queueScratch, queueTextures).
+  if (r.scratch + r.queueScratch < need.scratch) return below("scratch", r.scratch + r.queueScratch, need.scratch);
   if (r.stream < need.stream) return below("stream", r.stream, need.stream);
   if (r.readback < need.readback) return below("readback", r.readback, need.readback);
-  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
+  if (r.textures + r.queueTextures < need.textures) return below("textures", r.textures + r.queueTextures, need.textures);
   if (!known) {
     std::lock_guard<std::mutex> l(memo_m);
     passed.insert(key);
@@ -5253,9 +5245,21 @@ bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const g
 
 // ---- The verdict and the retry ------------------------------------------------------------------------------
 
-Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) noexcept {
+Verdict room(const Unit& u, std::uint32_t segment) {
   Verdict v;
+  if (segment < u.reported.size()) v.demands.reserve(u.reported[segment].size()), v.needs.reserve(u.reported[segment].size());
+  return v;
+}
+
+void judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec, Verdict& v) noexcept {
   const Unit& u = inst.units[ui];
+  using Reports = std::vector<std::pair<std::uint32_t, std::uint64_t>>;
+  constexpr std::uint32_t kUnreported = ~0u;
+  Reports demands = std::move(v.demands), needs = std::move(v.needs);
+  v = {};
+  // One place for each capacity that can be reported, until all judges are heard.
+  const std::size_t places = segment < u.reported.size() ? u.reported[segment].size() : 0;
+  demands.assign(places, {kUnreported, 0}), needs.assign(places, {kUnreported, 0});
   for (const JudgedSegment& j : u.judged) {
     if (j.segment != segment) continue;
     const Work& w = inst.works[j.work];
@@ -5265,6 +5269,10 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    const auto put = [&](Reports& in, std::uint32_t capacity, std::uint64_t amount) {
+      auto& [at, most] = in[j.places[capacity]];
+      at = w.capacities[capacity], most = std::max(most, amount);
+    };
     if (r.broken) {
       v.retry = true;
       if (!v.broken_fit) v.broken_fit = Verdict::BrokenFit{j.work, r.broken->what.text(), r.broken->promised, r.broken->reported};
@@ -5280,20 +5288,10 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
         }
         continue;
       }
-      const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
-      std::size_t at = 0;
-      while (at < v.count && v.demands[at].first != cap) ++at;
-      if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
-      else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
+      put(demands, r.overflows[k].capacity, r.overflows[k].demand);
     }
-    for (std::size_t k = 0; k < r.needed_count; ++k) {
-      if (r.needs[k].capacity >= w.capacities.size()) continue;
-      const std::uint32_t cap = w.capacities[r.needs[k].capacity];
-      std::size_t at = 0;
-      while (at < v.needed && v.needs[at].first != cap) ++at;
-      if (at < v.needed) v.needs[at].second = std::max(v.needs[at].second, r.needs[k].demand);
-      else if (v.needed < Verdict::kMax) v.needs[v.needed++] = {cap, r.needs[k].demand};
-    }
+    for (std::size_t k = 0; k < r.needed_count; ++k)
+      if (r.needs[k].capacity < w.capacities.size()) put(needs, r.needs[k].capacity, r.needs[k].demand);
     // An index the judge's fixed storage could not hold (Judgement::dropped): outside the capacities too, terminal.
     if (r.dropped) {
       v.retry = true;
@@ -5304,9 +5302,16 @@ Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, con
       }
     }
   }
-  if (v.broken_fit) v.count = 0;  // what a frame with a wrong promise demanded is not learned
-  if (v.retry) v.needed = 0;
+  if (v.broken_fit) demands.clear();  // what a frame with a wrong promise demanded is not learned
+  if (v.retry) needs.clear();
+  for (Reports* all : {&demands, &needs}) std::erase_if(*all, [](const auto& p) { return p.first == kUnreported; });
+  v.demands = std::move(demands), v.needs = std::move(needs);
   v.reject = v.retry && !u.products.empty();  // their last writes lie in the unit's last segment, this one or a later
+}
+
+Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) {
+  Verdict v = room(inst.units[ui], segment);
+  judge(inst, ui, segment, rec, v);
   return v;
 }
 
@@ -5494,8 +5499,7 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];
     for (const SegmentOutcome& o : outcomes[ui])
-      for (std::size_t k = 0; k < o.verdict.count; ++k) {
-        const auto& [cap, demand] = o.verdict.demands[k];
+      for (const auto& [cap, demand] : o.verdict.demands) {
         std::uint64_t& d = carry.demands[prev.capacities[cap]];
         d = std::max(d, demand);
       }
@@ -5559,6 +5563,9 @@ std::string Instance::print() const {
     o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
          std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
          std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    if (u.reservation.queueScratch || u.reservation.queueTextures)
+      o += "  of the queue's memory scratch " + std::to_string(u.reservation.queueScratch) + " textures " +
+           std::to_string(u.reservation.queueTextures) + "\n";
     if (u.recycling.views)
       o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
     if (!u.recycling.batches.empty()) o += "  recycle batches: " + u.recycling.batches + "\n";

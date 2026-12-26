@@ -1050,7 +1050,18 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
 // checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
-bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
+// What a frame is charged, its share of the queue's memory (gpu.h) counted as if it were its own. The frames that share one
+// chunk are charged for it once, so the core's figure is never below the layer's and may be above it.
+std::uint64_t Engine::chargeOf(const gpu::Reservation& r) const {
+  const auto share = dev_.queueCharge(r);
+  return dev_.frameCharge(r) + share[0] + share[1];
+}
+std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
+  const auto share = f.queued();
+  return f.reserved() + share[0].bytes + share[1].bytes;
+}
+
+bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times) const {
   std::uint64_t room = 0;
   {
     std::lock_guard cl(coreM_);
@@ -1065,12 +1076,12 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
   std::uint64_t whole = 0;
   for (const graph::Unit& u : frame.units) {
     const gpu::Reservation& r = u.reservation;
-    whole += dev_.frameCharge(r);
+    whole += chargeOf(r);
     // Each part is one chunk: its size is the charge of a reservation of that part alone.
-    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures})
+    for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room;
+  return whole <= room / times;
 }
 
 bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
@@ -1139,7 +1150,7 @@ graph::Instantiated Engine::makeWithViews(const Effect& e, const graph::Instance
     timed = true;
     for (std::uint32_t u = 0; u < made.instance->units.size(); ++u) {
       const gpu::Reservation& r = made.instance->units[u].reservation;
-      need += dev_.frameCharge(r);
+      need += chargeOf(r);
       readback += r.readback;
       const Estimates::Key key = estimateKey(desc.plan, *made.instance, u);
       std::lock_guard l(estM_);
@@ -1527,6 +1538,30 @@ void Engine::learnFits(const Event& e) {
     if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
 }
 
+void Engine::learnSettled(const Event& e) {
+  if (!dev_.options().shareMemory) return;
+  const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
+  std::shared_ptr<const Described> of;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+    of = at->second->described;
+  }
+  Shape shape = shapeOf(*of);
+  std::lock_guard l(eM_);
+  if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
+  settled_[std::move(shape)] = !again;
+}
+
+Engine::Shape Engine::shapeOf(const Described& d) {
+  Shape out{d.sizedAs, {}};
+  for (const auto& p : d.plan->products) out.second.insert(p.form);
+  return out;
+}
+
 bool Engine::mayHost(const AttRt& a, Key key) const {
   if (!options_.hostProducts) return false;
   // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
@@ -1577,7 +1612,7 @@ void Engine::readCharge(Event& e) {
     f = it->second;
     e.frame = fi->second;
   }
-  e.reserved = f->reserved();
+  e.reserved = chargeOf(*f);
 }
 
 void Engine::schedulerLoop() {
@@ -1599,6 +1634,7 @@ void Engine::schedulerLoop() {
     learnTiming(e);
     if (e.fault) fault(e.job);
     learnFits(e);
+    learnSettled(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -2251,7 +2287,7 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = adm.frame->reserved();  // what the budget charged: the layer's, not the core's estimate of it
+        a.value = chargeOf(*adm.frame);  // what the budget charged: the layer's, not the core's estimate of it
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) {
           it->second->frames[{e.round, e.unit}] = a.frame;
@@ -2825,6 +2861,8 @@ graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) con
     };
   c.pipelines = j.job.pipelines;
   c.device = &dev_;
+  c.submitted_whole = true;
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3012,6 +3050,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
+  if (!retry && ctx.placed_by_lifetime) {
+    const Shape shape = shapeOf(*desc);
+    std::lock_guard l(eM_);
+    const auto was = settled_.find(shape);
+    ctx.keep_roots_only = was != settled_.end() && was->second;
+  }  // a retry goes as its attempt does
   if (!wants.empty()) resolver->readAhead(std::move(wants));
   struct HandBack {  // whatever way this ends
     Resolver& of;
@@ -3032,6 +3076,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate, chosen); };
     make();
+    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
+    if (!retry && ctx.placed_by_lifetime && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+      made = {};  // its handles go before the next walk asks
+      ctx.keep_roots_only = true;
+      if (chosen.undo) {
+        std::lock_guard l(eM_);
+        chosen.undo();
+      }
+      resolver->restart(e.req);
+      make();
+    }
     // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier job's what
     // cost it views a pass. Not when a product was refused: that answer stands.
     while (!resolver->walk.error) {
@@ -3099,9 +3154,9 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? growthFor(unit, *f) : dev_.frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : chargeOf(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = dev_.frameCharge(unit.reservation);
+      s.bytes = chargeOf(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));
@@ -3115,6 +3170,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.ctx.keep_roots_only = ctx.keep_roots_only;
         a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();
@@ -3288,6 +3344,7 @@ void Engine::doRecord(const Effect& e) {
       }
   }
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
+  for (std::uint32_t s = 0; s < t->out.size(); ++s) t->out[s].verdict = graph::room(u, s);  // here, not in the hook
   const std::uint64_t before = dev_.errorCount();
   // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
   // placement token; the encoding below runs outside it.
@@ -3317,12 +3374,16 @@ void Engine::doRecord(const Effect& e) {
     if (!tr) return;
     const gpu::Completion& c = ev.completion();
     graph::SegmentOutcome so{true, c.outcome, {}};
+    {
+      std::lock_guard l(tr->m);
+      if (ev.segment() < tr->out.size()) so.verdict = std::move(tr->out[ev.segment()].verdict);  // its room
+    }
     std::optional<Event> fail;
     std::string holdRefused;
     if (c.outcome == gpu::Outcome::Completed) {
-      so.verdict = graph::judge(*tr->inst, tr->unit, ev.segment(), *raw);
-      for (std::size_t k = 0; k < so.verdict.needed; ++k)
-        sizes->needed(sizedAs, tr->job, tr->inst->capacities[so.verdict.needs[k].first], so.verdict.needs[k].second);
+      graph::judge(*tr->inst, tr->unit, ev.segment(), *raw, so.verdict);
+      for (const auto& [capacity, need] : so.verdict.needs)
+        sizes->needed(sizedAs, tr->job, tr->inst->capacities[capacity], need);
       if (auto rows = rowsOf(*tr->inst, tr->unit, ev.segment(), *raw)) {
         std::lock_guard l(tr->m);
         tr->rows = std::move(rows);
@@ -3380,11 +3441,11 @@ void Engine::doRecord(const Effect& e) {
     d.reject = so.verdict.reject;
     d.holdRefused = !holdRefused.empty();
     d.text = std::move(holdRefused);
-    for (std::uint8_t k = 0; k < so.verdict.count; ++k) d.demand = std::max(d.demand, so.verdict.demands[k].second);
+    for (const auto& [capacity, demand] : so.verdict.demands) d.demand = std::max(d.demand, demand);
     {
       std::lock_guard l(tr->m);
       tr->again |= so.verdict.retry || so.verdict.reject;
-      if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = so;
+      if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = std::move(so);
       if (!c.incidents.empty() && tr->errorsSent.insert(c.serial).second) d.errors = c.incidents.size();
     }
     postAfterRecorded(*tr, *in, c.serial, d);

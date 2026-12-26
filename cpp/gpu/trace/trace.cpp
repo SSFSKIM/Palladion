@@ -80,8 +80,9 @@ DeviceFacts factsFor(DeviceClass c) {
 }
 
 namespace {
-// The facts of a device opened with `o`: rays, with their figures, where both ask for them.
+// The facts of a device opened with `o`: its texture border, and rays, with their figures, where both ask for them.
 DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
+    if (o.textureBorder) f.limits.textureBorder = *o.textureBorder;
     if (!f.rays.supported || !o.rays) return f;
     f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128,
               .instanceBytes = f.backend == Backend::Metal ? 72u : 64u,
@@ -202,6 +203,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         const uint64_t b = scriptedFootprint.load();
         return {b ? b : textureBytes(d), 1};
     }
+    std::vector<TexturePlace> texturePlaces;  // every texture placed in an arena, in order
     std::set<Serial> failSerials;
     Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
     const char* loseAs = nullptr;
@@ -242,6 +244,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
+    std::vector<TraceDevice::QueueHead> queueHeads, begins;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
@@ -493,10 +496,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     // A texture slot's object: made and destroyed as a driver's would be, so the core's calls are counted. Its id is
     // unique (several kept images may sit at one place in a chunk).
-    uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
+    uint64_t placeTexture(const detail::Allocation& arena, uint64_t offset, const TextureDesc& d) override {
         std::lock_guard<std::mutex> l(m);
         if (placementsAllowed == 0) return 0;  // refused, as a driver out of memory refuses an image
         if (placementsAllowed != ~uint64_t(0)) --placementsAllowed;
+        texturePlaces.push_back({arena.id, offset, footprint(d).bytes});
         detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
         ++texturesLive, ++texturesMade;
         const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
@@ -553,6 +557,11 @@ struct TraceList final : detail::NativeList {
         pass_ = po.pass;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot), note(a.resolve);
         note(po.src), note(po.dst);
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.queue)
+                b_->queueHeads.push_back({recording_, po.pass, {po.dead.begin(), po.dead.end()}});
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.begins) b_->begins.push_back({recording_, po.pass, po.begins});
     }
     void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
         notePush(push, pushBytes, nullptr);
@@ -878,6 +887,14 @@ std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->indexedDraws;
 }
+std::vector<TraceDevice::QueueHead> TraceDevice::queueHeads() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->queueHeads;
+}
+std::vector<TraceDevice::QueueHead> TraceDevice::begins() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->begins;
+}
 
 std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {
     std::lock_guard<std::mutex> l(backend_->m);
@@ -889,6 +906,10 @@ std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) co
 }
 
 void TraceDevice::scriptFootprint(uint64_t bytes) { backend_->scriptedFootprint = bytes; }
+std::vector<TraceDevice::TexturePlace> TraceDevice::texturePlaces() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->texturePlaces;
+}
 
 void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
     backend_->watchDelivery(bound, every);
