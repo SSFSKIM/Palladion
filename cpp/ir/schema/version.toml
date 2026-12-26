@@ -76,4 +76,4 @@
 # 73: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
 version = 73
-fingerprint = "TODO"
+fingerprint = "cff277b699b5302a9985efd1464502f933c54f0ceb56253b6432bee20309a91f"
