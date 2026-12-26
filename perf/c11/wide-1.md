@@ -113,7 +113,7 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 ![Rows: the fence, the stalks. Left as a finished 1080p video draws them, on the way to the 52nd landing; right with 64 moments of the shutter](wide/1/thin-64.jpg)
 
-**So eight moments of the shutter are too few:** a bright line that goes further than its own width between two of them leaves a row of dots. With 64 the stalks, the rims and the fence's far bays are whole, and 4K adds nothing to be seen. Finer samples are what the window bars of `history` want: the ones across are missing at 1080p with 64 moments too, and stand at 4K.
+**So eight moments of the shutter are too few:** a bright line that goes further than its own width between two of them leaves a row of dots. With 64 the stalks, the rims and the fence's far bays are whole, and 4K adds nothing to be seen. Each of the 64 was drawn by itself, so the four samples also met the bar at 64 places: whether more moments that are only looked up would do is not shown. Finer samples are what the window bars of `history` want: the ones across are missing at 1080p with 64 moments too, and stand at 4K.
 
 These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
 

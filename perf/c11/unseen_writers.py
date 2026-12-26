@@ -48,7 +48,7 @@ export PALLADION_RUNTIME_DIR=/tmp/c11-unseen-$name PALLADION_CACHE_DIR=$HOME/c1/
 mkdir -p "$PALLADION_RUNTIME_DIR" "$PALLADION_CACHE_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 export CLI=$tree/build/release/bin/palladion
 case $1 in preview) set -- "$CLI" "$@";; esac
-~/bin/l4-run --name "C11 authors: $name" --limit 5 --cores 4 --gb ${C11_GB:-14} --gpu --ahead 14 -- bash -c 'timeout --foreground 280 "$@"; status=$?; "$CLI" daemon stop --wait 15 > /dev/null 2>&1; exit $status' - "$@" 2> >(grep -v "^queue: " >&2)
+~/bin/l4-run --name "C11 authors: $name" --limit 5 --cores 4 --gb ${C11_GB:-14} --gpu --ahead ${C11_AHEAD:-14} -- bash -c 'timeout --foreground 280 "$@"; status=$?; "$CLI" daemon stop --wait 15 > /dev/null 2>&1; exit $status' - "$@" 2> >(grep -v "^queue: " >&2)
 '''
 
 AFTER_SHOT = r'''# What a command of the guide left goes into out/, large pictures as JPEG under their own names: whoever opens them can't tell, and they arrive in a twentieth of the time.
