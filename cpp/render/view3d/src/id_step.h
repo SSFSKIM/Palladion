@@ -18,8 +18,8 @@ constexpr std::uint64_t left_bytes(std::uint32_t width, std::uint32_t height) { 
 
 namespace palladion::render::view3d::id_step {
 
-/// Whether a class's opaque raster holds triangle numbers and kernels shade from them. On Apple, where that has not been
-/// timed, fragments shade.
+/// Whether the ordinary opaque raster holds triangle numbers and kernels shade from them. On Apple only the lit
+/// view and the one reading card pictures do; the other views keep colours.
 constexpr bool shades(gpu::DeviceClass c) { return c == gpu::DeviceClass::VulkanCore; }
 
 /// raster_step's slots, with the numbers (R32Uint at 4x, 0 where nothing is drawn) where the colour was, and the

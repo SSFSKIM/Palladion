@@ -262,7 +262,6 @@ double flat_off(const Drawing& d, const c2::CpuResources& images, const Pose& p,
 
 TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
   for (const Drawing& d : drawings()) {
@@ -288,7 +287,6 @@ TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
 
 TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
   constexpr U kFine = 4, kWide = 3 * W + 32;
@@ -322,7 +320,6 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
 // function's own reader has for the same drawing laid on the frame's pixels, and is the light that the flat drawing has there.
 TEST(PaintedGpu, LitStrokesOnALeaningCardAreTheCpus) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
   constexpr U kFine = 4, kWide = 3 * W + 32;

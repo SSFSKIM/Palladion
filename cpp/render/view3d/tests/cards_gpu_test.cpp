@@ -383,6 +383,52 @@ struct Drawer {
   }
 };
 
+// Both the cards under glass and the ones clear of it must be drawn exactly once across a cut through their rows.
+TEST(CardsGpu, ACutLeavesTheSameCardsUnderGlassAndBesideIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "Metal cuts the cards' passes into rows";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (bool lit : {false, true}) {
+    SCOPED_TRACE(lit);
+    // At 5K, one dispatch for the whole view is over the hard ceiling. Plan it without allocating its pools.
+    Frame large;
+    const Shot one{.which = Shot::Drawn, .cards = 1, .width = 5120, .height = 2880};
+    ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, draw.reg, draw.pl, describe(meshes, one), meshes, draw.store,
+                                              {.width = one.width, .height = one.height, .lit = lit, .cards = Ask::Cards::Pictures}, large));
+    const Shot shot{.which = Shot::Drawn, .glass = true, .pile = 1, .width = 512, .height = 288};
+    const auto frame = describe(meshes, shot);
+    Ask ask{.width = shot.width, .height = shot.height, .lit = lit, .cards = Ask::Cards::Pictures};
+    std::vector<std::uint8_t> whole, parts;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, ask, whole));
+    ask.dispatch_ns = 100'000;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, ask, parts));
+    EXPECT_TRUE(draw.ran.contains("coverage2d.cards"));
+    EXPECT_EQ(parts, whole);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A Mac without ray tracing draws the full light of a panel in the raster. When a card moves that shading into
+// the resolve, the panel must still light both the hills and the glass.
+TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "engine.lit3d draws panels here";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const Ask ask{.width = 256, .height = 144, .cards = Ask::Cards::Pictures};
+  auto frame = std::make_shared<scene::FrameDescription>(*panels_for(*describe(meshes, {.translucent = true, .hills = true, .matte = true}, ask.width, ask.height)));
+  auto scene = std::make_shared<scene::Scene3>(*frame->scene3);
+  scene->cards = describe(meshes, Shot{.which = Shot::Drawn, .cards = 0, .pile = 1})->scene3->cards;
+  frame->scene3 = scene;
+  std::vector<std::uint8_t> paths, pictures;
+  ASSERT_NO_FATAL_FAILURE(draw(frame, {.width = ask.width, .height = ask.height}, paths));
+  ASSERT_NO_FATAL_FAILURE(draw(frame, ask, pictures));
+  EXPECT_TRUE(draw.ran.contains("coverage2d.cards"));
+  EXPECT_LT(off(pictures, paths, ask.width).rms, 1);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A card that passes a lamp at rest hides it for a part of the shutter, and what is left of its light is still looked at as the
 // lamp's own: against the same frame of many plain steps, whose lights the composite adds up at each of a pixel's places.
 TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
@@ -562,7 +608,6 @@ std::array<double, 3> far_colour(Shot::Case what) {
 
 TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const auto& [name, s] : {std::pair<const char*, Shot>{"kept", {.which = Shot::Kept}},
@@ -608,7 +653,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     // A view that is lit from its surfaces, with all of the light, is the same view, and has the same cards.
     std::vector<std::uint8_t> lit;
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .lit = true, .cards = Ask::Cards::Pictures}, lit));
-    EXPECT_TRUE(draw.ran.contains("lit.surfaces"));
+    EXPECT_TRUE(draw.ran.contains(lit_implementation(dev->deviceClass())));
     int apart = 0;
     for (std::size_t i = 0; i < lit.size(); ++i) apart = std::max(apart, std::abs(int(lit[i]) - pictures[i]));
     std::printf("[cards] %-20s lit: %d of 255 at most\n", name, apart);
