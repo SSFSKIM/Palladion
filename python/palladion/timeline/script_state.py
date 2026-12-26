@@ -1554,7 +1554,7 @@ class ScriptState:
                         after[i].add(earlier)
                     if later is not None:
                         after[later].add(i)
-                        if k not in ux.writes or ux.own:
+                        if k not in ux.writes or ux.own or later < i:  # (paints on one frame are taken as written)
                             if in_turn(i, later):  # what comes after the last such step can share its frame
                                 later = chains.past(k, later, in_turn)
                             if later is not None and on_one_frame(i, later):
