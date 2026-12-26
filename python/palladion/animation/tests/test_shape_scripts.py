@@ -700,3 +700,17 @@ def test_and_one_of_every_kind_of_play(seed, pld_ir, tmp_path) -> None:
 def test_and_one_that_stretches_and_leans_what_turns_and_changes_shape(seed, pld_ir, tmp_path) -> None:
     script, (points, look, k) = check(seed, pld_ir, tmp_path, Leaning if seed % 2 else WideLeaning, **({"overlaps": True} if seed % 4 == 1 else {}))
     assert points < 1e-9 and look < 1e-9, (-k, script.said)
+
+
+@pytest.mark.parametrize("nothing", [P.VGroup, P.VMobject])
+@pytest.mark.parametrize("start", [P.Square, lambda: P.VGroup(P.Square(), P.Dot())])
+def test_what_has_become_nothing_becomes_something_again(start, nothing, pld_ir, tmp_path) -> None:
+    for play in (P.Transform, P.ReplacementTransform):
+        s, x, y = P.Scene(fps=FPS), start(), P.Circle(key="circle").shift(P.RIGHT)
+        s.add(x)
+        s.play(P.Transform(x, nothing()))
+        s.play(play(x, y))
+        if play is P.ReplacementTransform:
+            assert np.allclose(y.get_center(), P.RIGHT)
+        s.play(P.FadeOut(x if play is P.Transform else y))
+        golden.Evaluated(pld_ir, s, tmp_path)

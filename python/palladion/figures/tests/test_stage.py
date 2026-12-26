@@ -7,9 +7,13 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+<<<<<<< HEAD
 from palladion.figures.words import HANDS
 from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import girl as drawn_girl
+=======
+from palladion.rig.tests.test_figure import girl as drawn
+>>>>>>> origin/c12/52-mended
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -104,6 +108,18 @@ def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):
     assert np.allclose(at[12], scene((-.2, -.3, 1.3)), atol=1e-4)
     assert np.allclose(at[-1], scene((-.2, -.3, 1.3)) + (-.05, .05, -.1), atol=1e-4)
     assert hand is girl["right hand"]
+
+
+def test_it_stands_beside_a_drawn_one(file, pld_ir, tmp_path):  # noqa: F811
+    """Both are bent by a rig: what a drawn one's gradients need is not asked of a solid one."""
+    s, solid, flat = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn()
+    flat.add(P.Square(.3, fill_opacity=1).set_fill(P.LinearGradient(P.RED, P.BLUE)).move_to(flat["left elbow"]), on="left arm")
+    s.add(solid, flat)
+    solid["head"]
+    flat.set_pose({"left elbow": 1.2})
+    s.play(P.Act(solid, {.5: {"head": {"turn": .4}}}), flat.animate.set_pose({"left elbow": .3}))
+    turned = spots(values(s, tmp_path, pld_ir), solid, "head")
+    assert len(turned) > 1 and np.isfinite(turned).all()
 
 
 def test_a_copy_is_another_figure(file, pld_ir, tmp_path):  # noqa: F811
@@ -375,7 +391,7 @@ def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.play(P.Act(girl, {.5: {"head": {"turn": .4}}}), P.Act(girl, {.5: {"head": {"turn": -.4}}}).at(.2))
-    with pytest.raises(Exception, match="nothing says which comes first"):
+    with pytest.raises(Exception, match="nothing says that one is over before the other starts"):
         s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
 
 

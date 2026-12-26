@@ -1478,13 +1478,19 @@ bool Preparer::paints(std::uint32_t i) {
         return pieces;
       };
       if (!(out->lit.pieces = pieces_of(g->form()))) return nullptr;
+      const auto stand_of = [&](std::uint32_t n) {  // how the planes stand that the user and `n` lie on
+        std::vector<std::uint32_t> all = layers_under(*comp_, i);
+        for (const std::uint32_t l : layers_under(*comp_, n))
+          if (std::ranges::find(all, l) == all.end()) all.push_back(l);
+        return all;
+      };
       for (const std::uint32_t at : e_.nodes[use->node()].children) {
         const auto* l = comp_->nodes()->Get(at)->kind_as_FormLight();
         if (!l) continue;
         NodePrep::PaintPrep::LightPrep& one = out->lights.emplace_back();
         one.node = at, one.lamp = l->lamp();
         one.common = lit_above(i, l->lamp(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
-        one.apart = lie_apart(*comp_, i, l->lamp());
+        if ((one.apart = lie_apart(*comp_, i, l->lamp()))) one.layers = stand_of(l->lamp());
         one.stops = e_.nodes[l->stops()].children;
         one.light.interpolation = l->interpolation(), one.light.premultiplied = l->premultiplied(), one.light.add = l->add();
         one.light.far = comp_->nodes()->Get(l->lamp())->kind_as_FormLamp()->kind() == S::FormLampKind::Far;
@@ -1500,7 +1506,8 @@ bool Preparer::paints(std::uint32_t i) {
         NodePrep::PaintPrep::CasterPrep& one = out->casters.emplace_back();
         one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.filled = c.filled(), one.lies = c.lies();
         one.common = common_above(i, c.node(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
-        one.apart = lie_apart(*comp_, i, c.node()), one.placed = placed(c.node());
+        if ((one.apart = lie_apart(*comp_, i, c.node()))) one.layers = stand_of(c.node());
+        one.placed = placed(c.node());
         if (c.form() == kNone) continue;
         auto own = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
         for (const S::FormPiece* q : *comp_->nodes()->Get(c.form())->kind_as_Form()->pieces())
