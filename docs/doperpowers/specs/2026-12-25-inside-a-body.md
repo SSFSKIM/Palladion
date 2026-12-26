@@ -36,11 +36,13 @@ One author said every hollow twice, as a shape and as a distance. A leaf answers
 ## The record
 
 ```
-// Surface: inside:uint = 4294967295        // an Inside; of a surface that states `body`
+// Surface: inside:uint = 4294967295        // an Inside. Of a surface without `body`, a mesh with holes, only light that wanders asks it
 // Surface: at_rest:[double]                // 12, three columns and a place, constant; absent: the identity. A determinant of 0 is refused
 // Property RestSize                        // 3, base 1 1 1. A place in the body at rest, in metres = RestSize · (at_rest · the place in the
-                                          // surface's own space). Of any surface that states `body`, with an Inside or without: a way is
+                                          // surface's own space). Of any surface that states `body` or names an Inside: a way is
                                           // counted in it. Written where the surface's space isn't in metres and somebody asks
+// Property InsideShare                     // 1, base 1, held to 0 to 1: how much of the skin's matte part is light from inside, the light
+                                          // page's w. Its image (SurfaceMapKind Inside) is numbers: the red counts, multiplied in, as a coat's
 
 /// What a body is made of, by place. A node, a definition as a Shader is. Its colour, way and light are ShaderValue children by these
 /// names, as a Shader's fields are; they hold for the whole body and may change in time. By place they come from a Shader of point
@@ -70,6 +72,10 @@ table Inside {
 - *Depth.* For the SDK's box, ball, cylinder, cone and ring `depth_at` is written as plain arithmetic, live sizes included. `Depth` is for meshes, by a tree over the triangles at rest; one whose `RestSize` changes is refused by name until somebody needs it.
 
 *Why a node and a property, and not expressions in a table* (`C5-cut-open`, 2026-12-26): what follows a value is always a size, and a property has what an expression in a definition would have to be given again, tracks, reads, a step's own time, keys and bounds. So has a value of a shader. `wax.animate.set(color=...)` and one matter for all parts of a model come with it.
+
+**Where on the skin the inside counts** (`3d-light`, 2026-12-26). Skin, hair, nails and a shirt are often one mesh with one picture, so the surface says by a number and an image how much of its matte part comes from inside; the rest is matte. It belongs to the surface as its roughness does: it tells where there is skin, and not what is in it. An imported mask of this kind goes onto it. A cut face has no images and lies inside, so the share doesn't count there, nor for a clear solid or a march.
+- *A mesh with holes* may name an inside too, since most figures are open at the neck, the eyes or the wrists: light wanders in it, and what leaves by a hole is lost, as the light page says. A filled cut, a march and a clear solid must know in from out, so they still ask for a `body` and are refused by name without one.
+- *Where this ends:* one surface has one inside. Two kinds side by side in one mesh, lips and a horn, are told apart by the place at rest in a `Matter`; how far light goes has no image over the skin yet. If imported figures need one, it is one more image kind of this sort, read at the place that is seen.
 
 **One form for whoever asks** (`C5-cut-open`, 2026-12-26). A cut face, a march, wandering light and a clear solid all call one function, a type of point `Matter`; none of them has a second road for formulas. A formula of the place is a type too: the engine brings one `Matter` whose colour, way and light are [formulas handed to a shader](2026-12-25-data-from-data.md#a-rule-said-once), and `inside=lambda x, y, z: ...` names it. The formula stays in the package as the expression that it is, and the build writes its Slang, by the same rules as for a surface's kernel. So no second translator of formulas stands in the SDK, whose numbers could differ from the first one's; and the processor still reads the formula, which is asked for by the exact renderer, by the bounds of the way that a march steps by, and by whoever has to know whether an inside changes in time. A leaf `Depth` of the body itself is `at.depth` there.
 
