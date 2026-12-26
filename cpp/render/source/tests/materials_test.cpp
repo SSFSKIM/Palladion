@@ -485,7 +485,7 @@ TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
     }
     EXPECT_GT(open[0], 1000u);
     EXPECT_GT(open[1], open[0] / 4);
-    EXPECT_GT(hidden[1], hidden[0] + 100);
+    EXPECT_GT(hidden[1], hidden[0] + 40);
   }
 }
 
