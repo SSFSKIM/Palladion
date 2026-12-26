@@ -14,6 +14,7 @@
 #include "choose.h"
 #include "exact.h"
 #include "palladion/graph/neighbours.h"
+#include "palladion/render/kept/kept.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -35,12 +36,14 @@ struct FramesAsk {
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool keys = false;     // its light is read from key instants (render/kept)
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
+  std::uint32_t light_keys = 0, read = 0;  // engine.light_key and engine.light_kept made
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
 };
 
@@ -79,17 +82,26 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     job.preset = source::make_preset("preview", *job.registry, device, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
   }
+  if (ask.keys) {
+    job.registry = source::add_light_keys(*job.registry);
+    job.preset = source::make_preset("preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;
   options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
-    std::uint32_t lit = 0;
+    std::uint32_t lit = 0, keyed = 0, read = 0;
     std::uint64_t room = 0;
     for (const graph::Unit& u : i.units) room += u.reservation.total() + u.reservation.queueScratch + u.reservation.queueTextures;
     for (const graph::Unit& u : i.units)
-      for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
+      for (const std::uint32_t w : u.works) {
+        if (i.works[w].nodes.empty()) continue;
+        const std::string& id = i.works[w].nodes[0]->kind->id;
+        lit += id == kKeyLight, keyed += id == kept::kLightKey, read += id == kept::kLightKept;
+      }
     const std::lock_guard lock(m);
-    out.key_lights += lit, out.room = std::max(out.room, room);
+    out.key_lights += lit, out.light_keys += keyed, out.read += read, out.room = std::max(out.room, room);
   };
   loop::Engine engine(device, options);
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
