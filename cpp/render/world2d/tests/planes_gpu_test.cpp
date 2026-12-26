@@ -186,7 +186,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
             const auto boy = t.layer(13.125);
             t.box(t.plane(12, {0, 0}, turned(1, angle)), 0, 0, 5, 4, kBlue), t.box(boy, 0, -1, 1.5, 4, kRed);
             t.s.tween(boy, P::Distance, t.span(8, 4), kit::constant({13.125}), kit::constant({11.125}));
-          }, 10, 8}, kSame, 24, true);
+          }, 10, 8}, kSame, 24);  // the picture by rays has him where he is in the middle of the shutter
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
