@@ -186,7 +186,9 @@ struct Paint {
 };
 
 // A form under its lights (paint_layout.h), without the words of its net, its lists and the row of what lies under it.
+struct WideField;
 struct PlacedForm {
+  std::shared_ptr<const WideField> wide;
   scene::FormUse::Return returning = scene::FormUse::Return::None;
   float gives = 1;
   std::vector<uint32_t> words;
@@ -299,6 +301,14 @@ struct PaintTable {
   std::vector<Source> sources;
   std::vector<std::array<uint32_t, PLACE_ADDRESSES>> reads;  // by place and address: 1 + a source; 0: none
   size_t own_words = 0;
+  struct WideDispatch {
+    std::shared_ptr<const WideField> field;
+    size_t room, input, output;  // word offsets in the uploaded pictures and writable places
+    uint32_t sites;
+  };
+  std::vector<WideDispatch> wide;
+  size_t probe_words = 0;
+  size_t place_count() const { return places.size() + 4 * wide.size(); }  // one dispatch per four ordinary places
   size_t picture_words() const { return places.size() * PICTURE_WORDS + own_words; }
   void put_pictures(std::byte* to) const;  // the places, then the words, which are made here
   // The addresses of a picture's place, that of the words behind the places and the set's being given.

@@ -109,6 +109,7 @@ enum PropertyId : ushort {
   FormMelt = 48,      // 1: of a Form, how far apart two pieces' heights may be and still melt into one. Below 0 counts as 0
   LampReach = 49,     // 1: of a FormLamp, how far from it, in its own units, its light is half as strong. 0: it doesn't fall off
   LightGain = 50,     // 1: of a FormLamp and of a FormLight, multiplied: how strong it is before `cut`. Base 1
+                      // With FormPaint.wide: the share of wide light it takes, not of its direct lamps, 0 to 1.
   LightAt = 51,       // 1: of a FormLight, where between -1 and 1 its border lies (FormPaint's q)
   LightSoftness = 52, // 1: of a FormLight, how wide that border is, in q. Below 0 counts as 0
   WorldChoice = 53,   // 1, for whole frames: which entry of Node.world holds: 0 none (plain flat), k the entry k - 1.

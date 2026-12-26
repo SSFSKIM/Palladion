@@ -2,6 +2,11 @@
 // every element of an emitter, not through the renderer's pictures, tables or basis.
 #include <gtest/gtest.h>
 #include <cmath>
+#include <chrono>
+#include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/coverage2d/maps.h"
+#include "palladion/scene/compose.h"
+#include "../src/wide.h"
 #include <numbers>
 #include <fstream>
 #include "palladion/render/coverage2d/cpu.h"
@@ -100,6 +105,7 @@ struct Shot {
 Shot shoot(Room& s, int width = 320, int height = 180, int frame = 0) {
   const auto built = build(s);
   ir::Diagnostics d;
+  if (!built) throw std::runtime_error("invalid WideLight test package");
   const auto opened = scene::OpenedScene::open(built->file, d);
   if (!opened) throw std::runtime_error(messages(d));
   scene::Worker worker(opened);
@@ -113,14 +119,14 @@ Shot shoot(Room& s, int width = 320, int height = 180, int frame = 0) {
 double linear(double x) { return x <= .04045 ? x/12.92 : std::pow((x+.055)/1.055,2.4); }
 double code(double x) { return x <= .0031308 ? x*12.92 : 1.055*std::pow(x,1/2.4)-.055; }
 
-// Plain area sum: dOmega = dA |z| / r^3. 400 x 400 cells, compared with a 32 x 32 sheet.
+// A picture shines equally to every side: dA/r^2. 400 x 400 cells versus a 32 x 32 sheet.
 double rectangle(double x, double y, double z, RGB n, double left, double bottom, double right, double top) {
   double sum = 0;
   constexpr int N = 400;
   for (int j = 0; j < N; ++j) for (int i = 0; i < N; ++i) {
     const double dx = left-x+(right-left)*(i+.5)/N, dy = bottom-y+(top-bottom)*(j+.5)/N;
     const double r2 = dx*dx + dy*dy + z*z;
-    sum += std::max(0.,dx*n[0]+dy*n[1]+z*n[2]) * std::abs(z)/(r2*r2);
+    sum += std::max(0.,dx*n[0]+dy*n[1]+z*n[2]) /(r2*std::sqrt(r2));
   }
   return sum*(right-left)*(top-bottom)/(std::numbers::pi*N*N);
 }
@@ -149,6 +155,39 @@ TEST(WideLight, APanelLightsAPlaneAndTwoPanelsTurnAFigure) {
     std::printf("panel %s max %.6f\n", flat ? "codes" : "figure", worst);
     EXPECT_LT(worst, flat ? 2 : .04);
   }
+}
+
+TEST(WideLight, ASignShinesSidewaysAndItsLightTurnsContinuouslyAcrossTheSheet) {
+  Room s;
+  const auto z=s.b.constant(0).id, one=s.b.constant(1).id;
+  const auto p=s.lit(s.card(-1,-1,1,1,{}),s.form({z,z,z,one},{S::FormPieceT{}}));
+  const auto stood=s.plane({0,0,1,0},false);
+  s.pkg->composition->nodes[stood]->kind.AsForm()->values->outputs[3]=(s.b.time()*.6-.1).id;
+  s.pkg->composition->nodes[p]->kind.AsFormPaint()->stands=stood;
+  s.panel(1.2,-1,2.2,1,0,{1,0,0});
+  s.panel(-.8,-.8,.8,.8,0,{0,0,1},.25);
+  s.t().root=s.frames(21);
+  s.finish_room();
+  double last=0, jump=0;
+  for(int frame=0; frame<=20; ++frame) {
+    auto shot=shoot(s,128,72,frame);
+    const double blue=linear(shot.at(64,36)[2]);
+    if(frame==10) EXPECT_GT(linear(shot.at(70,36)[0]),.08);
+    if(frame) jump=std::max(jump,std::abs(last-blue));
+    last=blue;
+  }
+  std::printf("turning by the sign largest change %.6f\n",jump);
+  EXPECT_LT(jump,.08);
+}
+
+TEST(WideLight, AShareOfTheSkyOnly) {
+  Room s;
+  const auto p=s.lit(s.card(-3,-2,3,2,{}),s.plane({0,0,1,0},false));
+  s.base(p,P::LightGain,constant({.25}));
+  s.sky({.8,.4,.2});
+  s.finish_room();
+  const auto shot=shoot(s);
+  EXPECT_NEAR(linear(shot.at(160,90)[0]),.2,.01);
 }
 
 TEST(WideLight, TheSameSkyOverEveryNormal) {
@@ -240,6 +279,152 @@ TEST(WideLight, TheFloorLightsTheWallAndTheFigure) {
   EXPECT_GT(gain(180,90), gain(8,16));
 }
 
+// Single-thread placement cost, excluding scene evaluation and the full-frame raster.
+TEST(WideLight, DISABLED_HostTime) {
+  SoftStore store;
+  for (int i=0; i<5; ++i) {
+    Room s;
+    interior(s,true,i*.015);
+    const auto built = build(s);
+    ir::Diagnostics d;
+    const auto opened = scene::OpenedScene::open(built->file, d);
+    ASSERT_TRUE(opened) << messages(d);
+    const auto description=scene::Worker(opened).describe(0,{1},d);
+    ASSERT_TRUE(description) << messages(d);
+    const auto& overlay=*description->overlay.at(0);
+    const CpuResources resources=[&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
+    for (int k=0;k<2;++k) {
+      Placed placed;
+      const auto start=std::chrono::steady_clock::now();
+      for (const auto* draw : overlay.draws) {
+        const auto& t=draw->transform;
+        paint_draw(*draw,{270*t[0],-270*t[1],270*t[2],-270*t[3],1920+270*t[4],1080-270*t[5]},3840,2160,resources,store,placed);
+      }
+      std::printf("host placement step %d %s %.3f ms (%zu forms)\n",i,k ? "still" : "changed",
+          std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),placed.forms.size());
+    }
+  }
+}
+
+// Independent room integral. The wall and floor meet at y=-1 in a perspective
+// drawing. Sample each on a grid ten times finer in each dimension, lift each
+// sample at the eye, and count the projected area of every pair, in double.
+// This is deliberately quadratic, so run it on demand.
+TEST(WideLight, DISABLED_RoomIntegral) {
+  Room s;
+  constexpr Plane floor{0,1,0,2.6},wall{0,0,1,7.5};
+  constexpr double x0=-7.2,x1=7.2,foot=-1.1, bottom=-4.1, top=4.1;
+  const auto a=s.card(x0,foot,x1,top,{}), b=s.card(x0,bottom,x1,foot,{});
+  const auto ground=s.plane(floor,false,.1,.9);
+  const RGB paint{.60,.52,.44}, shade{.32,.28,.39};
+  s.lit(a,s.plane(wall,false,.1,.9),paint,shade);
+  s.lit(b,ground,paint,shade);
+  const auto patch=s.card(-1.35,-3.35,2.25,-1.85,{});
+  const auto sun=s.form_lamp({0,1,0},0,S::FormLampKind::Far);
+  const RGB lit{.78,.58,.36};
+  s.form_light(s.lit(patch,ground,paint,shade),sun,s.stop_list({{0,lit},{1,lit}}));
+  s.surface({b,patch},{1,1},s.plane(floor,true,.1,.9));
+  s.surface({a},{1},s.plane(wall,true,.1,.9));
+  // A round receiver, half a unit wide, beside the patch.
+  const auto ball=s.card(-2.5,-1,-1.5,0,{});
+  const auto n=s.b.constant(0).id;
+  s.lit(ball,s.form({s.b.constant(-2).id,s.b.constant(-.5).id,n,s.b.constant(.5).id},{S::FormPieceT{}}),paint,shade);
+  s.w.closed=.5;
+  s.finish_room();
+  const auto shot=shoot(s);
+  struct Point { double x,y,z,area,solid; RGB sent,source; };
+  std::vector<Point> floors,walls;
+  constexpr double pi=std::numbers::pi;
+  const auto lift=[](double u,double v,bool flat) {
+    const double scale=flat ? 3.5/(.9-v) : 1.75;
+    return Point{u*scale,.9+(v-.9)*scale,10*(1-scale)};
+  };
+  for (bool flat : {true,false}) {
+    const int ny=flat ? 80 : 120;
+    const double dx=(x1-x0)/320,dy=(flat ? foot-bottom : top-foot)/ny;
+    for(int j=0;j<ny;++j) for(int i=0;i<320;++i) {
+      const double x=x0+dx*(i+.5), y=(flat ? bottom : foot)+dy*(j+.5);
+      auto p=lift(x,y,flat);
+      const double scale=1-p.z*.1;
+      p.area=dx*dy*scale*scale*(flat?10/(.9-y):1);
+      const double r2=p.x*p.x+p.y*p.y+p.z*p.z;
+      p.solid=p.area*(flat?2.6:7.5)/(2*pi*r2*std::sqrt(r2));
+      if(flat && x>-1.35 && x<2.25 && y>-3.35 && y<-1.85)
+        for(int k=0;k<3;++k) p.source[k]=4*(linear(lit[k])-linear(shade[k])*linear(paint[k]));
+      p.sent=p.source;
+      (flat?floors:walls).push_back(p);
+    }
+  }
+  RGB open{};
+  const auto see=[&](Point p,RGB n,bool compare=false) {
+    RGB sum=open;
+    for(bool flat : {true,false}) {
+      const double height=flat?p.y+2.6:p.z+7.5;
+      if(height<1.e-8) continue;
+      for (const auto& q:(flat?floors:walls)) {
+        const double x=q.x-p.x, y=q.y-p.y, z=q.z-p.z;
+        const double r2=x*x+y*y+z*z;
+        double weight=q.area*height*std::max(0.,x*n[0]+y*n[1]+z*n[2])/(pi*r2*r2);
+        if(compare && r2<160*q.area) {
+          // The floor's last row is deep in metres even at this resolution.
+          // Subdivide a cell that subtends a large angle at the sample.
+          constexpr int m=12;
+          const double du=(x1-x0)/320, dv=flat?(foot-bottom)/80:(top-foot)/120;
+          const double u=q.x/(1-.1*q.z), v=.9+(q.y-.9)/(1-.1*q.z);
+          weight=0;
+          for(int b=0;b<m;++b) for(int a=0;a<m;++a) {
+            const double yy=v+dv*((b+.5)/m-.5);
+            const auto fine=lift(u+du*((a+.5)/m-.5),yy,flat);
+            const double scale=1-.1*fine.z;
+            const double da=du*dv*scale*scale*(flat?10/(.9-yy):1)/(m*m);
+            const double dx=fine.x-p.x,dy=fine.y-p.y,dz=fine.z-p.z,r=dx*dx+dy*dy+dz*dz;
+            weight+=da*height*std::max(0.,dx*n[0]+dy*n[1]+dz*n[2])/(pi*r*r);
+          }
+        }
+        for(int k=0;k<3;++k) sum[k]+=weight*(q.sent[k]-open[k]);
+      }
+    }
+    return sum;
+  };
+  for(int pass=0;pass<=3;++pass) {
+    open={};
+    for(auto* sheet:{&floors,&walls}) for(auto& q:*sheet)
+      for(int k=0;k<3;++k) open[k]+=.5*q.solid*q.sent[k];
+    if(pass==3) break;
+    std::vector<RGB> next;
+    for(auto* sheet:{&floors,&walls}) for(auto& q:*sheet) {
+      RGB light=see(q,sheet==&floors ? RGB{0,1,0}:RGB{0,0,1});
+      for(int k=0;k<3;++k) light[k]=q.source[k]+linear(paint[k])*light[k];
+      next.push_back(light);
+    }
+    std::size_t i=0;
+    for(auto* sheet:{&floors,&walls}) for(auto& q:*sheet) q.sent=next[i++];
+  }
+  std::array<double,3> worst{};
+  for(int j=4;j<180;j+=4) for(int i=4;i<320;i+=5) {
+    const double x=(i+.5-160)/22.5, y=(90-j-.5)/22.5;
+    const bool flat=y<foot, face=x>-2.5 && x<-1.5 && y>-1 && y<0;
+    if ((x>-1.39 && x<2.29 && y>-3.39 && y<-1.81) || std::abs(y-foot)<.04) continue;
+    const double nx=2*(x+2), ny=2*(y+.5), r2=nx*nx+ny*ny;
+    // On the silhouette a pixel sees both receivers. Compare interior samples to
+    // the differential reference, not a half-covered pixel to one of its halves.
+    if (std::abs(x+2)<.53 && std::abs(y+.5)<.53 && (!face || r2>.82)) continue;
+    const RGB normal=face ? RGB{nx,ny,std::sqrt(1-r2)} : flat ? RGB{0,1,0}:RGB{0,0,1};
+    const auto want=see(face?Point{x,y,0}:lift(x,y,flat),normal,true);
+    for (int k=0;k<3;++k) {
+      const double expected=code(linear(paint[k])*(linear(shade[k])+want[k]));
+      const double error=255*std::abs(shot.at(i,j)[k]-expected);
+      auto& maximum=worst[face ? 2 : flat ? 1 : 0];
+      if(error>maximum) {
+        maximum=error;
+        if(error>2) std::printf("maximum at %d,%d ch%d want %.5f got %.5f (%.5f)\n",i,j,k,expected,shot.at(i,j)[k],error);
+      }
+    }
+  }
+  std::printf("room max codes wall %.4f floor %.4f figure %.4f\n",worst[0],worst[1],worst[2]);
+  for(double e:worst) EXPECT_LE(e,2.);
+}
+
 // Optional pictures and wires for CoverageCompose and compose-times.
 TEST(WideLight, DISABLED_Frames) {
   const auto* dir=std::getenv("PLD_WIDE_FRAMES");
@@ -254,8 +439,24 @@ TEST(WideLight, DISABLED_Frames) {
     }
     const auto shot=shoot(s,3840,2160);
     std::ofstream out(path+".rgb",std::ios::binary);
-    for (const auto& c:shot.pixels) for (auto v : {c[0]&65535u,c[0]>>16,c[1]&65535u})
-      out.put(char(std::lround(std::clamp(double(from_half(std::uint16_t(v))),0.,1.)*255)));
+    std::ofstream high,finished;
+    if (i==0) high.open(path+".rgb48",std::ios::binary);
+    finished.open(path+"-finish.rgb",std::ios::binary);
+    int j=0;
+    for (const auto& c:shot.pixels) {
+      // The existing film finish's stationary sub-code dither, not noise added to light.
+      const float q=float(j%shot.width)*.06711056f+float(j/shot.width)*.00583715f, w=52.9829189f*(q-std::floor(q));
+      for (auto v : {c[0]&65535u,c[0]>>16,c[1]&65535u}) {
+        const double a=std::clamp(double(from_half(std::uint16_t(v))),0.,1.);
+        out.put(char(std::lround(a*255)));
+        finished.put(char(std::clamp(std::lround(a*255+.9*(w-std::floor(w)-.5)),0L,255L)));
+        if (i==0) {
+          const auto n=std::uint16_t(std::lround(a*65535));
+          high.write(reinterpret_cast<const char*>(&n),2);
+        }
+      }
+      ++j;
+    }
     ASSERT_TRUE(out.good());
   }
 }

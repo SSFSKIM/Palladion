@@ -84,6 +84,8 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
   }
   if (f.returning != FormUse::Return::None) e.u8(std::uint8_t(f.returning)), real(f.gives);
   if (f.wide) e.u8(1).hash(f.wide->room->hash).raw(f.wide->drawing.data(), sizeof f.wide->drawing).raw(f.wide->standing.data(), sizeof f.wide->standing);
+  if (f.wide || f.wide_gain != 1) real(f.wide_gain);
+  if (f.wide) e.count(f.wide->omit).raw(f.wide->omit.data(), f.wide->omit.size()*sizeof(std::uint32_t));
   return e.done();
 }
 

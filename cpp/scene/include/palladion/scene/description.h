@@ -325,6 +325,7 @@ struct WideUse {
   std::shared_ptr<const WideRoom> room;
   Affine2d drawing;  // form coordinates to room drawing
   std::array<double, 4> standing;  // in the form, before drawing, z by sqrt |area|
+  std::vector<std::uint32_t> omit;  // the giver or stopper holding this receiver, not its returned light
 };
 
 /// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
@@ -349,6 +350,7 @@ struct FormUse {
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   std::shared_ptr<const WideUse> wide;
+  double wide_gain = 1;
   // Drawing a room's material or emission picture: take the per-fragment difference before composition.
   enum class Return { None, Material, Emission } returning = Return::None;
   double gives = 1;

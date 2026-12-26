@@ -219,7 +219,7 @@ void FrameData::tell_refusal(const Slot& s, const ProcessorFrame& to) const {
   if (!s.front_ready.load(std::memory_order_acquire)) return;
   const bin::Upload& u = s.front.upload;
   const DrawnLayers::Picture* p = s.picture;
-  const std::string_view why = !u ? std::string_view(u.refusal) : u.paints.places.size() > parts::kMostPlaces ? "pictures" : p ? "" : "a dispatch";
+  const std::string_view why = !u ? std::string_view(u.refusal) : u.paints.place_count() > parts::kMostPlaces ? "pictures" : p ? "" : "a dispatch";
   if (!why.empty()) to.refused(why, uint32_t((p ? *p->frame->overlay[0] : *drawn()->overlay[s.data.step]).draws.size()));
 }
 

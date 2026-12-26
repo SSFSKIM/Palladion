@@ -1,0 +1,134 @@
+// A field probe is independent of every other one. The inputs are four-word rows:
+// the normal (zero on figures), the drawing axes, the open-room terms, then the sheets.
+// The same functions run in the CPU's lazy field and in the places pass on the card.
+#pragma once
+#ifdef __cplusplus
+using uint = uint32_t;
+struct float3 {
+  float x,y,z;
+  float3 operator+(float3 b) const { return {x+b.x,y+b.y,z+b.z}; }
+  float3 operator-(float3 b) const { return {x-b.x,y-b.y,z-b.z}; }
+  float3 operator*(float3 b) const { return {x*b.x,y*b.y,z*b.z}; }
+  float3 operator*(float b) const { return {x*b,y*b,z*b}; }
+};
+using float4 = WideRow;
+using std::max;
+using std::min;
+using std::abs;
+using std::floor;
+#define WG_READ const float4*
+#define WG_INV(x) reads::inverse(x)
+#define WG_ROOT(x) reads::inverse_root(x)
+#else
+#define WG_READ float4*
+float wgInverse(float v) {
+  float y = asfloat(0x7ef311c7u - asuint(v));
+  [ForceUnroll] for (int i=0;i<3;++i) y = y*(2.f-v*y);
+  return y;
+}
+float wgRoot(float v) {
+  float y = asfloat(0x5f3759dfu - (asuint(v)>>1u));
+  [ForceUnroll] for (int i=0;i<3;++i) y = y*(1.5f-(.5f*v*y)*y);
+  return y;
+}
+#define WG_INV(x) wgInverse(x)
+#define WG_ROOT(x) wgRoot(x)
+#endif
+
+float3 wgXYZ(float4 v) { return float3(v.x,v.y,v.z); }
+float wgDot(float3 a,float3 b) { return (a.x*b.x+a.y*b.y)+a.z*b.z; }
+float wgRow(float4 a,float3 b) { return wgDot(wgXYZ(a),b)+a.w; }
+float3 wgUnit(float3 a) { return a*WG_ROOT(wgDot(a,a)+1.e-25f); }
+float wgSmooth(float x) { float a=min(1.f,x); return (a*a)*(3.f-2.f*a); }
+
+// Integral along an edge of the spherical polygon. Rational approximation of
+// acos(x)/(2 pi sqrt(1-x*x)) on the positive half, reflected for obtuse edges.
+float3 wgEdge(float3 a,float3 b) {
+  float q=wgDot(a,b), x=abs(q);
+  float3 v=float3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
+  float f=(.8543985f+(.4965155f+.0145206f*x)*x)*WG_INV(3.417594f+(4.1616724f+x)*x);
+  return v*(q>=0.f ? f : .5f*WG_ROOT(wgDot(v,v)+1.e-25f)-f);
+}
+
+float3 wgThrough(WG_READ room, uint sheet, float3 p, float3 v, float side) {
+  float3 one=float3(1.f,1.f,1.f);
+  float along=wgDot(wgXYZ(room[sheet]),v);
+  if (!(side*(side+along)<0.f && abs(side)>1.e-5f && abs(side+along)>1.e-5f)) return one;
+  float3 hit=p+v*(abs(side)*WG_INV(abs(along)));
+  float z=wgRow(room[sheet+3],hit);
+  if (!(z>1.e-8f)) return one;
+  float per=WG_INV(z);
+  float x=wgRow(room[sheet+1],hit)*per, y=wgRow(room[sheet+2],hit)*per;
+  float4 grid=room[sheet+4];
+  if (!(x>0.f && y>0.f && x<grid.x-1.f && y<grid.y-1.f)) return one;
+  const uint i=uint(x), j=uint(y), w=uint(grid.x), at=uint(grid.z)+j*w+i;
+  float3 a=wgXYZ(room[at]), b=wgXYZ(room[at+1]), c=wgXYZ(room[at+w]), d=wgXYZ(room[at+w+1]);
+  float3 low=a+(b-a)*(x-float(i)), high=c+(d-c)*(x-float(i));
+  float spread=grid.w>0.f ? wgSmooth(abs(side)*grid.w) : 1.f;
+  return one-(low+(high-low)*(y-float(j)))*spread;
+}
+
+// Of a surface cell: centre and area, premultiplied light and inverse width,
+// four corners. The sign of the vector area faces from the receiver to the cell.
+float3 wgIntegral(WG_READ room, uint c, float3 p, float3 v, float side, float area) {
+  const float r2=wgDot(v,v);
+  if (r2>=25.f*area) return v*((side*area)*WG_INV((3.14159265f*r2)*r2));
+  float3 a=wgUnit(wgXYZ(room[c+2])-p), b=wgUnit(wgXYZ(room[c+3])-p);
+  float3 d=wgUnit(wgXYZ(room[c+4])-p), e=wgUnit(wgXYZ(room[c+5])-p);
+  const float3 sum=(wgEdge(a,b)+wgEdge(b,d))+(wgEdge(d,e)+wgEdge(e,a));
+  return wgDot(sum,v)<0.f ? sum*(-1.f) : sum;
+}
+
+void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
+  const uint terms=uint(field[0].w);
+  const float3 p=wgXYZ(field[13+site]), n=wgXYZ(field[0]);
+  float3 sums[10];
+  for (uint k=0;k<terms;++k) sums[k]=wgXYZ(field[3+k]);
+  const uint end=1u+6u*uint(room[0].x), omit=uint(field[1].w);
+  for (uint s=1;s<end;s+=6) {
+    const float side=wgRow(room[s],p);
+    float4 run=room[s+5];
+    if (field[omit+(s-1u)/6u].x!=0.f || (abs(side)<1.e-5f && run.z!=2.f) || (side<0.f && run.z==0.f)) continue;
+    for (uint c=uint(run.x);c<uint(run.y);c+=6) {
+      float4 cell=room[c];
+      float3 delta=wgXYZ(cell)-p;
+      if (terms==1 && wgDot(n,delta)<=0.f) continue;
+      float4 lit=room[c+1];
+      float3 value=wgXYZ(lit);
+      for (uint o=1;o<end;o+=6) {
+        if (o!=s && field[omit+(o-1u)/6u].x==0.f) value=value*wgThrough(room,o,p,delta,wgRow(room[o],p));
+      }
+      float3 v;
+      if (run.z==2.f) {
+        const float inv=WG_ROOT(max(wgDot(delta,delta),run.w));
+        v=delta*((cell.w*.31830988618f)*((inv*inv)*inv));
+      } else {
+        v=wgIntegral(room,c,p,delta,abs(side),cell.w);
+        if (lit.w>0.f) v=v*wgSmooth(abs(side)*lit.w);
+      }
+      if (terms==1) {
+        sums[0]=sums[0]+value*max(0.f,wgDot(n,v));
+      } else {
+        v=float3(wgDot(v,wgXYZ(field[1])),wgDot(v,wgXYZ(field[2])),v.z);
+        float l2=wgDot(v,v), inv=WG_ROOT(l2+1.e-25f);
+        value=value*(l2*inv);
+        v=v*inv;
+        sums[0]=sums[0]+value*(3.f/32.f);
+        float3 l=value*.5f, q=value*(15.f/32.f);
+        sums[1]=sums[1]+l*v.x;
+        sums[2]=sums[2]+l*v.y;
+        sums[3]=sums[3]+l*v.z;
+        sums[4]=sums[4]+q*(v.x*v.x);
+        sums[5]=sums[5]+q*(v.y*v.y);
+        sums[6]=sums[6]+q*(v.z*v.z);
+        sums[7]=sums[7]+q*((2.f*v.x)*v.y);
+        sums[8]=sums[8]+q*((2.f*v.y)*v.z);
+        sums[9]=sums[9]+q*((2.f*v.x)*v.z);
+      }
+    }
+  }
+  for (uint k=0;k<terms;++k) output[k]=float4(sums[k].x*field[2].w,sums[k].y*field[2].w,sums[k].z*field[2].w,0.f);
+}
+#undef WG_READ
+#undef WG_INV
+#undef WG_ROOT

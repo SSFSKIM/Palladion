@@ -528,7 +528,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     out.lists.push_back(stops);
   }
   if (!fine) return fail();
-  if (f.wide) wide_field(f, t, {double((*box)[0]), double((*box)[1]), double((*box)[2]), double((*box)[3])}, resources, store, w);
+  if (f.wide) {
+    // shown_box includes a pixel beyond the contour. A probe past the foot of
+    // a wall would see the floor from below. Extend the one-sided limit instead.
+    // At the frame boundary, though, the outermost pixel is itself a receiver.
+    auto interior = *box;
+    for (size_t k = 0; k < 2; ++k) {
+      if (interior[k] > 0) interior[k] += .51;
+      if (interior[k+2] < (k ? height : width)-1) interior[k+2] -= 1.51;
+    }
+    out.wide = wide_field(f, t, interior, resources, store);
+  }
   if (f.returning != scene::FormUse::Return::None) {
     out.returning = f.returning;
     out.gives = float(f.gives);
