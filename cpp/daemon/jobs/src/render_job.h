@@ -26,6 +26,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/traced/traced.h"
 #include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {

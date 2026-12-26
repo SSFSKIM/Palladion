@@ -454,6 +454,7 @@ int render(cli::Client& c, const Args& a) {
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
+  if (ok && r->light_samples() > 0) std::printf("all the light: off by at most %.2f of 255 codes, with up to %.0f samples a pixel\n", r->light_grain(), r->light_samples());
   if (ok)
     std::printf("rendered %llu of %llu frames (%llu reused, %llu cached) at %ux%u on %s into %s; typeset calls %llu, "
                 "backend errors %u\n",
@@ -631,11 +632,13 @@ int frame(cli::Client& c, const Args& a) {
     const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
     asked = v ? write_json(*v) : "null";
   }
+  char light[96] = "";
+  if (r->light_samples() > 0) std::snprintf(light, sizeof light, ", \"light_grain\": %.3f, \"light_samples\": %.0f", r->light_grain(), r->light_samples());
   std::printf("{\"frame\": %s, \"index\": %lld, \"png\": %s, \"frame_key\": %s, \"render_key\": %s, "
-              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s, \"renderer\": %s}\n",
+              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s, \"renderer\": %s%s}\n",
               asked.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
               str(r->render_key()).c_str(), str(r->render_epoch()).c_str(), str(r->preset_key()).c_str(),
-              str(r->source()).c_str(), r->tier1() ? "true" : "false", str(r->renderer()).c_str());
+              str(r->source()).c_str(), r->tier1() ? "true" : "false", str(r->renderer()).c_str(), light);
   return r->backend_errors() == 0 ? kOk : kError;
 }
 

@@ -142,6 +142,10 @@ table RenderReply {
   cache_stored: ulong;   // entries written
   cache_errors: ulong;   // entries that could not be written (each only a later miss); the first's reason in the diagnostics
   job_seconds: double;   // the whole job in the daemon
+  // Of the frames drawn now with all of their light: by how many of 255 codes one of them is off at most, at all places but one in
+  // a thousand, and the most samples that one took, a pixel in the mean. 0: there were none.
+  light_grain: float;
+  light_samples: float;
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
@@ -190,6 +194,8 @@ table SheetReply {
   cached: ulong;
   job_seconds: double;   // the whole job in the daemon
   renderer: string;      // who drew it: "loop", "present", or "both" for parts of several packages
+  light_grain: float;    // as in RenderReply
+  light_samples: float;
 }
 
 // A frame descriptor (C1 FD14), resolved by the daemon through eval::frame_of: the index form
@@ -438,6 +444,8 @@ table FrameReply {
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
   renderer: string;      // who drew it, and named its keys: "loop" or "present"
+  light_grain: float;    // as in RenderReply
+  light_samples: float;
 }
 
 // solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives

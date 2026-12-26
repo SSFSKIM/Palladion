@@ -103,7 +103,7 @@ void csGroups() {
     }
 }
 
-static const float kEven = 0.8;  // 0.78 to 0.84 in three scenes, with 350 to 3,000 samples a pixel and held against 20,000
+static const float kEven = 0.9;  // it was 0.78 to 0.84 in two scenes and 0.97 to 0.99 in a third, held against 20 to 200 thousand samples a pixel
 static const float kRound = 0.5;
 
 float encoded(float light) {

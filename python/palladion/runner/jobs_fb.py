@@ -885,8 +885,22 @@ class RenderReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # RenderReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # RenderReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def RenderReplyStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(17)
 
 def RenderReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -932,6 +946,12 @@ def RenderReplyAddCacheErrors(builder, cacheErrors):
 
 def RenderReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(14, jobSeconds, 0.0)
+
+def RenderReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(15, lightGrain, 0.0)
+
+def RenderReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(16, lightSamples, 0.0)
 
 def RenderReplyEnd(builder):
     return builder.EndObject()
@@ -1438,8 +1458,22 @@ class SheetReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # SheetReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SheetReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def SheetReplyStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def SheetReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -1470,6 +1504,12 @@ def SheetReplyAddJobSeconds(builder, jobSeconds):
 
 def SheetReplyAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def SheetReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(9, lightGrain, 0.0)
+
+def SheetReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(10, lightSamples, 0.0)
 
 def SheetReplyEnd(builder):
     return builder.EndObject()
@@ -3741,8 +3781,22 @@ class FrameReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # FrameReply
+    def LightGrain(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FrameReply
+    def LightSamples(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def FrameReplyStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(17)
 
 def FrameReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3788,6 +3842,12 @@ def FrameReplyAddJobSeconds(builder, jobSeconds):
 
 def FrameReplyAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def FrameReplyAddLightGrain(builder, lightGrain):
+    builder.PrependFloat32Slot(15, lightGrain, 0.0)
+
+def FrameReplyAddLightSamples(builder, lightSamples):
+    builder.PrependFloat32Slot(16, lightSamples, 0.0)
 
 def FrameReplyEnd(builder):
     return builder.EndObject()

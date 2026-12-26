@@ -931,6 +931,8 @@ JobReply render_job(const JobRequest& q) {
   b.add_cached(stats.cached);
   b.add_cache_stored(stats.stored);
   b.add_cache_errors(stats.store_errors);
+  b.add_light_grain(stats.light_grain);
+  b.add_light_samples(stats.light_samples);
   return reply_of(fbb, b.Finish());
 }
 
@@ -1067,6 +1069,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   std::vector<std::int64_t> frames;  // each cell's, of the packages so far
   std::string cells_json;
   std::uint64_t rendered = 0, cached = 0;
+  float light_grain = 0, light_samples = 0;
   std::uint32_t errors = 0;  // of the packages closed
   Painter by = Painter::Loop;  // the open package's
   std::set<std::string_view> painters;
@@ -1124,6 +1127,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     };
     const dl::RenderStats stats = naming(part, [&] { return path->draw(by_path, {.cache = r.cache()}, deliver, d); });
     rendered += stats.rendered, cached += stats.cached;
+    light_grain = std::max(light_grain, stats.light_grain), light_samples = std::max(light_samples, stats.light_samples);
     for (std::uint32_t i = 0; i < shown.size(); ++i) {
       char t[64];
       std::snprintf(t, sizeof t, "%.4f", seconds(i));
@@ -1160,6 +1164,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   b.add_backend_errors(errors + path->errors());
   b.add_rendered(rendered);
   b.add_cached(cached);
+  b.add_light_grain(light_grain);
+  b.add_light_samples(light_samples);
   return reply_of(fbb, b.Finish());
 }
 
@@ -1384,7 +1390,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   bool tier1 = false;
   const std::int64_t frames[] = {mixes(r) ? 0 : r.frame()};
   std::function<void()> later;
-  path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
+  const dl::RenderStats stats = path->draw(frames, {.cache = r.cache(), .later = &later}, [&](const Picture& f) {
     const Pixels px = f.pixels();
     laps("picture");
     png = encode_png(px.rgba8, px.width, px.height, 4, &path->threads());
@@ -1422,6 +1428,8 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_renderer(painter);
+  b.add_light_grain(stats.light_grain);
+  b.add_light_samples(stats.light_samples);
   JobReply reply = reply_of(fbb, b.Finish());
   reply.after = std::move(later);
   return reply;

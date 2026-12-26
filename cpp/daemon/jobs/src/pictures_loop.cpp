@@ -24,6 +24,12 @@ namespace loop = palladion::render::loop;
 namespace source = palladion::render::source;
 using namespace std::chrono_literals;
 
+std::string tenth(double x) {
+  char t[32];
+  std::snprintf(t, sizeof t, "%.1f", x);
+  return t;
+}
+
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
@@ -214,7 +220,8 @@ class LoopPictures final : public PicturePath {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
                                                        std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
-      return {s, s->positions(), s};
+      const std::uint32_t positions = s->positions();
+      return {std::move(s), positions};
     }
     std::vector<source::Shot> shots;
     std::map<std::uint32_t, std::uint32_t> by_package;
@@ -237,7 +244,8 @@ class LoopPictures final : public PicturePath {
 
   // One job of these frames, in order, each frame's bytes delivered on the stream's thread.
   void run(std::vector<std::int64_t> frames, std::vector<bool> has_3d, const graph::TodayRoots& roots, media::BytesLayout layout, loop::Class as,
-           const std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>& deliver) {
+           const std::function<void(std::uint32_t position, std::span<const std::uint8_t>)>& deliver, dl::RenderStats& stats) {
+    const std::size_t count = frames.size();
     std::exception_ptr thrown;
     media::LoopRawSinkOptions o;
     o.format = {m_.width, m_.height, {1, 1}};
@@ -265,6 +273,8 @@ class LoopPictures final : public PicturePath {
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
+    for (std::uint32_t k = 0; from.sums && k < count; ++k)
+      if (const auto light = from.sums->state(k)) stats.light_grain = std::max(stats.light_grain, light->worst), stats.light_samples = std::max(stats.light_samples, light->samples);
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
@@ -310,7 +320,7 @@ class LoopPictures final : public PicturePath {
       if (entity_) {
         ids.resize(now.size() * pixels);
         run(now, {}, kIds, media::BytesLayout::Ids, as,
-            [&](std::uint32_t position, std::span<const std::uint8_t> bytes) { std::memcpy(&ids[position * pixels], bytes.data(), bytes.size()); });
+            [&](std::uint32_t position, std::span<const std::uint8_t> bytes) { std::memcpy(&ids[position * pixels], bytes.data(), bytes.size()); }, stats);
       }
       std::vector<bool> has_3d;
       for (std::size_t k = 0; k < now.size(); ++k) has_3d.push_back((*shown)[at[begin + k]].has_3d);
@@ -332,8 +342,11 @@ class LoopPictures final : public PicturePath {
           deliver(p);
         }
         stats.readback_bytes += rgba8.size() * (entity_ ? 2 : 1);
-      });
+      }, stats);
     }
+    if (by_.light.codes > 0 && stats.light_grain > by_.light.codes * 1.1f && !by_.light.samples)
+      d.add(ir::code("LIGHT_GRAIN_LEFT"), "a picture was given out with places that are off by " + tenth(stats.light_grain) + " codes, after " + std::to_string(std::lround(stats.light_samples)) +
+                                              " samples a pixel; " + tenth(by_.light.codes) + " were asked for");
     by_.refuse_on_errors();
     by_.in_steps->tell(d);
     return stats;

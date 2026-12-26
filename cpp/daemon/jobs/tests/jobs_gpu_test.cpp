@@ -690,13 +690,15 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
-  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
-    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, samples);
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples, float grain = 0) {
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, samples, grain);
   };
-  const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
+  std::pair<float, float> said;  // the grain of the last picture, and its samples
+  const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr, float grain = 0) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, samples), 0, out.c_str(), false, renderer));
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, samples, grain), 0, out.c_str(), false, renderer));
     const auto* r = daemon.call<W::FrameReply>("frame", b);
+    said = {r->light_grain(), r->light_samples()};
     EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     EXPECT_EQ(r->renderer()->str(), "loop");
     EXPECT_EQ(r->backend_errors(), 0u);
@@ -705,7 +707,17 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   };
   const auto few = draw(plain, plain_hash, 16), more = draw(plain, plain_hash, 64), again = draw(plain, plain_hash, 16), without = draw(plain, plain_hash, 0, "loop");
   EXPECT_EQ(again, few);
-  draw(plain, plain_hash, 2048);  // of many sums, more than are described at once
+  EXPECT_EQ(said, std::pair(0.f, 0.f)) << "drawn without all of its light";
+  draw(plain, plain_hash, 2048);  // of many sums
+  EXPECT_GE(said.second, 2048);
+  // Until it is good enough.
+  const auto good = draw(plain, plain_hash, 0, nullptr, 3);
+  const auto [first, took] = said;
+  EXPECT_TRUE(first > 0 && first <= 3.3f && took > 0) << first << " codes after " << took << " samples a pixel";
+  const auto better = draw(plain, plain_hash, 0, nullptr, 1);
+  EXPECT_TRUE(said.first > 0 && said.first <= 1.1f && said.second > took) << said.first << " codes after " << said.second << " samples a pixel";
+  EXPECT_NE(better, good);
+  EXPECT_EQ(draw(plain, plain_hash, 0, nullptr, 3), good) << "after a better one";
   {  // several frames are described by another worker than one: with the same light
     flatbuffers::FlatBufferBuilder b;
     const std::vector frames{W::CreateFrameDescriptor(b, 0), W::CreateFrameDescriptor(b, 1)};

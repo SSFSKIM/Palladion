@@ -222,6 +222,9 @@ struct RenderStats {
   std::uint64_t cache_ring_waits = 0;
   EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
   eval::LooseCurves loose;           // the curves the frames drew unresolved
+  /// Drawn with all of their light (cpp/render/traced): by how many codes of 255 the picture that is furthest off is so, at all places but
+  /// one in a thousand, and how many samples a pixel has in the mean of the picture that took most. 0: none was.
+  float light_grain = 0, light_samples = 0;
 };
 
 struct RenderOptions {
