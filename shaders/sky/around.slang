@@ -179,8 +179,10 @@ struct From {
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
     uint4* knots;      // the product's (Knots::at)
     uint* asked;       // engine.light_kept's (kept/product.slang): the sky's section of its records,
-    uint4* round;      // what is known of the pixels that stand apart, by rows, and kWaits of those that are asked for,
-    uint keptRoom, pad2;  // and how many records it has of the others
+    uint4* keptKnots;  // its knots,
+    uint4* round;      // what it knows of the pixels that stand apart, by rows, and kWaits of those that are asked for,
+    uint4* keptRest;   // and the records of the others, so many
+    uint keptRoom, pad2;
 };
 CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 128u); }  // Metal takes no field's address
 struct Push<Light> {
@@ -904,8 +906,8 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     GroupMemoryBarrierWithGroupSync();
     for (uint k = from; k < count; ++k) missing()[groupFirst + its + k - from] = uint2(id.x | id.y << 16, k);
 }
-// Of light that another product has: the knots and the others' records are copied, and here the pixels that stand apart; and a
-// tile where any place is asked for is listed. Nothing is looked up: what isn't known waits already.
+// Of light that another product has: it is copied, and a tile where any place is asked for is listed. Nothing is looked up: what
+// isn't known waits already.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csTakeKept(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
@@ -920,10 +922,15 @@ void csTakeKept(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint a
         Asked asked = { of->asked, size(), kBitsOfRound };
         if (asked.any(group.xy)) list(kAsk, group.xy);
     }
-    const int2 p = int2(id.xy);
-    if (any(id.xy >= size()) || !knotsOf().apart(p)) return;
-    const uint4 is = of->round[id.y * size().x + id.x];
-    setProduct(p, kFirstSurface, aroundOf(is.xy), opensOf(is.zw));
+    if (any(id.xy >= size())) return;
+    // There are fewer knots than pixels, with the bits before them, and of other surfaces no more than three a pixel.
+    const Knots from = { of->keptKnots, size() };
+    const uint pixel = id.y * size().x + id.x;
+    if (pixel < from.first() + from.count().x * from.count().y) knotted()[pixel] = from.at[pixel];
+    for (uint k = pixel; k < min(of->keptRoom, g.frame->room); k += size().x * size().y) g.rest[k] = of->keptRest[k];
+    if (!from.apart(int2(id.xy))) return;
+    const uint4 is = of->round[pixel];
+    setProduct(int2(id.xy), kFirstSurface, aroundOf(is.xy), opensOf(is.zw));
 }
 void look<let Quick : bool>(uint2 what) {
     const uint2 px = uint2(what.x & 0xffffu, what.x >> 16);

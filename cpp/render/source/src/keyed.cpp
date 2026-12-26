@@ -124,7 +124,7 @@ NodeRef Keyed::light(GraphBuilder& b, std::size_t key) {
     std::vector<NodeRef> shares;
     if (!at->casters.empty()) shares = lamps_going_on(b, d, surfaces, scenes, 0, false, 1, lamps);
     std::optional<NodeRef> all_round;
-    if (sky && round) all_round = sky->add(b, surfaces, 0, false, 1, false, nullptr, copies, sky::Lit::Goes{*round, true});
+    if (sky && round) all_round = sky->add(b, surfaces, 0, false, 1, false, nullptr, copies, sky::Lit::Goes{*round, lamps ? std::uint32_t(kept::nodes_of(*d.scene3).size()) : 0, true});
     else if (sky) all_round = sky->whole(b, surfaces);
     return kept::add_key(b, surfaces, shares, all_round);
   });

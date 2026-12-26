@@ -101,6 +101,7 @@ class Lit {
   static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
   struct Goes {
     graph::NodeRef kept;
+    std::uint32_t nodes = 0;  // of the lamps' shares, whose sections of what is asked come first in it
     bool key = false;
   };
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
@@ -113,8 +114,8 @@ class Lit {
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {}, std::optional<Goes> goes = {});
   bool asks() const { return all_ != nullptr; }  // whether anything is in the way of this light at all
-  /// What arrives at every surface of a view that many frames go on from, moving or not, by a key view's rays: a kKeyLight
-  /// over `surfaces`, for the frame's one step. None where nothing is in any light's way.
+  /// All of the light at `surfaces`, a whole view of a scene that stands still, by a key view's many rays: in kKeyForm. None where
+  /// nothing is in any light's way.
   std::optional<graph::NodeRef> whole(graph::GraphBuilder&, graph::NodeRef surfaces);
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
@@ -172,7 +173,7 @@ struct KeptViews {
   std::vector<Entry> last_;  // the last used last
 };
 
-/// The kinds and their implementation; after register_lit_kind and register_rays.
+/// The kinds and their implementation, and engine.light_kept's form; after register_lit_kind and register_rays.
 void register_sky(graph::Registry&);
 
 }  // namespace palladion::render::sky
