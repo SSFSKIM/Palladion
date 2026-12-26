@@ -63,9 +63,9 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormCasterAddLies(b, lies)
             if picture is not None:
                 fb.FormCasterAddPicture(b, picture)
-                fb.FormCasterAddHeight(b, float(height))
-                fb.FormCasterAddFar(b, float(far))
-                fb.FormCasterAddInverse(b, inverse)
+            fb.FormCasterAddHeight(b, float(height))
+            fb.FormCasterAddFar(b, float(far))
+            fb.FormCasterAddInverse(b, inverse)
             if lamp is not None:
                 fb.FormCasterAddLamp(b, lamp)
             casters[k] = fb.FormCasterEnd(b)

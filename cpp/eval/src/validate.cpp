@@ -914,10 +914,11 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
           if (!soft || soft->source() != c.node() || !soft->tinted() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no tinted SoftPicture of it");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
+          else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
           else if (c.lamp() != kNone && (c.lamp() >= count || kind(c.lamp()) != K::FormLamp)) bad(by + " from " + named(c.lamp()) + ", which is no FormLamp");
           else if (circular({c.node(), true})) bad(by + ", whose picture holds a path painted with a picture that the shadow is in");
-        } else if (c.inverse() || c.lamp() != kNone) bad(by + " as an inverse or from one lamp, and with no picture");
+        } else if (c.height() != 0 || c.far() != 0 || c.inverse() || c.lamp() != kNone) bad(by + " at a height, no farther than a length, as an inverse or from one lamp, and with no picture");
         else if (c.form() != kNone && (c.form() >= count || kind(c.form()) != K::Form)) bad(by + " with " + named(c.form()) + ", which is no Form");
         else if (c.form() == kNone && fill_forms(*comp, *nodes->Get(c.node())).empty()) bad(by + ", which no form paints, and with no form of its own");
         if (c.filled() && c.node() < count && kind(c.node()) != K::Path2D) bad(by + " as far as its fill is there, and that is no path");

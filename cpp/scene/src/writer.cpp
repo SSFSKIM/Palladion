@@ -1045,6 +1045,10 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
   d.edge = make_edge(std::move(e));
 }
 
+namespace {
+constexpr std::array<double, 4> kBlack{0, 0, 0, 1};  // where what covers counts alone, and not its colour (Writer::covers_)
+}
+
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
                       const std::array<double, 2>* q0, double light, LightOf light_of) {
   d.blend = prep(i).draw_blend();
@@ -1058,11 +1062,12 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
   d.brightness = covers_ ? 1 : f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
+  const std::array<double, 4>& own = covers_ ? kBlack : n[color];
   if (!use || !*use) {
-    d.color = held(n[color], alpha);
+    d.color = held(own, alpha);
     return true;
   }
-  return painted_by(d, **use, n[color], i, alpha, q0);
+  return painted_by(d, **use, own, i, alpha, q0);
 }
 
 /// The same by the paint `g`, `own` being the colour that a tinted one takes.
@@ -1071,7 +1076,8 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
   using K = eval::EvaluatedPaint::Kind;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
-    d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
+    const std::array<double, 4>& c = covers_ ? kBlack : g.color;
+    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(g.color[3] * alpha)};
     return true;
   }
   // At rest the paint's places stand, and the net is re-based in their stead.
@@ -1099,7 +1105,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
     if (covers_) {
-      if (from.base) return painted_by(d, *from.base, g.color, i, f32(g.color[3] * alpha), from.base_at_rest ? nullptr : posed);
+      if (from.base) return painted_by(d, *from.base, kBlack, i, f32(g.color[3] * alpha), from.base_at_rest ? nullptr : posed);
       d.color = {0, 0, 0, f32(g.color[3] * alpha)};
       return true;
     }

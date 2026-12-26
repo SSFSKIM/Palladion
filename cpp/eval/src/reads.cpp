@@ -967,6 +967,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (c.node() >= count || (c.node() == i && c.picture() >= count)) continue;
           const std::int32_t common = common_above(i, c.node(), up);
           lies(s, c.node(), i, common);
+          if (common == std::int32_t(c.node())) wait_place(s, c.node());  // its own size (scene_impl.h CasterIn::unit)
           if (const std::uint32_t ground = lit->ground(); c.lies() && ground < count) waits_for(s, geometry(ground));
           constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
           for (std::int32_t m = std::int32_t(c.node()); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
