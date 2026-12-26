@@ -616,7 +616,8 @@ Err b_atan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   // never exceeds 3 sqrt(3) / 8 < 0.65.
   const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), hi = std::fabs(x[0].v) + e[0].v;
   const double k = 1.0 / (1.0 + lo * lo), kp = std::min(0.65, 2 * hi * k * k);
-  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k);
+  const double lost = 1.0 / (1.0 + hi * hi) < 0x1p-126 ? k : 0;  // flushed to zero, or 1 + x^2 past f32's range
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k + lost);
 }
 
 double v_atan2(const double* x, const OpContext&) { return std::atan2(x[0], x[1]); }

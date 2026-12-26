@@ -127,7 +127,8 @@ requirements and never relaxes a plan.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
   - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
-    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
+    (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
     `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
   - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
