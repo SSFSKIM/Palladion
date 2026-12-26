@@ -102,9 +102,9 @@ class Numbers {
   /// One that Params doesn't declare: its value, for whoever writes the kernel.
   std::string engines(std::size_t k) {
     const wire::FieldT& f = *fields_[k];
-    std::string s = value(f, words(), at_);
-    at_ += f.size;
-    return s;
+    std::string s;
+    for (std::uint32_t e = 0; e < f.elements; ++e, at_ += f.size) s += (e ? ", " : "") + value(f, words(), at_);
+    return f.elements > 1 ? matrix_type(f, f.elements) + "(" + s + ")" : s;
   }
   /// After all that are plain numbers.
   void grid(const wire::FieldT& f, const std::array<std::string, kGridTextures>& handles) { fill_ += filled_grid(f, words(), at_, handles); }
@@ -422,9 +422,9 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
          "    InsidePoint at;\n    at.place = " + told(kInPlace, 3) + ";\n    at.width = " + told(kInWidth, 1) + ";\n    at.seconds = " + told(kInSeconds, 1) + ";\n    at.depth = " + told(kInDepth, 1) + ";\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
          "    const uint3 color = givenWords(said.color), light = givenWords(said.light);\n"  // before they are held to what they can be
-         "    const Matter m = said.over(0.0, " + told(kInWay, 3) + ", " + told(kInLight, 3) + ");\n"
-         "    const uint3 more = givenWords(m.light);\n"
-         "    pldPush.output[t.xy] = uint4(asuint(min(m.way.x, min(m.way.y, m.way.z))), color.x ^ color.y ^ color.z ^ light.x ^ light.y ^ light.z, more.x ^ more.y ^ more.z, 0u);\n"
+         "    const Matter m = said.over(" + told(kInColor, 3) + ", " + told(kInWay, 3) + ", " + told(kInLight, 3) + ");\n"
+         "    const uint3 more = givenWords(m.light) ^ givenWords(m.color);\n"
+         "    pldPush.output[t.xy] = uint4(asuint(min(m.way.x, min(m.way.y, m.way.z))), color.x ^ color.y ^ color.z ^ light.x ^ light.y ^ light.z, more.x ^ more.y ^ more.z, asuint(min(m.light.x, min(m.light.y, m.light.z))));\n"
          "    if (said.saysWay && pldPush.pldPoint[" + std::to_string(std::uint32_t(kInOne)) + "] == 0u) pldPush.output[t.xy] = 0u;\n}\n";
 }
 
@@ -436,7 +436,7 @@ std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire:
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point("materialPointWords(" + reads + ")") +
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    const InsidePoint at = readInsidePoint(pldFrom, " + reads + ", pldPush.view, look, " + of("at.seconds", "0.0") + ");\n"
+         "    const InsidePoint at = readInsidePoint(pldFrom, " + reads + ", pldPush.view, look, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ");\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
          "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
 }

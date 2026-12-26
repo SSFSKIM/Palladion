@@ -1,6 +1,7 @@
 // The shaders a package brings with it (package.fbs Shader; C12 N6): what a scene may state of one, and what of it the
 // build has to have made.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -47,11 +48,19 @@ inline constexpr std::uint32_t kUsesBase = 1u << 25;
 /// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
 /// into it. Without the second it is opaque everywhere, unless the body states a way.
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
+/// Of either kind of a surface's and of a Matter: its code looks at the surface's own colour (MaterialPoint.base; of a Matter: it may leave
+/// its colour unsaid somewhere, which is then BaseColor). Without it BaseColor is only what indirect light goes by.
+inline constexpr std::uint32_t kUsesBase = 1u << 25;
 /// The kernel in BakedShader.codes in which a Matter is a surface: a cut face, or that of a thing carved out of it. cpp/shaderc's
 /// wrapper.h has it and those of others that ask.
 inline constexpr const char* kMatterFaceKernel = "matter_face.v1";
 /// The fields of a Matter's row that its Params doesn't declare (BakedShader.fields).
-inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "inside.way", *kInsideLightField = "inside.light";
+inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "inside.way", *kInsideLightField = "inside.light", *kInsideRestField = "inside.rest";
+/// A surface's own space in that of its body at rest, in metres, three rows of four: what `inside.rest` gives, by which a kernel makes
+/// `at.place` and `at.width` of a surface's own. The one place where a body's metres come in: the trial's box goes through it too. Every
+/// surface's is this until it can state one (Surface.at_rest).
+using AtRest = std::array<double, 12>;
+inline constexpr AtRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.
 inline constexpr const char* kPlaceKernel = "light_place.v1";

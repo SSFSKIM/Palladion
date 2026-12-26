@@ -894,7 +894,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
     Wear& w = wears_.emplace_back();
     if (!draw.copied) return;
     copied_ = true;
-    w.own = std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; });
+    w.own = U(std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; })) | U(draw.shader->point == S::ShaderPoint::Matter) << 1;
     const U call = looks_.back().call;
     w.words = (call + 1 < calls_.size() ? calls_[call + 1].values : value_words_) - calls_[call].values;
     w.first = U(fields_.size()), w.count = U(draw.copied->params.size());

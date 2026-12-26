@@ -7,7 +7,9 @@ import palladion.graph.material_points;
 #include "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
 struct Place { float turn[9], high[3], low[3]; uint word; };          // copies.slang's
 struct Look { float base[4], emission[4], params[4]; uint meta[4]; };
-struct Wear { uint first, count, words, own; };  // of a draw's look: its Fields; the words of its Params; whether its copies have colours of their own
+struct Wear { uint first, count, words, own; };  // of a draw's look: its Fields; the words of its Params; kOwnLook, kMatter
+static const uint kOwnLook = 1u;  // its copies have looks of their own
+static const uint kMatter = 2u;   // it is carved out of a Matter, whose metal and roughness are the look's `lamps` (material_points.slang)
 struct Field { uint word, how; float low, high; };  // of a number of the row: which word of the Params, and what the field makes of it
 static const uint kType = 3u, kHeld = 4u, kColour = 8u;  // of `how`: float, int, uint, bool; held to low and high; sRGB-encoded
 static const uint kShown = 16u;                          // of the product: copies.slang's
@@ -57,8 +59,9 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
     const float3 a = cross(y, z), b = cross(z, x), c = cross(x, y);
     const float volume = dot(x, a), one = volume != 0.0 && isfinite(1.0 / volume) ? 1.0 / volume : 0.0;
     float3 base = float3(o.own[0].w, o.own[1].w, o.own[2].w);
-    if (w.own != 0u) {
+    if ((w.own & kOwnLook) != 0u) {
         const Look l = g.looks[place];
+        if ((w.own & kMatter) != 0u) o.lamps = uint(saturate(l.params[0]) * 65535.0 + 0.5) | uint(saturate(l.emission[3]) * 65535.0 + 0.5) << 16;
         base = float3(l.base[0], l.base[1], l.base[2]);
         if ((l.meta[0] & LOOK_SHOWN) == 0u && !LOOK_TURNS_AT_PIXEL(l.meta[0])) base = fromLight(base);  // a shader is told it as stated
     }

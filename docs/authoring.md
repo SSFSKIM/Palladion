@@ -1011,24 +1011,23 @@ scene.play(marble.animate.set(grain=.3))
 A log has rings and the ground has layers, and both go on below what is seen. A shader says that place by place: it is told a place in the body, not on its skin.
 
 ```slang
-struct Rust : IMatter {
-    struct Params { [Color] float3 iron, rust; [Range(0.001, 1)] float deep; };
+struct Rings : IMatter {
+    struct Params { [Color] float3 early, late; [Range(0.001, 1)] float year; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const float edge = p.deep * (0.6 + 0.8 * noise(seed, 20.0 * at.place, 20.0 * at.width, 4));
-        return Matter(lerp(p.rust, p.iron, smoothstep(0.8 * edge, 1.2 * edge, at.depth)));
+        const float far = length(at.place.xy) / p.year + noise(seed, 3.0 * at.place, 3.0 * at.width, 3);
+        return Matter(lerp(p.early, p.late, smoothstep(0.55, 0.95, frac(far))));
     }
 };
 ```
 
 ```python
-marble = P.ShaderMatter("stone.slang", "Veins", vein="#39424f")
-scene.add(P.Box(4, 2, 1, material=marble, roughness=.2))   # a block that was cut out of it
+wood = P.ShaderMatter("wood.slang", "Rings", early="#d9b27c", late="#9a6a3c", year=.06)
+scene.play(wood.animate.set(year=.1))
 ```
 
-- **`at.place`** is the place in the body at rest, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that fades, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, worked out only for a type that reads it. `at.seconds` is the time, for what runs through a body.
-- **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too. What a type never says is as the body states it: its `color=`.
-- How it shines is the surface's: `roughness=` and `metalness=` go beside it.
-- As a surface's `material=` it is what the thing was carved out of. `m.way`, how far light goes in it, is for what is seen into, and isn't drawn yet: it is refused by name.
+- **`at.place`** is the place in the body at rest, in metres from its middle, so what it is made of goes along as the body moves, turns and bends. `at.width` is how wide what is asked for is there: a pattern finer than that should fade, as `noise(seed, k * at.place, k * at.width, 5)` does by itself. `at.depth` is how deep it lies below the skin, for rust from the rim inwards: worked out only for a type that reads it, and 0 on the skin itself. `at.seconds` is the time, for what runs through a body.
+- **Return `Matter(colour)`** for what is opaque. `Matter m; m.color = ...; m.light = ...;` says light of its own too, 0 or more. What a type leaves unsaid is as the body states it.
+- It is for the inside of a body. As a surface's `material=` it is refused by name (`NOT_DRAWN_YET`): what a surface wears on its outside is a `P.ShaderMaterial`. So is `m.way`, how far light goes in it, which is for what is seen into.
 
 ### A surface that is painted
 
@@ -1184,7 +1183,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
-| say what a thing is made of all through: rings of wood, layers of rock, rust from the rim | `P.Box(material=P.ShaderMatter("rust.slang", "Rust", deep=.03))`: [above](#what-a-thing-is-made-of-inside) |
+| say what a thing is made of all through: rings of wood, layers of rock, rust from the rim | an `IMatter`, by its `at.place`: `P.ShaderMatter("wood.slang", "Rings", year=.06)`: [above](#what-a-thing-is-made-of-inside) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |

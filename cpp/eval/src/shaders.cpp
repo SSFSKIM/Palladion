@@ -236,7 +236,7 @@ class Check {
     if (b.fields())
       for (const S::ShaderField* f : *b.fields()) {
         const std::string_view name = text(f->name());
-        if (name == kInsideWayField || name == kInsideLightField) continue;  // whoever asks gives them
+        if (name == kInsideWayField || name == kInsideLightField || name == kInsideRestField) continue;  // whoever asks gives them
         if (name != kSecondsField) fields += (fields.empty() ? "" : ", ") + std::string(name);
         const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {

@@ -111,6 +111,7 @@ table Check {
   box:[float];              // of something in space, or of the bodies that a Matter is in, in its own space: its least three
                             // coordinates and its greatest; none: everywhere
   tables:[CheckTable];
+  extent_known:bool = true;  // of a Matter: whether `box` holds all the bodies that it is in
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

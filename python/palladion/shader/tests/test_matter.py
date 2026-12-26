@@ -17,6 +17,18 @@ from .test_materials import STONE, Worn
 INSIDE = Path(__file__).parent / "look" / "inside.slang"
 
 
+@pytest.fixture
+def carved(monkeypatch):
+    """A surface may wear one, as it will once it says where it lies in its body."""
+    monkeypatch.setattr("palladion.three_d.materials.CARVED", True)
+
+
+def test_a_surface_does_not_wear_it_yet():
+    with pytest.raises(DiagnosticError, match="metres of the body") as e:
+        pl.Box(4, 2, 1, material=rust())
+    assert e.value.code == "NOT_DRAWN_YET"
+
+
 def rust(**fields):
     return pl.ShaderMatter(INSIDE, "Rust", **dict(deep=.03, iron="#8d9299", rust="#8a4a26") | fields)
 
@@ -26,7 +38,7 @@ def named(w: Worn, shader: int) -> list[bytes]:
     return [w.table(k, fb.ShaderValue).Field() for k, n in enumerate(w.nodes) if n.Parent() == shader]
 
 
-def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish():
+def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish(carved):
     s, of = pl.Scene(), rust()
     ball = pl.Sphere(material=of, roughness=.2)
     s.add(ball, pl.Cube(material=of, color=pl.RED))
@@ -41,7 +53,7 @@ def test_a_thing_is_carved_out_of_it_and_keeps_its_own_polish():
     assert fresh.node.base("roughness") == .7
 
 
-def test_the_time_is_given_to_a_type_that_looks_at_it_alone():
+def test_the_time_is_given_to_a_type_that_looks_at_it_alone(carved):
     s = pl.Scene()
     pulse = pl.ShaderMatter(INSIDE, "Pulse", glow=pl.RED)
     s.add(pl.Sphere(material=pulse), pl.Cube(material=pulse.copy()))
@@ -63,10 +75,21 @@ def _with(material):
     return s
 
 
-def test_the_light_it_throws_back_has_the_mean_of_its_colours():
+def test_the_light_it_throws_back_has_the_mean_of_its_colours(carved):
     ball = pl.Sphere(material=rust())
     want = [sum(c) / 2 for c in zip(srgb_to_linear(pl.color("#8d9299")), srgb_to_linear(pl.color("#8a4a26")), strict=True)]
     assert ball.node.base("base_color") == pytest.approx(want)
+
+
+def test_the_colour_stays_the_bodys_own_where_the_type_may_leave_it_unsaid(carved):
+    s = pl.Scene()
+    ball = pl.Sphere(color=pl.BLUE, material=pl.ShaderMatter(INSIDE, "Pulse", glow=pl.RED))
+    s.add(ball)
+    assert ball.node.base("base_color") == pytest.approx(srgb_to_linear(pl.color(pl.BLUE)))
+    ball.set_color(pl.GREEN)
+    assert ball.node.base("base_color") == pytest.approx(srgb_to_linear(pl.color(pl.GREEN)))
+    with pytest.raises((ValueError, TypeError, DiagnosticError), match="color"):  # a type that always says its own
+        pl.Sphere(material=pl.ShaderMatter(STILL, "Still", tone=.5)).set_color(pl.GREEN)
 
 
 @pytest.mark.parametrize("make, says", [
@@ -74,7 +97,7 @@ def test_the_light_it_throws_back_has_the_mean_of_its_colours():
     (lambda: pl.Sphere(material=rust(), color_by="height"), "color_by"),
     (lambda: pl.ShaderEffect(STONE, "Marble", picture=rust()), "what a body is made of"),
 ])
-def test_what_makes_no_sense_is_refused_by_name(make, says):
+def test_what_makes_no_sense_is_refused_by_name(make, says, carved):
     with pytest.raises((ValueError, TypeError, DiagnosticError), match=says):
         make()
 

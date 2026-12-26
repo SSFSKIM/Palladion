@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <map>
 
 #include "palladion/eval/scene.h"
@@ -182,6 +183,38 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
     if (!(high - low > kResidue * size)) low = high = low + (high - low) / 2;
     out.push_back({nodes[j], low, high});
   }
+  return out;
+}
+
+std::optional<std::array<double, 6>> surface_extent(const ir::Container& package, const SceneEvaluator& scene, std::uint32_t node) {
+  constexpr double kFar = std::numeric_limits<double>::infinity();
+  std::array<double, 6> out{kFar, kFar, kFar, -kFar, -kFar, -kFar};
+  const auto take = [&](std::size_t axis, double at) {
+    if (std::isfinite(at)) out[axis] = std::min(out[axis], at), out[3 + axis] = std::max(out[3 + axis], at);
+  };
+  const SceneEvaluator::Impl& e = impl_of(scene);
+  const NodePrep& p = e.nodes[node];
+  if (p.surface) {
+    const KernelInfo& k = p.kernel;
+    const std::uint32_t nu = std::min(k.u_samples, kGrid), nv = std::min(k.v_samples, kGrid);
+    const std::int64_t frames = std::max<std::int64_t>(scene.duration(), 1), looks = p.surface_varies ? std::min<std::int64_t>(frames, 9) : 1;
+    for (std::int64_t n = 0; n < looks; ++n) {
+      const EvaluatedScene now = scene.evaluate(scene.grid().frame_start(looks > 1 ? n * (frames - 1) / (looks - 1) : 0));
+      const auto [time, reads] = e.taken_by(node, now);
+      for (std::uint32_t y = 0; y < nv; ++y)
+        for (std::uint32_t x = 0; x < nu; ++x) {
+          const double uv[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * x / std::max(nu - 1, 1u), k.domain[2] + (k.domain[3] - k.domain[2]) * y / std::max(nv - 1, 1u)};
+          Dual at[3];
+          p.surface->evaluate(Point{FrameGrid::seconds(time), uv, reads}, std::span<Dual>(at, 3));
+          for (std::size_t c = 0; c < 3; ++c) take(c, at[c].v);
+        }
+    }
+  } else if (const auto* s = package.package()->composition()->nodes()->Get(node)->kind_as_Surface(); s && s->source_as_MeshResource()) {
+    const auto* at = flatbuffers::GetRoot<schema::MeshData>(package.resource(s->source_as_MeshResource()->data()->index()).data())->positions();
+    for (std::uint32_t k = 0; at && k < at->size(); ++k) take(k % 3, at->Get(k));
+  }
+  for (std::size_t c = 0; c < 3; ++c)
+    if (!(out[c] <= out[3 + c])) return std::nullopt;
   return out;
 }
 

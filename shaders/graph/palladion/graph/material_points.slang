@@ -152,15 +152,16 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
 }
 
 // ---- What a body is made of at a point of its face ------------------------------------------------------------------------
-// The same record, whose `own` is the place in the body at rest, with a look by which a way in the scene is turned into one there.
-// The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
+// The same record. `rest` is where the surface lies in the body at rest, in metres (palladion/eval/shaders.h, AtRest): what turns the
+// point's `own`, and by way of the look the pixel's, into what an author is told. The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
 // roughness of the face, 16 bits each: they are the skin's to say.
 
-public InsidePoint readInsidePoint(uint* from, uint reads, MaterialView* view, MaterialLook look, float seconds) {
+public InsidePoint readInsidePoint(uint* from, uint reads, MaterialView* view, MaterialLook look, float3x4 rest, float seconds) {
     const MaterialPoint at = readMaterialPoint(from, 0u, view, look);
     InsidePoint o;
-    o.place = at.own;
-    o.width = at.steps * sqrt(max(dot(at.ownX, at.ownX), dot(at.ownY, at.ownY)));
+    o.place = mul(rest, float4(at.own, 1.0));
+    const float3 x = mul(rest, float4(at.ownX, 0.0)), y = mul(rest, float4(at.ownY, 0.0));
+    o.width = at.steps * sqrt(max(dot(x, x), dot(y, y)));
     o.seconds = seconds;
     o.depth = (reads & kReadsDepth) != 0u ? asfloat(from[materialPointWords(reads) - 1u]) : 0.0;
     return o;
