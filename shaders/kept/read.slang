@@ -31,7 +31,8 @@ struct Push {
     [MayBeNull] uint4* round;
     [MayBeNull] uint4* roundRest;
     [MayBeNull] uint2* work;   // by knot: its surface's k, or 0: it has no light
-    uint* report;     // the most records of other surfaces that a pixel names, and how many there is room for
+    uint* report;     // the most records of other surfaces that a pixel names, and how many there is room for; for who looks, how many
+                      // tiles ask, of each node's lamps and of the light from all round
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -287,6 +288,7 @@ void csRead(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         uint any = 0u;
         for (uint w = 0; w < bits; ++w) head[kAskedHead + bits * tile + w] = groupAsks[from + w], any |= groupAsks[from + w];
         if (any == 0u) continue;
+        InterlockedAdd(g.report[lamps ? 2u : 3u], 1u);
         uint n;
         InterlockedAdd(head[kAskedCount], 1u, n);
         InterlockedAdd(head[kAskedOne], 1u);
