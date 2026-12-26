@@ -48,6 +48,9 @@ class ModelCapabilities:
     renditions: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     # Long side of an image model's output, which no rendition parameter sets.
     image_long_side: int = 1536
+    # Pixels of an image model's output in all, where that is what the model keeps to: its sides follow from the aspect,
+    # in sixteens. ``None``: ``image_long_side``.
+    image_area: int | None = None
     # Per tier, the values a rendition parameter may take (C6-D10's tiers). On a model
     # with ``spec_fields`` these are its only rendition parameters; on one without, a
     # parameter not named here is the provider's to judge.
@@ -74,11 +77,13 @@ IMAGE_RENDITIONS = MappingProxyType(
 # draft is quality low and the final the declared quality.
 VIDEO_ALLOWED = MappingProxyType({"draft": {"resolution": ("480p",)}, "final": {"resolution": ("720p", "1080p")}})
 IMAGE_ALLOWED = MappingProxyType({"draft": {"quality": ("low",)}, "final": {"quality": ("low", "medium", "high")}})
+_ONE = MappingProxyType({"draft": MappingProxyType({}), "final": MappingProxyType({})})
 SPEECH_ALLOWED = MappingProxyType({"final": {"output_format": ("pcm_24000",)}})
 
 
 # Spec field types (checked by ``manifest.validate_manifest``). ``settings`` are
 # ElevenLabs voice settings: decimal strings, and one boolean.
+# ``integer:5:120`` is one within these ends, ``one:person,animal`` one of these words.
 SPEC_TYPES = ("string", "integer", "boolean", "aspect", "background", "voice_settings", "timestamps")
 VOICE_DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
 VOICE_BOOL_SETTINGS = frozenset({"use_speaker_boost"})
@@ -99,6 +104,26 @@ _GPT_IMAGE = ModelCapabilities(
     spec_fields=IMAGE_FIELDS,
 )
 
+# The models that we run ourselves (``adapters.open_models``; their files are in ``card/weights.py``). A draft of one is
+# the same call as its final one. They are here, and not only with the adapter, since a scene that asks for them builds
+# on a machine that has no card.
+OPEN: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType({
+    # Four steps of FLUX.2-klein. ``base`` is the picture that is changed, ``reference`` what it is to be like.
+    ("open", "flux-2-klein-4b"): ModelCapabilities(
+        kind="image", max_inputs={"base": 1, "reference": 3}, image_area=896 * 1536, as_is=True, renditions=_ONE,
+        allowed_renditions={"draft": {}, "final": {}},
+        spec_fields={**_BASE_FIELDS, "prompt": "string", "aspect": "aspect", "seed": "integer"}),
+    # ``fov``: how many degrees the picture is wide, as a camera would have taken it (40 for a whole figure, 34 near).
+    ("open", "pixal3d"): ModelCapabilities(
+        kind="mesh", max_inputs={"view_front": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},
+        spec_fields={**_BASE_FIELDS, "fov": "integer:5:120", "seed": "integer"}),
+    # A ``person`` (as when nothing is said) gets the bones of a VRM body by name (``fingers``: those of the hands, too; ``hangs``: bones for braids
+    # and coat tails); an ``animal`` those that the model finds, without names.
+    ("open", "skintokens"): ModelCapabilities(
+        kind="skeleton", max_inputs={"mesh": 1}, as_is=True, renditions=_ONE, allowed_renditions={"draft": {}, "final": {}},
+        spec_fields={**_BASE_FIELDS, "body": "one:person,animal", "fingers": "boolean", "hangs": "boolean", "seed": "integer"}),
+})
+
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
         # Wan 3.0, the modes S4 measured: text only; first frame; first + last; one or two
@@ -113,6 +138,7 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ),
         ("openrouter", "openai/gpt-image-2.6-flare"): _GPT_IMAGE,
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
+        **OPEN,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
@@ -142,6 +168,9 @@ def output_size(model_caps: ModelCapabilities, spec: Mapping[str, Any], renditio
     if isinstance(res, str) and res.endswith("p") and res[:-1].isdigit():
         h = int(res[:-1])
         return (_even(h * aw / ah), h) if aw >= ah else (h, _even(h * ah / aw))
+    if model_caps.image_area:
+        n = (model_caps.image_area / (aw * ah)) ** 0.5 / 16
+        return 16 * max(1, round(aw * n)), 16 * max(1, round(ah * n))
     if model_caps.as_is:
         return model_caps.input_size
     long = model_caps.image_long_side

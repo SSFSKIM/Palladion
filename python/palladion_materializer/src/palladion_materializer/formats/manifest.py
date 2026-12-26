@@ -138,6 +138,11 @@ def _check_spec_fields(ck: Checker, where: str, spec: Mapping[str, Any], model_c
             ck.string(value, w)
         elif kind == "integer":
             ck.integer(value, w, lo=0)
+        elif kind.startswith("integer:"):
+            lo, hi = map(int, kind.split(":")[1:])
+            ck.integer(value, w, lo=lo, hi=hi)
+        elif kind.startswith("one:"):
+            ck.enum(value, w, tuple(kind[4:].split(",")))
         elif kind == "boolean":
             if not isinstance(value, bool):
                 raise ck.fail(w, f"expected true or false, got {value!r}")
