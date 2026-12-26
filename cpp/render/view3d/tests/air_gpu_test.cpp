@@ -776,6 +776,8 @@ struct CloudShot {
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
   std::vector<scene::Cloud::Ball> beside;  // a second cloud's
+  float tall = 0;  // where the lines of sight are parallel: how high the picture is
+  std::array<float, 2> shift{};  // of the lens, in heights of the picture
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -788,7 +790,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   v.exposure_ev100 = float(-std::log2(1.2));
   const double far = 100 * std::sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
   v.steps.push_back({{float(x[0]), float(y[0]), float(z[0]), 0, float(x[1]), float(y[1]), float(z[1]), 0, float(x[2]), float(y[2]), float(z[2]), 0, 0, 0, 0, 1},
-                     schema::Projection::Perspective, float(s.fov), 0, float(far * 1e-6), float(far)});
+                     s.tall ? schema::Projection::Orthographic : schema::Projection::Perspective, s.tall ? 0 : float(s.fov), s.tall, float(far * 1e-6), float(far), s.shift});
   b.view(v);
   b.light({{float(s.sun_at[0]), float(s.sun_at[1]), float(s.sun_at[2])}, s.sun, 1});
   for (const auto& sun : s.more_suns) b.light({{float(sun.at[0]), float(sun.at[1]), float(sun.at[2])}, {1, 1, 1}, sun.strength});
@@ -972,6 +974,39 @@ TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {
   std::printf("[air] a cloud where another's grid goes on: %zu of %zu pixels are others, %zu are its own\n", off, of, shown);
   EXPECT_GT(shown, 1000u);
   EXPECT_LT(off, shown / 50) << "steps are other ones, so an edge may be a little other";
+}
+// What a lens that is shifted by whole pixels shows of a cloud is what an unshifted one does, so many pixels on.
+TEST(AirGpu, ACloudIsTheSameThroughAShiftedLens) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .25f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+  constexpr int kRight = 48, kUp = -16;
+  for (const float tall : {0.f, 4.2f})
+    for (const float divide : {1.f, .5f}) {
+      s.tall = tall, s.divide = divide, s.shift = {};
+      std::vector<std::uint8_t> straight, shifted;
+      ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, straight));
+      s.shift = {float(kRight) / float(s.height), float(kUp) / float(s.height)};
+      ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, shifted));
+      double sum = 0;
+      int most = 0, shown = 0;
+      for (int y = 0; y < int(s.height) + kUp; ++y)
+        for (int x = 0; x + kRight < int(s.width); ++x) {
+          const auto* a = &straight[4 * std::size_t(y * int(s.width) + x)];
+          const auto* b = &shifted[4 * std::size_t((y - kUp) * int(s.width) + x + kRight)];
+          shown += a[1] > 40;
+          for (int c = 0; c < 3; ++c) sum += std::abs(int(a[c]) - int(b[c])), most = std::max(most, std::abs(int(a[c]) - int(b[c])));
+        }
+      std::printf("[air] a cloud through a shifted lens, %s, by %g: %.3f codes apart, %d at most, %d pixels of it\n", tall ? "parallel" : "perspective", double(divide), sum / (3. * (int(s.height) + kUp) * (int(s.width) - kRight)), most, shown);
+      EXPECT_GT(shown, 1500);
+      EXPECT_LT(sum / (3. * (int(s.height) + kUp) * (int(s.width) - kRight)), .1);
+      EXPECT_LE(most, 3);
+    }
 }
 // A cloud tells two suns apart, and what more there is it takes for light from a place (a third sun, a panel, a bulb); and none of
 // a lamp that is told to leave it out.
