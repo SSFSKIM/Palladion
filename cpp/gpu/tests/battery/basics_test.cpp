@@ -368,7 +368,7 @@ TEST(Copies, TexturesClearOfABorder) {
     const PassGraph g = b.build();
     std::vector<Captures> got;
     uint64_t need[2] = {};
-    for (const auto& [border, queue] : {std::pair(uint64_t(0), true), std::pair(uint64_t(2) << 20, true), std::pair(uint64_t(2) << 20, false)}) {
+    const auto draw = [&](uint64_t border, bool queue) {
         SCOPED_TRACE((queue ? "the queue's memory, border " : "the frame's memory, border ") + std::to_string(border));
         DeviceOptions o = testkit::options();
         o.textureBorder = border, o.queueMemory = queue;
@@ -393,9 +393,11 @@ TEST(Copies, TexturesClearOfABorder) {
             for (uint32_t k = 0; k < r.size(); ++k)
                 ASSERT_EQ(r[k], mix(k, uint32_t(i), 3, k)) << "border " << border << ", texture " << i << ", word " << k;
         }
-    }
+    };
+    for (bool queue : {true, false})
+        for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) draw(border, queue);
     EXPECT_GT(need[1], need[0]) << "no texture met the border: the case shows nothing";
-    for (size_t i = 1; i < got.size(); ++i) EXPECT_EQ(testkit::difference(got[0], got[i]), "");
+    for (const Captures& c : got) EXPECT_EQ(testkit::difference(got[0], c), "");
 }
 
 // Draws and dispatches, direct and indirect, with indirect arguments the CPU wrote (a Stream slot) and the GPU wrote
