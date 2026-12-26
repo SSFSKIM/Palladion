@@ -202,9 +202,9 @@ Built swap_pixel(bool a, bool display) {
   };
   const Rgb at_left = column(959), at_edge = column(960), at_right = column(961);
   b.expect = blank();
-  // Entities (FD5): the frontmost contributor at sample 0, which lies left of the centre line
-  // (x 0.375), the overlay first: (a) the overlay up to column 960, the background (0) after;
-  // (b) the quad up to column 960, the overlay after.
+  // Entities (FD5): the overlay where it is over any of the four samples, and where it isn't, the 3D at sample 0. Column 960 has
+  // samples on both sides, so the overlay is over it either way: (a) the overlay up to it, the background (0) after; (b) the
+  // quad before it, the overlay from it on.
   const std::uint32_t quad = 1, overlay = 100;
   const std::uint32_t id_left = a ? overlay : quad, id_right = a ? 0 : overlay;
   b.expect.entity.assign(size_t(W) * H, 0);
@@ -212,7 +212,7 @@ Built swap_pixel(bool a, bool display) {
     for (std::uint32_t x = 0; x < W; ++x) {
       const size_t i = size_t(y) * W + x;
       b.expect.linear[i] = x < 960 ? at_left : x == 960 ? at_edge : at_right;
-      b.expect.entity[i] = x <= 960 ? id_left : id_right;
+      b.expect.entity[i] = x < 960 ? id_left : x == 960 ? overlay : id_right;
     }
   return b;
 }

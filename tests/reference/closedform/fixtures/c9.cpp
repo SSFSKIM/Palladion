@@ -145,8 +145,10 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
         pixel.push_back(std::move(r));
       }
       b.expect.linear.push_back(resolve(pixel, tm));
-      const Point first{x + kSample[0][0], y + kSample[0][1]};
-      const Shape *label = at(steps[0].labels, first), *lit = at(steps[0].lit, first);
+      // The pixel's id: the label over any of the four positions, and where none is, the 3D over the first.
+      const Shape *label = nullptr, *lit = at(steps[0].lit, {x + kSample[0][0], y + kSample[0][1]});
+      for (const Point& p : kSample)
+        if (!label) label = at(steps[0].labels, {x + p[0], y + p[1]});
       b.expect.entity.push_back(label ? label->entity : lit ? lit->entity : 0);
     }
   return b;
