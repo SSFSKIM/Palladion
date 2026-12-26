@@ -323,3 +323,17 @@ def test_a_camera_that_stays_turns_evenly_however_far_each_thing_is(poses, a, b)
     _, frames = poses(s, 0, 5, 10, 15, 20)
     turned = np.degrees([np.arctan2(-f[0, 2], -f[1, 2]) for f in frames])
     assert turned == pytest.approx([0, 18.43, 45, 71.57, 90], abs=.1)
+
+
+def test_who_asks_for_a_lens_over_solids_is_told_what_to_do_instead() -> None:
+    instead = "put a picture that is soft already behind them"
+    with pytest.raises(NotImplementedError, match=instead):
+        P.Sphere().set_blur(.1)
+    with pytest.raises(NotImplementedError) as e:
+        P.Sphere().set_shadow()
+    assert instead not in str(e.value)
+    for said in (lambda c: c.set(aperture=.2), lambda c: c.set(focus=10), lambda c: c.sharp_between(3, 8)):
+        s = scene()
+        said(s.camera)
+        with pytest.raises(DiagnosticError, match=instead):
+            s.to_wire()
