@@ -207,7 +207,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     }
   }
   if (!ok) return false;
-  // What the GPU works out for every row has no form for a sampled function yet, however far back it is read.
+  // What the GPU works out for every row has no form for a sampled field yet, however far back it is read.
   for (std::uint32_t i = 0; i < count; ++i) {
     std::uint32_t table = kNone;
     std::vector<std::vector<std::uint32_t>> roots;
@@ -225,7 +225,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         for (const S::Property* p : *nodes->Get(i)->properties())
           if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
     std::set<std::pair<std::uint32_t, std::uint32_t>> met;
-    bool sampled = false;
+    bool field = false;
     while (!roots.empty() || !columns.empty()) {
       if (!columns.empty()) {
         const auto at = columns.back();
@@ -239,15 +239,16 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       const std::vector<std::uint32_t> from = std::move(roots.back());
       roots.pop_back();
       each_reached(graph, from, [&](const ExprNode& n) {
-        sampled = sampled || n.op == ExprOp::Sampled || n.op == ExprOp::Field;
+        field = field || n.op == ExprOp::Field;
         if (n.op != ExprOp::Column) return;
         const S::ColumnRead& r = *comp->column_reads()->Get(n.index);
         if (r.component() != kRowItself && r.component() != kRowNumber) columns.push_back({r.table(), r.column()});
       });
     }
-    if (sampled)
-      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function places or colours; work its values out in "
-                                               "the script, as a column of constants or samples");
+    if (field)
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled field places or colours, or a bend that reads one; "
+                                               "a function of one number (X.SampledTable) is drawn, and so are values worked out in the "
+                                               "script, as a column of constants or samples");
   }
   for (std::uint32_t k = 0; !own.empty() && k < size_of(comp->tracks()); ++k) {
     const S::Track& t = *comp->tracks()->Get(k);
