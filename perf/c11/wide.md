@@ -36,4 +36,5 @@ Written 2026-12-26, before the second. In the first our films were their authors
 - **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, two more pairs of two real ones, from fields that the round doesn't have.
 - **Three judges, of three families of models** (Claude Opus, Astra, Gemini Neon). The first round's two were of the authors' own family and may like what it likes.
 - **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
+- **Each film's page row says how its people, animals and natural things were made:** by words, from what the library has, or built by hand in the script. The first round lost where they were built by hand, and against the strongest opponents; this tells the two causes apart.
 - **How often ours is preferred over the first opponent is no result any more,** only over the second, by at least two of the three judges.
