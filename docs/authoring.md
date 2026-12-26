@@ -1168,7 +1168,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
 | go through values at given seconds or words | `P.stops({0: 3, 5: 90, 8: 80})`: [above](#values-that-change) |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
-| let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`, then `heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; `heat.animate.set(range=(0, 60))` moves them all. Names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
+| let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`, then `heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; its key is `P.ColorBar(heat, "warmth", unit="°C", within=page.area("key"))`, lying with `direction=P.RIGHT`. `heat.animate.set(range=(0, 60))` moves them all. Names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
 | give light its true colour | `P.color_of(temperature=1900)` in kelvin, `wavelength=532` in nanometres, or of a `spectrum=`: for a lamp, an `emission=` or a shape |
 | let chance decide in a formula | `X.random(4, r.number)`, from 0 to 1, the same whenever it is asked |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
