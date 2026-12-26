@@ -30,6 +30,7 @@
 // picture's values reach is the sRGB search's, into a constant array of the module, in range by construction.
 //
 // The arithmetic and the cut are output_codes.slang's, which a kernel that computes its picture itself includes too.
+import palladion.gpu.push;
 #include "output_codes.slang"
 #include "row_cells.slang"
 
@@ -113,7 +114,7 @@ struct Nv12Push {
     uint pairs;
     uint pitch;      // csPack32: the bytes from one row to the next, a multiple of 4 (csNv12's rows are `width` apart)
     uint pad1;
-    uint2* cells;    // of a linear plane (row_cells.slang), or null
+    [MayBeNull] uint2* cells;  // of a linear plane (row_cells.slang), or null
     float* output;   // csPackWide: the output's block
     PictureWord picture;
 };

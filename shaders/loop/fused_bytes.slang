@@ -8,20 +8,24 @@
 //   csShadedBlocks, csShadedBlocks10, csShadedBlocksWide  the linear planes where the kernel shades too (FUSED_SHADED). The bytes that go to
 //                  memory of the host keep the wide groups, whose neighbouring words it takes together.
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
+import palladion.gpu.push;
 struct FusedBytesPush {
     uint* bytes;      // the product
     float* tables;
-    uint4* samples;
-    uint4* overlay;
+#ifndef FUSED_SHADED  // which finds its scene through it
+    [MayBeNull]
+#endif
+    uint4* samples;  // HAS_VIEW
+    [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     float4 yRow;
     float4 cbRow;
     float2 crRest;
-    uint4* overlayTiles;
+    [MayBeNull] uint4* overlayTiles;  // of a tiled one
     uint extent;
     uint chunk;
     uint flags;       // compose_step.slang's; above them, the words from one luma row to the next (csFusedBlocks)
     uint records;
-    uint2* cells;     // a linear plane's (row_cells.slang), or null
+    [MayBeNull] uint2* cells;  // a linear plane's (row_cells.slang), or null
     DescriptorHandle<Backdrop> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
