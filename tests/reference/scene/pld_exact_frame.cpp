@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -52,7 +53,7 @@ const char* kUsage =
     "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
     "                        in DIR/NAME\n"
     "  --primaries NAME      light is worked out in srgb's or in rec2020's: a colour is made whole in sRGB and goes over where it\n"
-    "                        meets light, and light goes into the look from there (srgb)\n"
+    "                        meets light, and light goes into the look from there (rec2020)\n"
     "  --look-at PLACE       place: the look is of the mean light at each place in the pixel, over the shutter and the lens, and\n"
     "                        the pixel is the mean of these (root I4 since 2026-12-25); pixel: of the pixel's mean light, as\n"
     "                        engines had it up to the 50th\n"
@@ -213,8 +214,9 @@ int run(int argc, char** argv) {
         const auto of = words.find(word.substr(0, is));
         std::size_t read = 0;
         const double value = is == std::string::npos || of == words.end() ? -1 : std::stod(word.substr(is + 1), &read);
-        if (!(value >= 0) || !std::isfinite(value) || is + 1 + read != word.size()) throw std::invalid_argument("--finish does not take " + word);
-        (*finish_given).*of->second = value;
+        const bool lacks = of != words.end() && ((of->first == "contrast_around" && value < 1e-3) || (of->first == "bloom" && value > 1));
+        if (!(value >= 0) || !std::isfinite(value) || lacks || is + 1 + read != word.size()) throw std::invalid_argument("--finish does not take " + word);
+        (*finish_given).*of->second = double(float(value));  // as a frame holds it
       }
     }
     else if (a == "--output") {
@@ -384,11 +386,12 @@ int run(int argc, char** argv) {
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
+    std::set<std::uint32_t> around;
     Instants all;
     for (const std::int64_t t : times_of(many)) {
       scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
-      worlds.push_back(std::move(one.world));
+      worlds.push_back(std::move(one.world)), around.merge(one.around_the_eye);
       all.overlays.push_back(one.overlay), all.fixed.push_back(one.fixed);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills;
@@ -401,6 +404,7 @@ int run(int argc, char** argv) {
       if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
     if (look.empty()) look = worlds[0].look;
+    for (scene::World& w : worlds) scene::seen_within(w, around);
     const scene::Trees trees(worlds);
     for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
     return all;

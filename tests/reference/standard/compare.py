@@ -37,7 +37,7 @@ CELL = 16  # pixels: the cells by which places are gathered
 # What a record says of the picture that it defines, and not of how well it is drawn: a second draw has to agree in it.
 SAME = ("package", "frame", "width", "height", "shutter", "angle", "instants", "look", "renderer", "held_at_opening", "left_out",
         "fill_reach", "fill_lean", "fill_whole", "sky_sent_on", "fill_rule", "sent_light_places", "color_past_range", "mirror", "mirror_steps", "look_at", "card_paths",
-        "formula_finer")
+        "formula_finer", "primaries", "output", "finish")
 
 
 def read_f32(path):

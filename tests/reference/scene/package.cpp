@@ -746,6 +746,10 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
 
 }  // namespace
 
+void seen_within(World& world, const std::set<std::uint32_t>& around) {
+  for (Body& b : world.bodies) b.double_sided = b.double_sided || around.contains(b.node);
+}
+
 bool has_solids(const ir::Container& package) {
   for (const schema::Node* n : *package.package()->composition()->nodes()) {
     if (const schema::Light* light = n->kind_as_Light(); light && light->picture() && !light->unseen()) return true;
@@ -1350,7 +1354,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = whole->Get(k), box.max[k] = whole->Get(k + 3);
     const eval::EvaluatedNode& c = now.nodes[std::size_t(eye)];
     const auto from = eval::eye_box(c, c.world, nodes.Get(std::uint32_t(eye))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()});
-    if (eval::holds_eye(box, now.nodes[node].world, from)) world.bodies[b].double_sided = true;
+    if (eval::holds_eye(box, now.nodes[node].world, from)) out.around_the_eye.insert(world.bodies[b].node);
   }
   if (eye < 0 && !(world.bodies.empty() && world.air.empty() && lined.empty())) throw std::runtime_error("a scene with surfaces and no camera");
   for (const std::uint32_t i : lined) {
@@ -1591,7 +1595,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
   }
   world.all_light = choices.all_light, world.primaries = choices.primaries;
-  // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an automatic fill has a little light of its own, from far off.
+  // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an
+  // automatic fill has a little light of its own, from far off. What a scene has counts here whether it shows at the instant or not.
   bool skies = false, casts = false, stated = false;
   for (const schema::Node* n : nodes)
     if (const schema::Light* l = n->kind_as_Light()) {
@@ -1620,6 +1625,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   }
   if (weighed) world.sky_mirrored = sky_mirrored, world.fill_mirrored = fill_mirrored;
   if (choices.fill_reach) world.fill.reach = *choices.fill_reach;
+  seen_within(world, out.around_the_eye);
   world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

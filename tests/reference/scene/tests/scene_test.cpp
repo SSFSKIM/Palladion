@@ -843,9 +843,9 @@ TEST(ExactScene, LightThroughGlass) {
     Body still = low;
     still.casts_shadows = false;
     EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
-    // An opaque one bars the sky whatever it casts, a lamp only where it casts.
+    // An opaque one neither.
     still.opacity = 1;
-    EXPECT_NEAR(of({floor, still}, light) / bare, light == 0 ? 1 : 0, 1e-3) << light;
+    EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
     still.display_referred = true;
     EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
   }
@@ -2439,6 +2439,16 @@ TEST(ExactScene, APictureAsTheSky) {
   as.pictures = {{std::make_shared<const SkyPicture>(8, 512, rising), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}};
   const auto [over, level, under] = as.as_three();
   EXPECT_LT(largest(Vec{over.x, level.y, under.z} - Vec{0.7, 0.2, 0.1}), 2e-3);
+  // A bright row of texels from pole to pole in a wide picture, however its node is turned: with as much light in both halves.
+  std::vector<float> narrow(std::size_t(4096) * 64 * 3);
+  for (std::size_t row = 0; row < 64; ++row) std::fill_n(narrow.begin() + std::ptrdiff_t(row * 4096 * 3), 3, 4096.0F);
+  const auto strip = std::make_shared<const SkyPicture>(4096, 64, narrow);
+  EXPECT_LT(largest(strip->mean() - Vec{1, 1, 1}), 1e-5);
+  for (const double turn : {0.0, 0.3, 1.0}) {
+    const auto [upper, by_sine, lower] = strip->halves({0, -std::sin(turn), std::cos(turn)});  // about the axis that the row lies across
+    EXPECT_NEAR((upper.x + lower.x) / 2, 1, 1e-3) << turn;
+    EXPECT_NEAR(upper.x, 1 + std::sin(turn), 0.02) << turn;
+  }
   const auto brought = [](const World& at) {
     const Stage stage(at);
     Vec sum;

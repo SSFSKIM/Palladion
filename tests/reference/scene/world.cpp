@@ -87,25 +87,40 @@ Vec SkyPicture::at(const Vec& d, const std::vector<float>& of) const {
   return (texel(a, b) * (1 - p) + texel(a + 1, b) * p) * (1 - q) + (texel(a, b + 1) * (1 - p) + texel(a + 1, b + 1) * p) * q;
 }
 
+std::array<Vec, 3> SkyPicture::halves(const Vec& up) const {
+  // By places no wider than its texels: each stands for as much round itself as a texel's own light does.
+  const std::uint32_t across = (1023 + width_) / width_, down = (511 + height_) / height_, wide = width_ * across, high = height_ * down;
+  const std::vector<float>& of = capped_.empty() ? colors_ : capped_;
+  std::array<Vec, 3> out{};
+  std::array<double, 2> all{};
+  std::vector<std::array<double, 2>> round(wide);
+  for (std::uint32_t x = 0; x < wide; ++x) round[x] = {std::sin(2 * kPi * ((x + 0.5) / wide - 0.5)), std::cos(2 * kPi * ((x + 0.5) / wide - 0.5))};
+  for (std::uint32_t y = 0; y < high; ++y) {
+    const double v = kPi * (y + 0.5) / high, solid = std::cos(kPi * y / high) - std::cos(kPi * (y + 1) / high), flat = std::sin(v), z = std::cos(v);
+    for (std::uint32_t x = 0; x < wide; ++x) {
+      const Vec d{flat * round[x][0], flat * round[x][1], z};
+      const float* t = across * down == 1 ? &of[(std::size_t(y) * width_ + x) * 3] : nullptr;
+      const Vec light = t ? Vec{t[0], t[1], t[2]} : at(d, of);
+      const double u = dot(d, up);
+      if (u > 0) out[0] += light * solid, out[1] += light * (solid * u), all[0] += solid;
+      else out[2] += light * solid, all[1] += solid;
+    }
+  }
+  return {out[0] / all[0], out[1] / all[0], out[2] / all[1]};
+}
+
 std::array<Vec, 3> Sky::as_three() const {
   std::array<Vec, 3> out{overhead, horizon, ground};
   if (pictures.empty()) return out;
-  // Even in the sine of the height, and round about.
-  constexpr int kHigh = 512, kRound = 1024;
-  Vec mean, floor, below;  // of the upper half its mean, and that by the sine; of the lower half its mean
-  for (int i = 0; i < kHigh; ++i) {
-    const double z = (i + 0.5) / kHigh, flat = std::sqrt(1 - z * z);
-    for (int k = 0; k < kRound; ++k) {
-      const double turn = 2 * kPi * (k + 0.5) / kRound, x = flat * std::cos(turn), y = flat * std::sin(turn);
-      for (const Pictured& p : pictures) {
-        const Vec up = p.lights({x, y, z});
-        mean += up, floor += up * z, below += p.lights({x, y, -z});
-      }
-    }
+  Vec mean, floor, below;  // of the upper half its mean, and that by the height's sine; of the lower half its mean
+  for (const Pictured& p : pictures) {
+    const auto [upper, by_sine, lower] = p.picture->halves({p.x.z, p.y.z, p.z.z});
+    const auto of = [&](const Vec& c) { return lit_in(p.primaries, c * p.color); };
+    mean += of(upper), floor += of(by_sine), below += of(lower);
   }
   const auto fit = [&](double Vec::* c) {
-    const double m = mean.*c / (kHigh * kRound), f = floor.*c / (kHigh * kRound), level = std::clamp(4 * m - 6 * f, 0.0, std::max(2 * m, 0.0));
-    out[0].*c += 2 * m - level, out[1].*c += level, out[2].*c += below.*c / (kHigh * kRound);
+    const double m = mean.*c, f = floor.*c, level = std::clamp(4 * m - 6 * f, 0.0, std::max(2 * m, 0.0));
+    out[0].*c += 2 * m - level, out[1].*c += level, out[2].*c += below.*c;
   };
   fit(&Vec::x), fit(&Vec::y), fit(&Vec::z);
   return out;
@@ -939,10 +954,10 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   walk({s.start(way), way}, skylit_ && world_.sky_kept_off ? nearest : reach, [&](const Meeting& m, double& r) {
     const Body& b = world_.bodies[m.body];
     if (m.body == s.body && m.at <= own) return;
-    if (b.display_referred || own_grain(s, way, m)) return;
+    if (b.display_referred || !b.casts_shadows || own_grain(s, way, m)) return;
     const double o = opacity(b, m);
     if (o >= 1) nearest = std::min(nearest, m.at), r = filled_ ? std::min(m.at, reach) : 0;
-    else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
+    else if (o > 0) thin.push_back({m.at, o});
   });
   Around out;
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
@@ -984,7 +999,7 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
     return out;
   };
   const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
-  constexpr std::uint32_t kFew = 4, kMost = 10;
+  constexpr std::uint32_t kFew = 4, kMost = 16;  // of half a million no more is asked
   const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
   std::uint32_t times = 0;
   double often = 1 - on, below = often;  // of this many doublings, and of so many or fewer

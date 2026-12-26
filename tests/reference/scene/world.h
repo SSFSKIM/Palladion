@@ -224,6 +224,8 @@ struct SkyPicture {
   Vec seen(const Vec& d) const { return at(d, colors_); }
   Vec lights(const Vec& d) const { return at(d, capped_.empty() ? colors_ : capped_); }  // with its caps filled
   const Vec& mean() const { return mean_; }  // of what it lights with, over all directions
+  /// Of that the means over the half about `up`, over it times the sine of the height, and over the other half.
+  std::array<Vec, 3> halves(const Vec& up) const;
 
  private:
   Vec at(const Vec& d, const std::vector<float>& of) const;

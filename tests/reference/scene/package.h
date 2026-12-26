@@ -33,6 +33,9 @@ struct Reading {
   double traced_departure = 0;
   /// With Choices::all_light, the fills that the author stated, which are left out.
   std::vector<std::string> stated_fills;
+  /// The surfaces, by World::bodies' node, that shut in the camera at this instant: in a frame at one of whose instants one does so
+  /// it is seen from both sides at all of them (seen_within).
+  std::set<std::uint32_t> around_the_eye;
   /// Of the surfaces whose look the package's own code says: the types' names, the module that they are written against, and what
   /// of that module they use beyond what the page states, which this renderer then shares with what it judges.
   struct Shaders {
@@ -41,11 +44,14 @@ struct Reading {
   } shaders;
 };
 
+/// Has the surfaces of `around` seen from both sides, but for copies.
+void seen_within(World& world, const std::set<std::uint32_t>& around);
+
 struct Choices {
   std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
   int mirror_steps = 0;     // World::steps
-  Primaries primaries = Primaries::Srgb;  // World::primaries
+  Primaries primaries = Primaries::Rec2020;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
