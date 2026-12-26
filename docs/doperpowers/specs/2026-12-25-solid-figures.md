@@ -242,6 +242,21 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 **Where the structure caps what a film can show** (an audit of 2026-12-26 for the owner names the first three; none is a sample's gap, each opens a domain). These are the next records and not mends:
 
 1. A figure comes from files: a VRM, a Blender export, or a rig that a script writes as glTF first (`tools/figures/lamp.py`). A builder in Python (bones, a skin or parts that go with them, limbs, what hangs, faces if there are any) makes machines, creatures and puppets of a script's own without a file between. The record it fills is the one that both readers fill, so it is a third writer and changes nothing behind it.
+   How it is to be made (provisional, from a reading of what each consumer asks of a file):
+
+   ```python
+   crane = P.Figure.made("crane",
+       bones={"base": (0, 0, 0), "boom": ("base", (0, -.05, .5)), "stick": ("boom", (0, -.6, .9)), "hook": ("stick", (0, -1, .5))},   # each from its parent, at rest, in the scene's metres
+       parts={"base": P.Box(.6, .6, .3), "boom": [rod, plate], "hook": iron},      # any solid, light, text or group, where it is at rest; it goes with its bone
+       skins=[P.Skin(tube, along=("tail 1", "tail 2", "tail 3"))],                  # what bends: a mesh whose points go with the bones that they lie along
+       limbs={"hook": {"bones": ("boom", "stick", "hook")}}, body=..., eyes=..., places=..., own=..., hangs=...)   # the card's tables, by their names
+   ```
+
+   - A part is a solid of the script and stays one: it hangs from the bone's frame in the scene as what is added to `crane["hook"]` does today, with its material, glow, picture and lamp, and is animated as any other. So the renderer learns nothing new, and what a figure can be made of grows with all that the SDK can draw.
+   - What the engine and the rehearsal ask of a figure's file is little: a name, a key of what it is made of (for what is kept between runs), the bones, the skins, the card's tables, looks and pictures. That becomes a stated protocol, `FigureFile` one of its two makers. Parts are in it as rigid skins that the scene leaves out, for they say how thick a leg is, where the ground is under it, and what `strip` draws.
+   - `P.Skin` weighs points by where they lie along a chain, blended over a length at each joint: a tail, a sleeve, a trunk, a stuffed leg. Weights of one's own are taken as an array.
+   - The lamp of `tools/figures/lamp.py`, written so, is the check: the same bones, card and act, and the same places of all its parts.
+
 2. The card asks for `hips` and names a body as a person has it. What all figures share is a tree of bones, limbs with an end, what it looks with, what it stands on and what hangs; `hips`, `chest` and the face are one vocabulary over that. The engine under it knows limbs by any name already (`limbs.py`, `Limb.stands`), so the vocabulary can become a layer that a card may leave out.
 3. A walk is of pairs of legs. Of what goes some other way (three legs, wheels, wings, fins, a snake) only the path along the floor is there. The general thing is a way through the scene with a pace, and a gait as a function of how far one has come, which legs in pairs are one of.
 
