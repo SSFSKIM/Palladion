@@ -39,6 +39,7 @@
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
 #include "../src/guard_layer.h"
+#include "../src/one_entry.h"
 #include "../src/pools.h"
 #include "../src/structures.h"
 #include "../src/watchdog.h"
@@ -722,7 +723,7 @@ public:
     // which lasts as long as that and is written nowhere.
     void countKept(const KeptPipeline& k) { cacheOffered += k.offered(), cacheHeld += k.held(), cacheRefused += k.refused(); }
     // Times the module's creation, the pipeline's and the driver's own figure for it.
-    VkShaderModule timedModule(const ShaderModule& m);
+    VkShaderModule timedModule(std::span<const uint8_t> code);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
@@ -2161,18 +2162,24 @@ uint64_t nowNs() {
                         .count());
 }
 
-VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
+// What a pipeline of these entries is made of.
+std::vector<uint8_t> codeOf(const ShaderModule& m, std::span<const std::string_view> entries) {
+    std::vector<uint8_t> own = withEntries(m.spirv, entries);
+    return own.empty() ? m.spirv : own;
+}
+
+VkShaderModule shaderModule(VkDevice dev, std::span<const uint8_t> code) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    ci.codeSize = m.spirv.size();
-    ci.pCode = reinterpret_cast<const uint32_t*>(m.spirv.data());
+    ci.codeSize = code.size();
+    ci.pCode = reinterpret_cast<const uint32_t*>(code.data());
     VkShaderModule s = VK_NULL_HANDLE;
-    if (m.spirv.empty() || vkCreateShaderModule(dev, &ci, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (code.empty() || vkCreateShaderModule(dev, &ci, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
     return s;
 }
 
-VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
+VkShaderModule VkBackend::timedModule(std::span<const uint8_t> code) {
     const uint64_t t0 = nowNs();
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = shaderModule(dev, code);
     ++frontEnds, frontEndNs += nowNs() - t0;
     return sm;
 }
@@ -2225,7 +2232,8 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no compute entry '" + d.entry + "'";
         return nullptr;
     }
-    VkShaderModule sm = timedModule(m);
+    const std::vector<uint8_t> code = codeOf(m, std::array{std::string_view(d.entry)});
+    VkShaderModule sm = timedModule(code);
     if (!sm) {
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -2242,7 +2250,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.layout = layout;
     if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    const KeptPipeline kept(dev, cacheDir, m.spirv, "compute " + d.entry, cache);
+    const KeptPipeline kept(dev, cacheDir, code, "compute " + d.entry, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
@@ -2267,7 +2275,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': module '" + m.id + "' lacks its entry points";
         return nullptr;
     }
-    VkShaderModule sm = timedModule(m);
+    const std::array<std::string_view, 2> entries{d.vertex, d.fragment};
+    const std::vector<uint8_t> code = codeOf(m, std::span(entries).first(d.fragment.empty() ? 1 : 2));
+    VkShaderModule sm = timedModule(code);
     if (!sm) {
         error = "render pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -2351,7 +2361,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     for (const ColorTargetDesc& c : d.colors)
         what += " " + std::to_string(uint32_t(c.format)) + (c.blend ? " blend " : " over ") + std::to_string(uint32_t(c.src)) + " " +
                 std::to_string(uint32_t(c.dst)) + " " + std::to_string(c.writeMask);
-    const KeptPipeline kept(dev, cacheDir, m.spirv, what, cache);
+    const KeptPipeline kept(dev, cacheDir, code, what, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
