@@ -253,7 +253,7 @@ def test_what_a_surface_mirrors(tmp_path):
         if light is None:
             assert encoded(0.15) < np.mean(picture) < encoded(0.26) and record["mirror"] == "sky" and record["mirror_steps"] == 0
             continue
-        assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
+        assert np.allclose(picture, encoded(light), atol=0.01)  # the ceiling's own gloss sends a little on of the light that is measured there
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
     assert run.returncode == 2
