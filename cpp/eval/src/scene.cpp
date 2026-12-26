@@ -479,6 +479,7 @@ class Preparer {
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool bend(std::uint32_t i, const std::string& name);
+  bool bend_drawn(const Graph& bend, const std::string& name, std::uint32_t i);
   bool rig(std::uint32_t i);
   bool skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads);
   const OpenedSkin* opened_skin(std::uint32_t i, const S::SkinnedMesh& s);  // null: refused
@@ -2486,6 +2487,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
     if (const S::ColorBy* c = of.color_by(); c && c->value() <= S::SurfaceValue::Z) all.resize(4), all[3] = all[std::size_t(c->value())];
     std::vector<std::uint32_t> to;
     const Graph then = extract(e_.graph, facts_, bent, e_.container->resources, to, k.leaves, values, kernel.contents);
+    if (!bend_drawn(then, name, i)) return false;
     kernel = joined(std::move(kernel), then, std::span(all).first(3), to);
     std::copy_n(to.begin(), 3, all.begin());
   }
@@ -2545,6 +2547,14 @@ bool Preparer::bend(std::uint32_t i, const std::string& name) {
   return e_.nodes[i].bend != nullptr;
 }
 
+/// Whether what a bend is worked out from can be, at each point.
+bool Preparer::bend_drawn(const Graph& bend, const std::string& name, std::uint32_t i) {
+  for (const ExprNode& e : bend.nodes)
+    if (e.op == ExprOp::Field || e.op == ExprOp::ScaleColor)
+      return unsupported(name + ": its bend reads a " + (e.op == ExprOp::Field ? "field at a place" : "ColorScale at a value") + " that differs over the surface, which is not drawn yet", std::int32_t(i));
+  return true;
+}
+
 bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
   NodePrep& p = e_.nodes[i];
   const std::string name = node_name(i);
@@ -2598,8 +2608,7 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
     std::vector<std::uint32_t> renumbered, values;
     KernelInfo& k = p.bend_kernel;
     const Graph kernel = extract(e_.graph, facts_, to, e_.container->resources, renumbered, k.leaves, values);
-    if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
-      return unsupported(name + ": its bend reads a field at a place that differs over the surface, which is not drawn yet", std::int32_t(i));
+    if (!bend_drawn(kernel, name, i)) return false;
     std::vector<std::uint8_t> bytes = serialize(kernel);
     if (!values.empty() && !(k.values = compile(values, 0, [&] { return name + "'s bend, the tables it reads"; }, std::int32_t(i)))) return false;
     k.hash = ir::blake3(bytes);
