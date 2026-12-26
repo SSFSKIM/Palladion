@@ -61,6 +61,15 @@ double far_from(const Vec& p, const Triangle& t) {
   }
   return over ? std::fabs(dot(p - t.a, n)) / length(n) : nearest;
 }
+
+Vec any_way(std::minstd_rand& luck) {
+  std::uniform_real_distribution<double> any(-1, 1);
+  Vec along;
+  do along = {any(luck), any(luck), any(luck)};
+  while (!(dot(along, along) > .01) || dot(along, along) > 1);
+  return unit(along);
+}
+constexpr const char* kOpen = "a body whose surfaces are not closed";
 }  // namespace
 
 Skin::Boxes::Boxes(std::vector<Triangle> of) : triangles(std::move(of)) {
@@ -95,6 +104,7 @@ void Skin::Boxes::part(std::size_t at, std::uint32_t first, std::uint32_t last) 
 Skin::Skin(std::vector<Triangle> triangles, int threads) : tree_(triangles), all_(std::move(triangles)) {
   if (all_.triangles.empty()) return;
   flush_ = kFlush * length(tree_.high() - tree_.low());
+  closed();
   constexpr std::size_t kEach = 256;
   std::map<std::size_t, std::vector<Triangle>> parts;  // by where they begin: the same whoever comes first
   std::atomic<std::size_t> next = 0;
@@ -123,22 +133,39 @@ Skin::Skin(std::vector<Triangle> triangles, int threads) : tree_(triangles), all
   skin_ = Boxes(std::move(skin));
 }
 
+int Skin::winds(const Vec& p, const Vec& along) const {
+  const Frame beside(along);
+  int winds = 0;  // far away it winds around nothing
+  tree_.walk({p, along}, std::numeric_limits<double>::infinity(), [&](const Meeting& m, double&) { winds -= passed(m, along, beside); });
+  return winds;
+}
+
+/// Around any place what is closed winds as often by one way as by another. Next to no ray goes through a crack, and many go
+/// through a face that is missing. No edges are matched: a side and its cap are closed though their corners lie apart.
+void Skin::closed() const {
+  constexpr int kPlaces = 512, kWays = 8, kAstray = kPlaces * kWays / 500;
+  // A little about them too: beside a flat sheet, which has no places within its box.
+  const Vec wide = (tree_.high() - tree_.low()), more = Vec{1, 1, 1} * (1e-3 * length(wide)), low = tree_.low() - more, size = wide + more * 2;
+  std::minstd_rand luck(11);
+  std::uniform_real_distribution<double> any(0, 1);
+  int astray = 0;
+  for (int k = 0; k < kPlaces; ++k) {
+    const double x = any(luck), y = any(luck), z = any(luck);
+    std::map<int, int> said;
+    int most = 0;
+    for (int way = 0; way < kWays; ++way) most = std::max(most, ++said[winds(low + size * Vec{x, y, z}, any_way(luck))]);
+    astray += kWays - most;
+  }
+  if (astray > kAstray) throw std::runtime_error(kOpen);
+}
+
 int Skin::winds(const Vec& p) const {
   // Any way tells; one through an edge that rounding has opened doesn't, so that two have to agree.
   std::minstd_rand luck(7);
-  std::uniform_real_distribution<double> any(-1, 1);
   std::map<int, int> said;
-  for (int k = 0; k < 15; ++k) {
-    Vec along;
-    do along = {any(luck), any(luck), any(luck)};
-    while (!(dot(along, along) > .01) || dot(along, along) > 1);
-    along = unit(along);
-    const Frame beside(along);
-    int winds = 0;  // far away it winds around nothing
-    tree_.walk({p, along}, std::numeric_limits<double>::infinity(), [&](const Meeting& m, double&) { winds -= passed(m, along, beside); });
-    if (++said[winds] == 2) return winds;
-  }
-  throw std::runtime_error("a body whose surfaces are not closed");
+  for (int k = 0; k < 15; ++k)
+    if (const int times = winds(p, any_way(luck)); ++said[times] == 2) return times;
+  throw std::runtime_error(kOpen);
 }
 
 /// Adds what of `t` is skin.
@@ -174,10 +201,17 @@ void Skin::cut(const Triangle& t, std::vector<Triangle>& out) const {
       const Vec* corner[3] = {&o.a, &o.b, &o.c};
       double over[3];
       for (int c = 0; c < 3; ++c) over[c] = dot(*corner[c] - t.a, up);
-      if (std::max({std::fabs(over[0]), std::fabs(over[1]), std::fabs(over[2])}) <= flush_) {  // flush with it, or itself
-        for (int c = 0; c < 3; ++c) add({flat(*corner[c]), flat(*corner[(c + 1) % 3])});
-        continue;
+      // What of it is flush with the plane: all of it, as of itself, a part, as of one that rises slowly, or next to nothing.
+      Flat near[6];
+      int sides = 0;
+      for (int c = 0; c < 3; ++c) {
+        const double a = over[c], b = over[(c + 1) % 3], first = a < b ? -flush_ : flush_;
+        if (std::fabs(a) <= flush_) near[sides++] = flat(*corner[c]);
+        for (const double limit : {first, -first})
+          if ((a < limit && b > limit) || (a > limit && b < limit)) near[sides++] = flat(*corner[c] + (*corner[(c + 1) % 3] - *corner[c]) * ((a - limit) / (a - b)));
       }
+      for (int k = 0; k < sides; ++k) add({near[k], near[(k + 1) % sides]});
+      if (std::max({std::fabs(over[0]), std::fabs(over[1]), std::fabs(over[2])}) <= flush_) continue;
       Flat met[4];
       int count = 0;
       for (int c = 0; c < 3; ++c) {

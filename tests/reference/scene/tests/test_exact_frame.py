@@ -816,17 +816,23 @@ scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevati
 scene.wait(1)
 P.run(scene)
 """
-    def drawn(name, scene):
+    def drawn(name, scene, refused=None):
         (tmp_path / name).mkdir()
         (tmp_path / name / "ground.slang").write_text((tmp_path / "ground.slang").read_text())
         out = tmp_path / name / "out"
         run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
                              capture_output=True, text=True)
+        if refused:
+            assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
+            return None
         assert run.returncode == 0, run.stderr
         return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
 
     picture, lit = drawn("all", scene), 2 / math.pi / 1.2
     alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit, rind,", "scene.add(ball,"))  # nothing beside it wears a shader
+    # Said to be closed, and without one of its sides: how deep a place lies in it, nobody can say.
+    drawn("open", scene.replace("rind = P.Box(0.3, 0.2, 0.3, ", "rind = P.Mesh([(-.2, -.2, -.2), (.2, -.2, -.2), (0, .2, -.2), (0, 0, .2)], [(0, 2, 1), (0, 1, 3), (1, 2, 3)], closed=True, key='bowl', "),
+          refused=("bowl", "a body whose surfaces are not closed"))
     half = float(encoded(np.array(0.5 * lit)))
     full = float(encoded(np.array(lit)))
     shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says
@@ -1111,5 +1117,12 @@ def test_the_finish(tmp_path):
         (both / name).write_bytes(data if name == "about.txt" else data + parts[1][name])
     subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
+    # Parts whose numbers mean something else, by their form's number, are not finished.
+    said = (both / "about.txt").read_text()
+    for other, why in ((said.replace("parts 2", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
+        (both / "about.txt").write_text(other)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True, text=True)
+        assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
+    (both / "about.txt").write_text(said)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
