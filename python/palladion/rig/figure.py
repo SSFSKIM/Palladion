@@ -610,7 +610,7 @@ class Rig(Sees):
             (x, y), a, b = self.skeleton.bone(at), placed[self.skeleton.parent[at]], placed[at]
             dx, dy = b.x - a.x, b.y - a.y
             bow = None
-            if isinstance(way.first, Added) and self._trunk.names[-1][1] == "bow":
+            if isinstance(way.first, Added) and self._trunk.bows:
                 b = self._goes_by[-1].node
                 bow = (b.read("value", 0), b.read("value", 1)), lambda places: self._trunk.weights(places)[:, -1]
             falls.fall(base, X.arctan2(x * dy - y * dx, x * dx + y * dy), a.y, placed, ground, stage, write, bow)
@@ -623,7 +623,7 @@ class Rig(Sees):
         if not hands:
             return 0.0
         feet = [placed[leg[2]] for leg in self.limbs.legs]
-        low, high = (placed[c.on] for c in (self._trunk.pairs[n] for n in (next(iter(self._trunk.pairs)), [*self._trunk.pairs][-1])))
+        low, high = (placed[j] for j in self._trunk.bows)
         middle, stands, floor = (low.x + high.x) / 2, sum(f.x for f in feet) / len(feet), sum(f.y for f in feet) / len(feet)
         apart = abs(feet[0].x - feet[-1].x) / 2 + (self._sole or sole_of(self.limbs.leg)).ball
         off = middle - stands
@@ -637,9 +637,9 @@ class Rig(Sees):
         """How far the middle of its body goes out of the line from its hips to its shoulders: down and out where its hands carry it, as anything does that hangs
         between two holds, and back where it is pressed together."""
         t = self._trunk
-        if not self.gives or ("", "bow") not in t.names or not self._stands_on():
+        if not self.gives or not t.bows or not self._stands_on():
             return 0.0, 0.0
-        low, high = (placed[t.pairs[n].on] for n in ([*t.pairs][0], [*t.pairs][-1]))
+        low, high = (placed[j] for j in t.bows)
         x, y = high.x - low.x, high.y - low.y
         much = self._carried(moves, placed)
         if self.skeleton.profile and self.limbs.back and (back := [v for j in self.skeleton.find(self.limbs.back) if (v := moves.stretch.get(j)) is not None]):
@@ -1006,7 +1006,7 @@ class _Takes:
     def and_(self, more: "_Takes") -> "_Takes":
         return _Takes(tuple(map(max, self.drawn, more.drawn)), tuple(map(max, self.hose, more.hose)), max(self.past, more.past), self.bends,
                       tuple(tuple(map(max, a, b)) for a, b in zip(self.edges, more.edges)), self.names,
-                      more.hem if self.hem is None else self.hem.and_(more.hem, (more.pinned or self.pinned).rise), more.pinned or self.pinned, min(self.low, more.low), max(self.first, more.first))
+                      more.hem if self.hem is None else self.hem.and_(more.hem), more.pinned or self.pinned, min(self.low, more.low), max(self.first, more.first))
 
 
 def _poses(way) -> list[np.ndarray]:

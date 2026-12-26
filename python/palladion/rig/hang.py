@@ -57,6 +57,8 @@ FOLDS = .35
 PAST = 1.2
 #: How many heights its edges are looked up at.
 HEIGHTS, ROUND = 24, 3
+#: And how many of what lies above the joint what is drawn is told by.
+STEPS = 8
 
 
 @dataclass(frozen=True)
@@ -89,11 +91,12 @@ class Hang:
 
 
 class Hem(NamedTuple):
-    """What of the drawings on a chain lies past the joint: how far down, and its two edges at even heights from where it begins to there, as they were drawn."""
+    """What of the drawings on a chain lies past the joint: how far down, and how far to its two sides they reach at even heights from `rise` above it
+    downwards, as they were drawn. That of several is the same in whatever order they come."""
 
     deep: float
-    left: tuple[float, ...]
-    right: tuple[float, ...]
+    rise: float
+    out: tuple[tuple[float, ...], tuple[float, ...]]  # at each height to the left and to the right, -inf where nothing is drawn
 
     @staticmethod
     def of(outlines: Sequence[np.ndarray], at: Sequence[float], rise: float) -> "Hem | None":
@@ -102,34 +105,38 @@ class Hem(NamedTuple):
         deep = float(-p[:, 1].min(initial=0.0))
         if deep <= 0:
             return None
-        h = (rise - p[:, 1]) / (rise + deep) * (HEIGHTS - 1)
-        k, edges = np.clip(np.rint(h).astype(int), 0, HEIGHTS - 1), []
-        for side in (-1, 1):
-            far = np.full(HEIGHTS, -np.inf)
-            on = h > -.5
-            np.maximum.at(far, k[on], side * p[on, 0])
-            known = np.flatnonzero(np.isfinite(far))
-            far = np.interp(np.arange(HEIGHTS), known, far[known])
+        k = np.rint((rise - p[:, 1]) / rise * STEPS).astype(int)
+        far = np.full((2, k.max() + 1), -np.inf)
+        for row, side in zip(far, (-1, 1)):
+            np.maximum.at(row, k[k >= 0], side * p[k >= 0, 0])
+        return Hem(deep, rise, tuple(map(tuple, far.tolist())))
+
+    def and_(self, more: "Hem | None") -> "Hem":
+        if more is None:
+            return self
+        n = max(len(self.out[0]), len(more.out[0]))
+        both = [[np.pad(row, (0, n - len(row)), constant_values=-np.inf) for row in h.out] for h in (self, more)]
+        return Hem(max(self.deep, more.deep), self.rise, tuple(map(tuple, np.maximum(*both).tolist())))
+
+    def edges(self) -> tuple[np.ndarray, np.ndarray]:
+        """Its left and its right edge at even heights from the top to the hem, straight on where nothing is drawn."""
+        out, to = [], np.linspace(0, STEPS * (1 + self.deep / self.rise), HEIGHTS)
+        for side, row in zip((-1, 1), np.array(self.out)):
+            known = np.flatnonzero(np.isfinite(row))
+            far = np.interp(to, known, row[known])
             for _ in range(3):  # a notch or a pocket is no edge
                 far = np.maximum(far, np.convolve(np.pad(far, 1, mode="edge"), (.25, .5, .25), "valid"))
             far[-ROUND:] = np.maximum(far[-ROUND:], far[-ROUND - 1])  # nor is the round corner of a hem
-            edges.append(tuple((side * far).tolist()))
-        return Hem(deep, *edges)
-
-    def and_(self, more: "Hem | None", rise: float) -> "Hem":
-        if more is None:
-            return self
-        deep = max(self.deep, more.deep)
-        to = np.linspace(-rise, deep, HEIGHTS)
-        had = [[np.interp(to, np.linspace(-rise, e.deep, HEIGHTS), v) for v in (e.left, e.right)] for e in (self, more)]
-        return Hem(deep, tuple(np.minimum(had[0][0], had[1][0]).tolist()), tuple(np.maximum(had[0][1], had[1][1]).tolist()))
+            out.append(side * far)
+        return out[0], out[1]
 
     def does(self, more: "Hem | None") -> bool:
         """Whether threads along its edges do for what else lies there."""
         if more is None:
             return True
-        wide = max(b - a for a, b in zip(self.left, self.right))
-        return more.deep <= 1.02 * self.deep and more.left[-1] >= self.left[-1] - .1 * wide and more.right[-1] <= self.right[-1] + .1 * wide
+        (a, b), (c, d) = self.edges(), self.and_(more).edges()
+        wide = .05 * (b - a).max()
+        return more.deep <= 1.02 * self.deep and (c >= a - wide).all() and (d <= b + wide).all()
 
 
 class Threads:
@@ -139,9 +146,9 @@ class Threads:
 
     def __init__(self, at: Sequence[float], rise: float, hem: Hem, knee: float | None):
         self.at, self.hem, self.knee, self._from = np.array(tuple(at)[:2], float), hem, knee, float(rise)
-        self._heights = np.linspace(-self._from, hem.deep, HEIGHTS)
+        self._heights, self._sides = np.linspace(-self._from, hem.deep, HEIGHTS), hem.edges()
         up = -np.linspace(*LEAVES, 25) * self._from  # from the joint upwards
-        wide = np.interp(up, self._heights, np.subtract(hem.right, hem.left))
+        wide = np.interp(up, self._heights, self._sides[1] - self._sides[0])
         rise = -float(up[np.argmax(wide <= WIDER * wide.min())])
         # One of the places on the threads is at the joint: what lies there goes as the body does.
         over = min(max(round(PLACES * rise / (rise + hem.deep)), 1), int(PLACES * (most := LEAVES[1] * self._from) / (most + hem.deep)) or 1, PLACES - 2)
@@ -160,7 +167,7 @@ class Threads:
     def _edges(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Where the drawing's two edges are at shares of the way down."""
         h = np.clip(q, 0, 1) * self.long - self.rise
-        return tuple(self.at[0] + _through(self._heights, np.array(e), h)[0] for e in (self.hem.left, self.hem.right))
+        return tuple(self.at[0] + _through(self._heights, e, h)[0] for e in self._sides)
 
     def _down(self, q: np.ndarray) -> np.ndarray:
         """How much of what each place on a thread does a height takes: a smooth way through them that sets out from nothing, and goes on straight below."""

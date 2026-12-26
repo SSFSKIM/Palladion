@@ -93,7 +93,10 @@ class Trunk:
         sides = [SIDES[self.near]] if s.profile else [*SIDES]
         first = next(iter(self.pairs))
         self.names = tuple((n, what) for n in self.pairs for what in (*sides, *(["middle"] if not s.profile else ["wider"] if n != first else [])))
-        if len(self.pairs) > 1:
+        #: The two joints of the back between which it bows, and how high they are: the ones that carry its limbs, or where one pair is alone the back's own next to it.
+        self.bows = self._bent_between([c.on for c in self.pairs.values()], limbs)
+        if self.bows:
+            self._ends = self._high[[0, -1]] if len(self.pairs) > 1 else np.array([(np.array(s.rest[j]) - self._first) @ self.up for j in self.bows])
             self.names += (("", "bow"),)
         #: What else hangs from the body, and is no joint of its back: how much of each pair's way it goes.
         self._riders = {}
@@ -109,6 +112,16 @@ class Trunk:
             return None
         out = cls(of)
         return None if abs(out.up[0]) > .7 else out
+
+    def _bent_between(self, on: list[str], limbs) -> tuple[str, str] | None:
+        if len(on) > 1:
+            return on[0], on[-1]
+        s = self.of
+        above = next((n for n in s.order if s.parent[n] == on[0] and n not in limbs), None)
+        for low, high in ((s.parent[on[0]], on[0]), (on[0], above)):
+            if low and high and (np.array(s.rest[high]) - s.rest[low]) @ self.up > .5 * next(iter(self.pairs.values())).wide:
+                return low, high
+        return None
 
     def _told(self, points) -> tuple[np.ndarray, np.ndarray]:
         """Of points: how high along the body, and how far across it from the line of its limbs' joints."""
@@ -146,7 +159,7 @@ class Trunk:
             left, right = (1 - _falls(side * x / c.wide, *FACE) for side in (c.side, -c.side))
             columns += [high[:, k] * left, high[:, k] * right, high[:, k] * (1 - left - right)]
         if ("", "bow") in self.names:
-            u = np.clip((h - self._high[0]) / (self._high[-1] - self._high[0]), 0, 1)
+            u = np.clip((h - self._ends[0]) / (self._ends[1] - self._ends[0]), 0, 1)
             columns.append((4 * u * (1 - u)) ** 2)
         return np.stack(columns, axis=1)
 
@@ -193,7 +206,7 @@ class Trunk:
                         m[i] = np.array(way) * c.wide if what in SIDES else (FRONT * .6, 0.0) if what == "wider" else (DEEP * way[0] * c.wide, 0.0)
                 out.append(m)
         if ("", "bow") in self.names:
-            out += [np.eye(len(self))[-1][:, None] * (way * BOWS * (self._high[-1] - self._high[0]) * self.across) for way in (1, -1)]
+            out += [np.eye(len(self))[-1][:, None] * (way * BOWS * (self._ends[1] - self._ends[0]) * self.across) for way in (1, -1)]
         return out
 
 
