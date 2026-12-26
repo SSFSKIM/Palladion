@@ -30,7 +30,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 from palladion.rig.points import Place
-from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
+from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, changes, cuts, lying, ride
 
 from . import form as F
 from . import lamp as _lamp
@@ -935,7 +935,8 @@ def _cast(core, nodes: list) -> None:
     painted, same, made = _painted(core.root) if drawings else {}, {}, {}
 
     def of_one(body: Body) -> Body:
-        """The first there was of the bodies that are the same shapes: what stands before several drawings is had once."""
+        """The first there was of the bodies that are the same shapes: what stands before several drawings is had once. How large one is in the scene
+        is of when it was lit, and is asked of its own."""
         return body if body.thing is None else same.setdefault((body.thing, body.throws, tuple((id(p.node), p.place) for p in body.placed)), body)
 
     for parts in drawings.values():
@@ -945,13 +946,13 @@ def _cast(core, nodes: list) -> None:
         lit = {id(node) for node, _ in parts}
         every = [*parts, *(o for o in parts[0][1].others if id(o[0]) in painted and id(o[0]) not in lit)]
         every.sort(key=lambda p: painted[id(p[0])])
-        stands: dict = {}  # for what throws as one, the largest shape there is of it
+        stands: dict = {}  # for what throws as one, the largest shape there is of it, and how large it is in the scene as all others are here
         order: dict = {}
         for node, on in every:
             order.setdefault(id(on.body), []).append(on.k)
             if (body := of_one(on.body)).thing is not None and body.sizes[on.k] > stands.get(body, (-1, None))[0]:
-                stands[body] = body.sizes[on.k], node
-        least = F.NONE * max((_thickest(body.limb) * body.scale for body in stands), default=0)
+                stands[body] = body.sizes[on.k], node, on.body.scale
+        least = F.NONE * max((_thickest(body.limb) * scale for body, (_, _, scale) in stands.items()), default=0)
         thrown: list[_Thrown] = []  # by what has been met so far, from the front
         for node, on in reversed(every):
             body, k, inner = of_one(on.body), on.k, _paint._inverse(on.now(node))
@@ -961,7 +962,7 @@ def _cast(core, nodes: list) -> None:
             others = [t for t in thrown if t.of != of and not _in_turn(t.turns, body.turns)] if id(node) in lit else []
             most = SHADOW_REACH * max((t.thick for t in others), default=0)
             if others := [t for t in others if t.goes is not goes or _near(box, t.box, (most / t.thick + 1) * t.beside)]:
-                paint, reach = node.fill_paint.node, SHADOW_REACH * max(t.thick for t in others) / body.scale * size
+                paint, reach = node.fill_paint.node, SHADOW_REACH * max(t.thick for t in others) / on.body.scale * size
                 paint.casters = tuple(t.caster(lies=body.thing is not None or t.of[0] != id(body)) for t in others)
                 paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
                 if on.form is None and any(c.lies for c in paint.casters):
@@ -973,7 +974,7 @@ def _cast(core, nodes: list) -> None:
                 for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
                     light.shadowed = on.said.shadow.value
             ways = [] if not body.drawn else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
-            if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
+            if (thick := _thickest(ways) * on.body.scale) > (0 if body.thing is None else least):
                 all_of = body.lines[k] if body.thing is None else [line for lines, _ in body.outlines for line in lines]
                 thrown.append(_Thrown(of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick,
                                       goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
@@ -1003,7 +1004,7 @@ def _goes_with(node) -> tuple:
     from palladion.mobject.frame import linear_of
 
     m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    if isinstance(node, Path) and isinstance(node.points, tuple):
+    if changes(node):
         return node, m
     while node is not None:
         if any(node.clips(p) or any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES) or any(node.base("skew")):
