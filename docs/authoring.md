@@ -382,6 +382,31 @@ P.run(scene)
 - Drawings at a distance and 3D solids do not share a scene yet.
 - **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them, and a drawing that lies in the world by `P.InWorld` takes no blur either. Put a picture that is soft already behind them, on a thin wall: `P.Box(16, .1, 9, color=P.ImagePaint("soft.png"))`.
 
+## A shot of a few seconds
+
+The other sections say how a thing is written. This one is about how a shot is made, in 3D above all: some seconds of film and not a lesson. Read two of eight seconds before you begin: in [`examples/found`](../examples/found/scene.py) the camera draws back from one small thing until there are many, in [`examples/noon`](../examples/noon/scene.py) it stands still and nothing but the light moves. What happens stands together in a few lines, here those of the first:
+
+```python
+# 1 s close; the camera draws back and the mist opens; at 5 s it is seen; then the two look at each other, and are not alone
+far = P.stops({-1: 3, .9: 3.3, 5.6: 56, 9: 50}, ratio=True)
+view.set(distance=far, look_at=(0, 0, .5 + .09*far), azimuth=P.stops({-1: -112, 9: -72})*P.DEGREES)
+mist = P.Haze(half_at=P.stops({1: 7, 4.8: 75}, ratio=True))
+giant = robot(26, nod=P.stops({4.6: 0, 6.2: .42}), shine=P.stops({5: 0, 5.5: 1.5}))
+```
+
+- **Decide what the last frame shows, and let every second go there.** Eight seconds hold one event: something is seen, it changes, and the change shows what it was. If nothing new comes after the event, end there, or keep something coming: another thing that wakes, light that moves on, a slow push of the camera (2 to 4 % of the distance a second).
+- **Write it as seconds and values.** `P.stops({second: value, ...})` goes smoothly through them and never swings past one. Anything that takes a value takes it: a place, an angle, a lamp's strength, the mist. `ratio=True` goes by equal factors, as a distance and a size should. Stops before the first second and after the last one let a shot begin and end in motion, as here from -1 to 9. `time=X.time() - row.late` has each of many do it a little later.
+- **One thing is brightest, or stands dark against the brightest.** Shrink the picture to a stamp. If the subject isn't the first thing you see there, change the light and not the subject.
+- **One lamp does the work.** Give the main light about five times what all the others give together. From the side it shows form; from behind it shows edges, fur, leaves, glass and mist; from the camera it shows nothing. A lit scene that states no lamp has such a light: a warm main lamp from the camera's left, a cool one behind on the right and a little from all round. `P.Scene(light="evening")` is a low orange sun under a blue sky, `"backlit"` a sun behind, `"night"` a moon and a small warm lamp. The first lamp that you state takes the place of them all.
+- **The light may be all that moves.** A lamp's `direction`, its place and its strength take stops as anything does: a sun climbs, one lamp goes out as another comes up. Let it find things on its way, each brighter than the one before, in `examples/noon` a wall, a bucket, the water, and keep the last of them dark until then.
+- **The subject stands in the same air as what is behind it.** The main lamp comes from where the sky is brightest and has the sky's colour there. A sky that you draw on a ball or a wall lights nothing: give it lamps that agree with it, or let one picture do both (`P.Scene(sky=)`).
+- **Warm against cold.** Light from within, a window, a lantern, a fire, tells most where the light outside is of the other colour and dimmer. Keep the parts within it apart, dark iron on bright copper, or everything there glows alike and the thing the shot is about can't be read.
+- **Near, middle, far.** As soon as a shot is deeper than about five times its subject, a `P.Haze` in the sky's colour takes the far things' contrast away and says how large they are. It hides the sky as well: over a sky with clouds in it, give the haze a `floor` and a `height`.
+- **A face** wants the main lamp 45 degrees from where the face looks, on the camera's side, 30 to 35 high, and a small bright reflection in each eye.
+- **Keep the many quiet.** Two hundred equal things of one brightness are noise. Let them differ in light and distance, let most lie in shade or mist, and light the few that matter.
+- **A camera takes its time:** 1.5 to 2 s for each time the view grows 2.7 times wider, so about 5 s for twenty times, and half of that only as a jolt; a turn of 5 to 20 degrees a second. As it draws back, move what it looks at by the distance (`.5 + .09*far` above), or the subject leaves the picture on the way. Not every shot draws back: another goes in, follows, or stands still. Take the form from your event and not from the examples.
+- **Look at it move.** `--strip 180-300` goes through the fastest second, another through the last two, and `--strip 236-243` shows eight neighbouring frames where the picture changes most. What jumps, stops dead or holds still too long is seen there and in no still. Look first at what flies past something that stands: things that go through each other are the fault that authors miss most. Give what flies a way round, or let it wait until the other is gone.
+
 ## A scene in 3D
 
 Give a scene a solid, a surface or axes in space and it is seen in 3D, lit, from a camera that stands above and to one side. Heights are z (`P.OUT`), x runs to the right and y away. Here discs fill the solid that a curve sweeps about an axis:
