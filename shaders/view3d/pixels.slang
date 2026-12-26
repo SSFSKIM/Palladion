@@ -226,20 +226,6 @@ void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane
     visit(int2(p), p.x < width && p.y >= (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
 
-// Same chunk and cost, one dispatch, of whole rows from firstRow to width. Only small group limits need another
-// iteration.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const uint width = gScene.step[0].size.x, stride = 8u * gScene.step[0].size.z;
-    for (uint y = 8u * gid.y + gRes.firstRow; y < gRes.width; y += stride)
-        for (uint x = 8u * gid.x; x < width; x += stride) {
-            const uint2 p = uint2(x, y) + at.xy;
-            visit(int2(p), p.x < width && p.y < gRes.width, lane);
-            GroupMemoryBarrierWithGroupSync();
-        }
-}
-
 #ifdef VIEW_CARDS
 // Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.
 [shader("compute")]
