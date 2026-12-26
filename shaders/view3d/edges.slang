@@ -16,7 +16,8 @@ struct Edges {
     EdgeList* pixels;
     uint* triangles;      // of each tile the EdgePlanes, and then which of them touch each pixel
     EdgeParts* parts;
-    uint2 from, to;       // the pixels that the view has
+    uint from, to;        // the pixels that the view has: x, and y in the high half
+    uint2 films;          // the films' texture (see_through.slang), or all ones
     uint* store;          // the samples of the pixels that have a record: sixteen words from 16 (edge - 1) on
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
@@ -34,7 +35,7 @@ EdgePlane* planes() { return (EdgePlane*)g.triangles; }
 static const uint kTouches = 16u;  // in the place of a plane
 int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % across, tile / across) * 8; }
 #include "surfaces.slang"  // octahedral
-bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
+bool has(int2 p) { return all(p >= int2(g.from & 0xffffu, g.from >> 16u)) && all(p < int2(g.to & 0xffffu, g.to >> 16u)); }
 
 static const float kKey = 0.97;   // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface
 static const float kReach = 1.5;  // to so many pixels' sides

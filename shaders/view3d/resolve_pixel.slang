@@ -114,13 +114,16 @@ void overItsOwn(inout float3 s, inout float sent, float4 ow, float4 now) {
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
-// A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
-// front stays unnamed where no layer is: its entity is stored already.
+#include "area_record.slang"
+#define VIEW_AREAS  // whose pixels may be stored by area
+uint4* recordAt(uint edge) { return (uint4*)(gRes.store + 16u * ((edge & ~kByArea) - 1u)); }
+// A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. For s = 4 what no sample
+// sees of a pixel by area. The front stays unnamed where no layer is: its entity is stored already.
 uint4 endSample(inout Acc acc, int2 p, uint s) {
     const uint edge = gRes.outEdge.Load(p);
     float4 ow, l;
     if (edge != 0u) {
-        uint* w = gRes.store + 16u * (edge - 1u) + 4u * s;
+        uint* w = gRes.store + 16u * ((edge & ~kByArea) - 1u) + 4u * s;
         ow = float4(unpackHalf2(w[0]), unpackHalf2(w[1]));
         l = float4(unpackHalf2(w[2]), unpackHalf2(w[3]));
     } else {
@@ -161,46 +164,48 @@ void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, b
         ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
 }
 
-#if defined(VIEW_IDS) && !defined(VIEW_GLASS)
-// Of a pixel whose opaque surfaces are stored by their areas (edges_store.slang) what the layers before them leave of that: the areas' mean is seen
-// through the layers as the samples' is, where they let as much through at each. Where they don't, a layer ends in the pixel, and what lies behind
-// it the samples tell. False: it is as the samples have it.
-bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout float4 ow, inout float3 sm) {
-    uint4* had = (uint4*)(gRes.store + 16u * (edge - 1u));
-    if ((had[3].w >> 16 & ~7u) != (0xc800u | 8u)) return false;  // place_picture.slang's kGapMark, by area
-    if (any(abs(left - left.x) > 1.0 / 512.0)) return false;
-    float4 own_ow = float4(0), new_ow = float4(0);
-    float3 own_s = float3(0), new_s = float3(0);
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
-        const uint4 h = had[j], n = words[j];
-        own_ow += 0.25 * float4(unpackHalf2(h.x), unpackHalf2(h.y)), own_s += 0.25 * float3(unpackHalf2(h.z), unpackHalf2(h.w).x);
-        new_ow += 0.25 * float4(unpackHalf2(n.x), unpackHalf2(n.y)), new_s += 0.25 * float3(unpackHalf2(n.z), unpackHalf2(n.w).x);
+#ifdef VIEW_AREAS
+// The same of a pixel by area, whose lights end as these (edges_store.slang has stored it, and what it shows beside its mean light is
+// no longer so).
+void storeAreas(uint4 words[4], uint4 fifth, uint edge, int2 p, uint front) {
+    uint4* record = recordAt(edge);
+    const AreaShares its = areaShares(record);
+    float4 ow = float4(0);
+    float3 sm = float3(0);
+    float sent = 0.0, all = 0.0;
+    uint4 first = uint4(0);
+    bool differ = false;
+    [ForceUnroll] for (uint k = 0; k < 5; ++k) {
+        uint4 w = fifth;
+        float share = its.fifth;
+        if (k < 4u) w = words[min(k, 3u)], share = its.own[min(k, 3u)];
+        if (!(share > 0.0)) continue;
+        if (all == 0.0) first = w;
+        differ = differ || any(w != first);
+        const float2 last = unpackHalf2(w.w);
+        ow += share * float4(unpackHalf2(w.x), unpackHalf2(w.y)), sm += share * float3(unpackHalf2(w.z), last.x), sent += share * last.y;
+        all += share;
     }
-    ow = roundHalf4(max(new_ow + left.x * (gRes.outOW.Load(p) - own_ow), 0.0));
-    sm = roundHalf3(max(new_s + left.x * (gRes.outS.Load(p).rgb - own_s), 0.0));
-    // And as much of what they show beside its picture.
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
-        const uint gap = had[j].w & 0xffff0000u;
-        words[j].w = (words[j].w & 0xffffu) | (j == 3u ? gap : 0x80000000u | packHalf2(0.0, left.x * unpackHalf2(gap & 0x7fff0000u).y));
+    if (differ) {
+        [ForceUnroll] for (uint k = 0; k < 4; ++k) record[k] = words[k];
+        record[kAreaFifth] = fifth;
+        record[kAreaShares].z &= ~kHasGap;
+        ow = roundHalf4(ow / all), sm = roundHalf3(sm / all), sent /= all;
+    } else {
+        const float2 last = unpackHalf2(first.w);
+        ow = float4(unpackHalf2(first.x), unpackHalf2(first.y)), sm = float3(unpackHalf2(first.z), last.x), sent = last.y;
     }
-    return true;
+    storeEnd(p, ow, sm, sent, differ ? edge : 0u, front, true);
 }
 #endif
 
-// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before, and `left` what the layers
-// folded over them let through at each.
-void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 left = float4(0)) {
+// The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.
+void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     float4 ow;
     float3 sm;
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
     uint edge = 0;
-#ifdef VIEW_IDS
-    if (again) {
-        const uint before = gRes.outEdge.Load(p);
-        if (before != 0u && left.x > 0.0 && areasBehind(before, p, left, words, ow, sm)) differ = true;
-    }
-#endif
     if (differ) {
         uint base = 0;
 #ifdef VIEW_IDS
@@ -217,8 +222,8 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
         }
     }
     // The C of its samples (regions/compose_step.slang), where they keep one.
-    float sent = 0.0;  // the gap of areas has their place, below 0
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
+    float sent = 0.0;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * unpackHalf2(words[s].w).y;
     storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif

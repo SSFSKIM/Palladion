@@ -171,16 +171,30 @@ void find_place(Residence& r, std::uint32_t p) {
   if (r.residents->layout(p).texture.format != gpu::Format::Undefined) r.textures.emplace(std::pair{key.layout, key.content}, p);
   else if (key.layout == shapes::kFacesLayout) r.faces.emplace(key.content, p);
 }
-// Where everything is in `residents`, which was asked for the meshes and then for `also` contents.
-void find_places(Residence& r, std::size_t also) {
-  r.first_also = r.set->meshes.size(), r.also = also;
-  for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
-  for (std::size_t i = r.first_also; i < r.first_also + also; ++i) find_place(r, r.residents->place(i));
+// What a frame reads beside its meshes: how many contents, and among them the first of the rings and the half planes.
+struct Beside {
+  std::size_t all = 0;
+  std::optional<std::size_t> rings, half;
+};
+// The rings are asked for without saying of which meshes (edge_requests): here they are given the frame's own, in its order.
+Beside beside_of(std::vector<loop::ResidentRequest>& also, const std::vector<ir::Hash>& meshes) {
+  Beside b;
+  for (auto& r : also) {
+    if (r.layout == kRingLayout) r.contents = meshes, b.rings = b.all;
+    if (r.layout == edge_step::kHalfLayout) b.half = b.all;
+    b.all += r.contents.size();
+  }
+  std::erase_if(also, [](const auto& r) { return r.layout == kRingLayout && r.contents.empty(); });
+  return b;
 }
-std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
-  std::size_t n = 0;
-  for (const auto& r : asked) n += r.contents.size();
-  return n;
+// Where everything is in `residents`, which was asked for the meshes and then for these.
+void find_places(Residence& r, const Beside& also) {
+  r.first_also = r.set->meshes.size(), r.also = also.all;
+  for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
+  for (std::size_t i = r.first_also; i < r.first_also + also.all; ++i) find_place(r, r.residents->place(i));
+  if (also.rings)
+    for (std::size_t i = 0; i < r.first_also; ++i) r.rings.push_back(r.residents->place(r.first_also + *also.rings + i));
+  if (also.half) r.half = r.residents->place(r.first_also + *also.half);
 }
 std::shared_ptr<const loop::ResidentSet> request(loop::ResidentStore& store, std::vector<ir::Hash> meshes, const ResourceFn& resources,
                                                  std::vector<loop::ResidentRequest> also) {
@@ -190,8 +204,9 @@ std::shared_ptr<const loop::ResidentSet> request(loop::ResidentStore& store, std
 std::shared_ptr<Residence> residence_of(const scene::Scene3& s, std::uint32_t steps3d, const ResourceFn& resources, loop::ResidentStore& store,
                                         std::vector<loop::ResidentRequest> also) {
   auto out = std::make_shared<Residence>();
-  const std::size_t more = contents_of(also);
-  out->residents = request(store, named_meshes(s), resources, std::move(also));
+  auto meshes = named_meshes(s);
+  const Beside more = beside_of(also, meshes);
+  out->residents = request(store, std::move(meshes), resources, std::move(also));
   out->set = DrawSet::of(s, steps3d, out->residents.get());
   find_places(*out, more);
   return out;
@@ -261,7 +276,8 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
     std::vector<ir::Hash> meshes;
     for (const DrawSet::Mesh& m : made->set->meshes) meshes.push_back(m.name);
     auto all = also;
-    const std::size_t more = contents_of(also), chunks = meshes.size() + more;
+    const Beside more = beside_of(all, meshes);
+    const std::size_t chunks = meshes.size() + more.all;
     if (!made->set->chunks.empty()) all.push_back({kChunksLayout, 1, gpu::ResidentUsage::Bytes, {made->set->name}, std::make_shared<ChunkLoader>(made->set)});
     const auto loader = std::make_shared<RunLoader>();
     loop::ResidentRequest runs{kRunLayout, 1, gpu::ResidentUsage::Bytes, {}, loader};
@@ -694,6 +710,7 @@ edge_step::Own edges_own(bool lists, bool lit, bool pictures) {
   o.lit = lit;
   o.ids = lit ? SlotRef::input(lit_step::Seen, 0, DrawnIds) : SlotRef::own(DrawId);
   o.depth = lit ? SlotRef::input(lit_step::Seen, 0, DrawnDepth) : SlotRef::own(Depth);
+  if (lists) o.films = SlotRef::own(FilmLight);
   return o;
 }
 
@@ -894,11 +911,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
 
 constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
-// One edge record at most per pixel. The graph may ask for the layout
+// One edge record at most per pixel, and two more where it is drawn by area. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
-Bytes edge_records(const SizeContext& c, U capacity, bool lit) {
+Bytes edge_records(const SizeContext& c, U capacity, bool lit, bool by_area = false) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[capacity].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
+  return std::min((by_area ? 3 : 1) * pixels, c.learned[capacity].value_or((by_area ? 2 : 1) * (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))));
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -1122,6 +1139,9 @@ bool has_films(const Fragment& fragment, const FrameData& f) {
   return !f.pictures && std::ranges::any_of(f.films(), [](const ChunkRange& r) { return r.count != 0; }) && std::ranges::none_of(fragment.passes, named);
 }
 
+// The same of the slots of a view with lists.
+bool blends_films(const Sizes& s) { return s.extents.size() <= FilmLight || s.extents[FilmLight] != std::array<U, 2>{1, 1}; }
+
 // Whether the form reads the opaque raster of its surfaces' node, and draws none (kDrawnForm).
 bool drawn_before(const Fragment& fragment) {
   return std::ranges::any_of(fragment.passes, [](const PassTemplate& p) { return std::ranges::contains(p.uses, SlotRef::input(lit_step::Seen, 0, DrawnDepth), &UseTemplate::slot); });
@@ -1143,7 +1163,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : apple ? "" : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
-  const Bytes edges = edge_records(c, lists ? 1 : 0, lit);
+  const Bytes edges = edge_records(c, lists ? 1 : 0, lit, edges_clean);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   const Bytes nodes = lists ? std::max<Bytes>(1, c.learned[0].value_or(shaded ? pixels / 16 : pixels)) : 0;
   if (lists && nodes == kUnmeetableDemand) {
@@ -1497,7 +1517,7 @@ abi::Resolve shaded_order(abi::Resolve p) {
 }
 
 // The cards of the pixels that have a list join it.
-void join_cards(RecordContext& c) {
+void join_cards(RecordContext& c, bool all) {  // `all`: where there is no list, they make one
   const auto& f = frame(c.frame);
   auto* e = c.open();
   if (!e) return;
@@ -1506,6 +1526,7 @@ void join_cards(RecordContext& c) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
+  push.first_row = all;
   push = shaded_order(push);
   e->dispatch(c.pipelines[in_air(f, c.pipelines) + JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
@@ -1517,7 +1538,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     if (c.template_index < from + edge_step::kPasses) {
       const auto& f = frame(c.frame);
       const auto pipelines = images_step::of_frame(c, !f.view3d.images.empty()).subspan(edges, edge_step::kPipelines);
-      return edge_step::record(c, c.template_index - from, edges_own(lists, lit, pictures), edges_at(f, lit), pipelines);
+      return edge_step::record(c, c.template_index - from, edges_own(lists, lit, pictures), edges_at(f, lit), lists && blends_films(c.sizes), pipelines);
     }
     c.template_index -= edge_step::kPasses;
   }
@@ -1528,7 +1549,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     case WriteAddresses: return id_step::record_addresses(c, c.pipelines.back(), lit, pictures);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
     case SortCards: return sort_cards(c);
-    case JoinCards: return join_cards(c);
+    case JoinCards: return join_cards(c, edges != 0);
     case ClearLeft: c.list.fill(c.pass, 0, kLeftHead, 0); return;
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -1537,7 +1558,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const bool films = pass == Films, build = pass == Build || films;  // both draw see-through surfaces
-  const bool blended = shaded && lists && (c.sizes.extents.size() <= FilmLight || c.sizes.extents[FilmLight] != std::array<U, 2>{1, 1});
+  const bool blended = shaded && lists && blends_films(c.sizes);
   const U depth_use = U(std::ranges::find(c.tmpl.uses, SlotRef::own(Depth), &UseTemplate::slot) - c.tmpl.uses.begin());
   const U film_use = U(std::ranges::find(c.tmpl.uses, SlotRef::own(FilmLight), &UseTemplate::slot) - c.tmpl.uses.begin());
   const bool opaque = pass == Opaque;
@@ -2453,8 +2474,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
     };
-    exec.outputs = [lists, lit](const SizeContext& c) {
-      return std::vector<std::vector<Bytes>>{{0, 0, 0, edge_records(c, lists ? 1 : 0, lit) * 64}, {0}};
+    exec.outputs = [lists, lit, clean](const SizeContext& c) {
+      return std::vector<std::vector<Bytes>>{{0, 0, 0, edge_records(c, lists ? 1 : 0, lit, clean) * 64}, {0}};
     };
     exec.sizes = [metal, lists, lit, tiles, airy, clean](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, airy, clean); };
     exec.cpu = [lists, lit, tiles, edges](const CpuContext& c) { prepare_step(c, lists, lit, tiles, edges); };

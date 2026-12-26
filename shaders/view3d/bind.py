@@ -258,7 +258,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
-    emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
+    for name in ("overlay_record", "area_record"):
+        emit(name, (here / f"../regions/{name}.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     emit("glass_samples", (here / "glass_samples.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
@@ -282,7 +283,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
     see = (here / "see_through.slang").read_text()
-    for name in ("fragments", "place_build", "seen"):
+    for name in ("fragments", "place_build", "seen", "film_over"):
         emit(name, (here / f"{name}.slang").read_text())
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)

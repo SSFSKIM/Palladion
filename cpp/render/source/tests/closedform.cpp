@@ -255,9 +255,9 @@ bool known_miss(const cf::Result& r, const std::string& overlay) {
   });
 }
 
-// The fixtures that state what they show by area, drawn so. A pixel that a drawing covers in part shows what its samples see, by the same bytes as
-// without areas. Any other has the shares of 64 places, and so the light of its surfaces to within two of them; or what its samples see, where nothing
-// finds an edge to clean, as in a thing of a single pixel. How many failed.
+// The fixtures that state what they show by area, drawn so: the shares of 64 places, and so the light of a pixel's surfaces to within two of them, under a
+// drawing too. Or what the samples see, by the same bytes as without areas, where nothing finds an edge to clean, as in a thing of a single pixel: `kept`
+// says how many pixels miss their areas by that. How many failed.
 int areas(Loop& loop, const std::vector<std::string>& names, const std::function<void(const std::string&, const cf::Rendered&)>& save) {
   int failed = 0;
   for (const cf::Fixture& f : cf::fixtures()) {
@@ -273,26 +273,21 @@ int areas(Loop& loop, const std::vector<std::string>& names, const std::function
     const cf::RenderInput in{f.name, b.snapshot, b.preset, b.resources};
     const cf::Bytes plain = loop.draw(in, true, false).bytes;
     const cf::Rendered by{e.width, e.height, loop.draw(in, true, false, true).bytes, std::nullopt};
+    const bool alike = by.rgba8 == loop.draw(in, false, false, true).bytes;
     save(f.name + ".areas", by);
-    U cleaned = 0, wrong = 0, said = 0;
+    U cleaned = 0, kept = 0, wrong = 0, said = 0;
     for (U i = 0; i < e.by_area.size(); ++i) {
-      const auto off = [&](const cf::Rgb& to) {
-        double most = 0;
-        for (int c = 0; c < 3; ++c) most = std::max(most, std::abs(cf::srgb_decode(by.rgba8[4 * i + c] / 255.) - to[c]));
-        return most;
-      };
-      const bool same = std::equal(&by.rgba8[4 * i], &by.rgba8[4 * i] + 4, &plain[4 * i]);
-      if (same || (e.by_area[i] != e.linear[i] && off(e.by_area[i]) <= 2. / 64)) {
-        cleaned += !same;
-        continue;
-      }
-      ++wrong;
-      if (said++ < 4)
+      double off = 0;
+      for (int c = 0; c < 3; ++c) off = std::max(off, std::abs(cf::srgb_decode(by.rgba8[4 * i + c] / 255.) - e.by_area[i][c]));
+      const bool same = std::equal(&by.rgba8[4 * i], &by.rgba8[4 * i] + 4, &plain[4 * i]), near = off <= 2. / 64;
+      cleaned += !same, kept += same && !near, wrong += !same && !near;
+      if (!near && said++ < 4)
         std::printf("  pixel (%u, %u): %d, by area %.1f, by its samples %.1f, without areas %d\n", i % e.width, i / e.width, by.rgba8[4 * i],
                     255 * cf::srgb_encode(e.by_area[i][0]), 255 * cf::srgb_encode(e.linear[i][0]), plain[4 * i]);
     }
-    const bool pass = !wrong && cleaned;
-    std::printf("%-36s %s  %u pixels by area, %u wrong\n", (f.name + ", edges by area").c_str(), pass ? "pass" : "FAIL", cleaned, wrong);
+    const bool pass = !wrong && cleaned && alike;
+    std::printf("%-36s %s  %u pixels by area, %u kept as the samples have them, %u wrong%s\n", (f.name + ", edges by area").c_str(), pass ? "pass" : "FAIL", cleaned, kept, wrong,
+                alike ? "" : "; the unfused frame is another one");
     failed += !pass;
   }
   return failed;

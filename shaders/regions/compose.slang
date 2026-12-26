@@ -65,6 +65,10 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = overlayRecord(g.overlay, g.overlayTiles, xy, extent.x);
     const View view = {g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge};
+    if (steps() == 1u) {  // a view that is drawn by area, too
+        g.picture[xy] = float4(oneStep(view, xy, raw), 1);
+        return;
+    }
     const Places step = contribution(view, xy, liesEven(unpackOverlay(raw)));
     Open run;
     if (first || held) run = opened(step, raw);

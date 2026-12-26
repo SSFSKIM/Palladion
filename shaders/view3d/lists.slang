@@ -1,6 +1,5 @@
 // The pixels with a list of at most eight links, from their queue: a thread a sample, eight pixels to a group. firstRow
 // is the page's tickets and width the first one's place in words, as tail.slang's.
-groupshared uint groupWords[8 * 20];
 #ifdef VIEW_PLACES
 #include "seen.slang"
 groupshared float seenDepth[4 * 64];
@@ -28,6 +27,7 @@ uint foldSeen(uint start, uint count, uint s, inout Acc acc) {
 }
 #endif
 #include "resolve_store.slang"
+groupshared uint groupWords[8 * kPixelWords];
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
@@ -74,7 +74,7 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (count != 0u) {
         Acc acc = emptyAcc();
         const uint layers = foldSeen(8u * local, count, s, acc);
-        front = finishSample(20u * local, p, s, acc, layers);
+        front = finishSample(kPixelWords * local, p, s, acc, layers);
     }
 #else
     if (head != 0u) {
@@ -82,9 +82,9 @@ void csLists(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         bool cut;
         const uint layers = compositeList(head, s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
-        front = finishSample(20u * local, p, s, acc, layers);
+        front = finishSample(kPixelWords * local, p, s, acc, layers);
     }
 #endif
     GroupMemoryBarrierWithGroupSync();
-    if (count != 0u && s == 0u) finishPixel(20u * local, p, front);
+    if (count != 0u && s == 0u) finishPixel(kPixelWords * local, p, front);
 }

@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <stdexcept>
 
 #include "lit_step.h"
@@ -29,7 +28,6 @@ using Bytes = std::uint64_t;
 namespace {
 // Half planes over the 64 places, by the way they face, 512 round, and by how far the pixel's middle lies in, 128 steps:
 // edges_areas.slang's halfPlane.
-constexpr char kHalfLayout[] = "view3d.edges.half";
 constexpr U kTurns = 512, kSteps = 128;
 class HalfPlanes final : public loop::ResidentLoader {
  public:
@@ -58,14 +56,10 @@ class HalfPlanes final : public loop::ResidentLoader {
 }  // namespace
 
 std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3& s, const ResourceFn& resources) {
-  std::vector<ir::Hash> meshes;
-  for (const auto& placed : s.runs) meshes.insert(meshes.end(), placed.run->meshes.begin(), placed.run->meshes.end());
-  std::ranges::sort(meshes);
-  meshes.erase(std::ranges::unique(meshes).begin(), meshes.end());
   std::vector<loop::ResidentRequest> out;
-  out.push_back({kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(kHalfLayout), sizeof kHalfLayout - 1})},
+  out.push_back({edge_step::kHalfLayout, 1, gpu::ResidentUsage::Bytes, {ir::blake3({reinterpret_cast<const std::uint8_t*>(edge_step::kHalfLayout), sizeof edge_step::kHalfLayout - 1})},
                  std::make_shared<HalfPlanes>()});
-  if (!meshes.empty()) out.push_back(mesh_rings(std::move(meshes), resources));
+  if (std::ranges::any_of(s.runs, [](const auto& placed) { return !placed.run->meshes.empty(); })) out.push_back(mesh_rings({}, resources));
   return out;
 }
 
@@ -78,7 +72,7 @@ static_assert(Store + 1 == kPasses && Store - Apart + 1 == kPipelines);
 static_assert(sizeof(abi::EdgeCounts) == kCountsBytes);
 using Block = shaders::push::edges_areas::g;
 static_assert(sizeof(abi::Edges) == Block::size && offsetof(abi::Edges, many) == Block::offset::many && offsetof(abi::Edges, triangles) == Block::offset::triangles &&
-              offsetof(abi::Edges, from) == Block::offset::from && offsetof(abi::Edges, store) == Block::offset::store && offsetof(abi::Edges, depth) == Block::offset::depth);
+              offsetof(abi::Edges, from) == Block::offset::from && offsetof(abi::Edges, films) == Block::offset::films && offsetof(abi::Edges, store) == Block::offset::store && offsetof(abi::Edges, depth) == Block::offset::depth);
 using StoreBlock = shaders::push::edges_store::g;
 static_assert(sizeof(abi::EdgesStore) == StoreBlock::size && offsetof(abi::EdgesStore, report) == StoreBlock::offset::report && offsetof(abi::EdgesStore, edge) == StoreBlock::offset::edge);
 
@@ -123,6 +117,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
       if (view.inputs[0][e].first_same == e) p->uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
   all.push_back(compute("edges areas", {own(Picked, Read, cs | ind), own(Triangles, Read, cs), own(Parts, ReadWrite, cs), {o.ids, Read, cs}, {o.depth, Read, cs}}));
   stored(all.back());
+  if (o.films) all.back().uses.push_back({*o.films, Read, cs});
   all.push_back({"edges store", gpu::PassKind::Compute, 0, Axis::None,
                  {node(o.records, Read), own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", ReadWrite)}, {}, {}});
   // Provisional: the L4's times of the spike (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md), rounded up. A
@@ -177,20 +172,14 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const SurfaceCamera camera = surface_camera(eye, f.width, f.height, (c.width - f.width) / 2);
   const auto depth = raster_depth(eye);
   const auto& residents = *f.residents();
-  std::uint64_t half = 0;
-  std::map<ir::Hash, std::uint64_t> sides;
-  for (std::size_t i = f.first_also(); i < f.first_also() + f.residence->also; ++i) {
-    const U p = residents.place(i);
-    if (residents.key(p).layout == kHalfLayout) half = residents.address(p);
-    else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
-  }
-  if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
-  const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
+  const Residence& at = *f.residence;
+  if (at.half == Residence::kNowhere || at.rings.size() != f.set->meshes.size()) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
+  const abi::EdgeFrame frame{residents.address(at.half), contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
                              camera.perspective, shades && f.source->scene3->densities.empty(), graph::look_exposure(c.nodes.front()->params.back().u), peak, {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
-  for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
+  for (const U ring : at.rings) put({residents.address(ring), 0, 0});
   for (const auto& s : f.view3d.list->surfaces) put({0, f.source->scene3->draw(s.draw).kernel.u_samples - 1, s.layout.cells});
   const auto tables = std::as_bytes(regions::composite_step::look_tables(look));
   std::ranges::copy(tables, to);
@@ -222,7 +211,7 @@ void add_pipelines(Executable& x) {
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});
 }
 
-void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::Pipeline* const> pipelines) {
+void record(RecordContext& c, U pass, const Own& o, Bytes frame, bool films, std::span<gpu::Pipeline* const> pipelines) {
   if (pass <= ClearParts) {
     c.list.fill(c.pass, 0, pass == ClearPicked ? kList + kNamed : kList, 0);
     return;
@@ -244,7 +233,7 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   const Bytes counters = address(SlotRef::own(o.counters)), counts = counters ? counters + o.counts : 0, records = address(SlotRef::own(o.records)) + frame;
   gpu::Pipeline* const pipeline = pipelines[pass - Apart];
   if (pass == Store) {
-    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
+    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 32, 0, gpu::BumpForm::Guarded});
     const abi::EdgesStore push{records, counts, own(Picked), own(Parts), counters + o.report, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge"))};
     e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();
@@ -252,8 +241,8 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   }
   const auto& need = c.needed;
   const Bytes shaded = address(SlotRef::own(o.shaded)) + (o.lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0);
-  const abi::Edges push{shaded, records, own(Tiles), own(Open), own(Many), own(Picked), own(Triangles), own(Parts), {need.x, need.y}, {need.x + need.width, need.y + need.height},
-                        address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge")), handle(o.ids), handle(o.depth)};
+  const abi::Edges push{shaded, records, own(Tiles), own(Open), own(Many), own(Picked), own(Triangles), own(Parts), need.x | need.y << 16, (need.x + need.width) | (need.y + need.height) << 16,
+                        films && pass == Areas ? handle(*o.films) : ~Bytes{0}, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge")), handle(o.ids), handle(o.depth)};
   if (pass == Apart) {
     e->dispatch(pipeline, &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   } else if (pass == FindOpen) {

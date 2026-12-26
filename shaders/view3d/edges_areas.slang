@@ -242,6 +242,17 @@ uint2 lenders(int2 p, Borrow b, uint k) {
     return best;
 }
 
+// The film over a sample, where they are blended over the pixels that have no list (pixels.slang). What is lent is lent from under
+// the one there and lies under the one here; all else that is see-through comes after these passes.
+#include "film_over.slang"
+float4 filmAt(int2 p, uint s) {
+    if (all(g.films == ~0u)) return float4(0);
+    __target_switch {
+        case metal: return float4(0);  // resolve.slang's
+        default: return loadMS(DescriptorHandle<Texture2DMS<float4>>(g.films), p, int(s));
+    }
+}
+
 // Of one that no sample near sees either, what triangleColour (shade.slang) makes of it in the middle of its places: for a
 // view that is shaded by its triangles alone, and has nothing in its air.
 bool shadedThere(int2 p, uint2 places, uint id, out uint4 words) {
@@ -404,8 +415,13 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             [ForceUnroll] for (uint k = 0; k < 3; ++k) if (whom == ~0u) whom = groupLenders[3u * lane + k];
             uint4 words;
             bool known = whom != ~0u;
-            if (known) words = storedWords(q + ringed(whom >> 2u & 31u), whom & 3u);
-            else known = shadedThere(q, b.places, b.id, words);
+            float4 film = 0.0;
+            if (known) {
+                const int2 from = q + ringed(whom >> 2u & 31u);
+                words = storedWords(from, whom & 3u), film = filmAt(from, whom & 3u);
+            } else known = shadedThere(q, b.places, b.id, words);
+            const float4 here = filmAt(q, nearestTo(b.places));
+            if (any(film != here)) words = filmOver(fromUnder(words, film), here);
             if (known) *(uint4*)(shares + b.to) = words;
             else shares[b.share].places = 0u;  // nobody knows its light: the others have its places
         }

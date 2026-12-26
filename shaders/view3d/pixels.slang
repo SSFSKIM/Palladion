@@ -9,15 +9,7 @@ static const uint kTilesPerRow = 64u;  // abi.h's
 #if defined(VIEW_IDS) && !defined(VIEW_OPAQUE_ONLY)
 // The films' raster lies over all else that a pixel shows: where it has a list they are in that.
 bool filmed() { return gRes.entities == nullptr && gRes.entity.x != 0xffffffffu; }
-uint4 filmOver(uint4 words, float4 film) {
-    if (film.a == 0.0) return words;
-    const float through = 1.0 - film.a;
-    const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
-    const float2 last = unpackHalf2(words.w);
-    const float3 l = float3(unpackHalf2(words.z), last.x) * through + film.rgb;
-    const float c = last.y > 0.0 ? through * last.y + (o.a + film.a) * lightLuminance(film.rgb) : 0.0;  // endSample's
-    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, c));
-}
+#include "film_over.slang"
 #endif
 
 void resolvePixel(int2 p, bool alone = false) {
@@ -229,7 +221,9 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint2 size = gScene.step[0].size.xy;
     if (any(p >= size)) return;
     const uint cells = cellCount(size), cell = cellOf(p, size.x), links = gRes.heads[cells + cell];
-    if (links == 0u) return;
+    // In a view whose edges are drawn by area they make one: what lies over a pixel comes after its areas are known. csPixels folds them itself
+    // where there is none.
+    if (links == 0u && gRes.firstRow == 0u) return;
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }

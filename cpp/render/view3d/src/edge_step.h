@@ -10,18 +10,19 @@
 //      and which of them touch each pixel; "name many" does so for the few tiles with more of them than its memory holds;
 //   3. "areas" finds which of them is nearest at each place, and of whom each surface has its light: of the pixel's own
 //      samples that see it, or of the nearest that does;
-//   4. "store" stores the mean of the areas as the pixel's, and leaves its samples what they see (edges_store.slang).
+//   4. "store" keeps with the pixel's samples how much each one's surface has of it, and what no sample sees: five lights with their
+//      shares, for whoever reads the pixel (regions/area_record.slang).
 //
 // Nothing is lit again, and shaded only what no sample near sees, so the passes are the same for every kind of view: they
-// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What a later pass folds
-// over the samples, glass and cards, lets the areas' mean through as it does the samples, unless it ends in the pixel: then the pixel is as
-// four samples have it (resolve_pixel.slang, areasBehind).
+// read its triangles, and which of them its samples see at which depth, and work on what it has stored. Glass and cards are folded over
+// the pixel's lights after these passes (resolve_store.slang), and films, which lie on the samples already, are taken off what is lent.
 //
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is
 // drawn again, and never drawn otherwise. What a pixel gets follows from the frame alone, whatever order the threads work in.
 #pragma once
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,6 +32,9 @@
 
 namespace palladion::render::view3d::edge_step {
 using U = std::uint32_t;
+
+/// Half planes over the 64 places, which "areas" reads (edge_requests).
+inline constexpr char kHalfLayout[] = "view3d.edges.half";
 
 /// Own slots after all of the node's, of which the first is `first`; and capacities after the node's.
 enum Slot : U { Tiles, Open, Many, Picked, Triangles, Parts, kSlots };
@@ -43,6 +47,7 @@ inline constexpr U kCapacities = 3;
 struct Own {
   U first, step, records, shaded, counters, counts, report;
   graph::SlotRef ids{}, depth{};  // the triangle that each sample sees, and the raster's depth there
+  std::optional<graph::SlotRef> films{};  // what is blended over each (see_through.slang), in a view that has room for films
   bool lit = false;
 };
 /// How many follow the resolve in the fragment, one after another.
@@ -65,7 +70,7 @@ void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 /// The pipelines, one after another in the executable. The modules are of a library of their own.
 inline constexpr U kPipelines = 6;
 void add_pipelines(graph::Executable&);
-/// `frame`: the bytes of the records before abi::EdgeFrame. The pipelines are kPipelines of them.
-void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, std::span<gpu::Pipeline* const>);
+/// `frame`: the bytes of the records before abi::EdgeFrame; `films`: this frame has some. The pipelines are kPipelines of them.
+void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, bool films, std::span<gpu::Pipeline* const>);
 
 }  // namespace palladion::render::view3d::edge_step

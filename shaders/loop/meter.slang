@@ -45,12 +45,17 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
     if ((gMeter.flags & HAS_VIEW) != 0u) {
         const OverlayRec ov = unpackOverlay((gMeter.flags & HAS_OVERLAY) != 0u ? overlayRecord(gMeter.overlay, gMeter.overlayTiles, xy, gMeter.width) : uint4(0u));
         const View view = { gMeter.samples, gMeter.stored, 1u, gMeter.ow, gMeter.s, gMeter.edge };
-        const Places places = contribution(view, xy);
-        const float4 shares = sampleShares(ov);
-        light = float3(0.0);
-        [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
-            const Parts at = placeAt(places, j);
-            light += shares[j] * (at.ow.xyz + fromLight(at.s.xyz));
+        StoredPlaces stored;
+        if (storedAt(view, xy, stored)) {
+            const AreaShares shares = stored.shares(ov);
+            light = float3(0.0);
+            [loop] for (uint k = 0; k < stored.lights; ++k) {
+                const Parts at = stored.place(k);
+                light += shareOfLight(shares, k) * (at.ow.xyz + fromLight(at.s.xyz));
+            }
+        } else {
+            const Parts at = wholeOf(view, xy);
+            light = at.ow.xyz + fromLight(at.s.xyz);
         }
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));

@@ -107,3 +107,14 @@ float2 middleOf(uint2 mask) {
     [ForceUnroll] for (uint b = 2; b < 7; ++b) sum += uint2(count2(mask & kPlaceX[b]), count2(mask & kPlaceY[b])) << b;
     return float2(sum) / (128.0 * float(max(count2(mask), 1u))) + 1.0 / 64.0;
 }
+// The sample nearest to these places.
+uint nearestTo(uint2 places) {
+    const float2 middle = middleOf(places);
+    uint to = 0u;
+    float best = 1e9;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float far = distance(placeAt(sampleAt(s)), middle);
+        if (far < best) best = far, to = s;
+    }
+    return to;
+}

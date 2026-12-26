@@ -13,7 +13,7 @@
 #define TAIL_PIXELS 4
 #endif
 static const uint kLinks = TAIL_LINKS, kPixels = TAIL_PIXELS, kThreads = 32 / TAIL_PIXELS;
-groupshared uint groupWords[20 * kPixels];           // resolve_store.slang's
+groupshared uint groupWords[kPixelWords * kPixels];           // resolve_store.slang's
 groupshared uint groupNode[kLinks * kPixels];        // the walk's nodes; then a fragment's coverage
 groupshared uint groupDepth[4 * kLinks * kPixels];   // a fragment's depth at each sample
 groupshared uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[kLinks * kPixels];
@@ -96,7 +96,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (folds && (mine >> thread & 1u) == 0) {
         Acc acc = emptyAcc();
         const uint layers = foldOrder(start, count, thread, acc);
-        front = finishSample(20 * local, p, thread, acc, layers);
+        front = finishSample(kPixelWords * local, p, thread, acc, layers);
     }
     GroupMemoryBarrierWithGroupSync();
     if (any != 0)
@@ -107,9 +107,9 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (again && folds && thread == s) {
                 Acc acc = emptyAcc();
                 const uint layers = foldOrder(start, count, s, acc);
-                front = finishSample(20 * local, p, s, acc, layers);
+                front = finishSample(kPixelWords * local, p, s, acc, layers);
             }
             GroupMemoryBarrierWithGroupSync();
         }
-    if (thread == 0 && count != 0) finishPixel(20 * local, p, front);
+    if (thread == 0 && count != 0) finishPixel(kPixelWords * local, p, front);
 }
