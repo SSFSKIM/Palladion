@@ -82,6 +82,7 @@ Hash form_use_hash(const FormUse& f, Bytes* preimage) {
     if (std::ranges::any_of(f.casters, [](const FormCaster& c) { return c.lamp >= 0; }))
       for (const FormLight& l : f.lights) e.u32(l.which);
   }
+  if (f.returning != FormUse::Return::None) e.u8(std::uint8_t(f.returning)), real(f.gives);
   if (f.wide) e.u8(1).hash(f.wide->room->hash).raw(f.wide->drawing.data(), sizeof f.wide->drawing).raw(f.wide->standing.data(), sizeof f.wide->standing);
   return e.done();
 }

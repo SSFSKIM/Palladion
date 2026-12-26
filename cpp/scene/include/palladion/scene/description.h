@@ -349,6 +349,9 @@ struct FormUse {
   std::vector<FormCaster> casters;
   double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   std::shared_ptr<const WideUse> wide;
+  // Drawing a room's material or emission picture: take the per-fragment difference before composition.
+  enum class Return { None, Material, Emission } returning = Return::None;
+  double gives = 1;
   Hash hash;
 };
 

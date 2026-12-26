@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "form.h"
+#include "wide.h"
 #include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
@@ -527,6 +528,11 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     out.lists.push_back(stops);
   }
   if (!fine) return fail();
+  if (f.wide) wide_field(f, t, {double((*box)[0]), double((*box)[1]), double((*box)[2]), double((*box)[3])}, resources, store, w);
+  if (f.returning != scene::FormUse::Return::None) {
+    out.returning = f.returning;
+    out.gives = float(f.gives);
+  }
   p.gradient = uint32_t(to.forms.size());
   p.what |= PAINT_FORM | PAINT_RARE | ((out.under ? out.under->opaque() : f.base[3] == 1) && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
   to.forms.push_back(std::move(out));
