@@ -312,7 +312,9 @@ class Person:
         for n, of in getattr(self, "hangs", {}).items():
             rows += [f'[hangs."{n}"]', *(f"{k} = {json.dumps(v)}" for k, v in of.items()), ""]
         if size := getattr(self, "flesh", None):
-            rows += ["[flesh]", f"size = {size:.3g}   # as wide a face as so many men's: how far light goes into the skin", ""]
+            rows += ["[flesh]", f"size = {size:.3g}   # as wide a face as so many men's: how far light goes into the skin", *(["meshes = " + json.dumps(self.lit)] if hasattr(self, "lit") else []), ""]
+        for n, of in (self.parts[2] if hasattr(self, "parts") else {}).items():
+            rows += [f"[cloth.{n}]", 'mesh = "figure"', f'part = "{n}"', f'of = "{of}"', ""]
         rows.append("[face]")
         done = set()
         for n in B.FACE:
@@ -373,7 +375,9 @@ def write_figure(folder, meshes, names, ups, heads):
             drivers.append(dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x * (1 - x) * 4" if k.endswith(".mid") else "x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
                                 vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{k.removesuffix(".mid")}"]', bone="keys", channel=None, space=None, mode=None)])]))
         stages = [dict(kind="skin", volume=False)] + ([dict(kind="subdivide", levels=m.divide, limit=False, uv="PRESERVE_BOUNDARIES", boundary="ALL", creases=False)] if m.divide else [])
-        meta[n] = dict(groups=groups, stages=stages, keys=[(k, 0.0, -1.0, 2.0) for k, _ in mine], materials=[n], matrix=np.eye(4).tolist())
+        if hasattr(m, "parts"):
+            a["part"] = m.parts[1].astype(np.int32)
+        meta[n] = dict(groups=groups, stages=stages, **({"parts": list(m.parts[0])} if hasattr(m, "parts") else {}), keys=[(k, 0.0, -1.0, 2.0) for k, _ in mine], materials=[n], matrix=np.eye(4).tolist())
         A |= {f"{n}/{k}": v for k, v in a.items()}
         look = dict(materials={n: dict(color=list(m.look.get("color", (.6, .6, .6))), rough=m.look["rough"], metal=m.look.get("metal", 0.0))}, low=[0, 0], tiles=[1, 1], tint=[*m.look.get("color", (1, 1, 1)), 1], both=m.look.get("both", True))
         if m.look.get("picture"):

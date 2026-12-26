@@ -161,7 +161,7 @@ def tuned(P, keys, log=print):
             D[tongue] += (0, 0, min(0.0, T[q, 2].max() - .0045 * size - (P + D)[front, 2].max()))
             # and flat behind them, or it stands in the open mouth as a ball
             Y = (P + D)[tongue]
-            top = T[q, 2].max() - .006 * size + .22 * np.maximum(Y[:, 1] - T[q, 1].max(), 0)
+            top = T[q, 2].max() - .011 * size + .12 * np.maximum(Y[:, 1] - T[q, 1].max(), 0)
             D[tongue, 2] += np.minimum(top - Y[:, 2], 0) * .85
         else:
             D[tongue] += (0, back, 0)

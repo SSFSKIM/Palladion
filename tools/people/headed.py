@@ -118,15 +118,14 @@ def unfolded(X, T, A, may, rounds=4):
             M = A @ M
         f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
         m = M[T].sum(1)
-        turned = (f * m).sum(1) < .25 * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
+        turned = (f * m).sum(1) < -.1 * np.linalg.norm(f, axis=1) * np.linalg.norm(m, axis=1)
         bad = np.zeros(len(X), bool)
         bad[T[turned]] = True
         bad &= may
         n = max(n, bad.sum())
         if bad.sum() < 3:
             break
-        for _ in range(3):
-            bad = (A @ bad.astype(float) > 0) & may
+        bad = (A @ bad.astype(float) > 0) & may
         X = filled(X, bad, A)
     return X, n
 
@@ -268,8 +267,11 @@ class Headed:
         front = T[~inner[T].any(1)]
         lining = np.asarray(M @ W.lining()[used].astype(float))
         front = front[lining[front].max(1) < .5]
-        Q, folds = unfolded(Q, front, A, ~inner & (lining < .5) & (of_rim > .012) & (eyed(Q) < 2.4))
-        log(f"{folds} points of folds by the eyes drawn flat")
+        flat, folds = unfolded(Q, front, A, ~inner & (lining < .5) & (of_rim > .012) & (eyed(Q) < 2.4))
+        d = flat - Q
+        far = np.linalg.norm(d, axis=1)
+        log(f"{folds} points of folds by the eyes drawn flat, by {far.max() * 1000:.1f} mm at most")
+        Q = Q + d * np.minimum(1, .03 * wide / np.maximum(far, 1e-9))[:, None]
         c_, s_ = W.nearest_of(Q0, front, np.concatenate([(P[c] * w[..., None]).sum(1) for s in "LR" for c, w in W.our_rims()[s]]))
         on = lambda X: (X[front[c_]] * s_[..., None]).sum(1).reshape(2, 2, -1, 3)  # noqa: E731
         lines = on(Q)

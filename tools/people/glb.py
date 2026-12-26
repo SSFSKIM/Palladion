@@ -13,7 +13,7 @@ from people import Mesh
 
 def static(path, height=None, bone="root", turn=0, log=print):
     f = Glb(path)
-    P, F, UV, N, ims, gloss = [], [], [], 0, None, None
+    P, F, UV, N, ims, more = [], [], [], 0, None, {}
     for node in f.json["nodes"]:
         if "mesh" not in node:
             continue
@@ -34,7 +34,10 @@ def static(path, height=None, bone="root", turn=0, log=print):
                 t = m["pbrMetallicRoughness"].get("metallicRoughnessTexture")
                 if t is not None:
                     image = f.json["images"][f.json["textures"][t["index"]].get("source", 0)]
-                    gloss = np.asarray(Image.open(io.BytesIO(f.view(image["bufferView"]))).convert("RGB"))[::-1, :, 1]
+                    more["gloss"] = np.asarray(Image.open(io.BytesIO(f.view(image["bufferView"]))).convert("RGB"))[::-1, :, 1]
+                if "normalTexture" in m:
+                    image = f.json["images"][f.json["textures"][m["normalTexture"]["index"]].get("source", 0)]
+                    more["relief"] = np.asarray(Image.open(io.BytesIO(f.view(image["bufferView"]))).convert("RGB"))[::-1]
     P, F, UV = map(np.concatenate, (P, F, UV))
     P = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)  # y up, facing z, to ours
     if turn:
@@ -50,7 +53,7 @@ def static(path, height=None, bone="root", turn=0, log=print):
     ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])
     ok &= ~loose(P[first], T, log)
     uv = np.stack([UV[F][..., 0], 1 - UV[F][..., 1]], -1)[ok]
-    return Mesh(P[first], np.c_[T[ok], T[ok][:, 2]], np.concatenate([uv, uv[:, 2:]], 1), {bone: np.ones(len(first))}, {}, dict(rough=.6, picture="color"), {"color": ims} | ({} if gloss is None else {"gloss": gloss}), divide=0)
+    return Mesh(P[first], np.c_[T[ok], T[ok][:, 2]], np.concatenate([uv, uv[:, 2:]], 1), {bone: np.ones(len(first))}, {}, dict(rough=.6, picture="color"), {"color": ims} | more, divide=0)
 
 
 def loose(P, T, log=print, reach=.012):

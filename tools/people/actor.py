@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import pickle
 import time
 from pathlib import Path
 
@@ -19,15 +20,17 @@ from scipy.spatial import cKDTree
 
 import body as B
 import bound
+import cloth
 import finish
 import glb
 import hands
 import paint
 import play
+import relief
 import seen as S
 import wrap as W
 from body import OURS
-from headed import Headed, our_part
+from headed import Headed, filled, our_part
 from lids import Lid
 from people import Mesh, Person, iris_picture, write_figure
 
@@ -261,6 +264,19 @@ def carried_to(m, P, F, W0, keys, reach, rounds=6, of=None):
     return bones, out
 
 
+def drawn_over(m, by, ok, edge, soft):
+    """How far each point of a mesh goes when those at its `edge` go `by` (where that is `ok`): the `soft` ones between as a skin of soap hangs, the
+    rest stays."""
+    A, _ = bound._joined(m)
+    A = diags(1 / np.maximum(np.asarray((A > 0).sum(1)).ravel(), 1)) @ (A > 0).astype(float)
+    D = np.where((edge & ok)[:, None], by, 0.0)
+    unknown = soft | edge & ~ok
+    D = filled(D, unknown, A)
+    for _ in range(4):  # what is told point by point is rough
+        D = np.where((edge | soft)[:, None], .5 * D + .5 * (A @ D), D)
+    return D
+
+
 def without(m, gone):
     """A mesh without some of its faces."""
     F, uv = m.F[~gone], m.uv[~gone]
@@ -420,7 +436,7 @@ def face_colours(m):
     return f.colours
 
 
-def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=None, log=print, **how):
+def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=None, wear="", log=print, **how):
     """A figure that acts from a generated one, `figure`, and its head generated close: the meshes, the bones, and the person with its card."""
     M, H = glb.static(figure, height, turn=turn, log=log), glb.static(head, 1.0, log=log)
     if whole_picture:
@@ -483,7 +499,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     c, s = W.nearest(M.P, TM, HM.P)
     there = (M.P[c] * s[..., None]).sum(1)
     ok = np.linalg.norm(there - HM.P, axis=1) < .035 * height
-    HM.P = HM.P + (there - HM.P) * (t * ok)[:, None]
+    HM.P = HM.P + drawn_over(HM, there - HM.P, ok & (np.einsum("ni,ni->n", (S.normals(M.P, TM)[c] * s[..., None]).sum(1), S.normals(HM.P, S.triangles(HM)[0])) > .3), (fH <= .02) & (fH > -.4), (fH > .02) & (fH < 1))
     paint.led_into(HM, t * ok, M, TM)
     # Hair has the head's bones and its own, the rest that of our body as far as the figure's inside leads to it; where head and body meet they go alike.
     tone = np.median(W._lab(face.colours[locks > .9]), 0) if locks is not None else None
@@ -507,12 +523,12 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         # What is of the chin's own colour there is a beard and goes with it.
         lab_, chin = W._lab(face_colours(m)), face.at[152]
         beard = np.median(lab_[np.argsort(np.linalg.norm(m.P - chin, axis=1))[:40]], 0)
-        cloth = (1 - m.W["#skin"]) * (1 - np.clip(m.W["#hair"] * 1.5, 0, 1)) * np.clip(np.linalg.norm((lab_ - beard) / (2.5, 1, 1), axis=1) / 10 - 1, 0, 1) * np.clip((chin[2] + .005 * height - m.P[:, 2]) / (.02 * height), 0, 1)
+        worn = (1 - m.W["#skin"]) * (1 - np.clip(m.W["#hair"] * 1.5, 0, 1)) * np.clip(np.linalg.norm((lab_ - beard) / (2.5, 1, 1), axis=1) / 10 - 1, 0, 1) * np.clip((chin[2] + .005 * height - m.P[:, 2]) / (.02 * height), 0, 1)
         _, mean = bound._joined(m)
         for _ in range(4):
-            cloth = .5 * cloth + .5 * (mean @ cloth)
+            worn = .5 * worn + .5 * (mean @ worn)
         necks = [at[n] for n in ("neck01", "neck02", "neck03", "head")]
-        go = m.W["#bones"][:, necks] * (.9 * cloth)[:, None]
+        go = m.W["#bones"][:, necks] * (.9 * worn)[:, None]
         m.W["#bones"][:, necks] -= go
         m.W["#bones"][:, at["spine01"]] += go.sum(1)
         for j, b in enumerate(more):
@@ -531,7 +547,18 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         one = ours[f"hand.{s}"] = hands.Ours(Q, DA, names, s, joints, sk.hands[s], M0, lab, paint.rgb(.6 * tone_ + .4 * flesh), old)
         off[:len(M0.P)] |= one.gone
         log(f"{'left' if s == 'L' else 'right'} hand: ours, {'out of a sleeve' if one.sleeve else 'on a bare arm'}, for {one.gone.sum()} points")
+    # Where head and body meet the head's edge goes under the body's skin and the body's under the head's: one line parts them.
     fH, fM = of_top(HM.P, of_head(HM.P)), of_top(M.P, of_head(M.P))
+    TM, TH = S.triangles(M)[0], S.triangles(HM)[0]
+    NM, NH, d = S.normals(M.P, TM), S.normals(HM.P, TH), .0006 * height
+    near = np.nonzero((fM > -.02) & (fM < .5) & (M.W["#on"] < 0))[0]
+    c, s = W.nearest(HM.P, TH, M.P[near])
+    to = ((HM.P - d * NH)[c] * s[..., None]).sum(1) - M.P[near]
+    ok = (np.linalg.norm(to, axis=1) < .02 * height) & (np.einsum("ni,ni->n", (NH[c] * s[..., None]).sum(1), NM[near]) > .3)
+    D_, ok_ = np.zeros_like(M.P), np.zeros(len(M.P), bool)
+    D_[near], ok_[near] = to, ok
+    M.P = M.P + drawn_over(M, D_, ok_, (fM >= .05) & (fM < .5), (fM > -.35) & (fM < .05) & (M.W["#on"] < 0))
+    HM.P = HM.P - NH * (d * np.clip(1 - 2 * fH / .06, 0, 1.5) * (HM.W["#on"] < 0))[:, None]
     HM, body = pieces(without(HM, fH[HM.F[:, :3]].max(1) < 0), 60), pieces(without(M, (fM[M.F[:, :3]].min(1) > .06) | off[M.F].any(1)), 60)
     keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
     for m, kk in ((HM, keys), (body, {})):
@@ -546,10 +573,6 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         _, m.keys = carried_to(m, Q, W.skin_faces(), D[:, :1], kk, .12 * face.wide)
         if m is HM:
             h.joined(HM)
-            # Where head and body lie on each other the head's edge is under the body's skin and the body's under the head's: one line parts them.
-            x = np.clip(of_top(HM.P, of_head(HM.P)) / .06, -.5, 1.5)
-            by = .0006 * height * (2 * x - 1) * np.clip((2.2 - x) / .7, 0, 1) * (x < 1.5)
-            HM.P = HM.P + S.normals(HM.P, S.triangles(HM)[0]) * by[:, None]
     names, ups, heads = list(names), list(ups), [joints[n] for n in names]
     for b in more:
         for n, up, x in zip(b.names, ["head", *b.names], b.at):
@@ -561,12 +584,16 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         p.hangs[("left" if b.side == "L" else "right") + " braid"] = dict(bones=b.names, gives=[.25, .45, .6], swings=[1.9, .3], falls=0, to=[float(x) for x in b.at[3]], before=[away("spine01", .8 * half), away("spine03", .8 * half)])
     gloss = paint.told(M0, "gloss")
     of = cKDTree(M0.P)
+    if gloss is not None and not any(x in wear for x in ("leather", "silk", "satin", "rubber", "latex", "metal", "bronze", "iron", "armour", "armor", "patent", "oilskin", "plastic", "vinyl")):
+        gloss = np.where(M0.P[:, 2] > .07 * height, np.maximum(gloss, .56), gloss)  # but for the shoes: it takes velvet and wool for leather at times
     for m, (hair, skin) in zip((HM, body), likes):
         paint.stuffs(m, skin, hair, None if gloss is None else gloss[of.query(m.P)[1]])
     paint.skin_of_face(h.face, face)
     for m in (h.face, *(v.mesh for v in ours.values())):
         m.pictures["flesh"] = np.full((8, 8), 255, np.uint8)
     p.flesh = face.wide / .145
+    p.parts = cloth.parts(body, W._lab(face_colours(body)), likes[1][1], joints, height, wear, log)
+    p.under = Q, D[:, :len(names)] if D.shape[1] >= len(names) else D
     play.rested([h.face, HM, *(m for m in p.meshes.values() if m.keys)], rest)
     log(f"a face of {len(h.face.F)}, a head of {len(HM.F)}, a body of {len(body.F)} faces")
     return p, {"face": h.face, "head": HM, "figure": body, **{k: v.mesh for k, v in ours.items()}, **p.meshes}, sk, face
@@ -590,14 +617,25 @@ def main():
     for n, v in (("height", 1.7), ("age", 30), ("gender", .5), ("weight", .5), ("turn", 0)):
         a.add_argument("--" + n, type=float, default=v)
     a.add_argument("--picture", help="what the head was made from"), a.add_argument("--whole-picture", help="what the figure was made from"), a.add_argument("--iris"), a.add_argument("--lashes")
+    a.add_argument("--keep", help="a file for the figure before it is thinned")
+    a.add_argument("--wear", default="", help="what they have on, in the author's words"), a.add_argument("--much", type=float, default=1.0, help="so many times the usual triangles; 0: all of them")
     a = a.parse_args()
     t = time.time()
     say = lambda *x: print(f"{time.time() - t:5.1f} s", *x, flush=True)  # noqa: E731
-    p, meshes, sk, face = whole(a.figure, a.head, dict(age=a.age, gender=a.gender, weight=a.weight), a.height, a.turn, picture=a.picture, whole_picture=a.whole_picture, iris=a.iris, lashes=a.lashes, log=say)
+    p, meshes, sk, face = whole(a.figure, a.head, dict(age=a.age, gender=a.gender, weight=a.weight), a.height, a.turn, picture=a.picture, whole_picture=a.whole_picture, wear=a.wear, iris=a.iris, lashes=a.lashes, log=say)
     a.out.mkdir(parents=True, exist_ok=True)
     names, ups, heads, _ = p.rig
-    write_figure(a.out, meshes, names, ups, OURS(heads))
     surface = np.concatenate([meshes[k].P for k in ("face", "head", "figure")])
+    if a.keep:
+        with open(a.keep, "wb") as f:
+            pickle.dump((p.under, p.parts, meshes, names), f)
+    was = meshes["figure"].P, S.triangles(meshes["figure"])[0]
+    under = cloth.under(*p.under, list(B.rig_of(B.base()[0])[0]), [meshes[k] for k in ("head", "figure")], log=say)
+    if a.much:
+        meshes = relief.light(meshes, a.much, log=say)
+    meshes["figure"].parts = p.parts[0], cloth.told_again(was, p.parts[1], meshes["figure"])
+    write_figure(a.out, meshes, names, ups, OURS(heads))
+    np.savez_compressed(a.out / f"{a.out.name}.under.npz", **under)
     p.name = a.out.name
     (a.out / f"{a.out.name}.card.toml").write_text(p.card(surface, inside=["teeth_base", "teeth_row", "tongue01"]))
     say("written", a.out)

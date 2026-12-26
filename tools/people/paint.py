@@ -192,7 +192,7 @@ def stuffs(m, skin, hair, gloss=None):
     """Hair shines, skin a little, cloth as the generator's `gloss` at each point has it: by how much of either each point is; and which of it is skin,
     for the light that goes into that."""
     h, s = np.clip(hair, 0, 1), np.clip(skin, 0, 1) * (1 - np.clip(hair, 0, 1))
-    rough(m, .40 * h + .50 * s + (.74 if gloss is None else np.interp(gloss, *CLOTH)) * (1 - h - s))
+    rough(m, .52 * h + .50 * s + (.74 if gloss is None else np.interp(gloss, *CLOTH)) * (1 - h - s))
     rough(m, s, name="flesh")  # where light goes into it, not cloth or hair
 
 

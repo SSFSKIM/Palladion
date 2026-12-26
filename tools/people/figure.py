@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -127,6 +128,7 @@ def draw(who, names, seeds, call, t0):
 
 def make(who, picks, call, t0, fov):
     names = list(picks)
+    run("rsync", "-a", "--exclude", "generate", f"{HERE}/", f"{HOST}:pbw/people/")
     for n, s in picks.items():
         if not (OUT / "pictures" / n / f"{s}.png").exists():
             sys.exit(f"{n}: there is no picture {s}; draw first")
@@ -136,7 +138,13 @@ def make(who, picks, call, t0, fov):
     # (`PEOPLE_BESIDE="--cores 2 --gb 14 --gpu"`).
     near = {n: [OUT / "pictures" / n / f"{s}-near-{i}.png" for i in (1, 2, 3)] for n, s in picks.items()}
     new = [n for n in names if not near[n][0].exists()]
-    rows = "; ".join(f"echo {n}.figure = \\\"$HOME/pbw/tmp/{n}-figure.png\\\"" for n in new)
+    for n in new:  # the drawer follows a cut round the head: of the whole figure it follows the distance too
+        cut = OUT / "pictures" / n / f"{picks[n]}-cut.png"
+        run("scp", "-q", OUT / "pictures" / n / f"{picks[n]}.png", f"{HOST}:pbw/pictures/{n}-figure.png")
+        run(f"cd ~/pbw && bash venv.sh people/near_crop.py pictures/{n}-figure.png pictures/{n}-cut.png", host=HOST)
+        run("scp", "-q", f"{HOST}:pbw/pictures/{n}-cut.png", cut)
+        run("scp", "-q", cut, f"{CARD}:pbw/tmp/{n}-cut.png")
+    rows = "; ".join(f"echo {n}.figure = \\\"$HOME/pbw/tmp/{n}-cut.png\\\"" for n in new)
     if new:
         run(f"({rows}) > pbw/tmp/picks-{os.getpid()}.toml", host=CARD)
     for n in names:
@@ -154,7 +162,6 @@ def make(who, picks, call, t0, fov):
                 fetched(CARD, f"pbw/out/pictures/{n}-close-from-figure-{i + 1}_*.png", f)
         sheet([f for f in near[n] if f.exists()], OUT / f"{n}-near.jpg")
     said(t0, "shapes made")
-    run("rsync", "-a", "--exclude", "generate", f"{HERE}/", f"{HOST}:pbw/people/")
     going = {}
     for n in names:
         for what in ("figure", "close"):
@@ -166,7 +173,7 @@ def make(who, picks, call, t0, fov):
         run("scp", "-q", near[n][0], f"{HOST}:pbw/pictures/{n}-close.png")
         w = who[n]
         numbers = f"--height {w.get('height', 1.7)} --age {w.get('age', 30)} --gender {float(w.get('man', .5))} --weight {w.get('weight', .5)}"
-        going[n] = subprocess.Popen(["ssh", HOST, f"cd ~/pbw && bash venv.sh people/actor.py meshes/{n}-figure.glb meshes/{n}-close.glb fig/{n} {numbers} --picture pictures/{n}-close.png --whole-picture pictures/{n}-figure.png"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        going[n] = subprocess.Popen(["ssh", HOST, f"cd ~/pbw && bash venv.sh people/actor.py meshes/{n}-figure.glb meshes/{n}-close.glb fig/{n} {numbers} --picture pictures/{n}-close.png --whole-picture pictures/{n}-figure.png --wear {shlex.quote(' '.join(w['wear'].split()))}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for n, p in going.items():
         log = p.communicate()[0]
         (OUT / f"{n}.log").write_text(log)
