@@ -10,6 +10,7 @@
 #include "palladion/graph/graph.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/coarse_light.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
