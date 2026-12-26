@@ -246,7 +246,7 @@ void register_shutter_glass(Registry& r) {
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"4x sampled Depth32Float", [](const auto& f) { return (f.msaa.sampledTargetDepth32Float & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
-  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm}, {kStoredView}}};
+  i.forms = {kGlassForm, "", {surface_forms(), {kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kStoredView}}};
   auto& x = i.exec;
   const auto motion = shaders::view_motion(), refs = regions::shaders::shutter_given();
   x.modules = {shaders::addresses(), motion, refs};

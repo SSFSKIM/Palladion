@@ -26,7 +26,8 @@ struct ManyThing {
     uint2 lights;    // the lamps that light it
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
     uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255; and 256 for one that
-                     // answers light by colours of its own, which is asked from a lamp's side (ShadowFrame::answers)
+                     // answers light by colours of its own, which is asked from a lamp's side (ShadowFrame::answers); and from bit 16
+                     // on eight of how much it mirrors at a grazing look
 };
 ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->reach)); }
 ManyGives givesOf(ShadowFrame* f, uint lamp) { return ((ManyGives*)(uint64_t(f) + uint64_t(manyOf(f)->gives)))[lamp]; }
@@ -39,7 +40,7 @@ ManyThing thingOf(ShadowFrame* f, uint triangle) {
 // A surface as lamps' light meets it.
 struct Skin {
     float3 at, normal, toEye;
-    float nv, matte, mirrors, width;  // `width`: the lobe's, the square of the roughness
+    float nv, matte, mirrors, edge, width;  // `width`: the lobe's, the square of the roughness
     float tint;
     uint2 lights;
     bool both;
@@ -53,7 +54,7 @@ Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     o.nv = max(dot(o.normal, o.toEye), 1e-3);
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
-    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u;
+    o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u, o.edge = float(t.tint >> 16) * (1.0 / 255.0);
     o.lights = s.lit ? t.lights : 0u, o.gets = 1.0;
     return o;
 }
@@ -63,7 +64,7 @@ float2 sends(Skin s, float3 way, float wide) {
     const float3 h = normalize(way + s.toEye);
     const float a = saturate(s.width + .5 * wide), nh = saturate(dot(s.normal, h)), nl = saturate(dot(s.normal, way));
     const float d = nh * nh * (a * a - 1.0) + 1.0, g = 1.0 - saturate(dot(s.toEye, h)), g2 = g * g;
-    return .3183099 * s.gets * float2(s.matte, s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (1.0 - s.mirrors) * g2 * g2 * g));
+    return .3183099 * s.gets * float2(s.matte, s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (s.edge - s.mirrors) * g2 * g2 * g));
 }
 // What a cone lets go along `way` from its middle, unit.
 float lets(ManyGives g, float3 way, float3 axis) {

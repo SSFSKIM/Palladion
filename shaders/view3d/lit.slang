@@ -99,7 +99,7 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     Surface f;
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
-    f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+    f.lit = isLit(s), f.back = false, f.triangle = s.y, f.index = kFirstSurface;
     colour = surfaceLight(lit, f, p);
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;

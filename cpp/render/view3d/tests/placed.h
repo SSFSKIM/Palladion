@@ -30,7 +30,7 @@ inline DrawRecord placed(const abi::Place& place, const abi::Look& look, const S
   std::memcpy(r.base, look.base, sizeof r.base), std::memcpy(r.emission, look.emission, sizeof r.emission);
   std::memcpy(r.params, look.params, sizeof r.params), std::memcpy(r.meta, look.meta, sizeof r.meta);
   for (int a = 0; a < 3; ++a) r.emission[a] *= step.exposure;
-  r.meta[1] = (place.word & abi::kMirrors) != step.mirrored;
+  r.meta[1] |= (place.word & abi::kMirrors) != step.mirrored;
   return r;
 }
 

@@ -214,7 +214,8 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const auto byte = [](float v) { return U(std::clamp(v, 0.f, 1.f) * 255 + .5f); };
   const auto [least, most] = std::ranges::minmax(base);
   const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(.04f + (grey - .04f) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0)};
+  const float straight = std::min(.04f * m.specular, 1.f), edge = std::min(m.specular, 1.f);  // light/lamps.slang's metalRough
+  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {
@@ -283,8 +284,8 @@ void upload(const CpuContext& c, const Rays& rays) {
   std::memcpy(base + at.gives, gives.data(), sizeof(Gives) * lamps);
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
   scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
-  f.answers = std::ranges::any_of(things, [](const Thing& t) { return t.tint > 255; });
-  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 0};
+  f.answers = std::ranges::any_of(things, [](const Thing& t) { return (t.tint & 256) != 0; });
+  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
   std::vector<std::uint64_t> in(scene.draw_count);
