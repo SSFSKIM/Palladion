@@ -161,15 +161,14 @@ std::string overlay_of(const W::RenderSettings* s) {
   return asked.empty() ? render::coverage2d::kGroup : asked;
 }
 
-// How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
-// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
 // kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
-LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
+LoopRequest::How blur_of(LoopRequest::For what, const W::RenderSettings* s) {
   if (light_samples(s)) return {};  // every sample has a moment of its own
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
+  if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
   return {.two_views = film, .only_3d = film};
@@ -434,7 +433,7 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), samples(light_samples(settings)),
+      how(blur_of(what, settings)), layers(keeps_layers(*g.device, settings)), samples(light_samples(settings)),
       quick(quick_light(settings)),
       drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, samples != 0, quick))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {

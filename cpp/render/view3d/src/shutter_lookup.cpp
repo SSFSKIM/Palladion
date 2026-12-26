@@ -452,7 +452,7 @@ static void add_lookups(Registry& r, const ShutterOptions& with, bool lined) {
     i.kind = lined ? kShutterLined : kShutterLookup;
     i.id = shapes ? "shutter.given" : "shutter.given.rigid";
     i.group = "shutter.given";
-    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
@@ -460,7 +460,7 @@ static void add_lookups(Registry& r, const ShutterOptions& with, bool lined) {
     i.exec = lookup_executable(shapes, with, 0, lined);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(lined ? kShutterLined : kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(lined ? kShutterLined : kShutterLookup, cls, {"shutter.given"}, &error));
 }
 
 void register_shutter_lookup(Registry& r, const ShutterOptions& with) {

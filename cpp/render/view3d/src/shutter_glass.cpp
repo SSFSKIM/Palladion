@@ -252,7 +252,7 @@ static void register_glass(Registry& r, bool materials) {
   ensure_surface_forms(r);
   Implementation i;
   i.kind = materials ? kShutterMaterialGlass : kShutterGlass, i.id = "shutter.glass";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
@@ -275,7 +275,7 @@ static void register_glass(Registry& r, bool materials) {
   x.sizes = sizes, x.cpu = upload, x.record = record;
   x.judge = [](U, std::span<const std::span<const std::byte>> words) { return glass_step::judge(1, words.empty() ? std::span<const std::byte>{} : words[0], true); };
   require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(materials ? kShutterMaterialGlass : kShutterGlass, gpu::DeviceClass::VulkanCore, {"shutter.glass"}, &error));
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(materials ? kShutterMaterialGlass : kShutterGlass, cls, {"shutter.glass"}, &error));
 }
 
 }  // namespace palladion::render::view3d

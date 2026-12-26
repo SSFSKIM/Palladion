@@ -344,7 +344,7 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
       i.kind = id;
       i.group = later ? "shutter.motion" : "shutter.need";
       i.id = shapes ? i.group : i.group + ".rigid";
-      i.classes = {gpu::DeviceClass::VulkanCore};
+      i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
       if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                              {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
@@ -367,7 +367,7 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
       x.fits = [shapes](const FitContext& c) { return shapes || c.within("surfaces that change shape", data_of(c.frame).changing.size(), 0); };
       require(r.add_implementation(std::move(i), &error));
     }
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {later ? "shutter.motion" : "shutter.need"}, &error));
+    for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(id, cls, {later ? "shutter.motion" : "shutter.need"}, &error));
   }
 }
 

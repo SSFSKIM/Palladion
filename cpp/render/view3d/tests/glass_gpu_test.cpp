@@ -61,7 +61,6 @@ struct Drawer {
 
 TEST(ShutterGlassGpu, KeepsWhatTheGlassAddsAndHidesAndItsNearestSurface) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   for (auto [linear, cards, x, ns] : {std::tuple{false, false, Extent{}, A(0)}, {true, true, Extent{}, A(0)}, {true, true, Extent{250, 141}, A(300'000)},
                                       {false, false, Extent{130, 74}, A(0)}}) {
@@ -121,7 +120,6 @@ TEST(ShutterGlassGpu, KeepsWhatTheGlassAddsAndHidesAndItsNearestSurface) {
 // each other can make; and the films are there.
 TEST(FilmsGpu, BlendedTheyLookAsInTheirLists) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
   std::mt19937 random(11);
   const auto to = [&](float lo, float hi) { return lo + (hi - lo) * float(random() >> 8) / float(1u << 24); };
@@ -172,7 +170,6 @@ TEST(FilmsGpu, BlendedTheyLookAsInTheirLists) {
 // raster's alpha.
 TEST(ShutterGlassGpu, OfTwoSurfacesInOnePlaceTheLaterDrawIsInFront) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   // The two depths are equal bit for bit: one that the raster stored, one that a fragment works out from its slopes.
   if (gpu::testkit::executor() == "lavapipe") GTEST_SKIP() << "the CPU driver rounds a stored depth in its own way";
   Drawer draw(*dev);
