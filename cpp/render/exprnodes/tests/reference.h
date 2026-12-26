@@ -397,9 +397,10 @@ class Reference {
       out.say(where + why);
     }
 
-    // The sides of its folds: the surface's own places, and the normals that it has on each side.
+    // The sides of the samples on its folds: the surface's own places, and the normals that it has on each side.
     for (std::uint32_t side = 1; side <= sides(); ++side)
       for (std::uint32_t i = 0; i < count; ++i) {
+        if (!on_[0][std::size_t(s) * gu_ + i % gu_] && !on_[1][std::size_t(s) * gv_ + i / gu_]) continue;  // named by no triangle
         const std::uint32_t c = side * l.side_corners() + i;
         const std::string where = what + " side " + std::to_string(side) + " of sample (" + std::to_string(i % gu_) + ", " + std::to_string(i / gu_) + ") ";
         if (w.flag(c)) ++out.f, out.say(where + "F: is flagged");

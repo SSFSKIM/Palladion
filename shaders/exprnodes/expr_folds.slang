@@ -47,34 +47,37 @@ void foldsAt(uint3 gid) {
     const uint gu = gExpr.job[kJobGridU], gv = gExpr.job[kJobGridV], x = i % gu, y = i / gu;
     const uint at = gExpr.job[kJobFolds];
     const uint folds = gExpr.aux[at], corners = gExpr.aux[at + 1u];  // the ways, and from side to side
-    const uint a = gExpr.job[kJobOutA] + 6u * step * count, f = gExpr.job[kJobOutF] + step * count;
-
-    const uint words = (gv + gu + seam::kGroup - 1u) / seam::kGroup, sw = gExpr.job[kJobOutS] + step * words;
     const uint wide = (gu + 31u) / 32u, columns = at + 2u + step * (wide + (gv + 31u) / 32u), rows = columns + wide;
-    // Nothing else reads a welded sample, so the seam words are looked through beside the last lines alone (cost.cpp counts it).
-    uint sb = seam::kSeamOpenU | seam::kSeamOpenV;
-    if (x + 2u >= gu || y + 2u >= gv) {
-        sb = 0u;
-        for (uint w = 0u; w < words; ++w) sb |= gExpr.outw[sw + w];
-    }
-    const bool cu = gu >= 3u && (sb & seam::kSeamOpenU) == 0u && (sb & seam::kSeamExtentU) != 0u;
-    const bool cv = gv >= 3u && (sb & seam::kSeamOpenV) == 0u && (sb & seam::kSeamExtentV) != 0u;
-    const uint from = a + 6u * ((cv && y + 1u == gv ? 0u : y * gu) + (cu && x + 1u == gu ? 0u : x)), own = a + 6u * i;
-    for (uint k = 1u; k <= (folds == 3u ? 4u : 2u); ++k) {
-        const uint to = own + 6u * k * corners, flag = f + k * corners + i;
-        for (uint d = 0u; d < 3u; ++d) gExpr.outw[to + d] = gExpr.outw[from + d];
-        if ((gExpr.outw[flag] & kFlagNormalFallback) != 0u) {
-            const int after = int(k) - 1;
-            const int u = folds != 2u && foldedAt(columns, x) ? 2 * (after & 1) - 1 : 0;
-            const int v = folds != 1u && foldedAt(rows, y) ? 2 * (folds == 3u ? after >> 1 : after) - 1 : 0;
-            float3 n = u != 0 || v != 0 ? normalOf(a, f, gu, gv, x, y, u, v, cu, cv) : float3(0.0);
-            const bool has = any(n != float3(0.0));
-            for (uint d = 0u; d < 3u; ++d) gExpr.outw[to + 3u + d] = has ? asuint(n[d]) : gExpr.outw[own + 3u + d];
+    const bool onU = foldedAt(columns, x), onV = foldedAt(rows, y);
+
+    // The sides of a sample on no fold keep what the evaluators left there: no triangle names them.
+    if (onU || onV) {
+        const uint a = gExpr.job[kJobOutA] + 6u * step * count, f = gExpr.job[kJobOutF] + step * count, own = a + 6u * i;
+        // Nothing else reads a welded sample, so the seam words are looked through beside the last lines alone (cost.cpp counts it).
+        uint sb = seam::kSeamOpenU | seam::kSeamOpenV;
+        if (x + 2u >= gu || y + 2u >= gv) {
+            const uint words = (gv + gu + seam::kGroup - 1u) / seam::kGroup, sw = gExpr.job[kJobOutS] + step * words;
+            sb = 0u;
+            for (uint w = 0u; w < words; ++w) sb |= gExpr.outw[sw + w];
         }
-        gExpr.outw[flag] = 0u;  // a triangle that is there has no corner without a place
+        const bool cu = gu >= 3u && (sb & seam::kSeamOpenU) == 0u && (sb & seam::kSeamExtentU) != 0u;
+        const bool cv = gv >= 3u && (sb & seam::kSeamOpenV) == 0u && (sb & seam::kSeamExtentV) != 0u;
+        const uint from = a + 6u * ((cv && y + 1u == gv ? 0u : y * gu) + (cu && x + 1u == gu ? 0u : x));
+        for (uint k = 1u; k <= (folds == 3u ? 4u : 2u); ++k) {
+            const uint to = own + 6u * k * corners, flag = f + k * corners + i;
+            for (uint d = 0u; d < 3u; ++d) gExpr.outw[to + d] = gExpr.outw[from + d];
+            if ((gExpr.outw[flag] & kFlagNormalFallback) != 0u) {
+                const int after = int(k) - 1;
+                const int u = onU ? 2 * (after & 1) - 1 : 0, v = onV ? 2 * (folds == 3u ? after >> 1 : after) - 1 : 0;
+                const float3 n = normalOf(a, f, gu, gv, x, y, u, v, cu, cv);
+                const bool has = any(n != float3(0.0));
+                for (uint d = 0u; d < 3u; ++d) gExpr.outw[to + 3u + d] = has ? asuint(n[d]) : gExpr.outw[own + 3u + d];
+            }
+            gExpr.outw[flag] = 0u;  // a triangle that is there has no corner without a place
+        }
     }
 
-    if (x + 1u >= gu || y + 1u >= gv) return;
+    if (x + 1u >= gu || y + 1u >= gv || !(onU || onV || foldedAt(columns, x + 1u) || foldedAt(rows, y + 1u))) return;
     const uint cell = gExpr.job[kJobOutI] + 6u * (step * (gu - 1u) * (gv - 1u) + y * (gu - 1u) + x);
     for (uint t = 0u; t < 6u; t += 3u) {
         if (gExpr.outw[cell + t] == gExpr.outw[cell + t + 1u]) continue;  // left out

@@ -386,7 +386,7 @@ TEST_F(Check, EverySurfaceIsItsFormulas) {
         const double share = (it == least.end() ? 0.95 : it->second) * double(d.samples);
         EXPECT_GE(double(d.positions + d.welded), share) << e.name << " " << name(ev);
         // On a fold the surface's own normal is undecided, and no triangle asks for it; the sides' are judged.
-        if (e.name.starts_with("fixture folds")) EXPECT_TRUE(d.sides > 0 || e.name.find("smooth") != std::string::npos) << e.name;
+        if (e.name.starts_with("fixture folds")) EXPECT_TRUE(d.sides > 0 || e.name.find("smooth") != std::string::npos || e.name.find("between the lines") != std::string::npos) << e.name;
         else EXPECT_GE(double(d.normals), share) << e.name << " " << name(ev);
       }
       all.add(d);

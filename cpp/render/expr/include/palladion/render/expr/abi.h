@@ -108,8 +108,8 @@
 // that a cell can lie on, over a domain moved a 64th of a cell that way, and takes the normals from there: on every line of
 // the grid that meets an entry, each cell's corners have the normal of the cell's own side and the sample's own position, bit
 // for bit (layout.h says where they lie, expr_folds.slang how a cell comes by them). Whatever has two slopes there has two
-// normals, the tables' or not. A corner on no such line is the sample's own, so a surface without corners, and a folded one
-// between its entries, is as abi.h says without this paragraph. An entry that falls between two lines of the grid is no line's:
+// normals, the tables' or not. A corner on no such line is the sample's own (its sides are there, and nothing names them), so a
+// surface without corners, and a folded one between its entries, is as abi.h says without this paragraph. An entry that falls between two lines of the grid is no line's:
 // the cell that holds it goes straight from line to line and is lit from the one side's slope to the other's. The present
 // renderer's pre-pass (prepass.h) has no sides, and is lit across a fold.
 //
