@@ -482,6 +482,8 @@ float lens_apart(const scene::View& v, std::uint32_t height) {
   return most;
 }
 bool lens_shows(const scene::View& v, std::uint32_t height) {
+  static const bool forced = std::getenv("PLD_ALWAYS") != nullptr;  // trial
+  if (forced && discs_of(v.steps.front(), height)) return true;
   // What is infinitely far away; and what is as near as the camera draws.
   return std::ranges::any_of(v.steps, [&](const scene::CameraStep& c) {
     const auto d = discs_of(c, height);

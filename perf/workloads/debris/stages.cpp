@@ -146,7 +146,7 @@ class Jobs {
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
-        p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+        p.settings->shutter_steps = steps, p.settings->shutter_angle = std::getenv("PLD_ANGLE") ? std::uint32_t(std::atoi(std::getenv("PLD_ANGLE"))) : steps > 1 ? 180 : 360;
         if (timed) source::rate::time_nodes(p);
       });
     };
