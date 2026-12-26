@@ -189,12 +189,14 @@ double put_lamps(const scene::Scene3& s, U step, const std::array<double, 3>& mi
       o.light = light(v, kFar * kFar);
     } else if (l->kind == schema::LightKind::Ball) {
       const auto cone = ir::Cone::of(v.angle, v.softness);
-      for (std::size_t k = 0; k < 3; ++k) o.at[k] = double(v.at[k]) + s.origin[k] - middle[k], o.way[k] = -double(v.direction[k]);
+      const auto at = scene::lamp_place(s, v.at.data());
+      for (std::size_t k = 0; k < 3; ++k) o.at[k] = at[k] - middle[k], o.way[k] = -double(v.direction[k]);
       o.area = double(v.radius) * v.radius, o.inner = cone.inner, o.sides = 3 + cone.outer;
       o.light = light(v, 1 / (4 * std::numbers::pi));
     } else {  // cpp/render/light: it shines against its third axis, and by the cosine
       double n = 0;
-      for (std::size_t k = 0; k < 3; ++k) o.at[k] = double(v.place[12 + k]) + s.origin[k] - middle[k], o.way[k] = -double(v.place[8 + k]), n += o.way[k] * o.way[k];
+      const auto at = scene::lamp_place(s, v.place.data() + 12);
+      for (std::size_t k = 0; k < 3; ++k) o.at[k] = at[k] - middle[k], o.way[k] = -double(v.place[8 + k]), n += o.way[k] * o.way[k];
       for (double& x : o.way) x /= std::sqrt(std::max(n, 1e-300));
       const auto column = [&](std::size_t c) { return std::hypot(double(v.place[4 * c]), double(v.place[4 * c + 1]), double(v.place[4 * c + 2])); };
       o.area = l->width * l->height * column(0) * column(1) / std::numbers::pi, o.sides = l->two_sided;
@@ -414,12 +416,6 @@ BodyArea area_of(const Context& c) {
   auto all = body_areas(*data_of(c.frame).source, picture_of(data_of(c.frame)), n.params[Step].u);
   return std::move(all.at(n.params[Set].u));
 }
-std::vector<const Density*> clouds_of(const scene::Scene3& s, schema::RadiometricDomain domain) {
-  std::vector<const Density*> out;
-  for (const Density& d : s.densities)
-    if (d.kind == Density::Kind::Cloud && d.domain == domain) out.push_back(&d);
-  return out;
-}
 constexpr Bytes listed(std::size_t tiles) { return (tiles + kPerRow - 1) / kPerRow * kPerRow * sizeof(U); }
 
 Sizes walk_sizes(const SizeContext& c) {
@@ -435,11 +431,9 @@ Sizes walk_sizes(const SizeContext& c) {
     s.error = "the bodies' picture is " + std::to_string(c.width) + " by " + std::to_string(c.height) + ", and the view's asks for " + std::to_string(a.width) + " by " + std::to_string(a.height);
     return s;
   }
-  const auto clouds = clouds_of(*f.source->scene3, a.domain);
-  if (clouds.size() > 32) s.error = "more than 32 clouds in one frame";  // a bit each in the walk
   if (const bool lit = lights(*f.source->scene3); lit != (n.inputs[InClouds][0].from == Input::From::Node) || (lit && n.params[Light].hash != scene::clouds_light_hash(*f.source->scene3, n.params[Step].u)))
     s.error = "the light in the bodies is not the frame's";
-  s.slots = {sizeof(WalkHead) + listed(a.list.size()) + clouds.size() * sizeof(CloudRecord) + sizeof(Lamps)};
+  s.slots = {sizeof(WalkHead) + listed(a.list.size()) + a.clouds.size() * sizeof(CloudRecord) + sizeof(Lamps)};
   s.counts = {{"tiles", (a.list.size() + kPerRow - 1) / kPerRow, 1}};
   return s;
 }
@@ -458,11 +452,10 @@ void walk_cpu(const CpuContext& c) {
   h.first[0] = -1 + h.scale[0] / 2, h.first[1] = 1 + h.scale[1] / 2;
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
-  const auto clouds = clouds_of(scene, a.domain);
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
   h.behind = scene.picture && scene.picture->seen ? 1 : 2 * f.view3d.air_look;
   std::copy_n(f.view3d.steps.front().background, 3, h.plain);
-  h.clouds = U(clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
+  h.clouds = U(a.clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
   std::memset(to, 0xff, listed(a.list.size()));
@@ -476,7 +469,7 @@ void walk_cpu(const CpuContext& c) {
   for (const Density& d : scene.densities) {
     if (d.kind != Density::Kind::Cloud) continue;
     const auto& g = atlas.grids[atlas.of[at++]];
-    if (d.domain != a.domain || d.shape[1] != a.shown) continue;
+    if (std::ranges::find(a.clouds, &d) == a.clouds.end()) continue;
     const auto own = std::ranges::find_if(lit.grids, [&](const auto& x) { return &scene.densities[x.density] == &d; });
     CloudRecord r = record_of(d, g, air_inverse(*f.source, d, step), lit, own == lit.grids.end() ? nullptr : &*own);
     const double shown = d.domain == schema::RadiometricDomain::DisplayReferred ? 1. : exposure;
@@ -516,12 +509,27 @@ ParamDecl param(const char* name, ParamType type, bool shape = false) {
   p.name = name, p.type = type, p.shape = shape;
   return p;
 }
+constexpr U kWide = 4096, kMostSide = 16384, kMostAlong = 160;  // of pictures that hold grids, in texels; and of a cloud of soft balls, in cells
+constexpr double kMostCells = 3.5e6, kLeastCells = 2.5e4, kLongest = 480, kFinest = .25;  // of one form; and of a billow, below which there is nothing to see
+// Puts a form into the atlas, below those that are there: how long its cells are, how many it has, and where.
+void lay(CloudAtlas& out, CloudAtlas::Grid& g, const std::array<double, 3>& lo, const std::array<double, 3>& hi, double least, double most) {
+  const double longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+  g.cell = g.cloud->lump > 0 ? std::max({kFinest * g.cloud->billow, std::cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / most), longest / kLongest}) : std::clamp(least / 8, longest / kMostAlong, longest / 32);
+  for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty
+    g.cells[k] = U(std::ceil((hi[k] - lo[k]) / g.cell - 1e-6)) + 2;
+    g.low[k] = .5 * (lo[k] + hi[k]) - .5 * g.cells[k] * g.cell;
+  }
+  g.per_row = std::clamp(kWide / g.cells[0], 1u, g.cells[2]);
+  g.x = 0, g.y = out.height;
+  out.width = std::max(out.width, g.per_row * g.cells[0]);
+  out.height += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
+}
 }  // namespace
 
 CloudAtlas cloud_atlas(const scene::Scene3& s) {
-  constexpr U kWide = 4096, kMostSide = 16384, kMostAlong = 160;
-  constexpr double kMostCells = 3.5e6, kLongest = 480, kFinest = .25;  // of one form; and of a billow, below which there is nothing to see
   CloudAtlas out;
+  struct Room { std::array<double, 3> lo, hi; double least; };
+  std::vector<Room> rooms;
   for (const Density& d : s.densities) {
     if (d.kind != Density::Kind::Cloud) continue;
     const auto same = std::ranges::find_if(out.grids, [&](const auto& g) { return g.cloud->hash == d.cloud->hash; });
@@ -551,25 +559,19 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     }
     if (d.cloud->ages)  // the same box at every age, so that the cells stay where they are
       for (std::size_t k = 0; k < 3; ++k) lo[k] = k == 2 ? std::max(double(d.cloud->low[k]), double(d.cloud->floor) - .3 * lump) : d.cloud->low[k], hi[k] = d.cloud->high[k];
-    const double longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    g.cell = lump > 0 ? std::max({kFinest * d.cloud->billow, std::cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / kMostCells), longest / kLongest}) : std::clamp(least / 8, longest / kMostAlong, longest / 32);
-    for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty
-      g.cells[k] = U(std::ceil((hi[k] - lo[k]) / g.cell - 1e-6)) + 2;
-      g.low[k] = .5 * (lo[k] + hi[k]) - .5 * g.cells[k] * g.cell;
-    }
-    g.per_row = std::clamp(kWide / g.cells[0], 1u, g.cells[2]);
-    g.x = 0, g.y = out.height;
-    out.width = std::max(out.width, g.per_row * g.cells[0]);
-    out.height += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
-    out.grids.push_back(g);
+    rooms.push_back({lo, hi, least}), out.grids.push_back(g);
   }
-  if (out.height > kMostSide) throw std::invalid_argument("the clouds of one frame have more different shapes than there is room for");
-  return out;
+  // Forms get coarser together, by halves, until there is room for all: so a sky of one more cloud seldom changes the others.
+  for (double most = kMostCells;; most /= 2) {
+    out.width = out.height = 0;
+    for (std::size_t n = 0; n < rooms.size(); ++n) lay(out, out.grids[n], rooms[n].lo, rooms[n].hi, rooms[n].least, most);
+    if (out.height <= kMostSide) return out;
+    if (most < kLeastCells) throw std::invalid_argument("the clouds of one frame have more different shapes than there is room for");
+  }
 }
 
 CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step) {
-  constexpr U kWide = 4096, kMostSide = 16384;
-  constexpr double kFine = 1.2e7;  // cells of all of them, up to which light is as fine as the forms
+  constexpr double kFine = 1.2e7, kHalf = 1.2e8;  // cells of all of them, up to which light is as fine as the forms, and half as fine
   CloudLights out;
   std::size_t at = 0;
   if (!lights(s)) return out;
@@ -588,8 +590,8 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
     const auto& of = atlas.grids[atlas.of[at++]];
     if (!d.lit) continue;
     CloudLights::Grid g{};
-    g.density = k, g.across = cells <= kFine ? 1 : 2;
-    for (std::size_t a = 0; a < 3; ++a) g.cells[a] = g.across == 1 ? of.cells[a] : of.cells[a] / 2 + 2;
+    g.density = k, g.across = cells <= kFine ? 1 : cells <= kHalf ? 2 : 3;
+    for (std::size_t a = 0; a < 3; ++a) g.cells[a] = g.across == 1 ? of.cells[a] : of.cells[a] / g.across + 2;
     g.per_row = std::clamp(kWide / g.cells[0], 1u, g.cells[2]);
     g.y = out.rows, g.work = out.floats;
     out.width = std::max(out.width, g.per_row * g.cells[0]), out.rows += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];

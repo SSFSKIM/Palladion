@@ -162,9 +162,14 @@ struct CloudShapes {
         if (under <= -fray) return float2(0.0, -(under + fray) * kFree * billow);
         if (last > 0.0) {
             const float2 b = cloudBillows(noise, linear, p / kFrayed);
-            under -= (0.5 - b.x) * last * uneven + 0.3 * (b.y - kKept) * last * ragged;
+            under -= ((0.5 - b.x) * uneven + 0.4 * (1.0 - b.y - kKept) * ragged) * last;
         }
-        if (threads > 0.0) under -= 0.7 * (cloudBillows(noise, linear, p / kRags + float3(0.21, 0.43, 0.65)).y - kKept) * ragged;
+        if (threads > 0.0) {  // holes between shreds that eddies have pulled about; and small ones that leave threads
+            float3 q = p / kRags + float3(0.21, 0.43, 0.65);
+            const float2 eddy = cloudBillows(noise, linear, 0.6 * q + float3(0.7, 0.1, 0.3)) - 0.5;
+            q += 0.25 * float3(eddy, eddy.x + eddy.y);
+            under -= 0.6 * (cloudBillows(noise, linear, q).y - kKept) * ragged;
+        }
         return float2(thin * smoothstep(0.0, soft, under), max(under - soft - fray, 0.0) * kFree * billow);
     }
 };

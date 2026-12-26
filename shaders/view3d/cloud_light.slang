@@ -71,6 +71,7 @@ Line lineOf(Cloud c, float3 p, float3 world, float cells, float most = 1e30) {
 float freeAlong(Cloud c, float3 p, Line l, float at) { return shapes().free(c, shapePlace(c, p + l.way * at)) / (litCell(c) * length(l.way)); }
 static const float kOpaque = 160.0;  // an optical depth behind which no sun is seen
 static const float kNever = 1e4;    // and that of a sun which is told to leave this cloud out
+static const float kNobody = asfloat(0x80000000u);  // what stands for a cell that nobody asks: as good as 0, and known by its sign
 // Whether the k-th lamp leaves a cloud out, which is then in nobody's way to it either: its suns' bits, then its panels'.
 bool leavesOut(Cloud c, uint k) { return (c.moods >> (4u + k) & 1u) != 0u; }
 float depthAlong(Cloud c, float3 p, Line l) {
@@ -140,13 +141,15 @@ void csReach(uint3 t : SV_DispatchThreadID) {
     const float3 p = float3(t) + 0.5;
     const uint i = cell(c.lit, t);
     if (idle(c, t)) {
-        for (uint k = 0u; k < c.suns; ++k) reachOf(c, k)[i] = leavesOut(c, k) ? kNever : 0.0;
+        for (uint k = 0u; k < c.suns; ++k) reachOf(c, k)[i] = leavesOut(c, k) ? kNever : kNobody;
+        if (h->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; o[0] = o[1] = o[2] = kNobody; }
         return;
     }
     // Its place in the clouds' world, for the other clouds: the rows' inverse.
     const float3 at = shapePlace(c, p) - float3(c.own[0].w, c.own[1].w, c.own[2].w);
     const float3 x = c.own[0].xyz, y = c.own[1].xyz, z = c.own[2].xyz, yz = cross(y, z);
     const float3 world = (at.x * yz + at.y * cross(z, x) + at.z * cross(x, y)) / dot(x, yz);
+    const float metres = litCell(c) / length(x);  // a bulb is no nearer to all of a cell than about half of that
     float3 panels = float3(0);
     for (uint n = 0u; n < c.suns + h->lamps.panels; ++n) {
         const bool sun = n < c.suns;
@@ -173,10 +176,15 @@ void csReach(uint3 t : SV_DispatchThreadID) {
         if (sun) {
             reachOf(c, k)[i] = depth;
         } else {
-            panels += exp(-depth * taken(c)) * h->lamps.panelLight[k].rgb * (h->lamps.shines(k, -d) / (far * far + h->lamps.panelAt[k].w));
+            panels += exp(-depth * taken(c)) * h->lamps.panelLight[k].rgb * (h->lamps.shines(k, -d) / (far * far + 0.25 * metres * metres + h->lamps.panelAt[k].w));
         }
     }
     if (h->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; o[0] = panels.r, o[1] = panels.g, o[2] = panels.b; }
+}
+// Whether that is a cell which nobody asked: what it would have from the lamps isn't known.
+bool unasked(Cloud c, uint i) {
+    for (uint s = 0u; s < c.suns; ++s) if (asuint(reachOf(c, s)[i]) == asuint(kNobody)) return true;
+    return g.head->lamps.panels != 0u && asuint(panelsOf(c)[3u * i]) == asuint(kNobody);
 }
 float3 direct(Cloud c, uint i) {  // what comes to a cell from the lamps
     float3 sum = float3(0);
@@ -207,11 +215,14 @@ void csCoarse(uint3 t : SV_DispatchThreadID) {
     if (any(t >= n)) return;
     Coarse o;
     o.thick = o.pad0 = o.pad1 = o.pad2 = o.pad3 = 0.0, o.in = o.across = o.away = o.out = float3(0);
+    float known = 0.0;
     for (uint k = 0u; k < 8u; ++k) {
         const uint3 at = min(2u * t + uint3(k & 1u, k >> 1u & 1u, k >> 2u), c.lit - 1u);
         const uint i = cell(c.lit, at);
-        o.thick += g.work[i] / 8.0, o.in += direct(c, i) / 8.0;
+        o.thick += g.work[i] / 8.0;
+        if (!unasked(c, i)) o.in += direct(c, i), known += 1.0;
     }
+    o.in /= max(known, 1.0);
     const float3 p = 2.0 * (float3(t) + 0.5), lose = taken(c);
     if (!(o.thick > 0.0)) {  // and nothing beside it: nobody asks
         float sum = 0.0;

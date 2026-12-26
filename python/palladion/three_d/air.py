@@ -252,8 +252,8 @@ class Cloud(InTheAir):
             ratio = fold(high / wide)
             if is_expr(ratio):
                 _refuse(f"{what}(height={height!r}): how high it is of its width can't follow a value: it would be another cloud at each instant. Scale it instead")
-            if not .05 <= ratio <= 20:
-                _refuse(f"{what}(width={width!r}, height={height!r}): its height is from a twentieth of its width to 20 times that")
+            if not .05 <= ratio <= 5:
+                _refuse(f"{what}(width={width!r}, height={height!r}): its height is from a twentieth of its width to 5 times that")
         if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**32:
             _refuse(f"{what}(seed={seed!r}): a whole number of at least 0; each is another cloud")
         way = as_point(C.RIGHT if wind is None else wind, "wind")

@@ -134,7 +134,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Cloud does not have");
         if (a->shader() != 0xFFFFFFFFu || a->low() || a->high()) wrong(kDensity, "states a shader or a box, which only what a shader draws has");
         if (w->kind() > S::CloudKind::MAX) wrong(kDensity, "is a Cloud of no kind");
-        if (!(w->height() >= 0.05 && w->height() <= 20)) wrong(kDensity, "is a Cloud whose height is not from 0.05 to 20 of its width");
+        if (!(w->height() >= 0.05 && w->height() <= 5)) wrong(kDensity, "is a Cloud whose height is not from 0.05 to 5 of its width");
         if (!std::isfinite(w->wind())) wrong(kDensity, "is a Cloud in a wind whose direction is not finite");
       }
       if (cloud_or_shader && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");

@@ -249,7 +249,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
   BodyArea a;
   a.domain = of.front()->domain, a.divide = 4;
   if (of.front()->shader) a.shader = of.front();
-  else a.shown = of.front()->shape[1];
+  else a.shown = of.front()->shape[1], a.clouds.assign(of.begin(), of.end());
   for (const Density* c : of) a.divide = std::min(a.divide, std::clamp(U(c->shape[0]), 1u, 4u));
   a.width = (p.width + a.divide - 1) / a.divide, a.height = (p.height + a.divide - 1) / a.divide;
   a.across = (a.width + kBodySide - 1) / kBodySide, a.tiles = a.across * ((a.height + kBodySide - 1) / kBodySide);
@@ -332,7 +332,7 @@ std::vector<std::vector<const Density*>> bodies_of(const scene::Scene3& s) {
     const std::size_t first = out.size();  // those that show as much as another are walked with it, so that they lie in each other
     for (const Density& d : s.densities) {
       if (d.kind != Density::Kind::Cloud || d.domain != domain) continue;
-      const auto with = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(), [&](const auto& x) { return x[0]->shape[1] == d.shape[1]; });
+      const auto with = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(), [&](const auto& x) { return x[0]->shape[1] == d.shape[1] && x.size() < kBodyClouds; });
       if (with == out.end()) out.push_back({&d});
       else with->push_back(&d);
     }

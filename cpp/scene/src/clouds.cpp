@@ -96,6 +96,7 @@ struct Builder {
   /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; its head is round and a little wider than what bears it.
   /// Younger, it is as far below as its head still has to come, and stands in the base; older, it is drawn out.
   void turret(V at, float radius, float top, V lean, int bulges, float least, const Life& l) {
+    constexpr float kMostHigh = 24;  // balls on each other, which a tower four times as high as wide has
     const auto up = [&](float z) { return (l.high - 1) * top * (l.high < 1 ? 1 : (z - at.z) / std::max(top - at.z, 1e-6f)); };
     float z = at.z + .25f * radius;
     V side{};
@@ -111,7 +112,7 @@ struct Builder {
         if (middle.z + out.z - .6f * size > at.z) ball(l, stands + out * l.wide, size, 1, 1, 0, 1, 0, moved);
       }
       const float east = lot(-1, 1), north = lot(-1, 1);
-      side = side + V{east, north, 0} * (.22f * now), z += now * lot(.55f, .8f);
+      side = side + V{east, north, 0} * (.22f * now), z += std::max(now * lot(.55f, .8f), (top - at.z) / kMostHigh);
     }
   }
 };

@@ -43,10 +43,12 @@ inline constexpr std::uint32_t kBodySide = 8;  // texels of a tile
 inline constexpr std::uint64_t kBodyTileBytes = kBodySide * kBodySide * 32;
 /// Where in the picture of a view a body may show, and between which distances: the same for whoever walks through it and for
 /// whoever reads what that left.
+inline constexpr std::uint32_t kBodyClouds = 32;  // that one walk tells apart: a bit each
 struct BodyArea {
   schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
   bool covers = true;
   const scene::Density* shader = nullptr;  // what a shader draws; null: clouds
+  std::vector<const scene::Density*> clouds;  // these, at most kBodyClouds
   std::uint32_t divide = 1;            // pixels a texel, along a side
   float shown = 1;                     // of clouds, how much of their picture there is to see
   std::uint32_t width = 0, height = 0; // texels

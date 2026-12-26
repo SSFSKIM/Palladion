@@ -30,6 +30,7 @@
 // frames share holds it, and one to a frame's own (`serial` 0) holds nothing.
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -743,6 +744,14 @@ struct Scene3 {
       for (std::uint32_t k = 0; k < p.run->draws.size(); ++k) f(p.first + k, p.run->draws[k]);
   }
 };
+
+/// Where a lamp stands in the world, from the three numbers that say it in a frame's view (LampValue): to a 4096th of a metre,
+/// so that it is the same from wherever the view is seen.
+inline Vec3d lamp_place(const Scene3& s, const float* at) {
+  Vec3d out{};
+  for (std::size_t k = 0; k < 3; ++k) out[k] = std::round((double(at[k]) + s.origin[k]) * 4096) / 4096;
+  return out;
+}
 
 /// What a draw in view inherits from the view group at one shutter step (D18): the group's world
 /// transform as a 2D affine and its inherited stroke scale, both binary64.

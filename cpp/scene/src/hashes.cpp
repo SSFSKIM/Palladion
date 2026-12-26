@@ -244,14 +244,28 @@ Hash clouds_hash(const Scene3& s) {
 }
 Hash clouds_light_hash(const Scene3& s, std::size_t step) {
   Encoder e(kCloudsLightDomain, nullptr);
+  std::uint64_t asked = 0;
   for (const Density& d : s.densities) {
     if (d.kind != Density::Kind::Cloud || !d.lit) continue;
+    asked |= d.lamps;
     const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
     e.hash(d.cloud->hash).u64(d.lamps).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
   }
-  e.hash(light_step_hash(s, step));
-  if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind != schema::LightKind::Directional; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there
-  return e.done();
+  // The lamps that some cloud asks for, by where they stand in the scene: a camera that goes about changes none of it.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k) {
+    const Lamp& l = s.lamps[k];
+    const LampValue& v = l.value.at(step);
+    if (!(asked >> k & 1)) continue;
+    e.u64(k).u8(std::uint8_t(l.kind)).f32s(v.direction).f32s(v.color).f32(v.strength);
+    if (l.kind == schema::LightKind::Rectangle) e.f32(l.width).f32(l.height).u8(l.two_sided).raw(v.place.data(), 12 * sizeof(float));
+    if (l.kind == schema::LightKind::Ball) e.f32(v.radius).f32(v.angle).f32(v.softness);
+    if (l.kind == schema::LightKind::Directional) continue;
+    const Vec3d at = lamp_place(s, l.kind == schema::LightKind::Ball ? v.at.data() : v.place.data() + 12);
+    e.raw(at.data(), sizeof at);
+  }
+  const SkyValue& sky = s.sky.at(step);
+  const FillValue& fill = s.fill.at(step);
+  return e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(fill.color).f32s(fill.lean).done();
 }
 Hash density_hash(const Scene3& s, const Density& d) {
   Encoder e(kDensityDomain, nullptr);

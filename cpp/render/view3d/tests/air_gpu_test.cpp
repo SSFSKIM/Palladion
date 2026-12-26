@@ -595,6 +595,7 @@ struct CloudShot {
   struct Bulb { D3 at; float lumens; };
   std::vector<Bulb> bulbs;
   std::uint64_t lamps = ~std::uint64_t{0};
+  bool another = false;  // of which half shows, out of sight
 };
 std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
@@ -627,6 +628,11 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   scene::Pose at = placed({}, {1, 1, 1});
   scene::Density d = density(Kind::Cloud, true, s.light ? kScene : kShown, s.colour, s.amount, at, s.divide);
   d.cloud = cloud, d.lit = true, d.lamps = s.lamps;
+  if (s.another) {
+    auto other = d;
+    other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f;
+    b.density(other);
+  }
   b.density(d);
   b.origin({s.eye[0], s.eye[1], s.eye[2]});
   b.overlay_step({});
@@ -704,6 +710,25 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
   std::printf("[air] a cloud before a page of its sky's colour: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(3 * got.size() / 4)), most);
   EXPECT_LT(std::sqrt(sum / double(3 * got.size() / 4)), 1.5);
   EXPECT_LT(most, 8);
+}
+// Clouds of which not as much shows are walked apart, each walk with its own alone.
+TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 20;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+  std::vector<std::uint8_t> alone, beside;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, alone));
+  s.another = true;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, beside));
+  int most = 0, bright = 0;
+  for (std::size_t i = 0; i < alone.size(); ++i) most = std::max(most, std::abs(int(alone[i]) - int(beside[i]))), bright = std::max(bright, i % 4 == 3 ? 0 : int(alone[i]));
+  EXPECT_GT(bright, 80);
+  EXPECT_LE(most, 1);
 }
 // A bulb beside a cloud lights the side that it stands on, and nothing of a cloud that it is told to leave out.
 TEST(AirGpu, ABulbLightsTheNearSideOfACloudAndLeavesOutWhatItIsTold) {
