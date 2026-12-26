@@ -2,6 +2,8 @@
 //
 //   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW [EDGES]]]]
 //       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
+//       PLD_PRESET=<name>: another than "preview"; a master evaluates formulas by kernels of their own.
+//       PLD_SIZES=<MB> says what of a frame's memory is that large.
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts; 0 none.
 //       BESIDE=0: what is mirrored is not shared with the frames beside each.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash

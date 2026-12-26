@@ -671,6 +671,7 @@ class Writer {
   };
   std::vector<Sky3> sky3_;  // by step, of a frame whose camera sees one
   std::optional<eval::FinishNumbers> finish_;  // at the opening
+  bool finish_rests_ = false;                  // it changes nothing there, and is only what a caption lies over
   std::string finish_fault_, frame_size_fault_;
   struct Shown {  // at the opening too: a Footage node, and its picture there; of a view the frame of it, once something shows it
     std::uint32_t node = 0;

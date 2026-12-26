@@ -4,6 +4,7 @@
 //   csVeil        the rest of it on its own grid, and both together
 #include "palladion/look_light.slang"
 #include "finish_grids.slang"
+#include "../tier1/half16.slang"
 
 #define gVeil (*(Veil*)g.spread)
 
@@ -49,7 +50,8 @@ void csVeilWide(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
 
 // The two narrow widths go across and then down within a group, which has its cells and those round them.
 static const int VEIL_REACH = 9, VEIL_SIDE = 8 + 2 * VEIL_REACH;
-groupshared float3 veilCells[VEIL_SIDE * VEIL_SIDE];
+groupshared uint2 veilCells[VEIL_SIDE * VEIL_SIDE];  // as halves, which the grid holds: Metal gives a group 32 KiB for all of a module's
+float3 veilCell(int at) { return float3(unpackHalf2(veilCells[at].x), unpackHalf2(veilCells[at].y).x); }
 groupshared float3 veilAcross[2][8 * VEIL_SIDE];
 
 [shader("compute")]
@@ -59,15 +61,17 @@ void csVeil(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 in_ :
     const int reach = min(int(gVeil.narrow.reach), VEIL_REACH);
     for (int c = int(lane); c < VEIL_SIDE * VEIL_SIDE; c += 64) {
         const int2 at = corner + int2(c % VEIL_SIDE, c / VEIL_SIDE);
-        veilCells[c] = all(at >= 0) && all(at < has) ? g.input.Load(int3(at, 0)).rgb : float3(0.0);
+        const float3 light = all(at >= 0) && all(at < has) ? g.input.Load(int3(at, 0)).rgb : float3(0.0);
+        veilCells[c] = uint2(packHalf2(light.r, light.g), packHalf2(light.b, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
     for (int r = int(lane); r < 8 * VEIL_SIDE; r += 64) {
         const int at = r / 8 * VEIL_SIDE + VEIL_REACH + r % 8;
         float3 one = float3(0.0), two = float3(0.0);
         for (int i = -reach; i <= reach; ++i) {
-            one += gVeil.narrow.at[abs(i)].x * veilCells[at + i];
-            two += gVeil.narrow.at[abs(i)].y * veilCells[at + i];
+            const float3 light = veilCell(at + i);
+            one += gVeil.narrow.at[abs(i)].x * light;
+            two += gVeil.narrow.at[abs(i)].y * light;
         }
         veilAcross[0][r] = one;
         veilAcross[1][r] = two;

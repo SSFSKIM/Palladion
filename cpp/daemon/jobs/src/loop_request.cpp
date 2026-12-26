@@ -477,7 +477,8 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (!kernels_) return;
       p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
       for (const auto& line : p.class_preferences)
-        if (line->node == graph::kExprSurface) line->implementations = {std::string(graph::expr_group(p.settings->expr_evaluator))};
+        if (line->node == graph::kExprSurface || line->implementations == std::vector{std::string(graph::expr_group(schema::ExprEvaluator::Tape))})
+          line->implementations = {std::string(graph::expr_group(p.settings->expr_evaluator))};
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());

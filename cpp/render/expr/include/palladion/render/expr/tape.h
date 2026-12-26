@@ -41,6 +41,8 @@ struct Tape {
 /// Compiles a lowered expression. Fails when it needs more registers or nested loops
 /// than the interpreter has.
 std::optional<Tape> compile_tape(const Lowered& lowered, std::string& error);
+/// How many registers a surface's or a curve's tape needs, be it more than the interpreter has.
+std::uint32_t tape_registers(const Lowered& lowered);
 
 /// Empty when every register the tape reads was written before on every path (the
 /// interpreter does not zero its registers); otherwise the first undefined read. A loop's

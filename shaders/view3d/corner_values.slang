@@ -54,15 +54,21 @@ PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
 PER_PIXEL bool hasTangents(ImageHead h) { return h.across != 0u || h.tangent != 0u; }
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
-// s are linear in the place.
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
-    const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-    const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
+// s are linear in the place, by nx and ny.
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy, out float3 n, out float3 nx, out float3 ny) {
+    n = t.products(place, size);
     const float s = 1.0 / (n.x + n.y + n.z);
-    const float3 nx = float3(t.bc.x, t.ca.x, t.ab.x) * (2.0 / size.x), ny = float3(t.bc.y, t.ca.y, t.ab.y) * (-2.0 / size.y);
+    // Of the corners as they are: these are as small as the triangle is wide, and not as its area, and lose little.
+    const float3 a = t.ca, b = t.cb, c = t.cc;
+    nx = float3(b.y * c.z - b.z * c.y, c.y * a.z - c.z * a.y, a.y * b.z - a.z * b.y) * (2.0 / size.x);
+    ny = float3(b.z * c.x - b.x * c.z, c.z * a.x - c.x * a.z, a.z * b.x - a.x * b.z) * (-2.0 / size.y);
     const float3 w = n * s;
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
+}
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+    float3 n, nx, ny;
+    return sharesAt(t, place, size, wx, wy, n, nx, ny);
 }
 // The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
 // pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of

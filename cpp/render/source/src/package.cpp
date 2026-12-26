@@ -228,23 +228,24 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   return out;
 }
 
-// Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
-// stands there the two tell; not what shape it has. A small surface that changes its shape is worked out at every step, then, and has
-// as many structures for rays. A dense one shows its two shapes, each for half of the shutter: at every step, 3.8 million triangles
-// are 48 of a frame's 66 ms, and some 6 GB.
+// Rays ask at every eighth of the shutter, and where a thing stands there two moments tell; not what shape it has. A small lit
+// surface that changes its shape is worked out at every step, then, and has as many structures for rays. A dense one shows its two
+// shapes, each for half of the shutter: at every step, 3.8 million triangles are 48 of a frame's 66 ms, and some 6 GB. Its light, which
+// both views take as it is at one step, is the mean of all steps': a lantern on a ship goes a pixel or two meanwhile. Where some light
+// shines between the two moments alone, a flash, the frame is asked at every step.
 constexpr std::uint64_t kDense = std::uint64_t(1) << 17;  // points of all that change, in a frame
 
-static bool light_of_two(const scene::FrameDescription& d) {
-  std::uint64_t changing = 0;
+static std::uint64_t changing_points(const scene::FrameDescription& d) {
+  std::uint64_t out = 0;
   for (const auto& placed : d.scene3->runs) {
     if (!(placed.run->formula || placed.run->sampled) || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws) {
       if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-      if (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1) changing += w.shape->points;
-      if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) changing += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
+      if (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1) out += w.shape->points;
+      if (w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1) out += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
     }
   }
-  return !changing || changing >= kDense;
+  return out;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
@@ -260,11 +261,19 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
         return placed.run->formula && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) { return w.kernel.texture_count && w.kernel.steps() > 1; });
       }))
     return nullptr;
-  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
+  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
+    const std::uint64_t points = changing_points(*two);
+    if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
+    if (points) {
+      const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur), blur.cards);
+      if (!every || later.has_errors() || !scene::same_lights(*two, *every)) return nullptr;
+      two = scene::with_still_light(*two, *every);
+    }
+  }
   const scene::PathExtent extent = [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));
@@ -801,7 +810,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool painted = !scene::paint_calls(*description).empty();
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
-      return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
+      return refuse("a surface wears a shader of the package (ShaderMaterial), which is drawn on Vulkan alone so far, and there by a registry that has "
+                    "the package's shaders (add_shaders)");
     roots.lit = true;
   }
   // Whether one that is worn states where its light is asked: so it is with the frame's lamps then, if they cast.
