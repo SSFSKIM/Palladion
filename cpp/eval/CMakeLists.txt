@@ -12,7 +12,7 @@ pld_library(pld_eval
           src/line_lanes.cpp src/line_table.cpp
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
-          src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
+          src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp src/over.cpp
           src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
@@ -72,8 +72,8 @@ pld_source_paths(tests/morph_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DI
 # C3 V1's view group through the build job's layout stage (the avoidance pass, K9's and V8's).
 pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp DEPS pld_daemon_build pld_ir_build)
 
-# C3 V8's range evaluator: conservative enclosures over a time range, for the layout stage's avoidance.
-pld_test(pld_eval_range_test SOURCES tests/range_test.cpp DEPS pld_ir_build)
+# C3 V8's range evaluator: conservative enclosures over a time range, for the layout stage's avoidance; and what a thing does over a span.
+pld_test(pld_eval_range_test SOURCES tests/range_test.cpp tests/over_test.cpp DEPS pld_ir_build)
 
 # From the package alone (K1.d): a build-time-sampled function and a traced curve,
 # written by the SDK in a fixture step, evaluated in a process with no Python.
