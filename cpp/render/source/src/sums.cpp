@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace palladion::render::source {
@@ -102,6 +104,11 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
   if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
   std::memcpy(&state, words.data(), sizeof state);
   if (with_.heard) with_.heard(a.frame, state);
+  if (const char* to = std::getenv("PLD_TRACED_PLACES"); to && a.sums) {
+    std::FILE* f = std::fopen(to, "wb");
+    const auto at = traced::told_bytes(state.parts);
+    std::fwrite(words.data() + at, 1, words.size() - at, f), std::fclose(f);
+  }
   if (a.sums) return void(states_[a.frame] = state);
   if (a.frame != frame_) return;  // its picture is on its way already
   if (words.size() < traced::told_bytes(state.parts)) throw std::logic_error("a sum told less than it has to");

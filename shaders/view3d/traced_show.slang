@@ -31,6 +31,7 @@ float3 background() { return float3(g.red, g.green, g.blue); }
 void csTell(uint3 id : SV_DispatchThreadID) {
     const uint words = 8u + 2u * ((State*)g.state)->parts;
     if (id.x < words) g.told[id.x] = g.state[id.x];
+    else if (id.x < words + 3u * ((g.width + 7u) / 8u) * ((g.height + 7u) / 8u)) g.told[id.x] = ((uint*)g.places)[id.x - words];
 }
 
 static const float kCarried = 4.0;

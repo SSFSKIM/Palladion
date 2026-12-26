@@ -32,6 +32,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+def put(path: Path, text: str) -> None:
+    """Only what changed, or a build would compile every module again for a change to one."""
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
@@ -40,7 +46,7 @@ def generate(old, out):
         return (old / f"tier1_{name}.slang").read_text()
 
     def emit(name, text):
-        (out / f"{name}.slang").write_text(text.replace("gScene.step.", "gScene.step[0]."))
+        put(out / f"{name}.slang", text.replace("gScene.step.", "gScene.step[0]."))
 
     # What a step has more here: a draw's place and its look are in the scene and not in the view (places.slang).
     def with_scene(text):
@@ -230,7 +236,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
                                    "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")))
     emit("view_tile_fold", (here / "tile_fold.slang").read_text())
     for name in ("tile_draw", "tile_fold"):
-        (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
+        put(out / f"{name}.metal", (here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
@@ -433,7 +439,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
-        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
+        put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
 
 
 if __name__ == "__main__":

@@ -253,6 +253,7 @@ struct Walk {
     uint told;                  // of whom the light that the next thing sends is told: a cell's part, counted from 1
     float ahead;                // and what of it is known already
     float3 trial;
+    bool missed;
     float density;              // how thickly the ways lie along which it came; 0: it came from the eye
     Found found;
 };
@@ -352,6 +353,7 @@ bool follow1(inout Walk w) {
     TracedMoment* now = w.path.moment;
     if (w.step == kMostSteps) return false;
     Hit h = firstOn(w.from, w.way, w.begin, w.end, w.path, w.step);
+    w.missed = h.far >= 1e9;
     if (h.far >= 1e9) {
         tell(w, lightLuminance(skyRadiance(w.towards.z, now->overhead.rgb, now->horizon.rgb, now->ground.rgb)));
         if (w.step != 0u)
@@ -463,7 +465,10 @@ bool follow(inout Walk w) {
     const float3 before = w.found.light;
     const uint step = w.step, tried = g.frame->tried >> 4u & 15u;
     const bool on = follow1(w);
-    if (tried != 0u && (tried < 8u ? step == tried : step >= tried - 8u)) w.trial += w.found.light - before;  // what is found at that step alone, or from it on
+    if (tried == 7u) {  // how often the first way on meets the sky
+        if (step == 1u && !on && w.missed) w.trial = 1.0;
+        if (step == 0u && g.cells == nullptr) w.trial = 0.0;
+    } else if (tried != 0u && (tried < 8u ? step == tried : step >= tried - 8u)) w.trial += w.found.light - before;  // what is found at that step alone, or from it on
     return on;
 }
 

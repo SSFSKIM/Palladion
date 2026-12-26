@@ -385,7 +385,7 @@ Fragment show_plan(std::span<const NodeShape>) {
   PassTemplate show{"light.show", gpu::PassKind::Compute}, tell{"light.tell", gpu::PassKind::Compute};
   for (const U part : {Light, Shown, Squares, PlacesOf}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
   for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
-  tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::own(0), Write, cs}};
+  tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::input(0, 0, PlacesOf), Read, cs}, {SlotRef::own(0), Write, cs}};
   f.passes = {std::move(show), std::move(tell)};
   f.judged = {{graph::kToldPoint, {0}}};
   return f;
@@ -399,7 +399,7 @@ void record_show(RecordContext& c) {
   ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
   if (c.template_index == 0) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-  else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));
+  else e->dispatch(c.pipelines[1], &p, sizeof p, U(((told_bytes(n.params[2].u) + places_of(c.width, c.height) * kPlace) / 4 + 63) / 64));
   e->end();
 }
 
@@ -542,7 +542,7 @@ void register_traced(Registry& r) {
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, A(c.width) * c.height * 64}}; };
   x.sizes = [](const SizeContext& c) {
     Sizes s;
-    s.slots = {told_bytes(c.nodes[0]->params[2].u)};
+    s.slots = {told_bytes(c.nodes[0]->params[2].u) + places_of(c.width, c.height) * kPlace};
     return s;
   };
   x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
