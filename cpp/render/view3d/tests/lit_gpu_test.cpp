@@ -561,6 +561,43 @@ TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What is polished and bent within a pixel shows there the mean of what its places send, by each one's own normal: a small picture is
+// the mean of a large one, wherever in its pixels a glint falls.
+TEST(LitGpu, AGlintNarrowerThanAPixelIsAsBrightAsItsPlaces) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Reader read(*dev);
+  constexpr U kTimes = 8, kTurns = 6;
+  const std::function<void(scene::Draw3&)> polish = [](scene::Draw3& d) { d.material.metalness = 1, d.material.roughness = .15f; };
+  for (const auto& [name, scene] : {std::pair<const char*, Scene>{"rings", {.formula = true}}, {"hills", {.hills = true}}}) {
+    double least = 1e9, most = 0, off = 0, all = 0;
+    for (U turn = 0; turn < kTurns; ++turn) {
+      Scene one = scene;
+      one.camera = .004f * float(turn), one.dress = &polish;  // about half a pixel
+      const Case small{.width = 128, .height = 72}, large{.width = kTimes * 128, .height = kTimes * 72};
+      std::vector<Pixel> got, fine;
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, small.width, small.height), meshes, small, got));
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, one, large.width, large.height), meshes, large, fine));
+      double sum = 0, want = 0;
+      for (U y = 0; y < small.height; ++y)
+        for (U x = 0; x < small.width; ++x) {
+          double here = 0, there = 0;
+          for (U j = 0; j < 4; ++j)
+            for (U c = 4; c < 7; ++c) here += got[y * small.width + x].samples[j][c];
+          for (U b = 0; b < kTimes; ++b)
+            for (U a = 0; a < kTimes; ++a)
+              for (U j = 0; j < 4; ++j)
+                for (U c = 4; c < 7; ++c) there += fine[(y * kTimes + b) * large.width + x * kTimes + a].samples[j][c] / (kTimes * kTimes);
+          sum += here, want += there, off += std::abs(here - there), all += there;
+        }
+      least = std::min(least, sum / want), most = std::max(most, sum / want);
+    }
+    std::printf("[lit] %s: a small picture has from %.4f to %.4f of a large one's light, %.4f of it in other pixels\n", name, least, most, off / all);
+    EXPECT_GT(least, .95), EXPECT_LT(most, 1.05), EXPECT_LT(off, .1 * all);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;

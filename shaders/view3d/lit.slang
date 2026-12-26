@@ -30,12 +30,11 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_LAYERS
 static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
 #endif
-// What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. A wider lobe instead
-// (widthInPixel) would find lamps where none of the pixel's normals does: a wire or a little ball would shine by a third too much.
+// What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. One wider lobe instead
+// (widthInPixel) has as much light on the whole, but spreads a glint over the pixels about it, and lets it come and go by a fifth as the
+// thing moves by less than a pixel, where the truth holds within a fiftieth (a ball of 20 pixels, roughness .12): 4 places halve
+// that, and each doubling again.
 static const float kBentBelow = 0.4;  // the widest that is asked
-#ifndef BENT_PLACES
-#define BENT_PLACES 4
-#endif
 struct Bent {  // the Scattering that scatteringOf gave last
     TurningNormal turns;  // `apart` 0: it isn't bent, or not polished
     float width;          // its own, without that
@@ -55,7 +54,7 @@ bool bentTo(Scattering s, float2 at, out Scattering o) {
     o.normal = normalize(n), o.nv = viewCosine(o.normal, o.toEye);
     return true;
 }
-// The `i`th place of `n`, 4 or 8 or so: no two in one row or column of n.
+// The `i`th place of `n`, a power of two: no two in one row or column of n.
 float2 placeIn(uint i, uint n) {
     const uint turned = reversebits(i) >> (32u - firstbithigh(n));
     return (float2(float(i), float(turned)) + .5) / float(n) - .5;
@@ -125,7 +124,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
         t.x *= side, t.y *= side, t.apart *= side * side * saturate(4.0 - 4.0 / kBentBelow * narrow);
         sBent.turns = t;
         const float much = t.apart / (narrow * narrow);
-        if (much > .25) sBent.places = BENT_PLACES, sBent.spread = smoothstep(.25, 1.0, much);
+        if (much > .25) sBent.places = much < 2.0 ? 4u : much < 12.0 ? 8u : 16u, sBent.spread = smoothstep(.25, 1.0, much);
     }
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
