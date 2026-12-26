@@ -112,6 +112,18 @@ TEST(Storyboard, NamesTheTextsThatCameAndWent) {
   EXPECT_TRUE(has(md, "s | abc (part) | abc |\n")) << md;  // its last letter has left
 }
 
+TEST(Storyboard, SaysForHowLongAPictureStandsStill) {
+  et::Package p;
+  const et::HandEquation h = abc(p);
+  const std::uint32_t rest = p.frames(4 * kSecond), out = p.frames(6, "FadeOut"), more = p.frames(2 * kSecond);
+  p.t().root = p.seq({rest, out, more});
+  opacity(p, h.glyphs[2], out, 1, 0);
+  const std::string md = markdown(p, &h);
+  EXPECT_TRUE(has(md, " s, still 4.0 s | abc |  |\n")) << md;
+  EXPECT_TRUE(has(md, " s | abc (part) | abc |\n")) << md;  // two seconds are not worth a word
+  EXPECT_TRUE(has(md, "*Still* is for how long")) << md;
+}
+
 TEST(Storyboard, ATextThatPassesBetweenTwoCellsIsNamedWithItsTime) {
   for (const int stands : {24, 90}) {  // for 0.4 s, in no cell; for 1.5 s it has one
     et::Package p;
