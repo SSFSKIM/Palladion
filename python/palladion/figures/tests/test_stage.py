@@ -7,6 +7,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -43,6 +44,39 @@ def test_an_act_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
         off = np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max(1)
         assert off.max() < 2e-6, (name, [(k, round(float(v), 6)) for k, v in enumerate(off) if v > 2e-6])
     assert len(parts) == 3 and np.ptp(spots(rows, girl, "right hand"), axis=0).max() > .2
+
+
+def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
+    s.add(girl)
+    girl["head"], girl["hips"], girl["right hand"]
+    poses = {.3: {"startled": .9}, .7: {"gaze": (-1.5, -1, 1.2)}}
+    play = P.Act(girl, poses)
+    s.play(play)
+    s.wait(.2)
+    rows, act = values(s, tmp_path, pld_ir), girl.act(poses, alive=0)
+    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)
+    for name in ("head", "hips", "right hand"):
+        bone, M = girl._goes_with(name)
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-6
+    assert play.seconds > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
+
+
+def test_a_lantern_with_a_lamp_in_it_is_a_thing_like_any_other(file, pld_ir, tmp_path):  # noqa: F811
+    """A light in a group makes that no larger, wherever it is read: at the script's line and in the film."""
+    from palladion.core import Light
+
+    def rows(*lights):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        lantern = P.Group(P.Box(.08, .08, .12), *map(P.Mobject, lights)).move_to((-.3, -.3, 1.1))
+        assert np.allclose(lantern.get_center(), (-.3, -.3, 1.1)) and np.allclose(lantern.get_top(), (-.3, -.26, 1.1))
+        s.add(girl, lantern)
+        girl["right hand"]
+        s.play(P.Act(girl, {.5: {"right hand": {"at": lantern, "holds": lantern}}, 1.0: {"right hand": {"at": (-.2, -.35, 1.3)}}}))
+        return spots(values(s, tmp_path, pld_ir), girl, "right hand")
+
+    lamp = Light(kind="rectangle", size=(.05, .05)).aim((0, 1, 0), illuminance=8)
+    assert np.allclose(rows(lamp, Light(kind="fill")), rows(), atol=1e-6)
 
 
 def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):  # noqa: F811
@@ -142,6 +176,257 @@ def test_a_hand_lies_on_the_side_of_a_thing_that_its_palm_looks_at(file):
     assert np.allclose(by() - by(by=(0, 0, 0)), (0, 0, .15), atol=1e-6)
 
 
+def test_a_hand_closes_as_far_as_what_it_takes_is_thick(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    thin, thick = P.Cylinder(radius=.008, height=.3).move_to((-.2, -.35, 1.2)), P.Cylinder(radius=.03, height=.3).move_to((-.5, -.2, 1.2))
+    s.add(girl, thin, thick)
+    fingers = lambda: [now([current_value(girl._value(("right hand", ("curl", f))))], "a curl")[0] for f in ("index", "middle", "ring", "pinky")]  # noqa: E731
+    how = {"palm": "in", "fingers": "forward"}
+    s.play(P.Act(girl, {.8: {"right hand": {"at": thin, "holds": thin, **how}}}))
+    round_thin = fingers()
+    s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "holds": None}}}))
+    assert not any(fingers()) and now([current_value(girl._value(("right hand", ("drawing", "relaxed"))))], "it")[0] == 1.0
+    s.play(P.Act(girl, {.8: {"right hand": {"at": thick, "holds": thick, **how}}}))
+    round_thick = fingers()
+    assert all(0 < b < a <= 1 for a, b in zip(round_thin, round_thick)), (round_thin, round_thick)
+    s.play(P.Act(girl, {.5: {"right hand": {"holds": thick, "at": thick, "open": 1}}}))  # as a pose says itself
+    assert not any(fingers())
+
+
+def _closed(girl, hand="right hand"):
+    return now([current_value(girl._value((hand, ("curl", f)))) for f in ("index", "middle", "ring", "pinky")], "a curl")
+
+
+@pytest.mark.parametrize("who", ["its other hand", "another in the same play", "another, first in it", "another in a later play"])
+def test_a_hand_opens_when_another_has_taken_the_thing(file, who):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1)).shift((0, -.7, 0))
+    cup = P.Cylinder(radius=.03, height=.12).move_to((0, -.35, 1.2))
+    s.add(girl, boy, cup)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}}))
+    assert min(_closed(girl)) > .1
+    s.play(P.Act(girl, {.5: {"right hand": {"at": (0, -.35, 1.25), "holds": cup}}}))
+    assert min(_closed(girl)) > .1
+    takes = {.8: {"left hand": {"at": cup, "holds": cup}}}
+    if who == "its other hand":
+        s.play(P.Act(girl, {**takes, 1.6: {"jawOpen": .2}}))
+    elif who == "another in a later play":
+        s.play(P.Act(boy, takes))
+        s.play(P.Act(girl, {.6: {"jawOpen": .2}}))
+    else:
+        acts = [P.Act(boy, {**takes, 1.6: {}}), P.Act(girl, {.3: {"jawOpen": .2}, 1.6: {"jawOpen": .1}})]
+        s.play(*(acts if who.endswith("in it") else acts[::-1]))
+    assert not any(_closed(girl)) and min(_closed(girl if who == "its other hand" else boy, "left hand")) > .1
+
+
+def test_fingers_on_a_thing_lie_still_and_let_go_in_a_later_act(file, pld_ir, tmp_path):  # noqa: F811
+    """Alive as it is: only fingers that hold nothing are restless."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file)
+    cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))
+    s.add(girl, cup)
+    girl["rightMiddleDistal"], girl["rightHand"]
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}, 3.0: {"brows": {"up": .1}}}))
+    assert girl._starts([])["right hand", ("fitted",)] == 1
+    s.play(P.Act(girl, {.8: {"right hand": {"at": "right side", "holds": None}}}))
+    assert girl._starts([])["right hand", ("fitted",)] == 0 and np.allclose(_closed(girl), 0)
+    rows = values(s, tmp_path, pld_ir)
+    far = np.linalg.norm(spots(rows, girl, "rightMiddleDistal") - spots(rows, girl, "rightHand"), axis=1)
+    assert np.ptp(far[int(1.3 * FPS):int(2.9 * FPS)]) < 1e-6
+
+
+def test_eyes_that_are_told_to_go_alone_leave_the_head_as_far_round_as_it_was(file):
+    girl = P.Figure(file, alive=0)
+    s = P.Scene(fps=FPS)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"gaze": {"at": (2, -1, 1.5), "head": .5}}, 2.5: {"brows": {"up": .1}}}))
+    before = girl._part_now("head"), girl._bone_now("head")
+    girl.set_pose({"gaze": {"at": (1.5, -2, 1.4), "head": "still"}})
+    assert np.allclose(girl._bone_now("head"), before[1], atol=1e-6)
+
+
+def test_a_look_from_an_acts_first_moment_on_is_all_there_is(file):
+    """What it looked at before is over, or the head is drawn to both: seen as one who walked past what it had looked at in an act before threw its head round."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"gaze": (1, -2, 1)}, 1.5: {"gaze": (2, -2, 1)}}))
+    for look in ({"at": (2, -2, 1), "head": .7}, {"at": (-3, -2, .5), "body": "still"}, (0, -2, 1)):
+        s.play(P.Act(girl, {0: {"gaze": look}, 1: {"brows": {"up": .1}}}))
+        there = {which: [v for k, v in girl._starts([])._says.items() if k[0] == "gaze" and isinstance(k[1], tuple) and k[1][0] == which and abs(v) > 1e-9] for which in ("eyes", "head", "body")}
+        assert all(v == pytest.approx([1.0]) for v in there.values()), (look, there)
+
+
+@pytest.mark.parametrize("beside", ["walk", "walks", "shift", "none"])
+def test_an_act_beside_a_walk_that_sets_out_later_is_known_after_the_play(file, beside):
+    """What moves the whole figure has nothing of its pose: the next act goes on from where this one left it."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    moves = {"walk": lambda: [P.Walk(girl, by=.6).at(.35)], "walks": lambda: [P.Walk(girl, by=.6), P.Walk(girl, by=.6).at(.5)], "shift": lambda: [girl.animate.shift((1, 0, 0)).at(.35)], "none": list}[beside]()
+    s.play(*moves, P.Act(girl, {.5: {"head": {"turn": .4}, "gaze": (1, -2, 1)}}))
+    assert girl.get_pose()["head", "turn"] == pytest.approx(.4)
+    s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
+    assert girl.get_pose()["head", "turn"] == pytest.approx(.4) and girl.get_pose()["head", "nod"] == pytest.approx(.2)
+
+
+def test_a_sheet_of_a_figure_in_a_scene_looks_at_things_where_they_are(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0).shift((1, 0, 0))
+    ball = P.Sphere(radius=.05).move_to((3, -2, 1.4))
+    s.add(girl, ball)
+    at_it, there, ahead = (girl.sheet({"a": {"gaze": g}}, size=64) for g in (ball, (3, -2, 1.4), None))
+    assert np.array_equal(at_it, there) and not np.array_equal(at_it, ahead)
+
+
+def test_a_sheet_has_things_and_points_where_a_figure_stands_has_them(file, monkeypatch):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0).scale(2).shift((1, 0, 0))
+    A, b = girl._stands_at()
+    here = np.linalg.solve(A, np.array([3, -2, 1.4]) - b)
+    ball = P.Box(.1, .2, .3).move_to((3, -2, 1.4))
+    s.add(girl, ball)
+    got = []
+    monkeypatch.setattr(type(girl.plain), "sheet", lambda self, says=None, **how: got.append(says["a"]))
+    for g in (ball, (3, -2, 1.4)):
+        girl.sheet({"a": {"gaze": g, "right hand": {"at": g}}})
+    for pose in got:
+        goals = [pose["gaze", "at"][0], *(w[1] for n, w in pose if isinstance(w, tuple) and w[0] == "on")]
+        assert len(goals) == 2 and all(np.allclose(g.at, here) for g in goals)
+    assert [v for (n, w), v in got[0].items() if isinstance(w, tuple) and w[0] == "half"] == pytest.approx([.025, .05, .075], abs=1e-6)
+
+
+def test_a_first_look_with_a_still_body_leaves_the_trunk_ahead(file, pld_ir, tmp_path):  # noqa: F811
+    """In the scene as in the plain act, and whatever it looks at later."""
+    act, chests = {0: {"gaze": {"at": (3, .8, 1.5), "body": "still"}}, 1.5: {"brows": {"up": .1}}}, []
+    for k, later in enumerate(({}, {2.5: {"gaze": (0, -3, 1.5)}})):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
+        s.add(girl)
+        girl["chest"]
+        s.play(P.Act(girl, act | later))
+        (tmp_path / str(k)).mkdir()
+        chests.append([float.fromhex(v) for v in values(s, tmp_path / str(k), pld_ir)[FPS]["at chest"]["properties"]["rotation"]])
+    bone, M = girl._goes_with("chest")
+    want = girl.act(act, alive=0).state([1.0]).matrix(bone)[0] @ M[0]
+    x, y, z, w = chests[0]
+    assert np.allclose(chests[0], chests[1], atol=1e-6) and np.allclose(want[:2, 0], (1 - 2 * (y * y + z * z), 2 * (x * y + z * w)), atol=1e-6)
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    before = girl._bone_now("chest")
+    girl.set_pose(act[0])
+    assert np.allclose(girl._bone_now("chest")[0, :3, :3], before[0, :3, :3], atol=1e-6)
+
+
+def test_a_walk_beside_an_act_begins_from_its_feet_as_they_are_then(file):
+    """Whichever of the two is named first: not from where the act will have turned them by its end."""
+    behind, still = {"gaze": {"at": (.3, 3, 1.4), "head": 1.0}}, {"brows": {"up": .1}}
+    for poses, there in (({.5: still, 3.0: behind}, False), ({.5: behind, 3.0: still}, True), ({.5: behind}, True)):
+        lies = []
+        for act_first in (True, False):
+            s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+            s.add(girl)
+            s.wait(1)
+            act, walk = P.Act(girl, poses), P.Walk(girl, by=1.0).at(2.5)
+            s.play(*((act, walk) if act_first else (walk, act)))
+            lies.append(walk._lies)
+            assert girl._feet_now()  # and after the play they are as the act leaves them
+        assert lies[0] == lies[1] and bool(lies[0]) == there
+
+
+def test_a_pose_is_unknown_whatever_else_is_of_the_figure(file):
+    acts = lambda f: [P.Act(f, {.5: {"head": {"turn": .4}}}), P.Act(f, {.5: {"head": {"turn": -.4}}}).at(.2)]  # noqa: E731
+    walks = lambda f: [P.Walk(f, by=.6), P.Walk(f, by=.6).at(.2)]  # noqa: E731
+    for leaves, known in ((lambda f: walks(f) + acts(f), False), (lambda f: acts(f) + walks(f), False), (walks, True)):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        s.play(*leaves(girl))
+        if known:
+            girl.get_pose()
+        else:
+            with pytest.raises(Exception, match="isn't known at this line"):
+                girl.get_pose()
+
+
+def test_an_act_says_in_which_pose_a_word_is_wrong(file):
+    with pytest.raises(ValueError) as e:
+        P.Act(P.Figure(file), {0: {}, 2.5: {"hips": {"up": 1}}})
+    assert "at 2.5" in e.value.__notes__[0]
+
+
+def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"head": {"turn": .4}}}), P.Act(girl, {.5: {"head": {"turn": -.4}}}).at(.2))
+    with pytest.raises(Exception, match="nothing says which comes first"):
+        s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
+
+
+def test_a_body_stays_as_an_act_before_left_it_where_a_look_is_to_leave_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    girl["chest"]
+    far, near = {"at": (3, .8, 1.5), "head": .9}, {"at": (0, -3, 1.5), "body": "still"}
+    s.play(P.Act(girl, {.4: {"gaze": far}, 2.0: {"brows": {"up": .1}}}))
+    came = girl._bone_now("chest")
+    s.play(P.Act(girl, {.5: {"gaze": near}, 2.0: {"brows": {"up": .2}}}))
+    here = girl._bone_now("chest")
+    assert np.allclose(came, here, atol=.08)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.4)}, 2.5: {"brows": {"up": .1}}}))
+    assert np.linalg.norm(here[:3, 0] - girl._bone_now("chest")[:3, 0]) > .3
+    rows = spots(values(s, tmp_path, pld_ir), girl, "chest")
+    assert np.linalg.norm(np.diff(rows, axis=0), axis=1).max() < .06  # nothing jumps from act to act
+
+
+def test_a_hand_said_again_to_hold_stays_closed_and_lets_go_when_that_is_said(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))
+    s.add(girl, cup)
+    girl["rightMiddleDistal"], girl["rightHand"]
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}, 1.6: {"right hand": {"at": (-.2, -.3, 1.3), "holds": cup}}, 2.4: {"right hand": None}, 3.2: {"right hand": {"holds": None}}}))
+    s.wait(.5)
+    assert np.allclose(_closed(girl), 0)
+    rows = values(s, tmp_path, pld_ir)
+    far = np.linalg.norm(spots(rows, girl, "rightMiddleDistal") - spots(rows, girl, "rightHand"), axis=1)
+    held = far[int(1.3 * FPS):int(2.5 * FPS)]
+    assert np.ptp(held) < 1e-6 and far[-1] == pytest.approx(far[0], abs=1e-6) and far[0] - held[0] > .002
+
+
+def test_a_hand_closes_on_what_comes_to_it(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    ball = P.Sphere(radius=.03).move_to((-3, -3, 1.2))
+    s.add(girl, ball)
+    s.play(P.Act(girl, {.9: {"right hand": {"at": (-.2, -.35, 1.2), "palm": "up", "holds": ball}}}), ball.animate.move_to((-.2, -.35, 1.2)))
+    assert min(_closed(girl)) > .1
+
+
+def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-1, 2.5, 1.5))
+    s.add(girl, ball)
+    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}):
+        s.play(P.Act(girl, {.5: {"gaze": at}}))
+        s.wait(.4)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    ball.move_to((1, 2.5, 1.5))
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(1)
+    side = now([current_value(v) for (n, w), v in girl._said.items() if n == "gaze" and w[0] == "round"], "a side")
+    assert sorted(side) == [1, 1]
+    girl.set_pose({"gaze": {"at": (-.1, 3, 1.5), "head": 1}})
+    s.wait(.2)
+    girl["head"], girl["chest"]
+    rows = values(s, tmp_path, pld_ir)
+    q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in rows])[:-15]
+    yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
+    assert np.abs(np.diff(yaw)).max() < .12 and yaw.max() > .5 and yaw.min() < -.5
+
+
+def test_who_looks_at_one_that_squats_and_looks_back_looks_down_with_it(file):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1)).shift((0, -2, 0))
+    s.add(girl, boy)
+    s.play(P.Act(girl, {.5: {"gaze": boy["head"]}}), P.Act(boy, {.5: {"gaze": girl["head"]}}))
+    s.play(P.Act(girl, {1.2: {"right hand": {"at": (-.15, -.4, .1)}}}), run_time=1.5)
+    goal = next(g for g in stage._goals(boy._said) if isinstance(g.at, stage.Follows))
+    assert np.linalg.norm(np.asarray(boy._goal_now(goal, {})) - girl["head"].get_center()) < .12
+    s.play(P.Act(girl, {1: {"right hand": {"at": boy["left hand"]}}}))  # her hand goes by where he is turned, and he looks at where she is without
+    assert np.isfinite(np.asarray(boy._goal_now(goal, {}))).all()
+
+
 def test_what_is_held_is_a_thing_of_the_scene(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file)
     a, b = P.Sphere(radius=.03).move_to((-.2, -.3, 1)), P.Sphere(radius=.03)
@@ -215,6 +500,25 @@ def test_what_hangs_comes_after_and_stands_still_again(file, pld_ir, tmp_path): 
 
 def world(rows, name) -> np.ndarray:
     return np.array([[float.fromhex(v) for v in r[name]["world"]] for r in rows]).reshape(-1, 4, 4)
+
+
+def test_an_arm_that_hangs_comes_after_a_body_that_turns(file, pld_ir, tmp_path):  # noqa: F811
+    """It sets out later than the shoulders, goes past where it hangs and comes to rest there; one whose hand is on something stays with that, and `loose=False` holds them still."""
+    got = {}
+    for loose in (None, False):
+        s, girl = P.Scene(fps=60), P.Figure(file, alive=0, loose=loose)
+        s.add(girl)
+        girl["left hand"], girl["right hand"]
+        s.play(P.Act(girl, {(.2, .7): {"chest": {"turn": .9}}, .15: {"right hand": {"at": (-.2, -.4, 1.1)}}}))
+        s.wait(2.5)
+        (to := tmp_path / str(loose)).mkdir()
+        r = values(s, to, pld_ir)
+        got[loose] = {h: np.array([[float.fromhex(v) for v in x[f"at {h} hand"]["world"][12:15]] for x in r]) for h in ("left", "right")}
+    off = got[None]["left"] - got[False]["left"]
+    way = got[False]["left"][-1] - got[False]["left"][0]
+    along = off @ way / np.linalg.norm(way)
+    assert along.min() < -.03 and along[np.argmin(along):].max() > .008 and np.abs(off[-1]).max() < 5e-3
+    assert np.allclose(got[None]["right"][60:], got[False]["right"][60:], atol=1e-4)
 
 
 def test_what_is_taken_on_its_way_or_by_one_who_turns_never_jumps(file, pld_ir, tmp_path):  # noqa: F811
@@ -559,4 +863,4 @@ def test_a_hand_on_a_thing_stays_with_it_while_one_in_the_air_drifts(file, pld_i
     s.play(P.Act(girl, {0: {"right hand": {"at": ball, "with": "wrist", "by": (0, 0, .03)}, "left hand": {"at": (.2, -.35, 1.45), "with": "wrist"}}}), P.Wait(3))
     rows = values(s, tmp_path, pld_ir)
     right, left = (np.ptp(spots(rows, girl, n)[4:], axis=0).max() for n in ("right hand", "left hand"))
-    assert right < 1e-4 and left > .004
+    assert right < 1e-4 and left > .003

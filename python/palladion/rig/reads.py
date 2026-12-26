@@ -197,6 +197,17 @@ def current_value(t: ValueTracker):
     return (t if state is None else state.state(t)).node.base("value")[0]
 
 
+def pose_known(figure) -> None:
+    """Refuses to read how a figure stands at a line of the script where an act before it has left that unknown."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _where, _written
+
+    state = _script()
+    if state is not None and (mark := state.pose_unknown(figure)) is not None:
+        raise DiagnosticError(CODE, f"how {figure!r} stands isn't known at this line of the script: the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))} "
+                              f"{mark.why}. {mark.remedy}".rstrip(), *X.call_site())
+
+
 def leaves_of(values) -> dict:
     """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
     return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)

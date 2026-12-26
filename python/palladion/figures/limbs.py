@@ -22,6 +22,8 @@ class Limb:
     stands: bool = False
     #: Which way its joint goes out, in the figure's space; None: as it is bent at rest.
     bends: tuple | None = None
+    #: Its end stays upright however the limb goes, as a hook does, a tray, a wrist that holds a cup.
+    level: bool = False
 
     @property
     def side(self):
@@ -35,8 +37,8 @@ def read(table: dict, bones, side) -> dict:
 
     out = {}
     for name, of in table.items():
-        if odd := set(of) - {"bones", "to", "stands", "bends"}:
-            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands and bends")
+        if odd := set(of) - {"bones", "to", "stands", "bends", "level"}:
+            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands, bends and level")
         for s in SIDES if "*" in name else (None,):
             called = name.replace("*", s or "")
             own = called.split(" ")[0]
@@ -56,7 +58,7 @@ def read(table: dict, bones, side) -> dict:
                 raise ValueError(f"the card's limb {name!r} is one bone: say where it ends, `to = [x, y, z]`, or a second bone")
             x = -1.0 if s == "right" else 1.0
             bends = of.get("bends")
-            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)))
+            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)), bool(of.get("level", False)))
     return out
 
 

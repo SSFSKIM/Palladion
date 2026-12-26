@@ -164,10 +164,39 @@ def test_it_may_not_sit_while_it_walks_but_as_it_has_come(file):  # noqa: F811
                 s.to_wire()
 
 
+def test_it_sits_down_out_of_its_turn_and_rises_into_a_step(file, pld_ir, tmp_path):  # noqa: F811
+    """`walk.there` is when its last foot is down; a walk may begin in the last part of a rise. It turns clear of the seat, looks back at it, and no foot slides."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    stool = P.Cylinder(radius=.18, height=.05).move_to((0, -2, .42))
+    s.add(girl, stool)
+    walk = P.Walk(girl, to=stool, facing="away")
+    rows, leg = walk._way.rows, girl.plain.legs[0].long
+    assert walk.seconds - 1 < walk.there < walk.seconds and np.abs(rows["head", "turn"]).max() > .8 and rows["head", "nod"].min() < -.2
+    half = np.argmin(np.abs(np.abs(rows["place", "turn"]) - math.pi / 2))
+    assert np.hypot(rows.get(("place", "x"), 0 * walk._way.times)[half], rows["place", "y"][half] + 2) > (W.BEFORE + .06) * leg
+    s.play(walk, P.Act(girl, {(walk.there, walk.there + .9): {"hips": {"at": stool}}}))
+    rise = P.Act(girl, {(.1, 1.0): {"hips": {"at": None}}})
+    s.play(rise, P.Walk(girl, by=1.2).at(rise.start + .75))
+    girl["left foot"], girl["right foot"]
+    r = values(s, tmp_path, pld_ir)
+    for side in ("left", "right"):
+        at = np.array([[float.fromhex(v) for v in x[f"at {side} foot"]["world"][12:15]] for x in r])
+        slides = np.linalg.norm(np.diff(at[:, :2], axis=0), axis=1)[(np.abs(np.diff(at[:, 2])) < 1e-4) & (at[1:, 2] < np.median(at[:, 2]) + .004)]
+        assert slides.max() < .02
+
+
+def test_the_steps_to_a_thing_are_even_and_the_last_is_shorter(file):  # noqa: F811
+    for far in (1.3, 1.7, 2.2, 2.9):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        steps = np.diff(P.Walk(girl, to=(0, -far))._way.walk.parts[-1].falls)
+        assert np.ptp(steps[:-1]) < 1e-9 and steps[-1] < .85 * steps[0] and steps.max() < 1.1 * W.G.USUAL.stride * girl.plain.legs[0].long
+
+
 def test_a_walk_later_in_the_film_changes_no_pose_before_it(file, pld_ir, tmp_path):  # noqa: F811
     got = []
     for walks in (False, True):
-        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
         s.add(girl)
         girl["right hand"]
         s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "by": (-.15, -.1, .1)}}}))
@@ -218,6 +247,20 @@ def test_who_sits_down_has_weight(file):  # noqa: F811
     assert hand[1, 1] < hip[1, 1] - .1 and hand[1, 2] > hip[1, 2] and np.allclose(hand[0], hand[2], atol=1e-6)
 
 
+def test_who_rises_draws_a_foot_back_before_it_leans(file):  # noqa: F811
+    F = Figure(file)
+    A = F.act({0: {"hips": {"at": (0, .3956, .5)}}, (2, 3): {"hips": {"at": None}}}, alive=0, seconds=5)
+    t = np.linspace(0, 5, 251)
+    S = A.state(t)
+    feet = [S.matrix(F.card.side(F.card.body["foot"], s))[:, :3, 3] for s in ("left", "right")]
+    goes, stays = sorted(feet, key=lambda p: -np.ptp(p[:, 1]))
+    at = lambda s: int(round(s * 50))  # noqa: E731
+    assert goes[at(1.95), 1] - goes[at(1.3), 1] > .08 > .04 > np.ptp(stays[:, 1])
+    assert goes[:, 2].max() > goes[0, 2] + .015 and np.allclose(goes[-1], goes[0], atol=1e-3)
+    bows = A.ways["hips", ("bows",)]
+    assert bows(1.99) < .01
+
+
 def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
     s, girl, stool = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(.3, .3, .45).move_to((.02, .75, .225))
     s.add(girl, stool)
@@ -226,3 +269,36 @@ def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
     s.play(walk)
     A, b = girl._stands_at()
     assert abs(turn).max() < .3 and .2 < b[1] < .6 and walk.steps <= 3
+    assert np.abs(walk._way.rows["head", "turn"]).max() > .8  # it looks back at it over its shoulder
+
+
+def test_feet_that_went_round_with_a_look_stay_there_until_a_walk_lifts_them(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((3, 1.2, 1.5))
+    s.add(girl, thing)
+    act = P.Act(girl, {.5: {"gaze": {"at": thing, "head": 1}}, 2.5: {"brows": {"up": .1}}})
+    s.play(act)
+    assert max(np.hypot(*v[:2]) for v in girl._feet_now().values()) > .05
+    s.play(P.Walk(girl, to=thing))
+    girl["left foot"], girl["right foot"]
+    r = values(s, tmp_path, pld_ir)[int(2.5 * 60):]
+    for side in ("left", "right"):
+        at = np.array([[float.fromhex(v) for v in x[f"at {side} foot"]["world"][12:15]] for x in r])
+        low = at[:, 2] < at[-1, 2] + .004
+        lifts = int(np.argmin(low))  # its first frame in the air
+        assert np.ptp(at[:lifts, :2], axis=0).max() < .012, side
+
+
+def test_a_walk_with_a_clock_of_its_own_says_when_it_is_there_by_that(file):  # noqa: F811
+    girl = P.Figure(file, alive=0)
+    even, slow = P.Walk(girl, by=1.0), P.Walk(girl, by=1.0, rate_func=lambda p: p * p)
+    share = even.there / even.seconds
+    assert slow.there / even.seconds == pytest.approx(share ** .5, abs=2e-3) and slow.there > even.there
+
+
+@pytest.mark.parametrize("far", [.7, 1.1, 1.5, 1.9, 2.4])
+def test_no_step_after_a_short_first_one_is_longer_than_steps_are(file, far):  # noqa: F811
+    F = Figure(file)
+    for aside in (math.pi / 2, -1.0, .4):
+        way = W.Way(F, W.Path([(0, 0), (far * math.sin(aside), -far * math.cos(aside))]), far, [G.NATURAL])
+        steps = np.diff(np.r_[0.0, np.unique(np.round(way.walk.parts[-1].falls, 9))])
+        assert steps[steps > 1e-6].max() <= G.LONGEST * G.NATURAL.stride * G.Limbs(way.side).leg * 1.001, (aside, steps)

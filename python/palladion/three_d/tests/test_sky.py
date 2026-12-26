@@ -146,3 +146,13 @@ def test_a_haze_under_a_sky_has_the_light_of_its_horizon():
         follows = seen and not unlit
         assert (colour.ValueType() == fb.Value.Constant) != follows
         assert n.Domain() == (fb.RadiometricDomain.Inherit if follows else fb.RadiometricDomain.DisplayReferred)
+
+
+def test_colours_are_a_sky_from_overhead_down_to_the_horizon():
+    scene = P.Scene(sky=("#0f1737", "#75405a", "#d98a5e"))
+    sky, high = scene.sky, scene.sky.node.picture.shape[0]
+    rows = sky.node.picture[:, 0].astype(np.float32)
+    top, low, ground = rows[0], rows[high // 2 - 1], rows[-1]
+    assert top[2] > top[0] and low[0] > 3 * low[2] and low.sum() > ground.sum() > 0 and not sky.suns
+    assert P.Scene(sky=P.SkyPicture(("#0f1737", "#d98a5e"), strength=.2)).sky.strength == pytest.approx(.2)
+    assert P.Box(unlit=True).node.domain == fb.RadiometricDomain.DisplayReferred != P.Box().node.domain
