@@ -3,6 +3,7 @@
 // bytes whoever draws it.
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
@@ -71,12 +72,31 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  Room() {
+  explicit Room(bool even = true) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
+    if (!even) return;
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
+  }
+  /// A sky that is a picture, with the light that comes along each way.
+  template <typename Of>
+  void sky(Of of, std::uint32_t high = 128) {
+    std::vector<std::uint16_t> texels;
+    const auto half = [](double v) {
+      int e = 0;
+      const double m = std::frexp(v, &e);
+      return std::uint16_t((e + 14) << 10 | int((2 * m - 1) * 1024));
+    };
+    for (std::uint32_t y = 0; y < high; ++y)
+      for (std::uint32_t x = 0; x < 2 * high; ++x) {
+        const double az = std::numbers::pi * ((x + .5) / high - 1), down = std::numbers::pi * (y + .5) / high;
+        for (const double v : of(V{std::sin(az) * std::sin(down), std::cos(az) * std::sin(down), std::cos(down)})) texels.push_back(half(v));
+      }
+    const auto n = light(0, S::LightKind::Environment);
+    pkg->composition->nodes[n]->kind.AsLight()->picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(2 * high, high, texels)));
+    base(n, P::LightColor, constant({1, 1, 1})), base(n, P::Illuminance, constant({1}));
   }
   std::shared_ptr<const scene::OpenedScene> open() {
     if (!t().root) t().root = frames(16);
@@ -166,6 +186,55 @@ TEST(MirrorGpu, WithNothingInTheWayTheRaysChangeNothing) {
   const Picture few = picture(*dev, scene);
   EXPECT_FALSE(few.empty());
   EXPECT_EQ(few, picture(*dev, scene, kMany));
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where nothing stands in the way, a polished floor shows the sky's picture as it stands beneath it, turned upside down.
+TEST(MirrorGpu, AMirrorShowsTheSkysPicture) {
+  PLD_MIRROR_OPEN(dev);
+  const auto of = [](V d) { return V{.35 + .25 * d[0], .35 + .2 * std::sin(6 * d[1] + 2 * d[0]), .35 + .25 * d[2]}; };
+  Room room(false), behind(false);
+  room.floor(.02), room.sky(of);
+  behind.block({0, 0, 20}, {.1, .1, .1}, {1, 1, 1}, 0, 1), behind.sky([&](V d) { return of({d[0], -d[1], d[2]}); });
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  const Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  double all = 0;
+  int worst = 0;
+  std::uint32_t pixels = 0;
+  std::array<int, 2> range{255, 0};
+  for (std::size_t y = kHigh * 3 / 4; y < kHigh; ++y)
+    for (std::size_t x = kWide / 4; x < kWide * 3 / 4; ++x, ++pixels)
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int g = got[4 * (y * kWide + x) + c], w = want[4 * (y * kWide + x) + c];
+        worst = std::max(worst, std::abs(g - w)), all += std::abs(g - w) / 3., range = {std::min(range[0], w), std::max(range[1], w)};
+      }
+  std::printf("[mirror] the sky's picture: %.2f codes apart, %d at worst, of codes %d to %d\n", all / pixels, worst, range[0], range[1]);
+  EXPECT_GT(range[1] - range[0], 40);
+  EXPECT_LE(all / pixels, 1.);
+  EXPECT_LE(worst, 4);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And a dull one shows it blurred, by few rays as by many, though a window in it is much brighter than what is about it.
+TEST(MirrorGpu, FewRaysShowASkysPictureAsManyDo) {
+  PLD_MIRROR_OPEN(dev);
+  for (const double rough : {.1, .3, .6}) {
+    Room room(false);
+    room.floor(rough), room.block({1, .1, .5}, {.4, .6, .4}, {.1, .3, .6}, 0, .3);
+    room.sky([](V d) { return d[1] > .2 && std::abs(d[0]) < .3 && std::abs(d[2]) < .3 ? V{6, 5.5, 5} : V{.2, .25, .3}; });
+    const auto scene = room.open();
+    ASSERT_TRUE(scene);
+    const Picture many = picture(*dev, scene, kMany), few = picture(*dev, scene);
+    ASSERT_EQ(few.size(), std::size_t(kWide) * kHigh * 4);
+    double all = 0;
+    int worst = 0;
+    for (std::size_t k = 0; k < few.size(); ++k) all += std::pow(double(few[k]) - many[k], 2), worst = std::max(worst, std::abs(int(few[k]) - many[k]));
+    std::printf("[mirror] a sky's picture, roughness %.1f: %.2f codes, %d at worst\n", rough, std::sqrt(all / double(few.size())), worst);
+    EXPECT_LE(std::sqrt(all / double(few.size())), 1.5);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

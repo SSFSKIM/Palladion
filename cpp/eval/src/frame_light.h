@@ -212,7 +212,8 @@ class LightSteps {
       const double strength = n[P::Illuminance][0];
       const std::pair<Round*, double> parts[] = {{&matte, part(n, P::LightDiffuse)}, {&glints, part(n, P::LightSpecular)}};
       if (p.sky_image) {
-        for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * strength);
+        for (std::size_t k = 0; k < 3; ++k)
+          seen.color[k] = float(n[P::LightColor][k] * strength), seen.mirrored[k] = float(n[P::LightColor][k] * strength * part(n, P::LightSpecular));
         if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame

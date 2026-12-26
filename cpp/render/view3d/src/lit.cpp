@@ -334,7 +334,11 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
-  if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(GlintLight)), to += sizeof(GlintLight);
+  if (!f.view3d.glints.empty()) {
+    GlintLight glints = f.view3d.glints.at(light);
+    f.put_sky(glints.picture);
+    std::memcpy(to, &glints, sizeof glints), to += sizeof glints;
+  }
   if (drawn_out(*f.source->scene3)) std::memcpy(to, light::drawn_table().data(), light::drawn_table().size_bytes()), to += plain_bytes(f) - with_glints(f);
   put_reach(*f.source->scene3, to);
 }
