@@ -397,13 +397,13 @@ void register_lit_kind(Registry& r) {
   knots.name = "knots", knots.kind = gpu::SlotKind::Bytes, knots.record_bytes = 16;
   first.defined_by = a.defined_by = b.defined_by = others.defined_by = "knots";
   require(r.add_form({.id = kKnottedForm, .components = {first, a, b, others, knots}, .rounding = "", .lies_as_inputs = true}, &error));
-  first.defined_by.clear(), a.defined_by = others.defined_by = "light";  // as the next forms have them again
   Component made;
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;
   made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
   require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
+  first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
