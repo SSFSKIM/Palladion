@@ -81,6 +81,8 @@ frame_snapshot.cpp	5fac9e746f15907838e033418aa25aac
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
 # N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
+# C12 lines on the 52nd (schema 75): both of the above, and nothing in either asks the other: a Lines has no Gradient step, and the
+# rows of a shader's values are a Copies' looks, whose step is its Geometry, as before.
 static_path.cpp	af6ddd3429e3d8f03f67c204ab7874d0
 read_dependencies	9ab71ee33a5af37b70e9ce6b6be8d92f
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

@@ -204,10 +204,10 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 }
 
 // The picture of a run of steps from their mean, under the overlay: closeRun without a look.
-// What lines lie over (shutter.slang), of which none is light.
-float3 linesOver(float3 shown, uint2 xy) {
+// What lines lie over (shutter.slang), of which none is light: `shown` in a part of the shutter.
+float3 linesOver(float3 shown, uint2 xy, float2 during = float2(0.0, 1.0)) {
     LineSpot l;
-    if (!lined() || !lineSpot(linedRef(), 1u, int2(xy - g.p->margin), l)) return shown;
+    if (!lined() || !lineSpot(linedRef(), 1u, int2(xy - g.p->margin), during, l)) return shown;
     return l.light + (1.0 - saturate(l.light - l.cover)) * (1.0 - min(l.cover * l.much, 1.0)) * shown;
 }
 float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }
@@ -329,7 +329,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
             ++run;
             const uint4 next = j + 1u < steps ? overlayOf(j + 1u, out, width) : uint4(0u);
             if (j + 1u < steps && all(next == raw)) continue;
-            picture += float(run) * closeShown(linesOver(sum / float(run), xy), unpackOverlay(raw));
+            picture += float(run) * closeShown(linesOver(sum / float(run), xy, float2(j + 1u - run, j + 1u) / float(steps)), unpackOverlay(raw));
             sum = float3(0);
             run = 0u;
             raw = next;
@@ -346,7 +346,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         picture = float3(0);
         for (uint j = 0; j < steps; ++j) {
             const OverlayRec ov = unpackOverlay(overlayOf(j, out, width));
-            picture += closeShown(linesOver(shownUnder(still, ov), xy), ov);
+            picture += closeShown(linesOver(shownUnder(still, ov), xy, float2(j, j + 1u) / float(steps)), ov);
         }
     }
     leave(out, picture / float(steps));

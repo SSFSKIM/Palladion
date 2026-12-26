@@ -1559,7 +1559,8 @@ void draw_lines(RecordContext& c, bool lit, bool shown) {
     const Bytes bodies = table == c.tmpl.uses.size() ? 0  // resolve_pixel.slang's viewBodies
                                                      : e->address(c.uses[table][0]) + sizeof(abi::Shaded) + ((lit ? lit_step::head_words(*c.nodes.front()) : 0) + table_words(f) - body_words(f)) * sizeof(Bytes);
     const abi::LinesDrawn push{e->address(c.uses[product][0]), f.source->scene3->densities.empty() ? 0 : e->address(c.uses[0][0]) + sizeof(StepUniforms),
-                               bodies, c.nodes.front()->params[2].u, shown, e->handle(c.uses[1][0])};
+                               bodies, std::min(c.nodes.front()->params[2].u, all->head.steps - 1),  // past them: the view whose light is the steps' mean, over which no line changes
+                               shown, e->handle(c.uses[1][0])};
     e->draw(c.pipelines.back(), &push, sizeof push, 6 * all->head.points);
     count_draw(6 * all->head.points);
   }

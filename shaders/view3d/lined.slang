@@ -10,15 +10,28 @@ struct LinedRef {
     uint pictures, parallel;  // a bit for each that there is; and whether lines of sight are parallel
     DescriptorHandle<Texture2DMS<float>> depth;  // of the first view's samples, while the picture is made
 };
-// What pixel `p` of the picture has of one of them in the whole shutter; false, and of no area, where that is nothing.
-bool lineSpot(LinedRef* seen, uint which, int2 p, out LineSpot o) {
+// What pixel `p` of the picture has of one of them in the part of the shutter from during.x to during.y, 0 to 1; false, and of no area, where that
+// is nothing. What lies over the picture may be there for that part alone.
+bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o) {
     o = (LineSpot)0;
     if ((seen->pictures >> which & 1u) == 0u) return false;
     const float4 m = seen->more[which].Load(int3(p, 0));
     if (m.a <= 0.0) return false;
-    float4 l = float4(0);
-    [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) l += seen->light[LINE_PARTS * which + q].Load(int3(p, 0)) / float(LINE_PARTS);
+    const float one = 1.0 / float(LINE_PARTS), lasts = max(during.y - during.x, 1e-3);
+    float4 l = float4(0), whole = float4(0);
+    [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) {
+        const float4 its = seen->light[LINE_PARTS * which + q].Load(int3(p, 0));
+        whole += its * one, l += its * (max(min(during.y, one * float(q + 1u)) - max(during.x, one * float(q)), 0.0) / lasts);
+    }
     o = lineSpot(l, m);
+    if (lasts > 0.999) return true;
+    // Those that see it longest see it no longer than that: of what is there in that part they have the less, the more of it is.
+    const float own = l.a + lightLuminance(l.rgb), all_ = whole.a + lightLuminance(whole.rgb);
+    if (own <= 0.0) {
+        o.area = 0.0;
+        return false;
+    }
+    o.high = clamp(m.x / m.a * all_ / own, 1.0, 2.0);
     return true;
 }
 // Both over an O, W, S and C, the farther first; returns how much of what is behind them they leave.
