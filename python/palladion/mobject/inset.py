@@ -397,7 +397,7 @@ def _successors(compiler) -> tuple[list, list, set]:
         drawn.update(id(n) for new, _ in starts if new is not target for n in nodes(new))
         said = [*starts, *ends, *((h, None) for h in (it.introduces() if whose is not None else ()))]
         for new, old in said:
-            if (old := whose if old is None else old) is not None:
+            if (old := old if whose is None else whose) is not None:  # not of the parts that turn into others alone, which the pairs say
                 wholes.append((nodes(new), nodes(old)))
         morph = getattr(it, "_morph", it)
         shape = vars(morph).get("_shape") if isinstance(morph, Morphing) else None
