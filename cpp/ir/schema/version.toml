@@ -70,5 +70,8 @@
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 #     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
-version = 70
-fingerprint = "7f38034ff2e7730c0009a712298b2c12b0c3a2e201281e566bd17c8da4db8346"
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+version = 72
+fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"
