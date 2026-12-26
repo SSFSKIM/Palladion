@@ -324,8 +324,8 @@ def _only_shifts(item) -> bool:
 
 
 def _goes_along(leaf, subject) -> bool:
-    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it paints,
-    shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it gives a paint
+    that goes by none before, shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
     scene does not: the way to the target's place is added to that."""
     from palladion.animation.rotation import Rotate
     from palladion.mobject.animate import AnimationBuilder
@@ -335,10 +335,12 @@ def _goes_along(leaf, subject) -> bool:
         return False
     if type(item) is Rotate:
         return item.about_point is None and item.about_edge is None and item.mobject is subject
-    if _paints_only(item) or _only_shifts(item):
+    if type(item) is not AnimationBuilder:
+        return _paints_only(item)
+    if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
         return True
-    return type(item) is AnimationBuilder and item.mobject is subject and all(
-        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge"}
+    return item.mobject is subject and all(
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
         for name, _, kw in item._calls)
 
 
@@ -2038,7 +2040,7 @@ class ScriptState:
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
             return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            if (pairs := _member_by_member(leaf.item, self._worn(leaf.item))) is not None:
+            if (pairs := self._pairs(leaf.item)) is not None:
                 self._edited(leaf.item, self._worn(leaf.item), pairs)
             else:
                 self._replaced(leaf.item)
@@ -2047,6 +2049,10 @@ class ScriptState:
             if placed is not None:
                 self.mark_unknown(d.subject, leaf.item, f"reads {target!r}, and {_placed_why(target, placed)}",
                                   reads=_PLACING)
+            if (x := self._goes_by_a_value(leaf.item)) is not None:
+                self.mark_unknown(d.subject, leaf.item, f"leaves {d.subject!r} as it finds {leaf.item.target_mobject!r}, but for "
+                                  f"what follows a value there, and {x!r} does: what is drawn then is known to the build alone",
+                                  remedy="Read it with `.live`, or before that line. ")
             return
         self.touch(d.subject)
         if (starts := getattr(leaf.item, "_starts_here", None)) is not None:
@@ -2058,6 +2064,32 @@ class ScriptState:
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
+
+    def _pairs(self, item) -> list | None:
+        """`_member_by_member`, unless an earlier change of shape gave the object other parts than the script's."""
+        from palladion.mobject.membership import reachable
+
+        if any(id(x) in self._inside or id(x) in self.worn for x in reachable([item.mobjects[0]])):
+            return None
+        return _member_by_member(item, self._worn(item))
+
+    @staticmethod
+    def _goes_by_a_value(item):
+        """What of the two ends of a change of shape, or of what holds the first, follows a value; None where all of it stands
+        still. The film takes from the second end its numbers as the change begins, and leaves the first what follows a
+        value: neither is known at the script's line."""
+        from palladion.core.properties import PLACING
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.values import is_expr
+
+        source, target = item.mobjects[0], item.target_mobject
+        for x in (*reachable([source]), *_owners_above(source), *reachable([target])):
+            n = x.node
+            if _carries_updater(x) is not None or n is not None and any(
+                    is_expr(v) for prop in (*PLACING, *_PAINTED) if hasattr(type(n), prop)
+                    for base in (n.base(prop),) for v in (base if isinstance(base, tuple) else (base,))):
+                return x
+        return None
 
     def _apart_from_its_whole(self, item) -> None:
         """An edit of a part alone, of what a play gave a form of other parts: which of these it moves or paints is known to
@@ -2201,6 +2233,11 @@ class ScriptState:
                 redraw(self.touch(h), new)
             except (TypeError, ValueError, NotImplementedError) as e:
                 lost = _Unknown(item, f"draws it anew in a layout, where this line cannot tell its place ({e})")
+        else:
+            try:
+                self._into_its_layer(h, new)
+            except (TypeError, ValueError, NotImplementedError) as e:
+                lost = _Unknown(item, f"draws it anew in a layer, where this line cannot tell its place ({e})")
         was, views = self.state(h), () if self._occupants is None else self._occupants.views.values()
         for shadow in (self.memo.get(id(g)) for g in (*above(h)[1:], *(v.view for v in views))):
             if shadow is not None:
@@ -2213,6 +2250,29 @@ class ScriptState:
                 new._put_visible(shows)
         self.memo[id(h)] = new
         return lost
+
+    def _into_its_layer(self, h, new) -> None:
+        """`new`, as the scene shows it, stands in the coordinates of the layer that holds `h`, and is drawn by it."""
+        from palladion.layout.containers import _tops
+        from palladion.mobject.copying import _bake
+        from palladion.mobject.layer import line_scale, widen
+        from palladion.mobject.membership import held, owner_of, scene_edits, undone
+        from palladion.mobject.values import fold, is_expr
+
+        if not any(owner_of(x) is not None for x in _tops(h)) or not (old := _tops(self.touch(h))) or (o := owner_of(old[0])) is None:
+            return
+        edits, parent, was = undone(scene_edits(old[0])), old[0].node.parent, [x.node for x in old]
+        drawn = [x for x in _tops(new) if x.node.parent is None]
+        at = next((k for k, n in enumerate(parent.children) if any(n is x for x in was)), len(parent.children))
+        parent.children[:] = [n for n in parent.children if not any(n is x for x in was)]
+        parent.children[at:at] = [x.node for x in drawn]
+        wider = line_scale(o)
+        for x in drawn:
+            x.node.parent = parent
+            _bake(x, {id(x): x}, edits, held)
+            if is_expr(wider) or wider != 1:
+                for m in x.family_members_with_points() if hasattr(x, "family_members_with_points") else ():
+                    widen(m, fold(1 / wider), [L for L, _ in edits])
 
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
