@@ -351,6 +351,23 @@ def test_the_gate_goes_on_from_a_precheck_of_the_same_commit(cards, tmp_path):
     assert r.returncode and "was not begun by" in r.stderr
 
 
+def test_a_pass_that_left_out_what_the_change_may_touch_is_not_gone_on_from(cards, tmp_path):
+    checkout, machines, env = cards
+    trunk = commit_all(checkout, env)
+    git = lambda *args: subprocess.run(["git", *args], cwd=checkout, env=env, check=True)  # noqa: E731
+    git("update-ref", "refs/remotes/origin/main", trunk)
+    write(checkout, "suite.py", SUITE + "# a change\n")
+    commit_all(checkout, env)
+    ran = []
+    # the first is told that no area is touched; the second can't tell; what that one ran leaves nothing out
+    for told, resume in (True, []), (False, ["--resume"]), (True, ["--resume"]):
+        git("update-ref", *([] if told else ["-d"]), "refs/remotes/origin/main", *([trunk] if told else []))
+        r = gate(cards, "run", "slow", "--host", "m", "--as", "c", "--run-dir", str(tmp_path / "r"), *resume)
+        assert r.returncode == 0, r.stdout + r.stderr
+        ran.append(len(order(machines, "cpu")))
+    assert ran == [1, 2, 2]
+
+
 def test_the_real_configuration_halves_gpu_smoke_and_orders_every_role():
     lib = gate_lib()
     cfg = lib.load_config(REPO)

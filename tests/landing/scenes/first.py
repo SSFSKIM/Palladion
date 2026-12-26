@@ -151,6 +151,18 @@ def cut(s: P.Scene) -> None:
     s.play(plane.animate.shift(1.2 * P.LEFT))
 
 
+def desk(s: P.Scene) -> None:
+    """Things that stand on a table under one soft lamp: where each meets the table shows whether its shadow begins at its foot."""
+    s.add(P.Box(3.2, 2.2, .06, color="#d8d2c4", bevel=.01).move_to((0, 0, -.03)), P.Box(8, .1, 5, color="#b9c0c6").move_to((0, 1.6, 0)),
+          P.Cylinder(.11, .32, color="#c2553d").move_to((-.55, -.1, .16)), P.Sphere((.12, -.42, .15), .15, color="#4d79a8"),
+          P.Box(.34, .22, .5, color="#e0b14a", bevel=.01).rotate(28 * DEG, axis=P.OUT).move_to((.62, .22, .25)),
+          P.Cylinder(.012, 1.05, color="#33363b").move_to((-.1, .42, .525)),
+          P.Box(.5, .3, .05, color="#6e8f6a", bevel=.005).rotate(-20 * DEG, axis=P.OUT).move_to((-.95, -.55, .025)),
+          P.Lamp((-1.5, -1.3, 2.1), size=(.8, .8), aim=(0, 0, .1), color="#ffe9cf"))
+    s.camera.set(look_at=(0, 0, .15), distance=3, azimuth=-80 * DEG, elevation=28 * DEG)
+    s.play(s.camera.animate.orbit(10 * DEG))
+
+
 # One kind of thing in the space, and nothing else there: no floor, no solid that would have its light or its depth made anyway.
 # Before a plain background, so that a frame without the thing is empty.
 
@@ -192,7 +204,7 @@ def lone_points(s: P.Scene) -> None:
     around(s, 12)
 
 
-KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut,
+KINDS = {f.__name__: f for f in (default, formula, figure, view, globe, copies, flat_footage, footage, signs, finished, glass, water, cut, desk,
                                  lone_lines, lone_words, lone_cloud, lone_surface, lone_water, lone_points)}
 
 if __name__ == "__main__":
