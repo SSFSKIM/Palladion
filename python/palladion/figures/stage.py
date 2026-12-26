@@ -895,7 +895,7 @@ class Figure(Hands, Posable, SpaceHandle):
         beside = self._beside(thing, own, there, 3 * long) if there_ is None else None
         name = F.card.side(F.card.body["hand"], shape.side) if chain is None else chain.limb.bones[-1]
         best, wrist = None, hand in F.wrists
-        tells = wrist and on is not None or clings  # it is told how it is turned, and is so wherever it goes with the thing
+        tells = on is not None and (wrist or chain is None and (clings or takes is not None and not lies))  # it is told how it is turned, whatever else the body then does, and is so wherever it goes with the thing
         later = self._used(hand, shape, t, until, plain, start, ahead, late, by_then) if takes is not None and on is not None and free else ()
         for n in range(3 if chain is None else 8):  # where it then goes it may be turned a little otherwise, and so has it otherwise
             settles = n > 3 and not tells  # one that goes from hold to hold and back keeps where the thing is in it, and its fingers alone go on
@@ -944,7 +944,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 says |= leans
             if on is None:
                 break
-            says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ (at + aside)).tolist(), 1.0))}
+            says |= {(hand, ("held", on, i)): v for i, v in enumerate((*(shape.frame @ (at + aside @ _rolled(np.asarray(lean, float)[None])[0])).tolist(), 1.0))}
             says |= {k: 0.0 for k in says if k[0] == hand and isinstance(k[1], tuple) and k[1][:2] == ("half", on)}
         if chain is not None and best is not None:
             _, said, angles, leans = best
@@ -1083,6 +1083,8 @@ class Figure(Hands, Posable, SpaceHandle):
             for g in goals:
                 if any(isinstance(w, tuple) and w[0] == "along" and w[1] is over[g] for _, w in values):
                     values |= {("place", (over[g], 3 + i)): x for i, x in enumerate(self._ways_now(g, lies or {}))}
+                    if (its := self._in_other_now(g)) is not None:
+                        values |= {("place", (over[g], its[0], i)): x for i, x in zip(("has", *range(9)), (1.0, *its[1]))}
             of = {w[:2]: n for n, w in values if isinstance(w, tuple) and w[0] == "half"}
             for w, n in of.items():
                 values |= {(n, (*w, i)): x for i, x in enumerate(_along(A.T, [values.get((n, (*w, i)), 0.0) for i in range(3)]))}
@@ -1132,6 +1134,26 @@ class Figure(Hands, Posable, SpaceHandle):
             x, z = (holding.turned(how[1], v) for v in (x, z))
         A = self._stands_at()[0]
         return [float(v) for w in (x, z) for v in np.linalg.solve(A, np.asarray(w, float))]
+
+    def _in_other_now(self, goal: Goal) -> tuple | None:
+        """The other hand of this figure that has at this line of the script what this goal's limb has hold of, and how that lies in it, as `Figure._in_other` asks."""
+        it, of = self._turns_with(goal)
+        if of is None or not (n := of.who_now()) or of.hands[n - 1][0]() is not self._itself or of.hands[n - 1][1] not in self._controls.hands or of.hands[n - 1][1] == goal.on:
+            return None
+        v = now([of._value(n, holding.IN, i) for i in range(7)], "how a thing lies in a hand")
+        lies, M, size = holding.pose(tuple(v)), _lies_so(it)[0], float(np.linalg.norm(self._stands_at()[0][:, 0]))
+        return of.hands[n - 1][1], [*(float(x) / size for x in holding.moved(lies, of.middle(goal.at.of))), *(float(x) for k in (0, 2) for x in holding.turned(lies[1], tuple(M[:, k])))]
+
+    def _in_others(self, goal: Goal) -> dict:
+        """The same at every moment, for each other hand of this figure that ever has it: `{(the hand, i): an expression}`."""
+        one, of = self._turns_with(goal)
+        out, size = {}, X.sqrt(sum(self._itself.node.read_world(i) ** 2 for i in range(3)))
+        for n, (f, hand) in enumerate([] if of is None else of.hands, 1):
+            if f() is self._itself and hand in self._controls.hands and hand != goal.on:
+                lies = of._pose(holding.IN)
+                row = [*(x / size for x in of.seen(lies, goal.at.of)), *(x for k in ((0, 1, 2), (8, 9, 10)) for x in holding.turned(lies[1], tuple(one.node.read_world(i, frame=of.node) for i in k)))]
+                out |= {(hand, i): x for i, x in enumerate(row)} | {(hand, "has"): X.where(X.eq(of.kept[holding.WHO, 0].node.read("value", 0), float(n)), 1.0, 0.0)}
+        return out
 
     def _turns_with(self, goal: Goal) -> tuple:
         """What is turned as what a hand has hold of is, and what is known of that as a thing in hands (`holding.Held`), if it is one."""
@@ -1326,7 +1348,7 @@ class Figure(Hands, Posable, SpaceHandle):
         told |= self._swung()
         over = {g: _numbered_as(g) for g in goals}
         names = {id(o.at): f"{'point' if o.point else 'goal'} {i}" for i, o in enumerate(over.values())}
-        inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)}
+        inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)} | {("place", (over[g], *k)): X.lift(v) for g in goals if g in goes_along for k, v in self._in_others(g).items()}
         at = self._itself.node
         for n, w in {(n, w[:2]): None for n, w in inputs if isinstance(w, tuple) and w[0] == "half" and at is not None}:  # a thing's size along the figure's own ways
             R = np.array([[at.read_world(4 * j + i) for i in range(3)] for j in range(3)], object)
