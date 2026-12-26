@@ -126,8 +126,9 @@ Root of the mean square in steps of 255, 256x144, L40S, copies on one view / eig
 
 - no further: still 2.5/3.4, still light 2.1/3.1, still behind glass 2.5/3.4, over things at rest 1.7/2.2, light 3.8/3.9, light with glass 4.6/4.6
 - further, by the view's own fault (a turning cube uncovers what one view has not seen; where the view is right without copies, they are nearer than eight steps): moving 3.2/2.6, glass 3.9/2.9, cards 3.2/2.7, a solid panel through the crowd 3.0/2.7, a clear one 2.8/2.4, both kinds of light 4.3/3.5, a turning camera 2.2/1.8
-- further, by the copies' own fault: coarse 1.7/0.4, overlays 2.3/1.7, overlays with glass 2.7/1.9
+- further, by the copies' own fault: coarse 1.6/0.4
+- further, but against 64 steps of the frame's own size, which favour the eight steps: overlays 2.0/0.8, overlays with glass 2.5/1.2. Against the fine reference they are being measured again.
 
-**What is wrong with the coarse case.** Off the view's faults it is 1.58 against 0.20. With no copy in the coarse layer 1.38; with all copies facing the camera 0.98; with both 0.50. So the larger part is copies that lean through one another: they are laid by the distance of their middles, and only those over half opaque are parted where they cross, which these soft ones never are. The smaller part is the coarse layer, which hides its copies by where solids stand in the middle of the shutter and not by their motion. Neither the size of its cells nor how it is read between them was tested by itself. The last 0.50 is not explained.
+**What is wrong with the coarse case** is being measured again. The first split of its error was made with a build that still had a deliberate fault of a test in it (the copies' filter about twice too wide), and is taken out here. The numbers above are from before that fault.
 
 **Not known yet:** why the painted bay comes out 0.9 of a step brighter than by eight steps (2.3 in the water), what the overlay cases do wrong, and any time in the engine.
