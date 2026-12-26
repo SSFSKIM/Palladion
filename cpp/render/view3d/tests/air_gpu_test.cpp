@@ -453,7 +453,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
     const bool sheet = std::strstr(name, "sheet");
     // Scene light through coloured glass is up to 3 codes off: the engine takes it over Rec. 2020's primaries, and this here over sRGB's.
-    EXPECT_LE(rms, sheet ? .7 : half ? .6 : .5);
+    EXPECT_LE(rms, sheet ? .7 : half || std::strstr(name, "steep") ? .6 : .5);  // the steep one also has two mists of two colours
     const bool drawn_edge = std::strstr(name, "drawings");  // four lines of sight against how much of a pixel it covers
     EXPECT_LE(wrong, half ? 150u : narrow || sheet || drawn_edge ? 40u : 4u);
     EXPECT_LE(most, 64);
