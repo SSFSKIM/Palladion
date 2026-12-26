@@ -34,7 +34,7 @@ constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::Property
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
+                                            S::PropertyId::Geometry, S::PropertyId::SampleTime};
 /// What a Morph path computes from its MorphProgress besides its points: the style between its
 /// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
 constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
@@ -1339,7 +1339,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
-    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel || n.geometry.kind == NodeGeometry::Kind::Shape) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
       // and a formula's points always do, whose own box is an enclosure and may be larger.

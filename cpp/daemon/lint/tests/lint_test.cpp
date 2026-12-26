@@ -12,6 +12,7 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
 #include "scene_build.h"
+#include "shape_build.h"
 
 namespace et = palladion::eval::test;
 namespace ir = palladion::ir;
@@ -911,6 +912,22 @@ TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
   auto wordless = [](et::Package& p) { p.pkg->composition->narrations[0]->words.clear(); };
   EXPECT_EQ(et::messages(quiet(7.8, wordless)), "");
   EXPECT_NE(et::messages(quiet(7.8)), "");
+}
+
+// Water that a data file moves is no rest, though its record stays the same; once it is held it is one.
+TEST(Lint, AMeshWhosePointsAreDataOverTimeMovesAsItsSamplesDo) {
+  const auto still = [](const auto& seconds) {
+    et::Sheet s;
+    s.along(et::expr({seconds(s.b).id}));
+    const auto built = et::build(s);
+    EXPECT_TRUE(built && built->container);
+    const auto e = et::evaluator(*built);
+    std::int64_t frames = 0;
+    for (const lint::Stretch& r : lint::stills(*built->container, *e, {0, 170}, 1)) frames += r.last - r.first + 1;
+    return frames;
+  };
+  EXPECT_EQ(still([](auto& b) { return b.time(); }), 0);
+  EXPECT_EQ(still([](auto& b) { return b.constant(1.5); }), 171);
 }
 
 // A square, and a dot shown only in the frames [from, from + length) of ten seconds, in which "Half" is

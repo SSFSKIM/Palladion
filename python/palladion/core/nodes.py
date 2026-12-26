@@ -2216,6 +2216,10 @@ class Surface(Node):
     ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
     function that reads time() or a tracker.
 
+    `double_sided`: both its sides are drawn, else the front of its triangles alone. `shuts`: they shut a space in, facing
+    out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
+    something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
+
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
 
@@ -2239,9 +2243,15 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    closed_box: tuple = ()
+    sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
     mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
+    # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
+    # `mesh` and the rest then are its first moment's.
+    shape = shape_value = None
+    sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
@@ -2266,7 +2276,7 @@ class Surface(Node):
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
-                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
@@ -2276,7 +2286,7 @@ class Surface(Node):
             samples = resolution
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
-        self.double_sided = bool(double_sided)
+        self.double_sided, self.shuts = bool(double_sided), bool(shuts)
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)

@@ -65,14 +65,16 @@
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
+# C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
+# both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
+frame_snapshot.cpp	a9d3b46e11772ec8cf5e7366f1a7012c
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
 # N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
-static_path.cpp	4130d438e7629225367ddce3683e4bed
+static_path.cpp	d053e6d10cbc99bab742b8ea2da232c8
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -123,6 +125,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # for them at it.
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
-run_geometry	ac5cead816e11b8ff351704594d401a1
+# C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
+# there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
+run_geometry	8943ef818bb13fa8959a44257adad393
 run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8
