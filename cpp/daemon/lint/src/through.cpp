@@ -462,15 +462,17 @@ class Search {
     in_parallel(count, [] { return 0; }, [&](std::size_t k, int&) { f(k); }, share);
   }
 
-  /// Calls `f(k, open pair, one, other)` for each of the open pairs that `at` has for an instant, if both are there.
+  /// Calls `f(k, open pair, one, other)` for each of the open pairs that `at` has for the instants from `first` on, if both
+  /// are there.
   template <class F>
-  void each(const std::vector<std::vector<std::uint32_t>>& at, const F& f) {
-    parallel(count_, 4, [&](std::size_t k) {
-      if (at[k].empty()) return;
+  void each(const std::vector<std::vector<std::uint32_t>>& at, const F& f, std::size_t first = 0) {
+    parallel(at.size(), 4, [&](std::size_t n) {
+      if (at[n].empty()) return;
+      const std::size_t k = first + n;
       std::set<SolidKey> named;
-      for (const std::uint32_t i : at[k]) named.insert({open_[i].pair.first, open_[i].pair.second});
+      for (const std::uint32_t i : at[n]) named.insert({open_[i].pair.first, open_[i].pair.second});
       const Standing now = solids_.at(scene_at(frame_of(k)), named);
-      for (const std::uint32_t i : at[k])
+      for (const std::uint32_t i : at[n])
         if (const Solid *a = now.find(open_[i].pair.first), *b = now.find(open_[i].pair.second); a && b) f(k, open_[i], *a, *b);
     });
   }
@@ -674,13 +676,15 @@ class Search {
       o.apart = std::min(o.apart, k);
     };
     constexpr std::size_t kSome = 64;  // instants at once: most were apart from the first
-    for (std::size_t from = 0; from < count_; from += kSome) {
-      std::vector<std::vector<std::uint32_t>> at(count_);
+    std::size_t last = 0;
+    for (const Open& o : open_) last = std::max(last, o.cross.back());
+    for (std::size_t from = 0; from < last; from += kSome) {
+      std::vector<std::vector<std::uint32_t>> at(std::min(kSome, count_ - from));
       bool any = false;
       for (std::uint32_t i = 0; i < open_.size(); ++i)
         if (open_[i].apart == std::size_t(-1))
-          for (std::size_t k = from; k < std::min(from + kSome, open_[i].cross.back()); ++k) at[k].push_back(i), any = true;
-      if (any) each(at, look);
+          for (std::size_t k = from; k < std::min(from + kSome, open_[i].cross.back()); ++k) at[k - from].push_back(i), any = true;
+      if (any) each(at, look, from);
     }
     std::erase_if(open_, [&](Open& o) {
       std::erase_if(o.cross, [&](std::size_t k) { return o.apart == std::size_t(-1) || k < o.apart; });

@@ -211,7 +211,7 @@ class Solids {
   std::vector<std::uint32_t> surfaces_;
   std::vector<std::int32_t> copies_;    // by node: the Copies it is a child's part of, or -1
   std::vector<char> cut_;               // by node: a Cutter acts on it
-  bool sky_ = false;                    // the camera's far plane is moved out for a sky
+  std::int32_t sky_ = -1;               // the light whose picture the camera sees behind everything
   std::vector<std::uint32_t> child_;    // which child
   std::vector<std::shared_ptr<const eval::Program>> formula_;
   std::optional<eval::RowTables> tables_;

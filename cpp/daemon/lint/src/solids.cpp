@@ -179,7 +179,7 @@ Solids::Solids(const ir::Container& package, const eval::SceneEvaluator& evaluat
     copied |= n.kind_type() == S::NodeKind::Copies;
     if (n.cut_by() && n.cut_by()->size()) cut_[i] = 1;
     if (n.parent() >= 0 && cut_[std::size_t(n.parent())]) cut_[i] = 1;
-    if (const auto* light = n.kind_as_Light()) sky_ |= light->picture() && !light->unseen();
+    if (const auto* light = n.kind_as_Light(); light && light->picture() && !light->unseen()) sky_ = std::int32_t(i);
     if (n.kind_type() == S::NodeKind::Camera && camera_ < 0) camera_ = std::int32_t(i);
     const auto* surface = n.kind_as_Surface();
     if (!surface || n.part() != S::Part::Content) continue;
@@ -203,7 +203,9 @@ View Solids::view(const eval::EvaluatedScene& scene) const {
   v.perspective = composition_->nodes()->Get(std::uint32_t(camera_))->kind_as_Camera()->projection() == S::Projection::Perspective;
   v.half = v.perspective ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0] / 2;
   v.near_clip = n[P::NearClip][0];
-  if (!sky_) v.far_clip = n[P::FarClip][0];
+  v.far_clip = n[P::FarClip][0];
+  if (sky_ >= 0 && scene.nodes[std::size_t(sky_)].visible)  // moved out for it, as cpp/scene's writer has it
+    v.far_clip = std::max(v.far_clip, 2 * std::min(std::max(4 * v.far_clip, v.perspective ? 0 : 1000 * n[P::OrthoHeight][0]), 1e12));
   if (const auto* size = composition_->frame_size(); size && size->y() > 0)
     v.shift = {n[P::LensShift][0] / size->y(), n[P::LensShift][1] / size->y()};
   return v;
@@ -228,8 +230,10 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
     });
     const std::lock_guard lock(kept_->lock);
     // What one of them takes once its triangles are worked out, about; more than half a gigabyte is not kept.
-    const std::size_t bytes = 160 * std::size_t(nu) * nv;
-    if ((kept_->bytes += bytes) > std::size_t(512) << 20) kept_->formulas.clear(), kept_->bytes = bytes;
+    constexpr std::size_t kMost = std::size_t(512) << 20;
+    const std::size_t bytes = 160 * std::size_t(nu) * nv + 8 * (its.size() + key.second.size()) + 16384;
+    if (bytes > kMost) return made;
+    if ((kept_->bytes += bytes) > kMost) kept_->formulas.clear(), kept_->bytes = bytes;
     return kept_->formulas.emplace(std::move(key), std::move(made)).first->second;
   }
   const eval::NodeGeometry& g = scene.nodes[node].geometry;
