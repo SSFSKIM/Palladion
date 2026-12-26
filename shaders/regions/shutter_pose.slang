@@ -281,21 +281,26 @@ Edge edgeFrom(ViewRef r, PosedRef q, float2 at, float2 x, float t) {
     const Edge to = { clamp(at + least * back, low, high), clamp(on, low, high), back, own, there, gone, gone && !there.s.has(on) };
     return to;
 }
-// The place, or up to 2 px farther on that way: the first whose light has nothing transparent in it. The pixel in which something solid
-// ends has what is transparent behind that in its own light, and not apart from it (kNone), which would go along with what is
-// farther there. False where all of them have it.
+// Whether a pixel's own light has what is transparent there in it: one in which something solid ends before that (kNone), in a given view.
 #ifdef GIVEN
-bool mayBeMixed(ViewRef r) { return r.layered != 0u; }
+bool hasBoth(ViewRef r, int3 on) { return r.layered != 0u && r.near1.Load(on).x == kNone; }
 #else
-bool mayBeMixed(ViewRef r) { return false; }  // there each sample has the transparent things over it apart
+bool hasBoth(ViewRef r, int3 on) { return false; }  // there each sample has it apart
 #endif
-bool clearOf(ViewRef r, float2 back, inout float2 at) {
-    const float2 one = back / max(max(abs(back.x), abs(back.y)), 1.0);
-    [loop] for (uint i = 0u; i < 3u; ++i) {
-        const float2 on = clamp(at + float(i) * one, float2(0.5), float2(g.p->size) - 0.5);
-        if (r.near1.Load(clamped(on)).x == kNone) continue;
-        at = on;
-        return true;
+// The place past an edge, or up to 2 px farther from it: the first where the transparent layer at the depth z would be seen or isn't there.
+// The pixel in which something solid ends has what is transparent behind that in its own light, and not apart from it (kNone), and where
+// solid things are nearer they hide it. An edge at a sample that is free may have the thing on either side. False where none is clear.
+bool clearOf(ViewRef r, PosedRef q, Edge e, float z, out float2 at) {
+    at = e.past;
+    const float longest = max(abs(e.back.x), abs(e.back.y));
+    if (longest == 0.0) return false;
+    const float2 one = e.back / longest;
+    const bool either = e.gone && !e.own.s.has(e.before);
+    [loop] for (uint i = 0u; i < (either ? 5u : 3u); ++i) {
+        const float by = !either ? float(i) : (i & 1u) != 0u ? float(i + 1u >> 1u) : -float(i >> 1u);
+        at = clamp(e.past + by * one, float2(0.5), float2(g.p->size) - 0.5);
+        const float near = r.near1.Load(clamped(at)).x;
+        if (near > 0.0 || (near != kNone && shownAt<0>(r, q, int2(floor(at))).z <= z)) return true;
     }
     return false;
 }
@@ -309,23 +314,21 @@ Found beside(uint k, uint slot, float2 x, float t) {
     float2 at = x;
     if (m > 0u && posesIn(list->set[m - 1u]) > 1u && !bends(list->set[m - 1u])) at = comes(poseAt(rows, list->set[m - 1u], t), x, list->z[m - 1u]);
     const Edge e = edgeFrom(r, q, clamp(at, float2(0.5), float2(g.p->size) - 0.5), x, t);
-    const bool hidden = e.gone && !e.through && e.there.s.z > e.own.s.z;
-    Found f = { hidden ? e.before : e.past, 0.0, 0.0, kNothing, true };
-    Shown s = shownAt<0>(r, q, int2(floor(f.at)));
-    bool through = e.through;
-    float2 on = f.at;
-    if (mayBeMixed(r) && clearOf(r, hidden ? -e.back : e.back, on) && any(int2(floor(on)) != int2(floor(f.at)))) {
-        const Shown clear = shownAt<0>(r, q, int2(floor(on)));
-        if (hidden ? clear.set == s.set : clear.z < e.own.s.z) { f.at = on; s = clear; through = false; }  // else another thing begins there
-    }
-    f.z = s.z;
-    f.set = through ? kThrough : s.set;
-    f.depth = s.z;
+    Found f = { e.gone && !e.through && e.there.s.z > e.own.s.z ? e.before : e.past, 0.0, 0.0, kNothing, true };
+    const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
+    f.z = e.through && m > 0u ? list->z[m - 1u] : s.z;  // through: that of the farthest thing here
+    f.set = e.through ? kThrough : s.set;
+    f.depth = f.z;
     return f;
 }
+// Whether the view shows something at x that is before what was found there for a moment.
+bool isHidden(ViewRef r, PosedRef q, Found found, float2 x) {
+    const Shown s = shownAt<0>(r, q, int2(floor(x)));
+    return s.set != kNothing && (!found.any || s.z > (s.set == found.set ? 1.02 : 1.0) * found.z);
+}
 // The transparent layer at x where something solid hides it in the view: as it is just past that thing's edge, on the way that the thing
-// leaves it free by. False where it isn't there, or, with `told` false, where nobody can tell.
-bool layerBeside(uint k, uint slot, float2 x, float t, out float2 at, out float z, out bool told) {
+// leaves it free by. False where it isn't there, or, with `told` false, where nobody can tell. `found`: what is seen there under it.
+bool layerBeside(uint k, uint slot, float2 x, float t, Found found, out float2 at, out float z, out bool told) {
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
     Things* list = (Things*)g.lists + slot;
@@ -333,21 +336,29 @@ bool layerBeside(uint k, uint slot, float2 x, float t, out float2 at, out float 
     at = x;
     z = 0.0;
     told = (list->n & kMore) == 0u;
-    for (uint m = 0u; m < min(list->n & 0xffu, kMost); ++m) {
+    const uint n = min(list->n & 0xffu, kMost);
+    for (uint m = 0u; m < n; ++m) {
         const uint set = list->set[m];
         if (set == kNothing) continue;
         const float2 from = posesIn(set) > 1u && !bends(set) ? comes(poseAt(rows, set, t), x, list->z[m]) : x;
         if (bends(set) || !inside(from)) { told = false; continue; }
         if (shownAt<0>(r, q, int2(floor(from))).z <= list->z[m]) continue;  // nothing hides it: it isn't there
         const Edge e = edgeFrom(r, q, from, x, t);
-        at = e.past;
-        if (!clearOf(r, e.back, at)) { told = false; continue; }
+        if (!clearOf(r, q, e, list->z[m], at)) { told = false; continue; }
         const Shown s = shownAt<1>(r, q, int2(floor(at)));
         z = s.z;
         if (s.set == set) return true;
         told = told && e.gone;
     }
-    return false;
+    if (!told || !isHidden(r, q, found, x)) return false;
+    // The list has what some pixel of the tile shows: of what is hidden in all of them it says nothing.
+    const Edge e = edgeFrom(r, q, x, x, t);
+    if (!e.gone || !clearOf(r, q, e, max(found.z, 0.0), at)) { told = false; return false; }
+    const Shown s = shownAt<1>(r, q, int2(floor(at)));
+    z = s.z;
+    if (s.set == kNoLayer || s.z < found.z) return false;
+    for (uint m = 0u; m < n; ++m) if (list->set[m] == s.set) return false;
+    return true;
 }
 // Whether one read about the place that the pixel's middle sees, along `way`, is all that its places see: they have the same
 // thing, or what they have beside it is still as near to it as in the view. `apart`: how far the tile's things part, px.
@@ -490,6 +501,7 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
     float2 past;
     bool told = false;
     const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, false, starts.glassy, hider);  // the slab of the view that is nearest
+    const bool hidden = !on.any && isHidden(r, q, m.hit, at);
     if (on.any) {
         moved = moved || any(abs(on.at - at) > kStill);
         m.near = keptOf(on.z);
@@ -499,7 +511,7 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
         m.layer = layerOf(read(r.glass, about), display);
         m.over = about.none ? Over.Own : Over.Found;
         if (about.none) m.near = 1e30;
-    } else if (hider > 0.0 && layerBeside(k, slotOf(k, 1, 0, tile), at, t, past, z, told)) {
+    } else if ((hider > 0.0 || hidden) && layerBeside(k, slotOf(k, 1, 0, tile), at, t, m.hit, past, z, told)) {
         const int3 on = clamped(past);
         m.near = keptOf(z);
         m.layer = layerOf(r.glass.Load(on), (g.flags & DISPLAY_GLASS) != 0u ? r.display.Load(on) : float4(0));
@@ -510,7 +522,8 @@ Middle seenThen<let kind : uint>(uint k, uint tile, float2 at, float t, bool pla
         m.hit = beside(k, slotOf(k, 0, 0, tile), at, t);
         m.over = Over.Own;
         m.near = keptOf(m.hit.z);
-    } else if (told) {  // nothing transparent is there, though pixels about the place that is read may have some
+    } else if (told || (hider == 0.0 && !hidden && (((Things*)g.lists)[slotOf(k, 1, 0, tile)].n & kMore) == 0u)) {
+        // Nothing transparent is there, though pixels about the place that is read may have some.
         m.over = Over.Found;
         m.near = 1e30;
     } else if (m.hit.any) {
@@ -556,6 +569,9 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
     }
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k), p = posedOf(m.seen);
+    // Where it is known what lies over the thing, that is laid over the thing's own light. What the view has over the pixel says nothing of
+    // it: that lies there, and at another moment.
+    const bool known = layered && m.over == Over.Found, covered = known && keptOf(m.hit.z) <= m.near;
     const Source source = sourceOf(g.views[m.seen], m.hit.at, m.over, m.layer, m.near, kAll);
     const float2 goes = m.seen == k ? lasts / (r.time.z - r.time.y) * r.motion0.Load(clamped(m.hit.at)) : float2(0);
     const uint reads = starts.apart * lasts <= kTogether ? clamp(uint(ceil(length(goes) / kStep)), 1u, 8u) : 1u;
@@ -574,7 +590,14 @@ void placeLight<let layered : bool>(uint k, Middle m, Starts starts, float t, fl
         }
         float4 a;
         float3 b;
-        if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) source.read<layered, true>(to, sample, a, b);
+        if (known && !hasBoth(source.r, to)) {
+            source.read<false, true>(to, sample, a, b);
+            apart(a, b);
+            if (covered) {
+                a = m.layer.through * a + m.layer.ow;
+                b = m.layer.through * b + m.layer.s;
+            }
+        } else if (layered || m.hides > 0.0 || m.seen != k || !onSurface(source, m.hit.set, place - off, reads <= 2u, a, b)) source.read<layered, true>(to, sample, a, b);
         c += a, d += b;
         ++had;
     }

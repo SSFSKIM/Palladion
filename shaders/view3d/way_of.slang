@@ -2,14 +2,10 @@
 // a pixel, for one triangle and without a raster, where the triangle's number is known already.
 #pragma once
 #include "shares.slang"
-// What cpp's view3d::DrawEnds begins with (shape.slang's Ends).
-struct ShapeEnds {
-    float4 clip[4];         // the draw's matrix to clip, column after column
-    float4 from[4], to[4];  // object space to (x px, y px, 1, depth) times w, row after row
-};
+#include "shape_ends.slang"
 // A draw that changes its shape: cpp's shutter_step::ChangingShape. Copies, whose corners go through their places, are none.
 struct ChangingShape {
-    ShapeEnds* ends;
+    Ends* ends;
     float* now;    // six floats a corner: the view's step, and the two ends
     float* from;
     float* to;
@@ -36,7 +32,7 @@ float4 atEnd(float4 rows[4], float3 p) {
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
 }
 // Of the point at `place` in a triangle whose corners are at `now`, `first` and `last`.
-Way wayBetween(ShapeEnds* ends, float3 now[3], float3 first[3], float3 last[3], float2 place, float2 size, bool within) {
+Way wayBetween(Ends* ends, float3 now[3], float3 first[3], float3 last[3], float2 place, float2 size, bool within) {
     float4 clip[3];
     [ForceUnroll] for (uint k = 0; k < 3; ++k) clip[k] = ends->clip[0] * now[k].x + ends->clip[1] * now[k].y + ends->clip[2] * now[k].z + ends->clip[3];
     float3 w = cornerProducts(clip[0].xyw, clip[1].xyw, clip[2].xyw, clipPlace(place, size));

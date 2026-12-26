@@ -42,6 +42,10 @@ struct MovedPush {
     [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
     [MayBeNull] Chunk* copies;  // null: there are none
+#ifdef POSED
+    [MayBeNullIn("csMoved csMovedUnder")]
+    ChangingShape* bent;  // where some draw changes its shape
+#endif
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
@@ -49,10 +53,7 @@ struct MovedPush {
     // poses.slang's keepShown.
     DescriptorHandle<WTexture2D<uint2>> near;
     DescriptorHandle<WTexture2D<float2>> motion;
-#ifdef POSED
-    [MayBeNullIn("csMoved csMovedUnder")]
-    ChangingShape* bent;  // where some draw changes its shape
-#else
+#ifndef POSED
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, there
 #endif
 };
