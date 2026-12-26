@@ -436,7 +436,7 @@ int run(int argc, char** argv) {
   if (flat && !ask.places.empty()) throw Refused("--places, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   std::optional<scene::Finish> finish;
-  if (!flat && !choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value(), choices.fixed_apart = finish && *finish != scene::Finish{};
+  if (!flat && !choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
   if (flat && pq) throw Refused("--output pq, of a frame without 3D");
   const bool says_finish = finish.has_value();
   const scene::Output output = pq ? scene::Output::pq(says_finish) : scene::Output{};

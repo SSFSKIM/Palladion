@@ -746,9 +746,10 @@ std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneE
   const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
   if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
   if (!said) {
-    // On PQ a scene has the bend that has a finish at some time: whose words, at rest now, may move.
+    // On PQ a scene has the bend that has a finish at some time: whose words, at rest now, may move. And in one that has 3D as well what is
+    // fixed to the frame lies over the picture in every frame.
     const schema::Node& words = *scene.nodes()->Get(scene.finish());
-    pq = pq && ((words.properties() && std::any_of(words.properties()->begin(), words.properties()->end(), [](const auto* p) { return !p->value_as_Constant(); })) ||
+    pq = (pq || has_solids(package)) && ((words.properties() && std::any_of(words.properties()->begin(), words.properties()->end(), [](const auto* p) { return !p->value_as_Constant(); })) ||
                 (scene.tracks() && std::any_of(scene.tracks()->begin(), scene.tracks()->end(), [&](const auto* t) { return t->node() == scene.finish(); })));
   }
   if (!said) return pq || eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
@@ -1330,10 +1331,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       // What is fixed to the frame ends at white; what lies under the finish does not.
       Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true));
       if (above.draws.size() != picture.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
-      if (choices.fixed_apart) {
-        above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
-        out.fixed = laid(kept_->fixed, std::move(above));
-      }
+      above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
+      out.fixed = laid(kept_->fixed, std::move(above));
     }
     out.overlay = laid(kept_->overlay, std::move(picture));
   });
