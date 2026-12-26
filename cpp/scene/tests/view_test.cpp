@@ -209,7 +209,8 @@ TEST(SceneView, WhatReadsTheSpaceItselfIsSeenThroughAFrameOnIt) {
   s.s.base(more, P::Translation, expr({read(s.s, s.space, C::World, 12).id, s.s.b.constant(1).id, s.s.b.constant(0).id}));
   const auto o = s.open();
   ASSERT_TRUE(o);
-  const ViewUse* v = view_in(described(o, 6));
+  const Frame at = described(o, 6);
+  const ViewUse* v = view_in(at);
   ASSERT_TRUE(v);
   EXPECT_EQ(v->frame->overlay[0]->draws.size(), 4u);
 }
@@ -220,7 +221,8 @@ TEST(SceneView, ASpaceWithNothingSeenInItHasItsBackground) {
   s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->but = {s.there};
   const auto o = s.open();
   ASSERT_TRUE(o);
-  const ViewUse* v = view_in(described(o, 6));
+  const Frame seen_at_v = described(o, 6);
+  const ViewUse* v = view_in(seen_at_v);
   ASSERT_TRUE(v);
   EXPECT_TRUE(v->frame->overlay[0]->draws.empty());
   EXPECT_EQ(v->frame->view->background, (Vec3{.25, .5, .75}));
