@@ -118,7 +118,7 @@ class Headed:
     """`person`: its `body.P` is laid on `face` already, with the balls in. Makes `.face` (ours, dense, painted) and `.gone` (what of the generated mesh
     it takes the place of)."""
 
-    def __init__(self, person, face, levels=2, size=2048, skin="young_caucasian_female", log=print):
+    def __init__(self, person, face, levels=2, size=4096, edge_dark=.75, skin="young_caucasian_female", log=print):
         P, keys = OURS(person.body.P), person.shapes
         names, _, _, D = person.rig
         m, wide = face.mesh, face.wide
@@ -186,6 +186,10 @@ class Headed:
         ratio = np.clip(look / np.median(S.looked_up(theirs, uv.reshape(-1, 2)[cheek]) / 255, 0), np.where(mix((of_rim < .2).astype(float))[:, None] > .5, .62, .35), 1.25)
         b = mix(bad)[:, None]
         col = col * (1 - b) + b * np.clip(mix(smooth) * ratio, 0, 1)
+        # The edge of the lids, dark as lashes make it from a step away.
+        over, under = (np.min([from_line(Q, rim[i]) for rim in rims.values()], 0) / wide for i in (slice(0, 25), slice(25, 50)))
+        line = np.maximum(np.exp(-(over / .0085) ** 2), .38 * np.exp(-(under / .006) ** 2)) * (eyed(Q) < 1.5)
+        col = col * (1 - edge_dark * mix(line)[:, None] * (1, 1.05, 1.08))
         out, k = np.stack([np.bincount(at, col[:, i], size * size) for i in range(3)], 1), np.bincount(at, minlength=size * size)
         out = (out / np.maximum(k, 1)[:, None]).reshape(size, size, 3)
         i, j = distance_transform_edt((k == 0).reshape(size, size), return_distances=False, return_indices=True)

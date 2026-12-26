@@ -308,7 +308,10 @@ class Person:
         for s, k in (("left", "L"), ("right", "R")):
             f = H[f"foot.{k}"]
             rows.append(f'"{s} foothold" = {num(["", f[0] * .9, f[1], f[2]])}')
-        rows += ["", "[stands]", '"left hand" = { at = "left side", relaxed = 1.0 }', '"right hand" = { at = "right side", relaxed = 1.0 }', '"left foot" = { at = "left foothold" }', '"right foot" = { at = "right foothold" }', "", "[face]"]
+        rows += ["", "[stands]", '"left hand" = { at = "left side", relaxed = 1.0 }', '"right hand" = { at = "right side", relaxed = 1.0 }', '"left foot" = { at = "left foothold" }', '"right foot" = { at = "right foothold" }', ""]
+        for n, of in getattr(self, "hangs", {}).items():
+            rows += [f'[hangs."{n}"]', *(f"{k} = {json.dumps(v)}" for k, v in of.items()), ""]
+        rows.append("[face]")
         done = set()
         for n in B.FACE:
             stem = n[:-4] if n.endswith("Left") and f"{n[:-4]}Right" in B.FACE else n[:-5] if n.endswith("Right") and f"{n[:-5]}Left" in B.FACE else None
@@ -317,7 +320,7 @@ class Person:
             elif stem not in done:
                 done.add(stem)
                 rows.append(f'{stem} = ["key:{stem}* 1"]')
-        rows += ['browInnerLift = ["key:browInnerLift* 1"]', 'mouthNarrow = ["key:mouthNarrow* .6"]', 'browIn = ["key:browDown* .4"]', 'mouthRollOut = ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]', ""]
+        rows += ['browInnerLift = ["key:browInnerLift* 1"]', 'mouthNarrow = ["key:mouthNarrow* .6"]', 'browIn = ["key:browIn* 1"]' if "browInLeft" in self.shapes else 'browIn = ["key:browDown* .4"]', 'mouthRollOut = ["key:mouthRollUpper -.5", "key:mouthRollLower -.6"]', ""]
         return "\n".join(rows)
 
 

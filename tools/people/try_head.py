@@ -21,11 +21,12 @@ P = OURS(p.body.P)
 rest.W, rest.keys = {}, {}
 bones, keys = A.carried_to(rest, P, W.skin_faces(), p.rig[3], {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, .12 * face.wide)
 rest.keys = keys
+A.play.rested([h.face, rest, *(q for q in p.meshes.values() if q.keys)], _[-1])
 say("the rest goes along:", len(h.face.F), "faces of ours,", len(rest.F), "of theirs,", h.gone.sum(), "gone")
 meshes = [rest, h.face, *(q for k, q in p.meshes.items() if "cornea" not in k)]
 c, w = np.median(face.at[W.OVAL], 0), np.ptp(face.at[W.OVAL], axis=0)[[0, 2]].max() * 1.45
 rows = []
-looks = [{}, dict(eyeBlink=1), dict(eyeBlink=.5, browInnerUp=1, browOuterUp=1), dict(jawOpen=.7), dict(mouthSmile=1, cheekSquint=.8, eyeSquint=.6), dict(mouthPucker=.75, jawOpen=.2), dict(eyeWide=1, jawOpen=.3, browInnerUp=.8), dict(browDown=1, mouthFrown=.8, noseSneer=.6)]
+looks = [{}, dict(eyeBlink=1), dict(eyeBlink=.5, browInnerUp=1, browOuterUp=1), dict(jawOpen=.7), dict(mouthSmile=1, cheekSquint=.8, eyeSquint=.6), dict(mouthPucker=.75, jawOpen=.2, mouthFunnel=.4), dict(eyeWide=1, jawOpen=.5, browOuterUp=1, browInnerUp=1), dict(browDown=1, browIn=1, mouthFrown=1, noseSneer=.4)]
 for turn in (0, 50):
     row = []
     for by in looks:

@@ -447,7 +447,7 @@ def _bag():
 def set_back(P, keys, log=print):
     """The mouth's inside moved back so far that no shape of a shut mouth brings it out through the lips or the cheeks."""
     P, g = P.copy(), B.base()[2]
-    teeth = np.unique(np.concatenate([g[n][..., 0].ravel() for n in ("helper-upper-teeth", "helper-lower-teeth")]))
+    teeth = np.unique(np.concatenate([g[n][..., 0].ravel() for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue")]))
     bag = np.nonzero(_bag())[0]
     T, most = shown_triangles(), 0.0
     k = np.linalg.norm(np.ptp(P[teeth], axis=0)) / np.linalg.norm(np.ptp(OURS(B.base()[0])[teeth], axis=0))
@@ -653,6 +653,8 @@ def laid_on(P, face, rounds=14, log=print):
     g = B.base()[2]
     i = np.concatenate([np.unique(g[n][..., 0]) for n in ("helper-upper-teeth", "helper-lower-teeth", "helper-tongue")])
     P[i] = grow * (P0[i] - a.mean(0)) + b.mean(0)
+    i = np.unique(g["helper-tongue"][..., 0])
+    P[i, 0] = b[:, 0].mean() + .84 * (P[i, 0] - b[:, 0].mean())  # with room at its sides
     log(f"the teeth are {k * grow:.2f} times as large as a man's")
     return P, (k, R, t)
 
@@ -669,6 +671,13 @@ def roots():
         rim = np.intersect1d(rim, edge)
         out[s] = i, rim[cKDTree(A[rim]).query(A[i], 3)[1]]
     return out
+
+
+def size_of(P):
+    """How large a head of ours is beside the plain one."""
+    c, s = our_landmarks()
+    a, b = ((X[c[CHEEKS]] * s[CHEEKS][..., None]).sum(1) for X in (OURS(B.base()[0]), P))
+    return float(np.linalg.norm(b - b.mean(0)) / np.linalg.norm(a - a.mean(0)))
 
 
 def balls_in(P, face, size=1.0, log=print):
@@ -715,9 +724,8 @@ def balls_in(P, face, size=1.0, log=print):
         ring = ring & (np.linalg.norm(P - c, axis=1) < 2.5 * r) & ((P[:, 0] > 0) == (c[0] > 0))
         v = behind_rims(P) - c
         P[ring] = (c + v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) * .975 * r)[ring]
-        i, on = roots()[s]  # lashes on the edge that they grow from, as large as the eye is wide
-        wide0 = np.ptp(np.concatenate([(base0[q] * w[..., None]).sum(1) for q, w in our_rims()[s]])[:, 0]) / 2
-        P[i] = P[on].mean(1) + (base0[i] - base0[on].mean(1)) * half / wide0
+        i, on = roots()[s]  # lashes on the edge that they grow from, short ones
+        P[i] = P[on].mean(1) + (base0[i] - base0[on].mean(1)) * size_of(P) * .62
         out[s] = c, r, half, tall
         log(f"eye {s}: a ball of {r * 1000:.1f} mm behind lids {half * 2000:.1f} wide and {tall * 2000:.1f} high")
     return P, out
