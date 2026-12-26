@@ -60,8 +60,10 @@ Work work(Kernel k, const bin::Upload& u) {
     case FineAny: return {1'100 * edged + 80 * met, 1'200'000 + 25'000 * deep + 2'300 * segments};
     case FoldTiles: return {45 * tiles + 14 * b.path_tiles};
     case FoldDeep: return deep > kFoldedAtOnce ? Work{16 * tiles + 70 * b.path_tiles + b.rank_pairs / 4, 20'000 * deep} : Work{16 * tiles};
-    // A guess, not yet timed there: an entry of the largest such tile as the one that FoldDeep takes.
-    case FoldAny: return {40'000 * uint64_t(b.deep_tiles) + 1'500 * uint64_t(b.room_words), b.deep_tiles ? 40'000 + 20'000 * deep : 0};
+    // One lane folds the ordered entries, a group a tile. On an M2 Pro, heaps of 520 to 900 entries (four corners,
+    // held, radius .5 px), the least of 5 to 11 trials: 2.1 to 4.0 ms for one tile, 1.8 to 2.3 ms for 8 to 32.
+    // Count the deepest separately; allow only ten groups in parallel for the rest (at least eight words an entry).
+    case FoldAny: return {40'000 * uint64_t(b.deep_tiles) + 150 * uint64_t(b.room_words), b.deep_tiles ? 40'000 + 12'000 * deep : 0};
     case CoverDraws: return {75 * b.covers + 6 * met};
     case CoverPixels: return {2 * uint64_t(b.pixels) / 3, 100'000};
     case CoverDeep: return {25 * met + 5 * b.covers, 4'800 * segments};
@@ -83,6 +85,7 @@ Timed timed(Kernel kernel, const bin::Upload& upload) {
   constexpr uint64_t want = graph::kAppleTileDispatchNs;
   const uint64_t part = std::clamp(2 * want - std::min(w.one, 2 * want), want / 2, want);
   if (listed(kernel)) t.parts = U(std::clamp<uint64_t>((w.all + part - 1) / part, 1, kMostParts));
+  if (kernel == FoldAny) t.parts = std::min(t.parts, std::max(1u, upload.bounds.deep_tiles));
   t.ns = kFixedNs + w.all / t.parts + w.one;
   return t;
 }
