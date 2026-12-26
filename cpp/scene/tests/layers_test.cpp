@@ -67,12 +67,15 @@ Laid laid_out(const OverlayStep& s) {
     const Affine2d to = composed_affine(
         d->place == Place::InView ? composed_affine(s.header->transform, d->placement) : Affine2d{1, 0, 0, 1, 0, 0}, use.place);
     pictures.push_back({at.back(), use.soft->content.get(), d->opacity});
-    for (Draw2 c : use.soft->content->draws) {
+    const PictureContent& of = *use.soft->content;
+    for (std::size_t n = 0; n < of.draws.size(); ++n) {
+      Draw2 c = of.draws[n];
       const Affine2d own{c.transform[0], c.transform[1], c.transform[2], c.transform[3], c.transform[4], c.transform[5]};
       const Affine2d m = composed_affine(to, own);
       for (std::size_t k = 0; k < 6; ++k) c.transform[k] = float(m[k]);
       if (c.stroke) c.stroke->width *= float(std::hypot(to[0], to[1]));
-      if (use.tinted) c.color = {d->color[0], d->color[1], d->color[2], c.color[3]};
+      const bool light = std::ranges::any_of(of.groups, [&](const DrawGroup& g) { return g.mask == MaskKind::Luminance && g.mask_first <= n && n < g.last; });
+      if (use.tinted && !light) c.color = {d->color[0], d->color[1], d->color[2], c.color[3]};
       out.draws.push_back(std::move(c));
     }
   }
