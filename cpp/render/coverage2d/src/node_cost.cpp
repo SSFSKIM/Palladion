@@ -10,10 +10,11 @@ std::span<const CostRow> cost_rows() {
   // taken twice; the ids are priced as a flat tile's pixels were. A dispatch
   // lasts at least as long as its deepest tile's walk, which is priced apart;
   // no frame was deep enough to show it. The Mac's are guesses still. Those
-  // of a tile and of its depth come from the overlay node's row, whose groups
-  // are 256 pixels too; those of an entry are the L4's own times 20, as the
-  // batches of front.cpp are, for with the overlay node's, 125 times the
-  // L4's, a tile of a thousand draws in groups was refused before it was drawn.
+  // of a tile come from the overlay node's row, whose groups are 256 pixels
+  // too. Those of an entry are the L4's times 20, as the batches of front.cpp
+  // are, and that of the deepest walk, one lane's work that more cores don't
+  // shorten, 2.5 times the L4's: with the overlay node's, 125 and 8 times
+  // them, a tile of a thousand draws in groups was refused before it was drawn.
   const auto cost = [](uint64_t fixed, uint64_t tile, std::vector<std::pair<const char*, uint64_t>> counts) {
     Cost c;  // in picoseconds
     c.fixed = Cost::Fs::fs(fixed * 1'000);
@@ -25,8 +26,8 @@ std::span<const CostRow> cost_rows() {
   static const CostRow rows[] = {
       {gpu::DeviceClass::AppleTile,
        cost(100'000'000, 20'000,
-            {{kEdgedTiles, 2'000'000}, {kEdgedEntries, 100'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 4'000'000},
-             {kComplexTiles, 1'000'000}, {kComplexEntries, 100'000}, {kComplexMasks, 8'000}, {kComplexDepth, 4'000'000},
+            {{kEdgedTiles, 2'000'000}, {kEdgedEntries, 100'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 1'250'000},
+             {kComplexTiles, 1'000'000}, {kComplexEntries, 100'000}, {kComplexMasks, 8'000}, {kComplexDepth, 1'250'000},
              {kLevelEntries, 160'000}}),
        Cost::Fs::fs(1'000'000'000)},
       {gpu::DeviceClass::VulkanCore,
