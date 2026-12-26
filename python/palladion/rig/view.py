@@ -644,8 +644,9 @@ class View:
 def as_drawn(points: np.ndarray, verbs, pieces: np.ndarray, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
     """How far the `points` of curves go, four each, of which every one was cut into so many `pieces` in the `outline` with these `verbs`, whose points go `goes`. A
     handle goes as that of the piece at its end does, which is the shorter the shorter the piece is."""
+    pieces = np.asarray(pieces, int)
     four, last = _four(verbs).reshape(-1, 4), np.cumsum(pieces) - 1
-    first = last - np.asarray(pieces, int) + 1
+    first = last - pieces + 1
     quads = np.asarray(points, float).reshape(-1, 4, 2)
     if len(quads) == len(pieces):
         of = np.arange(len(quads))

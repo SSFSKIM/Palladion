@@ -1018,14 +1018,14 @@ def _lamp_in(lamp: FormLamp, node, made: dict) -> tuple[tuple, object]:
     """Where a lamp is in a node's space, or its direction there, turned and as long as it was; and what a length of the lamp's own space is in that. It is what
     the engine finds for a lamp and what it shines on (`SceneEvaluator::lamp_in`), whatever they lie under and if they are in layers of the scene that stand apart."""
     if (key := ("beside", id(lamp))) not in made:
-        # A place where nothing of the lamp's own is, and one before that by a unit: what that is in the other space no transform says of a scene with depth.
-        made[key] = Group(), Group()
-        lamp.parent.add(*made[key])
-        made[key][1].translation = 0.0, 0.0, 1.0
-    zero, one = made[key]
+        # A lamp has no place that can be read, so one stands beside it; and where nothing of its own is, and before that by a unit.
+        made[key] = at, zero, one = Group(), Group(), Group()
+        lamp.parent.add(at, zero, one)
+        at.translation, one.translation = tuple(lamp.read("translation", k) for k in range(3)), (0.0, 0.0, 1.0)
+    at, zero, one = made[key]
     unit = one.read_place(2, node) - zero.read_place(2, node)
-    at = tuple(lamp.read_place(k, node) for k in range(3))
-    return (tuple((a - zero.read_place(k, node)) / unit for k, a in enumerate(at)) if lamp.far else at), unit
+    there = tuple(at.read_place(k, node) for k in range(3))
+    return (tuple((v - zero.read_place(k, node)) / unit for k, v in enumerate(there)) if lamp.far else there), unit
 
 
 def _share(nodes: list) -> None:
