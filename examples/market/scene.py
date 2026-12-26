@@ -123,7 +123,7 @@ def build():
         of = PLACES["layers"][name]
         mpp = 1 / 46 if name == "ground-wide" else 1 / 190
         (w, h), (fx, fy) = of["size"], of["foot"]
-        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, of["ground"] + (fy - h / 2) * mpp, 0))
+        sheet = P.Rectangle(width=w * mpp, height=h * mpp).move_to(((w / 2 - fx) * mpp - EYE_X, of["depth"][0] + (fy - h / 2) * mpp, 0))
         paint = P.ImagePaint(str(ART / name / "0001.png"), width=w * mpp)
         ground = P.Difference(sheet, hole, fill_color=paint, **FLAT)
         grounds.append(ground.set_brightness(of["peak"]))
@@ -164,13 +164,13 @@ def build():
     camera.focus = things["kid"]
     camera.aperture = .0281
 
-    camera.set(bloom=1, bloom_from=1.35, halation=1, grain=1, contrast=1.22, contrast_around=.92, saturation=1.05, exposure=-.26, tint_darks="#2040ff", tint=.12)
+    camera.set(bloom=1, bloom_from=1.35, halation=1, grain=1, contrast=1.22, contrast_around=.92, saturation=1.05, exposure=-.26)
     # The tooth and the tone of the paper: a shader of our own, for a sheet that multiplies can't lie over the finished world.
     camera.add_effects(P.ShaderEffect(Path(__file__).parent / "paper.slang", "Sheet", paper=str(ART / "paper.png"), smooth=P.ShaderSampler(smooth=True),
-                                      white=1.034, frame=(8 * 16 / 9, 8)))
+                                      white=1.05, frame=(8 * 16 / 9, 8)))
     s = 1 / FPS
     scene.play(P.Wait(FRAMES * s),
-               camera.animate(run_time=34 * s).set(exposure=-.02, tint=.02).at(20 * s),
+               camera.animate(run_time=34 * s).set(exposure=-.02).at(20 * s),
                camera.animate(run_time=44 * s).set(aperture=.0165).at(48 * s),
                camera.animate(run_time=34 * s).set(focus=WELL["z"]).at(128 * s))
     return scene
