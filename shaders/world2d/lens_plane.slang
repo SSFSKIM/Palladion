@@ -4,7 +4,7 @@
 // With r(p) the disc's radius at place p of the picture, a linear function, a pixel q sees all p with |p - q| <= r(p), and of
 // each r(q) / (pi r(p)^3): an ellipse, whose weights add up to one. It is gone through by rows, along the axis along which r
 // changes less: where a row meets the ellipse is a closed form, and so are its whole weight and the slope of that along it.
-// The rows' sums come from running sums, which a group of 16 x 16 pixels shares, over cells of its own: of a pixel, or so large
+// The rows' sums come from running sums, which a group of 32 x 32 pixels shares, over cells of its own: of a pixel, or so large
 // that the widest disc in it reaches PLANE_REACH of them, made from the finest halving that isn't coarser than half of one.
 // So a wide disc is always as many cells across, and those change evenly from tile to tile.
 #include "../../cpp/render/world2d/include/palladion/render/world2d/world_layout.h"
@@ -21,7 +21,7 @@ struct LensPlane {
     uint coloured;
     float4 disc;    // PLANE_DISC, from the first pixel of `to` on, and PLANE_WIDEST
     uint columns;   // groups in a row of the dispatch
-    uint begin;     // the first tile
+    uint begin;     // the first of the groups, each of two tiles by two
     uint count;     // and how many
 };
 [[vk::push_constant]] ConstantBuffer<LensPlane> g;
@@ -53,20 +53,21 @@ static const float kSmallDisc[17 * 10] = {
     0.07934f, 0.08420f, 0.07853f, 0.03935f, 0.01861f, -0.00151f, -0.00345f, -0.00209f, 0.0f, 0.00001f
 };
 
-static const uint kSide = 16u, kMost = kSide + 2u * PLANE_REACH, kBlock = 8u, kPitch = kMost + 1u;
-groupshared float4 sBefore[kMost * kPitch];  // by row: of all cells before each
-groupshared float4 sBlock[kMost * ((kMost + kBlock - 1u) / kBlock)];
-groupshared uint sDiffers, sFine, sShows, sOpen;
+static const uint kSide = 32u, kMost = kSide + 2u * PLANE_REACH, kBlock = 8u, kBlocks = (kMost + kBlock - 1u) / kBlock;
+groupshared uint2 sUpTo[kMost * kMost];              // by row: of the cells of its block up to each
+groupshared float4 sBefore[kMost * (kBlocks + 1u)];  // and of all blocks before each
+groupshared uint sDiffers, sFine[4], sShows[4], sOpen[4];
 groupshared uint2 sFirst;
 
-// Of row `row` the mean of the cells from a to b, times how far apart those are; from the window's first.
-float4 rowSum(uint row, float a, float b, float most) {
-    const float2 at = clamp(float2(a, b), 0.0f, most);
-    const uint2 i = min(uint2(at), uint(most) - 1u);
-    const float2 f = at - float2(i);
-    const uint first = row * kPitch;
-    return lerp(sBefore[first + i.y], sBefore[first + i.y + 1u], f.y) - lerp(sBefore[first + i.x], sBefore[first + i.x + 1u], f.x);
+// Of row `row` the sum of the cells up to `at`.
+float4 upTo(uint row, float at) {
+    const uint i = uint(at), b = i / kBlock, in = i % kBlock, cell = row * kMost + i;
+    const float4 before = in != 0u ? halves4(sUpTo[cell - 1u]) : float4(0.0f);
+    const float f = at - float(i);
+    return sBefore[row * (kBlocks + 1u) + b] + (f > 0.0f ? lerp(before, halves4(sUpTo[cell]), f) : before);
 }
+// Of row `row` the mean of the cells from a to b, times how far apart those are; from the window's first.
+float4 rowSum(uint row, float a, float b, float most) { return upTo(row, clamp(b, 0.0f, most)) - upTo(row, clamp(a, 0.0f, most)); }
 // The half circle's area up to y, over the square of its radius.
 float halfCircle(float y) {
     const float u = clamp(y, -1.0f, 1.0f);
@@ -99,44 +100,41 @@ float4 blurred(float2 at, float r, float2 slope, uint2 window) {
     return max(sum * (1.0f / weight), float4(0.0f));
 }
 
-float4 slightlyBlurred(uint2 at, float r) {
+// By the pixels themselves: the differences of running sums are too coarse for what is dark beside a light.
+float4 slightlyBlurred(uint2* cells, uint2 size, int2 at, float r) {
     const float k = min(8.0f * r, 15.999f), f = frac(k);
     const uint low = 10u * uint(k);
+    const int far = k < 8.0f ? 2 : 3;  // up to one pixel the third ones have no weight
     float4 sum = float4(0.0f), least = float4(1e30f), most = float4(0.0f);
-    for (int y = -3; y <= 3; ++y) {
-        const uint first = uint(int(at.y) + y) * kPitch + at.x - 3u;
-        float4 before = sBefore[first];
-        for (int x = -3; x <= 3; ++x) {
-            const float4 next = sBefore[first + uint(x + 4)];
+    for (int y = -far; y <= far; ++y)
+        for (int x = -far; x <= far; ++x) {
+            const int2 is = at + int2(x, y);
             const uint i = uint(max(abs(x), abs(y))), j = uint(min(abs(x), abs(y))), w = low + i * (i + 1u) / 2u + j;
-            const float4 cell = max(next - before, float4(0.0f));
+            const float4 cell = all(is >= 0) && all(uint2(is) < size) ? halves4(cells[uint(is.y) * size.x + uint(is.x)]) : float4(0.0f);
             sum += lerp(kSmallDisc[w], kSmallDisc[w + 10u], f) * cell;
             if (i <= 1u) least = min(least, cell), most = max(most, cell);
-            before = next;
         }
-    }
     return clamp(sum, least, most);  // beside an edge the curve goes past what is there
 }
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
-    const uint slot = group.y * g.columns + group.x, tile = g.begin + slot;
+    const uint slot = group.y * g.columns + group.x, of = g.begin + slot;
     if (slot >= g.count) return;
-    const uint2 own = uint2(tile % g.shown.x, tile / g.shown.x), in = uint2(lane & 15u, lane >> 4);
-    const float2 middle = float2(16u * own) + 7.5f;
-    const float grows = length(g.disc.xy), past = 7.5f * (abs(g.disc.x) + abs(g.disc.y));
+    const uint2 wide = (g.shown + 1u) / 2u, own = 2u * uint2(of % wide.x, of / wide.x), shown = 16u * g.shown;  // its first tile
+    const float2 middle = float2(16u * own) + 0.5f * float(kSide - 1u);
+    const float grows = length(g.disc.xy), past = 0.5f * float(kSide - 1u) * (abs(g.disc.x) + abs(g.disc.y));
     const float reach = min((abs(dot(g.disc.xyz, float3(middle, 1.0f))) + past) / (1.0f - grows), g.disc.w);  // px that a disc here reaches
     const float cell = max(reach * (1.0f / (float(PLANE_REACH) - 0.5f)), 1.0f);  // px
     const uint level = min(uint(log2(cell) + 1e-4f), g.levels);
     const float side = cell / float(1u << level);  // of the halving's cells, from 1 up to 2
-    const uint2 size = levelSize(g.tiles, level), window = uint2(min(uint(ceil(float(kSide) / cell)) + 2u * PLANE_REACH, kMost));
-    const int2 start = 16 * (int2(own) + g.corner);  // the tile's first pixel, in the picture
-    const float2 corner = float2(start) / float(1u << level) - float(PLANE_REACH) * side;  // the window's, in the halving's cells
+    const float edge = clamp(ceil(reach / cell + 0.5f), 1.0f, float(PLANE_REACH));  // cells that the window has beside the group's own
+    const uint2 size = levelSize(g.tiles, level), window = uint2(min(uint(ceil(float(kSide) / cell)) + 2u * uint(edge), kMost));
+    const int2 start = 16 * (int2(own) + g.corner);  // the group's first pixel, in the picture
+    const float2 corner = float2(start) / float(1u << level) - edge * side;  // the window's, in the halving's cells
     const bool turned = abs(g.disc.x) > abs(g.disc.y);
-    const uint total = levelFirst(g.tiles, g.levels + 1u);
-    const uint blocks = (window.x + kBlock - 1u) / kBlock, row = lane / blocks, block = lane % blocks;
-    const uint2 pixel = 16u * own + in;
+    const uint total = levelFirst(g.tiles, g.levels + 1u), blocks = (window.x + kBlock - 1u) / kBlock;
 
     [loop] for (uint set = 0u; set <= g.coloured; ++set) {
         uint2* cells = planeCells(g.from, g.tiles) + set * total + levelFirst(g.tiles, level);
@@ -144,15 +142,14 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             const int2 c = int2(floor(corner + 0.5f * side));
             sFirst = all(c >= 0) && all(uint2(c) < size) ? cells[uint(c.y) * size.x + uint(c.x)] : uint2(0u);
             sDiffers = 0u;
-            if (set == 0u) sFine = 0u, sShows = 0u, sOpen = 0u;
         }
+        if (lane < 4u && set == 0u) sFine[lane] = 0u, sShows[lane] = 0u, sOpen[lane] = 0u;
         GroupMemoryBarrierWithGroupSync();
-        float4 upTo[kBlock];
-        const uint many = row < window.y ? min(kBlock, window.x - block * kBlock) : 0u;
-        if (many > 0u) {
+        bool differs = false;
+        for (uint n = lane; n < window.y * blocks; n += 256u) {
+            const uint row = n / blocks, block = n % blocks;
             float4 sum = float4(0.0f);
-            bool differs = false;
-            for (uint i = 0u; i < many; ++i) {
+            for (uint i = 0u; i < min(kBlock, window.x - block * kBlock); ++i) {
                 const uint2 in_ = uint2(block * kBlock + i, row), at = turned ? in_.yx : in_;
                 const float2 low = corner + float2(at) * side, high = low + side;
                 const int2 from = int2(floor(low + 1e-3f)), to = int2(ceil(high - 1e-3f));
@@ -161,46 +158,53 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                     for (int x = from.x; x < to.x; ++x) {
                         const uint2 one = x >= 0 && y >= 0 && uint(x) < size.x && uint(y) < size.y ? cells[uint(y) * size.x + uint(x)] : uint2(0u);
                         differs = differs || any(one != sFirst);
-                        const float2 part = min(high, float2(float(x), float(y)) + 1.0f) - max(low, float2(float(x), float(y)));
-                        v += (side == 1.0f ? 1.0f : part.x * part.y) * halves4(one);
+                        const float2 share = min(high, float2(float(x), float(y)) + 1.0f) - max(low, float2(float(x), float(y)));
+                        v += (side == 1.0f ? 1.0f : share.x * share.y) * halves4(one);
                     }
                 if (side != 1.0f) v *= 1.0f / (side * side);
-                sum += v, upTo[i] = sum;
+                sum += v, sUpTo[row * kMost + in_.x] = packed(sum);
             }
-            sBlock[row * blocks + block] = sum;
-            if (differs) InterlockedOr(sDiffers, 1u);
+            sBefore[row * (kBlocks + 1u) + block + 1u] = sum;
+        }
+        if (differs) InterlockedOr(sDiffers, 1u);
+        GroupMemoryBarrierWithGroupSync();
+        const bool fine = sDiffers != 0u;
+        if (fine && lane < window.y) {
+            const uint first = lane * (kBlocks + 1u);
+            float4 sum = float4(0.0f);
+            sBefore[first] = sum;
+            for (uint b = 1u; b <= blocks; ++b) sum += sBefore[first + b], sBefore[first + b] = sum;
         }
         GroupMemoryBarrierWithGroupSync();
-        float4 v = halves4(sFirst);
-        if (sDiffers != 0u) {
-            if (many > 0u) {
-                float4 before = float4(0.0f);
-                for (uint b = 0u; b < block; ++b) before += sBlock[row * blocks + b];
-                const uint at = row * kPitch + block * kBlock;
-                if (block == 0u) sBefore[at] = before;
-                for (uint i = 0u; i < many; ++i) sBefore[at + i + 1u] = before + upTo[i];
+        // A lane has a pixel in each of the four tiles.
+        for (uint t = 0u; t < 4u; ++t) {
+            const uint2 in = uint2(lane & 15u, lane >> 4) + 16u * uint2(t & 1u, t >> 1), pixel = 16u * own + in;
+            if (any(pixel >= shown)) continue;
+            float4 v = halves4(sFirst);
+            if (fine) {
+                float r = dot(g.disc.xyz, float3(float2(pixel), 1.0f));
+                float2 slope = r < 0.0f ? -g.disc.xy : g.disc.xy;
+                r = abs(r);
+                if (r > g.disc.w) r = g.disc.w, slope = float2(0.0f);
+                const float2 at = (float2(in) + 0.5f) / cell + edge, place = turned ? at.yx : at;
+                const float small = cell == 1.0f ? saturate((kSmallMost - r) / (kSmallMost - kSmall)) : 0.0f;
+                v = float4(0.0f);
+                if (small > 0.0f) v = small * slightlyBlurred(cells, size, start + int2(in), r);
+                // The cells spread by themselves, and stand for the pixel's square.
+                if (small < 1.0f) v += (1.0f - small) * blurred(place, sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f)), turned ? slope.yx : slope, window);
+                // The weights add up to one but for their rounding.
+                if (set == 0u) v.w = v.w > 1.0f - 1.0f / 2048.0f ? 1.0f : v.w;
+                else v = select(v > 1.0f - 1.0f / 2048.0f, float4(1.0f), v);
             }
-            GroupMemoryBarrierWithGroupSync();
-            float r = dot(g.disc.xyz, float3(float2(pixel), 1.0f));
-            float2 slope = r < 0.0f ? -g.disc.xy : g.disc.xy;
-            r = abs(r);
-            if (r > g.disc.w) r = g.disc.w, slope = float2(0.0f);
-            const float2 at = (float2(in) + 0.5f) / cell + float(PLANE_REACH), place = turned ? at.yx : at;
-            const float small = cell == 1.0f ? saturate((kSmallMost - r) / (kSmallMost - kSmall)) : 0.0f;
-            v = float4(0.0f);
-            if (small > 0.0f) v = small * slightlyBlurred(uint2(place), r);
-            // The cells spread by themselves, and stand for the pixel's square.
-            if (small < 1.0f) v += (1.0f - small) * blurred(place, sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f)), turned ? slope.yx : slope, window);
-            // The weights add up to one but for their rounding.
-            if (set == 0u) v.w = v.w > 1.0f - 1.0f / 2048.0f ? 1.0f : v.w;
-            else v = select(v > 1.0f - 1.0f / 2048.0f, float4(1.0f), v);
+            planeCells(g.to, g.shown)[set * 256u * g.shown.x * g.shown.y + pixel.y * shown.x + pixel.x] = packed(v);
+            if (any(v != 0.0f)) InterlockedOr(sShows[t], 1u);
+            if (fine) InterlockedOr(sFine[t], 1u);
+            if (set == g.coloured && any((set == 0u ? v.www : v.xyz) < 1.0f)) InterlockedOr(sOpen[t], 1u);
         }
-        const uint2 written = packed(v);
-        planeCells(g.to, g.shown)[set * 256u * g.shown.x * g.shown.y + pixel.y * 16u * g.shown.x + pixel.x] = written;
-        if (any(v != 0.0f)) InterlockedOr(sShows, 1u);
-        if (sDiffers != 0u) InterlockedOr(sFine, 1u);
-        if (set == g.coloured && any((set == 0u ? v.www : v.xyz) < 1.0f)) InterlockedOr(sOpen, 1u);
         GroupMemoryBarrierWithGroupSync();
     }
-    if (lane == 0u) g.to[tile] = sShows == 0u ? 0u : SEEN_SHOWS | (sFine != 0u ? SEEN_FINE : 0u) | (sOpen == 0u ? SEEN_HIDES : 0u);
+    if (lane < 4u) {
+        const uint2 tile = own + uint2(lane & 1u, lane >> 1);
+        if (all(tile < g.shown)) g.to[tile.y * g.shown.x + tile.x] = sShows[lane] == 0u ? 0u : SEEN_SHOWS | (sFine[lane] != 0u ? SEEN_FINE : 0u) | (sOpen[lane] == 0u ? SEEN_HIDES : 0u);
+    }
 }

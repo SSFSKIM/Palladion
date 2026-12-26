@@ -97,10 +97,10 @@ Fragment lens_plan(std::span<const NodeShape>, const PlanContext&) {
   Fragment f;
   PassTemplate p;
   p.name = kLensPlanePass;
-  p.cut = CutAxis{"plane_lens_tiles", 1, std::nullopt};
+  p.cut = CutAxis{"plane_lens_groups", 1, std::nullopt};
   Cost c;  // guesses
   c.fixed = Cost::Fs::fs(8'000'000'000);
-  c.counts = {{"plane_lens_tiles", Cost::Fs::fs(120'000'000)}};
+  c.counts = {{"plane_lens_groups", Cost::Fs::fs(480'000'000)}};
   p.cost = c;
   p.uses = {{SlotRef::input(0), Read, gpu::kStageCompute}, {SlotRef::output(), Write, gpu::kStageCompute}};
   f.passes.push_back(std::move(p));
@@ -179,7 +179,7 @@ void add_planes(Registry& r) {
     Sizes s;
     try {
       const PlanePicture& p = picture_of(c.frame, c.nodes);
-      s.counts = {{"plane_lens_tiles", std::uint64_t(p.shown_tiles[0]) * p.shown_tiles[1], 1 + U(p.coloured)}};
+      s.counts = {{"plane_lens_groups", std::uint64_t((p.shown_tiles[0] + 1) / 2) * ((p.shown_tiles[1] + 1) / 2), 1 + U(p.coloured)}};
     } catch (const std::exception& e) {
       s.error = *e.what() ? e.what() : "world2d: a plane's lens could not be laid out";
     }
