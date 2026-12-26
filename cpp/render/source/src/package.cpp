@@ -60,25 +60,33 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
 }
 
-// The finish of a described frame, in its graph: `bits` of a sample of the outputs.
+// The finish of a described frame, in its graph: `bits` of a sample of the outputs. `past`: whether the picture may hold light above
+// white, in any frame of the scene.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
                                graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                               const std::optional<graph::Seen>& seen) {
+                               const std::optional<graph::Seen>& seen, bool past) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
     const scene::Finish& s = *d.finish;
-    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation;
+    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation, f.glare = s.glare, f.vignette = s.vignette;
     f.contrast = s.contrast, f.pivot = s.contrast_around, f.saturation = s.saturation;
     f.shadows = s.tint_darks, f.lights = s.tint_lights, f.grain = s.grain;
     if (s.fixed && !s.fixed->draws.empty())
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
-    if (f.spreads()) {
+    if (f.spreads() || f.veils()) {
       if (has_3d(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
-      source = seen ? view3d::add_glow_light(b, *seen, f, d.view->look) : loop::add_finish_source(b, light, f);
+      source = has_3d(d) ? view3d::add_glow_light(b, *seen, f, d.view->look)
+                         : loop::add_finish_source(b, light, f, seen && d.overlay_above ? seen->overlay : graph::Input::absent());
     }
   }
-  return loop::add_finish(b, light, source, fixed, f, {loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits},
+  loop::FinishFrame frame{loop::finish_seed(d.finish ? d.finish->time : 0), output, past, bits};
+  if ((f.veils() || f.spreads()) && has_3d(d)) frame.look = 1 + std::uint32_t(d.view->look);
+  if (f.veils() && (has_3d(d) || !d.world.empty())) {
+    const scene::CameraStep& eye = d.view->steps[d.view->steps.size() / 2];
+    if (eye.projection == schema::Projection::Perspective) frame.half_height = std::tan(0.5f * eye.vertical_fov);
+  }
+  return loop::add_finish(b, light, source, fixed, f, frame,
                           d.effects.empty() ? nullptr : effects);
 }
 
@@ -678,10 +686,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   graph::FinishBy finish;
   if (roots.measured)
     finish = [](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen) { return view3d::add_meter(b, light, seen); };
-  else if (description->finish || description->above_white)
-    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
+  // 3D light goes past white by itself where the screen does, and a finish that comes in later would begin its bend with a jump.
+  else if (const bool past = description->above_white || (brought.finish && *output == ir::OutputTransform::Pq && has_3d(*description)); description->finish || past)
+    finish = [&, past](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
                  const std::optional<graph::Seen>& seen) {
-      return finished(b, *description, *output, bits, light, effects, seen);
+      return finished(b, *description, *output, bits, light, effects, seen, past);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto& shaders = brought.shaders;
@@ -711,7 +720,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   if (wide) {
     try {
-      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0));
+      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0 || description->finish->glare > 0));
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
     } catch (const std::exception& e) {
       return failed(e);

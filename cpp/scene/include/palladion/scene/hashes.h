@@ -66,7 +66,7 @@ inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
-inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v1";
+inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v2";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -246,8 +246,8 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.finish.v1", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
-///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, u64 time, u8 0, or u8 1 and the step of what lies over it).
+/// H("palladion.scene.finish.v2", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
+///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, f32 glare, f32 vignette, u64 time, u8 0, or u8 1 and the step of what lies over it).
 Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import os
 import struct
 import re
@@ -108,7 +109,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -121,10 +122,12 @@ class Scene:
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
-        if fill_light not in (None, 0):
-            raise TypeError(f"Scene(fill_light={fill_light!r}): fill_light=0 leaves out the fill that a scene with a lamp gets; state one "
-                            'of your own as a Light(kind="fill", color=...)')
-        self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
+        if fill_light is not None and (isinstance(fill_light, (bool, str)) or not math.isfinite(fill_light) or fill_light < 0):
+            raise ValueError(f"Scene(fill_light={fill_light!r}): how many times as strong the light from all round is, 1 as it is and 0 for none")
+        self.light = lighting.light(light)  # a set of `default_light`'s, or None: what `default_lamps` finds
+        self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
+        self.clean = False  # whether it is mathematics on a bare page, whose light is even
+        self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
         self.default_camera = None  # `f(tree)`: the camera to write for a tree of 3D content without one, or None
         self._default_lamps: list[N.Node] | None = None  # with that camera, once settled (`settle_light`)
@@ -147,7 +150,7 @@ class Scene:
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
-        self.own_finish, self.film_finish = {}, {}
+        self.own_finish, self.film_finish, self.lit_finish = {}, {}, {}
         self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
@@ -444,8 +447,26 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(order)
         if camera is not None:
             order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
+
+    def _when(self) -> Callable:
+        """A function that gives where each interval of the timeline lies, by its id, and how long the scene is, in seconds:
+        worked out at the first call."""
+        @functools.cache
+        def when() -> tuple[dict, float]:
+            from palladion.timeline.solve import SolverMissing, solved_frames
+
+            from .reach import interval_frames
+            if self.timeline is None:  # one instant
+                return {}, 0.0
+            try:
+                spans, end = interval_frames(self, lambda: solved_frames(self.timing_wire()))
+            except (DiagnosticError, SolverMissing) as e:  # which the build says
+                raise lighting._Unknown from e
+            rate = float(self.frame_rate)
+            return {k: (a / rate, b / rate) for k, (a, b) in spans.items()}, end / rate
+        return when
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -467,9 +488,9 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
-                 "finish", "own_finish", "film_finish", "in_frame",
+                 "finish", "own_finish", "film_finish", "lit_finish", "in_frame",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
@@ -1307,6 +1328,8 @@ class _Emitter:
                 raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
             lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
             casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
+            if here := [m for m in n.casts_not if id(m) in self.node_index]:  # a frame's wire holds what the frame needs
+                casts = self.things(n, "what throws no shadow of a lamp's", None, here)
             if n.picture is not None:
                 picture = self._images.get(id(n.picture))
                 if picture is None:
@@ -1622,6 +1645,7 @@ class _Emitter:
             stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
         elif isinstance(n, N.Light) and isinstance(aimed := stated.get(N.Light.power.pid), lighting.AimedPower):
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
+        stated = n.written(stated)
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
             sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
@@ -1800,7 +1824,7 @@ class _Emitter:
 
         nodes = [n for n in (self.nodes or [])]
         for n in nodes:
-            values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
+            values = [x for v in n.written(n._props).values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
             values += [e for e in (n.shown_frame, n.own_time) if e is not None]

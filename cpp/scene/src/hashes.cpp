@@ -427,7 +427,7 @@ Hash finish_hash(const Finish& f, Bytes* preimage) {
   for (const float v : {f.bloom, f.bloom_from, f.halation, f.contrast, f.contrast_around, f.saturation}) e.f32(v);
   for (const auto& tint : {f.tint_darks, f.tint_lights})
     for (const float v : tint) e.f32(v);
-  e.f32(f.grain).f32(f.exposure).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
+  e.f32(f.grain).f32(f.exposure).f32(f.glare).f32(f.vignette).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
   if (f.fixed) e.hash(f.fixed->hash);
   return e.done();
 }

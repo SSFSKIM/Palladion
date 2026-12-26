@@ -51,14 +51,18 @@ static const Unused g = { nullptr, 0u };
 float3 viewLight(uint view, float3 x) { return x; }
 #define OWN_LOOK
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
+float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
+#include "../regions/overlay_lamp.slang"
 
 // compose_step.slang's closeRun of one step, exposed, with the other look: `all`, and `seen`, what of it is the view's, as much as
 // the overlay lets through. `at`: the pixel of the view; `inFrame`: whether the frame has it, as `xy`.
 struct Light {
     float3 all, seen;
     bool plain;  // the two are one
+    float3 allBare, seenBare;  // before the look, in sRGB's primaries
+    float ink, seenInk;        // which part of each is shown as it was drawn, without a look
 }
 float most(float3 v) { return max(max(v.x, v.y), v.z); }
 // Of a pixel's places the most that a channel of them can show (most of O), and can be lit (most of S), by their shares.
@@ -69,13 +73,24 @@ float2 mostOf(Places p, float4 q) {
     [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * float2(most(p.at[j].ow.xyz), most(p.at[j].s.xyz));
     return sum;
 }
+// A pixel's light as it is, before the look, with what shows without one.
+float3 bareOf(Places p, float4 q) {
+    float3 sum = p.at[0].ow.xyz + sceneInSrgb(p.at[0].s.xyz);
+    if (!p.apart) return sum;
+    sum *= q[0];
+    [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * (p.at[j].ow.xyz + sceneInSrgb(p.at[j].s.xyz));
+    return sum;
+}
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
-Light lightAt(uint2 at, uint2 xy, bool inFrame) {
+// `least`: what is under it need not be known.
+Light composed(uint2 at, uint2 xy, bool inFrame, float least) {
     const uint width = gLight.extent & 0xffffu;
     const OverlayRec ov = unpackOverlay(inFrame && (gLight.flags & HAS_OVERLAY) != 0u ? overlayRecord(gLight.overlay, gLight.overlayTiles, xy, width) : uint4(0u));
-    Light to = { float3(0.0), float3(0.0), true };
+    Light to = { float3(0.0), float3(0.0), true, float3(0.0), float3(0.0), 0.0, 0.0 };
     if (ov.a == 1.0) {
         to.all = srgbDecode(ov.o) * gLight.exposure;
+        to.allBare = to.all;
+        to.ink = 1.0;
         to.plain = false;
         return to;
     }
@@ -88,31 +103,62 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame) {
     const float4 shares = sampleShares(ov);
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
-    if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return to;
-    const float3 B = pixelPicture(places, shares, 1.0);
+    if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
+    const Held held = { places };
+    const float3 B = pixelPicture(held, shares, 1.0, places.apart ? meanOf(held, shares, 1.0) : onlyOf(places.at[0])), bare = bareOf(places, shares);
     to.plain = ov.a == 0.0 && all(ov.o == 0.0);
     const bool above = (gLight.flags & ABOVE) != 0u;
     to.all = (to.plain ? B : overlayOver(ov.o, ov.a, B, above)) * gLight.exposure;
     to.seen = to.plain ? to.all : overlayOver(float3(0.0), ov.a, B, above) * gLight.exposure;
+    to.allBare = (to.plain ? bare : overlayOver(ov.o, ov.a, bare, above)) * gLight.exposure;
+    to.seenInk = bright.x / max(bright.x + bright.y, 1e-6);
+    to.ink = lerp(to.seenInk, 1.0, ov.a);
+    to.seenBare = to.plain ? to.allBare : overlayOver(float3(0.0), ov.a, bare, above) * gLight.exposure;
     return to;
 }
 
+Light lightAt(uint2 at, uint2 xy, bool inFrame, float least) {
+    Light to = composed(at, xy, inFrame, least);
+    // The overlay's own lamps, by how much of the pixel they cover.
+    if (!inFrame || (gLight.flags & ABOVE) == 0u || to.plain || !(most(to.all) > (1.0 / 128.0) * gLight.exposure)) return to;
+    const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16));
+    const OverlayRec ov = unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, xy, uint(extent.x)));
+    const float3 lamp = lampLight(gLight.overlay, gLight.overlayTiles, int2(xy), extent, ov.o, ov.a, float3(0.0)) * gLight.exposure;
+    to.all = max(to.all, lamp), to.allBare = max(to.allBare, lamp);
+    return to;
+}
+
+// Paper is no lamp: what is drawn, or shown without a look, glows from white on, and only lit things from a lower level. Else the
+// light of a white page would lie as a haze over the black words on it.
+float levelOf(float ink) { return gLight.level < 1.0 ? lerp(gLight.level, 1.0, ink) : gLight.level; }
+
 uint cellsAcross() { return ((gLight.extent & 0xffffu) + 3u) / 4u; }
 
-[shader("compute")]
-[numthreads(16, 4, 1)]
-void csGlowLight(uint3 t : SV_DispatchThreadID) {
+// Where the veil's records begin.
+uint veilRecords() { return cellsAcross() * (((gLight.extent >> 16) + 3u) / 4u); }
+
+void light<let VEIL : bool>(uint3 t) {
     const uint2 extent = uint2(gLight.extent & 0xffffu, gLight.extent >> 16);
     const uint across = cellsAcross();
     if (t.x >= across || t.y >= gPush.rows) return;
     const uint2 cell = uint2(t.x, gPush.row0 + t.y);
-    GlowCell sum = GlowCell();
+    GlowCell sum = GlowCell(), veil = GlowCell();
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u), xy = cell * 4u + at;
-        if (all(xy < extent)) sum.add(at, glowOf(lightAt(xy + gLight.margin, xy, true).all, gLight.level));
+        if (any(xy >= extent)) continue;
+        const Light one = lightAt(xy + gLight.margin, xy, true, VEIL ? min(gLight.level, 1.0) : gLight.level);
+        sum.add(at, glowOf(one.all, levelOf(one.ink), 1.0 - one.ink));
+        if (VEIL) veil.add(at, glareOf(one.all, one.allBare));
     }
     gLight.records[cell.y * across + cell.x] = sum.record();
+    if (VEIL) gLight.records[veilRecords() + cell.y * across + cell.x] = veil.record();
 }
+[shader("compute")]
+[numthreads(16, 4, 1)]
+void csGlowLight(uint3 t : SV_DispatchThreadID) { light<false>(t); }
+[shader("compute")]
+[numthreads(16, 4, 1)]
+void csGlowLightVeil(uint3 t : SV_DispatchThreadID) { light<true>(t); }
 
 // ---- The same of a frame that moves: the light of each cell of the view goes to every cell that it passes in the shutter, in
 // equal parts, or a fast lamp's glow would stand at one place of the streak that the lamp draws. The cells begin in the view's
@@ -125,6 +171,8 @@ void csGlowLight(uint3 t : SV_DispatchThreadID) {
 static const uint GLOW_SUMS = 10u;
 // A cell weighs up to 16 * (100 + 99), and its second moments up to four times that and a step's more.
 static const float SUM_UNIT = 65536.0, MOMENT_UNIT = 16384.0;
+// Of the veil's sums, which lie after all of those: its light ends at 65504, and some sixty cells of that may meet in one.
+static const float VEIL_UNIT = 64.0, VEIL_MOMENT_UNIT = 16.0;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -191,8 +239,8 @@ struct Glowing {
     }
 }
 
-// Gives it to every cell on its way, whose middle is `corner` + 2 at first.
-void spread(Glowing it, int2 corner, bool behindLayer) {
+// Gives it to every cell on its way, whose middle is `corner` + 2 at first. `sums`: from the first cell's on.
+void spread(Glowing it, int2 corner, bool behindLayer, uint* sums, float unit, float momentUnit) {
     const GlowCell sum = it.sum;
     if (!(sum.weight > 0.0)) return;
     const float2 extent = float2(gLight.extent & 0xffffu, gLight.extent >> 16);
@@ -210,57 +258,83 @@ void spread(Glowing it, int2 corner, bool behindLayer) {
         if (n > 1u && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
         const uint2 cell = uint2(to) / 4u;
         const float2 p = to - (float2(cell) * 4.0 + 2.0);
-        uint* s = gLight.sums + GLOW_SUMS * (cell.y * across + cell.x);
-        for (uint c = 0; c < 4u; ++c) give(s + c, sum.sum[c] * share, SUM_UNIT);
-        give(s + 4, weight, SUM_UNIT);
-        give(s + 5, weight * p.x, MOMENT_UNIT);
-        give(s + 6, weight * p.y, MOMENT_UNIT);
-        give(s + 7, weight * (wide.x + p.x * p.x), MOMENT_UNIT);
-        give(s + 8, weight * (wide.y + p.y * p.y), MOMENT_UNIT);
-        give(s + 9, weight * (wide.z + p.x * p.y), MOMENT_UNIT);
+        uint* s = sums + GLOW_SUMS * (cell.y * across + cell.x);
+        for (uint c = 0; c < 4u; ++c) give(s + c, sum.sum[c] * share, unit);
+        give(s + 4, weight, unit);
+        give(s + 5, weight * p.x, momentUnit);
+        give(s + 6, weight * p.y, momentUnit);
+        give(s + 7, weight * (wide.x + p.x * p.x), momentUnit);
+        give(s + 8, weight * (wide.y + p.y * p.y), momentUnit);
+        give(s + 9, weight * (wide.z + p.x * p.y), momentUnit);
     }
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csGlowMoved(uint3 t : SV_DispatchThreadID) {
+void moved<let VEIL : bool>(uint3 t) {
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
     const bool layered = (gLight.flags & GLASS_MOVES) != 0u;
-    Glowing still, solid, layer;
+    Glowing still, solid, layer, stillVeil, solidVeil, layerVeil;
     for (uint k = 0; k < 16u; ++k) {
         const uint2 at = uint2(k & 3u, k >> 2u);
         const int2 xy = corner + int2(at), on = xy + int(gLight.margin);
         if (any(on < 0) || any(on >= view)) continue;
-        const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent));
+        const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
-        const float4 glow = min(glowOf(light.all, gLight.level), 200.0);
-        if (all(glow == 0.0)) continue;
-        const float4 seen = light.plain ? glow : min(glowOf(light.seen, gLight.level), glow);
-        if (!light.plain) still.add(at, glow - seen, float2(0.0), float2(0.0));
-        if (all(seen == 0.0)) continue;
+        const float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
+        const float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
+        if (all(glow == 0.0) && (!VEIL || all(veil == 0.0))) continue;
+        const float4 seen = light.plain ? glow : min(glowOf(light.seen, levelOf(light.seenInk), 1.0 - light.seenInk), glow);
+        const float4 seenVeil = !VEIL ? float4(0.0) : light.plain ? veil : min(glareOf(light.seen, light.seenBare), veil);
+        if (!light.plain) {
+            still.add(at, glow - seen, float2(0.0), float2(0.0));
+            if (VEIL) stillVeil.add(at, veil - seenVeil, float2(0.0), float2(0.0));
+        }
+        if (all(seen == 0.0) && (!VEIL || all(seenVeil == 0.0))) continue;
         const float2 place = float2(on) + 0.5;
         const float own = layered && gLight.glassNear.Load(int3(on, 0)).x > 0.0 ? layerPart(uint2(on)) : 0.0;
-        if (own > 0.0) layer.add(at, own * seen, gLight.glassMotion.Load(int3(on, 0)), layerAt(place));
-        if (own < 1.0) solid.add(at, (1.0 - own) * seen, gLight.motion.Load(int3(on, 0)), solidAt(place));
+        if (own > 0.0) {
+            const float2 motion = gLight.glassMotion.Load(int3(on, 0)), there = layerAt(place);
+            layer.add(at, own * seen, motion, there);
+            if (VEIL) layerVeil.add(at, own * seenVeil, motion, there);
+        }
+        if (own < 1.0) {
+            const float2 motion = gLight.motion.Load(int3(on, 0)), there = solidAt(place);
+            solid.add(at, (1.0 - own) * seen, motion, there);
+            if (VEIL) solidVeil.add(at, (1.0 - own) * seenVeil, motion, there);
+        }
     }
-    spread(still, corner, false);
-    spread(solid, corner, layered);
-    spread(layer, corner, false);
+    spread(still, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    spread(solid, corner, layered, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    spread(layer, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    if (VEIL) {
+        uint* sums = gLight.sums + GLOW_SUMS * veilRecords();
+        spread(stillVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+        spread(solidVeil, corner, layered, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+        spread(layerVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+    }
 }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMoved(uint3 t : SV_DispatchThreadID) { moved<false>(t); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMovedVeil(uint3 t : SV_DispatchThreadID) { moved<true>(t); }
 
 [shader("compute")]
 [numthreads(16, 4, 1)]
 void csGlowCollect(uint3 t : SV_DispatchThreadID) {
     const uint across = cellsAcross();
+    // With a veil's cells there are twice the rows.
     if (t.x >= across || t.y >= gPush.rows) return;
     const uint i = t.y * across + t.x;
+    const bool veil = i >= veilRecords();
+    const float unit = veil ? 1.0 / VEIL_UNIT : 1.0 / SUM_UNIT, momentUnit = veil ? 1.0 / VEIL_MOMENT_UNIT : 1.0 / MOMENT_UNIT;
     uint* s = gLight.sums + GLOW_SUMS * i;
     GlowCell sum = GlowCell();
-    sum.sum = float4(float(s[0]), float(s[1]), float(s[2]), float(s[3])) / SUM_UNIT;
-    sum.weight = float(s[4]) / SUM_UNIT;
-    sum.first = float2(float(int(s[5])), float(int(s[6]))) / MOMENT_UNIT;
-    sum.second = float3(float(int(s[7])), float(int(s[8])), float(int(s[9]))) / MOMENT_UNIT;
+    sum.sum = float4(float(s[0]), float(s[1]), float(s[2]), float(s[3])) * unit;
+    sum.weight = float(s[4]) * unit;
+    sum.first = float2(float(int(s[5])), float(int(s[6]))) * momentUnit;
+    sum.second = float3(float(int(s[7])), float(int(s[8])), float(int(s[9]))) * momentUnit;
     gLight.records[i] = sum.record();
 }

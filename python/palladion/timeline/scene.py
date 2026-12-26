@@ -57,6 +57,7 @@ _made: list = []
 
 
 _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+_BY_ITSELF = object()  # `Scene(light=)` where nobody says it
 
 
 def scenes() -> list:
@@ -121,7 +122,7 @@ class Scene:
 
     def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
+                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, light=_BY_ITSELF, **gone):
         """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
         `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
@@ -129,12 +130,15 @@ class Scene:
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. A scene with surfaces and no lamp gets a set
-        of lamps for its first view (`core/lighting.py`); stating any lamp, or
-        `default_lights=False`, leaves the light to you. `look` is how the light of its
+        Manim's fixed lines for every plane. `light` is how its 3D content is lit, by a
+        name: "day", one strong warm lamp from the side and a cool edge, which a scene that adds no `Light` has without a
+        word; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or
+        "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
+        are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set, and that a scene lit by `P.Lamp`s alone gets beside them. `camera` is a `Camera` to see it by; without one it has its own.
+        "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
+        the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
+        what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
         `scene.sky`, there throughout and no part of `scene.mobjects`."""
         _refuse_words(gone)
@@ -173,7 +177,8 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key, default_lights=default_lights, look=look, fill_light=fill_light)
+                              key=key, default_lights=default_lights and light is not None, look=look, fill_light=fill_light,
+                              light=None if light is _BY_ITSELF else light)
         from palladion.three_d.camera import Camera, default_pose
 
         self.core.default_camera = default_pose
@@ -1250,6 +1255,9 @@ class Scene:
             for m in handles:
                 if "_casts" in m.__dict__:
                     tie(m)
+            from palladion.three_d.finish import hand_over
+
+            hand_over(self, camera)
         for m in handles:
             refuse_off_plane(m)
 

@@ -327,6 +327,7 @@ struct Ask {
   bool wide = false;       // or by engine.shutter.lookup
   bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX", *output = "sRGB";
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
@@ -387,6 +388,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
   p->settings->shutter_steps = ask.steps;
   p->settings->samples_3d = 4;
   p->settings->view_transform = ask.transform;
+  p->settings->moving_places = ask.places;
   p->settings->output_transform = ask.output;
   if (ask.output != std::string("sRGB"))
     for (auto& line : p->class_preferences)

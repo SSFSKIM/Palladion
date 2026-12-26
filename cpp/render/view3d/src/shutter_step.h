@@ -38,17 +38,21 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
+  float apart_on_screen, slow, unused[2];
 };
 inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
-static_assert(sizeof(Params) == 112);
+static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
   Address overlays = 0, varied = 0;
-  Address picture = 0;
+  Address picture = 0, drawn = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
 inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+// The pixels that are drawn after the others (shutter.slang's list, askPlaces and fileLate), and where a list's dispatch is.
+inline constexpr Address kPixelHead = 48, kLateTiles = 16, kPlaces = 32;
+constexpr Address pixels_bytes(U width, U height, Address tiles = 0) { return kPixelHead + (Address(width) * height + tiles) * 4; }
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;

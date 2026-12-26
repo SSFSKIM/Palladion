@@ -108,6 +108,7 @@ TEST(PresetKey, OutputAffectingFieldsChangeItAndTuningDoesNot) {
       {"samples_3d", [](auto& p) { p.settings->samples_3d = 1; }},
       {"shutter_steps", [](auto& p) { p.settings->shutter_steps = 2; }},
       {"shutter_angle", [](auto& p) { p.settings->shutter_angle = 180; }},
+      {"moving_places", [](auto& p) { p.settings->moving_places = S::MovingPlaces::full; }},
       {"view_transform", [](auto& p) { p.settings->view_transform = "ACES 2.1"; }},
       {"output_transform", [](auto& p) { p.settings->output_transform = "Rec.709"; }},
       {"expr_evaluator", [](auto& p) { p.settings->expr_evaluator = S::ExprEvaluator::Kernel; }},
@@ -136,7 +137,7 @@ TEST(PresetKey, OutputAffectingFieldsChangeItAndTuningDoesNot) {
 // The preset key of each built-in preset (cpp/rhi's builtinPreset, resolved by resolvePreset over the production
 // registry, which registers tier1.transparency's abuf_px_cs for both backends and tile for Metal with tile memory),
 // on each backend, pinned: a schema change that moves an existing preset key fails here, and tables added beside
-// ResolvedPreset do not. Schema 39 moved them all at once, for PresetSettings.shutter_angle. The tables are written as the resolution gives them (the name and the tuning included, which the key skips);
+// ResolvedPreset do not. A field added to PresetSettings moves them all at once (shutter_angle's, moving_places'). The tables are written as the resolution gives them (the name and the tuning included, which the key skips);
 // a tuning entry leaves them.
 TEST(PresetKey, BuiltinPresetKeysAreUnmovedByTablesAddedBesideResolvedPreset) {
   struct Builtin {
@@ -149,17 +150,17 @@ TEST(PresetKey, BuiltinPresetKeysAreUnmovedByTablesAddedBesideResolvedPreset) {
   };
   const Builtin builtins[] = {
       {"preview", 1920, 1080, S::ExprEvaluator::Tape, "tile",
-       "dea2ff5af1a0fd9888e79e132f9b2fe468cd924c06c74fd129faaab204cbc2f8",
-       "979513ab107f3ff89dadc158a2456cc344e996d01bd6d5237e3ac7bba1dac09c"},
+       "98766a769789a5d0ce05c79912ae3fb006bd91503d0764ae8de4a56b21141774",
+       "928d7ffb6da08d39029734cdcd20d95be355570fe0b0430a1e2c1f84646824b3"},
       {"master-1080p", 1920, 1080, S::ExprEvaluator::Kernel, "tile",
-       "75df3d3bdbee01bf7d2d74bc182f5680cdb0fa508150d88087449a9f8b4d6fb8",
-       "090db75bb54761ebf1b6b12f444038c578a1dc70948ae90a0b2f6b400755c4cf"},
+       "34568a2be414fca6ede6457aa5baf458372b5530e8676831f03863441e93d204",
+       "6e2a492b79a4fb5d0f89d49631a530491c6e60282efe74536b5b59d55dcb5471"},
       {"master-4k", 3840, 2160, S::ExprEvaluator::Kernel, "tile",
-       "35df85359417a72f54eefa8be70d7e70bed4715a3a81492f0882d2773df57521",
-       "745d7ae9a2dab983dd8a5cc72f4c19e24af9aa51482526996d39c4347b70433e"},
+       "fe49abdad67f960ba529fcd27100b9941ac38391b65e869b47f7a7c0cee3594d",
+       "8eb0f9334acaf5b875b364087c85788b9eb3f7ec405c556ea5657cf06aa11619"},
       {"shared", 1920, 1080, S::ExprEvaluator::Tape, "abuf_px_cs",
-       "dea2ff5af1a0fd9888e79e132f9b2fe468cd924c06c74fd129faaab204cbc2f8",
-       "7067eb224a10664ae80e39e5cdf0fa2aa9777a36f76561cef5f79757a3249817"},
+       "98766a769789a5d0ce05c79912ae3fb006bd91503d0764ae8de4a56b21141774",
+       "1921a62739c75a359a84c01a747fc7e95953f9efe104ab09ae3bdcdbb517a87d"},
   };
   for (const Builtin& b : builtins)
     for (const S::Backend backend : {S::Backend::Vulkan, S::Backend::Metal}) {

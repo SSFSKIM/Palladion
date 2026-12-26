@@ -186,13 +186,13 @@ def main() -> int:
             time.sleep(0.02)
         return its, p, log
 
-    def ends(p: subprocess.Popen) -> str:
+    def ends(p: subprocess.Popen, limit: float = 15) -> str:
         """Empty where the daemon ends by itself and in order."""
         try:
-            return "" if p.wait(15) == 0 else f"exit {p.returncode}"
+            return "" if p.wait(limit) == 0 else f"exit {p.returncode}"
         except subprocess.TimeoutExpired:
             p.kill()
-            return "still there after 15 s"
+            return f"still there after {limit} s"
 
     def pixels(video: Path, width: int = width, height: int = height) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -617,7 +617,7 @@ def main() -> int:
 
         # A picture waits for its own pipelines, so the last of a set may come after it.
         def until(log: Path, sets: int) -> tuple[int, int]:
-            for _ in range(9000):  # a busy machine's compiler has taken 44 s
+            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
                 if opened(log)[1] >= sets:
                     break
                 time.sleep(0.02)
@@ -671,7 +671,7 @@ def main() -> int:
         MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: \w+, formulas by Kernel"
 
         def ready(log: Path) -> float:
-            for _ in range(9000):  # a busy machine's compiler has taken 44 s
+            for _ in range(30000):  # a driver that has none of them compiled has taken over 3 min
                 if found := re.search(MASTERS, log.read_text()):
                     return float(found[1])
                 time.sleep(0.02)
@@ -691,13 +691,14 @@ def main() -> int:
         size = f" ({was.st_size} bytes, then {now.st_size})" if kept and not same else ""
         if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
             os.truncate(kept[0], was.st_size // 2)
-        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
+        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="20")  # (making its pipelines is no work that keeps a daemon)
         made &= run(*master, "--size", a.size, env=its).returncode == 0
-        bad.append(ends(p))
+        again = ready(log)
+        bad.append(ends(p, 60))
         hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
              (not kept or kept[0].stat().st_size != was.st_size // 2) and "error" not in log.read_text(),
              f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}{size}, and in "
-             f"{ready(log):.2f} s from a file cut short, written whole again")
+             f"{again:.2f} s from a file cut short, written whole again")
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
             its, p, log = daemon("during")

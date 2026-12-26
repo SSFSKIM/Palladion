@@ -13,7 +13,7 @@ namespace {
 namespace S = schema;
 using P = S::PropertyId;
 
-bool of_finish(P p) { return p >= P::Bloom && p <= P::Exposure; }
+bool of_finish(P p) { return p >= P::Bloom && p <= P::Vignette; }
 
 /// The FrameFinish node that the composition names, or none.
 const S::Node* named(const S::Composition& comp) {
@@ -124,7 +124,7 @@ bool check_finish(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 
 static bool may_change(const S::Composition& comp) {
   using enum P;
-  for (const auto& [p, v] : {std::pair{Bloom, 0.0}, {Halation, 0.0}, {Contrast, 1.0}, {Saturation, 1.0}, {TintDarks, 0.0}, {TintLights, 0.0}, {Grain, 0.0}, {Exposure, 0.0}})
+  for (const auto& [p, v] : {std::pair{Bloom, 0.0}, {Halation, 0.0}, {Contrast, 1.0}, {Saturation, 1.0}, {TintDarks, 0.0}, {TintLights, 0.0}, {Grain, 0.0}, {Exposure, 0.0}, {Glare, 0.0}, {Vignette, 0.0}})
     if (!always(comp, p, v)) return true;
   return false;
 }
@@ -159,7 +159,7 @@ std::optional<FinishNumbers> finish_at(const FinishValue& value, std::int64_t ti
     return float(std::clamp(v, low, high)) + 0.0f;  // one zero
   };
   FinishNumbers n;
-  n.bloom = number(P::Bloom, 0, 1), n.halation = number(P::Halation, 0);
+  n.bloom = number(P::Bloom, 0, 1), n.halation = number(P::Halation, 0), n.glare = number(P::Glare, 0), n.vignette = number(P::Vignette, 0);
   n.bloom_from = number(P::BloomFrom, 0);
   if (!(n.bloom > 0 || n.halation > 0)) n.bloom_from = FinishNumbers{}.bloom_from;
   n.contrast = number(P::Contrast, 0), n.contrast_around = number(P::ContrastAround, 1e-3);

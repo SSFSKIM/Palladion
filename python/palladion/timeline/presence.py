@@ -30,6 +30,7 @@ from operator import mul
 from palladion.core import Density, Morph, Node, Surface, object_of
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
+from palladion.core.finish import FrameFinish
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
@@ -1680,6 +1681,8 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
+        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+            return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
         frames = self._rank_frames([ev for ev, _ in steps])

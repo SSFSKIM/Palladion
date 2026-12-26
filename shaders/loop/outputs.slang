@@ -39,11 +39,11 @@
 #include "finish_picture.slang"
 typedef uint64_t PictureWord;
 struct Texels {
-    Finish finish;
+    Finish* finish;  // not the record itself: a copy of all of it for each pixel costs more than what is read of it
     float3 at(uint2 xy) { return finished(finish, xy); }
 };
 Texels texelsOf(PictureWord w) {
-    const Texels t = { *(Finish*)w };
+    const Texels t = { (Finish*)w };
     return t;
 }
 #else

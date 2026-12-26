@@ -266,6 +266,8 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    Glare = 86
+    Vignette = 87
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -536,12 +538,19 @@ class Projection(object):
 # Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 # shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 # shader lets through.
+# Point: a point of light, a star or a far lamp. It is
+# drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+# how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+# it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+# piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+# the Point is nothing; in any other the drawing is.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Point = 5
     Shader = 6
 
 
@@ -7171,13 +7180,13 @@ def CreateSkyCap(builder, direction_x, direction_y, direction_z, halfAngle, leve
 
 
 # What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 # states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 # under the root of all; it holds nothing (FINISH_INVALID).
 #
 # Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 # with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-# drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+# drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 # grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 class FrameFinish(object):
     __slots__ = ['_tab']
@@ -7606,7 +7615,7 @@ def LightEnd(builder):
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 # mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-# It casts no shadow, nothing casts one on it, and no 2D content is under it.
+# It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 class Density(object):
     __slots__ = ['_tab']
 
@@ -19329,8 +19338,22 @@ class FinishSection(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FinishSection
+    def Glare(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FinishSection
+    def Vignette(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def FinishSectionStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(16)
 
 def FinishSectionAddBloom(builder, bloom):
     builder.PrependFloat32Slot(0, bloom, 0.0)
@@ -19373,6 +19396,12 @@ def FinishSectionAddAboveWhite(builder, aboveWhite):
 
 def FinishSectionAddOverlayAbove(builder, overlayAbove):
     builder.PrependBoolSlot(13, overlayAbove, 0)
+
+def FinishSectionAddGlare(builder, glare):
+    builder.PrependFloat32Slot(14, glare, 0.0)
+
+def FinishSectionAddVignette(builder, vignette):
+    builder.PrependFloat32Slot(15, vignette, 0.0)
 
 def FinishSectionEnd(builder):
     return builder.EndObject()

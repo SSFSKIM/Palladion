@@ -24,11 +24,12 @@ struct Drawer {
     EXPECT_TRUE(pl) << why;
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
+  schema::MovingPlaces places = schema::MovingPlaces::resting;
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
+    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide, .places = places};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
@@ -46,7 +47,7 @@ struct Drawer {
   std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {
     std::vector<std::uint8_t> out;
     Frame f;
-    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform};
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform, .places = places};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, frame, meshes, store, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
@@ -564,7 +565,7 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
-  set(draw);
+  set(draw), draw.places = schema::MovingPlaces::full;
   const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
   const U described = draw.two_moments ? 2 : 8;
   for (const auto ground : {Crossing::Black, Crossing::White, Crossing::Grey, Crossing::Wall})
@@ -584,54 +585,89 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// What both views hide is drawn over the first one's samples: a lamp's edge that uncovers it takes none of those for its own.
-TEST_P(ShutterGpu, ALampThatUncoversSomethingKeepsItsEdge) {
+// A spark: a lamp half a pixel wide before nothing.
+TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
-  set(draw), set(bare);
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
+  const U described = draw.two_moments ? 2 : 8;
+  for (const float way : {.5f, 1.f, 2.f, 6.f, 20.f}) {
+    const Crossing c{.5f, way, Crossing::Black};
+    for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {
+      draw.places = places;
+      const Off ours = off(draw.of(crossing(meshes, c, described), described, true, kLook), c, true, look);
+      std::printf("[shutter] a spark %4.1f px on, places %s: %5.2f codes off its places' pictures, %5.1f at most, %+5.2f in all\n", double(way),
+                  schema::EnumNameMovingPlaces(places), ours.mean, ours.most, ours.light);
+      std::fflush(stdout);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Wherever between the borders of the tiles a lamp stands, its streak is the same, and so is what it uncovers: tiles choose how
+// they are read by themselves, and what both views hide is drawn over the first one's samples in some of them.
+TEST_P(ShutterGpu, ALampsStreakIsTheSameWhereverTheTilesLie) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
   constexpr double px = 45;
-  const auto frame = [&](U steps, float at, float back) {
+  constexpr U kFrom = 200;
+  const auto frame = [&](U steps, U right, U down) {
     scene::DescriptionBuilder b;
     scene::View v;
     v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
     v.exposure_ev100 = cf::kit::Scene::unit_exposure_ev100();
     v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
     b.view(v);
-    const auto box = [&](double x0, double x1, double y0, double y1, float z, scene::Vec3 light, float way) {
+    const auto box = [&](double x0, double x1, double y0, double y1, float z, scene::Vec3 light, double way, double turn = 0) {
       scene::Draw3 d;
       d.mesh = meshes.cube;
+      const float c = float(std::cos(turn)), s = float(std::sin(turn)), w = float((x1 - x0) / 2 / px), h = float((y1 - y0) / 2 / px);
       for (U k = 0; k < steps; ++k)
-        d.model.push_back(scene::Mat4{float((x1 - x0) / 2 / px), 0, 0, 0, 0, float((y1 - y0) / 2 / px), 0, 0, 0, 0, .1f, 0,
-                                      float(((x0 + x1) / 2 + way * (k + .5) / steps - kWidth / 2.) / px), float((kHeight / 2. - (y0 + y1) / 2) / px), z, 1});
+        d.model.push_back(scene::Mat4{w * c, w * s, 0, 0, -h * s, h * c, 0, 0, 0, 0, .1f, 0,
+                                      float(((x0 + x1) / 2 + right + way * (k + .5) / steps - kWidth / 2.) / px), float((kHeight / 2. - (y0 + y1) / 2 - down) / px), z, 1});
       d.domain = schema::RadiometricDomain::SceneReferred, d.material = {{0, 0, 0, 1}, 0, 1, light};
       b.draw3(d);
     };
-    // The lamp goes 40 px to the right; what is behind its left edge is free from .8 of the shutter on, and goes back.
-    box(at, at + 150, 90, 250, 0, {24, 18, 11}, 40);
-    box(at + 34 + back, at + 62 + back, 60, 280, -3, {.3f, .02f, .02f}, -back);
+    // A lamp goes 40 px to the right; what is behind its left edge is free from .8 of the shutter on, and goes back. And a thin one at a slope.
+    box(kFrom, kFrom + 150, 90, 170, 0, {24, 18, 11}, 40);
+    box(kFrom + 40, kFrom + 68, 70, 190, -3, {.3f, .02f, .02f}, -6);
+    box(kFrom + 20, kFrom + 140, 240, 242, 0, {24, 18, 11}, 20, .3);
     return b.finish();
   };
   const U described = draw.two_moments ? 2 : 8;
-  double ours = 0, without = 0, border = 0;
-  for (const float at : {200.f, 203.f, 207.f, 211.f}) {
-    const auto many = draw.of(frame(64, at, 6), 64, false, kLook), two = draw.of(frame(described, at, 6), described, true, kLook), less = bare.of(frame(described, at, 6), described, true, kLook);
-    double lines = 0;
+  const auto many = draw.of(frame(64, 0, 0), 64, false, kLook);
+  double least = 1e30, most = 0;
+  // Each pixel of the lamp comes once to every column and every row of a tile: what a tile's border does shows in the columns or rows there.
+  std::array<std::array<std::array<double, 2>, 16>, 2> by{};
+  for (U k = 0; k < 16; ++k) {
+    const U right = k, down = k * 5 % 16;
+    const auto two = draw.of(frame(described, right, down), described, true, kLook);
+    double sum = 0;
     for (U y = 60; y < 280; ++y)
-      for (U x = U(at) - 4; x < U(at) + 80; ++x)
-        for (U k = 0; k < 3; ++k) {
-          const std::size_t i = (std::size_t(y) * kWidth + x) * 4 + k;
-          const double by = std::pow(double(two[i]) - many[i], 2) / (220. * 84 * 3);
-          ours += by, without += std::pow(double(less[i]) - many[i], 2) / (220. * 84 * 3);
-          if (x % 16 < 2 || x % 16 > 13) lines += by;
+      for (U x = kFrom - 10; x < kFrom + 210; ++x)
+        for (U c = 0; c < 3; ++c) {
+          const int v = two[(std::size_t(y + down) * kWidth + x + right) * 4 + c], want = many[(std::size_t(y) * kWidth + x) * 4 + c];
+          const double off = v - want, n = 220. * 220 * 3;
+          sum += off * off / n;
+          for (auto* of : {&by[0][(x + right) % 16], &by[1][(y + down) % 16]}) (*of)[0] += off / n, (*of)[1] += off * off / n;
         }
-    border += lines * 4;
+    least = std::min(least, std::sqrt(sum)), most = std::max(most, std::sqrt(sum));
   }
-  ours = std::sqrt(ours / 4), without = std::sqrt(without / 4), border = std::sqrt(border / 4);
-  std::printf("[shutter] a lamp uncovers something: rms %.3f, beside the tiles' borders %.3f, without the layer %.3f\n", ours, border, without);
-  EXPECT_LT(ours, 1.05 * without);
-  EXPECT_LT(border, 1.25 * ours + .5);
+  std::printf("[shutter] a lamp at sixteen places among the tiles: rms %.3f to %.3f\n", least, most);
+  EXPECT_LT(most, 1.05 * least + .02);
+  for (const auto& lines : by) {
+    std::array<double, 4> range{1e30, -1e30, 1e30, 0};
+    for (const auto& [mean, square] : lines) range = {std::min(range[0], mean), std::max(range[1], mean), std::min(range[2], std::sqrt(square)), std::max(range[3], std::sqrt(square))};
+    std::printf("[shutter] by the %s of a tile: %.3f to %.3f codes too bright, rms %.3f to %.3f\n", &lines == &by[0] ? "columns" : "rows", range[0], range[1], range[2], range[3]);
+    EXPECT_LT(range[1] - range[0], .1);
+    EXPECT_LT(range[3], 1.1 * range[2] + .02);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

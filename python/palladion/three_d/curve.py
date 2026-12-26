@@ -75,6 +75,7 @@ class Curve3D(SurfaceHandle):
             node = self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit)
+        node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
@@ -190,7 +191,7 @@ class Curve3D(SurfaceHandle):
             part.base_color, part.emission = whole["base_color"], whole["emission"]
             for name in ("metalness", "roughness", "specular"):
                 setattr(part, name, whole[name][0])
-            part.shader = node.shader
+            part.shader, part.mathematics = node.shader, node.mathematics
             node.add(part)
             return part
 

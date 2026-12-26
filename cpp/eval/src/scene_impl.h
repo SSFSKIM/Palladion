@@ -716,6 +716,7 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
+  bool stood_for = false;  // it lies under a point of light that is drawn as a density: never visible
   bool in_paint_box() const {
     return any_paint([](const PaintPrep& use) { return use.box; });
   }
@@ -1259,9 +1260,13 @@ struct SceneEvaluator::Impl {
   /// A light with a picture, or -1: no snapshot holds one.
   std::int32_t sky_picture = -1;
   /// Whether the camera sees it, wherever it is visible.
+  bool draws_3d() const;
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, which none holds either.
   bool densities = false;
+  /// Whether node i is a density that is drawn. A point of light is one in a scene in space; in a flat one, and among layers in the
+  /// world, the drawing under it is.
+  bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
   bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }

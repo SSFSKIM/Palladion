@@ -806,7 +806,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";
-      if (a.kind > Density::Kind::Shader) in.fail(at + ".kind", "is no kind of density");
+      if (a.kind > Density::Kind::Cloud) in.fail(at + ".kind", "is no kind of density");
       if ((a.kind == Density::Kind::Cloud) != bool(a.cloud)) in.fail(at + ".cloud", "a cloud has its shape, and nothing else has one");
       if ((a.kind == Density::Kind::Shader) != bool(a.shader) || (a.shader && a.shader->point != schema::ShaderPoint::AlongRay)) in.fail(at + ".shader", "what a shader draws has the shader, and nothing else has one");
       if (a.shader && !(a.covers && a.amount <= 1 && (a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4))) in.fail(at + ".shape", "what a shader draws covers, is there once at the most, and each line of sight stands for 1, 2 or 4 pixels a side");
@@ -814,8 +814,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
         in.fail(at + ".cloud", "a cloud is made of balls that have a size");
       if (a.kind == Density::Kind::Halo && !(a.shape[0] > 0)) in.fail(at + ".shape", "a halo without a core");
-      if ((a.kind == Density::Kind::Cone || a.kind == Density::Kind::Shaft) && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
-      if ((a.kind == Density::Kind::Cone || a.kind == Density::Kind::Shaft) && a.covers) in.fail(at + ".covers", "a cone and a shaft are light");
+      if (a.one_way() && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
+      if ((a.one_way() || a.kind == Density::Kind::Point) && a.covers) in.fail(at + ".covers", "a cone, a shaft and a point are light");
       if (a.pose.empty()) in.fail(at + ".pose", "absent");
       if (!(a.amount >= 0) || !std::isfinite(a.amount)) in.fail(at + ".amount", "is no amount");
       for (const float v : {a.color[0], a.color[1], a.color[2]})

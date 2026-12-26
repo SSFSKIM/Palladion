@@ -11,11 +11,20 @@
 //              halation's together. Without it a small light's glow stays where it is while the light crosses a cell, and then
 //              jumps, by up to 25 of 255 codes. 0 says the cell's middle, no spread: the plain mean.
 //
+// A veil (finish.h, "The veil") starts from as many records again, which lie after the others: glareOf of the light itself, before any
+// look, and nothing in the fourth number.
+//
 // Include as "palladion/glow_source.slang". It has no push block and no module state.
 #pragma once
 #include "../../tier1/half16.slang"
 
 static const uint GLOW_CELL = 4u, GLOW_WORDS = 3u;
+
+// How much of what lies `over` the level glows of a thing that is lit (`soft`: how much of the light is such a thing's). A sunlit wall
+// or floor is 1 or 2 over it and a lamp 10 to 100: beginning as its square, the first hardly glows, however large it is, and leaves dark
+// words before it dark, while a lamp keeps nearly all.
+static const float GLOW_KNEE = 4.0;
+float glowBegins(float over) { return over * over / (over + GLOW_KNEE); }
 
 // `light`: display-linear, white at 1, exposure in it. `level`: above which it glows; 0, all of it does. Red, green and blue are
 // bloom's, the fourth is halation's, which only what is above white gives.
@@ -25,11 +34,20 @@ float3 glowNumbers(float3 v) {
     if (abs(v.x) + abs(v.y) + abs(v.z) <= 65504.0) return v;  // nearly always; false where one of them is no number
     return float3(glowChannel(v.x), glowChannel(v.y), glowChannel(v.z));
 }
-float4 glowOf(float3 light, float level) {
+float4 glowOf(float3 light, float level, float soft = 0.0) {
     const float3 l = glowNumbers(light);
     const float m = max(max(l.x, l.y), l.z);
     if (!(m > level)) return float4(0.0);
-    return float4(l * ((m - level) / m), max(m - max(level, 1.0), 0.0));
+    return float4(l * (lerp(m - level, glowBegins(m - level), soft) / m), max(m - max(level, 1.0), 0.0));
+}
+
+// What of a light veils the picture: what is shown brighter than white, by how much of it is, as the light that it is. `shown`: as
+// it glows, after a look that ends far above white; `light`: before it.
+float4 glareOf(float3 shown, float3 light) {
+    const float m = max(max(shown.x, shown.y), shown.z);
+    if (!(m > 1.0)) return float4(0.0);
+    const float3 l = glowNumbers(light);
+    return float4(max(l, 0.0) * (1.0 - 1.0 / m), 0.0);
 }
 
 // Of a record: the light, how far (px) its centre is from the cell's middle, and its spread about that centre (px squared):

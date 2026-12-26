@@ -707,6 +707,32 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
   }
 }
 
+// A star is the same from near and from far, and in its middle as bright as it says.
+TEST(AirGpu, APointOfLightIsTheSameAtEveryDistance) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const auto star = [&](double away, float size, float strength) {  // beside the middle of a pixel
+    const double px = 2 * std::tan(kFov / 2) * away / 90;
+    AirShot s{{}, {density(Kind::Point, false, kShown, {1, 1, 1}, strength, placed({-20 * px, 0, kEye - away}, {size, size, size}))}};
+    std::vector<std::uint8_t> got;
+    draw(describe(meshes, s), {.width = s.width, .height = s.height, .transform = "Khronos PBR Neutral"}, got);
+    double sum = 0;
+    const double ground = linear(kBackground[0]);
+    for (std::size_t i = 0; i < got.size(); i += 4)
+      if (std::fabs(got[i] - 255 * kBackground[0]) > 1) sum += (linear(got[i] / 255.) - ground) / (1 - ground);
+    return sum;
+  };
+  const double light = star(kEye, 1, 4), far = star(8 * kEye, 1, 4), large = star(3 * kEye, 2, 4);
+  // As `WhatIsThinnerThanAPixelHoldsStill` has a ball's, 5 of 1080 parts of the height across, by the lens.
+  const double r = 2.5 / 1080 * 90, want = 4 * std::pow(.2 / std::tan(kFov / 2), 2) * r * r * 2 * std::numbers::pi / 7;
+  std::printf("[air] a point of light: %.4f, from 8 times as far %.4f, twice as large %.4f, of %.4f\n", light, far, large, want);
+  EXPECT_NEAR(light, want, .08 * want);
+  EXPECT_NEAR(far, light, .01 * light);
+  EXPECT_NEAR(large, 4 * light, .02 * 4 * light);
+}
+
 // How long the GPU works at a frame, in ns; and at each kind of pass, of a frame that is timed by passes.
 void interval(gpu::Device& d, Frame& f, A& whole, std::map<std::string, A>* passes) {
   std::string why;
