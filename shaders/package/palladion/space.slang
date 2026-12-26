@@ -12,7 +12,7 @@ __exported import palladion.shader;
 // pixel's, a mirror's or a shadow's, so nothing in it tells of a picture.
 public struct Ray {
     public float3 from, towards;   // `towards` has length 1
-    public float near, far;        // what is asked for lies between these two distances. `far` may be infinite where the thing has no size
+    public float near, far;        // what is asked for lies between these two distances. `far` may be infinite where the thing has no size: a formula takes it so, and march() to 1000
     public float width, spread;    // how wide a pixel is at the distance s: width + spread * s; both may be 0
     public float opening, sharp;   // and what the lens makes of a point there: opening * abs(1 - s / sharp); 0 for a closed one
     internal float first;          // where in its step a march begins, 0 to 1
@@ -94,6 +94,10 @@ float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.072
 //     }
 //     return m.along;
 //
+// Along a ray without an end (of a thing without a size, before the sky) the steps grow with the distance from the eye, a unit of the
+// thing's own the first of its measure, and go 1000 of them far: fine at hand and coarse far off, as it is seen. `m.width` grows with
+// them, so noise fades there. To go no farther, march through ray.within(ray.near, 60.0), whose steps are even.
+//
 // What is made of its result afterwards (a fade, half its light) goes for all of its steps alike. Of two marches the second may
 // begin where the first ends: `return near.along.over(far.along);`. Of anything else the engine finds out by asking for parts of the
 // ray where it is, about 15 times.
@@ -102,7 +106,8 @@ public struct March {
     public float distance;    // along the ray
     public float width;       // the wider of a pixel, the lens' blur and a step there: detail finer than it should fade
     internal Ray ray;
-    internal float step, begun;
+    internal float pace, begun;  // of even steps their length; of growing ones the share by which a step takes one farther from the eye, below 0
+    internal property float step { get { return pace > 0.0 ? pace : -pace * (begun + 1.0); } }
     internal float3 light, through;
 
     // Whether anything is left to see, and to walk through.
@@ -133,17 +138,20 @@ public struct March {
     }
     // The steps from here on, `steps` of them to the end of the ray: finer where it matters.
     [mutating] public void divide(int steps) {
-        step = max((ray.far - begun) / float(max(steps, 1)), 1e-20);
+        const float each = 1.0 / float(max(steps, 1));
+        pace = pace > 0.0 ? max((ray.far - begun) * each, 1e-20) : min(1.0 - exp(log((ray.far + 1.0) / (begun + 1.0)) * each), -1e-20);
         move();
     }
     // What it has met.
     public property Along along { get { return Along(light, select(through > 0.002, through, 0.0)); } }
 }
+static const float kNoEnd = 1e30;
 public March march(Ray ray, int steps) {
     March m;
     m.ray = ray, m.begun = ray.near;
     m.light = float3(0.0), m.through = float3(1.0);
-    m.step = 1.0, m.distance = m.width = 0.0, m.place = float3(0.0);
+    m.pace = ray.far < kNoEnd ? 1.0 : -1.0, m.ray.far = min(ray.far, max(1000.0, 2.0 * ray.near));
+    m.distance = m.width = 0.0, m.place = float3(0.0);
     m.divide(steps);
     begin(ray);
     return m;

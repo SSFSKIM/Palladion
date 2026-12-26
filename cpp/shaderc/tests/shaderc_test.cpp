@@ -988,7 +988,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   EXPECT_EQ(c.point, 4);
   EXPECT_EQ(c.lamps, 1);
   EXPECT_EQ(c.reads, kUv | kOpen | kRest);  // and what of the light it looks at, by itself
-  EXPECT_EQ(c.kernel, "painted_surface.v2");
+  EXPECT_EQ(c.kernel, "painted_surface.v3");
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
   EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
@@ -1203,6 +1203,12 @@ TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {
   EXPECT_NE(matter_says(late).find("after 2 s"), std::string::npos) << matter_says(late);
   // A loop without an end, and more than one pixel's light is worth, as of every shader.
   EXPECT_NE(said(matter(made_of("        float s = p.x;\n        while (s > 0.0) s = s * 0.99;\n        return Matter(s);"))->compiled->messages).find("look.slang:6"), std::string::npos);
+}
+
+TEST(ShadercSpace, AMarchGoesAlongARayWithoutAnEnd) {  // of a thing without a size, before the sky
+  const std::string fog = "        March m = march(ray, 64);\n        for (int i = 0; i < 64 && m.goes; ++i) {\n            const float n = noise(seed, m.place, m.width, 5);\n"
+                          "            m.add(0.2 * n, p.x * exp(-max(m.place.z, 0.0)) * saturate(3.0 * (n - 0.3)));\n        }\n        return m.along;";
+  EXPECT_EQ(space_says(in_space(fog), {bits(1)}, false), "");
 }
 
 // ---- Tables of the two that are kernels of their own ----

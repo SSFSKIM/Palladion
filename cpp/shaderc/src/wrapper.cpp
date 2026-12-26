@@ -202,7 +202,7 @@ std::string painted_answers(const Kernel& k) {
          "    Answer answer;\n"
          "    float pldLasts = 1.0;\n"
          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
-         "        const Answer one = " + k.type_name + "::eval(p, at, readArriving(pldLight, " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldExposure, " + (k.placed ? "true" : "false") + "));\n"
+         "        const Answer one = " + k.type_name + "::eval(p, at, readArriving(pldLight, " + std::to_string(k.told) + "u, fromMaterialNormals(pldFrom), pldExposure));\n"
          "        if (turn == 0u) answer = one;\n"
          "        else answer = mixedAnswers(answer, one, pldLasts);\n"
          "        const uint pldNext = pldLight[kNextWord];\n"
@@ -216,7 +216,7 @@ std::string painted_answers(const Kernel& k) {
 /// dispatch too, and `runs` begins with the slab's first.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
-  const std::string words = "materialPointWords(" + k.type_name + "::reads)" + (painted ? " + arrivingWords(" + k.type_name + "::lamps)" : "");
+  const std::string words = "materialPointWords(" + k.type_name + "::reads)" + (painted ? " + arrivingWords(" + std::to_string(k.told) + "u)" : "");
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(words) +
@@ -251,7 +251,7 @@ std::string shipped_place(const Kernel& k, const std::string& values, const std:
   const std::string own = "materialPointWords(" + k.type_name + "::reads)";
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
-         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(own + " + arrivingWords(" + k.type_name + "::lamps)") +
+         "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(own + " + arrivingWords(" + std::to_string(k.told) + "u)") +
          "    " + k.type_name + ".Params p;\n" + k.asked + fill +
          "    writeLightPlace(pldFrom + " + own + ", " + k.type_name + "::place(p, placePointOf(readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look), look)));\n"
          "}\n";
@@ -373,7 +373,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
-  if (p == kPainted) return "painted_surface.v2";
+  if (p == kPainted) return "painted_surface.v3";
   if (p == kAlongRay) return "along_ray.v1";
   if (p == kMatter) return kAskers[0].kernel;
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";

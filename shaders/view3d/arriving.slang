@@ -72,17 +72,23 @@ bool changes(ShareChanges* c, int2 p, Surface s) {
 // The lamp whose share is varied, and all that arrives by it more while it gives the most than while it gives the least.
 struct Varied {
     uint lamp;        // its place in the frame's list, or kNoLamp
-    float low, high;  // its share
-    float turning;    // GoesBy's
+    GoesBy by;
+    float low, high;  // its share, once the mean is known (goesFrom)
     float weight;     // of the greatest in its mean
     Amount together, shine, share;
     float3 rest, highlight;
     float more() { return high - low; }
+    // `mean`: the share as it is kept, which stays the mean of what is between the two.
+    [mutating] void goesFrom(float mean) {
+        low = by.none ? 0.0 : max(mean - by.down, 0.0), high = by.all ? 1.0 : min(mean + by.up, 1.0);
+        weight = high > low ? saturate((mean - low) / (high - low)) : 0.0;
+    }
 };
 static const uint kNoLamp = 255u;
 Varied variesNot() {
     Varied o;
-    o.lamp = kNoLamp, o.low = o.high = o.turning = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
+    o.by = (GoesBy)0;
+    o.lamp = kNoLamp, o.low = o.high = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
     return o;
 }
 

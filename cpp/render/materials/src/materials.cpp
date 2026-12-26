@@ -104,7 +104,9 @@ constexpr U block_words(bool lit) { return lit ? 64 : 32; }
 constexpr Bytes most_blocks(U words, bool lit) { return 4 * kRunPoints * words / block_words(lit); }  // of one request
 /// Code::reads of a shader.
 U told(const S::BakedShader& row) { return row.reads() | (row.point() == S::ShaderPoint::PaintedSurface ? kPainted | U(row.lamps()) << kLampsFrom : 0); }
-constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kReadsDepth ? 1 : 0) + (told & kPainted ? 10 + 4 * (told >> kLampsFrom & 15) : 0); }
+// material_points.slang's arrivingWords.
+constexpr U arriving_words(U told) { return std::max<U>(1 + U(std::popcount(told & 0x7fu << 16)) + U(std::popcount(told & 0x43u << 16)) + 4 * (told >> kLampsFrom & 15), told & 1u << 23 ? 9 : 2); }
+constexpr U point_words(U told) { return 13 + (told & kReadsUv ? 5 : 0) + (told & kReadsUv2 ? 4 : 0) + (told & kReadsColor ? 2 : 0) + (told & kReadsValue ? 1 : 0) + (told & kReadsDepth ? 1 : 0) + (told & kPainted ? arriving_words(told) : 0); }
 struct FindPush {
   Bytes shaded, camera, tables, pool, points, counts, slabs, runs;
   U origin[2], end[2];
@@ -129,7 +131,7 @@ static_assert(sizeof(MergePush) == view3d::shaders::push::merge_places::g::size 
 constexpr Bytes slots_for(Bytes places) { return std::bit_ceil(2 * places); }
 constexpr Bytes head_at(Bytes places) { return 2 * sizeof(U) * slots_for(places); }  // behind the slots
 constexpr Bytes places_bytes(Bytes places) { return head_at(places) + sizeof(shadows::LightPlacesHead) + places * sizeof(shadows::LightPlace); }
-// cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v2.
+// cpp/shaderc/src/wrapper.cpp's, for surface_material.v1 and painted_surface.v3.
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, first;
 };
@@ -311,7 +313,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     return s;
   }
   // Further records: along the edges of what goes past, at a guess at first. A place in Work is told in words.
-  const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 4 : 3].value_or(std::max<Bytes>(pixels / 16, 4096))), 1) : 0;
+  const Bytes further = changes_in(node) ? std::max<Bytes>(std::min(8 * pixels, c.learned[places_of(node) ? 4 : 3].value_or(std::max<Bytes>(pixels / 16, 256))), 1) : 0;
   if (blocks * kBlockWords + further * kFurtherStride > UINT32_MAX) {
     s.error = "what arrives at a view's painted surfaces within the shutter exceeds guarded pool addressing";
     return s;

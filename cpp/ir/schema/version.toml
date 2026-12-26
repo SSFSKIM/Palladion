@@ -73,4 +73,4 @@
 # 71 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
 #     formula_key, BakedShader.formula_key.
 version = 71
-fingerprint = "5dd7f921d1937d60834a75f7b72b951041eed504fc96ec04911c25404cfea3af"
+fingerprint = "45ffe68653fd7d38c9b1df9d23cdb512c2e6707f438dedbd3018c76f4b5bc034"

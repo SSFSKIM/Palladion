@@ -55,7 +55,7 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
-  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v2";
+  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v3";
   if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
   if (p == S::ShaderPoint::Matter) return eval::kMatterFaceKernel;
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
