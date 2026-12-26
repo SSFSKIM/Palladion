@@ -609,6 +609,7 @@ struct OpenedScene::Impl {
   /// By node, of a solid that shines, 0 for any other: how large a part of the ellipsoid in its box a line of sight finds covered, in
   /// the mean over all directions (Writer::small_lamps).
   std::vector<float> shining;
+  std::vector<char> shining_parts;  // whether a part of parts3 holds one: how it is drawn is then the camera's too, and no frame shares it
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.

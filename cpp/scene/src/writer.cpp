@@ -3224,7 +3224,7 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 // -- Tier 1 (Realizer::tier1, draw3d, in_card_frame, card) --------------------------------------------
 
 bool Writer::shares_run3(std::uint32_t x) const {
-  if (ctx_.held3.empty()) return false;
+  if (ctx_.held3.empty() || o_.shining_parts[x]) return false;
   std::int64_t from = 0, to = 0;
   return ctx_.held3[x].covers(ctx_.opens, times_.back()) || o_.parts3.holds(x, ctx_.opens, times_.back(), from, to);
 }
@@ -3427,7 +3427,7 @@ void Writer::small_lamps() {
       const std::uint32_t i = own3_[j];
       const auto& light = d.material.emission;
       const double most = std::max({light[0], light[1], light[2]});
-      if (!(o_.shining[i] > 0) || d.translucent || !(most > 1)) continue;
+      if (!(o_.shining[i] > 0) || d.translucent || !d.cut_by.empty() || !(most > 1)) continue;
       const eval::Bounds& box = node(*scenes_[middle], i).local_bounds;
       if (box.empty()) continue;
       // Its ellipsoid at a step: the middle, seen from the eye, and the half axes; then the ball that stands for it.

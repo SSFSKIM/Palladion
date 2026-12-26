@@ -389,6 +389,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   for (const std::uint32_t i : o.parts3.nodes)
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
   o.parts3.part(drawn_varying);
+  for (const auto& p : o.parts3.parts) o.shining_parts.push_back(std::any_of(o.parts3.nodes.begin() + p.begin, o.parts3.nodes.begin() + p.end, [&](std::uint32_t i) { return o.shining[i] > 0; }));
   o.varies->index_presence(o.resident, &o.parts3);
   o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
