@@ -393,7 +393,7 @@ bool names_a_light(const std::string& field) {
   static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
                                                "palladion.schema.LampValue.radius", "palladion.schema.LampValue.angle",
                                                "palladion.schema.LampValue.softness",
-                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps", "palladion.schema.SentAround.steps",
                                                "palladion.schema.Tier1Draw.lamps", "palladion.schema.InWorldCard.lamps"};
   return fields.count(field) != 0;
 }

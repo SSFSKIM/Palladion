@@ -877,9 +877,9 @@ Worker::StateParts Worker::state_parts() const {
 namespace {
 
 /// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
-/// those things send on (eval's frame_light.h). A sky or an environment without either arrives whole.
-bool lit_around(const Scene3& s) {
-  return (!s.fill.dark() || !s.sent.places.empty()) &&
+/// those things send on (eval's frame_light.h). A sky or an environment that casts no shadows arrives whole without either.
+bool lit_around(const OpenedScene::Impl& o, const Scene3& s) {
+  return (!s.fill.dark() || !s.sent.places.empty() || (!s.sky.dark() && o.around->times(o).sky_casts())) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -914,7 +914,7 @@ std::shared_ptr<const FrameDescription> Worker::State::oracle(std::int64_t frame
   ctx.opening = [&] { return &opening_view; };
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   auto d = w.run(scene);
-  if (d && !bare && lit_around(*d->scene3)) {
+  if (d && !bare && lit_around(o, *d->scene3)) {
     d->around = around_of(*d, w.drawn(), w.origin(), first_alike(frame, shutter));
     if (!d->around) return nullptr;
     d->digest = digest_with(d->digest, *d->around);
@@ -1157,7 +1157,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !w.finish_fault().empty()) eval::finish_fault(frame, w.finish_fault(), own);
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
-      if (!s.bare && lit_around(*d->scene3)) {
+      if (!s.bare && lit_around(s.o, *d->scene3)) {
         d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);

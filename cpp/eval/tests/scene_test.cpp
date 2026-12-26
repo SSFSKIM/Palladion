@@ -1770,11 +1770,11 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lamps()->Get(0)->values()->Get(0)->direction()->y(), -1.0f, 1e-6);
   const S::SkyValue& sky = *snap2.tier1()->sky()->values()->Get(0);
-  const S::Vec3f& sent = *snap2.tier1()->fill()->values()->Get(0);  // what things send on of it
+  EXPECT_EQ(snap2.tier1()->fill(), nullptr);  // what things send on of it is measured beside it
   for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) {
     const auto stated = palladion::ir::to_light(std::array<float, 3>{1, 2, 2});
-    EXPECT_FLOAT_EQ(side.x() + sent.x(), stated[0]);
-    EXPECT_FLOAT_EQ(side.y() + sent.y(), stated[1]);
+    EXPECT_FLOAT_EQ(side.x(), stated[0]);
+    EXPECT_FLOAT_EQ(side.y(), stated[1]);
   }
 }
 
@@ -2179,8 +2179,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
     const auto all_round = s.light(0, kind);
     s.base(all_round, P::LightColor, constant({0.2, 0.3, 0.4}));
     s.tween(all_round, P::Illuminance, all, constant({1}), constant({2}));
-    if (kind != S::LightKind::Fill) continue;
-    auto& fill = *s.pkg->composition->nodes[all_round]->kind.AsLight();  // that leans as the lamps shine
+  }
+  {
+    auto& fill = *s.pkg->composition->nodes[s.light(0, S::LightKind::Fill)]->kind.AsLight();  // what the surfaces send on, measured
     fill.automatic = true, fill.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 0.5), fill.area = 20, fill.middle = std::make_unique<S::Vec3>(0, 0, 0), fill.reach = 3;
   }
   const E u = s.b.param(0), v = s.b.param(1);
