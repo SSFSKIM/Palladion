@@ -147,6 +147,7 @@ struct Ask {
   By by = By::Own;
   bool moves = false;
   U steps = 1, frames = 1;
+  bool two_views = false;  // of the steps, as a film is blurred
   std::uint64_t dispatch_ns = 0;
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
 };
@@ -231,7 +232,7 @@ class Materials : public ::testing::Test {
     ASSERT_TRUE(scene);
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.two_views = ask.two_views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
@@ -250,7 +251,8 @@ class Materials : public ::testing::Test {
     job.registry = registry, job.preset = preset;
     job.pipelines = begin_pipelines(*registry, *preset, *device);
     job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(),
+                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views}, ViewBounds::Whole, Positions::Frames);
     job.spec.id = 1;
     job.spec.streams.push_back({source->positions(), 0});
     job.source = source;
@@ -387,17 +389,17 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     return all;
   };
   const Values values = {{"ink", {0.2159, 0.7157, 0.0331}}, {"sun", {0, -std::sin(kA), std::cos(kA)}}, {"other", {std::sin(kB), 0, std::cos(kB)}}, {"lux", {kLux}}, {"less", {kLess}}};
-  for (const double exposure : {0.0, 2.0}) {
+  for (const auto& [exposure, blurred] : {std::pair{0.0, false}, {2.0, false}, {2.0, true}}) {
     Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Painter", values, +lamps, exposure)}, out));
+    ASSERT_NO_FATAL_FAILURE(draw({.moves = blurred, .steps = blurred ? 8u : 1u, .two_views = blurred, .more = kPaint("Painter", values, +lamps, exposure)}, out));
     std::size_t ink = 0, wrong = 0;
     for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
       const std::uint8_t* c = out[0].data() + k;
       ink += std::abs(c[0] - 128) <= 1 && std::abs(c[1] - 219) <= 1 && std::abs(c[2] - 51) <= 1;
       wrong += c[0] > 180 && c[1] < 120 && c[2] > 180;
     }
-    EXPECT_GT(ink, 1500u) << exposure;
-    EXPECT_EQ(wrong, 0u) << exposure;
+    EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
+    EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
 }
 

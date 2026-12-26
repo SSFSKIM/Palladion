@@ -193,10 +193,15 @@ tile_sort::Pass tiles_of(Pass p) {
   }
 }
 
+// A painted surface's answer may be a colour as it is shown, as what is display-referred gives.
+bool painted(const scene::Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
+bool some_painted(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->shaded && std::ranges::any_of(placed.run->draws, painted); });
+}
 // Whether films are blended into what is opaque: all of that is radiance, as they are.
 bool blends_films(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  return std::ranges::none_of(s.runs, [](const auto& placed) {
+  return !some_painted(s) && std::ranges::none_of(s.runs, [](const auto& placed) {
     return placed.run->display && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return !d.translucent && d.domain == schema::RadiometricDomain::DisplayReferred; });
   });
 }
@@ -1176,7 +1181,7 @@ bool display_cards(const void* frame) {
 }  // namespace
 bool one_light(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  return std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->display; }) && !display_cards(frame);
+  return std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->display; }) && !some_painted(s) && !display_cards(frame);
 }
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
