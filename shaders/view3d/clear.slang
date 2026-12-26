@@ -69,7 +69,7 @@ struct Clear {
     Body* bodies;
     SeenAt* seen;
     uint* soft;        // two words a cell: the picture as it is shown, then each level of half the size
-    float4* fills;     // four a solid
+    float4* fills;     // kFills a solid
     uint* sums;        // Slots, in kUnits of light
     Missed* missed;
     uint* ends;        // two words a pixel: what its first place ended on, 0: it shows nothing clear; and its place in the first list
@@ -328,6 +328,29 @@ float4 softly(float2 q, float r) {
 static const uint kFillThreads = 64u, kFillEach = 4u;
 groupshared float4 gWay[kFillThreads * kFillEach];   // the way, and whether it counts
 groupshared float3 gCame[kFillThreads * kFillEach];
+groupshared float4 gStood[kFillThreads * kFillEach];  // what the way ended on: its normal, and whether it is lit; and what light it gets from all round
+groupshared float3 gRound[kFillThreads * kFillEach];
+groupshared float3 gShone[kFillThreads][4];           // the lamps' light, over all ways and by the axes
+// A solid's fill in three parts, each as a + b . d, four numbers a colour: what comes to it from all round but for the lamps, by the way; what
+// the things about it get from all round, by their normals; and what comes from the lamps, spread out as far as that goes.
+static const uint kFills = 12u, kGets = 4u, kShone = 8u;
+// The least squares of a + b . d, held to a little where the ways that count leave a direction open.
+void fitted(uint to_, bool stood) {
+    float4 rows[4] = { float4(1e-3, 0, 0, 0), float4(0, 2.0, 0, 0), float4(0, 0, 2.0, 0), float4(0, 0, 0, 2.0) };
+    float3 to[4] = { 0.0, 0.0, 0.0, 0.0 };
+    [loop] for (uint n = 0; n < kFillThreads * kFillEach; ++n) {
+        const float4 by = stood ? gStood[n] : gWay[n], w = float4(1.0, by.xyz);
+        if (by.w == 0.0) continue;
+        const float3 light = stood ? gRound[n] : gCame[n];
+        [ForceUnroll] for (uint i = 0; i < 4u; ++i) rows[i] += w[i] * w, to[i] += w[i] * light;
+    }
+    [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
+        const float by = 1.0 / rows[i][i];
+        rows[i] *= by, to[i] *= by;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) if (j != i) { const float of = rows[j][i]; rows[j] -= of * rows[i], to[j] -= of * to[i]; }
+    }
+    [ForceUnroll] for (uint i = 0; i < 4u; ++i) g.fills[to_ + i] = float4(to[i], 0.0);
+}
 [shader("compute")]
 [numthreads(kFillThreads, 1, 1)]
 void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
@@ -337,8 +360,10 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     const Body b = g.bodies[which];
     const Placed place = placeOf(chunkOf(SHADED, (words() + g.frame->things)[3u * s.draw]));
     const float3x4 placed = float3x4(place.x.x, place.y.x, place.z.x, place.at.x, place.x.y, place.y.y, place.z.y, place.at.y, place.x.z, place.y.z, place.z.z, place.at.z);
+    [ForceUnroll] for (uint i = 0; i < 4u; ++i) gShone[thread][i] = 0.0;
     [loop] for (uint k = 0; k < kFillEach; ++k) {
         const uint n = thread * kFillEach + k;
+        gStood[n] = 0.0, gRound[n] = 0.0;
         uint seed = mixed(n + 1u);
         const uint triangle = min(uint(unit(seed) * float(s.triangles)), s.triangles - 1u);
         float2 u = float2(unit(seed = mixed(seed)), unit(seed = mixed(seed)));
@@ -350,6 +375,18 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         const float3 from = f.at + f.flat * (2.0 * slack(f.at));
         const Hit h = firstOn(from, way, 0.0, 1e6, g.frame->moment);
         float3 light = skyAlong(way);
+        if (k == 0u) {
+            const uint2 mine = lampsFor(b.draw);
+            for (uint l = 0; l < g.frame->lamps; ++l) {
+                if (!hasLamp(mine, l)) continue;
+                const LampWay to = lampWay(metAs(l, from), from, float2(unit(seed = mixed(seed)), unit(seed = mixed(seed))));
+                if (dot(to.way, f.flat) <= 0.0 || to.density <= 0.0) continue;
+                const Hit in = firstOn(from, to.way, 0.0, to.far * 0.9999, g.frame->moment);
+                if (in.far < 1e9 && solidOf(in.draw) == ~0u) continue;
+                const float3 shines = min(to.radiance / to.density, 1e9);  // over all ways; half of the surface looks to a lamp
+                gShone[thread][0] += shines, gShone[thread][1] += shines * to.way.x, gShone[thread][2] += shines * to.way.y, gShone[thread][3] += shines * to.way.z;
+            }
+        }
         if (h.far < 1e9) {
             if (solidOf(h.draw) != ~0u) light = -1.0;  // the next one's to say
             else {
@@ -363,7 +400,8 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
                     float3 to = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - of.x, 1e-6))), axesAbout(m.s.normal)));
                     to -= m.flat * min(dot(to, m.flat), 0.0);
                     const bool open = firstOn(m.from, normalize(to), 0.0, 1e6, g.frame->moment).far >= 1e9;
-                    light = m.s.emitted + fromLamps(m, h.draw, g.frame->moment) + (lobe.matte + lobe.reflected * lobe.bounces) * (1.0 - m.shut) * ((open ? skyAlong(to) : float3(0.0)) + fillAbout(m.s.normal));
+                    gStood[n] = float4(m.s.normal, 1.0), gRound[n] = (open ? skyAlong(to) : float3(0.0)) + fillAbout(m.s.normal);
+                    light = m.s.emitted + fromLamps(m, h.draw, g.frame->moment) + (lobe.matte + lobe.reflected * lobe.bounces) * (1.0 - m.shut) * gRound[n];
                 }
             }
         }
@@ -372,25 +410,20 @@ void csFill(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u) return;
-    // The least squares of a + b . d, held to a little where the ways that count leave a direction open.
-    float4 rows[4] = { float4(1e-3, 0, 0, 0), float4(0, 2.0, 0, 0), float4(0, 0, 2.0, 0), float4(0, 0, 0, 2.0) };
-    float3 to[4] = { 0.0, 0.0, 0.0, 0.0 };
-    [loop] for (uint n = 0; n < kFillThreads * kFillEach; ++n) {
-        const float4 w = float4(1.0, gWay[n].xyz);
-        if (gWay[n].w == 0.0) continue;
-        [ForceUnroll] for (uint i = 0; i < 4u; ++i) rows[i] += w[i] * w, to[i] += w[i] * gCame[n];
-    }
+    fitted(kFills * which, false), fitted(kFills * which + kGets, true);
     [ForceUnroll] for (uint i = 0; i < 4u; ++i) {
-        const float by = 1.0 / rows[i][i];
-        rows[i] *= by, to[i] *= by;
-        [ForceUnroll] for (uint j = 0; j < 4u; ++j) if (j != i) { const float of = rows[j][i]; rows[j] -= of * rows[i], to[j] -= of * to[i]; }
+        float3 all = 0.0;
+        [loop] for (uint n = 0; n < kFillThreads; ++n) all += gShone[n][i];
+        g.fills[kFills * which + kShone + i] = float4(all * ((i == 0u ? 1.0 : 3.0) * 2.0 / (4.0 * kLampPi * float(kFillThreads))), 0.0);
     }
-    [ForceUnroll] for (uint i = 0; i < 4u; ++i) g.fills[4u * which + i] = float4(to[i], 0.0);
 }
-float3 fillAlong(uint which, float3 way) {
-    float4* f = g.fills + 4u * which;
+float3 fitAlong(uint at, float3 way) {
+    float4* f = g.fills + at;
     return max(f[0].rgb + f[1].rgb * way.x + f[2].rgb * way.y + f[3].rgb * way.z, 0.0);
 }
+float3 fillAlong(uint which, float3 way) { return fitAlong(kFills * which, way); }
+// What a way brings that isn't followed any more; it could have met a lamp.
+float3 leftAlong(uint which, float3 way) { return fitAlong(kFills * which, way) + fitAlong(kFills * which + kShone, way); }
 
 // ---- the lists --------------------------------------------------------------------------------------------------------------
 // An entry: the pixel, from the 24th bit on which of its surfaces, from the 26th on 0 for that surface's own place or one more than the sample's.
@@ -648,7 +681,7 @@ struct Walk {
     }
     static Main nowhere() { return (Main)0; }
     static Main even() { Main o = (Main)0; o.draw = uint16_t(1); return o; }
-    float3 fill(float3 way) { return fillAlong(body, way); }
+    float3 fill(float3 way) { return leftAlong(body, way); }
     [mutating] void push(float3 at, float3 flat, float3 way, float3 through, uint in_, uint tree_) {
         if (shared > 0.0 && (tree_ & kFor) == 0u && (tree_ & kTurns) >= 4u && bright(through) < shared) {
             if ((mixed(tree_) >> 7 & phases) != phase) return;
@@ -812,7 +845,7 @@ struct Walk {
             if (r > 0.7) {
                 float4 v = 0.0;
                 if (place.z > g.frame->near && all(place.xy > -r) && all(place.xy < float2(size()) + r)) v = lerp(softly(place.xy, r * kCore), softly(place.xy, r * kSkirt), kPart);
-                ends(strength, 9u, even(), b.through * (v.w > 0.3 ? v.rgb / v.w : m.s.emitted + fill(b.way)));  // what lies behind is soft: its edges are none of the pixel's
+                ends(strength, 9u, even(), b.through * (v.w > 0.3 ? v.rgb / v.w : m.s.emitted + fillAlong(body, b.way)));  // what lies behind is soft: its edges are none of the pixel's
                 return n > 0u;
             }
         }
@@ -892,7 +925,7 @@ void csFollow(uint3 t : SV_DispatchThreadID) {
     addTo(w.to, own ? w.light : w.light + float3(w.ended.light)), addTo(w.toShared, w.side);
     if (own) g.ends[2u * pixel] = ((w.passed + w.last) & ~kFlags) | kShows, g.mains[at] = w.ended;
 }
-// Of an end that the view doesn't show the lamps are asked by rays, and what comes from all round is the solid's fill.
+// Of an end that the view doesn't show the lamps are asked by rays, and what comes from all round is what things about the solid get by their normals.
 [shader("compute")]
 [numthreads(kThreads, 1, 1)]
 void csMissed(uint3 t : SV_DispatchThreadID) {
@@ -904,9 +937,8 @@ void csMissed(uint3 t : SV_DispatchThreadID) {
     const Met m = metAt(h, o.from, o.way, 0.0);
     const Lobe lobe = lobeOf(m.s);
     const bool metal = dot(lobe.reflected * lobe.bounces, float3(1)) > dot(lobe.matte, float3(1));
-    float4* f = g.fills + 4u * uint(o.body);
     const float3 n = m.s.normal, mirror = reflectFrom(o.way, n, m.flat);
-    float3 light = max(f[0].rgb + (f[1].rgb * n.x + f[2].rgb * n.y + f[3].rgb * n.z) * (2.0 / 3.0), 0.0) * lobe.matte;
+    float3 light = fitAlong(kFills * uint(o.body) + kGets, n) * lobe.matte;
     if (!metal) light += fillAlong(o.body, mirror) * lobe.reflected * lobe.bounces;  // a metal's way goes on by itself
     addTo(o.to, (light * (1.0 - m.shut) + fromLamps(m, h.draw, g.frame->moment)) * float3(o.through));
 }

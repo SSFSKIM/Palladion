@@ -99,7 +99,8 @@ float clear_takes(const Draw3& d) {
   if (!d.clear) return 0;
   const float n = d.clear->ior, once = (n - 1) * (n - 1) / ((n + 1) * (n + 1)), even = once + (1 - once) * .0476f;  // Fresnel's by Schlick, over a cosine
   const auto& c = d.material.base_color;
-  const float keeps = std::clamp(.2126f * c[0] + .7152f * c[1] + .0722f * c[2], 0.f, 1.f);
+  // By the colour that it lets through best: what lies under it is mostly seen through it too, which takes the others.
+  const float keeps = std::clamp(std::max({c[0], c[1], c[2]}), 0.f, 1.f);
   return c[3] * (1 - (1 - even) * std::sqrt(keeps));
 }
 

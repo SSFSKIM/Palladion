@@ -6,9 +6,10 @@
 static const uint kFacesAtMost = 1024u;
 struct Chance { uint s; [mutating] float one() { s = mixed(s); return unit(s); } [mutating] float2 two() { const float a = one(); return float2(a, one()); } };
 
-// What one thing sends that a way ends on: its own light, its lamps each by a ray, and what comes from all round by one, which goes on through
-// clear solids unbent, as the view has it. What lamps throw through them is the view's where it shows the place, and unbent else.
-float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal, out Met m) {
+// What one thing sends that a way ends on: its own light, its lamps each by a ray, and what comes from all round by the way that
+// goes on from it, `round`, bent like any other. What lamps throw through solids is the view's where it shows the place, and unbent else.
+float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal, out Met m, out float3 round, out float3 on) {
+    round = 0.0, on = way;
     m = metAt(h, from, way, 0.0);
     metal = false;
     if (m.shown) return toLight(m.colour);
@@ -43,9 +44,9 @@ float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal,
     if (!metal) {
         const float2 u = by.two();
         const float r = sqrt(u.x), a = 6.28318531 * u.y;
-        const float3 to = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - u.x, 1e-6))), axesAbout(m.s.normal)));
-        const float3 open = dot(to, m.flat) > 0.0 ? straightThrough(m.from, to, 1e6, moment) : float3(0.0);
-        light += (lobe.matte + lobe.reflected * lobe.bounces) * (open * skyAlong(to) + fillAbout(m.s.normal)) + lobe.matte * thrown;
+        on = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - u.x, 1e-6))), axesAbout(m.s.normal)));
+        round = dot(on, m.flat) > 0.0 ? lobe.matte + lobe.reflected * lobe.bounces : float3(0.0);
+        light += (lobe.matte + lobe.reflected * lobe.bounces) * fillAbout(m.s.normal) + lobe.matte * thrown;
     }
     return light;
 }
@@ -80,6 +81,7 @@ void csExact(uint3 t : SV_DispatchThreadID) {
             uint which = body;
             Held in = { kNone };
             float3 through = 1.0, got = 0.0;
+            bool bounced = false;  // it has ended, and brings what comes to that place from all round
             [loop] for (uint j = 0; j < kFacesAtMost; ++j) {
                 const Body r = g.bodies[which];
                 Held here = in, then = in;
@@ -103,7 +105,7 @@ void csExact(uint3 t : SV_DispatchThreadID) {
                     if (by.one() < w2.share) way = w2.back; else way = w2.on, in = then;
                 }
                 from = s_.at + s_.flat * ((dot(way, s_.flat) >= 0.0 ? 1.0 : -1.0) * slack(s_.at));
-                bool asked = false, ended = false;
+                bool asked = bounced, ended = false;
                 [loop] for (uint mirrors = 0; mirrors < 8u; ++mirrors) {  // off metals
                     const Hit x = firstOn(from, way, 0.0, 1e6, moment);
                     if (in.rules() != kNobody && x.far < 1e9) through *= exp(-g.bodies[in.rules()].absorbs * x.far);
@@ -117,10 +119,13 @@ void csExact(uint3 t : SV_DispatchThreadID) {
                     if (x.far >= 1e9) { got += through * skyAlong(way), ended = true; break; }
                     which = solidOf(x.draw);
                     if (which != ~0u) { s_ = faceOf(g.bodies[which], x.triangle, x.corner, x.placed, -way), v = -way; break; }
+                    if (bounced) { ended = true; break; }
                     bool metal;
                     Met m;
-                    got += through * sentBack(x, from, way, by, metal, m);
-                    if (!metal || mirrors == 7u) { ended = true; break; }
+                    float3 round, on;
+                    got += through * sentBack(x, from, way, by, metal, m, round, on);
+                    if (mirrors == 7u || (!metal && !(bright(round) > 0.0))) { ended = true; break; }
+                    if (!metal) { bounced = asked = true, through *= round, way = on, from = m.from; continue; }
                     const Lobe lobe = lobeOf(m.s);
                     through *= lobe.reflected * lobe.bounces;
                     way = reflectFrom(way, m.s.normal, m.flat), from = m.s.position + m.flat * slack(m.s.position), asked = true;

@@ -155,7 +155,7 @@ Sizes sizes(const SizeContext& c) {
   const Rooms room = rooms(c);
   const A pixels = A(c.width) * c.height, bodies = solids.all.size();
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(f, solids).bytes, sizeof(ClearTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(),
-             4 * (kHead + room.pixels + room.again), kBody * bodies, kSeenAt * pixels, 8 * soft_cells(c.width, c.height), 64 * bodies, 12 * (4 * room.pixels + room.rest), kMissed * room.missed, 8 * pixels, kMain * room.pixels, 64, 4 * kHead};
+             4 * (kHead + room.pixels + room.again), kBody * bodies, kSeenAt * pixels, 8 * soft_cells(c.width, c.height), 192 * bodies, 12 * (4 * room.pixels + room.rest), kMissed * room.missed, 8 * pixels, kMain * room.pixels, 64, 4 * kHead};
   if (c.dispatch_limit && (std::max(c.width, c.height) + 7) / 8 > c.dispatch_limit) s.error = "clear solids: more tiles in a row than one dispatch covers";
   else if (pixels > 1u << 24) s.error = "clear solids: more pixels than their lists name";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "clear solids: a slot exceeds the contiguous byte limit";
