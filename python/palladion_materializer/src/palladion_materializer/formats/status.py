@@ -56,8 +56,10 @@ def binding_status(
     *,
     input_fresh: Callable[[int, Mapping[str, Any]], bool] | None = None,
     digest: bool = False,
+    here: bool = True,
 ) -> BindingStatus:
-    """The status of one manifest request against this checkout's entry for its id."""
+    """The status of one manifest request against this checkout's entry for its id. Without ``here`` the question is only
+    whether the entry answers the request, wherever its blobs are."""
     rid, kind = request["id"], request["kind"]
     if entry is None:
         return BindingStatus(rid, UNBOUND if kind == "speech" else PLACEHOLDER)
@@ -68,7 +70,8 @@ def binding_status(
             f"remove assets/{rid}.json from the lock directory, or use another id",
         )
     try:
-        honour_entry(dict(entry), store, digest=digest)
+        if here:
+            honour_entry(dict(entry), store, digest=digest)
     except MaterializerError as e:
         return BindingStatus(rid, e.code, dict(entry), e.message)
     rhash = request_hash(request)
@@ -90,8 +93,6 @@ def binding_status(
         return BindingStatus(rid, STALE, dict(entry), reason, draft_bound)
 
     newer = entry["request_hash"] != rhash
-    if _other_words(request, entry):
-        return stale("what the author said of it changed")
     if newer and not same:
         return stale("the request (prompt, model or parameters) changed")
     if entry["tier"] == wanted and canonical_bytes(entry["rendition"]) != canonical_bytes(
@@ -113,19 +114,13 @@ def _same_asking(request: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
     return bool(a and b) and (a["way"], a["words"]) == (b["way"], b["words"])
 
 
-def _other_words(request: Mapping[str, Any], told: Mapping[str, Any]) -> bool:
-    return "asked" in request and "asked" in told and not _same_asking(request, told)
-
-
 def _pairs(items, pins) -> list[tuple[int, Mapping[str, Any]]]:
-    """Each frozen input with the request's input that it answers: in order where they are the same list, else the first
-    of a role with the first of it, and so on; what only one of the two has is left out."""
-    if [(i["role"], i["source"]["kind"]) for i in items] == [(p["role"], p["kind"]) for p in pins]:
-        return list(enumerate(pins))
-    left: dict[tuple, list[int]] = {}
+    """Each frozen input with the request's input that it answers: the first of a role with the first of it, and so on,
+    wherever either comes from; what only one of the two has is left out."""
+    left: dict[str, list[int]] = {}
     for k, i in enumerate(items):
-        left.setdefault((i["role"], i["source"]["kind"]), []).append(k)
-    return [(left[at].pop(0), p) for p in pins if left.get(at := (p["role"], p["kind"]))]
+        left.setdefault(i["role"], []).append(k)
+    return [(left[p["role"]].pop(0), p) for p in pins if left.get(p["role"])]
 
 
 def _made_status(request, entry, input_fresh) -> BindingStatus:
@@ -146,8 +141,6 @@ def _made_status(request, entry, input_fresh) -> BindingStatus:
     newer = now["version"] != then["version"]
     if any(differ(form.get(k), was.get(k)) for k in ("extent", "exact", "origin", "front")):  # layout reads them
         return stale("what the thing is fitted to changed")
-    if _other_words(request, told):
-        return stale("what the author said of it changed")
     if not same and (now["name"] != then["name"] or differ(now["parameters"], then["parameters"])):
         return stale("what its recipe is told changed")
     if differ([now["name"], now["parameters"], form], [then["name"], then["parameters"], was]):

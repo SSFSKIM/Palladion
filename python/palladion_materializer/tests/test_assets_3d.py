@@ -134,7 +134,7 @@ def test_what_the_author_changed_makes_it_stale_and_renewing_goes_step_by_step(e
     paid = len(env.calls())
     m.write_bytes(dump_bytes(manifest(*chain(prompt="an old nurse"))))
     got = outcomes(env.materialize(m, lock))["people/nurse"]
-    assert got["outcome"] == "stale" and "the author said" in got["message"] and len(env.calls()) == paid
+    assert got["outcome"] == "stale" and "people/nurse/picture" in got["message"] and len(env.calls()) == paid
     for _ in range(2):  # a second renewal finds the candidate of the first
         got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
         assert got["people/nurse/picture"]["outcome"] == "candidate"
@@ -312,7 +312,7 @@ def _run(env, m, lock, cast_doc, scene_doc):
     class Builder:
         def build(self):
             bound = LockDirectory(m.parent / "cast.lock")
-            need = [r["id"] for r in cast_doc["requests"] if r["kind"] == "speech" and r["id"] in scene_doc["uses"]
+            need = [r["id"] for r in (cast_doc or {"requests": []})["requests"] if r["kind"] == "speech" and r["id"] in scene_doc["uses"]
                     and not (bound.header_path.is_file() and bound.read_asset(r["id"]))]
             package = env.root / "s.pldn"
             package.write_bytes(b"")
@@ -364,6 +364,19 @@ def test_what_the_two_scopes_hold_is_compared_before_either_buys(env):
     del more["declared"]
     log = _run(env, m, m.parent / "second.lock", more, manifest(scene="second") | {"uses": ["gen/sky"]})
     assert log.code == "PROJECT_MISMATCH" and len(env.calls()) == paid
+
+
+def test_a_scene_with_nothing_of_its_own_still_keeps_the_projects_assets(env):
+    m, lock, cast = project(env)
+    doc = manifest(speech("voices/hello"), scene="cast") | {"declared": {"script": words("cast.py"), "by": "riemann"}}
+    assert _run(env, m, lock, doc, manifest() | {"uses": ["voices/hello"]}).ok
+    shutil.rmtree(lock)
+    env.remote_dir = env.root / "empty"
+    assert _run(env, m, lock, doc, manifest() | {"uses": ["voices/hello"]}).ok
+    blob = read_lock(cast).assets["voices/hello"]["blob"]
+    assert (env.remote_dir / "sha256" / blob[7:]).is_file()
+    log = _run(env, m, lock, None, manifest() | {"uses": ["voices/hello"]})
+    assert log.code == "PROJECT_MISMATCH" and "voices/hello" in log.stopped
 
 
 def test_a_scene_may_use_the_projects_chosen_picture_alone(env):
@@ -421,6 +434,63 @@ def test_a_step_that_becomes_an_asset_of_its_own_needs_a_name(env):
         assert outcomes(env.cli("approve", "--lock-dir", lock, "people/nurse/mesh", blob, "--by", "owner"))["people/nurse/mesh"]["outcome"] == "locked"
     assert read_lock(lock).assets["people/nurse/mesh"]["approval"]["by"] == "owner"
     assert outcomes(env.materialize(m, lock))["people/nurse/mesh"]["outcome"] == "locked" and len(env.calls()) == paid
+
+
+def test_a_fresh_clone_is_asked_for_a_name_and_buys_no_step_again(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    alone = chain()[1]
+    for k in ("for", "approve"):
+        del alone[k]
+    clone = Env(env.root / "clone")
+    clone.remote, clone.mock_dir = env.remote, env.mock_dir
+    m2, lock2 = clone.checkout("a", manifest(image("people/nurse/picture", prompt="a nurse"), alone))
+    shutil.copytree(lock, lock2)
+    paid = len(env.calls())
+    got = outcomes(clone.materialize(m2, lock2))["people/nurse/mesh"]
+    assert got["outcome"] == "candidate" and len(env.calls()) == paid
+    p = clone.cli("approve", "--lock-dir", lock2, "people/nurse/mesh", got["blob"], "--by", "owner")
+    assert outcomes(p)["people/nurse/mesh"]["outcome"] == "locked"
+
+
+def test_a_thing_made_elsewhere_whose_files_cannot_be_had_opens_no_step(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    paid, blob = len(env.calls()), read_lock(lock).assets["people/nurse"]["blob"]
+    for at in (env.home / "blobs/sha256" / blob[7:9] / blob[7:], env.remote_dir / "sha256" / blob[7:]):
+        at.unlink()
+    m2, lock2 = env.checkout("b", manifest(*chain(prompt="a nurse, evenly lit", said="a nurse", version=2)))
+    got = outcomes(env.materialize(m2, lock2))
+    assert list(got) == ["people/nurse"] and got["people/nurse"]["code"] == "LOCK_BLOB_MISSING" and len(env.calls()) == paid
+
+
+def test_other_words_for_the_same_request_change_nothing(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    m.write_bytes(dump_bytes(manifest(*chain(said="a nurse, as I said"))))
+    assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked"
+
+
+def test_an_input_of_another_source_is_compared_all_the_same(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    finished(env, m, lock)
+    new = chain()
+    new[2]["inputs"][0]["source"] = {"kind": "blob", "blob": BlobStore(env.home / "blobs").put_bytes(boxes_glb([Box("n", (0, 0, 0), (1, 1, 2))]))}
+    del new[0]["for"], new[1]["for"], new[1]["approve"]
+    m.write_bytes(dump_bytes(manifest(*new)))
+    assert outcomes(env.materialize(m, lock, "people/nurse"))["people/nurse"]["outcome"] == "stale"
+
+
+def test_a_blocked_step_is_approved_by_whoever_approves_it(env):
+    m, lock = env.checkout("a", manifest(*chain()))
+    env.materialize(m, lock)
+    approve(env, lock, "people/nurse/picture")
+    assert env.materialize(m, lock, "people/nurse/mesh", faults="approval:after-commit=kill").returncode == -9
+    shutil.move(lock, env.root / "aside")
+    env.cli("reconcile")
+    shutil.move(env.root / "aside", lock)
+    approve(env, lock, "people/nurse/mesh")
+    assert read_lock(lock).assets["people/nurse/mesh"]["approval"]["by"] == "owner"
 
 
 def test_approving_a_thing_twice_is_no_error(env):

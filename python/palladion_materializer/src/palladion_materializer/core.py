@@ -56,10 +56,11 @@ from .lockwrite import write_entry
 from .formats import capabilities as caps
 from .formats import files, made
 from .formats.jsonio import dump_bytes
-from .formats.lockfile import LockDirectory, lock_dir_for, named_blobs, pins_of, validate_entry
+from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, validate_entry
 from .formats.manifest import request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
 from .formats.status import LOCKED as S_LOCKED
+from .formats.status import PLACEHOLDER as S_PLACEHOLDER
 from .formats.status import REJECTED as S_REJECTED
 from .formats.status import STALE as S_STALE
 from .formats.status import BindingStatus, binding_status
@@ -840,6 +841,8 @@ class Materializer:
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
         if st.status in S_REJECTED:
             return Outcome(rid, "rejected", st.status, st.reason)
+        if st.entry is not None and st.status == S_PLACEHOLDER and not regenerate:  # bound as a step; it is here, and paid for
+            return Outcome(rid, "candidate", blob=st.entry["blob"], tier=st.entry.get("tier"), message=st.reason + "; no call")
         if kind == "speech":
             if st.status == S_LOCKED and not regenerate:
                 return Outcome(rid, "locked", blob=st.entry["blob"], tier="final")
@@ -1024,6 +1027,14 @@ class Materializer:
                 if kinds is not None and made.KIND not in kinds:  # asked for other kinds alone: it stands all the same
                     out[rid] = self._outcome(row)
                     continue
+                found = {"blob": row.blob, "size": row.size, "media": row.media, "approval": {"blob": row.blob}}
+                self._hydrate_entry(found)
+                try:
+                    honour_entry(found, self.store)
+                except MaterializerError as e:
+                    out[rid] = report.add(Outcome(rid, "rejected", e.code, f"made elsewhere, and its files can't be had now: {e.message}",
+                                                  attempt=row.client_request_id, blob=row.blob))
+                    continue
                 o = (self._adopt(row, lock, st.base) if row.state == L.LOCKED else
                      self._outcome(row, "a candidate awaits approval; no call (--renew for another)"))
             out[rid] = o
@@ -1061,9 +1072,8 @@ class Materializer:
             if row.approval is not None and row.approval["by"] == ON_DELIVERY:
                 continue
             entry = self._entry(row, row.approval or {"by": "nobody yet", "at": row.delivered_at, "blob": row.blob})
-            if not self.readonly:
-                self._hydrate_entry(entry)
-            if binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh).status == S_LOCKED:
+            # Whether its files can be had now is another question: one that can't is no reason to buy its steps again.
+            if binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh, here=False).status == S_LOCKED:
                 return row
         return None
 
@@ -1228,9 +1238,9 @@ class Materializer:
         """Approve a delivered candidate by its hash and write its entry into the named checkout."""
         self.walk()
         lock = LockDirectory(lock_dir)
-        held, _ = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
+        held, digest = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
         if held is not None and held["blob"] == blob and held["approval"]["by"] == ON_DELIVERY:
-            return self._name(asset, blob, by, lock)
+            return self._name(asset, held, digest, by, lock)
         row = self._attempt_with_blob(asset, blob, lock, (L.SUPERSEDED, L.LOCKED, L.DELIVERED))
         self.scope(row.project, row.scene, lock_dir)
         current, base = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
@@ -1238,7 +1248,11 @@ class Materializer:
             if current is not None and current["blob"] == blob:
                 return Outcome(asset, "locked", tier=row.tier, attempt=row.client_request_id, blob=blob)
             o = self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene), base)
-            return self._name(asset, blob, by, lock) if o.outcome == "adopted" and row.approval["by"] == ON_DELIVERY else o
+            if o.outcome == "adopted" and row.approval["by"] == ON_DELIVERY:
+                held, digest = lock.snapshot_asset(asset)
+                if held is not None and held["blob"] == blob and held["approval"]["by"] == ON_DELIVERY:
+                    return self._name(asset, held, digest, by, lock)
+            return o
         claimed = self.ledger.claim(row.id, self._journal_complete)
         if claimed is None:
             return self._outcome(row, "another process holds this attempt; try again")
@@ -1249,6 +1263,8 @@ class Materializer:
             # The journaling transaction checks the attempt is still DELIVERED and held here
             # (a rejection or another approval may have landed since the lookup); nothing is
             # written before it.
+            if claimed.approval is not None and claimed.approval["by"] == ON_DELIVERY:  # a policy's write that was blocked
+                claimed = self.ledger.update(row.id, approval=None)
             approval = claimed.approval or {"by": by, "at": L.now(), "blob": blob}
             note = self._intend_lock(claimed, Path(lock_dir), base, approval, create=True)
         except L.StateConflict as e:
@@ -1260,11 +1276,12 @@ class Materializer:
             return self._adopt(now, LockDirectory.create(lock_dir, row.project, row.scene), base)
         return self._outcome(now, note)
 
-    def _name(self, asset: str, blob: str, by: str, lock: LockDirectory) -> Outcome:
-        """A person's approval of what a policy had bound as a step's result: the entry stays, its approval is theirs."""
+    def _name(self, asset: str, entry: dict, base: str | None, by: str, lock: LockDirectory) -> Outcome:
+        """A person's approval of what a policy had bound as a step's result: ``entry``, as it was read with ``base``,
+        stays, and its approval is theirs."""
+        blob = entry["blob"]
         header = lock.header()
         self.scope(header["project"], header["scene"], lock.path)
-        entry, base = lock.snapshot_asset(asset)
         data = dump_bytes(validate_entry(dict(entry, approval={"by": by, "at": L.now(), "blob": blob})))
         wid = self.ledger.intend("accept", header["project"], header["scene"], asset, str(lock.path.resolve()), data, sha256_id(data), base)
         note = self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
@@ -1491,8 +1508,6 @@ class Materializer:
 
     def lock_verify(self, lock_dir: str | os.PathLike[str]) -> list[dict]:
         """Honour every entry with its digest checked; hydrates missing blobs first when a remote is configured."""
-        from .formats.lockfile import honour_entry
-
         lock = LockDirectory(lock_dir).load()
         results = []
         items = (

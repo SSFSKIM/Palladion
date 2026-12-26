@@ -180,6 +180,17 @@ class Conditioner:
         for item in inputs_of(request):
             role, kind = item["role"], item["source"]["kind"]
             record = {}  # a render pin's record of its frame (C6-D7): the descriptor as given, the index
+            if model_caps.as_is and kind != "render":  # the file as it is, from one reading of the entry it comes from
+                pin = {"role": role, "kind": kind, "key": item["source"].get("blob"), "blob": item["source"].get("blob")}
+                if kind == "asset":
+                    entry = self._bound(item["source"], lock, item.get("want") or caps.role_takes(role))
+                    pin.update(key=entry["blob"], blob=entry["blob"])
+                    if files.is_list(entry["media"]):
+                        pin["container"] = files.CONTAINER
+                elif persist:
+                    self._local(pin["blob"])
+                pins.append(pin)
+                continue
             if kind == "render":
                 row = self.frame_row(item, size)
                 key = row["render_key"]
@@ -188,13 +199,6 @@ class Conditioner:
                     record["index"] = row["index"]
             else:
                 key = self.current_key(item, None, lock)
-            if model_caps.as_is and kind != "render":  # the file as it is
-                if persist:
-                    self._local(key)
-                src = item["source"]
-                several = src["kind"] == "asset" and files.is_list(self._bound(src, lock, None)["media"])
-                pins.append({"role": role, "kind": kind, "key": key, "blob": key, **({"container": files.CONTAINER} if several else {})})
-                continue
             if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
                 if persist:
                     self._local(key)

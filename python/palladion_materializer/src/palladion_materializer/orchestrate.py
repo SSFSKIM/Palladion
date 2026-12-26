@@ -42,6 +42,7 @@ from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
 from .formats.manifest import KINDS, sha256_id, under, validate_manifest
 from .formats.jsonio import canonical_bytes
+from .formats.made import sources
 from .formats.lockfile import lock_dir_for
 from .formats.project import assets_script, project_of_directory
 
@@ -64,14 +65,21 @@ class _Shared:
 
     @classmethod
     def of(cls, b: Build, m: Materializer, lock_dir: str | os.PathLike[str]) -> "_Shared | None":
-        if b.project_manifest is None or b.manifest is None:
+        if b.manifest is None:
             return None
+        # What the scene shows of the project's, and what its own requests are made from.
+        uses = {*b.manifest.get("uses", ()), *(i["source"]["id"] for r in b.manifest["requests"] for i in sources(r) if "scope" in i["source"])}
+        if b.project_manifest is None:
+            if not uses:
+                return None
+            raise MaterializerError(PROJECT_MISMATCH, f"{', '.join(sorted(uses))}: of the project, and the build left no "
+                                    "project-requests.json that declares it", ids=tuple(sorted(uses)))
         manifest = validate_manifest(b.project_manifest, m.capabilities)
         own = assets_script(project_of_directory(Path(os.path.realpath(lock_dir)).parent).root)
         if own is None or own.stem != manifest["scene"]:
             raise MaterializerError(PROJECT_MISMATCH, f"the build declares assets of the project in {manifest['scene']}.py, and "
                                     f"palladion.json names {own.name if own else 'no script of its assets'}")
-        return cls(manifest, b.manifest, list(b.manifest.get("uses", ())), lock_dir_for(own), Path(lock_dir), m)
+        return cls(manifest, b.manifest, sorted(uses), lock_dir_for(own), Path(lock_dir), m)
 
     def check(self) -> None:
         """Before anything is spent in either scope: no id is both's, and the script says the same to every scene."""
@@ -296,11 +304,10 @@ def run(
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
     # A clone builds from the lock: the remote holds what it names (C6-D7). No lock names nothing.
-    if materializer.remote is not None and lock.header_path.is_file():
+    held = [d for d in (lock.path, *([shared.lock_dir] if shared is not None else [])) if LockDirectory(d).header_path.is_file()]
+    if materializer.remote is not None and held:
         try:
-            pushed = materializer.lock_push(lock_dir)
-            if shared is not None and LockDirectory(shared.lock_dir).header_path.is_file():
-                pushed = sorted({*pushed, *materializer.lock_push(shared.lock_dir)})
+            pushed = sorted({i for d in held for i in materializer.lock_push(d)})
         except MaterializerError as e:  # LOCK_BLOB_MISSING: a blob in neither the store nor the remote
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
