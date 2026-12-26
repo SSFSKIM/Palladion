@@ -216,7 +216,7 @@ std::int64_t finish_time(const ir::Container& package, const eval::SceneEvaluato
 BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter, int width, int height,
                                 const UnderFinish& finish, double tolerance_codes, const std::uint8_t* only, int threads) {
   if (const std::string fault = shutter.fault(); !fault.empty()) throw Refused(fault);
-  Before b = before_the_camera(package, evaluator, frame, shutter, width, height, true);
+  Before b = before_the_camera(package, evaluator, frame, shutter, width, height, true, finish.at_rest);
   if (!b.in_world) return before_finish(std::move(b.flat), std::move(b.fixed), width, height, finish, tolerance_codes, only, threads);
   // What lies on the layers by itself is a picture that nothing has to be drawn behind.
   OverlayOptions options;
@@ -263,7 +263,7 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
   if (instants.empty()) throw Refused("a frame of no instant");
   std::vector<Picture> under, over;
   for (std::int64_t t : instants) {
-    Parted p = parted_picture(package, evaluator, evaluator.evaluate(t), width, height);
+    Parted p = parted_picture(package, evaluator, evaluator.evaluate(t), width, height, finish.at_rest);
     under.push_back(std::move(p.under)), over.push_back(std::move(p.over));
   }
   return before_finish(std::move(under), std::move(over), width, height, finish, tolerance_codes, only, threads);

@@ -3,6 +3,7 @@
 Run by ctest (pld_exact_frame_python); PLD_IR and PLD_EXACT_FRAME name the tools."""
 
 import functools
+import itertools
 import json
 import math
 import os
@@ -1179,6 +1180,32 @@ def test_a_frame_without_3d_on_pq(tmp_path):
     seen, record, _ = without_3d(tmp_path, size, [box((1.0, 0.6, 0.2), (-4, 0), "a"), caption], options=options, exposure=1)
     assert record is not None, seen.stderr
     assert np.allclose(seen[36, 28], finished([((.2, .6, .4), where(-4, 0))], {}, size, pq=True)[36, 28], atol=1e-4)
+
+
+def test_a_caption_over_what_is_above_white(tmp_path):
+    # In a frame with a finish it lies over what has been bent; in one without, a finish that is at rest there among them, on the light as it was, and what is still above white bends.
+    size, lamp = (32, 18), float(encoded(4.0))
+    later = lambda scene: [scene.camera.animate(run_time=1).set(exposure=1)]
+    for pq, distance, words, play in itertools.product((False, True), (None, 20), ({}, dict(exposure=1e-6)), (None, later)):
+        if distance is None and not words and not play:
+            continue  # it ends at white by itself
+        for cover in (.5, .1):
+            shows = square((1.0, 1.0, 1.0), key="lamp").set_brightness(4.0)
+            if distance:
+                shows.at_distance(distance)
+            seen, record, error = without_3d(tmp_path, size, [shows, square((0.0, 0.0, 0.0), cover, key="caption").fix_in_frame()], options=("--output", "pq") if pq else (), play=play, **words)
+            assert record is not None, seen.stderr
+            bent = tmp_path / "out" / "bent.f32"  # what a screen shows, where the picture itself goes on above white
+            if bent.exists():
+                seen = np.fromfile(bent, "f4").reshape(-1, size[0], 3)
+                bent.unlink()
+            light = lambda code: ((code + .055) / 1.055) ** 2.4 * np.ones((1, 1, 3))
+            if words:
+                below = light(np.minimum(finish_alone(light(lamp), pq), encoded(1000 / 203) if pq else 1))
+                expected = encoded(light((1 - cover) * encoded(below)))
+            else:
+                expected = finish_alone(light((1 - cover) * lamp), pq)
+            assert np.allclose(seen[9, 16], expected, atol=1e-3), (pq, distance, words, play, cover, seen[9, 16], expected)
 
 
 def test_the_finish_over_layers_in_the_world(tmp_path):
