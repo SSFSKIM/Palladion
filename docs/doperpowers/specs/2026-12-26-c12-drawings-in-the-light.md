@@ -54,6 +54,16 @@ It opens more than cards: the lamp that carries a picture which C5 asks for (a w
 - *C2, C5:* the author's words: that a card is lit, a material on it, how much light comes through or is sent; a drawing as a mesh's paint.
 - *C9:* a sheet's one picture lit once is drawn by the exact renderer already; the drawing on a mesh, the light through and the sent light are not.
 
+## The question to the lamps, as agreed
+
+With `3d-light` and its agent for scattered places, 2026-12-26; their kernel, being tried.
+
+- *A table of places:* place, normal, the footprint's two sides, the thing's number, the moment (or the whole shutter), which sides are asked.
+- *A list of entries:* a place's number and a part. A lamp part names a node of up to three lamps with a mask, whose shares come back in one word; the light from all round is a part of its own. Mirrored light is another question.
+- *Cells come in whole groups of 8 x 8,* row by row, those not wanted marked, and each group names those to its left and right, above and below. A place asks 2 rays and takes 16 to 32 from its neighbours along both sides of its footprint, each as far as that side's length allows. Without neighbours it would need 16 of its own, which it asks only where they disagree.
+- *Back,* never summed: each lamp's share; for the light from all round, the few numbers by direction that the view keeps. A lamp's middle direction, for drawings with normals, costs two more numbers through the filter and is timed as an addition.
+- *First time:* 483,000 pairs of place and lamp, in the hardest parts of a view, 2.5 ms on an L4. What this page expects at 1080p: 40,000 to 130,000 places in a usual shot, 390,000 for twelve cutouts, more only for full-size see-through sheets over one another; one lamp to four; eight moments for about 5% of the cells.
+
 ## How it is judged
 
 Reference samples, each against the exact renderer and looked at enlarged and in motion: a paper theatre of 12 layers with a lamp that passes between them; one drawn figure walking through the shadow of a column, sharp and blurred; a drawing on a cylinder seen from near and at a glancing angle; a sign in a dark room; and a drawn figure beside a modelled one in the same light from the side, shown to eyes that aren't told what is asked: does the drawn one belong?
