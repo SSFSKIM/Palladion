@@ -114,6 +114,10 @@ Places contribution(View view, uint2 xy) {
     return p;
 }
 
+Parts wholeOf(View view, uint2 xy) {
+    const float4 s = view.s.Load(int3(xy, 0));
+    return placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w);
+}
 // The same of a one-step exposure for a kernel that looks at the places one by one: its light as one, and where it keeps its samples.
 Mean stepMean(View view, uint2 xy, float4 shares, out StoredPlaces stored) {
     stored.samples = view.samples;
@@ -121,10 +125,13 @@ Mean stepMean(View view, uint2 xy, float4 shares, out StoredPlaces stored) {
     const uint edge = view.edge.Load(int3(xy, 0));
     if (edge - 1u < view.records) {
         stored.samples = view.samples + 4u * (edge - 1u);
-        return meanOf(stored, shares, 1.0);
+        float3 gap;
+        if (!gapOf(stored.samples, gap) || any(shares != 0.25)) return meanOf(stored, shares, 1.0);
+        Parts p = wholeOf(view, xy);
+        p.ow.xyz += gap;
+        return onlyOf(p);
     }
-    const float4 s = view.s.Load(int3(xy, 0));
-    return onlyOf(placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w));
+    return onlyOf(wholeOf(view, xy));
 }
 // The picture of a one-step exposure at a pixel, from its view and its overlay record (zeros where it has none).
 float3 oneStep(View view, uint2 xy, uint4 overlay) {

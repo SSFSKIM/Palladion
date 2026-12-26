@@ -8,9 +8,22 @@ import palladion.gpu.bump;
 #define SHADED g.shaded
 #include "shade.slang"
 uint shownLook() { return g.frame->look; }
+float exposureOfLook() { return g.frame->exposure; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "edges.slang"
+
+// Whether the samples' values from the least to the greatest differ by more than a share.
+bool differ(float4 ow[2], float4 light[2], float share) { return !(all(ow[1] - ow[0] <= share * ow[1]) && all(light[1] - light[0] <= share * light[1])); }
+// Beside a pixel's samples what it shows besides the picture of its mean light, so that nobody after this looks at them one by one again
+// (regions/place_picture.slang). Where one of them has a C of its own there is no room.
+void keepGap(uint edge, float3 gap) {
+    uint* w = g.store + 16u * (edge - 1u) + 3u;
+    const uint4 last = uint4(w[0], w[4], w[8], w[12]);
+    if (any(last >> 16u != 0u)) return;
+    const uint4 with = last | gapWords(gap);
+    w[0] = with.x, w[4] = with.y, w[8] = with.z, w[12] = with.w;
+}
 
 // A pixel whose samples differ at all has a record of them.
 groupshared uint groupApart[2];
@@ -22,26 +35,28 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     const int2 p = int2(t.xy);
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
     if (edge != 0u) {
-        uint4 w[4];
         float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-            w[s] = recordWords(edge, s);
-            const Parts p4 = partsOfWords(w[s]);
+            const Parts p4 = partsOfWords(recordWords(edge, s));
             ow[0] = min(ow[0], p4.ow), ow[1] = max(ow[1], p4.ow), light[0] = min(light[0], p4.s), light[1] = max(light[1], p4.s);
         }
         // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
         // changes by a share of itself changes by about half of that here.
-        const float share = g.frame->apart / 200.0;
-        if (!(all(ow[1] - ow[0] <= share * ow[1]) && all(light[1] - light[0] <= share * light[1]))) {
-            float3 lo = 1e9, hi = -1e9;
-            for (uint s = 0; s < 4; ++s) {
-                uint4 its = w[0];
-                [ForceUnroll] for (uint j = 1; j < 4; ++j) if (j == s) its = w[j];
-                const float3 lab = shownLab(partsOfWords(its));
-                lo = min(lo, lab), hi = max(hi, lab);
+        const bool apart = differ(ow, light, g.frame->apart / 200.0), sent = any(light[1] > 0.0) && differ(ow, light, 1.0 / 256.0);
+        float3 lo = 1e9, hi = -1e9, gap = 0.0;
+        // The four places, and the pixel as one light, by one copy of the look.
+        [loop] for (uint s = 0; s < (sent ? 5u : apart ? 4u : 0u); ++s) {
+            const float3 picture = placePicture(s < 4u ? partsOfWords(recordWords(edge, s)) : partsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0))), 1.0);
+            if (s == 4u) {
+                gap -= picture;
+                break;
             }
-            if (distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+            gap += 0.25 * picture;
+            const float3 lab = shownLab(picture);
+            lo = min(lo, lab), hi = max(hi, lab);
         }
+        if (distance(lo, hi) > g.frame->apart && apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+        if (any(light[1] > 0.0)) keepGap(edge, gap);
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = tilesOf();

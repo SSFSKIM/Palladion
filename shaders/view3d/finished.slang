@@ -1,16 +1,21 @@
 // What a pixel's samples show, from what a view has stored of them: for the passes that look at a picture after its light
 // (edges_pick.slang, edges_store.slang). The stored form and what it comes to on the screen are place_picture.slang's.
 //
-// The includer has `uint shownLook()`, a view transform's number as the composite has it, 1 its own curve, and its tables as
-// ocioTableAt.
+// The includer has `uint shownLook()`, a view transform's number as the composite has it, 1 its own curve, its tables as
+// ocioTableAt, and `float exposureOfLook()`, the finish's exposure.
 #pragma once
 #include "views.slang"
 float shownDecode(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 float shownReinhard(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
-float3 toneMap(float3 x) {
-    if (shownLook() == 1u) return float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
-    const float3 e = ocioViewTransform(shownLook(), x);
-    return float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
+float3 toneMap(float3 x) {  // regions/compose_step.slang's
+    x *= exposureOfLook();
+    float3 e;
+    if (shownLook() == 1u) e = float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
+    else {
+        e = ocioViewTransform(shownLook(), x);
+        e = float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
+    }
+    return e / exposureOfLook();
 }
 float exposureOfLook() { return 1.0; }  // toneMap has none either
 #include "place_picture.slang"
@@ -21,9 +26,12 @@ Parts partsOfWords(uint4 w) {
     return placeWith(float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), last.x), last.y);
 }
 
-// The colour that a viewer sees, in OKLab times 100, where a distance of 2 can just be seen.
-float3 shownLab(Parts p) {
-    const float3 c = saturate(placePicture(p, 1.0));
+// A pixel's as one, from what the view's two textures have of it: the fourth of `s` is -C where a sample keeps one (resolve_pixel.slang).
+Parts partsOfPixel(float4 ow, float4 s) { return placeWith(ow, s.xyz, -s.w); }
+
+// The colour that a viewer sees of a picture, in OKLab times 100, where a distance of 2 can just be seen.
+float3 shownLab(float3 picture) {
+    const float3 c = saturate(picture * exposureOfLook());
     const float3 m = pow(float3(dot(c, float3(0.4122214708, 0.5363325363, 0.0514459929)), dot(c, float3(0.2119034982, 0.6806995451, 0.1073969566)),
                                 dot(c, float3(0.0883024619, 0.2817188376, 0.6299787005))), 1.0 / 3.0);
     return 100.0 * float3(dot(m, float3(0.2104542553, 0.7936177850, -0.0040720468)), dot(m, float3(1.9779984951, -2.4285922050, 0.4505937099)),
