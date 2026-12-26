@@ -134,8 +134,8 @@ constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 // before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
 // one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
 // before one; and one that moves behind a still pane.
-class GlowGpu : public testing::TestWithParam<bool> {};
-INSTANTIATE_TEST_SUITE_P(Views, GlowGpu, testing::Bool(), [](const auto& i) { return i.param ? "One" : "Two"; });
+class GlowGpu : public ::testing::TestWithParam<bool> {};
+INSTANTIATE_TEST_SUITE_P(Views, GlowGpu, ::testing::Bool(), [](const auto& i) { return i.param ? "One" : "Two"; });
 TEST_P(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
