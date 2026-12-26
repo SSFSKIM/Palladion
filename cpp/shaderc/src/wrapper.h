@@ -95,6 +95,18 @@ struct Block {
 };
 Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point = kDataTexel);
 
+/// Of a field that is an array, what its row in the messages does not tell: a matrix's rows and an array's entries are one
+/// count there.
+struct Table {
+  std::uint32_t entries = 0, rows = 1;  // 0: no array; and the rows of each entry, a matrix's
+  bool in_place = false;                // in the code that is shipped the field is a type of tables.slang, not an array
+};
+/// An array of no more entries is given entry by entry, and what the checker knows of each it knows by itself. Of a longer one
+/// that is what the compiler's time went to: 240 rows took it 20 s, and it takes 0.1 s to give them at once.
+constexpr std::uint32_t kFewEntries = 8;
+/// That type for a field, or nothing where there is none.
+std::string table_type(const wire::FieldT& field, const Table& table);
+
 struct Kernel {
   Point point;
   Format format;  // a DataTexel's
@@ -110,25 +122,26 @@ const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";
 
 /// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
-std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+/// `tables` has a row for each field.
+std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
 /// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
-std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables, bool far);
 /// Of a Matter, the one that asks it at a place, which is examined. It stores MatterSaid.
-std::string matter_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
+std::string matter_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 enum MatterSaid : std::uint32_t { kSaidWay };  // a float: the least of its way
 /// And of the kernels that are compiled with it those that ask it, each with a wrapper of its own, by its place here (Compile.asks):
 /// whoever gets below a skin in a way of its own is another. `fields` are those of Params and those of kInsideFields that the type
 /// looks at.
 struct Asker {
   const char* kernel;
-  std::string (*wrapper)(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
+  std::string (*wrapper)(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 };
 /// A face: where a body is cut open, or a surface that was carved out of it. Lit as a surface's material, in the same layout.
-std::string matter_face(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
+std::string matter_face(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 constexpr Asker kAskers[] = {{"matter_face.v1", matter_face}};
 enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
-std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
+std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 
 }  // namespace palladion::shaderc

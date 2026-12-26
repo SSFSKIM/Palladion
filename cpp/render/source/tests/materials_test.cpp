@@ -138,6 +138,25 @@ struct Marks : ILitAtPlace {
         return shown(still ? float3(sun.arrives.value, 0.1 + 0.8 * random(1u, 0, cell), 0.1 + 0.8 * random(1u, 1, cell)) : float3(1.0, 0.0, 1.0));
     }
 };
+// The same, whose numbers are in a row of a long table; which row, a texture of numbers says.
+struct MarksOfTables : ILitAtPlace {
+    struct Params { float4 rows[240]; Tex2D which; float salt; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static float4 row(Params p, float3 own) { return p.rows[int(p.which.Load(int3(17, 2, 0)).x) + (int(floor(own.x * 8.0)) & 3)]; }
+    static LightPlace place(Params p, PlacePoint at) {
+        const float4 e = row(p, at.own);
+        LightPlace o;
+        o.own = float3((floor(at.own.xy / e.x) + 0.5) * e.x, 0.0), o.normal = float3(0.0, 0.0, 1.0), o.clear = e.z;
+        return o;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float4 e = row(p, at.own);
+        Marks.Params of;
+        of.size = e.x, of.least = e.y, of.salt = p.salt;
+        return Marks::eval(of, at, light);
+    }
+};
 struct Glows : IPaintedSurface {
     struct Params { float3 light; };
     static const uint reads = 0u;
@@ -606,11 +625,23 @@ U in_soft_shadow(eval::test::Package& s, std::vector<double> at) {
   s.base(over, P::Translation, constant(at)), s.base(over, P::Scale, constant({0.35, 0.35, 0.35}));
   return sun;
 }
+/// The two tables of a shader `OfTables`: four rows of the 240 hold `row`, and one texel of the other, 37 by 5, says where they are.
+void tables(eval::test::Package& s, U shader, const std::vector<double>& row) {
+  constexpr U kFirst = 206;
+  for (U k = 0; k < 240; ++k) s.shader_value(shader, "rows", k >= kFirst && k < kFirst + 4 ? row : std::vector<double>{0.7, 0.9, 5, 3}, k);
+  std::vector<float> which(37 * 5, 3);
+  which[2 * 37 + 17] = float(kFirst);
+  const U grid = s.grid({eval::test::axis(37, 0, 1), eval::test::axis(5, 0, 1)});
+  s.grid_column(grid, "numbers", 1, eval::test::column_data(which));
+  s.shader_grid(shader, "which", grid, 0);
+}
 void of_marks(eval::test::Package& s, U sun, std::initializer_list<U> nodes, double size, const std::string& type = "Marks") {
   for (const U n : nodes) {
     const U shader = s.shader(At::PaintedSurface, type, kLook);
     s.shader_of(shader).lamps = {sun};
-    s.shader_value(shader, "size", {size}), s.shader_value(shader, "least", {0.2}), s.shader_value(shader, "salt", {double(n)});
+    s.shader_value(shader, "salt", {double(n)});
+    if (type == "MarksOfTables") tables(s, shader, {size, 0.2, 0.3, 0});
+    else s.shader_value(shader, "size", {size}), s.shader_value(shader, "least", {0.2});
     s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
     s.pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
   }
@@ -955,6 +986,14 @@ TEST_F(Materials, AMarkHasOneLightFromEdgeToEdge) {
   }
 }
 
+TEST_F(Materials, WhereLightIsAskedMayComeFromTables) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no shadows without rays";
+  Pictures numbers, rows;
+  for (const bool of_tables : {false, true})
+    ASSERT_NO_FATAL_FAILURE(draw({.more = [&](eval::test::Package& s, U hills, U card) { of_marks(s, in_soft_shadow(s, {-1.15, -0.8, 1.6}), {hills, card}, 0.25, of_tables ? "MarksOfTables" : "Marks"); }}, of_tables ? rows : numbers));
+  expect_alike(numbers, rows);
+}
+
 TEST_F(Materials, ManyLayersOverAPixelAreEachFound) {
   // Forty panes over one another, half of them of the engine's own look: as many answers as fragments, each at its own depth.
   const auto stack = [](bool worn) {
@@ -1015,6 +1054,17 @@ struct Mist : IAlongRay {
         return Along(p.ink * (1.0 - left), left);
     }
 };
+struct MistOfTables : IAlongRay {  // the march, whose numbers are in a row of a long table; which row, a texture of numbers says
+    struct Params { float4 rows[240]; Tex2D which; float cut; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBox(float3(-9.0, -9.0, p.cut), 9.0), 64);
+        for (int i = 0; i < 64 && m.goes; ++i) {
+            const float4 e = p.rows[int(p.which.Load(int3(17, 2, 0)).x) + (i & 3)];
+            m.add(e.xyz * e.w, e.w);
+        }
+        return m.along;
+    }
+};
 struct Glow : IAlongRay {  // the engine's Ball of light alone
     struct Params { float3 ink; };
     static Along eval(Params p, Ray ray, uint seed) {
@@ -1047,11 +1097,13 @@ struct Gas {
   std::vector<double> at{0, 0, 0};
   bool shown = false;
   float detail = 1;
+  std::function<void(eval::test::Package&, U shader)> more = {};
 };
 auto with(const Gas& g) {
   return [=](eval::test::Package& s, U, U) {
     const U n = s.density(schema::DensityKind::Shader, true), of = s.shader(At::AlongRay, g.type, kSpace);
     for (const auto& [name, value] : g.values) s.shader_value(of, name, value);
+    if (g.more) g.more(s, of);
     schema::DensityT& d = *s.pkg->composition->nodes[n]->kind.AsDensity();
     d.shader = of, d.detail = g.detail, d.low = std::make_unique<schema::Vec3>(-1, -1, -1), d.high = std::make_unique<schema::Vec3>(1, 1, 1);
     s.base(n, P::Translation, constant(g.at)), s.base(n, P::Scale, constant({g.size, g.size, g.size}));
@@ -1092,6 +1144,18 @@ TEST_F(Materials, AMarchIsTheFormulaRoundWhatStandsInIt) {
     EXPECT_LE(most, 3) << many << " channels by more than one code";
     EXPECT_GT(apart(plain.at(0), a.at(0)).second, 3000u);
   }
+}
+
+TEST_F(Materials, WhatDrawsInSpaceMayReadTables) {
+  Gas of = mist(true, {-1.2, 0.1, 0.3});
+  Pictures plain, numbers, rows;
+  ASSERT_NO_FATAL_FAILURE(draw({}, plain));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(of)}, numbers));
+  of.type = "MistOfTables", of.values = {{"cut", {-9}}};
+  of.more = [](eval::test::Package& s, U shader) { tables(s, shader, {0.8, 0.5, 0.2, 1.1}); };
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(of)}, rows));
+  expect_alike(numbers, rows);
+  EXPECT_GT(apart(plain.at(0), rows.at(0)).second, 3000u);
 }
 
 TEST_F(Materials, WhatIsMadeOfMarchesIsPlacedAsTheyWent) {

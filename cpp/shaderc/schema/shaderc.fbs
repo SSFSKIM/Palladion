@@ -74,6 +74,20 @@ table CheckTexture {
   height:uint;
   least:[float];
   greatest:[float];
+  /// Of a texture that is a table of the scene's own numbers: which of the question's tables, counted from 1.
+  table:uint;
+}
+/// `parts` numbers to a texel, texel after texel, of `deep` whole rows from each of `bands` on, one band after another: all of
+/// them, or of a longer table than is worth sending some that lie together, as numbers beside one another belong together. A try
+/// that reads another row says nothing about the shader.
+table CheckTable {
+  width:uint;
+  height:uint;
+  parts:ubyte;
+  single:bool;      // of 32 bits
+  numbers:[float];
+  bands:[uint];     // rows, ascending, 0 the first
+  deep:uint;
 }
 table CheckSampler { smooth:bool = true; wrap_u:ubyte; wrap_v:ubyte; }
 table Check {
@@ -96,6 +110,7 @@ table Check {
   examined_place:[ubyte];   // Compiled's
   box:[float];              // of something in space, or of the bodies that a Matter is in, in its own space: its least three
                             // coordinates and its greatest; none: everywhere
+  tables:[CheckTable];
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 
