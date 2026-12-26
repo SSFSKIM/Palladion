@@ -1,13 +1,15 @@
-"""Cases where the animation must see the aligned family, not the old path."""
+"""What a change of shape takes and leaves of an object that is not whole, still or as it was made."""
 
+import numpy as np
 import pytest
 
 import palladion as P
-from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import using_measure_provider
-from palladion.morph import Transform
-from palladion.timeline.tests.wiremodel import Model
+
+from . import golden, morph_golden
+from .test_transform_owned_build import _run
+from .test_transform_typeset_build import daemon, release  # noqa: F401
 
 
 def _scene(source, *items):
@@ -17,112 +19,116 @@ def _scene(source, *items):
     return scene
 
 
-def test_counted_defaults_are_refused_only_when_the_value_changes():
-    def write(n, **kwargs):
-        a = P.Circle()
-        b = P.VGroup(*(P.Square() for _ in range(n)))
-        return _scene(a, Transform(a, b, key="grow"), P.Write(a, **kwargs)).to_wire()
-
-    # Three members still give a one-second write and 0.2 lag.
-    assert write(3)
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*run_time=2.*lag_ratio=0.2"):
-        write(15)
-    model = Model(write(15, run_time=2, lag_ratio=0.2))
-    for i in range(15):
-        assert model.clips(model.node(f"grow.morph.{i}"), fb.PropertyId.TrimEnd)
-
-
-def test_a_glyph_moved_under_a_target_is_not_hidden_by_its_owner():
-    from palladion.tex.tests.conftest import FakeStructures
-
-    with using_measure_provider(FakeStructures()):
-        for order in (P.Parallel, P.Sequential):
-            a, b = P.VGroup(P.Circle(), P.Square()), P.MathTex("a", "b")
-            scene = _scene(a, order(b[0].animate.shift(P.RIGHT), Transform(a, b)))
-            if order is P.Parallel:
-                with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_MOVES.*Sequential"):
-                    scene.to_wire()
-            else:
-                scene.to_wire()
+def test_a_write_after_a_transform_draws_all_the_object_looks_like(pld_ir, tmp_path):
+    """The circle is still one member, whatever it looks like: a write of one member's length and lag, and the
+    squares that belong to it are drawn with it."""
+    a, b = P.Circle(), P.VGroup(*(P.Square().shift(3 * i * P.RIGHT) for i in range(15)))
+    change, write = P.Transform(a, b, run_time=1 / 30), P.Write(a, key="w")
+    ev = golden.Evaluated(pld_ir, _scene(a, change, write, P.Wait(1 / 30)), tmp_path)
+    nodes = golden.drawers(change)
+    assert len(nodes) == 15 and ev.spans["w"] == (1, 31)
+    for f in range(2, 32):
+        first = ev.points(a.node, f)
+        for i, n in enumerate(nodes):
+            np.testing.assert_allclose(ev.points(n, f), first + 3 * i * np.asarray(P.RIGHT), atol=golden.TOL)
+            assert ev.style(n, f).tolist() == ev.style(a.node, f).tolist()
+    assert golden.drawn_apart(golden.drawn_curves(ev.points(a.node, 31), 1e-9),
+                              np.asarray(b[0].points).reshape(-1, 4, 3), golden.TOL) <= golden.TOL
 
 
-def test_a_raw_clip_is_not_proved_ordered_by_the_absence_of_a_writer():
-    a, b = P.Square(), P.Circle()
-    scene = _scene(a, Transform(a, b))
-    b.node.tween("translation", to=(1, 0, 0), during=scene.core.beat(1))
-    with pytest.raises(NotImplementedError, match="TRANSFORM_TARGET_CLIP.*Sequential"):
-        scene.to_wire()
-    a, b = P.Square(), P.Circle()
-    _scene(a, b.animate.shift(P.RIGHT), Transform(a, b)).to_wire()
+@pytest.mark.parametrize("trimmed", ["as made", "by a play"])
+def test_a_trimmed_target_gives_what_it_draws(trimmed, pld_ir, tmp_path):
+    """Half a triangle, repeated or not: the object ends as what is seen of the target."""
+    b, one, two = P.Triangle(key="b"), P.Square(key="one"), P.VGroup(P.Square(key="two"), P.Circle())
+    scene = P.Scene(fps=30)
+    scene.add(b, one, two)
+    if trimmed == "as made":
+        b.node.trim_end = 0.5
+        scene.play(P.Wait(1 / 30))
+    else:
+        scene.play(P.Create(b, rate_func=lambda t: t / 2, run_time=1 / 30))
+    scene.play(P.Transform(one, b, run_time=.1), P.Transform(two, b, run_time=.1))
+    scene.play(P.Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    want = golden.drawn_curves(ev.points("b", 4), 1e-9)
+    assert len(want) == 2  # the first side and half of the second
+    for k in ("one", "two"):
+        assert golden.drawn_apart(golden.drawn_curves(ev.points(k, 4), 1e-9), want, golden.TOL) <= golden.TOL
 
 
-def test_a_trimmed_target_cannot_be_repeated_as_an_untrimmed_padding_copy():
-    a, b = P.VGroup(P.Square(), P.Circle()), P.Triangle()
-    b.node.trim_end = 0.5
-    with pytest.raises(NotImplementedError, match="trim_end.*as many members"):
-        _scene(a, Transform(a, b)).to_wire()
-    a, b = P.VGroup(P.Square(), P.Circle()), P.Triangle()
-    b.node.trim_end = 0.5
-    _scene(a, Transform(a, P.VGroup(b, P.Circle()))).to_wire()
-
-
-def test_a_failed_second_alignment_leaves_no_projection_on_the_source():
-    a = P.Circle()
-    b, c = P.VGroup(P.Square(), P.Circle()), P.Triangle()
-    c.node.trim_end = 0.5
-    first, second = Transform(a, b, key="first"), Transform(a, c, key="second")
-    scene = _scene(a, first, second)
+def test_a_failed_compile_leaves_the_objects_as_they_were():
+    a, b, c = P.Circle(), P.VGroup(P.Square(), P.Circle()), P.Triangle().set_blend("screen")
+    first = P.Transform(a, b)
+    scene = _scene(a, first, P.Transform(a, c))
 
     def export():
         return scene.to_wire()
 
-    with pytest.raises(NotImplementedError, match="trim_end"):
+    with pytest.raises(NotImplementedError, match="different blend modes"):
         export()
-    assert not a.submobjects and c.node.parent is None
-    c.node.trim_end = 1
-    wire = export()
-    assert export() == wire
-    assert not a.submobjects and c.node.parent is None
+    assert not a.submobjects and c.node.parent is None and not a.node.drawings and not a.node.children
+    scene.timeline = P.Sequential(first)
+    assert export() == export()
 
 
-def test_a_plot_that_follows_a_tracker_is_refused_as_a_source_and_the_named_form_builds():
-    """A traced plot whose function reads a tracker follows it as Manim's redrawn plot does:
-    Manim redraws it from its function when the morph ends, where a result keeps the target's
-    shape. The refusal names ReplacementTransform, which builds."""
+def test_a_plot_that_follows_a_tracker_goes_from_the_curve_it_shows(pld_ir, tmp_path):
+    """The outline at the start is the one of that instant, and the square it has become follows nothing."""
     from palladion.mobject import RecordedBoxes
     from palladion.plot import Axes
 
-    def scene(cls):
+    def film(value, *plays):
         with using_measure_provider(RecordedBoxes(default=(-0.3, -0.35, 0.3, 0.35))):
-            ax, a = Axes(), P.ValueTracker(1.0)
-            g = ax.plot(lambda x: a.get_value() * x ** 2 / 4, key="g")
-            s = _scene(g, cls(g, P.Square()))
-            s.add(ax, a)
-            return s.to_wire()
+            ax, v = Axes(), P.ValueTracker(value)
+            g = ax.plot(lambda x: v.get_value() * x ** 2 / 4, key="g")
+            s = P.Scene(fps=30)
+            s.add(ax, g, v)
+            s.timeline = P.Sequential(*(p(g, v) for p in plays))
+            return golden.Evaluated(pld_ir, s, tmp_path, name=f"at{value}")
 
-    with pytest.raises(NotImplementedError, match=r"MANIM_FORM_UNSUPPORTED: Transform: g, of its source <ParametricFunction key='g'>, "
-                                                  r"follows something \(its function: .*Write ReplacementTransform\(a, b\)"):
-        scene(Transform)
-    assert scene(P.ReplacementTransform)
+    def raised(g, v):
+        return v.animate(run_time=1 / 30).set_value(.5)
+
+    def change(g, v):
+        return P.Transform(g, P.Square(), run_time=.5)
+
+    moved, still = film(1., raised, change, raised, raised), film(.5, change)
+    for f in range(15):
+        np.testing.assert_allclose(moved.points("g", 1 + f), still.points("g", f), atol=golden.TOL)
+    np.testing.assert_allclose(moved.points("g", 17), moved.points("g", 16), atol=golden.TOL)
 
 
-@pytest.mark.parametrize("follows", ["source", "target", "both"])
-def test_a_label_that_follows_is_refused_at_the_line_and_the_named_form_builds(follows):
-    """Of `TransformMatchingTex` too: `ReplacementTransform` ends with the target itself on
-    screen, which follows from there on."""
+@pytest.mark.parametrize("cls", [P.Transform, P.TransformMatchingTex, P.ReplacementTransform])
+def test_a_label_that_follows_changes_where_it_stands(cls, release, pld_ir, tmp_path):
+    dot, a, b = P.Dot(key="dot"), P.MathTex("x", "=", "1"), P.MathTex("x", "=", "2")
+    for label in (a, b) if cls is P.ReplacementTransform else (a,):
+        label.always.next_to(dot, P.UP)
+    if cls is not P.ReplacementTransform:
+        b.next_to(dot, P.UP)
+    s = P.Scene(fps=10)
+    s.add(dot, a)
+    change = cls(a, b, rate_func=P.linear)
+    s.timeline = P.Sequential(change, dot.animate.shift(P.RIGHT), P.Wait(.1))
+    ev = _run(s, tmp_path, pld_ir)
+    kept = [n for n in golden.drawers(change) if ev.index[id(n)] in morph_golden.seen(ev, 10)]
+    ends = [ev.points(n, 10) for n in kept]
+    assert len(kept) == 3
+    for f in range(11):  # the letters that stay never leave their place above the dot
+        x, equals = (ev.points(n, f) for n in kept[:2])
+        assert abs(x[:, 0].max() - ends[0][:, 0].max()) < .1 and abs(equals[:, 1].max() - ends[1][:, 1].max()) < .1
+    for n, end in zip(kept, ends, strict=True):
+        np.testing.assert_allclose(ev.points(n, 20), end + P.RIGHT, atol=2e-5)
+
+
+@pytest.mark.parametrize("cls", [P.Transform, P.TransformMatchingTex])
+def test_a_target_that_follows_and_is_never_shown_is_refused_at_the_line(cls):
+    """Manim never updates an object that is not on the screen."""
     from palladion.tex.tests.conftest import FakeStructures
 
-    def scene(cls):
+    with using_measure_provider(FakeStructures()):
         dot, a, b = P.Dot(key="dot"), P.MathTex("x", "=", "1", key="a"), P.MathTex("x", "=", "2", key="b")
-        for name, label in (("source", a), ("target", b)):
-            if follows in (name, "both"):
-                label.always.next_to(dot, P.UP)
+        b.always.next_to(dot, P.UP)
         s = _scene(dot, cls(a, b), dot.animate.shift(P.RIGHT))
         s.add(a)
-        return s.to_wire()
-
-    with using_measure_provider(FakeStructures()):
-        with pytest.raises(DiagnosticError, match=r"test_transform_guards.py:\d+: .*follows something.*"
-                                                  r"Write ReplacementTransform\(a, b\)"):
-            scene(P.TransformMatchingTex)
-        assert scene(P.ReplacementTransform)
+        with pytest.raises(DiagnosticError, match=r"nothing puts on screen, and MathTex 'b' holds a value that follows Dot "
+                                                  r"'dot'.*`mob.f\(...\)` in place of `mob.always.f\(...\)`"):
+            s.to_wire()

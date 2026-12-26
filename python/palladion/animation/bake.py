@@ -1606,12 +1606,12 @@ def solve_missing():
 
 
 def _item_of(compiler, iv):
-    """The timeline item whose own interval `iv` is."""
+    """The timeline item whose own interval `iv` is, or which plays what `iv` times."""
     ivs = compiler.__dict__.get("intervals", {})
     for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
         if ivs.get(id(it)) is iv:
             return it
-    return None
+    return compiler.__dict__.get("item_of", {}).get(id(iv))
 
 
 def _unplaced(what: str, cause) -> UpdaterRefused:
@@ -1669,8 +1669,8 @@ class _Working:
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
 
-        # A morph changes the drawing without writing any transform
-        # property on the old node, so _first_clip cannot see it.
+        # What takes an object's place writes no transform property of
+        # the object's node, so _first_clip cannot see it.
         self._roles: dict[int, list[tuple]] = {}
         if compiler is None:  # standalone calls have no timeline
             return
@@ -1682,7 +1682,7 @@ class _Working:
             position = _root_index(compiler, item)
             for role, partner, span in drawn():
                 kept = {id(m) for m in partner.get_family()} if partner is not None and span == "play_and_after" \
-                    and getattr(item, "_result_source", None) is None else set()
+                    else set()
                 for member in role.get_family():
                     until = end if span == "play" or id(member) in kept else None
                     window = start, until, position
@@ -1722,7 +1722,10 @@ class _Working:
                 return None
             return got
         if self._first_clip(node, prop) <= self.frame:
-            return None
+            if prop == "choice" and getattr(node, "drawings", ()):
+                return self._drawing(node)
+            if not self._left_as_made(node, prop):
+                return None
         b = node.base(prop)
         if type(b).__name__ == "FromCurrent":
             from palladion.core.nodes import UNSET
@@ -1737,6 +1740,27 @@ class _Working:
                 c = float(c)
             out.append(float(c))
         return tuple(out)
+
+    def _drawing(self, node) -> tuple:
+        """The number of what `node`, whose shape changes, draws as the call runs."""
+        held, at = node.base("choice"), -math.inf
+        for (a, _), i, c in self._instants_of(node, "choice"):
+            if at <= a <= self.frame and not (a == self.frame and _precedes(i, self.side) is False):
+                held, at = c.end, a
+        return held if isinstance(held, tuple) else (held,)
+
+    def _left_as_made(self, node, prop: str) -> bool:
+        """Whether nothing but changes of shape wrote `prop` of `node` by now, and those have given it back (what takes
+        another's place ends as itself) or are about to begin."""
+        shapes = self.compiler.__dict__.get("shapes")
+        for (a, b), i, c in self._instants_of(node, prop):
+            if a > self.frame:
+                continue
+            shape = shapes and shapes.by(node, _item_of(self.compiler, c.interval))
+            if not shape or not (self.frame == a and (shape.drawer == "source" and a < b or _precedes(i, self.side) is False)
+                                 or not shape.stays and self.frame >= b):
+                return False
+        return True
 
     def _written_between(self, node, prop: str, last: int, frame: int) -> bool:
         """Whether a clip other than the bake writes `prop` of `node` at a frame strictly between

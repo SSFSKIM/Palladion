@@ -31,7 +31,7 @@ enum : std::uint32_t {
   OpStore = 62, OpAccessChain = 65, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72,
   OpCompositeExtract = 81, OpConvertFToU = 109, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpISub = 130, OpFSub = 131, OpIMul = 132,
   OpFMul = 133, OpUDiv = 134, OpFDiv = 136, OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
-  OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseAnd = 199,
+  OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseXor = 198, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
   OpBranchConditional = 250, OpReturn = 253,
 };
@@ -210,6 +210,8 @@ class Pushed final : public Target {
       case Bin::UMod: return inst(OpUMod, Ty::U, {a.id, b.id});
       case Bin::ULt: return inst(OpULessThan, Ty::B, {a.id, b.id});
       case Bin::UEq: return inst(OpIEqual, Ty::B, {a.id, b.id});
+      case Bin::Xor: return inst(OpBitwiseXor, Ty::U, {a.id, b.id});
+      case Bin::Shr: return inst(OpShiftRightLogical, Ty::U, {a.id, b.id});
     }
     return {};
   }

@@ -749,7 +749,7 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
     m = Model(sc.to_wire())
     read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
     top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
-    copies = [i for i in top if m.keys[i] is None]
+    copies = [i for i in top if m.keys[i] is None and m.types[i] not in ("Tracker", "Progress")]
     lo, hi = FADE_GROUP_TARGETS[name]
     for f in (lo, (lo + hi) // 2, hi - 1):
         shown = [i for i in copies if read.prop(i, fb.PropertyId.Visible, f)[0] > 0.5
