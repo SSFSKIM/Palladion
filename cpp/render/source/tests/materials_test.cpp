@@ -430,8 +430,12 @@ TEST_F(Materials, AllTheLightAsksWhereARayLands) {
       }
     };
   };
-  const auto thin = [](eval::test::Package& s, U n) { s.base(n, P::Opacity, constant({.5})), s.base(n, P::BaseColor, constant(kClay.base)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kClay.rough})); };
-  const auto lamp = [](eval::test::Package& s, U n) { s.base(n, P::BaseColor, constant({0, 0, 0})), s.base(n, P::Specular, constant({0})), s.base(n, P::Emission, constant({2, 1, .5})); };
+  const auto set = [](eval::test::Package& s, U n, std::vector<std::pair<P, std::vector<double>>> of) {  // in place of what `built` gave them
+    auto& all = s.pkg->composition->nodes[n]->properties;
+    for (auto& [id, value] : of) std::erase_if(all, [&](const auto& p) { return p->id == id; }), s.base(n, id, constant(value));
+  };
+  const auto thin = [&](eval::test::Package& s, U n) { set(s, n, {{P::Opacity, {.5}}, {P::BaseColor, kClay.base}, {P::Metalness, {0}}, {P::Roughness, {kClay.rough}}}); };
+  const auto lamp = [&](eval::test::Package& s, U n) { set(s, n, {{P::BaseColor, {0, 0, 0}}, {P::Specular, {0}}, {P::Emission, {2, 1, .5}}}); };
   const std::vector<std::tuple<const char*, Ask, Ask>> pairs{
       {"constants", {.sums = kSums}, {.by = By::Same, .sums = kSums}},
       {"the point", {.sums = kSums}, {.by = By::Anywhere, .sums = kSums}},

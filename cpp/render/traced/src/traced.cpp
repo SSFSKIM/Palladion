@@ -233,13 +233,14 @@ Fragment plan(std::span<const NodeShape> nodes, const materials::Asked* asked) {
   paths.uses.push_back({SlotRef::own(More), Read, cs}), paths.uses.push_back({SlotRef::own(Work), Read, cs | gpu::kStageIndirect});
   paths.uses.push_back({SlotRef::own(Pieces), Write, cs}), uses(paths, {Light, Shown, Squares, Learned}, ReadWrite), before(paths, {Learned});
   if (asked) {
-    std::ranges::find(paths.uses, SlotRef::own(Pieces), &UseTemplate::slot)->access = ReadWrite;
     paths.uses.push_back({SlotRef::own(kAsked + materials::Asked::Work), ReadWrite, cs});
+    const auto pieces = std::ranges::find(paths.uses, SlotRef::own(Pieces), &UseTemplate::slot) - paths.uses.begin();
     PassTemplate further = paths;
     further.name = "light.further";
     further.uses.push_back({SlotRef::own(kAsked + materials::Asked::Groups), Read, cs | gpu::kStageIndirect});
+    further.uses[pieces].access = ReadWrite;
     for (U round = 0; round < n.param("rounds")->u; ++round) {
-      f.passes.push_back(paths);
+      f.passes.push_back(paths), paths.uses[pieces].access = ReadWrite;  // the first round's is the first to write them
       for (U wave = 0; wave < kWaves; ++wave) f.passes.push_back(asked->groups()), f.passes.push_back(asked->answers(n)), f.passes.push_back(further);
     }
   } else {
