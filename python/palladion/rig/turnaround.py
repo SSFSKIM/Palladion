@@ -415,15 +415,16 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
     seen_ = lambda k, what, p: p if hides[k] is None or what != "head" else p.but(hides[k])  # noqa: E731
     parts = {k: {what: [(lies[k][how], seen_(k, what, p)) for how, p in shown[k] if _part(how) == what] for what in PARTS} for k in (i, j)}
     both = [what for what in PARTS if parts[i][what] and parts[j][what]]
+    if (nose := _nose(seen, lies, parts, i, j)) is not None:
+        marks.append(nose)
     founds = {what: met(parts[i][what], parts[j][what], marks if what == "head" else ()) if what in both else None for what in PARTS}
     for what, found in founds.items():
-        noses = _noses(seen, lies, parts, found, i, j) if what == "head" and found is not None else {}
         for k, other, way in ((i, j, 1), (j, i, -1)):
             for how in (h for h in lies[k] if _part(h) == what):
                 about = np.concatenate([shape.points for _, shape, *_ in seen[k].view._art[how]])
                 if found is not None:
                     its = min((h for h in lies[other] if _part(h) == what), key=lambda h: (h[2] == "body", abs(h[0] - how[0]), (h[2] is None) != (how[2] is None)))
-                    out[k == i][how] = toward(lies[k][how], lies[other][its], found, way, about, hides[k] if what == "head" else None, noses.get(k)), True, its
+                    out[k == i][how] = toward(lies[k][how], lies[other][its], found, way, about, hides[k] if what == "head" else None), True, its
                 elif what == "behind":  # it goes out of sight behind what there is of the other
                     whole = met(*([*parts[n]["behind"], *parts[n]["head"], *parts[n]["hair"]] for n in (i, j)), outline=True)
                     before = [(parts[other][p], founds[p]) for p in ("head", "hair") if founds[p] is not None]
@@ -435,40 +436,27 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> dict
 #: What of a view is laid on the same of another.
 PARTS = "head", "hair", "behind"
 #: Places of a face that are known to be the same in both.
-KNOWN = "right eye", "left eye", "mouth", "right corner", "left corner", "chin", "nose"
+KNOWN = "right eye", "left eye", "mouth", "right corner", "left corner", "chin"
 #: A view as near as this to straight on, from before or behind, has both ears.
 EARS = .4
 
 
-def _noses(seen: tuple, lies: dict, parts: dict, found, i: int, j: int) -> dict:
-    """How the skin about a nose goes besides, so that it is where the other's is that stands out from the edge of the face: a nose before a cheek and one with
-    no cheek behind it are not found to be the same."""
-    front, side = sorted((i, j), key=lambda k: abs(math.sin(seen[k].at)))
-    skin, view = (1.0, False, None), seen[front].view
-    before = abs(math.sin(seen[front].at)) < math.sin(ASLANT) < abs(math.sin(seen[side].at))
-    if not before or "nose" not in view._known or any(skin not in lies[k] for k in (i, j)):
-        return {}
-    if (tip := _tip(seen[side].view, [p for _, p in parts[side]["head"]])) is None:
-        return {}
-    at, r = view.form.at([view._known["nose"]])[0], float(view.form.radii[0])
-    half = lambda k, p: found.half(lies[k][skin].there(np.array([p])), 1 if k == i else -1)[0]  # noqa: E731
-    by = half(side, tip) - half(front, at)
-    way = 1.0 if (np.linalg.inv(lies[front][skin].M) @ by)[0] >= 0 else -1.0
-    bare = np.max([p.row(at, at[0] + way * 1.5 * r) for _, p in parts[front]["head"]], axis=0) < .5
-    far = max(1.5 * r * (bare.argmax() / 60 if bare.any() else 1), .05 * r)  # to the edge of the face, which stays
-
-    def takes(points: np.ndarray) -> np.ndarray:
-        x, y = way * (points[:, 0] - at[0]), points[:, 1] - at[1]
-        u = np.clip(x / far, 0, 1)
-        return (np.where(x > 0, 1 - u * u * (3 - 2 * u), np.exp(-.5 * (x / (.3 * r)) ** 2)) * np.exp(-.5 * (y / (.2 * r)) ** 2))[:, None] * by
-
-    return {front: takes}
+def _nose(seen: tuple, lies: dict, parts: dict, i: int, j: int) -> tuple | None:
+    """Where the tip of the nose is in the one and in the other: before a cheek, or standing out from the edge of the face, which nobody would find to be the same."""
+    skin, out = (1.0, False, None), []
+    for k in (i, j):
+        view = seen[k].view
+        at = view.form.at([view._known["nose"]])[0] if "nose" in view._known else None
+        if at is None and skin in lies[k] and abs(math.sin(seen[k].at)) > math.sin(ASLANT):
+            at = _tip(view, [p for _, p in parts[k]["head"]])
+        if at is None or skin not in lies[k]:
+            return None
+        out.append(lies[k][skin].there(np.array([at]))[0])
+    return tuple(out)
 
 
 def _tip(view: Face, painted: Sequence[Painted]) -> np.ndarray | None:
-    """The tip of a nose at the edge of the face: as it is said, or what is painted farthest out between the eye and the mouth."""
-    if "nose" in view._known:
-        return np.array(view.form.at([view._known["nose"]])[0])
+    """The tip of a nose at the edge of the face: what is painted farthest out between the eye and the mouth."""
     eye = next((n for n in view._shows if n.endswith("eye")), None)
     if eye is None or "mouth" not in view._known:
         return None
