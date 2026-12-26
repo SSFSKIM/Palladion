@@ -242,8 +242,25 @@ The clocks were held for `raindrop` alone; elsewhere they fell to 1485 to 2025 M
 
 The graphics clock fell below its hold in part of the runs, which took turns. The film of forms under a light, with its layers kept by force, takes 0.72 to 0.90 s in ten runs, where one before had taken 6.4 and one, without the present memo, 3.7.
 
-- **What is left of the 6 ms in `illustration`** is each worker's first frame: every one of the 13 fills its own tables and measures the runs. One memo for all workers would save most of it.
 - **The memory** is the store's: it keeps parts until its share, an eighth of the device, is full, and then drops the oldest. It is not what a frame needs.
+
+### Through the daemon (2026-12-26)
+
+`palladion master --preset master-1080p` with nothing taken from the cache, two daemons of one source with the layers off and on, started three times each in turns on an L4. Median seconds; 18 runs of each for `orbits`, 15 for the others.
+
+| film | kept | off | on |
+|---|---|---|---|
+| `painted` | all 12 layers | 1.612 | 0.636 |
+| `orbits`, all 3238 frames | 3 layers | 4.873 | 3.717 |
+| `raindrop`, all 1800 frames | nothing | 2.671 | 2.691 |
+| `pan` | nothing | 1.273 | 1.272 |
+| `illustration` | nothing | 0.256 | 0.260 |
+| the last three in a daemon that has just made `painted` | nothing | 2.650, 1.242, 0.253 | 2.685, 1.259, 0.258 |
+
+- **A film that keeps nothing** is as fast in a new daemon: its means differ by less than their errors. After a film that kept layers it takes 1 to 2% longer, 5 to 35 ms, which is more than the scatter (2.4 to 4.4 standard errors). Why isn't known.
+- **What made it so:** every frame had asked again of each moving node whether it still moved, looked at each draw twice, and copied its description before it found that none of it is kept, up to 0.4 ms of a processor a frame. `orbits` was measured before that change, the others after it. Now a node that moves is known to until its change ends (`Held::moves_to`), a still node's draws are asked once for each worker, and a frame says that it keeps nothing (`FrameDescription::keeps_none`).
+- **Memory** that the daemon still holds when a film is done: 8.4 GiB for 6.2 after `painted` and those that keep nothing, 12.7 to 13.3 for 6.4 to 6.9 after `orbits`. The store's share of it is an eighth of the device, 3 GiB.
+- The clocks fell below their hold in part of the runs. Of `orbits` and `raindrop` the encoder writes another file in each run, with the layers off too, so files don't show whether two pictures are the same there.
 
 ## What is worth keeping (2026-12-25)
 
