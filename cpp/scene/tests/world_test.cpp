@@ -1085,6 +1085,7 @@ TEST(SceneWorld, WithoutMaterialsASurfaceHasItsOneColourAndTheLampsStay) {
   BlockArray<Draw3> draws = surfaces->runs.at(0).run->draws;
   draws.at(0).shader = std::make_shared<const ShaderCall>();
   auto copied = std::make_shared<Copied>();
+  copied->places = std::make_shared<const eval::RowWork>();
   copied->params = {{0, 0, 0}};
   draws.at(0).copied = copied;
   surfaces->runs[0].run = make_run3(std::move(draws));
