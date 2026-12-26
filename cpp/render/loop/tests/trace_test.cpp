@@ -2849,10 +2849,15 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
   {
     const PipelinesAhead ahead(*h.r.engine, job, 40, 2);
-    const std::multiset<std::string> held = h.device.await_held(all.size());
-    EXPECT_EQ(std::set(held.begin(), held.end()), all);
+    // Not all at once: a quarter of the processors makes them (Pipelines::later), two threads on a machine of ten.
+    std::set<std::string> begun;
+    while (begun != all && !HasFailure()) {
+      const std::multiset<std::string> held = h.device.await_held(1);
+      begun.insert(held.begin(), held.end());
+      EXPECT_TRUE(std::ranges::includes(all, begun)) << "one is made that no frame uses";
+      h.device.let(begun);
+    }
   }
-  h.device.let(all);
   h.r.engine->add(std::move(job));
   ASSERT_TRUE(h.r.engine->wait(1, 10s));
   EXPECT_EQ(h.r.engine->failure(1), Failure::None) << h.r.engine->failureText(1);
