@@ -153,7 +153,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       geometry_time_[i] = time;
     }
-    if (p.copies && p.copies->time) {  // its rows: with the samples of their tables, and with the time in what works them out
+    if (p.copies && p.copies->time) {  // the time in what works its rows out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
@@ -161,11 +161,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
-      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes))) {
-        if (p.copies->sampled_until > 0) changes.push_back({0, p.copies->sampled_until});
-        TimeChanges::join(changes);
+      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes)))
         keep(geometry_at(i), changes);
-      }
     }
   }
 
@@ -474,6 +471,10 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
       case Kind::Geometry:
         properties(kGeometryProps);
         if (p.curve) step_of(step.node, Kind::Transform);
+        if (p.copies)  // and where its tables stand
+          for (const std::uint32_t t : p.copies->tables)
+            for (const std::uint32_t d : own[t])
+              if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
         break;
       case Kind::Gradient:
         for (const auto& m : p.maps)
@@ -603,7 +604,7 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
   if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
-  if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
+  if (!ce.copies && eval::is_turn(tr.property)) return false;  // normalized between samples, copied at them
   const double* x = v->data();
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
@@ -740,8 +741,14 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
   const eval::NodePrep& p = e_.nodes[step.node];
   const Span span = span_of(step.node, scene, sc);
   if (!sc.own.empty() && e_.domain_of[step.node] != 0) {
+    // What it sees that goes by the film's frame is as at the frame's opening: another in the next frame though its own
+    // time is the same at both instants, and the same over a frame though that goes on.
+    const auto opened = e_.opened(s);
+    if (opened != EvalImpl::Opened::None &&
+        (scene.all() || !times_.rests(e_.domain_of[step.node], e_.grid.frame_at(scene.t0), e_.grid.frame_at(scene.t1))))
+      return true;
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
-    if (e_.sees_outside(step)) return true;
+    if (opened != EvalImpl::Opened::All && e_.sees_outside(step)) return true;
   }
   switch (step.kind) {
     case Kind::Property: {
@@ -859,7 +866,9 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
-            props.any(kGeometrySet);
+            props.any(kGeometrySet) || (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) {
+              return node_slot_[t] >= 0 && sc.properties[std::size_t(node_slot_[t])].has(P::SampleTime);
+            }));
       sc.geometry[at] = out;
       break;
     case Kind::Gradient:

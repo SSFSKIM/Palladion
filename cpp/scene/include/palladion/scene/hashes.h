@@ -44,6 +44,7 @@ inline constexpr std::string_view kSoftPictureDomain = "palladion.scene.soft-pic
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v2";
 inline constexpr std::string_view kRun3Domain = "palladion.scene.run3.v1";
 inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
+inline constexpr std::string_view kCardGroupsDomain = "palladion.scene.card-groups.v1";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
@@ -152,10 +153,11 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
-///   f32x4 domain; then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
+///   f32x4 domain, or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
+///   middle, f32 step, u8 carried (not `rest`, which no pixel tells, or a new first sample would make all frames new); then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
 ///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'
-///   hash, f32 share and, by a formula, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
+///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
 ///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
 ///   f32 specular (u8 domain has then 4 added); of copies, their places' hash (eval RowWork), u32 child,
@@ -170,16 +172,19 @@ void put_draw3(const Draw3& d, std::uint8_t* out);
 /// H("palladion.scene.run3.v1", vec(draw's hash)), as stored.
 Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 
-/// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
+/// L2("palladion.scene.card-content.v3", Q(its records in paint order)); with groups,
+/// H("palladion.scene.card-groups.v1", vec(the groups as an overlay step's), that).
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups = {}, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
-/// stored.
+/// stored. Of a layer then u8 2, f32 opacity, f32 brightness, u8 blend, f32 nearest, u32 rank,
+/// u32 ground.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.view.v1", f32x3 background, f32x2 frame_size, f32 exposure_ev100,
 ///   vec(f32x16 view_from_world, u8 projection, f32 vertical_fov, f32 ortho_height, f32 near,
-///   f32 far)). The look is not in it (sections_digest).
+///   f32 far)), and where one of its steps has a lens (CameraStep::lens), of each f32x2 shift, f32 aperture, f32 focus. The
+/// look is not in it (sections_digest).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.scene3.v3", vec(f32x3 direction, f32x3 color, f32 illuminance),
@@ -216,7 +221,8 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false, bool above = false);
 
 /// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
-///   f32 blur, f32 opacity, f32 brightness, u8 blend).
+///   f32 blur, f32 opacity, f32 brightness, u8 blend), and where it has a rank u32 rank, u32 ground, f32x2 ends.
+/// Of one that is a card (SeenLayer::leans), a hash of zeros and an empty vector.
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the

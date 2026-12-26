@@ -205,6 +205,8 @@ class OpenedScene {
   /// Whether a layer may stand in the world, at whatever frame; and whether one does at `frame`. What such a layer is
   /// smeared by is the shutter, though the frame's overlay has one step.
   bool has_world() const;
+  /// Whether one may lie on a plane there.
+  bool has_planes() const;
   bool shows_world(std::int64_t frame) const;
   /// Whether a frame may have a finish, or be marked as one whose picture may pass white (description.h).
   bool may_finish() const;
@@ -273,6 +275,9 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
+  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
+  /// of what a layer is, which ask less; a frame's keys don't name it.
+  double layer_least = 5;
 };
 
 /// What a worker did, counted since it was made.

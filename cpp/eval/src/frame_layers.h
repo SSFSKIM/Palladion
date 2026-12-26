@@ -8,12 +8,14 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "lens.h"
 #include "palladion/eval/world_layers.h"
 #include "scene_impl.h"
 
@@ -54,33 +56,115 @@ class FrameLayers {
   };
   std::optional<Flat> flat(std::uint32_t node, std::int64_t t);
 
+  /// A layer on a plane (planes()), or a drawing that lies unevenly on a card.
+  struct Plane {
+    std::uint32_t node = 0;
+    /// At each of moments(): what takes a point (x, y, 0, 1) of the drawing into the world, the last number being the third
+    /// of its map onto the plane.
+    std::vector<Mat4> map;
+    /// The drawing under this, where the node is stretched unevenly, else as its node has it; and what multiplies the widths
+    /// of its strokes there.
+    std::optional<std::array<double, 6>> stretch;
+    double width = 1;
+    float opacity = 1, brightness = 1;
+    std::uint32_t rank = 0;
+    /// Its plane, by the rank of the first ground in it, shown or not: its own ground, or another in the same plane at each of
+    /// moments(), to one part in 10^6 of how far off they are.
+    std::uint32_t ground = 0;
+  };
+
   /// The pictures of the frame's world, from back to front (snapshot.fbs SeenLayer, but for what they show).
   struct Picture {
     std::uint32_t node = 0;
     std::vector<LayerMap> seen;
     LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
     float z = 0, blur = 0, opacity = 1, brightness = 1;
+    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, but nothing before
+    /// what it lies on, whether that shows or not; and the plane that it stands on, as Plane::ground names it; 0 where it
+    /// stands by itself.
+    std::uint32_t rank = 0, ground = 0;
+    std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
+    /// Where it stands on no plane but began as one on a plane was seen (LaidOut::leans): how its drawing lies on the card,
+    /// which faces the camera at each of moments(); `ground` is 0. Then it has no `seen`, and `opacity` doesn't hold how it
+    /// fades before the lens.
+    std::optional<Plane> leans;
   };
   std::vector<Picture> pictures();
 
-  /// Why the frame cannot be shown, once flat() and pictures() were asked for all: of a node each, by name.
+  /// The layers on planes, by `rank`. Such a frame, or one with a layer that Picture::leans, is seen by eyes() at each of
+  /// moments(), which are the shutter's where one of these is smeared, else the middle alone.
+  bool any_plane() const { return planes_; }
+  const std::vector<std::int64_t>& moments() const { return moments_; }
+  std::vector<Plane> planes();
+  struct Seer {
+    Mat4 pose{};  // x right, y up, z back
+    double fov = 0, near = 0, far = 0;
+    Lens lens;  // its aperture and its focus are the middle's at every moment
+  };
+  std::vector<Seer> eyes();
+
+  /// Why the frame cannot be shown, once flat(), pictures() and planes() were asked for all: of a node each, by name.
   const std::vector<std::pair<std::uint32_t, std::string>>& faults() const { return faults_; }
 
  private:
-  enum class Way : std::uint8_t { Plain, Flat, World };
+  enum class Way : std::uint8_t { Plain, Flat, World, Plane };
   std::uint32_t layer(std::uint32_t node) const { return std::uint32_t(e_.clip_graph->layer_of(node)); }
   const EvaluatedScene& at(std::int64_t t);
   const std::optional<SeeingCamera>& camera(std::int64_t t);
   void fault(std::uint32_t node, std::string what);
-  /// The map of layer l at `t` by its entry in force, and how far off it is.
-  std::optional<SeenAt> seen(std::uint32_t l, std::int64_t t);
+  /// The map of layer l at `t` by its entry in force, and how far off it is; of one that LaidOut::leans also the whole map,
+  /// of which `map` is what is close about its anchor.
+  struct Placed : SeenAt {
+    std::optional<Homography> whole;
+  };
+  std::optional<Placed> seen(std::uint32_t l, std::int64_t t);
+  /// Whether its entry in force began as one on a plane was seen, or as one that did, and stands on none.
+  bool leans(std::uint32_t l) const;
+  /// How a drawing is taken whose map is no even one: Plane::stretch and width, and the stretch undone. Nothing where it is
+  /// none, said where that is a fault.
+  struct Drawing {
+    std::optional<std::array<double, 6>> stretch;
+    double width = 1;
+    std::array<double, 6> back{1, 0, 0, 1, 0, 0};
+  };
+  std::optional<Drawing> drawing(std::uint32_t l, double width);
+  /// Plane::map from the places at each moment, or at the middle for one that is sharp.
+  std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
+  /// The one move, in the layer's own space, that takes all of what layer l shows from where it stands in the middle of the shutter to
+  /// where it stands at `t`: a group's, which is written on each of its parts. The identity where they part.
+  std::array<double, 6> together(std::uint32_t l, std::int64_t t);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;
-  bool any_ = false, world_ = false;
+  /// What stands between the node and the view group, its own transform included, and what multiplies its strokes there but
+  /// for its own StrokeScale.
+  struct Own {
+    std::array<double, 6> map{};
+    double stroke = 1;
+  };
+  Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  /// What node `node` is painted beside, by its order in the middle of the shutter; null: its own place.
+  const Ordered::Entry* beside(std::uint32_t node);
+  /// The layers in the world that are shown, in paint order.
+  std::vector<std::uint32_t> shown();
+  /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.
+  std::optional<std::uint32_t> ground_of(std::uint32_t l) const;
+  /// The same of what a shown layer in the world lies or stands on; nothing of one that stands by itself, or on a thing that
+  /// is on no plane now.
+  std::optional<std::uint32_t> ground_under(std::uint32_t l) const;
+  bool smeared(std::uint32_t l) const;
+  /// Plane::ground of what lies or stands on ground g, once ranks_ are known; 0 where the ground is not there.
+  std::uint32_t plane_of(std::uint32_t g);
+  /// Where the eye at `t` sees a point (x, y, z, w) as that of the middle of the shutter does; nothing without a camera.
+  std::optional<std::array<double, 4>> as_in_the_middle(const std::array<double, 4>& at, std::int64_t t);
+  bool lens_is_finite();
+
+  bool any_ = false, world_ = false, planes_ = false;
   std::vector<Way> stands_;            // by layer
   std::vector<std::uint32_t> choice_;  // by layer: 0, or its entry, counted from 1
-  std::vector<std::int64_t> times_;
+  std::vector<std::int64_t> times_, moments_;
+  std::vector<std::uint32_t> ranks_;  // by layer: its place in paint order (Picture::rank), once pictures() or planes() was asked
+  std::vector<std::uint32_t> planes_of_;  // by layer, a ground: plane_of, once asked for
   std::int64_t opens_ = 0, middle_ = 0, closes_ = 0;
   struct Instant {
     std::int64_t t = 0;
@@ -95,6 +179,12 @@ class FrameLayers {
 std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 /// The last instant that frame `frame` may read of the scene.
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
+
+/// What is wrong with the size of the 2D camera's frame where `scale` is its view group's (H over the frame's height), or
+/// nothing. A size that follows a value may come to 0 or below, which no build knows.
+std::string frame_size_fault(const SceneEvaluator::Impl& e, double scale);
+/// The diagnostic of a frame refused for it, which is then its only one.
+void frame_size_refused(const SceneEvaluator::Impl& e, std::int64_t frame, const std::string& what, ir::Diagnostics& diagnostics);
 
 /// The diagnostics of a frame that its layers refuse; `blends`: a flat drawing blends otherwise than by Normal and Plus
 /// with a world behind it.

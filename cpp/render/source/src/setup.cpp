@@ -26,6 +26,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
@@ -79,6 +80,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_tape(r);
   package::register_kinds(r);
   rows::register_kind(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
@@ -165,6 +167,17 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  if (!base.kind(coverage2d::kCardsKind)) {  // which draw what lies there
+    coverage2d::register_cards2d(r);
+    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  }
+  world2d::register_planes2d(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
@@ -198,11 +211,7 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 }
 
 namespace {
-std::shared_ptr<const graph::Pipelines> pipelines_by(decltype(graph::Pipelines::warm)& make, const graph::RegistrySnapshot& registry,
-                                                     const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                     const graph::Pipelines* base, std::uint32_t threads) {
-  std::string why;
-  auto pipelines = make(registry, device, base, &why, threads, &preset);
+std::shared_ptr<const graph::Pipelines> there(std::shared_ptr<const graph::Pipelines> pipelines, const std::string& why) {
   if (!pipelines) throw std::runtime_error(why);
   return pipelines;
 }
@@ -212,14 +221,19 @@ std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnap
                                                        const graph::ResolvedPreset& preset, gpu::Device& device,
                                                        const graph::Pipelines* base, std::uint32_t threads) {
   // All of them from cold on an M2 Pro: 12.2 s on one thread, 5.1 on four, 3.9 on eight.
-  return pipelines_by(graph::Pipelines::warm, registry, preset, device, base, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u));
+  std::string why;
+  return there(graph::Pipelines::warm(registry, device, base, &why, threads ? threads : std::clamp(std::thread::hardware_concurrency(), 1u, 8u), &preset), why);
 }
 
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot& registry,
                                                         const graph::ResolvedPreset& preset, gpu::Device& device,
-                                                        const graph::Pipelines* base, std::uint32_t threads) {
+                                                        const graph::Pipelines* base, std::uint32_t threads,
+                                                        std::function<bool()> idle) {
   // Few, for the running frames lose them: on an L4's 16 processors a video drew 1% slower beside 2, and 7% beside 8.
-  return pipelines_by(graph::Pipelines::begin, registry, preset, device, base, threads ? threads : std::max(std::thread::hardware_concurrency() / 8, 1u));
+  // More where they are made while none run: then only those under way are in the next frame's way.
+  if (!threads) threads = std::max(std::thread::hardware_concurrency() / (idle ? 4 : 8), 1u);
+  std::string why;
+  return there(graph::Pipelines::begin(registry, device, base, &why, threads, &preset, std::move(idle)), why);
 }
 
 ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& registry, gpu::Device& device) {

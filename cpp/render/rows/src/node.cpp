@@ -208,7 +208,9 @@ enum Pipe : U { MixPipe, PlacePipe, KeepPipe, Kernels };
 std::string axis(U pass) { return "rows." + std::to_string(pass); }
 
 struct Impl {
-  U levels = 0, kernels = 0;
+  U levels = 0;
+  // Structure -> its place among the kernels' pipelines. A film's shots share one list of these, and each numbers its own package's.
+  std::map<ir::Hash, U> kernel_of;
 };
 
 Fragment plan(const Impl& im) {
@@ -233,7 +235,7 @@ Fragment plan(const Impl& im) {
   pass("rows.mix", 0, {{SlotRef::own(Table), Read, cs}, {SlotRef::own(Values), Write, cs}}, 1);
   f.passes.back().table = Table;
   for (U k = 0; k < im.levels; ++k)
-    pass("rows.formula." + std::to_string(k), 1 + k, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), ReadWrite, cs}}, im.kernels);
+    pass("rows.formula." + std::to_string(k), 1 + k, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), ReadWrite, cs}}, U(im.kernel_of.size()));
   pass("rows.place", 1 + im.levels, {{SlotRef::own(Input), Read, cs}, {SlotRef::own(Values), Read, cs}, {SlotRef::output(Port::Main), Write, cs}}, 1);
   return f;
 }
@@ -245,6 +247,9 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     if (!fd.package) throw std::invalid_argument("engine.rows: the frame's data holds no opened package");
     const Prepared p = prepare(work_of(c.frame, *c.nodes.front()), *fd.package, im.levels);
     s.error = p.error;
+    for (const auto& f : p.formulas)
+      if (s.error.empty() && !im.kernel_of.contains(f.kernel->lowered->structure))
+        s.error = "engine.rows: no kernel of structure " + f.kernel->lowered->structure.hex() + " was made for the scene";
     const Bytes limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     if (const Bytes most = 4 * std::max(p.values, p.out.words); s.error.empty() && most > limit)
       s.error = "engine.rows: the values of all rows need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(limit);
@@ -300,7 +305,7 @@ void record(RecordContext& c, const Impl& im) {
       while (to < p.levels[pass] && p.formulas[to].kernel->structure == p.formulas[k].kernel->structure) ++to;
       const Bytes from = std::max<Bytes>(begin, p.formulas[k].record.first[0]);
       const Bytes until = std::min<Bytes>(end, to < p.levels[pass] ? p.formulas[to].record.first[0] : p.units[pass]);
-      if (from < until) send(c.pipelines[Kernels + p.formulas[k].kernel->structure], exprnodes::ExprPush{in, in, in, values, values, U(from), U(until), k, to - k}, until - from);
+      if (from < until) send(c.pipelines[Kernels + im.kernel_of.at(p.formulas[k].kernel->lowered->structure)], exprnodes::ExprPush{in, in, in, values, values, U(from), U(until), k, to - k}, until - from);
       k = to;
     }
   } else if (begin < end) {
@@ -355,12 +360,13 @@ std::size_t add_rows(Registry& r, std::shared_ptr<const Package> package) {
   i.exec.modules = {fixed};
   i.exec.pipelines = {gpu::ComputePipelineDesc{fixed, "rowsMix", "rows.mix"}, gpu::ComputePipelineDesc{fixed, "rowsPlace", "rows.place"},
                       gpu::ComputePipelineDesc{fixed, "rowsKeep", "rows.keep"}};
+  Impl im{package->levels(), {}};
   for (const auto& lowered : package->structures()) {
+    im.kernel_of.emplace(lowered->structure, U(im.kernel_of.size()));
     const auto m = exprnodes::kernel_module(*lowered, exprnodes::production_emit_options());
     i.exec.modules.push_back(m);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
   }
-  const Impl im{package->levels(), U(package->structures().size())};
   i.exec.plan = [im](std::span<const NodeShape>, const PlanContext&) { return plan(im); };
   i.exec.sizes = [im](const SizeContext& c) { return sizes(c, im); };
   i.exec.outputs = [](const SizeContext& c) {

@@ -17,7 +17,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // shutter's steps came to stand in the middle of their parts. The frame keys are digested apart: each key hashes its
   // snapshot's canonical encoding, which holds a presence byte for every member of a Draw2D, the
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
-  // member added to the snapshot; pinned as of the last member added, the lamps that a draw has to do with (schema 68).
+  // member added to the snapshot; pinned as of the last member added, a camera's lens (schema 87).
   // The package's bytes hold the schema version, which moves at the slot: printed, compared by hand.
   // Schema 41 moved both once: a frame without light holds no environment, and the view holds its look.
   Package s;
@@ -33,9 +33,9 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
               sharp.keys.c_str(), blurred.snapshots.c_str(), blurred.keys.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(sharp.snapshots, "49d190704473e8294b9532d6cd15b769ac6afe9538185da0f4756415b32dffef");
-  EXPECT_EQ(sharp.keys, "48432ee85c790adbd874ddee7f37c793608792847ca11e82af55d8fe65fb3733");
+  EXPECT_EQ(sharp.keys, "eb7271a86e79507f23e3f72b6ca6fec4d1878244263f2104b391aa2565630d70");
   EXPECT_EQ(blurred.snapshots, "fd97444cd888a9dc0473124558784f933a7aa1b8894ec8fbdfa1a6c9773320e6");
-  EXPECT_EQ(blurred.keys, "28157e2468b73f75d261b74cfd780eb1aeda118d69678b97ddfdd551d3033050");
+  EXPECT_EQ(blurred.keys, "c7307ff40a2cffbb493e054f77c87d7d8d9ee58624cee1707824da4ebe6257f3");
 }
 
 }  // namespace

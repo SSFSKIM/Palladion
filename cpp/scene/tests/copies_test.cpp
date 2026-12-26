@@ -132,6 +132,40 @@ TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
   EXPECT_EQ(described(w, after, 4)->scene3->draw(0).copied->places->steps, 1u);
 }
 
+TEST(SceneCopies, WhereATableStandsIsFollowedToWhatItPlaces) {
+  // Held for 6 frames, taken from its first sample to its last over 12, and held again: the copies move with it, whether
+  // it is their own table or one that a formula of theirs reads, which comes after them among the nodes.
+  for (const bool other : {false, true}) {
+    Field s;
+    std::uint32_t moved = s.rocks;
+    if (other) {
+      s.along(s.rocks, s.b.constant(0));
+      moved = s.table(1);
+      s.column(moved, "far", Kind::Number, 1, S::ColumnSource::Sampled);
+      s.samples(moved, {{0, 1, 2, 3}}, 4);
+      s.formula(s.rocks, "beside", {s.b.param(0), s.b.column(s.reads(moved, 0), s.b.constant(0)), s.b.constant(0)}, Kind::Place);
+      s.of_copies().place = 3;
+    }
+    s.along(moved, s.b.constant(0));
+    s.tween(moved, P::SampleTime, Spans{s, {}}(6, 12), constant({0}), constant({3. / 24}));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    std::vector<ir::Hash> h;
+    for (std::int64_t f = 0; f < 30; ++f) h.push_back(described(w, f)->scene3->hash);
+    EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 7).size(), 1u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 6, h.begin() + 18).size(), 12u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 18, h.end()).size(), 1u) << other;
+    Worker back(o);  // and in any order
+    for (std::int64_t f = 30; f-- > 0;) EXPECT_EQ(described(back, f)->scene3->hash, h[std::size_t(f)]) << f;
+    EXPECT_EQ(described(w, 10, 4)->scene3->draw(0).copied->places->steps, 4u) << "each step of a shutter at its own moment";
+    EXPECT_EQ(o->runs(0, 30, {}).front().length, 6) << other;  // up to where the line begins
+    expect_same("a table taken along its samples", *built);
+  }
+}
+
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {
   // A formula of the table reads a tracker that runs for a while: until then and after it the frames are one.
   Field s;

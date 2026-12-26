@@ -39,7 +39,8 @@ std::shared_ptr<const scene::FrameDescription> part_of(const scene::FrameDescrip
   for (scene::CameraStep& c : view->steps) {
     c.vertical_fov = float(2 * std::atan(std::tan(double(c.vertical_fov) / 2) * by));
     c.ortho_height = float(c.ortho_height * by);
-    c.aside = {float(2 * double(middle[0]) / size[1]), float(2 * double(middle[1]) / size[1])};
+    // What lies aside of a picture's middle is seen in the middle of the part as through a lens moved by that much.
+    for (std::size_t k = 0; k < 2; ++k) c.shift[k] = float(double(c.shift[k]) / by - (double(middle[k]) - own.middle[k]) / size[1]) + 0.f;
   }
   view->hash = scene::view_hash(*view);
   auto out = std::make_shared<scene::FrameDescription>(frame);

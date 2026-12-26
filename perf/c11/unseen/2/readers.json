@@ -1,0 +1,278 @@
+{
+ "riemann_sums": [
+  {
+   "level": "there",
+   "misses": [
+    "The one line the proof exists for is missing: beside the stacked errors in pictures 4 and 5 there is only the height f(4) - f(0) and the width Δx, never \"total error < (f(4) - f(0)) · Δx\", so the reader has to do the last step alone.",
+    "The numbers do not agree in picture 5: the title says n = 16 while the sum still reads 11.000 (the value for n = 8), the bracket says Δx = 1/2 and the bars are already cut in sixteen; all of them should change together.",
+    "The missing area is not tied to its place under the curve in pictures 4 and 5: once stacked in red and orange on the right, the gaps they came from turn the same pale peach as the background area, so one slice cannot be followed from curve to column by its colour."
+   ],
+   "best": "the error slivers slid into one column of fixed height that only gets thinner, a proof you can see"
+  },
+  {
+   "level": "there",
+   "misses": [
+    "The size of the error column is never written beside it in pictures 4 and 5: f(4) - f(0) stands to its right and the Δx bracket hangs far below it, but nothing says error < (f(4) - f(0)) · Δx, which is the whole proof.",
+    "Picture 5 lacks numbers that agree: the heading already says n = 16 while the sum still reads 11.000, the bracket still says Δx = 1/2 and the sixteen bars still have only eight heights, so all of them should change together.",
+    "Picture 6 has no trace of the error's end: the column is gone and the right third of the frame is empty, where a column thinned to a line would show why the sum lands on 12."
+   ],
+   "best": "the error pieces slid sideways into one column in picture 4, a proof you see at once"
+  }
+ ],
+ "graphs": [
+  {
+   "level": "near",
+   "misses": [
+    "A walk is missing where the lesson states its result: in picture 6 the text says 1 → 2 → 4 → 3 and counts 2 such walks, but the network on the left lies dark, with no lit path and no second walk (1 → 4 → 2 → 3) beside it.",
+    "The network has no room and no character: in all six pictures it is the same small four-node diamond in a left-hand box, under a title bar, a badge and a rule that never leave, where the graph should fill the frame and the matrix grow out of it.",
+    "A visible tie between an edge and its entry is missing in picture 1: edge 3-4 glows yellow while the two entries it makes in the matrix are plain white like all the others, with neither the same colour nor a line from edge to cell."
+   ],
+   "best": "picture 4, where the green step along edge 1-2 and the green cells in row and column are the same event"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "The walks are missing from the network when they are counted: picture 6 names 1→2→4→3 and marks the 2 in A³, yet no edge is lit and the second walk, 1→4→2→3, appears nowhere.",
+    "The matrices need the frame: in pictures 3 to 6 their digits are small and partly dark grey in a half-empty panel, squeezed by a title, a tag and two more boxes, one of which is bare in picture 1.",
+    "There is no network worth a matrix: all six pictures keep the same four-node diamond whose walks can be counted by eye, so a larger web, even for one moment, is needed to show what the powers of A are for."
+   ],
+   "best": "picture 4, where the lit first step 1→2 and the matching pair of ones in row and column share one green"
+  }
+ ],
+ "computing_limits": [
+  {
+   "level": "near",
+   "misses": [
+    "The thing that goes to zero cannot be seen in pictures 5 and 6: the rectangle of height x - 2 has shrunk to a line on the axis while half the frame above it is empty; a magnified inset of its end at 4, with the height x - 2 and the gap to 4 marked, belongs there.",
+    "The 0/0 itself makes no appearance as a problem: picture 1 shows 2² - 4 over 2 - 2 in a bare, off-centre frame, and nothing in the later pictures (an empty square, a rectangle of no height) shows what 0/0 means for the shape.",
+    "The area is not named on the shape: in pictures 2 to 4 the orange piece carries only side lengths, so x² - 4 on the right and the orange L or bar on the left are joined by a hue alone; the label should sit in the piece, and the cut-away 2 × 2 square should stay as a ghost marked 4 in picture 3."
+   ],
+   "best": "x² - 4 cut from a square and relaid as a bar of sides x + 2 and x - 2, so that the cancelling is something you see"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "Pictures 5 and 6 lack a close look at the sliver: the rectangle that carried the idea shrinks to a line on the ruler, and its height x - 2 has no label or magnified view to show that it is 0.07 tall and still 4.07 long.",
+    "Picture 4 lacks a seam: the piece of width 2 that was cut off and moved has the same flat orange as the rest, so the top edge is not seen to be x plus 2.",
+    "Pictures 5 and 6 lack a link between numbers and drawing: 4.07 and 3.99 stand at the top, the open circle they describe is at the bottom, and the middle half of the frame between them is empty."
+   ],
+   "best": "the L-shape in picture 3 that becomes a rectangle, so the factoring is seen and not recited"
+  }
+ ],
+ "asymptotes": [
+  {
+   "level": "far",
+   "misses": [
+    "A visual idea is missing: all six pictures are one textbook plot with a panel of result cards beside it, and nothing shows why x + 1 leaves a hole and x - 2 a wall, such as the two factors drawn as lines that cross zero together or alone.",
+    "The approach that the word limit means is missing from the plot: in pictures 4 and 5 there are no arrows up and down along x = 2, no narrowing band and no trail of the moving dot, only a dashed line and the text ±∞ in a card.",
+    "Use of the frame is missing: in pictures 1 to 3 the right third is a mostly empty box, while the curve is squeezed into the left, cut off at y = 10 and y = -6, with the real axes so faint that the frame lines at the edge pass for them."
+   ],
+   "best": "the colours that carry each factor from the formula to its mark on the curve (yellow hole, red line)"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "The curve's escape to infinity is missing: in pictures 4 to 6 both branches are cut off flat at y = 10 and y = -6 as if they ended there, where they should run out of the frame or carry arrows beside the words ±∞.",
+    "Pictures 1 and 2 lack the hole: the curve passes unbroken through x = -1 while the formula beside it is 0/0 there, and picture 3 then adds the ring without a close view of the missing point.",
+    "The graph is missing a third of the frame: the panel on the right is empty in picture 1 and mostly empty in 2 to 4, while the real axes through zero are almost invisible and the numbers sit on a box around the plot."
+   ],
+   "best": "the zoomed-out view in picture 6, where the curve visibly settles onto the violet line y = 2"
+  }
+ ],
+ "1d_motion": [
+  {
+   "level": "near",
+   "misses": [
+    "Acting is missing in the duck: in pictures 1, 2, 3 and 5 it sits in the same pose with the same dot eye and no lean, ruffled feathers or squint against the push, although it is the one who should feel velocity and acceleration.",
+    "The cause of the acceleration is hard to see: in pictures 3 and 5 the fan's wind is four thin pale dashes against pale hills, far weaker than the flat blue arrow, so the force and the arrow are not read as one thing.",
+    "A clear centre is missing in the last pictures: in picture 6 all red arrows, both rules on the right and the sentence at the top are faded or half there, the duck is gone, and nothing shows that the same blue arrow slows it on one leg and speeds it up on the other."
+   ],
+   "best": "the road's own ruler running down into the graph, so the turning curve is the duck's trip laid out in time"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "The duck does not act: body, head and eye are the same in pictures 1, 2, 3 and 5, where it should lean, brace and look back as the fan slows it and turns it round, and only its scarf tells us anything.",
+    "Picture 5, the turning point, lacks its key words: velocity is a bare dot above the duck with no 0 m/s and the blue arrow has no name, so the moment 'at rest but still accelerating' is not said where it happens.",
+    "The landscape lacks depth and light: pictures 1 and 2 are flat hills with two tree shapes and one cloud shape repeated, no foreground, and no warm edge from the low sun on the duck, cart or trees."
+   ],
+   "best": "the road that becomes the position axis of the graph under it, with the velocity arrows laid on the curve in picture 4"
+  }
+ ],
+ "atom_spectra": [
+  {
+   "level": "near",
+   "misses": [
+    "The photon is missing: in pictures 3 and 4 the electron has dropped and a line stands in the spectrum, but no light leaves the atom or travels to its place on the strip, which is the whole link between levels and lines.",
+    "The three panels disagree in mid-jump: in picture 2 the read-out says n = 2 while the electron circles at 3, and in picture 4 it says n = 5 while the electron is at 4 and its twin in the level diagram is near 3; one position should drive all three.",
+    "A focus is missing: from picture 2 on the frame is a dashboard of three boxes, two headings, a formula and small grey labels, all at the same weight, with the atom small in a half-empty box, where one jump should be seen large and the rest wait."
+   ],
+   "best": "arrow, energy and spectral line sharing one colour, down to the dark gaps lining up under them in picture 6"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "The light itself is missing: in pictures 2 to 5 the electron drops and a line appears on the strip, but no photon leaves the atom and travels to it, so the cause has to be guessed across three panels.",
+    "The three views do not agree: in picture 4 the electron is on orbit 4, the text says n = 5 and the dot on the level diagram is at n = 3, and in picture 2 the text says 2 while the electron is still by orbit 3.",
+    "The atom lacks its true shape: the orbits in all six pictures are evenly spaced where they should grow as n squared, with no 'not to scale' note, though the level diagram beside them is careful to mark its break."
+   ],
+   "best": "picture 6, where the bright emission lines stand exactly over the dark gaps in the rainbow"
+  }
+ ],
+ "molarity_representations": [
+  {
+   "level": "near",
+   "misses": [
+    "Glass and water are missing from the beakers: in all six pictures they are flat tubes with one white pill of a highlight, no thick base, no spout, no bending of the wall's light seen through the liquid, so the hero object looks like clip art beside the careful window light.",
+    "The white dots in the beaker are never explained: in pictures 1 to 6 they are neither the ions nor the water of the magnified circle, yet they carry the point that the same amount is spread thinner; they need the ions' colours or a line in the key.",
+    "Weight is missing in the pour of picture 5: the big beaker hangs in the air with no hand, clamp or stand, its shadow is a separate oval that could belong to anything, and the stream lands without a splash or a pool."
+   ],
+   "best": "the magnified circle, where dilution is simply 8, then 5, then 4 of each ion in the same space, with the blue growing paler"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "There is no key from beaker to magnified circle: the white dots in the liquid are never named, and the small ring in pictures 2 to 4 holds two or three of them while the circle shows eight of each ion.",
+    "The mixing is missing: in picture 4 water falls as a stiff tube of constant width, with no splash or swirl, and the blue is already even everywhere, where a pale plume thinning the dark blue would show the dilution.",
+    "The beaker's scale has no numbers in any of the six pictures: the long marks need 0.5 and 1.0 L on the glass, so that the volume is read there and not only from the floating label."
+   ],
+   "best": "liquid colour, ion count and fraction all falling together from picture 3 to picture 4"
+  }
+ ],
+ "properties_k": [
+  {
+   "level": "far",
+   "misses": [
+    "The chemistry is missing from the rules: the particles of pictures 1 and 2 are gone in pictures 3 to 6, so reversing or doubling the reaction is never shown on molecules, only as formulas in a box above a scale.",
+    "Pictures in place of text are missing: picture 3 is a slide that says \"Every algebraic rule for K is simple geometry\" in place of showing it, and picture 4 states the mirror four times, in formula, sentence, caption and arrow.",
+    "The scale, the one real idea, is given too little: in all six pictures it is a thin strip at the bottom under panels that take two thirds of the frame, and in picture 6 it stands empty while three cards repeat the rules without their mirror, stretch and shift drawn on it."
+   ],
+   "best": "the logarithmic scale around K = 1, where reversing is a mirror and doubling is twice the distance"
+  },
+  {
+   "level": "far",
+   "misses": [
+    "Pictures replaced by sentences are what is missing first: picture 3 states 'every algebraic rule is simple geometry' in a big text box, and picture 6 is formula cards, while the number line under both shows no mirror, stretch or shift.",
+    "The mixture is gone when it is needed: pictures 4 and 5 give K = 10³, 10⁻³ and 10⁴ without the box of blue and orange particles from picture 1, so the numbers have no matter behind them.",
+    "There is no single place to look: picture 4 says K_rev = 1/K three times in three spots with a paragraph beside it, and in pictures 1 and 2 the fraction [B]/[A] touches both edges of its box among many small captions."
+   ],
+   "best": "the red arc over K = 1 in picture 4, the one moment where reversing really is a mirror"
+  }
+ ],
+ "down_landscape": [
+  {
+   "level": "near",
+   "misses": [
+    "Agreement between the last picture and the earlier ones is missing: in picture 6 the four balls lie at the tips of twigs or in bare ground, away from the bright hubs where the streams meet, and the orange path runs across the turquoise tree, so the basins contradict the paths that should explain them.",
+    "Light that shapes the land is missing in pictures 1 and 2: the slopes sink into flat blue-black with contour lines almost too faint to see, the glowing ball lights only a small patch, and height and steepness cannot be read until the sun comes in picture 4.",
+    "A surface is missing: in pictures 3 to 5 the hills are smooth as plastic, with no grain, haze in the valleys or change of material with height, and the paths are flat, even tubes that neither press into the ground nor throw a shadow, so scale is unknown."
+   ],
+   "best": "picture 4, low sun raking over the contour lines with one orange path running from summit to hollow"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "Light that shapes the ground is missing in pictures 1 to 3: the slopes sink into almost black blue and the contour lines are barely visible, so the valley ahead can't be read until picture 4.",
+    "Picture 6 lacks agreement with picture 5: the coloured trees gather at hubs where no ball came to rest (the pink ball lies among orange tips, the cyan ball at a branch end), and the lines look like stickers with no shading from the hills.",
+    "The ball lacks a body and the frame a last cleaning: it is a flat white disc with an orange ring in pictures 1 to 5, and loose specks float free of any path at the top centre of picture 5 and at the lower left of picture 6."
+   ],
+   "best": "picture 4, the whole path from peak to basin in low orange light with contours that follow the form"
+  }
+ ],
+ "lens_aperture": [
+  {
+   "level": "far",
+   "misses": [
+    "Glass is missing: in pictures 2, 4, 5 and 6 the elements are milky turquoise slabs that bend nothing seen through them, with no bright rims, no coated purple and green reflections and no dark edges, in a film whose subject is a lens.",
+    "The work of the lens is missing from the light: in pictures 4 and 5 the rays go straight through three front elements without bending, break only at the aperture, and in picture 5 end on a big grey disc that hides the closed blades and the tiny hole they leave.",
+    "Real metal and a studio to reflect are missing: the brass rings in pictures 2 to 5 are flat olive with one blurred highlight, the body is plain black without engraved numbers (dots stand for the f-stops), and the background is an empty grey floor fading to black."
+   ],
+   "best": "the aperture in picture 3, whose overlapping blades, pins and ring look as if they would really work"
+  },
+  {
+   "level": "near",
+   "misses": [
+    "Real glass is missing in every picture: the elements are milky teal discs, nothing behind them is bent or magnified, and they have no coloured coating reflections and no bright edges.",
+    "The rays do not bend at the lenses: in pictures 4 and 5 they run straight through the three front elements and break only at the aperture, so the glass seems to do nothing.",
+    "The photograph is missing: the sensor stays the same blue-violet panel from picture 1 to picture 6, where it should show the scene, with the blue point's blur shrinking and the image darkening from f/1.4 to f/16."
+   ],
+   "best": "the iris in picture 3, with overlapping curved blades, pins and brass ring that look as if they would work"
+  }
+ ],
+ "before_play": [
+  {
+   "level": "near",
+   "misses": [
+    "People are missing: the audience in pictures 3 and 4 are identical pegs with no hands, laps, programmes or neighbours to talk to, and the Pierrot of picture 6 has a blank dim face, a coat like a moulded bell and a left arm that stands off his shoulder, so nobody carries the feeling the room builds up.",
+    "The footlights give no light: in pictures 5 and 6 thirteen dark domes stand along the edge of the stage with no warm glow on boards, curtain hem or the player's face, though this is the light a small old theatre is remembered for.",
+    "Age and touch are missing in the materials: in pictures 3 and 4 the curtain is evenly folded and shines like plastic, the gold is one flat ochre, the wallpaper is clean and even to the corners, and the light is the same everywhere, without a pool of brightness or a dusty dark under the balconies."
+   ],
+   "best": "picture 6, the lantern's warm light on the white coat against layers of painted blue forest under a hung moon"
+  },
+  {
+   "level": "far",
+   "misses": [
+    "The audience lacks people: in pictures 3 and 4 they are pegs with ball heads and painted caps, without clothes or individual hands, all in the same upright pose, and nobody leans over, takes off a coat or talks to a neighbour.",
+    "The actor in picture 6 lacks a face to look at: it is the darkest part of him and tiny in the frame, with dots for eyes, and his hanging arm stands away from the shoulder, so the entrance needs light on the face and a closer camera.",
+    "Lamps that light the room are missing: in pictures 3 and 4 walls, gold and seats are equally bright and the globes are plain white balls without pools of light, and in pictures 5 and 6 the footlights stay dark brass domes though the play has begun."
+   ],
+   "best": "the stage in picture 6, layered cut-out firs and a hung moon in deep blue against one warm lantern"
+  }
+ ],
+ "after_rain": [
+  {
+   "level": "far",
+   "misses": [
+    "Rain is missing from a film about after rain: in pictures 3 to 6 the water is flat blue paint that mirrors neither walls, stones, trees nor hut, and the stone, roof and grass are dry and dull, with no wet shine, drops, puddles or mist rising from the terraces.",
+    "Plants are missing: the forest in pictures 4 to 6 is stacked plastic cones and lumps, the pines carry a handful of faceted pads for foliage, and the rice is the same few stiff blades stuck far apart in the water, so nothing looks grown.",
+    "A subject and a light to lead to it are missing: in pictures 5 and 6 every terrace has the same green, blue and brown at the same strength, the hut is a small grey thing among them with a lantern that lights nothing even in the dark of pictures 1 and 2, and the sun makes blurred beige smears where it should strike."
+   ],
+   "best": "the sweep of the terraces with the stepping stones climbing through them to the hut"
+  },
+  {
+   "level": "far",
+   "misses": [
+    "The rain has left no trace: in all six pictures the water is a flat blue strip that reflects no plants, pavilion or clouds, the stones and walls are dry and dull, and no mist hangs over the terraces.",
+    "The plants lack growth: the rice is sparse single sprigs of a few shapes, the trees in pictures 4 to 6 are folded-paper cones with a smeared texture, and in picture 3 sprigs come up through the pavilion's stone floor.",
+    "There is nothing to care about: the pavilion is small and empty among equal green bands, its lantern is a flat cream square that lights neither posts nor bench even in the dark of pictures 1 and 2, and no person or animal is there."
+   ],
+   "best": "the sweep of the terraces in pictures 5 and 6, with the stepping stones leading the eye up to the pavilion"
+  }
+ ],
+ "life_star": [
+  {
+   "level": "far",
+   "misses": [
+    "A drawn world is missing: pictures 2 to 5 are the same smooth ball with a speckled gradient and an even outer glow, coloured orange, red and blue in turn, with no flares, boiling surface, veils or brushwork that would give each age of the star its own shape and mood.",
+    "Violence is missing at the end: the exploded star in picture 6 is ten soft coloured patches in a ring with thin separate arcs and two plain circles, without torn filaments, a shock front, streaks flying out or a bright-to-dark order, so it looks like a decorative badge.",
+    "Depth and scale are missing in space: in all pictures the sky is evenly strewn soft grey dots of nearly one size, some of them lying on top of the star (pictures 2 and 3) and on the lettering, and only picture 4 gives any planet to measure the giant against."
+   ],
+   "best": "the cut-open star in picture 3, a white-hot core with gravity pressing in and fusion pushing out"
+  },
+  {
+   "level": "far",
+   "misses": [
+    "The star lacks fire: in pictures 2 to 5 it is one smooth ball in new colours with a highlight off to one side, as if lit from outside, with no flares, boiling cells or torn edge, and background stars shine in front of its disc in 2 and 3.",
+    "The red giant in picture 4 lacks size: it fills the frame no more than the young star in picture 3, and its two planets are huge beside it, where the old star's outline or a swallowed orbit would show how far it has grown.",
+    "The explosion in picture 6 lacks force: it is a ring of even, separate puffs with thin arcs of constant width and scattered dots, where gas should be torn outward in uneven streams from the centre."
+   ],
+   "best": "the cut-open star in picture 3, with gravity and fusion as two colours of arrows in balance"
+  }
+ ],
+ "all": [
+  {
+   "misses": [
+    "One subject that owns the frame: the lessons are mostly laid out as boxes, headings, badges and cards of equal weight with the picture small in one of them (graphs, asymptotes, atom_spectra, properties_k), and the 3D scenes are evenly detailed and evenly lit without a place for the eye to go (after_rain, before_play 3 and 4).",
+    "The decisive step shown and not only written: the bound in riemann_sums, the photon in atom_spectra, the bending rays in lens_aperture, the walks at the end of graphs and the molecules in properties_k are each left to a caption, a formula or the viewer.",
+    "Material and life: glass that does not refract, water that does not mirror, brass without a room to reflect, cloth, leaves and stars built from smooth gradients, and figures without faces or poses, so that things look like clean models of themselves."
+   ]
+  },
+  {
+   "misses": [
+    "The step that carries the idea is told in words or skipped where it should be drawn: no photon in atom_spectra, no lit walk in graphs picture 6, no bent ray in lens_aperture, no mixing in molarity_representations, no written error bound in riemann_sums.",
+    "Surfaces do not answer to light: glass, water, leaves, skin and stars are flat colour without reflection, refraction, glow on what is near or a clear key light, in all four 3D shots and in life_star.",
+    "One subject that owns the frame is missing: graphs, asymptotes, atom_spectra and properties_k divide the picture into titled boxes, some of them empty, and after_rain, before_play and computing_limits leave their subject small or far away."
+   ]
+  }
+ ]
+}

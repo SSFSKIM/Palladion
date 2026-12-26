@@ -203,6 +203,7 @@ std::vector<const schema::ScenePackage*> OpenedScene::packages() const {
   return out;
 }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::has_planes() const { return impl_->e->planes; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }

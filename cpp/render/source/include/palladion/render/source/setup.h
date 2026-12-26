@@ -76,6 +76,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySn
 // The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
 // (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
+// That registry with what draws those of them that lie on planes, for a scene that may have some (Brought::planes).
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
@@ -92,10 +94,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                        gpu::Device&, const graph::Pipelines* base = nullptr,
                                                        std::uint32_t threads = 0);
-// The same set at once, made beside the frames, each of which waits for its own (graph::Pipelines::begin).
+// The same set at once, made beside the frames, each of which waits for its own; what none asks for, while `idle` says so
+// (graph::Pipelines::begin).
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                         gpu::Device&, const graph::Pipelines* base = nullptr,
-                                                        std::uint32_t threads = 0);
+                                                        std::uint32_t threads = 0, std::function<bool()> idle = {});
 
 // Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
 // surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the

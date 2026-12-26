@@ -93,7 +93,7 @@ def dump(path: Path) -> dict:
 
 
 # A node that blends normally, is its parent's content and shows as no group of its own (package.fbs Node).
-NODE_DEFAULTS = {"blend": 0, "part": 0, "isolate": 0, "mask_kind": 1}
+NODE_DEFAULTS = {"blend": 0, "part": 0, "isolate": 0, "mask_kind": 1, "at_opening": 0}
 
 
 def strip_build_outputs(d):

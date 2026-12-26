@@ -9,6 +9,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/form.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
@@ -157,7 +158,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   for (const DrawList::Copied& c : list.copied) {
     const scene::Draw3& draw = s.draw(c.draw);
     if (draw.kind != scene::Draw3::Kind::Mesh)
-      throw std::invalid_argument("copies: a surface given as a formula is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
+      throw std::invalid_argument("copies: a surface given as a formula, or a mesh whose points are data over time, is not drawn as copies yet; a mesh is (entity " + std::to_string(draw.entity) + ")");
     const FrameData::Mesh mesh = f.mesh(c.draw);
     const U triangles = mesh.index_count / 3;
     if (!triangles) continue;
@@ -237,9 +238,9 @@ void register_copies_kind(Registry& r) {
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("copies: " + error);
 }
 
-std::vector<std::string> surface_forms() { return {exprnodes::kForm, kCopiesForm}; }
+std::vector<std::string> surface_forms() { return {exprnodes::kForm, shapes::kForm, kCopiesForm}; }
 void ensure_surface_forms(Registry& r) {
-  exprnodes::ensure_streams_form(r);
+  exprnodes::ensure_streams_form(r), shapes::ensure_form(r);
   if (r.form(kCopiesForm)) return;
   Component bytes;
   bytes.name = "copies";

@@ -2217,21 +2217,14 @@ _UNDER_PARALLEL = pytest.mark.xfail(strict=True, raises=O.ModelStopped, reason=(
 def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
     """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
     each with its defaults, inside a Parallel as recorded: the windows order them (the
-    allow-list covers them). Ordering the outer play cannot resolve simultaneous
-    opacity writers inside own0311's LaggedStart."""
+    allow-list covers them)."""
     from palladion.timeline import scenelist as SL
 
     path = tmp_path / f"{name}.py"
     path.write_text(Script(_recorded(name)).source()[0])
     s = runpy.run_path(str(path))["s"]
     assert SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate)).windows
-    if name == "own0311":
-        from palladion.ir.diagnostics import DiagnosticError
-
-        with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*FadeIn.*FadeOut"):
-            s.to_wire()
-    else:
-        s.to_wire()
+    s.to_wire()
 
 
 def test_only_the_allowed_kinds_with_their_defaults_are_timed():
@@ -3538,13 +3531,12 @@ _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
     # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
-    # through one stops the model
+    # through one stops the model. (gen0158 and own0446, whose two also change one object's opacity at once, are
+    # refused for that with no table either, `timeline.takeover`.)
     "gen0027": _MET,
     "gen0134": _MET,
-    "gen0158": _MET,
     "gen0372": _MET,
     "own0223": _MET,
-    "own0446": _MET,
     "own0457": _MET,
     "own0609": _MET,
     "own0644": _MET,
@@ -3620,8 +3612,8 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
           f"{refused_fades} refused, {as_manim} with Manim's members; {len(blocked)} remedied scenes met another "
           "refusal of the SDK")
-    # in 68 fades a selection, or what is on screen, moved Manim's write
-    assert judged >= 500 and refused_fades >= 25 and judged - as_manim <= 68
+    # in 72 fades a selection, or what is on screen, moved Manim's write
+    assert judged >= 500 and refused_fades >= 25 and judged - as_manim <= 72
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if getattr(e, "kind", None) == "unresolved":
             assert e.owner is not None and not e.members and "raises" in _recorded(name)["after"][-1]

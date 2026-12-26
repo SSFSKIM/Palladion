@@ -42,9 +42,10 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `from` on.
   struct Value {
     std::uint32_t node = 0;
+    std::uint8_t from = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]

@@ -37,6 +37,8 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
   if (const char* one = std::getenv("PALLADION_EXACT_SEED")) first = std::uint64_t(std::atoll(one));
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   constexpr int batches = 16;
+  const char* more_points = std::getenv("PALLADION_EXACT_FINER");  // so many times the points along each side
+  const int finer = more_points != nullptr ? std::atoi(more_points) : 1;
   std::mutex mutex;
   double z2 = 0, worst = 0;
   long n = 0;
@@ -82,7 +84,7 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
         for (int p : chosen) {
           bool off = true;
           for (int tries = 0; tries < 2 && off; ++tries) {
-            const int moments = moves ? tries ? 128 : 48 : 1, side = moves ? tries ? 24 : 12 : long_points ? tries ? 48 : 12 : tries ? 160 : 48;
+            const int moments = moves ? tries ? 128 : 48 : 1, side = finer * (moves ? tries ? 24 : 12 : long_points ? tries ? 48 : 12 : tries ? 160 : 48);
             double sum[3] = {}, squares[3] = {};
             for (int b = 0; b < batches; ++b) {
               const auto v = light_by_points(w, p % 24, p / 24, moments, side, random);

@@ -17,6 +17,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shapes/groups.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -194,7 +195,7 @@ struct Places {
 };
 // Whether a draw is elsewhere, or of another shape, from one step of the shutter to another.
 bool moves(const scene::Draw3& d) {
-  return d.model.size() > 1 || (d.kind != scene::Draw3::Kind::Mesh && exprnodes::leaf_steps(d.kernel) > 1) ||
+  return d.model.size() > 1 || (d.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(d.kernel) > 1) || (d.kind == scene::Draw3::Kind::Shape && shapes::steps_of(*d.shape) > 1) ||
          (d.copied && (d.copied->below.size() > 1 || rows::layout_of(*d.copied->places).steps > 1));
 }
 Places places(const Node& n, const view3d::FrameData& view) {

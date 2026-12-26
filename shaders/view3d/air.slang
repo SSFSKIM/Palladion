@@ -11,15 +11,13 @@
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
-    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up
+    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up, as an unmoved lens would show it
     float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
     uint pad0;
-    float2 beside;          // and where its middle is there
-    float2 pad1;
 };
 struct AirLayer {
     float3 colour;  // light, but of an AIR_SHOWN one
@@ -234,7 +232,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
     AirLayer* layer = (AirLayer*)(air + 1);
     AirRow* row = (AirRow*)(layer + layers);
     uint* bits = airBits(air) + words * airTile(air, place);
-    const float2 q = place * air->scale + air->first, way = q * air->half_ + air->beside;
+    const float2 q = place * air->scale + air->first, way = q * air->half_;
     const uint coverWords = (covering + 31u) / 32u;
     float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
     float mistOpen = 0.0, addsOpen = 0.0;   // the luminance of scene light, each times what shown mist before it lets through

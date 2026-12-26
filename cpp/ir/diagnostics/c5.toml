@@ -15,6 +15,11 @@ severity = "error"
 summary = "An image on a surface cannot be read: two of a kind, a definition that is no image, one that is tinted or lies in a box, a number outside its bounds, or a mesh that lacks the texture coordinates or the tangents it needs."
 fix = "Give a surface one image each for color, roughness, metalness, normal, occlusion and emission, and a mesh the uvs they lie by; the engine works out a mesh's tangents from those."
 
+[EMISSION_INVALID]
+severity = "error"
+summary = "The light a thing of the 3D scene gives of its own cannot be had as stated: a strength below 0, a strength of what has no light, a light on what is unlit, on a flat drawing or on nothing, or an animation of a light that goes by the row of a copy."
+fix = "Give emission= a colour or an image and emission_strength= a number from 0; a flat drawing is as bright as its colour, and what is unlit shows its color=."
+
 [SURFACE_LINES_INVALID]
 severity = "error"
 summary = "The lines on a surface cannot be drawn as stated: the surface is a mesh, no line is asked for, a colour or an opacity is outside 0 to 1, or the width is not above 0."
@@ -74,3 +79,8 @@ fix = "Give each column one value a row, all finite, under a name of its own; na
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
 fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."
+
+[RIG_INVALID]
+severity = "error"
+summary = "A figure's rig, which bends its meshes and moves what it holds, does not hang together: no program, values for other inputs than it is told, or a number asked of it that it has not. The message names the rig and what is wrong."
+fix = "A rig is written by the SDK from a figure's file: import the figure again, and say which figure it was if that does not help."

@@ -7,7 +7,8 @@
 //   LAYER_ONE     two words: the value, 16 bits a channel
 //   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: along each axis it is the parabola through them,
 //                 to LAYER_CURVE
-//   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
+//   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span,
+//                 in which every 255th has a place of its own
 // The tiles take their words in no fixed order; whoever reads one finds the same in it.
 import palladion.gpu.bump;
 #include "../tier1/half16.slang"
@@ -177,11 +178,13 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (sKind == LAYER_ONE && lane == 0u) *(uint2*)to = same ? cellIn(sRecords[4].xy) : inside(int2(8, 8));
     if (sKind == LAYER_EIGHTH && lane < 9u) ((uint2*)to)[lane] = inside(8 * int2(int(lane % 3u), int(lane / 3u)));
     if (sKind != LAYER_FULL) return;
-    const uint4 span = most - least;
+    // From a whole 255th on, and a whole number of steps to each: an author's colour is 8 bits a channel, and stays itself.
+    // Steps of just the span would lie half a 255th off it, and the overlay's halves then take it to the next one.
+    least -= least % 257u;
+    const uint4 steps = 65535u / max(most - least, 1u), span = (65535u + steps / 2u) / steps;
     if (lane == 0u) *(uint4*)to = uint4(narrow(least), narrow(span));
-    const uint4 of = max(span, 1u);
     for (uint i = lane; i < kCells; i += kLanes) {
-        const uint4 v = ((wide(sCells[i]) - least) * 510u + of) / (2u * of);
+        const uint4 v = ((wide(sCells[i]) - least) * 510u + span) / (2u * span);
         to[4u + i] = v.x | (v.y << 8) | (v.z << 16) | (v.w << 24);
     }
 }
