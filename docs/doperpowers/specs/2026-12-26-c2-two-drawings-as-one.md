@@ -33,7 +33,7 @@ laid.apart                  # how far the two are from being one shape, 0..1, an
 2. **Never folded.** The map and the way to it can be undone at every place, at every share of the way. `same` of `same` is where one began.
 3. **It may say no.** A place with nothing like it in the other pulls nothing: it goes where its surroundings take it. No part is drawn out of shape to meet one that only resembles it.
 4. **Neither drawing is the first.** Given the other way round it finds the same.
-5. **It is found once.** Two drawings with the same bytes and marks give the same answer on every machine, and it is kept, so that building again costs nothing.
+5. **It is found once.** Two drawings with the same bytes and marks give the same answer, and it is kept between runs, so that building again costs next to nothing (see [what it costs](#what-it-costs)).
 
 ## How it is found
 
@@ -47,6 +47,14 @@ What is known best leads: marks, then outlines, then what is painted inside.
 5. **What only one shows** is what is left of the two shapes when what both show is taken away, on the squares of the halfway picture. Where it goes is the shortest move that hides it, looked for over all moves at once.
 
 `apart` is the share of the two shapes that is alone or must be pressed or pulled past twice its size. On the samples: .00 the boy's hair from late to side, the scholar's two upright bodies, an arm with a loose hand and a fist; .06 the scholar bent over his table against sitting up; .08 the boy's skin from front to three-quarter, with nose and chin as marks; .09 his hair there (a long lock and small ends go); .16 an open hand and a fist (the fingers go); .19 the hair against the mirrored one; .27 a cape against a hand. A lying bar against a standing one is over .4: there another drawing is needed.
+
+## What it costs
+
+An author runs the script after every edit, and one film lays ten or twelve pairs. A pair takes about .9 s of one processor thread the first time (.5 to 1.4 on the samples; 3.3 before 2026-12-27), and .01 s when it is kept.
+
+- **What is kept** lies in the folder `laid/` under the cache root (`$PALLADION_CACHE_DIR`, else `.palladion-cache/` in the project), beside the results of `@P.cached`, one file of about .7 MB for each pair. A pair is found by the bytes of both drawings as they were looked at, the marks, and the text of the module itself: another word in it, and all is laid again. A file is there whole or not at all; one that is damaged is as good as none. The folder holds at most a quarter of `$PALLADION_RESULTS_GB` (1 GB), and what was used longest ago goes first. With `--no-cache`, outside a script, or where nothing can be written, nothing is kept and every run lays again.
+- **What makes the first time short** may be replaced, but these are where the time went. A steady flow's way for a whole drawing is made by doubling: the way for an eighth of the time gone twice is the way for a quarter. The walks look at a jump only where it could still be cheaper than walking on. Paintings are compared on squares as large as what is asked of them. One factoring serves several solutions that differ little.
+- **How far that moved the answer**, in squares of 512, against the slower way of the day before: the outline halfway by less than .2 for 95 places in 100. Places along the outlines by less than .4 (.65 on one made hand), and inside, where only paint tells, by up to 2; single places on a lock by up to 5. That is no more than what the drawings leave open: when their pictures are shaken by less than one step of 8 bits, the slower way's own answer moves by 5 squares along the mirrored hair, by 2.6 on the boy's skin and by 1 on the scholar.
 
 ## What an author writes
 
