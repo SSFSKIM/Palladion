@@ -87,12 +87,12 @@ class Between:
 
 
 class Pull:
-    """One place `at` taken hold of and moved: what lies within about `wide` of it goes along, less the farther it is. Its pose is
-    the way it goes, (x, y): a chin that drops, a cheek that is blown up."""
+    """One place `at` taken hold of and moved: what lies within about `wide` of it goes along, less the farther it is; aside and up and down where that says
+    two. Its pose is the way it goes, (x, y): a chin that drops, a cheek that is blown up."""
 
-    def __init__(self, at: Sequence[float], wide: float):
-        self.at, self.wide = np.array(tuple(at)[:2], dtype=float), float(wide)
-        if not self.wide > 0:
+    def __init__(self, at: Sequence[float], wide: float | tuple[float, float]):
+        self.at, self.wide = np.array(tuple(at)[:2], dtype=float), np.broadcast_to(np.asarray(wide, dtype=float), 2)
+        if not np.all(self.wide > 0):
             raise ValueError(f"wide: a pull reaches some way, not {wide!r}")
 
     def __len__(self) -> int:
@@ -106,11 +106,11 @@ class Pull:
 
     def weights(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
-        return np.exp(-(d * d).sum(1) / (self.wide * self.wide))[:, None]
+        return np.exp(-(d * d / self.wide ** 2).sum(1))[:, None]
 
     def slopes(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
-        return (-2 * d / (self.wide * self.wide) * self.weights(points))[:, :, None]
+        return (-2 * d / self.wide ** 2 * self.weights(points))[:, :, None]
 
 
 class Swung(NamedTuple):
@@ -123,8 +123,8 @@ class Swung(NamedTuple):
 
 
 class Jaw:
-    """The face from the side round a mouth that opens. What is under the line of the lips goes with the lower lip as a jaw does that turns about its
-    `joint`, what is over it with the upper lip, and that line itself parts: so the drawing's own edge opens there, lips and chin as they are drawn.
+    """The face from the side round a mouth that opens. What is under the line of the lips turns about the jaw's `joint` so that the lower lip is where that
+    goes, what is over it goes with the upper lip, and that line itself parts: so the drawing's own edge opens there, lips and chin as they are drawn.
     `line`: the mouth's places from its corner to the front, where the edge is; `high`: as much as lips are. Its pose is a `Swung`."""
 
     #: How much less the chin goes than the lip above it; how far up the upper lip takes along what is over it, in `high`; how far to each side of the
@@ -134,13 +134,14 @@ class Jaw:
     def __init__(self, line: np.ndarray, joint: Sequence[float], high: float):
         self.line, self.joint, self.high = np.asarray(line, float), np.asarray(joint, float), float(high)
         self.way = math.copysign(1, self.line[-1, 0] - self.line[0, 0])
-        self.long = float(np.linalg.norm(self.line[-1] - self.joint))
+        self._lip = complex(*(self.line[-1] - self.joint))
 
     def __len__(self) -> int:
-        return 2
+        return 3
 
     def moves(self, swung, m=X) -> list[tuple]:
-        return [tuple(swung.low), tuple(swung.up)] if isinstance(swung, Swung) else [tuple(swung)[:2], (0.0, 0.0)]
+        x, y = swung.low if isinstance(swung, Swung) else (0.0, 0.0)
+        return [(x, y), (-y, x) if m is np else (-1.0 * X.lift(y), x), tuple(swung.up) if isinstance(swung, Swung) else (0.0, 0.0)]
 
     def moved(self, swung) -> np.ndarray:
         return np.array(self.moves(swung, np), dtype=float)
@@ -175,10 +176,9 @@ class Jaw:
         wide = np.maximum(self.way * (self.line[-1, 0] - self.line[0, 0]), 1e-9)
         half = self.PARTS * self.high + self.STRETCHES * np.maximum(-ahead, 0)
         under, high = _step(.5 - over / 2), over * half
-        far = np.linalg.norm(p - self.joint, axis=1) / self.long
-        low = under * np.minimum(far, 1.15) * (1 - self.CHIN * _step(-high / (2 * self.high) - .25))
+        turned = ((p - self.joint) @ (1, 1j)) / self._lip * under * (1 - self.CHIN * _step(-high / (2 * self.high) - .25))
         up = (1 - under) * (1 - _step(high / (self.OVER * self.high))) * _step(ahead / wide + .3)
-        return np.stack([low, up], 1)
+        return np.stack([turned.real, turned.imag, up], 1)
 
     def slopes(self, points) -> np.ndarray:
         p, h = np.asarray(points, dtype=float).reshape(-1, 2), 1e-3 * self.high

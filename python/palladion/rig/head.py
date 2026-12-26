@@ -68,6 +68,8 @@ NARROWS = 2.4
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
 ASLANT = .95
+#: How far aside of the chin the jaw goes along as the mouth opens, in halves of the head's width.
+JAWS = .75
 #: Where the jaw hangs of a head seen from the side: behind the middle of its form, in halves of the width, and over the mouth, in halves of the height.
 HINGE = .12, .40
 #: How far a nose stands out, in halves of the head's width.
@@ -744,9 +746,10 @@ class Face(Acting):
         # Half of it is cut away, and what is left shows on the skin alone.
         self._cut = h = VMobject(fill_opacity=0, stroke_color=line.colour, stroke_width=2 * line.width / STROKE_WIDTH_UNIT, stroke_opacity=line.opacity)
         rest, on = self._piece_of("mouth", name)[3], self._along_lips(name)
-        verbs = np.array([_V.MoveTo, _V.CubicTo, _V.CubicTo] * (len(on) // 7), np.uint8)
+        each = 2 if name == OPENS else 5
+        verbs = np.array([_V.MoveTo, *[_V.CubicTo] * each] * (len(on) // (3 * each + 1)), np.uint8)
         four = _four(verbs)
-        h._set_points(np.c_[rest[on][four], np.zeros(len(four))], breaks=tuple(range(8, len(four), 8)))
+        h._set_points(np.c_[rest[on][four], np.zeros(len(four))], breaks=tuple(range(4 * each, len(four), 4 * each)))
         h.node.blend, self._skin.node.isolate = fb.BlendMode.Atop, True
         self._skin.add(h)
         self._pieces["mouth"].append((h, verbs, None, rest[on], CUT))
@@ -755,14 +758,12 @@ class Face(Acting):
         self._unsettled = True
 
     def _along_lips(self, name: str) -> np.ndarray:
-        """Which points of the outline that the skin is seen in go along the lips, from its edge to the mouth: two cubics for each lip. Between the two there
-        is no line, for one looks into the mouth."""
-        lips = np.r_[0:7, 9:16]
+        """Which points of the outline that the skin is seen in the line goes along. From the side two cubics for each lip, from the edge of the face to the
+        mouth: between them there is none, for one looks into the mouth. Before that view comes the cheek past the mouth has its edge."""
         if name == OPENS:
-            return OPENING.start + lips
-        n = len(self._piece_of("mouth", name)[3])
-        whole = [len(e.rest) for e in self._endings.values()]
-        return np.concatenate([n - sum(whole[k:]) + lips for k in range(len(whole))])
+            return OPENING.start + np.r_[0:7, 9:16]
+        n, whole = len(self._piece_of("mouth", name)[3]), [len(e.rest) for e in self._endings.values()]
+        return np.concatenate([n - sum(whole[k:]) + np.arange(16) for k in range(len(whole))])
 
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`_go`), worked out once for all that reads it: `("left", what, sides, c)` what
@@ -806,10 +807,9 @@ class Face(Acting):
     def _opens_by(self, side: int) -> tuple[float, float]:
         """By how much faster than the rest the way in which a mouth opens this skin goes as it goes toward the view at a side, and that one's comes: a face seen
         from the side opens its edge whole as long as it is there, so another has all of that where the two change, and nothing of its own."""
-        b = self._next_views[side].view
-        if "mouth" not in self._pieces or "mouth" not in b._pieces or (self._lips is None) == (b._lips is None):
-            return 1.0, 1.0
-        return (2.0, 2.0) if self._lips is None else (0.0, 0.0)
+        if self._lips is not None:
+            return 0.0, 0.0
+        return (1.0, 1.0) if self._next_views[side].view._lips is None else (2.0, 2.0)
 
     def _bending_by(self, how: tuple) -> tuple:
         """All that bends what is laid on it in the way `how`, and the values that go with it."""
@@ -876,9 +876,12 @@ class Face(Acting):
                     _, inner, middle, at, _ = self._piece_of("mouth", "mouth inside")
                     w, its = (np.tile(rows(inner, at, way)[front].mean(0), (len(rest), 1)) for way in (toward, self._ways[self._on_skin][0]))
                     its[:, OPENED:OPENED + len(self._opening())] = 0
-                    flat = np.c_[np.tile(middle[front][:, live].mean(0), (len(rest), 1)) - matrix[:, live], at[front].mean(0) - rest]
-                    if name == OPENS:  # but for the opening's own places all of that stands
-                        flat[[k for k in range(len(rest)) if not OPENING.start <= k < OPENING.stop]] = 0
+                    # closed, as the head has it turned: the first three values are that, the last where it is, and those between them its shapes
+                    turn = np.array([c < 3 or c == matrix.shape[1] - 1 for c in live])
+                    flat = np.c_[np.tile(middle[front][:, live].mean(0) * turn, (len(rest), 1)) - matrix[:, live], at[front].mean(0) - rest]
+                    if name == OPENS:  # the opening closes at the edge of the face, and what is far out of that stands
+                        i = np.arange(len(rest)) - OPENING.start
+                        flat *= np.clip(np.minimum(i, OPENING.stop - OPENING.start - 1 - i) / 3, 0, 1)[:, None]
                     columns.append(flat)
                     values += [self._part_of("flat", side, what_, c) for what_, on_ in ((whose, live), (None, (0, 1))) for c in on_]
                 elif whose != "mouth" and (b.view.features.aside or not b.view.features.pieces):  # on the far side of the face: it gets narrower and has no width where that comes
@@ -943,7 +946,7 @@ class Face(Acting):
     def _opening(self):
         """What moves the skin as the mouth opens: its chin, and seen from the side the lips and the jaw."""
         if self._lips is None:
-            return Pull(self._chin, .42 * self.form.radii[0])
+            return Pull(self._chin, (JAWS * float(self.form.radii[0]), .42 * float(self.form.radii[0])))
         (x, y), b = self._lips[-1], float(self.form.radii[1])
         behind = float(self.form.centre[0]) - math.copysign(HINGE[0] * float(self.form.radii[0]), x - self._lips[0, 0])
         return Jaw(self._lips, (behind, y + HINGE[1] * b), self.features.high)
@@ -1096,16 +1099,17 @@ class Face(Acting):
             fronts = self._along("mouth inside").at_the(.5)
             (columns, moved), (way, goes) = self._feature_by("mouth", k), self._bending_by(self._on_skin)
             skin = way.weights(self._pieces["mouth"][k][3][fronts])
-            skin[:, OPENED:OPENED + 2] = 0
+            skin[:, OPENED:OPENED + len(self._opening())] = 0
             self._swings = by, columns[fronts], moved, skin, goes
         _, lips, moved, skin, goes = self._swings
         read = lambda pairs: [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs]  # noqa: E731
         moved, goes = read(moved), read(goes)
         up, low = (tuple(fold(_sum(a, moved, i) - _sum(b, goes, i)) for i in (0, 1)) for a, b in zip(lips, skin))
-        for t, m in zip(self._ways[self._on_skin][1][OPENED:], (low, up)):
-            write(t.node, "value", m)
-        chin = float(self._opening().weights(self._chin)[0, 0])
-        self._place_spots(does, Swung(fold(chin * low[0]), fold(chin * low[1])))
+        opening = self._opening()
+        moves = opening.moves(Swung(0.0, 0.0, low, up))
+        for t, m in zip(self._ways[self._on_skin][1][OPENED:], moves):
+            write(t.node, "value", tuple(map(fold, m)))
+        self._place_spots(does, Swung(*(fold(_sum(opening.weights(self._chin)[0], moves, i)) for i in (0, 1))))
 
     def _jaw(self, roll, pose: Mapping, mouth: Sequence | None = None, tall: float = 1.0) -> Swung:
         """The way the chin goes in a pose, down along the face as that is tilted; and of a face seen from the side the way the front of each lip goes, by the
@@ -1114,8 +1118,9 @@ class Face(Acting):
             matrix = self._piece_of("mouth", "mouth inside")[2]
             up, low = (tuple(fold(sum((float(matrix[k, c]) * mouth[c][i] for c in range(3, len(mouth) - 1) if matrix[k, c]), 0.0)) for i in (0, 1))
                        for k in self._along("mouth inside").at_the(.5))
-            chin = float(self._opening().weights(self._chin)[0, 0])
-            return Swung(fold(chin * low[0]), fold(chin * low[1]), low, up)
+            opening = self._opening()
+            moves = opening.moves(Swung(0.0, 0.0, low, up))
+            return Swung(*(fold(_sum(opening.weights(self._chin)[0], moves, i)) for i in (0, 1)), low, up)
         down = self.features.jaw(pose)
         if tall != 1 and not _none(down):
             down = down * tall
