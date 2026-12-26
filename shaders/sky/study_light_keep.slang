@@ -169,6 +169,74 @@ void csKeep(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane :
     for (uint k = 0; k < 10u; ++k) if (differ[k] >= max(f->sharp, 1u)) bits |= 1u << k;
     tilesOf(level, 0u)[tile.y * ((f->width + 7u) / 8u) + tile.x] = bits;
 }
+// As csKeep for one level, for the time that it takes: a tile that shows one thing alone is found in the keys at its corners, and its
+// pixels then only go the same way and fetch, one texel each as a filtered texture would. What the key shows between the corners is
+// not looked at; that is for a verdict made with the keys. Other tiles go by csKeep's way.
+groupshared uint low, high, mixed, whose;
+float2 inKey(Keep* f, uint key, uint draw, float3 point) {
+    float4* m = (float4*)((uint*)f + f->matricesAt) + 3u * (key * (f->draws + 1u) + draw);
+    const float4 one = float4(point, 1.0);
+    const KeyPlace p = f->key[key];
+    const float3 way = float3(dot(m[0], one), dot(m[1], one), dot(m[2], one)) - p.from.xyz;
+    return float2(dot(way, p.x.xyz), dot(way, p.y.xyz)) / (p.camera.perspective != 0.0 ? dot(way, p.ahead.xyz) : 1.0);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFast(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    if (lane == 0u) { low = ~0u; high = 0u; mixed = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    Keep* f = g.f;
+    const int2 p = int2(id.xy);
+    const uint first = g.which >> 8 & 255u, second = g.which >> 16 & 255u;
+    const bool inside = all(id.xy < uint2(f->width, f->height));
+    Surface s = (Surface)0;
+    uint count = 0u;
+    if (inside) {
+        const uint2 kk = g.k.Load(int3(p, 0));
+        count = kk.y >> 28;
+        if (count == 1u) {
+            s = unpackSurface(kk, g.s.Load(int3(p, 0)), kFirstSurface);
+            InterlockedMin(low, s.triangle);
+            InterlockedMax(high, s.triangle);
+        } else if (count > 1u) {
+            InterlockedOr(mixed, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint* chunks = (uint*)f + f->chunksAt;
+    if (lane == 0u && high != 0u) {  // a draw's chunks follow each other
+        const uint a = drawIn(chunks, low), b = drawIn(chunks, high);
+        if (a != b) InterlockedOr(mixed, 1u);
+        whose = min(a, f->draws);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float3 at = 0.0;
+    if (count == 1u) at = surfacePoint(&f->camera, p, s);
+    if (mixed == 0u && count == 1u && (lane == 0u || lane == 7u || lane == 56u || lane == 63u)) {
+        const Arrives a = readKey(f, first, g.planeA, g.sharesA, g.roundA, whose, at, s.flat), b = readKey(f, second, g.planeB, g.sharesB, g.roundB, whose, at, s.flat);
+        if (a.weight < .98 || b.weight < .98) InterlockedOr(mixed, 1u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!inside) return;
+    if (mixed != 0u) {
+        keep(p, 0u, first, second, 0u);
+        return;
+    }
+    if (count == 0u) {
+        g.kept.Store(p, 0.0);
+        return;
+    }
+    const int3 qa = int3(int2(inKey(f, first, whose, at)), 0), qb = int3(int2(inKey(f, second, whose, at)), 0);
+    const float t = f->level[0].x;
+    Arrives o = (Arrives)0;
+    add(o, g.sharesA.Load(qa), g.roundA.Load(qa), 1.0 - t);
+    add(o, g.sharesB.Load(qb), g.roundB.Load(qb), t);
+    uint4 shares, round;
+    packed(o, shares, round);
+    g.shares.Store(p, shares);
+    g.round.Store(p, round);
+    g.kept.Store(p, float4(0, 0, 1, 1));  // z: by its tile
+}
 // The map grown by the level's reach in tiles, a thread each; and shrunk by it again, less `w` that stay: closed.
 [shader("compute")]
 [numthreads(8, 8, 1)]

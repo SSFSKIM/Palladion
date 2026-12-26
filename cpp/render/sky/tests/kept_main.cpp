@@ -16,6 +16,7 @@
 //   PLD_PATTERN=none|all|tiles/8|pixels/8   the light's alone: asks nothing, everything, a tile of 8 x 8 or a pixel in 8, whatever
 //                      the keys say, to learn what the passes cost by themselves; the picture is then wrong
 //   PLD_KEY_MARGIN=128 pixels that a key has more on every side than the picture, in the picture's size; the light's alone
+//   PLD_FAST=1         with one level: a tile that shows one thing alone is found in the keys as a whole
 //   PLD_LEAN=1|2       a key of 20 or 16 bytes a pixel in place of 40, for the time that reading takes; right for a matte surface under three lamps with 1
 //   PLD_KEY_SIZE=2     the keys' sides, in the picture's     PLD_KEY_RAYS=fine|frame
 //   PLD_SHARP=0|1      by sixteen texels                     PLD_THRESHOLD=2   PLD_SHOW=1: what is taken in green
@@ -75,7 +76,7 @@ struct Trial {
   U width = 1920, height = 1080, key_size = 1, key_margin = 0, nonce = 0, pattern = 0;
   U key_width() const { return (width + 2 * key_margin) * key_size; }
   U key_height() const { return (height + 2 * key_margin) * key_size; }
-  bool sharp = false, show = false, mask = true, count = false, light = false, lists = false;
+  bool sharp = false, show = false, mask = true, count = false, light = false, lists = false, fast = false;
   float threshold = 2, witness = 0;
   U reach = 1, quorum = 1, lone = 0, grow = 0, seeds = 2, parts = 1023;
   float seed = .1f;
@@ -488,7 +489,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
     k.output = as_port(0);
     Implementation i;
     i.id = "keep", i.forms = {kLightKeptForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLightKeyForm}}};
-    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csKeep"), light_pipeline("csGrow"), light_pipeline("csClose"), light_pipeline("csSettle")};
+    i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csKeep"), light_pipeline("csGrow"), light_pipeline("csClose"), light_pipeline("csSettle"), light_pipeline("csFast")};
     i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
       Fragment f;
       f.cpu = true;
@@ -515,13 +516,14 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
     i.exec.record = [=](RecordContext& c) {
       auto* e = c.open();
       if (!e) return;
+      if (t->close.empty() && c.template_index % 3 != 0) return void(e->end());
       const auto h = [&](U u) { return e->handle(c.uses[u][0]); };
       const U l = std::min<U>(c.template_index / 3, c.nodes[0]->params[2].u - 1), what = c.template_index - 3 * l, a = c.nodes[0]->params[3].u >> 8 * l & 15, b = c.nodes[0]->params[3].u >> (8 * l + 4) & 15, second = a == b ? 9 : 12;
       LightKeepPush p{e->address(c.uses[0][0]), e->address(c.uses[4][0]), e->address(c.uses[8][0]), h(1), h(2), h(3), h(9), h(10), h(11), h(second), h(second + 1), h(second + 2), h(5), h(6), h(7),
                       l | a << 8 | b << 16 | U(l == 0) << 24, U(kRestRoom(c.width, c.height))};
       const auto over = [](U side) { return groups((side + 7) / 8); };
       if (what == 1 || what == 2) e->dispatch(c.pipelines[what], &p, sizeof p, over(c.width), over(c.height));
-      else e->dispatch(c.pipelines[what], &p, sizeof p, groups(c.width), groups(c.height));
+      else e->dispatch(c.pipelines[what == 0 && t->fast ? 4 : what], &p, sizeof p, groups(c.width), groups(c.height));
       e->end();
     };
     ASSERT_NO_FATAL_FAILURE(add(r, std::move(k), std::move(i)));
@@ -701,7 +703,7 @@ TEST(Package, Kept) {
   t->lists = !lists.empty();
   t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
   t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
-  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0"))); t->parts = U(std::stoul(text("PLD_PARTS", "1023")));
+  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0"))); t->fast = text("PLD_FAST", "0") == "1"; t->parts = U(std::stoul(text("PLD_PARTS", "1023")));
   t->seed = std::stof(text("PLD_SEED", ".1")), t->seeds = U(std::stoul(text("PLD_SEEDS", "2")));
   {
     std::stringstream list(text("PLD_CLOSE", ""));

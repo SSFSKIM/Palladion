@@ -224,6 +224,7 @@ void csCount(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
         const uint level = uint(kept.a + .5), off = uint(kept.y + .5);
         if (count != 0u) { InterlockedAdd(had[level], 1u); InterlockedAdd(had[11], 1u); }
         if (count > 1u) InterlockedAdd(had[9], 1u);
+        if (count != 0u && kept.z > .5) InterlockedAdd(had[7], 1u);  // found by its tile
         if (count != 0u && level == 0u) {
             const bool unseen = (off >> 10 & 1u) != 0u;
             for (uint k = 0; k < 11u; ++k) if (unseen || (off >> k & 1u) != 0u) InterlockedAdd(had[12u + k], 1u);
