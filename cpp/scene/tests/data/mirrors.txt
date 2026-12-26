@@ -148,8 +148,8 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
 # C2 read (WideLight): a room's Content takes the inputs of its drawings without wide light. varies.cpp and
 # still.cpp follow those PictureWaits, presence.cpp also keeps the paints needed when writing those pictures.
-read_graph	ab354f3b5ffdb7abd6652c628525422f
-point_frames	9627fd6f8811129b3784611e7effeac3
+read_graph	0332647701183a47fb8daa70a5bf65b6
+point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # N1 D2 read (#619): the opened scene fixes the curve's range and cuts for the node.
@@ -184,6 +184,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
 # C2 read: WideLight's expression is a Form's marks for these purposes; no geometry memo for a definition.
-run_geometry	aba86f65c06463b47fee16ac029feb2e
-run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
+run_geometry	65a52425fc8036d9b14316eba75ce8ba
+run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8
