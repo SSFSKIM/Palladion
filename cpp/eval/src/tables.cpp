@@ -173,9 +173,7 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!t) continue;
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
-    const std::uint64_t total = check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
-    if (t->sample_time() && (total == 0 || size_of(t->sample_time()->outputs()) != 1))
-      wrong(total ? "has a sample_time that is not one value" : "has a sample_time and no samples");
+    check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
   }
   return ok;
 }
@@ -847,7 +845,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
     }
     Held& held = out.tables_[i];
     held.rows = std::make_unique<RowTable>(*t, resources);
-    if (t->sample_time() && !(held.along = compile(*t->sample_time(), 0))) return std::nullopt;
+    held.nth = std::uint32_t(out.nodes_.size()), out.nodes_.push_back(i);
     for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
       const S::Column& x = *t->columns()->Get(c);
       held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
@@ -871,6 +869,15 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
       held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
       if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
     }
+    for (const std::uint32_t v : values_of_the_row(*comp, graph, nodes->Get(i)->kind_as_Surface()->shader()))
+      for (const S::Property* p : *nodes->Get(v)->properties()) {
+        if (p->id() != S::PropertyId::ShaderElement || out.own_.count({v, p->id()})) continue;
+        const S::ExprRef* e = p->value_as_ExprRef();
+        Held& held = out.tables_.at(table);
+        out.own_[{v, p->id()}] = std::uint32_t(held.formulas.size());
+        held.kinds.push_back(S::ColumnKind::Number), held.widths.push_back(e->outputs()->size());
+        if (!work_out(held.formulas.emplace_back(), *e, 0)) return std::nullopt;
+      }
   }
   return out;
 }
@@ -886,9 +893,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     todo.push_back({e->outputs()->data(), e->outputs()->size()});
   };
   const auto table = [&](std::uint32_t t) {
-    if (std::find(out.tables.begin(), out.tables.end(), t) != out.tables.end()) return;
-    out.tables.push_back(t);
-    take(nodes[t]->kind_as_Table()->sample_time());
+    if (std::find(out.tables.begin(), out.tables.end(), t) == out.tables.end()) out.tables.push_back(t);
   };
   const auto column = [&](std::uint32_t t, std::uint32_t c) {
     table(t);
@@ -915,6 +920,9 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
       const S::ExprRef* e = p.value_as_ExprRef();
       if (own_of_each_copy(p.id()) && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) take(e);
     }
+    for (const std::uint32_t v : values_of_the_row(comp, graph, nodes[i]->kind_as_Surface()->shader()))
+      for (const S::Property* p : *nodes[v]->properties())
+        if (p->id() == S::PropertyId::ShaderElement) take(p->value_as_ExprRef());
   }
   while (!todo.empty()) {
     const auto outputs = todo.back();
@@ -935,10 +943,7 @@ const RowTable* RowTables::table(std::uint32_t node) const {
 
 RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const {
   const Held& t = tables_.at(node);
-  if (!t.along) return t.rows->at(at.flicks);
-  double s = 0;
-  t.along->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads}, std::span(&s, 1));
-  return t.rows->after(s);
+  return at.along.empty() ? t.rows->at(at.flicks) : t.rows->after(at.along[t.nth]);
 }
 
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {

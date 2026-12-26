@@ -155,7 +155,7 @@ TEST(PackageShader, ASurfaceWearsAMaterialThatFitsIt) {
       {[](Package&, Surface&, Surface&, U) {}, "reads (u, v), and its mesh has none", kReadsUv},
       {[](Package&, Surface& m, Surface&, U) { m.shader = 0xFFFFFFFFu; }, "reads a second set of coordinates", kReadsUv2},
       {[](Package&, Surface&, Surface&, U) {}, "reads a colour or a value of each vertex", kReadsColor},
-      {[](Package&, Surface&, Surface&, U) {}, "can return an opacity below 1", kLetsThrough},
+      {[](Package&, Surface&, Surface&, U) {}, "", kLetsThrough},
   };
   for (const Case& c : cases) {
     const std::string said = worn(c.change, c.reads);
@@ -228,6 +228,30 @@ TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
     EXPECT_NE(said.find("SHADER_FIELD"), std::string::npos);
     EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
   }
+}
+
+TEST(PackageShader, AShortArrayMayBeGivenAsAVectorIs) {
+  const auto said = [](std::vector<double> given, T type, std::uint8_t size, std::uint32_t elements, std::vector<double> second = {}) {
+    Look l = look();
+    l.s.shader_value(l.effect, "speeds", given);
+    if (!second.empty()) l.s.shader_value(l.effect, "speeds", second, 1);
+    auto types = kTypes;
+    types["Tint"].push_back(shader_field("speeds", type, size, elements));
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = l.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+      add_shaders(*pb, types);
+      pb->finish(d);
+    }
+    return messages(d);
+  };
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 1, 3), "");
+  EXPECT_EQ(said({3, 4}, T::Int, 1, 2), "");
+  EXPECT_EQ(said({3, 4, 5}, T::Float, 3, 1), "");
+  EXPECT_NE(said({3, 4, 5}, T::Float, 1, 4).find("gives \"speeds\", a float[4], 3 numbers"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 2, 2).find("gives no value for speeds[1]"), std::string::npos);
+  EXPECT_NE(said({3, 4}, T::Float, 1, 2, {5}).find("in 2 numbers, not 1"), std::string::npos);
 }
 
 TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {

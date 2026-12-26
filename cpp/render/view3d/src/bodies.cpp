@@ -440,7 +440,7 @@ void walk_cpu(const CpuContext& c) {
   const scene::Scene3& scene = *f.source->scene3;
   const BodyArea a = area_of(c);
   const U step = c.nodes.front()->params[Step].u;
-  const AirSight e = air_sight(*f.source, picture_of(f), step);
+  const AirSight e = walk_sight(*f.source, picture_of(f), a);
   WalkHead h{};
   const auto put3 = [](float (&to)[3], const std::array<double, 3>& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
   put3(h.eye, e.eye), put3(h.across, e.across), put3(h.up, e.up), put3(h.ahead, e.ahead);
@@ -629,7 +629,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
   for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(areas[k].step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
 

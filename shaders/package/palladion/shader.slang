@@ -461,6 +461,9 @@ public struct MaterialPoint {
     public float3 flatNormal;                      // the triangle's, likewise
     public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
+    public bool cut;                               // it lies inside the thing, where that is cut open: `own` is the place there, and
+                                                   // what is read of the mesh is 0
+    public bool insideGiven;                       // then: `inside=` is stated, and `base` is that colour
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor
@@ -741,6 +744,23 @@ public Answer asLight(float3 amount) {
     return a;
 }
 
+// For the engine: an answer that is the one for a share 1 - w of the shutter, and for the rest the other. Of a drawing's colour and of
+// light there is no middle: the longer one stands.
+public Answer mixedAnswers(Answer a, Answer b, float w) {
+    const bool later = w > 0.5;
+    if (a.light != b.light) {
+        Answer o = a;
+        if (later) o = b;
+        o.share = lerp(a.share, b.share, w);
+        return o;
+    }
+    const float2 covers = float2((1.0 - w) * a.share, w * b.share);
+    const float all = covers.x + covers.y;
+    a.colour = all > 0.0 ? (covers.x * a.colour + covers.y * b.colour) / all : a.colour;
+    a.share = all;
+    return a;
+}
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for
@@ -750,6 +770,47 @@ public interface IPaintedSurface {
     static const uint reads;
     static const uint lamps;
     static Answer eval(Params p, MaterialPoint at, Arriving light);
+}
+
+// A painted surface whose light is told at a place that it says: the middle of a brush mark, of a tile, of a leaf. Every pixel that
+// says one place is told the same light, that of the place and not the pixel's own. So a mark has one tone from edge to edge,
+// holds still from frame to frame, and changes as a whole as the sun goes round:
+//
+//     struct Strokes : ILitAtPlace {
+//         struct Params { float size; [Color] float3 shade, light; }
+//         static const uint reads = 0, lamps = 1;
+//         static LightPlace place(Params p, PlacePoint at) {
+//             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
+//             return { ontoSurface(at, middle, 0.01), at.normal, 0.02 };  // on the surface, or it is in its own shadow
+//         }
+//         static Answer eval(Params p, MaterialPoint at, Arriving light) {
+//             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+//         }
+//     }
+//
+// `eval` runs at each pixel as ever, and its Arriving is the place's but for `open` and `around`, which stay the pixel's; no amount of
+// a place has a slope. `place` is told nothing that hangs on who looks: a mark that did would swim.
+public interface ILitAtPlace : IPaintedSurface {
+    static LightPlace place(Params p, PlacePoint at);
+}
+public struct PlacePoint {
+    public float3 own, normal;  // in the surface's own space, the normal unit and of its front
+    public float2 uv, uv2;      // kReadsUv, kReadsUv2
+    public float4 color;        // kReadsColor
+    public float value;         // kReadsValue
+}
+public struct LightPlace {
+    public float3 own, normal;  // likewise; the normal of any length. Seen from behind, the engine turns it over
+    public float clear;         // metres along the normal, 0 or more: what stands nearer throws no shadow on it, the surface itself most of all
+}
+
+// A mark's middle, which mostly lies beside the surface, moved along the normal onto it. Every pixel works that out from its own
+// point, and all of a mark have to say one place to the last bits or so, or each is a place of its own, with its own light and at the
+// cost of its own rays: so the way is held to steps of `step`, a tenth of a mark say, in the surface's own space. The normal, too, has
+// to be the mark's and not the pixel's: on what is round, one that follows from `middle`.
+public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
+    const float3 out = normalize(at.normal);
+    return middle + out * (rint(dot(at.own - middle, out) / step) * step);
 }
 
 // ---- For the engine: a packed material read again ------------------------------------------------------------------

@@ -408,8 +408,8 @@ class Unresolved {
   std::map<std::uint32_t, std::map<std::int64_t, eval::IncompleteDraw>> refused_;
 };
 
-// In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
-// on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
+// In a narrated scene, where the picture stands still and nobody speaks. What a shader of the scene's own
+// draws may move meanwhile: the silence is told all the same, and that. The hold the film closes on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
 void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::ScenePackage& pkg = *package.package();
   const eval::FrameGrid& grid = evaluator.grid();
@@ -429,7 +429,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   busy.emplace_back(end, end);
   std::sort(busy.begin(), busy.end());
 
-  auto report = [&](std::int64_t from, std::int64_t to) {
+  auto report = [&](std::int64_t from, std::int64_t to, bool shaders) {
     if (eval::FrameGrid::seconds(to - from) < kDeadAir || to >= end) return;
     const S::Clip* before = nullptr;
     const S::Track* on = nullptr;
@@ -441,8 +441,9 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
           for (const S::Clip* k : *t->clips())
             if (const std::int64_t e = solved.Get(k->interval())->end(); e < last && e > latest) latest = e, before = k, on = t;
     ir::Diagnostic& d = diagnostics.add(*ir::find_diagnostic_code("DEAD_AIR"),
-                                        "nothing on screen changes and no word is spoken for " + seconds(eval::FrameGrid::seconds(to - from)) +
-                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")");
+                                        std::string(shaders ? "no word is spoken and nothing changes but what a shader draws for "
+                                                            : "nothing on screen changes and no word is spoken for ") + seconds(eval::FrameGrid::seconds(to - from)) +
+                                            " (frames " + std::to_string(first) + " to " + std::to_string(last) + ")" + speech.around(from, to));
     d.time_start = from, d.time_end = to;
     d.measured = eval::FrameGrid::seconds(to - from), d.threshold = kDeadAir;
     if (!before) return;
@@ -458,7 +459,7 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
   for (const auto& [a, b] : busy) {
     if (const std::int64_t to = std::min(a, end); eval::FrameGrid::seconds(to - from) >= kDeadAir)
       for (const Stretch& s : stills(package, evaluator, {grid.frame_at(from), grid.frame_at(to - 1)}, kDeadAir))
-        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)));
+        report(std::max(from, grid.frame_start(s.first)), std::min(to, grid.frame_start(s.last + 1)), s.shaders);
     from = std::max(from, b);
   }
 }

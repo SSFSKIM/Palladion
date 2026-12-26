@@ -4,7 +4,9 @@
 
 #include <set>
 
+#include "around.h"
 #include "corpus.h"
+#include "palladion/eval/shaders.h"
 #include "program.h"
 #include "table_build.h"
 
@@ -130,6 +132,115 @@ TEST(SceneCopies, AFrameIsAnotherWhereItsRowsAre) {
   EXPECT_EQ(described(w, moving, 4)->scene3->draw(0).copied->places->steps, 4u);
   EXPECT_EQ(described(w, moving, 4)->scene3->runs[0].run->steps, 4u);
   EXPECT_EQ(described(w, after, 4)->scene3->draw(0).copied->places->steps, 1u);
+}
+
+TEST(SceneCopies, WhereATableStandsIsFollowedToWhatItPlaces) {
+  // Held for 6 frames, taken from its first sample to its last over 12, and held again: the copies move with it, whether
+  // it is their own table or one that a formula of theirs reads, which comes after them among the nodes.
+  for (const bool other : {false, true}) {
+    Field s;
+    std::uint32_t moved = s.rocks;
+    if (other) {
+      s.along(s.rocks, s.b.constant(0));
+      moved = s.table(1);
+      s.column(moved, "far", Kind::Number, 1, S::ColumnSource::Sampled);
+      s.samples(moved, {{0, 1, 2, 3}}, 4);
+      s.formula(s.rocks, "beside", {s.b.param(0), s.b.column(s.reads(moved, 0), s.b.constant(0)), s.b.constant(0)}, Kind::Place);
+      s.of_copies().place = 3;
+    }
+    s.along(moved, s.b.constant(0));
+    s.tween(moved, P::SampleTime, Spans{s, {}}(6, 12), constant({0}), constant({3. / 24}));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    std::vector<ir::Hash> h;
+    for (std::int64_t f = 0; f < 30; ++f) h.push_back(described(w, f)->scene3->hash);
+    EXPECT_EQ(std::set<ir::Hash>(h.begin(), h.begin() + 7).size(), 1u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 6, h.begin() + 18).size(), 12u) << other;
+    EXPECT_EQ(std::set<ir::Hash>(h.begin() + 18, h.end()).size(), 1u) << other;
+    Worker back(o);  // and in any order
+    for (std::int64_t f = 30; f-- > 0;) EXPECT_EQ(described(back, f)->scene3->hash, h[std::size_t(f)]) << f;
+    EXPECT_EQ(described(w, 10, 4)->scene3->draw(0).copied->places->steps, 4u) << "each step of a shutter at its own moment";
+    EXPECT_EQ(o->runs(0, 30, {}).front().length, 6) << other;  // up to where the line begins
+    expect_same("a table taken along its samples", *built);
+  }
+}
+
+TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
+  // Two copied meshes wear one shader: its second vector's first two numbers and its last field are the row's; the third mesh,
+  // no copy, wears another of that type.
+  const auto made = [](float last) {
+    Field s;
+    s.constants(s.rocks, "worth", Kind::Number, 1, {.25f, .5f, last});  // 3
+    const auto wear = [&](std::uint32_t of) {
+      const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone");
+      s.shader_value(stone, "two", {3, 4}), s.shader_value(stone, "one", {5});
+      s.pkg->composition->nodes[of]->kind.AsSurface()->shader = stone;
+      return stone;
+    };
+    const auto stone = wear(s.first);
+    s.pkg->composition->nodes[s.second]->kind.AsSurface()->shader = stone;
+    s.base(s.second, P::Opacity, expr({s.b.column(s.reads(s.rocks, 3)).id}));
+    wear(s.mesh(0));
+    std::vector<std::uint32_t> values = eval::values_of(*[&] {
+      static flatbuffers::FlatBufferBuilder fbb;
+      fbb.Clear(), fbb.Finish(S::Composition::Pack(fbb, s.pkg->composition.get()));
+      return flatbuffers::GetRoot<S::Composition>(fbb.GetBufferPointer());
+    }(), stone);
+    const auto by_row = [&](std::uint32_t v, std::vector<E> e) {
+      while (e.size() < 4) e.push_back(s.b.constant(0));
+      std::vector<std::uint32_t> ids;
+      for (const E& x : e) ids.push_back(x.id);
+      s.pkg->composition->nodes[v]->properties.clear();
+      s.base(v, P::ShaderElement, expr(ids));
+    };
+    by_row(values.at(0), {s.b.column(s.reads(s.rocks, 3)), s.b.constant(1) - s.b.column(s.reads(s.rocks, 3))});
+    by_row(values.at(1), {s.b.column(s.reads(s.rocks, 3))});
+    return eval::test::build(s, [](ir::PackageBuild& pb) {
+      using T = S::ShaderFieldType;
+      std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+      fields["Stone"] = {eval::test::shader_field("one", T::Float), eval::test::shader_field("two", T::Float, 2)};
+      eval::test::add_shaders(pb, fields);
+    });
+  };
+  std::vector<ir::Hash> all;
+  for (const float last : {.75f, .8f}) {
+    const auto built = made(last);
+    ASSERT_TRUE(built);
+    const auto o = open(*built);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    const auto d = described(w, at_sample(*o, .5));
+    ASSERT_TRUE(d);
+    std::size_t copied = 0, single = 0;
+    d->scene3->each_draw([&](std::uint32_t, const Draw3& x) {
+      ASSERT_TRUE(x.shader);
+      ASSERT_EQ(x.shader->values.size(), 3u);
+      if (!x.copied) return void(++single);
+      ++copied;
+      ASSERT_EQ(x.copied->params.size(), 3u);
+      for (std::uint32_t k = 0; k < 3; ++k) EXPECT_EQ(x.copied->params[k].word, k);
+      EXPECT_EQ(x.copied->params[1].component, 0u);
+      EXPECT_EQ(x.copied->params[2].component, 1u);
+      EXPECT_NE(x.copied->params[0].value, x.copied->params[1].value);
+      const bool clear = x.copied->own[4] != eval::kNone;
+      EXPECT_EQ(clear, x.copied->child == 1);
+      EXPECT_EQ(x.translucent, clear);
+      EXPECT_EQ(x.glass, clear);
+      EXPECT_EQ(x.casts_shadows, !clear);
+    });
+    EXPECT_EQ(copied, 2u);
+    EXPECT_EQ(single, 1u);
+    // What stands still there, for the light from all round, has its places alone.
+    detail::only_still(*d, std::vector<std::uint8_t>(3, 1))->scene3->each_draw([&](std::uint32_t, const Draw3& x) {
+      EXPECT_FALSE(x.shader);
+      EXPECT_FALSE(x.copied && (x.copied->looks || !x.copied->params.empty()));
+    });
+    all.push_back(d->scene3->hash);
+  }
+  EXPECT_NE(all[0], all[1]);
 }
 
 TEST(SceneCopies, WhatWorksARowOutIsFollowedToItsNodes) {

@@ -136,7 +136,7 @@ def curves(n: int, moving: bool):
 # ================================================================ things in space
 
 def room(lit: bool = True, elevation: float = 12):
-    s = P.Scene(fps=FPS, background=NIGHT)
+    s = P.Scene(fps=FPS, background=NIGHT, fill_light=0)
     s.camera.set(look_at=(0, 0, 0), distance=16, azimuth=-90 * P.DEGREES, elevation=elevation * P.DEGREES, fov=36 * P.DEGREES)
     if lit:
         sun = Light(kind="directional", color="#fff2dc", key="sun", casts_shadows=True)
@@ -271,13 +271,11 @@ def suns(n: int, moving: bool):
     hall(s)
     start, pace = phases(n)
     for i in range(n):
-        lamp = Light(kind="directional", color=COLOURS[i % len(COLOURS)], key=f"sun{i}", casts_shadows=True)
         round_, down = 2 * math.pi * i / n + .5, .5 + .25 * math.sin(3 * i)
-        a = round_ / 2 + (swing(True, start[i], pace[i], .3) if moving else 0)
+        a = round_ + (2 * swing(True, start[i], pace[i], .3) if moving else 0)
         sin, cos = (X.sin(a), X.cos(a)) if moving else (math.sin(a), math.cos(a))
-        lamp.rotation = (cos * math.sin(down / 2), sin * math.sin(down / 2), sin * math.cos(down / 2), cos * math.cos(down / 2))
-        lamp.illuminance = 4.0 / n
-        s.add(P.Mobject(lamp))
+        s.add(P.Lamp(direction=(math.sin(down) * sin, -math.sin(down) * cos, math.cos(down)), illuminance=4.0 / n,
+                     color=COLOURS[i % len(COLOURS)], casts_shadows=True, key=f"sun{i}"))
     if not moving:
         one_ball(s)
     return s
@@ -290,10 +288,9 @@ def panels(n: int, moving: bool):
     start, pace = phases(n)
     across = math.ceil(math.sqrt(n * 1.5))
     for i in range(n):
-        lamp = Light(kind="rectangle", size=(6 / across, 3 / across), color=COLOURS[i % len(COLOURS)], key=f"panel{i}", casts_shadows=True)
-        lamp.translation = (-9 + 18 * (i % across + .5) / across, -3 + 11 * (i // across + .5) / math.ceil(n / across), 3.4)
-        lamp.power = (1 + swing(True, start[i], pace[i], .5) if moving else 1.0) * 5000.0 / n
-        s.add(P.Mobject(lamp))
+        x, y = -9 + 18 * (i % across + .5) / across, -3 + 11 * (i // across + .5) / math.ceil(n / across)
+        s.add(P.Lamp((x, y, 3.4), size=(6 / across, 3 / across), aim=(x, y, 0), power=(1 + swing(True, start[i], pace[i], .5) if moving else 1.0) * 5000.0 / n,
+                     color=COLOURS[i % len(COLOURS)], casts_shadows=True, key=f"panel{i}"))
     if not moving:
         one_ball(s)
     return s

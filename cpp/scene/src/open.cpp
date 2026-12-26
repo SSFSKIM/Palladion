@@ -49,8 +49,9 @@ void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
   use.from = first_places(*e.rows, *p.density.cloud);
   if (p.density.boxed) use.always = CloudBox{p.density.low, p.density.high};
   const auto [time, reads] = e.taken_by(i, o.resident);
-  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads}, use.from);
-  if (!p.density.cloud->time) {
+  const auto& along = o.resident.nodes[i].along;
+  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads, along ? std::span<const double>(*along) : std::span<const double>{}}, use.from);
+  if (!p.density.cloud->time && !along) {
     const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return x.second.cloud && *x.second.puffs == now; });
     if (same != o.clouds.end()) use.puffs = same->second.puffs, use.cloud = same->second.cloud;
     else use.puffs = std::make_shared<const Puffs>(std::move(now)), use.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs));
@@ -345,6 +346,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
+    if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
+    if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
     if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
