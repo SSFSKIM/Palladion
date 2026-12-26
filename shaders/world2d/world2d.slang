@@ -30,8 +30,7 @@ static const uint kTile = 16u;
 uint across() { return (g.width + kTile - 1u) / kTile; }
 uint wordsEach() { return (g.layers + 7u) / 8u; }
 
-// Where a pixel's look goes in the middle of the shutter's picture, at a time from 0 to 1.
-float2 along(float2 q, float2 back, float2 on, float t) { return q + ((2.0f * t - 1.0f) * (t - 1.0f)) * back + (t * (2.0f * t - 1.0f)) * on; }
+#include "world_shutter.slang"
 // Into how many parts a way so long is read, in what is finest of the layer: half of that each at least.
 uint partsFor(float path) { return path <= 2.0f ? 4u : path <= 8.0f ? 8u : 16u; }
 // And how often in one of them: a read takes sixteen cells of the finest copy. On a very long way they lie further apart.
@@ -196,7 +195,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
     const uint tile = g.begin + slot, each = wordsEach();
     const uint2 corner = kTile * uint2(tile % across(), tile / across()), pixel = corner + uint2(lane & 15u, lane >> 4);
     const bool inside = pixel.x < g.width && pixel.y < g.height;
-    if (!inside) return;
+    if (!SMEARS && !inside) return;
     const float2 q = float2(pixel);
     uint* found = g.seen + tile * each;
     bool several = false;
@@ -213,6 +212,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
         several = moving > 1u;
     }
     Laid s = Laid();
+    if (!inside) s.left = float3(0.0f);
     for (uint k = g.layers; k-- > 0u;) {
         const uint word = found[k / 8u];
         if (word == 0u) {  // nothing of these eight
@@ -221,47 +221,95 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
         }
         const uint top = k, flags = flagsOf(k);
         uint is = word >> (4u * (k % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
+        bool pictures = mask != 0u && (flags & WORLD_IS_SHARP) != 0u;  // it shows one itself, and not the lens's copies alone
         while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
             --k;
             const uint next = found[k / 8u] >> (4u * (k % 8u));
-            if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
+            if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next, pictures = pictures || (flagsOf(k) & WORLD_IS_SHARP) != 0u;
         }
         if (mask == 0u) continue;
-        if (!(any(s.left > 0.0f) && s.mean > 0.0f)) break;
-        const bool multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
+        const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
         if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
-            s.lay(togetherAt<TURNS, BLURS>(top, mask, q), multiplies);
+            if (open) s.lay(together<TURNS, BLURS, false>(top, mask, q), multiplies);
         } else {
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
-            const float path = length(back) + length(on);
-            const bool fine = (is & SEEN_FINE) != 0u, apart = fine && several;
-            const uint parts = partsFor(fine ? path / asfloat(L[WORLD_SHARE / 4].y) : 0.0f), reads = fine ? readsFor(L, path / float(parts)) : 1u;
-            float4 mean = float4(0.0f);
-            float3 factors = float3(0.0f);
-            if (apart) s.open();
-            const float step = 1.0f / float(parts * reads);
-            float2 from = along(q, back, on, 0.0f);
-            for (uint i = 0u; i < parts; ++i) {
-                float4 v = float4(0.0f);
-                for (uint r = 0u; r < reads; ++r) {
-                    const float2 to = along(q, back, on, float(i * reads + r + 1u) * step);
-                    v += togetherAlong(top, mask, 0.5f * (from + to), to - from);
-                    from = to;
+            const bool fine = (is & SEEN_FINE) != 0u;
+            const float grain = asfloat(L[WORLD_SHARE / 4].y);
+            const Path whole = pathOf(L, float2(corner), grain, 0u, 1u);
+            const bool shares = pictures && fine && whole.shared, apart = fine && several;  // the same in the tile
+            if (!shares) {
+                if (open) {
+                    // Alone, along its own way: a picture itself in a few reads, and the lens's copies by the card's filter.
+                    const uint parts = pictures ? (fine ? whole.steps : 4u) : partsFor(fine ? (length(back) + length(on)) / grain : 0.0f);
+                    const uint reads = pictures || !fine ? 1u : readsFor(L, (length(back) + length(on)) / float(parts));
+                    const float step = 1.0f / float(parts * reads);
+                    float4 mean = float4(0.0f);
+                    float3 factors = float3(0.0f);
+                    if (apart) s.open();
+                    float2 from = q + back;
+                    for (uint i = 0u; i < parts; ++i) {
+                        float4 v = float4(0.0f);
+                        if (pictures) v = together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(parts)));
+                        else
+                            for (uint r = 0u; r < reads; ++r) {
+                                const float2 to = along(q, back, on, float(i * reads + r + 1u) * step);
+                                v += (1.0f / float(reads)) * togetherAlong(top, mask, 0.5f * (from + to), to - from);
+                                from = to;
+                            }
+                        if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, factors);
+                        else mean += v * (1.0f / float(parts));
+                    }
+                    if (apart) s.close(multiplies, factors);
+                    else s.lay(mean, multiplies);
                 }
-                v *= 1.0f / float(reads);
-                if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, factors);
-                else mean += (1.0f / float(parts)) * v;
+            } else {
+                const uint pieces = piecesOf(L, float2(corner), grain), parts = max(whole.steps, 2u * pieces), each = parts / pieces;
+                float4 mean = float4(0.0f);
+                float3 factors = float3(0.0f);
+                bool opened = false;
+                for (uint n = 0u; n < pieces; ++n) {
+                    const Path p = pieces == 1u ? whole : pathOf(L, float2(corner), grain, n, pieces);
+                    readShared<TURNS, BLURS>(top, mask, p, lane);
+                    if (!open) continue;
+                    const Piece at = Piece(back, on, n, pieces);
+                    const float2 o = q + at.middle - p.centre;
+                    const Half h[2] = { halfOf(p, o, at.back, float2(0.0f)), halfOf(p, o, float2(0.0f), at.on) };
+                    if (!apart || pieces == 1u) {
+                        const float4 all_ = 0.5f * (meanOf(p, h[0], 0.0f, 1.0f) + meanOf(p, h[1], 0.0f, 1.0f));
+                        // Alone, or not there, or all there with nothing before it: the parts would tell nothing more.
+                        if (!apart || all(all_ < 1.0f / 16384.0f) || (s.even && all_.w >= 1.0f - 1.0f / 1024.0f)) {
+                            mean += all_ * (1.0f / float(pieces));
+                            continue;
+                        }
+                    }
+                    if (!opened) s.open(), opened = true;
+                    float4 before = float4(0.0f);  // the sum up to where the part begins
+                    for (uint i = 0u; i < each; ++i) {
+                        const uint half_ = 2u * i / each, in = i - half_ * (each / 2u);
+                        const float step = 2.0f / float(each), a = float(in) * step;
+                        float4 v;
+                        if (abs(h[half_].to - h[half_].from) * step < 1.0f) v = meanOf(p, h[half_], a, a + step);
+                        else {
+                            const float from = h[half_].from, across = h[half_].to - from;
+                            if (in == 0u) before = upTo(p, h[half_], from);
+                            const float4 after = upTo(p, h[half_], from + across * (a + step));
+                            v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
+                            before = after;
+                        }
+                        s.layPart(v, multiplies, (n * each + i) * kParts / parts, kParts / parts, factors);
+                    }
+                }
+                if (opened) s.close(multiplies, factors);
+                else if (open) s.lay(mean, multiplies);
             }
-            if (apart) s.close(multiplies, factors);
-            else s.lay(mean, multiplies);
         }
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
     }
-    g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
+    if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 
 // For the tests: every pixel by itself, all layers at each of g.exact instants.
@@ -277,7 +325,7 @@ void layExact(uint3 t : SV_DispatchThreadID) {
             uint4* L = (uint4*)g.table + WORLD_LAYER_WORDS / 4 * (k - 1u);
             const uint4 head = L[WORLD_FLAGS / 4];
             const bool smeared = (head.x & WORLD_IS_SMEARED) != 0u;
-            const float4 v = throughLens<true, true>(L, head.x, smeared ? along(q, gain(L, 0u, q), gain(L, 1u, q), (float(i) + 0.5f) / float(g.exact)) : q);
+            const float4 v = throughLens<true, true, false>(L, head.x, smeared ? along(q, gain(L, 0u, q), gain(L, 1u, q), (float(i) + 0.5f) / float(g.exact)) : q);
             const float3 c = asfloat(head.w) * v.xyz;
             const float a = asfloat(head.z) * v.w;
             if ((head.x & WORLD_IS_MULTIPLY) != 0u) left *= c + (1.0f - a);

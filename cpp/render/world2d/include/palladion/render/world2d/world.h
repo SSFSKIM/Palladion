@@ -10,8 +10,6 @@
 //    eighteenth of a wide disc. From there to 1.4 pixels the picture itself passes over into it, evenly. Of a layer that comes
 //    nearer or goes away over the shutter, whose disc changes with every frame, a disc under 6 pixels is mixed from two
 //    copies of widths that go in steps of the eighth root of two, so that those last for some frames.
-//  * A layer that moves while the shutter is open is read from copies alone, which are textures: one that shows its picture
-//    itself has a copy of that too, under a disc of no width.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there
 //    stands for the pixel's own square.
 #pragma once
@@ -40,8 +38,7 @@ struct CopyName {
   ir::Hash content;
   std::array<float, 2> cells{};  // of the picture that it is made from, to a unit
   std::array<float, 2> cell{};   // the copy's own, units
-  std::array<float, 2> disc{};   // the disc's diameters, units. Below 0: the picture itself, each cell the
-                                 // light of its mean over a square that wide, as a pixel shows it
+  std::array<float, 2> disc{};   // the disc's diameters, units
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
   std::array<std::uint32_t, 2> size{};  // its cells, those beside it too: they follow from the rest
   bool operator==(const CopyName&) const = default;
