@@ -72,6 +72,15 @@ uint apart(Arrives a, Arrives b, float by) {
     const float4 d = abs(a.part - b.part);
     return !(max(max(d.x, d.y), max(d.z, d.w)) < by) ? off | 1u << 9 : off;
 }
+// The same by whether the later one has more: those bits stand ten higher.
+uint passedBy(Arrives a, Arrives b, float by) {
+    uint off = 0u;
+    [ForceUnroll] for (uint k = 0; k < 9; ++k) if (abs(a.share[k] - b.share[k]) >= by) off |= 1u << (k + (b.share[k] > a.share[k] ? 10u : 0u));
+    const float4 d = b.part - a.part;
+    if (max(max(d.x, d.y), max(d.z, d.w)) >= by) off |= 1u << 19;
+    if (min(min(d.x, d.y), min(d.z, d.w)) <= -by) off |= 1u << 9;
+    return off;
+}
 static const uint kUnseen = 1u << 10;  // no key shows it
 void packed(Arrives a, out uint4 shares, out uint4 round) {
     shares = 0u;
@@ -88,7 +97,7 @@ uint* tilesOf(uint level, uint which) {
     return g.outRest + 8u * g.room + tiles.x * tiles.y * (2u * level + which);
 }
 uint atTile(uint level, uint which, uint2 tile) { return tilesOf(level, which)[tile.y * ((g.f->width + 7u) / 8u) + tile.x]; }
-groupshared uint differ[10];
+groupshared uint differ[20];
 // Takes the surfaces of pixel `p` from the level's two keys, or leaves it; the parts they differ in by as much as an edge that goes by.
 uint keep(int2 p, uint level, uint first, uint second, uint before) {
     Keep* f = g.f;
@@ -108,7 +117,7 @@ uint keep(int2 p, uint level, uint first, uint second, uint before) {
                 const float t = f->level[level].x;
                 const uint parts = uint(f->level[7].y);  // that are looked at
                 off |= apart(a, b, f->threshold) & parts;
-                passed |= apart(a, b, f->least) & parts;
+                passed |= passedBy(a, b, f->least) & (parts | parts << 10);
                 if (off != 0u) continue;
                 [ForceUnroll] for (uint k = 0; k < 9; ++k) a.share[k] = lerp(a.share[k], b.share[k], t);
                 a.part = lerp(a.part, b.part, t);
@@ -148,7 +157,7 @@ static const uint kBetween = 1u << 11;  // the keys agree, and those about it do
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane : SV_GroupIndex) {
-    if (lane < 10u) differ[lane] = 0u;
+    if (lane < 20u) differ[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     Keep* f = g.f;
     const int2 p = int2(id.xy);
@@ -160,13 +169,13 @@ void csKeep(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane :
         const uint between = taken == level && level != 0u && f->level[level - 1u].y > 0.0 ? atTile(level - 1u, 0u, tile.xy) : 0u;
         if (taken == 0u || between != 0u) {
             const uint off = keep(p, level, g.which >> 8 & 255u, g.which >> 16 & 255u, between);
-            for (uint k = 0; k < 10u; ++k) if ((off >> k & 1u) != 0u) InterlockedAdd(differ[k], 1u);
+            for (uint k = 0; k < 20u; ++k) if ((off >> k & 1u) != 0u) InterlockedAdd(differ[k], 1u);
         }
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0u || f->level[level].y <= 0.0) return;
     uint bits = 0u;
-    for (uint k = 0; k < 10u; ++k) if (differ[k] >= max(f->sharp, 1u)) bits |= 1u << k;
+    for (uint k = 0; k < 10u; ++k) if (differ[k] + differ[k + 10u] >= max(f->sharp, 1u)) bits |= (differ[k] != 0u ? 1u << k : 0u) | (differ[k + 10u] != 0u ? 1u << (k + 10u) : 0u);
     tilesOf(level, 0u)[tile.y * ((f->width + 7u) / 8u) + tile.x] = bits;
 }
 // As csKeep for one level, for the time that it takes: a tile that shows one thing alone is found in the keys at its corners, and its
@@ -258,9 +267,15 @@ void csClose(uint3 id : SV_DispatchThreadID) {
     if (any(p >= tiles)) return;
     const int reach = max(int(g.f->level[level].y) - int(g.f->level[level].w), 0);
     uint bits = 1023u;
+    // What goes by leaves one place and comes to another, so both signs lie within its reach; a shadow that only goes on has one.
+    const uint own = atTile(level, 0u, uint2(p)), near = atTile(level, 1u, uint2(p));
     for (int y = max(p.y - reach, 0); y <= min(p.y + reach, tiles.y - 1); ++y)
-        for (int x = max(p.x - reach, 0); x <= min(p.x + reach, tiles.x - 1); ++x) bits &= atTile(level, 1u, uint2(x, y));
-    tilesOf(level, 0u)[p.y * tiles.x + p.x] = bits;
+        for (int x = max(p.x - reach, 0); x <= min(p.x + reach, tiles.x - 1); ++x) {
+            const uint one = atTile(level, 1u, uint2(x, y));
+            bits &= one | one >> 10;
+        }
+    if (g.f->level[7].w != 0.0) bits &= near & near >> 10;
+    tilesOf(level, 0u)[p.y * tiles.x + p.x] = (bits | own | own >> 10) & 1023u;
 }
 // After the last level: what it took is given back where its tile lies between places that differ, and is the frame's own.
 [shader("compute")]

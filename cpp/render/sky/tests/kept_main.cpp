@@ -10,6 +10,7 @@
 //   PLD_MASK=1         what is taken is neither lit nor shaded (0: it is, and the pictures are put together after it)
 //   PLD_QUORUM=3       how many witnesses must speak against a tile
 //   PLD_CLOSE=8,4,2    by level, over how many tiles of 8 a gap between places that differ is closed (light alone); PLD_GROW=1: and one tile more
+//   PLD_BOTH=1         and only where differences of both signs lie within that reach
 //   PLD_SEED=.1        by how much two keys differ where an edge went by, in PLD_SEEDS=2 pixels of a tile
 //   PLD_LONE=2         the first of the levels at which one key alone may speak for a place
 //   PLD_PROVE=1        with one level and PLD_MASK=0: counts at which places something passed, by the closing and by the boxes of what moves,
@@ -98,7 +99,7 @@ struct Trial {
   U width = 1920, height = 1080, key_size = 1, key_margin = 0, nonce = 0, pattern = 0;
   U key_width() const { return (width + 2 * key_margin) * key_size; }
   U key_height() const { return (height + 2 * key_margin) * key_size; }
-  bool sharp = false, show = false, mask = true, count = false, light = false, lists = false, fast = false, told = false;
+  bool sharp = false, show = false, mask = true, count = false, light = false, lists = false, fast = false, told = false, both = false;
   float threshold = 2, witness = 0;
   U reach = 1, quorum = 1, lone = 0, grow = 0, seeds = 2, parts = 1023;
   float seed = .1f;
@@ -106,6 +107,7 @@ struct Trial {
   std::map<std::int64_t, Key> keys;
   std::map<std::int64_t, Moment> moments;
   bool prove = false;
+  std::string told_of;  // what moves, in the last frame
   U step_of = 0;  // of the view whose nodes are being added
   std::int64_t at = 0;
   // Of a frame: its keys, and by level which two.
@@ -260,7 +262,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       of->camera = view3d::surface_camera(cameras[std::min<std::size_t>(step, cameras.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
       of->width = c.width, of->height = c.height, of->draws = s.draw_count, of->sharp = t->light ? t->seeds : U(t->sharp), of->threshold = t->threshold, of->least = t->light ? t->seed : .25f;
       of->chunks_at = sizeof(KeepFrame) / 4, of->matrices_at = of->chunks_at + U((chunks.size() + 3) / 4 * 4);
-      of->level[7][1] = float(t->parts), of->level[7][2] = t->told;
+      of->level[7][1] = float(t->parts), of->level[7][2] = t->told, of->level[7][3] = t->both;
       // Both views are lit as at the shutter's middle.
       for (std::size_t l = 0; l < pairs.size(); ++l) {
         const double a = double(keys[pairs[l][0]]), b = double(keys[pairs[l][1]]);
@@ -660,7 +662,11 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       for (U k = 0; k < of.casting && k < casting.size(); ++k) {
         ProveLamp& l = of.lamp[k];
         const auto& w = m0.lamp[k];
-        l.moves = m1.lamp.size() <= k || m1.lamp[k] != w;
+        l.moves = m1.lamp.size() <= k;
+        // A panel's place is kept as it is seen from the camera, in 32 bits, so that it comes back a little beside itself.
+        double size = 1;
+        for (int x = 3; x < 9; ++x) size = std::max(size, std::abs(w[x]));
+        for (int x = 0; x < 12 && !l.moves; ++x) l.moves = std::abs(m1.lamp[k][x] - w[x]) > 1e-4 * size;
         const scene::Lamp& lamp = s.lamps[casting[k]];
         if (lamp.kind == schema::LightKind::Directional) {
           for (int x = 0; x < 3; ++x) l.at[x] = float(w[x]);
@@ -707,6 +713,20 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
           }
           b.half[3] = 0;
         }
+      t->told_of = "\"boxes\":" + std::to_string(of.boxes) + ",\"lamps_move\":[";
+      for (U k = 0; k < of.casting; ++k) t->told_of += (k ? "," : "") + std::to_string(of.lamp[k].moves);
+      t->told_of += "],\"movers\":[";
+      std::vector<std::pair<double, std::string>> large;
+      for (const auto& [name, go] : goes)
+        if (go && m0.box.contains(name)) {
+          const MovedBox& box = m0.box.at(name);
+          double size = 0;
+          for (const auto& h : box.half) size += dot(h, h);
+          large.emplace_back(2 * std::sqrt(size), std::to_string(name.entity) + "." + std::to_string(name.ordinal));
+        }
+      std::ranges::sort(large, std::greater{});
+      for (std::size_t k = 0; k < std::min<std::size_t>(large.size(), 6); ++k) t->told_of += (k ? ",[" : "[") + std::to_string(large[k].first) + ",\"" + large[k].second + "\"]";
+      t->told_of += "]";
       std::memcpy(out, &of, sizeof of);
     };
     i.exec.record = [=](RecordContext& c) {
@@ -867,7 +887,7 @@ TEST(Package, Kept) {
   t->lists = !lists.empty();
   t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
   t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
-  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0"))); t->fast = text("PLD_FAST", "0") != "0", t->told = text("PLD_FAST", "0") == "2"; t->parts = U(std::stoul(text("PLD_PARTS", "1023")));
+  t->quorum = U(std::stoul(text("PLD_QUORUM", "1"))), t->lone = U(std::stoul(text("PLD_LONE", "0"))), t->grow = U(std::stoul(text("PLD_GROW", "0"))); t->fast = text("PLD_FAST", "0") != "0", t->told = text("PLD_FAST", "0") == "2"; t->both = text("PLD_BOTH", "0") == "1"; t->parts = U(std::stoul(text("PLD_PARTS", "1023")));
   t->seed = std::stof(text("PLD_SEED", ".1")), t->seeds = U(std::stoul(text("PLD_SEEDS", "2")));
   {
     std::stringstream list(text("PLD_CLOSE", ""));
@@ -973,7 +993,7 @@ TEST(Package, Kept) {
         }
       *says << "]";
       if (t->prove) {
-        *says << ",\"marks\":[";
+        *says << "," << t->told_of << ",\"marks\":[";
         for (bool one = true; const auto& [name, words] : said)
           if (name.find("study.decide") != std::string::npos && words.size() == 160) {
             *says << (std::exchange(one, false) ? "[" : ",[");
