@@ -26,15 +26,11 @@ struct JoinPush {
 // A word: for each of the four, three bits: 0 no surface of it, or 1 + which; in a pixel's own how many surfaces it has, over
 // 12 bits; over 15 whether it is lit; and over 16 whether one that shows none of it shows what stands before its plane. There a
 // shadow narrower than a place may lie, since things that touch darken what is beside them, and no place knows of it.
-// And over 17 whether the sixteen places about it, four by four, all show first a thing and plane that are its own: those tell how
-// light bends between the four (from_coarser.slang).
-static const uint kCountAt = 12u, kLitAt = 15u, kBesideAt = 16u, kAroundAt = 17u;
+static const uint kCountAt = 12u, kLitAt = 15u, kBesideAt = 16u;
 
-// What a tile's pixels ask of the places about them, each looked up once: the first surface of 8 by 8 places,
-// two beyond the tile's own on one side and one on the other.
-static const int kRing = 8;
+// What a tile's pixels ask of the places about them, each looked up once: the first surface of 6 by 6 places.
+static const int kRing = 6;
 groupshared float3 groupAt[kRing * kRing], groupFlat[kRing * kRing];
-groupshared bool groupEven[kRing * kRing];  // whether the sixteen about the four that begin at a place are one thing's, on its plane
 groupshared uint groupDraw[kRing * kRing], groupMany[kRing * kRing], groupMore[kRing * kRing];
 
 float3 pointOf(SurfaceCamera c, float2 px, float depth) { return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0); }
@@ -48,19 +44,6 @@ void put(uint* chunks, int2 q, uint i) {
     const Surface o = unpackSurface(key, gJoin.coarseS.Load(int3(q, 0)), 0u);
     groupAt[i] = pointOf(d, float2(q) + o.place, o.depth), groupFlat[i] = o.flat, groupDraw[i] = thingIn(chunks, o.triangle), groupMany[i] = many;
     groupMore[i] = many > 1u ? gJoin.coarseMore.Load(int3(q, 0)) : 0u;
-}
-bool even(int2 r) {  // r: in the ring
-    if (any(r < 1) || any(r + 2 >= kRing)) return false;
-    const uint i = uint(r.y * kRing + r.x);
-    if (groupMany[i] == 0u) return false;
-    const SurfaceCamera d = gJoin.frame->coarse;
-    const float near = 1.5 * d.pixel * (d.perspective != 0.0 ? dot(groupAt[i] - d.origin, d.ahead) / dot(d.ahead, d.ahead) : 1.0);
-    for (int y = -1; y < 3; ++y)
-        for (int x = -1; x < 3; ++x) {
-            const uint o = uint((r.y + y) * kRing + r.x + x);
-            if (groupMany[o] == 0u || groupDraw[o] != groupDraw[i] || abs(dot(groupAt[o] - groupAt[i], groupFlat[i])) >= near || dot(groupFlat[o], groupFlat[i]) <= .9) return false;
-        }
-    return true;
 }
 uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
     if (!s.lit) return 0u;
@@ -89,8 +72,6 @@ uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
         }
         if (!found && dot(groupAt[i] - at, s.flat) > near) word |= 1u << kBesideAt;
     }
-    const int2 r = corner - ring;
-    if ((word & 0xfffu) == 0x249u && groupEven[r.y * kRing + r.x]) word |= 1u << kAroundAt;
     return word;
 }
 [shader("compute")]
@@ -98,10 +79,8 @@ uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
 void csJoin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const SurfaceCamera c = gJoin.frame->camera;
     uint* chunks = (uint*)(gJoin.frame + 1);
-    const int2 ring = int2(group.xy) * 4 - 2, mine = int2(lane % uint(kRing), lane / uint(kRing));
-    put(chunks, ring + mine, lane);
-    GroupMemoryBarrierWithGroupSync();
-    groupEven[lane] = even(mine);
+    const int2 ring = int2(group.xy) * 4 - 1;
+    if (lane < uint(kRing * kRing)) put(chunks, ring + int2(lane % uint(kRing), lane / uint(kRing)), lane);
     GroupMemoryBarrierWithGroupSync();
     if (any(id.xy >= uint2(c.width, c.height))) return;
     const int2 p = int2(id.xy);
