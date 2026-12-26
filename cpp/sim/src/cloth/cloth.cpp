@@ -475,6 +475,7 @@ class ClothSolver final : public ClothPartner {
     flip_ ^= 1;
   }
   void close(std::uint32_t) override {}
+  bool leave(const Stop& stop) override { return std::exchange(sent_, false) && stop && stop(); }
 
   bool step(std::span<const std::uint8_t> given, const Stop& stop) override {
     take(given);
@@ -711,9 +712,6 @@ class ClothSolver final : public ClothPartner {
     card_->run(kernel, p, groups, turns, back);
     if (card_->full()) card_->flush(), sent_ = true;
   }
-  // Whether to leave off: asked where there is no more than a submission to wait for since it was last asked.
-  bool leave(const Stop& stop) { return std::exchange(sent_, false) && stop && stop(); }
-
   std::array<std::uint32_t, 16> counts() {
     card_->read(o_.count, 64);
     const Bytes back = card_->finish();
@@ -881,6 +879,11 @@ class ClothPlan final : public Plan {
 }  // namespace
 
 std::unique_ptr<Plan> cloth_plan(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points) {
+  if (std::ranges::any_of(cloth.pins, [](const ClothPin& p) { return p.stiff >= 0; }) || std::ranges::any_of(cloth.bodies, [](const ClothBody& b) { return b.stiff >= 0; }))
+    throw std::runtime_error("a cloth by itself names a stiff body, and there are none in its run");
+  return cloth_beside(std::move(cloth), std::move(given), std::move(points));
+}
+std::unique_ptr<Plan> cloth_beside(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points) {
   return std::make_unique<ClothPlan>(std::move(cloth), std::move(given), std::move(points));
 }
 std::unique_ptr<ClothPartner> cloth_partner(const Plan& plan, gpu::Device& d, std::function<void()> grow) { return dynamic_cast<const ClothPlan&>(plan).partner(d, std::move(grow)); }

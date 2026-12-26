@@ -289,8 +289,10 @@ TEST(BakeJob, AClothAndWhatItFallsOnAreOneRun) {
   ASSERT_EQ(files.size(), 31u);
   const auto first = points(s, files[0]), soon = points(s, files[3]), last = points(s, files[30]);
   EXPECT_NEAR(first[0].place[2], 0, 1e-4); EXPECT_NEAR(first[16].place[0], 1, 1e-4) << "in its own space";
-  EXPECT_NEAR(soon[0].place[1], -9.81 * .01 / 2, 6e-3) << "down is its y"; EXPECT_NEAR(soon[0].speed[1], -.981, .06);
-  EXPECT_NEAR(last[8 * 17 + 8].place[1], .4 - .5, 6e-3) << "its middle lies on the upper block"; EXPECT_LT(last[0].place[1], -.3) << "and its corners hang";
+  // It lies turned over: down is its y. The air holds a sheet that falls flat: half the density of air, 1.6 times its area.
+  const double most = std::sqrt(.12 * 9.81 / (.5 * 1.2 * 1.6)), so = 9.81 * .1 / most;
+  EXPECT_NEAR(soon[0].place[1], most * most / 9.81 * std::log(std::cosh(so)), 4e-3); EXPECT_NEAR(soon[0].speed[1], most * std::tanh(so), .04);
+  EXPECT_NEAR(last[8 * 17 + 8].place[1], .5 - .41, .012) << "its middle lies on the upper block"; EXPECT_GT(last[0].place[1], .3) << "and its corners hang";
 }
 
 TEST(BakeJob, WhatIsTiedToALooseThingFallsWithIt) {
@@ -306,8 +308,8 @@ TEST(BakeJob, WhatIsTiedToALooseThingFallsWithIt) {
   ASSERT_EQ(files.size(), 31u);
   EXPECT_NEAR(points(s, files[0])[middle].place[1], 0, 1e-4);
   const auto last = points(s, files[30]);
-  EXPECT_NEAR(last[middle].place[1], -.1, 5e-3) << "the block falls a tenth of a metre and its place over it goes along";
-  EXPECT_LT(last[0].place[1], -.3) << "and the rest hangs from there";
+  EXPECT_NEAR(last[middle].place[1], .1, 5e-3) << "the block falls a tenth of a metre and its place over it goes along";
+  EXPECT_GT(last[0].place[1], .3) << "and the rest hangs from there";
 }
 
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {

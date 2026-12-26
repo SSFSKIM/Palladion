@@ -261,6 +261,76 @@ TEST(Together, WhatIsTiedTogetherKeepsItsWay) {
   }
 }
 
+/// The same sheet, all of it fast to the box, which it doesn't meet.
+Together wholly(float weight, float mass) {
+  Together t = hung(0);
+  t.cloth.fabric.weight = weight;
+  ClothPin all;
+  all.stiff = 0;
+  for (std::uint32_t v = 0; v < t.cloth.mesh.points; ++v) all.points.push_back(v), all.at.push_back({t.cloth.mesh.start[v][0] - .23f, 0, t.cloth.mesh.start[v][2] + .04f});
+  t.cloth.pins = {all}, t.meets = {0}, t.stiff.bodies[0].mass = mass;
+  t.cloth.steps = t.stiff.steps = 6;
+  return t;
+}
+TEST(Together, WhatIsTiedToItMakesNothingFallFaster) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto plan = together_plan(wholly(10, 2.1f), [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
+  EXPECT_NEAR(all_of(*plan, *d).back().bodies[0].speed[2], -.981, .02) << "though it is as heavy as the box";
+}
+TEST(Together, AWindOnWhatIsTiedToItMovesIt) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  const auto plan = together_plan(wholly(.2f, 10), [](std::uint32_t) {
+        ClothGiven g = calm(1);
+        g.space.gravity = {};
+        ClothGust w;
+        w.v0 = w.v1 = {0, 6, 0};
+        g.winds = {w};
+        return g; }, [](std::uint32_t) { return StiffGiven{{}, {}}; });
+  EXPECT_NEAR(all_of(*plan, *d).back().bodies[0].speed[1], .5 * 1.2 * 1.4 * 36 * .46 * .46 / 10 * .1, .015);
+}
+TEST(Together, AClothComesToRestOnWhatWillMove) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Together t = hung(0);
+  t.cloth.pins.erase(t.cloth.pins.begin());
+  t.stiff.bodies[0].going.speed = {1, 0, 0};
+  t.cloth.settle = 6, t.cloth.steps = t.stiff.steps = 2;
+  const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  for (const std::uint32_t v : t.cloth.pins[0].points)
+    for (int k = 0; k < 3; ++k) EXPECT_NEAR(at[0].cloth[v][k], t.cloth.mesh.start[v][k], 1e-4) << "it hangs on to it before the story too";
+  EXPECT_NEAR(at[0].bodies[0].speed[0], 1, 1e-6);
+  EXPECT_NEAR(at[2].bodies[0].at[0] - at[0].bodies[0].at[0], 2. / 60, 4e-3);
+}
+TEST(Together, WhoBendsIsAskedForByItsOwnNumber) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Together t = hung(0);
+  t.cloth.pins.pop_back();
+  t.cloth.pins[0].led = true;
+  t.cloth.steps = t.stiff.steps = 6;
+  const auto name = [](std::uint32_t n) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(&n), sizeof n}); };
+  const std::vector<V> first = t.cloth.pins[0].at;
+  const auto plan = together_plan(t, [&](std::uint32_t n) {
+        ClothGiven g = calm(1);
+        g.bends = {{name(n - 1), name(n)}};
+        return g; }, [](std::uint32_t) { return StiffGiven{}; }, [&](std::uint32_t who, const ir::Hash& at) {
+        EXPECT_EQ(who, 0u) << "the pin, as there are no obstacles but the box";
+        ClothPoints out{first, std::vector<V>(first.size(), V{0, .6f, 0})};
+        for (std::uint32_t n = 0; n <= 6; ++n)
+          if (name(n) == at) for (V& p : out.at) p[1] = .01f * float(n);
+        return out; });
+  const auto at = all_of(*plan, *d);
+  for (const std::uint32_t v : t.cloth.pins[0].points) EXPECT_NEAR(at[6].cloth[v][1], .06, 1e-4);
+}
+TEST(Together, WhatNamesNoBodyIsRefused) {
+  const auto plan = [](Together t) { return together_plan(std::move(t), [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; }); };
+  Together t = hung(0);
+  t.cloth.pins[1].stiff = 1;
+  EXPECT_THROW(plan(t), std::runtime_error);
+  EXPECT_THROW(cloth_plan(hung(0).cloth, [](std::uint32_t) { return calm(2); }), std::runtime_error);
+  t = hung(0), t.cloth.settle = 2, t.cloth.steps = t.stiff.steps = 0;
+  EXPECT_NO_THROW(plan(t)->given(1)) << "a story of one moment has no step to be asked about";
+}
+
 Together of_all_kinds() {
   Together t;
   t.cloth = lying(3, .02, .2f);
@@ -289,6 +359,26 @@ TEST(Together, NoKernelReachesPastWhatItWasGiven) {
   t.stiff.bodies[3].start.place[0] = -.12f;
   const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
   EXPECT_EQ(all_of(*plan, *d).size(), 6u);
+}
+TEST(Together, ItDoesNotShowWhenItsListsGotMoreRoom) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  std::vector<Bytes> plenty;
+  for (const std::uint32_t room : {0u, 1u}) {
+    Together t = of_all_kinds();
+    t.stiff.room = room, t.cloth.steps = t.stiff.steps = 4;
+    const auto plan = together_plan(t, [](std::uint32_t) { return calm(1); }, [](std::uint32_t) { return StiffGiven{}; });
+    const auto solver = plan->solver(d.get());
+    solver->begin();
+    std::uint32_t again = 0;
+    for (std::uint32_t n = 1; n <= plan->moments(); ++n) {
+      ASSERT_TRUE(solver->step(plan->given(n), {}));
+      again += solver->measures().again;
+      if (room) EXPECT_TRUE(solver->keep() == plenty[n - 1]) << "step " << n;
+      else plenty.push_back(solver->keep());
+    }
+    std::printf("room for %u: %u times again\n", room, again);
+  }
+  EXPECT_EQ(d->errorCount(), 0u);
 }
 TEST(Together, ItIsTheSameInOneGoStoppedAndGoneOnWith) {
   PLD_GPU_OPEN(d, gpu::testkit::options());

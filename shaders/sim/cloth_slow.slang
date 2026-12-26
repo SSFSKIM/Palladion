@@ -184,7 +184,7 @@ void clothFeel(uint v : SV_DispatchThreadID) {
         f += (A / 3 / max(1, crowd.layers(r))) * s * (((G.lean + G.stand * min(abs(blown) / max(s, 1e-9), 1)) * blown - G.airN * own) * n + G.airT * (r - rn * n));
     }
     const float w = G.w[v];
-    G.push[v] = to(pull + f * w);
+    G.push[v] = to(pull + f * (G.stiff != nullptr && G.tied[v] != 0 ? G.free[v] : w));  // what is tied to a body hands it on
     if (w == 0) G.way[v] = S[v].v;
     // What whips is looked for further out, and what is fast may be about to.
     G.loose[2 * v] = max(.5 * G.slack, max(2 * G.loose[2 * v + 1], .15 * G.dt * G.subs * length(of(G.way[v])))), G.loose[2 * v + 1] = 0;

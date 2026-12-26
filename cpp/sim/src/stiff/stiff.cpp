@@ -258,10 +258,10 @@ struct Stood {  // of a body, how the last step had it, and of one that is led w
 static_assert(sizeof(Stood) == 32);
 struct Kept {
   char magic[16];
-  std::uint32_t bodies, touches, at;
+  std::uint32_t bodies, touches, at, told;  // told: 1 where the last sample lies behind the rest: whether the next is the same hangs on it
   Course course;
 };
-constexpr char kMagic[16] = "pld.stiff/2";
+constexpr char kMagic[16] = "pld.stiff/3";
 
 // Where the counts are (stiff_scene.slang).
 constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14, kBent = 16, kCounts = 20;
@@ -272,7 +272,7 @@ class StiffSolver final : public StiffPartner {
   StiffSolver(const Fixed& f, gpu::Device& d, double straight = 0, std::function<void()> grow = {}) : straight_(straight), grow_(std::move(grow)), f_(f), d_(d), k_(kernels_on(d)), n_(std::uint32_t(f.start.size())), groups_((n_ + 63) / 64), h_(f.stiff.step) {
     if (!grow_) constant_ = resident(d, f.constant, "the bodies' shapes");
     periods_ = f.periods, subs_ = kSmall;
-    most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = std::max(16384u, 192 * n_);
+    most_pairs_ = std::max(1024u, 16 * n_), most_hits_ = f.stiff.room ? std::clamp(f.stiff.room, 64u, kAnyHits) : std::max(16384u, 192 * n_);
     if (!grow_) make_room();
   }
   ~StiffSolver() override {
@@ -390,6 +390,7 @@ class StiffSolver final : public StiffPartner {
     ++p.at, p.last = j + 1 == periods_;
     push(k_.end, p, {groups_});
   }
+  bool leave(const Stop& stop) override { return std::exchange(sent_, false) && stop && stop(); }
 
   bool step(std::span<const std::uint8_t> given, const Stop& stop) override {
     const bool moved = course_.moved, trying = at_ < f_.tries;
@@ -476,11 +477,12 @@ class StiffSolver final : public StiffPartner {
     std::ranges::sort(touches, [](const Touch& a, const Touch& b) { return std::tie(a.a, a.b, a.part) < std::tie(b.a, b.b, b.part); });
     Kept head{};
     std::memcpy(head.magic, kMagic, sizeof kMagic);
-    head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.course = course_;
-    const std::size_t each = sizeof(Motion) * n_, stood = sizeof(Stood) * n_;
-    Bytes out(sizeof head + each + stood + sizeof(Touch) * touches.size());
+    head.bodies = n_, head.touches = std::uint32_t(touches.size()), head.at = at_, head.told = !told_.empty(), head.course = course_;
+    const std::size_t each = sizeof(Motion) * n_, stood = sizeof(Stood) * n_, hits = sizeof(Touch) * touches.size();
+    Bytes out(sizeof head + each + stood + hits + 4 * told_.size());
     std::memcpy(out.data(), &head, sizeof head), std::memcpy(out.data() + sizeof head, now.data(), each), std::memcpy(out.data() + sizeof head + each, stood_.data(), stood);
-    if (!touches.empty()) std::memcpy(out.data() + sizeof head + each + stood, touches.data(), sizeof(Touch) * touches.size());
+    if (!touches.empty()) std::memcpy(out.data() + sizeof head + each + stood, touches.data(), hits);
+    if (!told_.empty()) std::memcpy(out.data() + sizeof head + each + stood + hits, told_.data(), 4 * told_.size());
     return out;
   }
 
@@ -488,7 +490,7 @@ class StiffSolver final : public StiffPartner {
     Kept head{};
     if (kept.size() < sizeof head) throw std::runtime_error("no state of these bodies");
     std::memcpy(&head, kept.data(), sizeof head);
-    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || kept.size() != sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * std::uint64_t(head.touches))
+    if (std::memcmp(head.magic, kMagic, sizeof kMagic) != 0 || head.bodies != n_ || head.touches > kAnyHits || head.course.level > kFinest || head.told > 1 || kept.size() != sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_ + sizeof(Touch) * std::uint64_t(head.touches) + 4ull * kNumbers * n_ * head.told)
       throw std::runtime_error("no state of these bodies");
     std::vector<Motion> now(n_);
     std::vector<Touch> touches(head.touches);
@@ -496,7 +498,8 @@ class StiffSolver final : public StiffPartner {
     stood_.resize(n_), std::memcpy(stood_.data(), kept.data() + sizeof head + sizeof(Motion) * n_, sizeof(Stood) * n_);
     if (head.touches) std::memcpy(touches.data(), kept.data() + sizeof head + (sizeof(Motion) + sizeof(Stood)) * n_, sizeof(Touch) * touches.size());
     if (head.touches > most_hits_) most_hits_ = std::min(head.touches + head.touches / 2, kAnyHits), make_room();
-    course_ = head.course, at_ = head.at, told_.clear();
+    course_ = head.course, at_ = head.at, told_.resize(std::size_t(kNumbers) * n_ * head.told);
+    if (head.told) std::memcpy(told_.data(), kept.data() + kept.size() - 4 * told_.size(), 4 * told_.size());
     bring(now, touches);
   }
 
@@ -612,8 +615,6 @@ class StiffSolver final : public StiffPartner {
     card_->run(kernel, p, groups, turns);
     if (card_->full()) card_->flush(), sent_ = true;
   }
-  bool leave(const Stop& stop) { return std::exchange(sent_, false) && stop && stop(); }
-
   std::array<std::uint32_t, kCounts> counts() {
     card_->read(o_.count, 4 * kCounts);
     const Bytes back = card_->finish();
@@ -711,18 +712,20 @@ class StiffPlan final : public Plan {
     return ir::blake3(all);
   }
   Bytes given(std::uint32_t n) const override {
-    return n > settle ? bytes_of(given_(n - settle)) : standing();
+    return n > settle ? bytes_of(given_(n - settle)) : standing(true);
   }
-  Bytes standing() const {
-    // What is tried is what stays where it was put while nothing goes on: what the scene leads stands still, and what is on its way isn't there.
-    StiffGiven g = given_(1);
+  /// `tried`: what stays where it was put while nothing goes on: what the scene leads stands still, and what is on its way isn't there.
+  /// Else all are there and none moves.
+  Bytes standing(bool tried) const {
+    StiffGiven g = steps ? given_(1) : StiffGiven{};
     std::erase_if(g.led, [&](const StiffLed& l) { return l.how == StiffLed::How::Loose; });
     std::vector<char> named(f_.stiff.bodies.size(), 0);
     for (StiffLed& l : g.led) {
       if (l.body < named.size()) named[l.body] = 1;
       l.at1 = l.at0, l.going0 = l.going1 = {};
+      if (!tried && l.how == StiffLed::How::Thrown) l.how = StiffLed::How::Led;
     }
-    for (std::uint32_t i = 0; i < f_.stiff.bodies.size(); ++i) {
+    for (std::uint32_t i = 0; tried && i < f_.stiff.bodies.size(); ++i) {
       if (named[i] || !(f_.stiff.bodies[i].mass > 0) || f_.stiff.bodies[i].going == StiffSpeed{}) continue;
       StiffLed l;
       l.body = i, l.how = StiffLed::How::Away;
@@ -820,7 +823,7 @@ std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint
   return plan;
 }
 std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, double straight, std::function<void()> grow) { return dynamic_cast<const StiffPlan&>(plan).partner(d, straight, std::move(grow)); }
-Bytes stiff_standing(const Plan& plan) { return dynamic_cast<const StiffPlan&>(plan).standing(); }
+Bytes stiff_standing(const Plan& plan) { return dynamic_cast<const StiffPlan&>(plan).standing(false); }
 std::vector<std::array<float, 3>> stiff_places(const Plan& plan, std::uint32_t body, std::vector<std::array<float, 3>> places) {
   const Fixed& f = dynamic_cast<const StiffPlan&>(plan).fixed();
   const StiffBody& b = f.stiff.bodies[body];

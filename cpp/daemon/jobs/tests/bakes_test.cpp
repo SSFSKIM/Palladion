@@ -987,14 +987,24 @@ TEST(Together, WhatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Blocks& f, S::BakeT& b) { b.with = 0xFFFFFFFFu; (void)f; }, "one simulation that goes by another's is not done yet"},
       {[](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.5, .43}); }, "inside Box at line"},
       {[](Blocks& f, S::BakeT&) { f.turns(f.cloth, P::Translation, {-.5, -.5, .6}, {0, 0, .6}, 5, 10); }, "lies in something that moves"},
-      {[](Blocks& f, S::BakeT&) { f.covered({f.blocks[0]}, .8, kStart); }, "meets several cloths"},
+      {[](Blocks& f, S::BakeT&) {
+         f.covered({f.blocks[0]}, .8, kStart);
+         f.pkg->blobs.pop_back();  // both begin as the same file has it
+         f.pkg->composition->nodes[f.cloth]->kind.AsSurface()->source.AsSampledMesh()->samples[0]->points = std::uint32_t(f.pkg->blobs.size() - 1);
+       },
+       "meets several cloths"},
+      {[](Blocks& f, S::BakeT&) {
+         const std::uint32_t its = std::uint32_t(f.pkg->composition->nodes.size() - 1);
+         f.tied(its, {0}, f.more({1, 1}, 2).first);
+       },
+       "of which there are many and all loose"},
       {[](Blocks& f, S::BakeT&) { f.tied(std::uint32_t(f.pkg->composition->nodes.size() - 1), {0, 1}, f.blocks[1]); }, ""},
       {[](Blocks& f, S::BakeT&) {
          S::BakePinT& p = f.tied(std::uint32_t(f.pkg->composition->nodes.size() - 1), {0}, f.blocks[1]);
          flatbuffers::FlatBufferBuilder fbb;
          const std::vector<std::uint32_t> among{0, 1, 2};
-         p.among = std::make_unique<S::ResourceRef>(f.ref(finish(fbb, S::CreateRowListDirect(fbb, &among))));
-         p.shares = std::make_unique<S::ResourceRef>(f.ref(column_data(std::vector<float>{.5, .25, .25})));
+         p.among = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateRowListDirect(fbb, &among))));
+         p.shares = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{.5, .25, .25})));
        },
        "hangs from points of Box"},
   };

@@ -30,6 +30,8 @@ class Partner : public Solver {
   virtual void touch(std::uint32_t period, std::uint32_t sub) = 0;  // how they push: all partners', and then
   virtual void move(std::uint32_t period, std::uint32_t sub) = 0;   // how they go
   virtual void close(std::uint32_t period) = 0;
+  /// Whether to leave off: asked where there is no more than a submission to wait for since it was last asked.
+  virtual bool leave(const Stop& stop) = 0;
   struct Verdict {
     bool longer = false;   // a list ran over
     bool shorter = false;  // periods were too long,
@@ -62,8 +64,10 @@ inline std::uint64_t whole_bytes(std::uint64_t at) { return (at + 255) / 256 * 2
 std::unique_ptr<ClothPartner> cloth_partner(const Plan& plan, gpu::Device& d, std::function<void()> grow);
 std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, double straight, std::function<void()> grow);
 double cloth_straight(const Plan& plan);
+/// cloth_plan of a cloth whose pins and bodies may be stiff bodies: of a run that has them.
+std::unique_ptr<Plan> cloth_beside(Cloth cloth, std::function<ClothGiven(std::uint32_t)> given, std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points);
 
-/// What a step is given in which all stand as the story begins with them, and what is on its way there isn't there yet.
+/// What a step is given in which all stand as the story begins with them, those too that are on their way then.
 Bytes stiff_standing(const Plan& plan);
 /// Places of a stiff body's own space as its solver has them: from its middle, along its main axes, as large as it is.
 std::vector<std::array<float, 3>> stiff_places(const Plan& plan, std::uint32_t body, std::vector<std::array<float, 3>> places);

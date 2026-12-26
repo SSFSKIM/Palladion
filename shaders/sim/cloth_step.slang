@@ -92,7 +92,8 @@ void moved<let Both : bool>(uint3 gid, uint l) {
         c *= G.quantum;
         if (w <= 0) {  // held by a body: that gets all that pulls at it here
             sv = (end - su) / G.dt;
-            pulls(by, arm, f + c + of(G.push[v]) / max(G.free[v], 1e-30), G.kWarp + G.kWeft);
+            // But for its own weight: with that it falls as the body does, which knows nothing of being the heavier for it.
+            pulls(by, arm, f + c + (of(G.push[v]) - of(G.stiff.gravity)) / max(G.free[v], 1e-30), G.kWarp + G.kWeft);
         } else {
             int held[6];
             if (Both) {

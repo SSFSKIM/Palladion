@@ -41,7 +41,12 @@ class Card {
     std::int32_t turns = -1;  // or these arguments
   };
   /// Whose dispatches come: their record lies `record` bytes on in that of the submission, and their arguments `turns` words of four on.
-  void of(std::uint64_t record, std::uint32_t turns) { side_ = {record, turns}; }
+  struct Side {
+    std::uint64_t record = 0;
+    std::uint32_t turns = 0;
+  };
+  void of(Side side) { side_ = side; }
+  Side of() const { return side_; }
   /// `push`: its first eight bytes are filled with the record's address. `turns`: it writes arguments. `back`: it writes what comes back.
   void run(const std::shared_ptr<gpu::Pipeline>& kernel, std::span<const std::uint8_t> push, Groups groups, bool turns = false, bool back = false);
   template <class P>
@@ -94,10 +99,7 @@ class Card {
   const std::shared_ptr<gpu::ResidentRange> constant_;
   std::shared_ptr<gpu::Frame> frame_;
   std::deque<std::shared_ptr<gpu::Recording>> live_;  // those that may be under way: a hook reads what one brought back
-  struct {
-    std::uint64_t record = 0;
-    std::uint32_t turns = 0;
-  } side_;
+  Side side_;
   std::vector<Pass> passes_;
   std::uint64_t written_ = 0, asked_ = 0;  // bytes of what this submission writes from here, and brings back
   const bool each_ = std::getenv("PLD_SIM_EACH") != nullptr;  // for a kernel's first runs on a card: every dispatch by itself, and at the end how long each took

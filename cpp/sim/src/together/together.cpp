@@ -114,8 +114,11 @@ class TogetherSolver final : public Solver {
     } else if (at_ < plans_.stiff->settle + plans_.cloth->settle) {
       measuring_ = cloth_.get();
       cloth_->waits(true);
-      on_stiff().stand(stiff);
-      if (!on_cloth().step(cloth, stop)) return false;
+      standing_.assign(stiff.begin(), stiff.end());
+      on_stiff().stand(standing_);
+      const bool gone = on_cloth().step(cloth, stop);
+      standing_.clear();
+      if (!gone) return false;
     } else {
       measuring_ = nullptr;
       cloth_->waits(false);
@@ -153,11 +156,11 @@ class TogetherSolver final : public Solver {
  private:
   // Which of the two the card listens to.
   ClothPartner& on_cloth() {
-    card_->of(0, 0);
+    card_->of({0, 0});
     return *cloth_;
   }
   StiffPartner& on_stiff() {
-    card_->of(record_, 2);
+    card_->of({record_, 2});
     return *stiff_;
   }
 
@@ -182,11 +185,14 @@ class TogetherSolver final : public Solver {
     };
     cloth_->sit(card_.get()), stiff_->sit(card_.get());
   }
-  // Longer lists for one take a new card for both.
+  // Longer lists for one take a new card for both. Whoever asked for them goes on where it was, and the bodies stand for the cloth as they did.
   void grow() {
+    const Card::Side asks = card_->of();
     const Bytes a = on_cloth().keep(), b = on_stiff().keep();
     make_card();
     on_stiff().restore(b), on_cloth().restore(a);
+    if (!standing_.empty()) on_stiff().stand(standing_);
+    card_->of(asks);
   }
 
   bool both(std::span<const std::uint8_t> cloth, std::span<const std::uint8_t> stiff, const Stop& stop) {
@@ -208,6 +214,7 @@ class TogetherSolver final : public Solver {
           for (std::uint32_t i = 0; i < subs; ++i) {
             on_cloth().touch(j, i), on_stiff().touch(j, i);
             on_cloth().move(j, i), on_stiff().move(j, i);
+            if (cloth_->leave(stop) || stiff_->leave(stop)) return false;
           }
           on_stiff().close(j), on_cloth().close(j);
         }
@@ -251,12 +258,13 @@ class TogetherSolver final : public Solver {
   std::uint64_t record_ = 0, constant_ = 0;  // where the bodies' part of the record begins, and of what never changes
   std::uint32_t at_ = 0;
   const Solver* measuring_ = nullptr;        // who alone did the last step
+  Bytes standing_;                           // while the cloth comes to rest among them: how the bodies stand
   Measures measures_;
 };
 
 class TogetherPlan final : public Plan {
  public:
-  explicit TogetherPlan(Pair plans) : plans_(std::move(plans)), standing_(stiff_standing(*plans_.stiff)) {
+  explicit TogetherPlan(Pair plans) : plans_(std::move(plans)), standing_(plans_.cloth->settle ? stiff_standing(*plans_.stiff) : Bytes{}) {
     settle = plans_.stiff->settle + plans_.cloth->settle, steps = plans_.cloth->steps, a_second = plans_.cloth->a_second;
   }
   ir::Hash start() const override {
@@ -289,6 +297,9 @@ std::unique_ptr<Plan> together_plan(Together t, std::function<ClothGiven(std::ui
                                     std::function<ClothPoints(std::uint32_t, const ir::Hash&)> points, std::vector<StiffOverlap>* overlaps) {
   if (t.cloth.step != t.stiff.step || t.cloth.steps != t.stiff.steps) throw std::runtime_error("a cloth and the bodies that it meets go in steps of other lengths, or not as many");
   if (!t.meets.empty() && t.meets.size() != t.stiff.bodies.size()) throw std::runtime_error("it is not said of each body whether the cloth meets it");
+  if (std::ranges::any_of(t.cloth.bodies, [](const ClothBody& b) { return b.stiff >= 0; })) throw std::runtime_error("a cloth's own obstacle says that it is a stiff body; which of those it meets is said by itself");
+  for (const ClothPin& p : t.cloth.pins)
+    if (p.stiff >= std::int64_t(t.stiff.bodies.size())) throw std::runtime_error("a cloth is tied to stiff body " + std::to_string(p.stiff) + " of " + std::to_string(t.stiff.bodies.size()));
   const std::vector<StiffShape> shapes = t.stiff.shapes;
   const std::vector<StiffBody> bodies = t.stiff.bodies;
   Pair plans;
@@ -301,6 +312,7 @@ std::unique_ptr<Plan> together_plan(Together t, std::function<ClothGiven(std::ui
     area += std::abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
   }
   const double fine = std::sqrt(area / std::max(t.cloth.mesh.points, 1u));
+  const std::size_t own = t.cloth.bodies.size();
   std::size_t met = 0;
   for (std::uint32_t i = 0; i < bodies.size(); ++i) {
     if (!t.meets.empty() && !t.meets[i]) continue;
@@ -320,7 +332,9 @@ std::unique_ptr<Plan> together_plan(Together t, std::function<ClothGiven(std::ui
     g.holds.insert(g.holds.end(), met, h);
     return g;
   };
-  plans.cloth = cloth_plan(std::move(t.cloth), held, std::move(points));
+  // Who bends is asked for by number, the bodies first and then the pins that are led: without those that were put between them here.
+  const auto asked = [points = std::move(points), own, met](std::uint32_t k, const ir::Hash& name) { return points(k < own ? k : std::uint32_t(k - met), name); };
+  plans.cloth = cloth_beside(std::move(t.cloth), held, asked);
   return std::make_unique<TogetherPlan>(std::move(plans));
 }
 

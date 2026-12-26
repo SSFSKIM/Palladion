@@ -318,6 +318,9 @@ def _together(cloths: list[Surface], loose: dict[int, list[Node]]) -> dict[int, 
     out, taken = {}, {}
     for n in cloths:
         named = {id(run := t.loose.run): run for q in (*n.cloth.touches, *n.cloth.met, *(p.held_to for p in n.cloth.pins if p.held_to is not None)) if (t := _loose_at(q, loose)) is not None}
+        for p in n.cloth.pins:
+            if p.held_to is not None and isinstance(t := _loose_at(p.held_to, loose), Copies):
+                raise NotImplementedError(f"P.{n.type_name}: it is pinned to {t.type_name}, of which there are many and all loose. Pin it to a thing that is loose by itself")
         for things in loose.values():
             if any(n is q or _in(n, q) for q in things[0].loose.run.touches):
                 named[id(things[0].loose.run)] = things[0].loose.run

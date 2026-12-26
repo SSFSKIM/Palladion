@@ -295,6 +295,15 @@ def test_a_cloth_meets_every_one_of_loose_copies():
     assert len(on) == 3  # the coin, and the ball of two
 
 
+def test_a_cloth_hangs_from_none_of_many():
+    scene = P.Scene(fps=24)
+    _, _, copies = heap()
+    scene.add(P.Loose(copies), P.Cloth(width=1, depth=1, spacing=.1, pinned=(P.LEFT, copies)))
+    scene.play(P.Wait(1))
+    with pytest.raises(NotImplementedError, match="Pin it to a thing that is loose by itself"):
+        Package(scene)
+
+
 def test_one_run_has_one_cloth_yet():
     scene = P.Scene(fps=24)
     box = P.Box(.1, .1, .1)

@@ -576,6 +576,7 @@ struct StiffRun {
   std::vector<std::string> names;  // of each
   std::map<std::uint32_t, std::vector<std::uint32_t>> of;
   std::map<std::uint32_t, std::uint32_t> thing;  // and which each of the things that are no copies is, by the node that goes with its row
+  std::set<std::uint32_t> copies;  // the Copies of those that are
 };
 /// And a cloth: by itself, or `beside` those, in whose space it then is.
 struct ClothRun {
@@ -699,7 +700,8 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
       pin.points.push_back(v), pin.at.push_back(cloth.mesh.start[v]);
     }
     for (std::int64_t a = beside && p.with() != kNone ? std::int64_t(p.with()) : -1; a >= 0; a = u.comp.nodes()->Get(std::uint32_t(a))->parent())
-      if (const auto thing = beside->thing.find(std::uint32_t(a)); thing != beside->thing.end()) pin.stiff = std::int32_t(thing->second);
+      if (beside->copies.count(std::uint32_t(a))) not_yet("is pinned to " + called(u.comp, p.with()) + ", of which there are many and all loose; pin it to a thing that is loose by itself");
+      else if (const auto thing = beside->thing.find(std::uint32_t(a)); thing != beside->thing.end()) pin.stiff = std::int32_t(thing->second);
     if (p.among() && pin.stiff >= 0) not_yet("hangs from points of " + called(u.comp, p.with()) + ", which is loose; pin it to the thing itself");
     if (p.far()) {
       const std::span<const float> far = singles(u.container, p.far(), pin.points.size(), "how far a pin's points may be from their places");
@@ -964,8 +966,12 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
       std::array<float, 3> low = cloth.mesh.start[0], high = low;
       for (const auto& p : cloth.mesh.start)
         for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], p[k]), high[k] = std::max(high[k], p[k]);
-      for (std::uint32_t i = 0; i < out.meets.size(); ++i) {
-        if (!out.meets[i]) continue;
+      std::vector<char> there(out.meets.begin(), out.meets.end());  // what comes later isn't yet where it was put
+      if (b.steps())
+        for (const sim::StiffLed& l : beside->given(1).led)
+          if (l.how == sim::StiffLed::How::Away) there[l.body] = 0;
+      for (std::uint32_t i = 0; i < there.size(); ++i) {
+        if (!there[i]) continue;
         const sim::ClothBody body = solid(beside->run, i);
         bool far = false;
         for (std::size_t k = 0; k < 3; ++k) far = far || std::ranges::all_of(body.points, [&](const auto& p) { return p[k] < low[k]; }) || std::ranges::all_of(body.points, [&](const auto& p) { return p[k] > high[k]; });
@@ -1471,6 +1477,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
       told.body[t.to()][t.rows()->Get(j)] = body;
       for (const std::uint32_t look : *t.of()) out.of[look].push_back(body);
       if (!starts) out.thing[t.within()] = body;
+      else out.copies.insert(t.within());
       for (const float v : one.start.place) told.start.push_back(v);
       for (const std::size_t a : {1, 2, 3, 0}) told.start.push_back(one.start.turn[a]);
       for (const float v : one.going.speed) told.start.push_back(v);

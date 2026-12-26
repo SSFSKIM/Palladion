@@ -65,6 +65,7 @@ struct Stiff {
   /// Steps before the first sample in which it is tried what stays where it is put: that rests there, to the bit, until something
   /// stirs it. 0: everything is taken to be on its way.
   std::uint32_t tries = 24;
+  std::uint32_t room = 0;  // for so many places where they nearly touch at first; 0: by how many bodies there are. What runs over gets more, and nothing of what is given hangs on it
 };
 
 /// `given`: by step of the story, from 1; the steps before it are given what the first begins with. A sample is one block: of each
