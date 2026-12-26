@@ -199,6 +199,32 @@ TEST(PlaneDraw, ABlurOnAWideGroundTakesNoMoreCellsThanANarrowOne) {
   }
 }
 
+// At the layout camera the drawing has no perspective, but a corner lies beyond the horizon.
+TEST(PlaneDraw, TheHorizonCutsASoftFillAndAWholeBlur) {
+  constexpr uint32_t W = 96, H = 96;
+  PlaneMap map;
+  map.x = {1, 0, 0}, map.y = {0, 1, 0}, map.w = {0, 0, 1}, map.keep = {{1, 1, -80}};
+  for (bool blur : {false, true}) {
+    auto d = fill({0, 1, 1, 1}, {{0, 0}, {96, 0}, {96, 96}, {0, 96}});
+    if (blur) {
+      auto inner = scene::make_picture_content({d});
+      d.geometry = {scene::GeometryRef::Kind::Whole, {}, {}};
+      scene::paint_with(d, scene::make_soft_picture(inner, {2, 2}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {});
+    } else {
+      scene::EdgeUse edge;
+      edge.softness = 8;
+      d.edge = scene::make_edge(edge);
+    }
+    const auto drawing = plane_drawing(*scene::make_picture_content({d}), map, {0, 0, W, H}, {});
+    ASSERT_TRUE(drawing);
+    SoftStore soft;
+    const Cells got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft);
+    EXPECT_EQ(got.at(20, 20, 3), 0u) << blur;
+    EXPECT_NEAR(got.at(39, 40, 3), 32768, 1024) << blur;
+    EXPECT_GT(got.at(60, 60, 3), 65000u) << blur;
+  }
+}
+
 TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
   constexpr uint32_t W = 200, H = 120;
   const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };
