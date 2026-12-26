@@ -35,6 +35,7 @@ void register_kind(Registry& r) {
   points.name = "points";
   points.domain = Domain::Data, points.structure = Structure::Records;
   bend.inputs = {points};
+  bend.params.resize(1);  // it reads no pictures
   bend.params[0].name = "shapes";
   std::string error;
   if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error)) throw std::logic_error("exprnodes: " + error);
