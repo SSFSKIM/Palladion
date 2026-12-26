@@ -223,3 +223,21 @@ def test_its_camera_is_one_of_a_scene(pld_ir):
     cell.camera.set(bloom=1)
     with pytest.raises(ValueError, match="bloom of a view's camera"):
         late.to_wire()
+
+
+def test_what_is_put_on_it_after_a_play_stands_there_from_then_on(pld_ir):
+    """Whether or not anything there has moved; and what is said there of a thing holds from its line on."""
+    s = P.Scene(fps=60)
+    ball, gone = P.Square(1, key="ball", fill_opacity=1, fill_color=P.BLUE), P.Square(1, key="gone")
+    flat = P.Stage(ball, gone)
+    s.add(leaf := P.Circle(), P.View(flat, width=5))
+    s.play(leaf.animate(run_time=1).shift(P.RIGHT))
+    flat.add(P.Dot(key="late"))
+    flat.remove(gone)
+    ball.set_fill(P.RED)
+    s.play(leaf.animate(run_time=1).shift(P.RIGHT))
+    e = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    shown = lambda key, f: e.prop(key, "visible", f)[0]  # noqa: E731 (the stage itself is hidden in the scene)
+    assert [shown("late", f) for f in (30, 59, 60, 90)] == [0, 0, 1, 1] and [shown("gone", f) for f in (30, 59, 60, 90)] == [1, 1, 0, 0]
+    colour = [e.prop("ball", "fill_color", f) for f in (30, 59, 60, 90)]
+    assert np.allclose(colour[0], colour[1]) and np.allclose(colour[2], colour[3]) and not np.allclose(colour[1], colour[2], atol=.1)

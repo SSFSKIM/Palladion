@@ -605,6 +605,7 @@ class ScriptState:
     def holds(self, h) -> set | None:
         """The ids of `h`'s family where the film holds one of it, reads one or keeps how one stands: an edit of it is
         then a play of its own."""
+        from palladion.mobject import stage
         from palladion.mobject.handle import _marked, _taken_node
 
         from .asked import reaches
@@ -621,6 +622,8 @@ class ScriptState:
             stack.extend((*x._taken_with(), *x._held_with()))
             if not x.__dict__.get("_lazy"):
                 stack.extend(x._submobjects)
+        # What stands on a stage comes on with no play of its own: with the first view of that.
+        held = held or stage.in_film(h, [x for k, x in self.facts.pinned.items() if k in self.facts.seen]) is not None
         return out if held or reaches([fn for x in self.with_updaters() for fn in _functions(self, x)], out) else None
 
     def with_updaters(self) -> list:
