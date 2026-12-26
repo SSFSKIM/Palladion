@@ -14,23 +14,40 @@ float smooth(float a, float b, float x) {
   return t * t * (3 - 2 * t);
 }
 
+/// How wide a ball is that has come so far, and frays.
+float width(float high, float by) { return (.4f + .6f * std::pow(high, .7f)) * (1 - .4f * by); }
+/// How much of its way it has to go still, or how far it has gone on: a share of `rises`.
+float comes(float high, float drawn) { return (high - 1) * (high < 1 ? 1 : drawn); }
 /// What an age makes of a ball.
 struct Life {
   float high = 1;            // how much of its way it has come, of that at the age 1; to a little over 1
   float wide = 1;            // how wide it is, of that
   float torn = 0, left = 1;  // how much of it is torn, and how much of its mist is there
+  static constexpr float kLeast = 1e-3f;  // so that nothing is divided by 0, whatever a row says
+  /// How far it has come of all the way that it ever goes.
+  static float rise(float age, const std::array<float, 4>& life) {
+    const float born = std::min(life[0], 1 - kLeast), full = std::max(life[1], born + kLeast), x = 1 - unit((age - born) / (full - born));
+    return 1 - x * x;
+  }
   static Life of(float age, const std::array<float, 4>& life) {
-    constexpr float kLeast = 1e-3f;  // so that nothing is divided by 0, whatever a row says
-    const float born = std::min(life[0], 1 - kLeast), full = std::max(life[1], born + kLeast), frays = std::max(life[2], 1.f), gone = std::max(life[3], frays + kLeast);
-    const auto rise = [&](float a) { const float x = 1 - unit((a - born) / (full - born)); return 1 - x * x; };
+    const float frays = std::max(life[2], 1.f), gone = std::max(life[3], frays + kLeast);
     const float by = smooth(frays, gone, age), still = 1 - by;
     Life o;
-    o.high = rise(age) / rise(1), o.wide = (.4f + .6f * std::pow(o.high, .7f)) * (1 - .4f * by);
+    o.high = rise(age, life) / rise(1, life), o.wide = width(o.high, by);
     o.torn = std::max(.7f * (1 - smooth(0, .5f, o.high)), smooth(0, .4f, by));
     o.left = smooth(0, .3f, o.high) * still * still * still;
     return o;
   }
 };
+
+/// A row's ball with nothing in it that isn't a number, or that no ball is; whether there is one.
+bool plain(Cloud::Ball& b) {
+  if (!(b.radius > 0) || !std::isfinite(b.radius + b.at[0] + b.at[1] + b.at[2] + b.moved[0] + b.moved[1] + b.moved[2])) return false;
+  b.flat = std::isfinite(b.flat) ? std::clamp(b.flat, .01f, 100.f) : 1, b.lumps = std::isfinite(b.lumps) ? std::max(b.lumps, 0.f) : 1;
+  b.torn = unit(b.torn), b.thin = unit(b.thin), b.sheet = unit(b.sheet);
+  return true;
+}
+bool lives(const Puffs::Puff& x) { return x.life[3] < std::numeric_limits<float>::infinity(); }
 
 Cloud made(const Puffs& p, float age) {
   Cloud c;
@@ -42,27 +59,19 @@ Cloud made(const Puffs& p, float age) {
   bool first = true;
   for (const Puffs::Puff& x : p.all) {
     Cloud::Ball b = x.ball;
-    if (!(b.radius > 0) || !std::isfinite(b.radius + b.at[0] + b.at[1] + b.at[2] + b.moved[0] + b.moved[1] + b.moved[2])) continue;
-    b.flat = std::isfinite(b.flat) ? std::clamp(b.flat, .01f, 100.f) : 1, b.lumps = std::isfinite(b.lumps) ? std::max(b.lumps, 0.f) : 1;
-    b.torn = unit(b.torn), b.thin = unit(b.thin), b.sheet = unit(b.sheet);
-    if (age != 1 && x.life[3] < std::numeric_limits<float>::infinity()) {
+    if (!plain(b)) continue;
+    if (age != 1 && lives(x)) {
       if (first || x.life != last) l = Life::of(age, x.life), last = x.life, first = false;  // parts of one life mostly follow each other
-      const float on = (l.high - 1) * (l.high < 1 ? 1 : x.drawn);
+      const float on = comes(l.high, x.drawn);
       for (std::size_t k = 0; k < 3; ++k) {
-        const float comes = x.rises[k] * on;
-        b.at[k] += x.spreads[k] * (l.wide - 1) + comes, b.moved[k] += comes;
+        const float way = x.rises[k] * on;
+        b.at[k] += x.spreads[k] * (l.wide - 1) + way, b.moved[k] += way;
       }
       b.radius *= l.wide, b.torn = mix(b.torn, 1, l.torn), b.thin *= l.left;
     }
     if (b.thin > 0 && b.radius > 0 && (!p.base || b.at[2] + b.radius * b.flat > -c.lump)) c.balls.push_back(b);
   }
   return c;
-}
-void hold(CloudBox& box, const Cloud& c) {
-  for (const Cloud::Ball& b : c.balls) {
-    const auto [wide, high] = c.reach(b);
-    for (std::size_t a = 0; a < 3; ++a) box.low[a] = std::min(box.low[a], b.at[a] - float(a == 2 ? high : wide)), box.high[a] = std::max(box.high[a], b.at[a] + float(a == 2 ? high : wide));
-  }
 }
 }  // namespace
 
@@ -73,10 +82,35 @@ Cloud cloud_of(const Puffs& p, double age, const CloudBox* always) {
   return c;
 }
 CloudBox cloud_box(const Puffs& p) {
-  constexpr int kAges = 48;
   constexpr float kMost = std::numeric_limits<float>::infinity();
   CloudBox out{{kMost, kMost, kMost}, {-kMost, -kMost, -kMost}};
-  for (int k = 1; k < kAges; ++k) hold(out, made(p, 2 * float(k) / float(kAges)));
+  Cloud c;
+  c.lump = p.heads, c.billow = p.heads / 8;
+  for (const Puffs::Puff& x : p.all) {
+    Cloud::Ball b = x.ball;
+    if (!plain(b)) continue;
+    const std::array<double, 2> all = c.reach(b), heads{all[0] - b.radius, all[1] - b.radius * double(b.flat)};
+    const auto hold = [&](std::size_t a, double from, double to, double w) {
+      const std::size_t up = a == 2;
+      out.low[a] = std::min(out.low[a], float(from - w * (all[up] - heads[up]) - heads[up])), out.high[a] = std::max(out.high[a], float(to + w * (all[up] - heads[up]) + heads[up]));
+    };
+    if (!lives(x)) {
+      for (std::size_t a = 0; a < 3; ++a) hold(a, b.at[a], b.at[a], 1);
+      continue;
+    }
+    // Its way in steps, from where it is born to the farthest it comes, in each of which both how far it has come and how wide it is
+    // only grow; and while it frays it is narrower by up to 2 / 5. So it is nowhere else at any age.
+    constexpr int kSteps = 8;
+    const float end = 1 / Life::rise(1, x.life);
+    for (int k = 0; k < kSteps; ++k) {
+      const float a0 = end * float(k) / kSteps, a1 = end * float(k + 1) / kSteps, w0 = width(a0, 1), w1 = width(a1, 0);
+      for (std::size_t a = 0; a < 3; ++a) {
+        const auto [s0, s1] = std::minmax({x.spreads[a] * (w0 - 1), x.spreads[a] * (w1 - 1)});
+        const auto [r0, r1] = std::minmax({x.rises[a] * comes(a0, x.drawn), x.rises[a] * comes(std::clamp(1.f, a0, a1), x.drawn), x.rises[a] * comes(a1, x.drawn)});
+        hold(a, b.at[a] + s0 + r0, b.at[a] + s1 + r1, w1);
+      }
+    }
+  }
   for (std::size_t a = 0; a < 3; ++a)
     if (!(out.low[a] <= out.high[a])) out.low[a] = out.high[a] = 0;  // nothing of it, ever
   return out;

@@ -212,6 +212,28 @@ def test_a_cloud_of_rows_is_what_particles_carry():
         rising.get_center()
 
 
+def _box_of(samples: dict, **more) -> np.ndarray:
+    (got,) = packed(P.Cloud(P.Rows.from_samples(4, samples, **more)))
+    return np.array(got["cloud"]["box"])
+
+
+def test_a_cloud_of_samples_is_in_its_box_between_them_too():
+    still = np.zeros((3, 2, 3))
+    low, high = _box_of(dict(place=still, radius=np.ones((3, 2)), flat=np.full((3, 2), 4.)))
+    assert high[2] >= 4 and low[2] <= -4 and high[0] < 2, "as high as its balls are, and no wider"
+    # There and back between two samples: what its speeds say, a quarter of a second at 40 a second out and in, comes 2.5 far.
+    fast = np.zeros((2, 1, 3))
+    fast[0, 0, 0], fast[1, 0, 0] = 40, -40
+    low, high = _box_of(dict(place=np.zeros((2, 1, 3)), velocity=fast), radius=[.5])
+    assert high[0] >= 2.5 + .5 and high[1] < 1
+    # Nobody there at first, then one, which grows.
+    there, places, sizes = np.array([[0, 0], [1, 0], [1, 1]], bool), np.zeros((3, 2, 3)), np.array([[9, 9], [1, 9], [1, 2.]])
+    places[0], places[2, 1] = 50, (7, 0, 0)
+    low, high = _box_of(dict(place=places, radius=sizes), there=there)
+    assert low[0] == pytest.approx(-1, abs=1) and 9 <= high[0] < 11, "where nobody is doesn't count"
+
+
+
 @pytest.mark.parametrize("wrong, says", [
     (lambda: P.Cloud("cirrus"), "'cumulus', the heap of a fine day, 'congestus'.*'cumulonimbus'"),
     (lambda: P.Cloud(width=0), "width"),
@@ -228,6 +250,7 @@ def test_a_cloud_of_rows_is_what_particles_carry():
     (lambda: P.Cloud(lambda c: c.puff((0, 0, 0), -1)), "not above 0"),
     (lambda: P.Cloud(lambda c: (c.puff((0, 0, 0), 1), setattr(c, "heads", -1))), "heads"),
     (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]])), "no 'radius'"),
+    (lambda: P.Cloud(P.Rows.from_samples(4, {"place": np.zeros((2, 3, 3))}, radius=[1, 1, 1], there=np.zeros((2, 3), bool))), "ever there"),
     (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]], radius=[[1, 2, 3]])), "one number a row"),
     (lambda: P.Cloud(P.Rows(place=[[0, 0, 0]], radius=[1]), width=3), "Scale it instead"),
     (lambda: P.Cloud(P.Rows(3, place=lambda r: (r.number, 0, 0), radius=lambda r: 1)), "about how wide"),

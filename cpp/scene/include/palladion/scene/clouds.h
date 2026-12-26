@@ -35,7 +35,7 @@ struct CloudBox {
 /// The cloud of these at an age: a part of it is born, rises more and more slowly and frays away, each in its time, and at 1 all of them
 /// are as their rows say. Its hash is there. With a box its cells lie in that, whatever is there now.
 Cloud cloud_of(const Puffs&, double age = 1, const CloudBox* always = nullptr);
-/// What it is in from the age 0 to 2, with what its balls reach.
+/// What it is in at any age, with what its balls reach.
 CloudBox cloud_box(const Puffs&);
 
 }  // namespace palladion::scene

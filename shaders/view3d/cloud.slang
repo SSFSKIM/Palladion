@@ -184,7 +184,6 @@ struct CloudShapes {
 static const float kNarrow = 0.93, kWide = 0.58, kBack = 25.0, kThrown = 0.84087;
 float3 cloudTaken(Cloud c) { return 1.0 - c.colour * kThrown; }  // what a line loses for each optical depth, if what goes on nearly as it came isn't lost
 
-static const float kRound = 0.6;  // what of the light that is thrown forward comes from farther round
 // The lamps, the sky and the fill as clouds have them, all in units of Cloud.level.
 static const uint kSuns = 2u;
 struct CloudLamps {
@@ -206,12 +205,10 @@ struct CloudLamps {
         return t * t * (3.0 - 2.0 * t);
     }
     float3 sky(float3 d) { return max((d.z > 0.0 ? lerp(horizon, overhead, d.z) : ground) + fill * (1.0 + 1.5 * dot(lean, d)), 0.0); }
-    // What a cloud's edge throws forward comes from about there: for one of what lies behind it, this much, as the sky is less
-    // or more light that way than all round it. By the sky's mean and its first moment, which a droplet hardly blurs.
-    float3 around(float3 d) {
-        const float3 mean = 0.25 * (horizon + overhead) + 0.5 * ground, rise = 0.25 * horizon + 0.5 * overhead - 0.75 * ground, from = sky(d);
-        const float3 wide = max(mean + rise * d.z + fill * (1.0 + 1.5 * dot(lean, d)), 0.0);
-        return lerp(1.0, clamp(wide / max(from, 1e-6), 0.0, 2.0), kRound);
+    // What comes from all round there, as a droplet hardly blurs it: the sky's mean and its first moment.
+    float3 round(float3 d) {
+        const float3 mean = 0.25 * (horizon + overhead) + 0.5 * ground, rise = 0.25 * horizon + 0.5 * overhead - 0.75 * ground;
+        return max(mean + rise * d.z + fill * (1.0 + 1.5 * dot(lean, d)), 0.0);
     }
 };
 // Where cloud_noise.slang's table has what a sun's light sends toward the eye: at an angle, by its cosine, and an optical depth.

@@ -66,9 +66,9 @@ scene::Density density(Kind kind, bool covers, schema::RadiometricDomain domain,
   return d;
 }
 // Balls that add up to no more than one, for a kernel to walk through; `divide`: how many pixels a line of sight has, a side.
-scene::Density cloud(schema::RadiometricDomain domain, scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> balls, float divide = 1, scene::Pose pose = placed({}, {1, 1, 1})) {
+scene::Density cloud(schema::RadiometricDomain domain, scene::Vec3 colour, float amount, std::vector<scene::Cloud::Ball> balls, float divide = 1, scene::Pose pose = placed({}, {1, 1, 1}), float floor = -INFINITY) {
   auto c = std::make_shared<scene::Cloud>();
-  c->balls = std::move(balls), c->hash = scene::cloud_hash(*c);
+  c->balls = std::move(balls), c->floor = floor, c->hash = scene::cloud_hash(*c);
   auto d = density(Kind::Cloud, true, domain, colour, amount, pose, divide);
   d.cloud = std::move(c);
   return d;
@@ -161,10 +161,11 @@ double thickness(const scene::Density& d, D3 x) {
   if (d.kind == Kind::Haze) return d.shape[0] > 0 ? std::exp(-std::max(u[2] / d.shape[0], 0.)) : 1;
   if (d.kind == Kind::Cloud) {
     double sum = 0;
+    if (u[2] < d.cloud->floor) return 0;
     for (const auto& b : d.cloud->balls) {
-      const D3 v = u + D3{-b.at[0], -b.at[1], -b.at[2]};
+      const D3 v{u[0] - b.at[0], u[1] - b.at[1], (u[2] - b.at[2]) / b.flat};
       const double left = std::max(1 - dot(v, v) / (double(b.radius) * b.radius), 0.);
-      sum += left * left;
+      sum += b.thin * left * left;
     }
     return std::min(sum, 1.);
   }
@@ -374,6 +375,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   // What stands where the light begins hides that it does so all at once: a pixel or two is what the air takes for it.
   const auto lamp = [](std::vector<Cube> all) { return all.push_back({{-2.2, 2.6, .6}, .4, .2, {.1f, .1f, .12f, 1}}), all; };
   const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
+  const std::vector<scene::Cloud::Ball> kNested{{{0, 0, 0}, 3.2f, 1, 1, 0, .06f}, {{.4f, 0, .3f}, .45f}, {{-1.8f, 0, -.6f}, 1.2f, .4f, 1, 0, .7f}, {{1.9f, .4f, .2f}, .5f, 2.5f, 1, 0, .5f}};
   const std::vector<std::pair<const char*, AirShot>> shots{
       {"solids and glass alone", {with_glass(), {}}},
       {"a glow among solids", {kSolids, {glow(kShown, 1.2, .6)}}},
@@ -399,8 +401,10 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"drawings in a cloud, and no other thing that lets light through", {{{{0, 0, -2.5}, 1.5, 0, {.9f, .4f, .3f, 1}, false, {}, true}, {{.2, .1, .5}, .6, 0, {.3f, .7f, .9f, 1}, false, {}, true}}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud at half the size, and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2)}}},
       {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
+      {"a cloud as steep as a wall, in a haze, a lamp's cone and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 60, kHeap), even(kScene), low(kScene), glow(kScene, 1.2, .6), cone(kScene, .3f)}}},
       {"clouds in each other, parallel lines of sight", {with_glass(), {cloud(kShown, {.9f, .4f, .2f}, 1, kHeap), cloud(kShown, {.2f, .5f, .9f}, 2, kHeap, 1, placed({.6, .3, -.8}, {.8, .5, 1.2}, .7))}, true}},
       {"the eye in a cloud that is walked through", {with_glass(), {cloud(kShown, {.7f, .7f, .7f}, .3f, {{{0, 0, float(kEye) - 1}, 5}, {{1, 0, 2}, 3}})}}},
+      {"soft balls in thinner ones, flat and high ones, cut off below", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, 2, kNested, 1, upward(0), -.8f)}}},
       {"a thin sheet of cloud", {with_glass(), {cloud(kScene, {.9f, .9f, .9f}, 12, kHeap, 1, placed({0, -.4, 0}, {1.4, 1.2, .05}, .5))}}},
   };
   const char* only = std::getenv("PLD_AIR_ONLY");
@@ -709,6 +713,37 @@ TEST(AirGpu, ThroughACloudsEdgeThePageKeepsItsColour) {
   std::printf("[air] a cloud before a page of its sky's colour: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(3 * got.size() / 4)), most);
   EXPECT_LT(std::sqrt(sum / double(3 * got.size() / 4)), 1.5);
   EXPECT_LT(most, 12) << "a film's look takes an edge's light for dim light, which is a little less red";
+}
+// Every ball counts, however many are in one place: thousands of thin ones are what one of all their mist is, and the same each time.
+TEST(AirGpu, ACloudHasAllOfItsBalls) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const float billow : {0.f, .45f}) {
+    SCOPED_TRACE(billow > 0 ? "with billows" : "soft");
+    constexpr int kMany = 2500;
+    CloudShot s;
+    s.cloud.billow = billow, s.cloud.lump = 0, s.amount = 6;
+    s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+    CloudShot many = s;
+    s.cloud.balls = {{{-.9f, 0, 0}, 1, 1, 1, 0, .8f}, {{1, 0, .3f}, .8f, 1, 1, 0, 1}};
+    // Those of the left one come first, so that whoever takes only the first of them has nothing of the other.
+    for (const auto& b : s.cloud.balls)
+      for (int k = 0; k < kMany; ++k) many.cloud.balls.push_back(b), many.cloud.balls.back().thin = billow > 0 ? b.thin : b.thin / kMany;
+    if (billow > 0) s.cloud.balls = {many.cloud.balls.front(), many.cloud.balls.back()}, s.amount = many.amount = 40;
+    std::vector<std::uint8_t> one, all, again;
+    ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, one));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(many), {.width = s.width, .height = s.height}, all));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(many), {.width = s.width, .height = s.height}, again));
+    double left = 0, right = 0, sum = 0;
+    for (std::size_t i = 0; i < one.size(); ++i)
+      if (i % 4 != 3) (i / 4 % s.width < s.width / 2 ? left : right) += one[i], sum += std::abs(int(one[i]) - int(all[i]));
+    std::printf("[air] %d balls in two places as two: %.3f codes apart, of %.1f and %.1f on their sides\n", 2 * kMany, sum / double(one.size() * 3 / 4), left / double(one.size() * 3 / 8), right / double(one.size() * 3 / 8));
+    EXPECT_GT(std::min(left, right) / double(one.size() * 3 / 8), 3);
+    if (billow == 0) EXPECT_LT(sum / double(one.size() * 3 / 4), .1);  // surfaces that run into each other stand out further the more they are
+    EXPECT_EQ(all, again);
+  }
 }
 // Clouds of which not as much shows are walked apart, each walk with its own alone.
 TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {

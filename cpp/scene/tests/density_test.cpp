@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "corpus.h"
+#include "palladion/scene/clouds.h"
 #include "table_build.h"
 
 namespace palladion::scene::test {
@@ -180,6 +181,41 @@ TEST(SceneDensity, ACloudGrowsAndIsGone) {
         EXPECT_LE(b.at[k] + reach, d.cloud->high[k] + slack);
       }
   }
+}
+
+// However fast a ball rises or whichever way it goes, the box of all ages has it.
+TEST(SceneDensity, ACloudsBoxHasItAtEveryAge) {
+  Puffs p;
+  p.heads = .1f;
+  p.all = {{.ball = {.at = {0, 0, 10}, .radius = .5f, .flat = .3f}, .life = {0, .02f, 1.2f, 1.8f}, .rises = {0, 0, 10}},
+           {.ball = {.at = {3, 0, 1}, .radius = .4f, .sheet = 1}, .life = {.5f, 2.5f, 1, 3}, .rises = {2, -1, 1}, .spreads = {1, 2, -.5f}, .drawn = .5f},
+           {.ball = {.at = {-2, 1, 0}, .radius = .2f}}};
+  const CloudBox box = cloud_box(p);
+  double tight = INFINITY;
+  std::size_t there = 0;
+  for (int k = 0; k <= 4000; ++k) {
+    const Cloud c = cloud_of(p, .001 * k, &box);
+    for (const auto& b : c.balls)
+      for (std::size_t a = 0; a < 3; ++a) {
+        const double reach = c.reach(b)[a == 2];
+        ASSERT_GE(b.at[a] - reach, box.low[a] - 1e-4) << "at the age " << .001 * k;
+        ASSERT_LE(b.at[a] + reach, box.high[a] + 1e-4) << "at the age " << .001 * k;
+        if (a == 2) tight = std::min(tight, box.high[a] - b.at[a] - reach), ++there;
+      }
+  }
+  EXPECT_GT(there, 4000u);
+  EXPECT_LT(tight, .05) << "no larger than it has to be";
+}
+
+// Two clouds of soft mist that differ in where they end below are two shapes.
+TEST(SceneDensity, ASoftCloudsFloorIsItsShape) {
+  Puffs p;
+  p.all = {{.ball = {.at = {0, 0, 0}, .radius = 1}}};
+  const Cloud whole = cloud_of(p);
+  p.base = true;
+  const Cloud half = cloud_of(p);
+  EXPECT_EQ(whole.balls, half.balls);
+  EXPECT_NE(whole.hash, half.hash);
 }
 
 // The rows may be a simulation's, or a formula's. Of samples the engine knows how far each has come, so that its heads go with it.

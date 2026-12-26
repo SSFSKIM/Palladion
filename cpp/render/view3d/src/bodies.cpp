@@ -395,10 +395,8 @@ struct WalkHead {
   U size[2];
   U walked, clouds_at;
   float wide, shown;
-  float plain[3];
-  U behind;
 };
-static_assert(sizeof(WalkHead) == 128);
+static_assert(sizeof(WalkHead) == 112);
 struct WalkPush {
   Bytes head, places;
   U first, pad;
@@ -407,7 +405,7 @@ struct WalkPush {
 };
 static_assert(sizeof(WalkPush) == shaders::push::bodies::g::size);
 
-enum Param : U { View, Clouds, Step, Set, Divide, Light, Shown };
+enum Param : U { View, Clouds, Step, Set, Divide, Light };
 enum WalkPort : U { Shapes, Noise, Sent, InClouds };
 AirPicture picture_of(const FrameData& f) { return {f.width, f.height, 0}; }
 template <class Context>
@@ -453,8 +451,6 @@ void walk_cpu(const CpuContext& c) {
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
-  h.behind = scene.picture && scene.picture->seen ? 1 : 2 * f.view3d.air_look;
-  std::copy_n(f.view3d.steps.front().background, 3, h.plain);
   h.clouds = U(a.clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -564,10 +560,10 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
       else for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
       const double rim = lump > 0 ? .6 * lump : g.blend;
       for (std::size_t k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
-      lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .3 * lump), hi[2] - g.blend);
     }
     if (d.cloud->ages)  // the same box at every age, so that the cells stay where they are
-      for (std::size_t k = 0; k < 3; ++k) lo[k] = k == 2 ? std::max(double(d.cloud->low[k]), double(d.cloud->floor) - .3 * lump) : d.cloud->low[k], hi[k] = d.cloud->high[k];
+      for (std::size_t k = 0; k < 3; ++k) lo[k] = d.cloud->low[k], hi[k] = d.cloud->high[k];
+    lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .3 * lump), hi[2] - g.blend);
     rooms.push_back({lo, hi, least}), out.grids.push_back(g);
   }
   // Forms get coarser together, by halves, until there is room for all: so a sky of one more cloud seldom changes the others.
@@ -634,7 +630,7 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
     in = Input::of(b.add(kCloudLight, {Value::of(lit), Value::u32(step), Value::u32(all.width), Value::u32(all.height())}, {{shapes}, {noise}}));
   }
   for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
-    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit), Value::u32(U(s.air_look))}, {{shapes}, {noise}, {sent}, {in}}));
+    out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide), Value::of(lit)}, {{shapes}, {noise}, {sent}, {in}}));
   return out;
 }
 
@@ -771,7 +767,7 @@ void register_bodies(Registry& r) {
   PortDecl sent_port, light_port;
   sent_port.name = "sent", light_port.name = "light", light_port.optional = true;
   walk.inputs = {shape_port, noise_port, sent_port, light_port};
-  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash), param("look", ParamType::U32)};
+  walk.params = {param("view", ParamType::Hash), param("clouds", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true), param("light", ParamType::Hash)};
   walk.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[Divide].u)); };
   Implementation w;
   w.id = "clouds.walk";

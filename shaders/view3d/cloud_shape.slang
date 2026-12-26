@@ -39,8 +39,10 @@ static const float kNear = 0.3, kRise = 0.5, kTear = 1.3;  // over what part of 
 static const float kFan = 10.0;    // in lumps: how far against the wind the place is from which a sheet's streaks spread
 static const float kStands = 1.5;  // a head of its whole height stands on what is so wide for its size
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
-groupshared uint gsCount;
-groupshared uint gsList[kMost];
+// A block takes so many balls at a time, those of them that say anything of it in their order: so all of them count, however many,
+// and what they add up to is the same each time it is made.
+groupshared uint gsAsked[kMost / 32u];
+groupshared uint gsList[kMost], gsCount;
 static const uint kMade = kBlock * kBlock * (kBlock + 1u);  // one slice more, which the last one stands beside
 groupshared Cell gsMade[kMade];
 groupshared uint gsLeast;  // of a distance and kShift, as a float's bits, which are in order above 0
@@ -48,18 +50,18 @@ static const float kShift = 4096.0;
 
 // What the balls say of a place: how far it is to the nearest, and to their common surface, which is round where they meet;
 // and what those near there are like. All that changes slowly, so it is asked for at every other corner of the cells.
-struct Said { float3 out; float away, common, sheet; float2 lumpsTorn; float thin, wide; };  // out: from the surface, a unit long where all agree
+struct Said { float3 out; float away, common, sheet; float2 lumpsTorn; float thin, wide, all; };  // out: from the surface, a unit long where all agree
 static const uint kAcross = 5u, kSaid = kAcross * kAcross * (kAcross + 1u);
 groupshared Said gsSaid[kSaid];
 // Of a cloud that grows, how far its balls have come there: a way that is made of all of theirs, evenly, for the lumps, which then
 // go on without a break; and nearly that of the nearest alone for the billows, which would be drawn out between two that part.
-struct Came { float3 lumps, billows; float sheet; };
+struct Came { float3 lumps, billows; float sheet; float2 all; };
 groupshared Came gsCame[kSaid];
-Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.billows, b.billows, t), lerp(a.sheet, b.sheet, t)}; }
+Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.billows, b.billows, t), lerp(a.sheet, b.sheet, t), float2(0)}; }
 Said mix(Said a, Said b, float t) {
     Said o;
     o.away = lerp(a.away, b.away, t), o.common = lerp(a.common, b.common, t), o.out = lerp(a.out, b.out, t), o.sheet = lerp(a.sheet, b.sheet, t);
-    o.lumpsTorn = lerp(a.lumpsTorn, b.lumpsTorn, t), o.thin = lerp(a.thin, b.thin, t), o.wide = lerp(a.wide, b.wide, t);
+    o.lumpsTorn = lerp(a.lumpsTorn, b.lumpsTorn, t), o.thin = lerp(a.thin, b.thin, t), o.wide = lerp(a.wide, b.wide, t), o.all = 0.0;
     return o;
 }
 
@@ -72,42 +74,44 @@ float far(Ball b, float3 p, out float3 n) {  // about how far to its surface, an
     n /= k;
     return (l - b.radius) / k;
 }
-Said said(Form h, float3 p, uint many, float width, float nearest) {
-    Said o;
-    o.away = 1e30, o.common = o.sheet = o.thin = o.wide = 0.0, o.lumpsTorn = float2(0), o.out = float3(0);
-    float all = 0.0;
+// No farther than to anything of a soft ball, and from place to place it changes by no more than they are apart.
+float clear(Ball b, float3 p) { return (length((p - b.at) / float3(1.0, 1.0, b.flat)) - b.radius) * min(b.flat, 1.0); }
+void add(inout Said o, Form h, float3 p, uint many, float width, float nearest) {
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
         float3 out;
         const float d = far(b, p, out), mine = exp((nearest - d) / width);
         o.away = min(o.away, d), o.common += exp((nearest - d) / h.blend);
-        all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.wide += mine * b.radius, o.out += mine * out;
+        o.all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.wide += mine * b.radius, o.out += mine * out;
     }
-    const float k = 1.0 / max(all, 1e-30);
+}
+Said said(Said o, Form h, float nearest) {  // of what they add up to
+    const float k = 1.0 / max(o.all, 1e-30);
     o.lumpsTorn *= k, o.thin *= k, o.sheet *= k, o.wide *= k, o.out *= k, o.common = min(nearest - h.blend * log(max(o.common, 1e-30)), o.away);
     return o;
 }
-Came came(float3 p, uint many, float width, float nearest) {
-    Came o = {float3(0), float3(0), 0.0};
-    float2 all = float2(0);
+void add(inout Came o, float3 p, uint many, float width, float nearest) {
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
         float3 out;
         const float mine = exp((nearest - far(b, p, out)) / width), own = mine * mine * mine * mine;
-        o.lumps += mine * b.moved, o.billows += own * b.moved, all += float2(mine, own);
+        o.lumps += mine * b.moved, o.billows += own * b.moved, o.all += float2(mine, own);
     }
-    o.lumps /= max(all.x, 1e-30), o.billows /= max(all.y, 1e-30);
-    return o;
 }
-Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each other up
-    float sum = 0.0, away = 1e30;
+// A cloud of soft balls, which fill each other up: here what they add up to, and `mood` how far the nearest is.
+void add(inout Cell o, float3 p, uint many) {
+    float away = asfloat(o.mood);
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
         const float3 d = (p - b.at) / float3(1.0, 1.0, b.flat);
-        const float square = dot(d, d), left = saturate(1.0 - square / (b.radius * b.radius));
-        sum += b.thin * left * left, away = min(away, (sqrt(square) - b.radius) * min(b.flat, 1.0));
+        const float left = saturate(1.0 - dot(d, d) / (b.radius * b.radius));
+        o.form += b.thin * left * left, away = min(away, clear(b, p));
     }
-    return {sum > 0.0 ? min(sum, 1.0) : -max(away - 1.0, 0.0) / kFree, 0xffff0000u};
+    o.mood = asuint(away);
+}
+Cell soft(Cell o, Form h, float3 p) {
+    const float sum = o.form * saturate(p.z + 0.5 - h.floor);  // of the cell that lies on its floor, what is above that
+    return {sum > 0.0 ? min(sum, 1.0) : -max(asfloat(o.mood) - 1.0, 0.0) / kFree, 0xffff0000u};
 }
 // How far the pattern at a place of a sheet is moved, so that it is drawn out along the wind, and spreads as from one place against it.
 float3 streaks(Form h, float3 at) {
@@ -156,32 +160,61 @@ Came cameAt(uint n, float3 f) {
 // kGrows: 1: of a cloud whose balls have come from somewhere.
 void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
     const Form h = *g.head;
-    // The balls that any cell of the block may ask: those not much farther than the nearest.
-    const float3 middle = (float3(group) + 0.5) * float(kBlock);
-    const float round = 8.3;  // from there to the farthest place that is asked for
-    const float width = max(kNear * h.lump, h.blend);
-    float3 out;
-    if (i == 0u) gsCount = 0u, gsLeast = asuint(1e30);
-    GroupMemoryBarrierWithGroupSync();
-    float least = 1e30;
-    for (uint k = i; k < h.count; k += kThreads) least = min(least, far(g.balls[k], middle, out));
-    if (least < 1e29) InterlockedMin(gsLeast, asuint(max(least + kShift, 0.0)));
-    GroupMemoryBarrierWithGroupSync();
-    const float nearest = asfloat(gsLeast) - kShift, most = nearest + 2.8 * round + 4.0 * width;
-    for (uint k = i; k < h.count; k += kThreads)
-        if (far(g.balls[k], middle, out) <= most) {
-            uint at;
-            InterlockedAdd(gsCount, 1u, at);
-            if (at < kMost) gsList[at] = k;
-        }
-    GroupMemoryBarrierWithGroupSync();
-    const uint many = min(gsCount, kMost);
     const uint3 base = group * kBlock;
     const bool hard = h.blend != 0.0;
+    // The balls that any place of the block may ask for: of soft ones those that reach it, and those that may be the nearest where none
+    // does; of others those not much farther than the nearest.
+    const float3 middle = (float3(group) + 0.5) * float(kBlock);
+    const float round = hard ? 8.3 : 6.8;  // from there to the farthest place that is asked for
+    const float width = max(kNear * h.lump, h.blend);
+    float3 out;
+    if (i == 0u) gsLeast = asuint(1e30);
+    GroupMemoryBarrierWithGroupSync();
+    float least = 1e30;
+    for (uint k = i; k < h.count; k += kThreads) least = min(least, hard ? far(g.balls[k], middle, out) : clear(g.balls[k], middle));
+    if (least < 1e29) InterlockedMin(gsLeast, asuint(max(least + kShift, 0.0)));
+    GroupMemoryBarrierWithGroupSync();
+    const float nearest = asfloat(gsLeast) - kShift, most = hard ? nearest + 2.8 * round + 4.0 * width : max(nearest + 2.0 * round, round);
+    // What they add up to at each place, from nothing on.
+    const float3 corner = float3(base) + 2.0 * float3(uint3(i % kAcross, i / kAcross % kAcross, i / (kAcross * kAcross)));
+    if (hard) {
+        if (i < kSaid) {
+            gsSaid[i] = {float3(0), 1e30, 0.0, 0.0, float2(0), 0.0, 0.0, 0.0};
+            if (kGrows != 0) gsCame[i] = {float3(0), float3(0), 0.0, float2(0)};
+        }
+    } else {
+        for (uint k = i; k < kMade; k += kThreads) gsMade[k] = {0.0, asuint(1e30)};
+    }
+    [loop] for (uint first = 0u; first < h.count; first += kMost) {
+        const uint words = min((h.count - first + 31u) / 32u, kMost / 32u);
+        if (i < words) gsAsked[i] = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        for (uint k = i; k < min(h.count - first, kMost); k += kThreads) {
+            const Ball b = g.balls[first + k];
+            if ((hard ? far(b, middle, out) : clear(b, middle)) <= most) InterlockedOr(gsAsked[k / 32u], 1u << (k % 32u));
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (i < words) {
+            uint at = 0u;
+            for (uint w = 0u; w < i; ++w) at += countbits(gsAsked[w]);
+            for (uint left = gsAsked[i]; left != 0u; left &= left - 1u) gsList[at++] = first + 32u * i + firstbitlow(left);
+            if (i + 1u == words) gsCount = at;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        const uint many = gsCount;
+        if (hard) {
+            if (i < kSaid) {
+                add(gsSaid[i], h, corner, many, width, nearest);
+                if (kGrows != 0) add(gsCame[i], corner, many, width, nearest);
+            }
+        } else {
+            for (uint k = i; k < kMade; k += kThreads) add(gsMade[k], float3(base + uint3(k % kBlock, k / kBlock % kBlock, k / (kBlock * kBlock))) + 0.5, many);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
     if (hard && i < kSaid) {
-        const float3 p = float3(base) + 2.0 * float3(uint3(i % kAcross, i / kAcross % kAcross, i / (kAcross * kAcross)));
-        gsSaid[i] = said(h, p, many, width, nearest);
-        if (kGrows != 0) gsCame[i] = came(p, many, width, nearest), gsCame[i].sheet = gsSaid[i].sheet;
+        gsSaid[i] = said(gsSaid[i], h, nearest);
+        if (kGrows != 0) gsCame[i].lumps /= max(gsCame[i].all.x, 1e-30), gsCame[i].billows /= max(gsCame[i].all.y, 1e-30), gsCame[i].sheet = gsSaid[i].sheet;
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint k = i; k < kMade; k += kThreads) {
@@ -189,7 +222,7 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
         if (any(at >= h.cells)) continue;
         const float3 p = float3(at) + 0.5;
         if (!hard) {
-            gsMade[k] = soft(p, many);
+            gsMade[k] = soft(gsMade[k], h, p);
             continue;
         }
         const uint3 o = in / 2u;

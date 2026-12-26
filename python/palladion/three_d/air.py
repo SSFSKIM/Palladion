@@ -13,6 +13,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Density, Table, Tracker
 from palladion.core.nodes import CloudLook
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
 from palladion.mobject.values import as_point, fold, is_expr
@@ -378,22 +379,38 @@ def _built(what: str, kind, wide, width, seed: int, blows: float) -> tuple:
     low, high = held
     size = high - low
     look = _look(c, float(max(size[0], size[1])), blows, [low + size * k for k in corners])
-    return (rows.table, look, None if rows.table.samples == () else (tuple(low - .6 * look.heads), tuple(high + .6 * look.heads))), 1
+    grows = any(name in rows.columns() for name in ("life", "rises", "spreads"))  # then the engine finds what it is in, as of what stands
+    return (rows.table, look, None if rows.table.samples == () or grows else (tuple(low - .6 * look.heads), tuple(high + .6 * look.heads))), 1
 
 
 def _extent(rows: Rows) -> tuple | None:
-    """Where the rows' balls ever are; None where a function says it."""
-    table, held = rows.table, {}
-    for c in table.columns:
-        if c.name in ("place", "radius"):
-            if c.formula is not None:
-                return None
-            held[c.name] = [np.asarray(c.values, float)] if c.values is not None else [np.asarray(s.values[c.name], float) for s in table.samples]
-    most = max(float(r.max()) for r in held["radius"])
-    low, high = np.min([p.min(0) for p in held["place"]], axis=0), np.max([p.max(0) for p in held["place"]], axis=0)
-    if not (most > 0 and np.isfinite([low, high]).all()):
-        _refuse("Cloud: no row's radius is above 0, or a place is not finite")
-    return low - most, high + most
+    """Where the rows' balls ever are at the age 1, between the samples too; None where a formula says it."""
+    table, columns = rows.table, {c.name: c for c in rows.table.columns}
+    if any(columns[name].formula is not None for name in ("place", "radius", "flat") if name in columns):
+        return None
+    rate, lows, highs, bent, wide = columns["place"].rate, [], [], [], np.zeros(3)
+    for s in table.samples or (None,):
+        def held(name: str) -> np.ndarray:  # samples by rows by numbers, of the rows that are there
+            c = columns[name]
+            if c.values is None:
+                return np.asarray(s.values[name], float).reshape(s.count, -1, c.width)
+            return np.asarray(c.values if s is None or s.rows is None else c.values[s.rows], float)[None]
+
+        radius = np.maximum(held("radius"), 0)
+        if not radius.size:
+            continue
+        place, reach = held("place"), np.repeat(radius, 3, 2)
+        if "flat" in columns:
+            reach = np.concatenate(np.broadcast_arrays(radius, radius, radius * held("flat")), 2)
+        lows.append((place - reach).min((0, 1))), highs.append((place + reach).max((0, 1)))
+        wide = np.maximum(wide, reach.max((0, 1)))
+        if rate:  # between two samples it lies within the four points of a curve (Bezier) that has their places and speeds
+            on = held(rate) * (table.step / FLICKS_PER_SECOND / 3)
+            bent += [np.minimum(place - on, place + on).min((0, 1)), np.maximum(place - on, place + on).max((0, 1))]
+    low, high = (np.min([*lows, *(p - wide for p in bent)], 0), np.max([*highs, *(p + wide for p in bent)], 0)) if lows else (np.zeros(3), np.zeros(3))
+    if not (wide.max() > 0 and np.isfinite([low, high]).all()):
+        _refuse("Cloud: no row that is ever there has a radius above 0, or a place is not finite")
+    return low, high
 
 
 # -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------

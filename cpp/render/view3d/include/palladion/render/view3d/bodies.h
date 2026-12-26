@@ -31,7 +31,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v3", kCloudShapesForm[] = "clouds.shape.v9", kCloudsGrownForm[] = "clouds.grown.v5", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v4", kCloudShapesForm[] = "clouds.shape.v10", kCloudsGrownForm[] = "clouds.grown.v6", kCloudNoiseForm[] = "clouds.noise.v4", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v3", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
