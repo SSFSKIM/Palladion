@@ -15,7 +15,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from . import gaze
+from . import breath, gaze
 from .places import AT_ONCE, STEP, Round, is_amount, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
@@ -23,7 +23,7 @@ from .skeleton import SIDES, Skeleton, _list, _near
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
 #: What a pose says of a hand besides its place and its drawing (`Controls._held`).
-HELD = ("holds", "lies", "with", "fingers")
+HELD = ("holds", "round", "lies", "with", "aims", "fingers")
 _ANGLES = {("number", "turn"), ("number", "nod"), ("number", "tilt")}  # of a head
 
 
@@ -101,6 +101,9 @@ class Controls:
         if gaze.GAZE in says and self.sees:  # it is the face's, and said beside it
             says = {**{n: v for n, v in says.items() if n != gaze.GAZE}, self.sees: {**_told(says.get(self.sees)), gaze.GAZE: says[gaze.GAZE]}}
         for name, v in says.items():
+            if name == breath.BREATH and self._has_breath:
+                out.update(breath.told(v, number))
+                continue
             if name in self.whole:
                 out.update(self._expression(name, v, number, own))
                 continue
@@ -108,6 +111,10 @@ class Controls:
                 for part in self.pairs[name]:
                     out.update(self._drawing(part, v, number))
                 continue
+            if name in self.skeleton.rest and isinstance(v, _Mapping) and v.get("hold") and hasattr(v.get("at"), "live") and "holds" not in v and "round" not in v:
+                from .holding import Hold
+
+                out.update(self._held(name, {"round": Hold(v["at"])}))  # closed on what it is on, it has hold of that for as long as it is there
             if name in self.skeleton.rest and isinstance(v, _Mapping) and any(k in v for k in HELD):
                 out.update(self._held(name, {k: x for k, x in v.items() if k in HELD}))
                 v = {k: x for k, x in v.items() if k not in HELD}
@@ -166,24 +173,35 @@ class Controls:
 
     def _held(self, name: str, says: Mapping) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
+        from . import between
         from .grips import GRIPS as PARTS
         from .hands import LIES
-        from .holding import Thing
+        from .holding import Spot, Thing
 
         out = {}
-        if "with" in says:
-            part, there = says["with"], (*self.parts_of.get(name, ()), "wrist")
+        if "with" in says and not isinstance(says["with"], str):  # a place on what it holds
+            out[name, ("tip", Spot(says["with"]))] = 1.0
+        elif "with" in says:
+            part, there = says["with"], ("palm", *self.parts_of.get(name, ()), "wrist")
             if part not in there:
                 raise ValueError(f"{name!r}: with= is what of the hand is put there, one of {_list(PARTS)}, not {part!r}" if part not in PARTS else
                                  f"{name!r}: nobody has said where its {part!r} is: `figure.hand({name!r}, {part}=(x, y))`, a place in the picture")
             out |= {(name, ("with", k)): float(k == part) for k in PARTS if k != "palm" and k in there}
         if "fingers" in says:
             out |= {(name, "points"): 0.0} if says["fingers"] is None else {(name, "points"): 1.0, (name, "way"): self._points(name, says["fingers"])}
+        if "aims" in says:
+            out[name, "aims"] = self._points(name, says["aims"])
         if "holds" in says:
             thing = says["holds"]
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name!r}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Thing(thing))] = 1.0
+        if "round" in says:
+            thing = says["round"]
+            if thing is not None and not isinstance(thing, Thing) and not hasattr(thing, "live"):
+                raise ValueError(f"{name!r}: what it closes round is a thing of the scene, or None for nothing any longer, not {thing!r}")
+            between.ROUND[0] = True
+            out[name, ("round", thing if isinstance(thing, Thing) else None if thing is None else Thing(thing))] = 1.0
         if "lies" in says:
             if says["lies"] not in LIES:
                 raise ValueError(f"{name!r}: a thing lies {_list(LIES)} the drawing of the hand that is on it, not {says['lies']!r}")
@@ -216,17 +234,22 @@ class Controls:
                              (f"one of {_list([*s.carriers, *(c for c, js in s.own.items() if set(js) & set(s.carriers))])}" if s.carriers else "and this figure has none"))
         return on[-1]
 
+    @property
+    def _has_breath(self) -> bool:
+        return bool(self.skeleton.chains) and not any(breath.BREATH in names for names in (self.skeleton.rest, self.skeleton.chains, self.marks, self.whole, self.drawings, self.pairs))
+
     def names(self) -> list[str]:
         """All that a pose may speak of."""
         s = self.skeleton
         looks = [gaze.GAZE] if self.sees else []
+        looks += [breath.BREATH] if self._has_breath else []
         return [n for n in (*s.rest, *s.chains, *self.marks, *self.whole, *looks, *self.pairs, *self.drawings) if n != "root" or len(s.rest) > 1]
 
     def named(self, name: str) -> tuple[str, ...]:
         """The joints and parts a name stands for, any name a pose may say; for one of a whole's numbers its controls."""
         if name in self.whole:
             return (*self.parts[name], *([name] if name in self.numbers else ()))
-        if name in self.marks or name == gaze.GAZE and self.sees:
+        if name in self.marks or name == gaze.GAZE and self.sees or name == breath.BREATH and self._has_breath:
             return (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -326,7 +349,9 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
-        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "curl"):
+        if name == breath.BREATH and self._has_breath:
+            return breath.REST.get(what, 0.0)
+        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "round", "curl"):
             return 0.0
         if isinstance(what, str):
             return _REST[what]
@@ -380,7 +405,7 @@ class Pose(_Mapping):
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "curl") else (self.of.drawings,)
+            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "round", "curl") else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
@@ -394,7 +419,7 @@ class Pose(_Mapping):
             if isinstance(what, tuple) and (is_place(what) or name == gaze.GAZE) and isinstance(what[1], str):
                 what = what[0], swapped(what[1], "turn")
             other_way = what == "x" and (to == name or name in self.of.marks) or what[0] == "by x" or to == name and what in ("turn", "swing") or what[0] == "number" and what[1] in ("turn", "tilt", "look x")
-            if what == "way" and not self.of.skeleton.profile:
+            if what in ("way", "aims") and not self.of.skeleton.profile:
                 v = math.pi - v
             out[to, what] = -v if what == "twist" or other_way and not self.of.skeleton.profile else v
         return Pose(out, self.of, self.figure)
@@ -541,7 +566,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         # A number of a part has times of its own if they are told, by the control or by its name alone.
         own = c, c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else c, c[0]
         longest = next((at_most[n] for n in own if n in at_most), others)
-        behind = 0.0
+        breathes = c[0] == breath.BREATH and of._has_breath
+        longest, behind = breath.TURNS if breathes and longest is None else longest, 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
             behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
@@ -578,7 +604,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         still.add(x[-1])
                 if t in (to := jumps.get(c, {})):
                     x.append(x[-1] + AT_ONCE), y.append(to[t])
-        if push and not (is_place(c[1]) and is_amount(c[1])):
+        if push and not breathes and not (is_place(c[1]) and is_amount(c[1])):
             x, y = _pushed(x, y, push * (1.0 if isinstance(c[1], str) and not is_place(c[1]) else .5), still)
         x, y = np.array(x), np.array(y)
         out[c] = Way(x, y, _slopes(x, y), first)

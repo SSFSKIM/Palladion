@@ -1652,6 +1652,12 @@ table Node {
   /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
+  ///
+  /// Of what stands before the camera by an entry in `world`: the order holds between two such, and between one and what is
+  /// flat, but not between what one of them holds and what it does not (LAYER_UNSUPPORTED). In a frame that shows one of
+  /// the two in the world, both stand there on one plane, at one distance, or the frame is refused (LAYER_INVALID): of two at
+  /// different ones the nearer covers the other. It is refused too where a layer in the world has its place in a picture that
+  /// another node makes.
   order_by:[OrderBy] (id: 17);
   /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a

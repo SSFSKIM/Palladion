@@ -548,6 +548,7 @@ class Walk(Animation):
 
     _SETS_PLACE = True  # a line after it reads where the figure stands then (`ScriptState._decide`)
     _known = False
+    _during = None, 0.0  # in which play of the script it is, and how many seconds after that begins
 
     def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None,
                  run_time=None, rate_func=linear, key: str | None = None, **gait):
@@ -695,6 +696,18 @@ class Walk(Animation):
         if not np.hypot(*d) > 1e-6:
             raise ValueError("facing: it stands at the very place that it is to look to")
         return math.atan2(d[0], -d[1])
+
+    def _in_play(self, play: int, later: float, about) -> None:
+        """The script has come to the play of it (`Act._in_play`)."""
+        self.__dict__["_during"] = play, later
+
+    def stands(self, second: float) -> tuple:
+        """The figure's size and turn, and its place in the scene, so many seconds after the walk begins."""
+        whole = self.length[1] if self.length[0] == "fixed" else self.seconds
+        share, rows = float(self.alpha(min(max(second / whole, 0.0), 1.0))), self._way.rows
+        at = lambda k: float(np.interp(share, np.linspace(0.0, 1.0, len(v)), v)) if (v := rows.get(("place", k))) is not None else 0.0  # noqa: E731
+        (A, b), turn = self.stood, at("turn")
+        return A @ np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1.0]]), A @ np.array([at("x"), at("y"), at("z")]) + b
 
     def _starts_here(self, state) -> None:
         """The script has come to where the walk starts (`ScriptState`)."""

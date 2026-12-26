@@ -9,6 +9,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.figures import stage, vrm
 from palladion.figures.words import HANDS
 from palladion.rig.reads import current_value, now
+from palladion.rig.tests.test_figure import girl as drawn_girl
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -151,6 +152,25 @@ def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noq
     assert np.allclose(at[:12], home) and np.allclose(at[round(1.45 * FPS)], raised, atol=2e-3)
     assert np.allclose(at[round(2.4 * FPS)], there, atol=2e-3)
     assert np.allclose(at[-1], (-.2, -.67, 1.2), atol=2e-3)
+
+
+def test_a_solid_figure_and_a_drawn_one_hand_a_thing_to_each_other(file, pld_ir, tmp_path):  # noqa: F811
+    """The solid one stands before the picture that the other is drawn in; the thing goes from hand to hand and back, and is put down."""
+    s, solid, drawn = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn_girl()
+    solid.rotate(-np.pi / 2, axis=(1, 0, 0), about_point=(0, 0, 0)).shift((-.9, 0, 0))
+    drawn.scale(.35, about_point=P.ORIGIN).shift((.08, .25, 0))
+    cup = P.Box(.05, .08, .05, key="cup").move_to((-1.1, 1.15, .35))
+    s.add(drawn, solid, cup)
+    mid, near, end = (-.62, 1.15, .4), (-.2, 1.1), (-.6, 1.1, .4)
+    R = "right hand"
+    s.play(P.Act(solid, {.6: {R: {"at": cup, "with": "wrist", "holds": cup}}, 1.2: {R: {"at": mid}}, 2.3: {R: {"at": "right side"}}}),
+           P.Act(drawn, {1.8: {R: {"at": cup, "holds": cup}}, 2.6: {R: {"at": near}}}))
+    assert np.allclose(cup.get_center()[:2], near, atol=2e-3)
+    s.play(P.Act(drawn, {.6: {R: {"at": mid[:2]}}, 1.6: {R: {"at": None}}}), P.Act(solid, {1.1: {"left hand": {"at": cup, "with": "wrist", "holds": cup}}, 2: {"left hand": {"at": end, "holds": None}}}))
+    s.wait(.2)
+    assert [(f() is solid, h) for f, h in cup.__dict__["_lent"].hands] == [(True, R), (False, R), (True, "left hand")]
+    at = np.array([[float.fromhex(v) for v in r["cup"]["world"][12:15]] for r in values(s, tmp_path, pld_ir)])
+    assert np.linalg.norm(np.diff(at, axis=0), axis=1).max() < .14 and np.allclose(at[-1], end, atol=3e-3)
 
 
 def test_a_second_hand_goes_with_what_the_first_holds_and_both_tilt_it(file, pld_ir, tmp_path):  # noqa: F811
@@ -867,3 +887,121 @@ def test_a_hand_on_a_thing_stays_with_it_while_one_in_the_air_drifts(file, pld_i
     rows = values(s, tmp_path, pld_ir)
     right, left = (np.ptp(spots(rows, girl, n)[4:], axis=0).max() for n in ("right hand", "left hand"))
     assert right < 1e-4 and left > .003
+
+
+def test_a_thing_is_taken_from_a_table_carried_and_put_down_as_it_was(file, pld_ir, tmp_path):  # noqa: F811
+    """Nothing is told of the table: its hand comes over the edge, its fingers lie on it and close as the thing leaves it, and it opens where it lets go."""
+    s, girl, top = P.Scene(fps=FPS), P.Figure(file, alive=0), 1.0
+    girl.shift((2, 1, 0)).rotate(.4, axis=(0, 0, 1))
+    A, b = girl._stands_at()
+    at = lambda x, y, z: tuple(float(v) for v in A @ np.array((x, y, z)) + b)  # noqa: E731
+    table = P.Box(3, 3, .04).move_to(at(0, -1.82, top - .02))  # as wide as a room, and she stands before it
+    cup = P.Cylinder(radius=.03, height=.1, key="cup").move_to(at(-.2, -.42, top + .05))
+    s.add(girl, table, cup)
+    fingers = ["rightHand", *(f"right{f}Distal" for f in ("Index", "Middle", "Ring", "Little"))]
+    for f in fingers:
+        girl[f]
+    was = np.array(cup.get_center())
+    s.play(P.Act(girl, {.9: {"right hand": {"at": cup, "holds": cup}}, 1.5: {"right hand": {"at": at(-.15, -.4, top + .3)}}, 2.4: {"right hand": {"at": at(-.05, -.45, top + .05), "holds": None}}, 3.3: {"right hand": {"at": "right side"}}}))
+    rows = values(s, tmp_path, pld_ir)
+    M = np.array([[float.fromhex(v) for v in r["cup"]["world"]] for r in rows]).reshape(-1, 4, 4)
+    assert np.allclose(M[-1, 3, :3], at(-.05, -.45, top + .05), atol=2e-3) and np.allclose(M[-1, 2, :3] / np.linalg.norm(M[-1, 2, :3]), (0, 0, 1), atol=.02)  # upright, where it was put
+    assert np.allclose(M[:16, 3, :3], was, atol=1e-6) and M[:, 3, 2].min() > top + .045 and M[:, 3, 2].max() > top + .25
+    assert np.linalg.norm(np.diff(M[:, 3, :3], axis=0), axis=1).max() < .08
+    for f in fingers:
+        p = (spots(rows, girl, f) @ A.T + b)[6:]  # her hands stand in it as the act begins
+        over = (np.abs(p[:, :2] - np.array(table.get_center())[:2]) < 1.45).all(1)
+        assert over.any() and p[over, 2].min() > top - .025, (f, p[over, 2].min())
+    assert not np.any(np.abs(_closed(girl)) > 1e-9)
+
+
+def test_a_hand_opens_under_what_a_thing_lies_on_and_closes_as_it_leaves_that(file):
+    s, girl, top = P.Scene(fps=FPS), P.Figure(file, alive=0), 1.0
+    ball = P.Sphere(radius=.035).move_to((-.2, -.42, top + .035))
+    s.add(girl, P.Box(1.6, .7, .04).move_to((0, -.6, top - .02)), ball)
+    s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
+    on_it = _closed(girl)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": (-.2, -.4, top + .3)}}}))
+    in_air = _closed(girl)
+    assert (in_air > on_it + 1e-6).any() and (in_air >= on_it - 1e-6).all(), (on_it, in_air)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": (-.1, -.42, top + .035)}}}))  # and lies on it as it brings it back
+    assert (_closed(girl) < in_air - 1e-6).any()
+
+
+def test_what_is_in_a_turned_hand_far_from_the_middle_of_a_scene_is_taken_where_it_is(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    far = np.array([6.0, -4.0, 0])
+    girl.shift(far)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift(far + (0, -.85, 0))
+    book = P.Box(.12, .18, .02, key="book").move_to(far + (-.2, -.35, 1.2))
+    s.add(girl, boy, book)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": book, "holds": book}}, 1.6: {"right hand": {"at": tuple(far + (-.02, -.42, 1.25)), "nod": .5, "turn": .5}}}))
+    s.play(P.Act(boy, {1.0: {"right hand": {"at": book, "holds": book}}, 2.0: {"right hand": {"at": tuple(far + (-.15, -.6, 1.3))}}}), P.Act(girl, {1.4: {"right hand": {"at": "right side"}}}))
+    rows = values(s, tmp_path, pld_ir)
+    M = np.array([[float.fromhex(v) for v in r["book"]["world"]] for r in rows]).reshape(-1, 4, 4)
+    p = M[:, 3, :3]
+    gone = np.linalg.norm(np.diff(p, axis=0), axis=1)
+    assert gone[round(1.7 * FPS):round(2.55 * FPS)].max() < .012, gone.round(3)  # she holds it still, and it is as still as he takes it
+    assert gone.max() < .08, ' '.join(f'{v:.3f}' for v in gone)
+    assert np.allclose(p[-1], far + (-.15, -.6, 1.3), atol=1e-2)
+
+
+def test_what_is_only_planned_or_posed_leaves_a_hold_as_it_is(file):
+    top, made = 1.0, []
+    for plans in (False, True):
+        s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.035).move_to((-.2, -.42, top + .035))
+        s.add(girl, P.Box(1.6, .7, .04).move_to((0, -.6, top - .02)), ball)
+        s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
+        if plans:  # not played
+            girl.set_pose({"jawOpen": .1})
+            P.Act(girl, {.5: {"right hand": {"at": (-.2, -.4, top + .3)}}, 1.0: {"right hand": {"at": (-.1, -.42, top + .035), "holds": None}}})
+        s.play(P.Act(girl, {.8: {"right hand": {"at": (-.2, -.4, top + .3)}}}))
+        made.append(_closed(girl))
+    assert np.allclose(*made)
+    girl.set_pose({"right hand": {"at": (-.1, -.4, top + .2), "holds": None}})
+    assert not np.any(np.abs(_closed(girl)) > 1e-9) and girl._starts([])["right hand", ("fitted",)] == 0
+
+
+def test_what_only_seems_near_is_not_in_a_hands_way(file):
+    s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.035).move_to((-.2, -.4, 1.2))
+    s.add(girl, ball, P.Box(6, .1, .1).rotate(.785, axis=P.OUT).move_to((-.2, 1.1, 1.2)))
+    s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
+    assert min(_closed(girl)) > .1
+
+
+def test_what_another_brings_is_taken_where_it_then_is_and_not_from_the_table(file, pld_ir, tmp_path):  # noqa: F811
+    """In one play: he takes a ring from a table and holds it up on its edge, and she has it on a hand that is told to be flat."""
+    s, girl, boy, top = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0), .95
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((0, -.95, 0))
+    ring = P.Torus(.04, .015, key="ring").rotate(P.PI / 2, axis=P.RIGHT).move_to((0, -.5, top + .055))
+    s.add(girl, boy, P.Box(1.6, .5, .04).move_to((0, -.5, top - .02)), ring)
+    girl["right hand"]
+    s.play(P.Act(boy, {.8: {"left hand": {"at": ring, "holds": ring}}, 1.6: {"left hand": {"at": (-.12, -.42, 1.35)}}, 3.6: {}}),
+           P.Act(girl, {2.4: {"right hand": {"at": ring, "holds": ring, "palm": "up", "flat": 1}}, 3.3: {"right hand": {"at": (-.15, -.35, 1.35)}}}))
+    assert min(_closed(girl)[:2]) > .05  # it would fall from a flat hand
+    rows = values(s, tmp_path, pld_ir)
+    p = np.array([[float.fromhex(v) for v in r["ring"]["world"]] for r in rows]).reshape(-1, 4, 4)[:, 3, :3]
+    hand = spots(rows, girl, "right hand")
+    assert p[round(1.8 * FPS):, 2].min() > 1.33 and np.allclose(p[-1], (-.15, -.35, 1.35), atol=1e-2)
+    assert hand[round(2.2 * FPS):, 2].min() > 1.1  # she goes to where it is, and not by the table
+    assert np.linalg.norm(hand[round(2.6 * FPS):] - p[round(2.6 * FPS):], axis=1).max() < .16
+
+
+def test_who_walks_and_takes_in_one_play_has_the_hold_of_where_it_then_stands(file, pld_ir, tmp_path):  # noqa: F811
+    """The same as in two plays: it comes 2 m from the side and round by a quarter, and then takes a box from a table."""
+    made = []
+    for together in (True, False):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        girl.shift((-2, .1, 0)).rotate(np.pi / 2, axis=(0, 0, 1))
+        box = P.Box(.05, .05, .1, key="box").move_to((-.2, -.42, 1.0))
+        s.add(girl, P.Box(1.6, .6, .04).move_to((0, -.6, .93)), box)
+        walk = P.Walk(girl, to=(0, 0, 0), facing=(0, -2, 0))
+        late = walk.there + .3 if together else .1
+        act = P.Act(girl, {late + .7: {"right hand": {"at": box, "holds": box}}, late + 1.6: {"right hand": {"at": (-.1, -.35, 1.25)}}})
+        s.play(walk, act) if together else (s.play(walk), s.play(act))
+        made.append((_closed(girl), np.subtract(box.get_center(), girl._part_now("right hand")), girl._part_now("right hand")))
+        rows = values(s, tmp_path / str(together), pld_ir) if (tmp_path / str(together)).mkdir() is None else None
+        p = np.array([[float.fromhex(v) for v in r["box"]["world"]] for r in rows]).reshape(-1, 4, 4)[:, 3, :3]
+        assert np.allclose(p[-1], (-.1, -.35, 1.25), atol=1e-2) and np.linalg.norm(np.diff(p, axis=0), axis=1).max() < .06
+    for a, b in zip(*made):
+        assert np.allclose(a, b, atol=.03), (a, b)

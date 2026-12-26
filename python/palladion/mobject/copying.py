@@ -26,6 +26,7 @@ from palladion.core import Node, PaintUse
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
+from .named_order import HELD, said
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -207,6 +208,8 @@ def _name(memo: dict) -> None:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
             if n.order_by:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
+            if not SHADOW[0] and (named := said(n)) is not None:
+                setattr(n, HELD, named.in_copy(memo))
 
 
 def _prepare(handle, memo: dict, family=None):

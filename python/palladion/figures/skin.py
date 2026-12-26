@@ -71,18 +71,33 @@ def _bodies(tris) -> list:
     return out
 
 
-class Field:
-    """How far places are from a skin of `triangles` (n x 3 x 3), within `reach` of a `middle`: an array of places gives one of numbers."""
+def _round(tris) -> list:
+    """The tightest skin without hollows about a body, as the ways out of its sides and how far those are: one, or none about what is flat."""
+    from scipy.spatial import ConvexHull, QhullError
 
-    def __init__(self, triangles, middle, reach: float):
+    try:
+        sides = ConvexHull(tris.reshape(-1, 3)).equations
+    except QhullError:
+        return []
+    return [(sides[:, :3], sides[:, 3])]
+
+
+class Field:
+    """How far places are from a skin of `triangles` (n x 3 x 3), within `reach` of a `middle`: an array of places gives one of numbers. `seen_from`: a sheet,
+    the ground, is solid beyond its side that this place is on."""
+
+    def __init__(self, triangles, middle, reach: float, seen_from=None):
         from scipy.spatial import cKDTree
 
         tris, middle = np.asarray(triangles, float), np.asarray(middle, float)
         low, high = np.maximum(tris.reshape(-1, 3).min(0), middle - reach), np.minimum(tris.reshape(-1, 3).max(0), middle + reach)
         size = float(np.linalg.norm(np.maximum(high - low, 0))) if (high >= low).all() else 0.0
         fine = max(size / 40, 1e-9)
-        bits = [(_cut(t, middle, 1.8 * reach, fine), closed) for t, closed in _bodies(tris)]
+        bodies = _bodies(tris)
+        self.round = [h for t, closed in bodies if closed and len(t) > 3 and np.ptp(t.reshape(-1, 3), 0).max() < 2 * reach for h in _round(t)]
+        bits = [(_cut(t, middle, 1.8 * reach, fine), closed) for t, closed in bodies]
         bits = [(t, closed) for t, closed in bits if len(t)]
+        self.tris = tris[np.linalg.norm(np.clip(middle, tris.min(1), tris.max(1)) - middle, axis=1) <= reach]
         self.near = np.concatenate([t.mean(1) for t, _ in bits]) if bits else np.zeros((0, 3))
         if not bits:
             return
@@ -92,8 +107,7 @@ class Field:
         self.ways = V.T if np.linalg.det(V) > 0 else V.T * (1, 1, -1)
         at = (here - self.middle) @ self.ways
         self.low, self.high = at.min(0), at.max(0)
-        far = np.linalg.norm((middle - self.middle) @ self.ways - np.clip((middle - self.middle) @ self.ways, self.low, self.high))
-        more = np.minimum(np.maximum(.25 * (self.high - self.low), .06 * reach), .2 * reach) + 0 * far
+        more = np.minimum(np.maximum(.25 * (self.high - self.low), .06 * reach), .2 * reach)
         self.low, self.high = self.low - more, self.high + more
         self.step = (self.high - self.low) / (CELLS - 1)
         grid = np.stack(np.meshgrid(*(np.linspace(a, b, CELLS) for a, b in zip(self.low, self.high)), indexing="ij"), -1).reshape(-1, 3) @ self.ways.T + self.middle
@@ -111,32 +125,89 @@ class Field:
             if closed:
                 d = np.where((up / (d_ := (off * off).sum(-1) + 1e-18)).sum(1) < 0, -d, d)
                 del d_
+            elif seen_from is not None:
+                d = np.where(up[:, 0] * ((np.asarray(seen_from, float) - c[i[:, 0]]) * n[i[:, 0]]).sum(1) < 0, -d, d)
             best = np.minimum(best, d)
         self.values = best.reshape(CELLS, CELLS, CELLS)
 
     def __call__(self, places):
+        from scipy.ndimage import map_coordinates
+
         p = (np.asarray(places, float) - self.middle) @ self.ways
         q = np.clip(p, self.low, self.high)
-        x = (q - self.low) / self.step
-        i = np.minimum(x.astype(int), CELLS - 2)
-        x = x - i
-        v, out = self.values, 0.0
-        for a in (0, 1):
-            for b in (0, 1):
-                for c in (0, 1):
-                    out = out + np.where(a, x[..., 0], 1 - x[..., 0]) * np.where(b, x[..., 1], 1 - x[..., 1]) * np.where(c, x[..., 2], 1 - x[..., 2]) * v[i[..., 0] + a, i[..., 1] + b, i[..., 2] + c]
-        return out + np.linalg.norm(p - q, axis=-1)
+        at = map_coordinates(self.values, ((q - self.low) / self.step).reshape(-1, 3).T, order=1, mode="nearest").reshape(p.shape[:-1])
+        p -= q
+        return at + np.sqrt((p * p).sum(-1))
 
     def turned(self, R) -> "Field":
         """The same for places that are told in other ways, `p @ R`."""
         out = copy.copy(self)
-        out.near, out.middle, out.ways = self.near @ R, self.middle @ R, R.T @ self.ways
+        out.near, out.middle, out.ways, out.tris = self.near @ R, self.middle @ R, R.T @ self.ways, self.tris @ R
+        out.round = [(n @ R, d) for n, d in self.round]
         return out
+
+    def through(self, a, b) -> np.ndarray:
+        """Whether each way straight from a place to another goes through a skin: what is thinner than a finger has no inside to be found in."""
+        t = self.tris
+        u, v, d = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0], (b - a)[:, None]
+        h = np.cross(d, v)
+        flat = (u * h).sum(-1)
+        f = 1 / np.where(np.abs(flat) < 1e-18, np.inf, flat)
+        s = a[:, None] - t[:, 0]
+        q = np.cross(s, u)
+        x, y, z = f * (s * h).sum(-1), f * (d * q).sum(-1), f * (v * q).sum(-1)
+        return ((np.abs(flat) >= 1e-18) & (x >= 0) & (y >= 0) & (x + y <= 1) & (z > 0) & (z < 1)).any(1)
+
+    def within(self, places) -> np.ndarray:
+        """How deep places are in the room that its bodies have round them, a ring's hole, a cup's hollow; less than 0 out of that."""
+        return np.max([-(places @ n.T + d).max(-1) for n, d in self.round], 0) if self.round else np.full(places.shape[:-1], -np.inf)
 
     def out(self, places, by: float):
         """The way straight out of it at places, by how far it is a little to each side."""
         d = np.stack([self(places + e) - self(places - e) for e in by * np.eye(3)], -1)
         return d / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-12)
+
+
+def weight(tris) -> tuple:
+    """Where the weight of what has this skin is: of all that its closed bodies hold, or of its sheets, by how large they are; and how much room they hold."""
+    whole, much = np.zeros(3), 0.0
+    bodies = _bodies(tris)
+    for t, closed in bodies if any(c for _, c in bodies) else [(t, False) for t, _ in bodies]:
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        m = t.reshape(-1, 3).mean(0)
+        v = ((t[:, 0] - m) * n).sum(1) / 6 if closed else np.linalg.norm(n, axis=1) / 2 * (0.0 if any(c for _, c in bodies) else 1.0)
+        at = (t.sum(1) + m) / 4 if closed else t.mean(1)
+        whole, much = whole + (v[:, None] * at).sum(0), much + float(v.sum())
+    return whole / much if much > 1e-18 else np.asarray(tris).reshape(-1, 3).mean(0), much if any(c for _, c in bodies) else 0.0
+
+
+def round_about(tris, at, way) -> float:
+    """How much the look of what has this skin changes as it is rolled about a line through `at` along `way`: 0 for a pen about its own, 1 where that is a quarter of its size and more."""
+    p = np.asarray(tris, float).mean(1) - at
+    p = p[np.linspace(0, len(p) - 1, min(len(p), 600)).astype(int)]
+    size, worst = float(np.linalg.norm(p, axis=1).max()), 0.0
+    for a in (.5 * np.pi, .8 * np.pi):
+        c, s, k = np.cos(a), np.sin(a), np.asarray(way, float) / np.linalg.norm(way)
+        q = p * c + np.cross(k, p) * s + (p @ k)[:, None] * k * (1 - c)
+        worst = max(worst, float(np.linalg.norm(q[:, None] - p[None], axis=-1).min(1).mean()))
+    return min(worst / max(.12 * size, 1e-12), 1.0)
+
+
+def of_bones(chains) -> np.ndarray:
+    """The triangles of tubes round chains of places, `[(k x 3, how thick)]`, closed at their ends: a hand by its bones."""
+    out, a = [], np.linspace(0, 2 * np.pi, 9)
+    for p, r in chains:
+        for u, v in zip(p, p[1:]):
+            if not (long := np.linalg.norm(v - u)) > 1e-9:
+                continue
+            w = (v - u) / long
+            x = np.cross(w, np.eye(3)[np.abs(w).argmin()])
+            x = x / np.linalg.norm(x)
+            ring = r * (np.cos(a)[:, None] * x + np.sin(a)[:, None] * np.cross(w, x))
+            s, e = u + ring, v + ring
+            first, last = np.broadcast_to(u - .7 * r * w, s[1:].shape), np.broadcast_to(v + .7 * r * w, s[1:].shape)
+            out += [np.stack(t, 1) for t in ((s[:-1], s[1:], e[1:]), (s[:-1], e[1:], e[:-1]), (s[1:], s[:-1], first), (e[:-1], e[1:], last))]
+    return np.concatenate(out)
 
 
 def of_box(half) -> np.ndarray:
@@ -164,34 +235,40 @@ def nearest(tris, place) -> np.ndarray:
     return at[far.argmin(0), np.arange(len(tris))] + place
 
 
-def of(thing) -> np.ndarray | None:
-    """The triangles of a thing in the scene, where this line of the script has it, in a hand too, and of what is drawn of lines thin rods along them;
-    None of what has none."""
+def of_one(h, seen=None, threads=False) -> np.ndarray | None:
+    """The triangles in the scene of one member of a thing, as this line of the script has it, and not of those in it."""
     from palladion.core.nodes import Surface
     from palladion.mobject.membership import scene_affine
-    from palladion.rig.reads import _script, now
+    from palladion.rig.reads import now
 
     from .made import _nodes, _placed, _threads
 
-    state = _script()
-    it, out, seen = thing if state is None else state.state(thing), [], set()
+    seen, got = set() if seen is None else seen, []
     try:
-        for h in it.get_family():
-            got = []
-            for n in _nodes(h.node) if h.node is not None else ():
-                if isinstance(n, Surface) and id(n) not in seen:
-                    seen.add(id(n))
-                    P, _, tris, _ = _placed(n, h.node)
-                    got.append(P[tris])
-            above = scene_affine(h)
+        for n in _nodes(h.node) if h.node is not None else ():
+            if isinstance(n, Surface) and id(n) not in seen:
+                seen.add(id(n))
+                P, _, tris, _ = _placed(n, h.node)
+                got.append(P[tris])
+        above = scene_affine(h) if got or threads else None
+        if threads:
             got += [P[tris] for P, _, tris, _ in _threads(h, above is None)]
-            if not got:
-                continue
-            got = np.concatenate(got)
-            if above is not None:
-                A, b = (now(np.ravel(v).tolist(), "where a thing is") for v in above)
-                got = got @ np.reshape(A, (3, 3)).T + b
-            out.append(got)
-        return np.asarray(np.concatenate(out), float) if out else None
+        if not got:
+            return None
+        got = np.concatenate(got)
+        if above is not None:
+            A, b = (now(np.ravel(v).tolist(), "where a thing is") for v in above)
+            got = got @ np.reshape(A, (3, 3)).T + b
+        return np.asarray(got, float)
     except (TypeError, ValueError, NotImplementedError):  # a shape that goes by the time
         return None
+
+
+def of(thing) -> np.ndarray | None:
+    """The triangles of a thing in the scene, where this line of the script has it, in a hand too, and of what is drawn of lines thin rods along them;
+    None of what has none."""
+    from palladion.rig.reads import _script
+
+    state, seen = _script(), set()
+    got = [t for h in (thing if state is None else state.state(thing)).get_family() if (t := of_one(h, seen, threads=True)) is not None]
+    return np.concatenate(got) if got else None

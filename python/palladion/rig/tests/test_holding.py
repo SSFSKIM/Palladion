@@ -4,6 +4,7 @@ however the figure stands in the picture and whoever has the thing."""
 from __future__ import annotations
 
 import math
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -12,6 +13,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
 
+from ..reads import now
 from .test_figure import girl, keys, values, watched
 
 FPS = 24
@@ -97,6 +99,22 @@ def test_it_goes_from_hand_to_hand_and_to_another(pld_ir, tmp_path) -> None:  # 
     for t, p in ((1.21, mid), (2.61, over), (4.05, (-1.8, 2.4))):
         assert np.allclose(x[round(t * FPS), :2], p, atol=1e-2), t
     assert np.linalg.norm(np.diff(x[:, :2], axis=0), axis=1).max() < .2 and np.allclose(x[:, 3:], 1, atol=1e-6)
+
+
+@pytest.mark.parametrize("order", (1, -1))
+def test_what_one_takes_from_another_and_puts_down_in_the_same_play_is_there(order, pld_ir, tmp_path) -> None:  # noqa: F811
+    g, h, s = girl(), girl(), P.Scene(fps=FPS)
+    h.stretch(-1, 0, about_point=P.ORIGIN).shift((-2.3, 0, 0))
+    cup, down = P.Square(.2, key="cup").move_to((-1.2, 2.6, 0)), (-1.2, 2.5)
+    s.add(g, h, cup)
+    s.play(*[P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (-1, 2.8)}}, 3.4: {R: {"at": None}}}),
+             P.Act(h, {2.6: {R: {"at": cup, "holds": cup}}, 3.2: {R: {"at": down, "holds": None}}, 3.8: {R: {"at": None}}})][::order])
+    assert np.allclose(cup.get_center()[:2], down, atol=2e-3)
+    s.play(cup.animate.shift((.1, 0, 0)), run_time=.5)
+    s.wait(.1)
+    x = frames(s, tmp_path, pld_ir, "cup")[:, 0, :2] + (-1.2, 2.6)
+    assert np.allclose(x[round(3.5 * FPS)], down, atol=2e-3) and np.allclose(x[-1], np.add(down, (.1, 0)), atol=2e-3)
+    assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .15
 
 
 def test_a_second_hand_goes_with_it_round_the_first(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -188,6 +206,29 @@ def test_it_lies_over_the_palm_and_under_the_thumb(film) -> None:
     assert k == list(range(k[0], k[-1] + 1)) and .4 * FPS < 2 * k[0] < .78 * FPS and 2.22 * FPS < 2 * k[-1] < 2.9 * FPS
 
 
+def test_what_goes_from_one_to_another_lies_in_the_hand_that_has_it(film) -> None:
+    s, a, b = P.Scene(fps=FPS), with_thumbs("a"), with_thumbs("b")
+    b.stretch(-1, 0, about_point=P.ORIGIN).shift((-2.3, 0, 0))
+    cup = P.Square(.2, key="cup", fill_opacity=1).move_to((-1.2, 2.6, 0))
+    s.add(cup, a, b)
+    s.play(P.Act(a, {.8: {R: {"at": cup, "holds": cup}}, 3.4: {R: {"at": None}}}), P.Act(b, {2.0: {R: {"at": cup, "holds": cup}}, 2.8: {R: {"at": (-1.3, 2.7)}}}))
+    draws, of = film(s), ("cup", "a r palm", "a r thumb", "b r palm", "b r thumb")
+    assert painted(draws, 2, *of) == "cup a r palm a r thumb b r palm b r thumb"
+    assert painted(draws, 30, *of) == "a r palm cup a r thumb b r palm b r thumb"
+    assert painted(draws, 84, *of) == "a r palm a r thumb b r palm cup b r thumb"  # once the other has let go and gone
+
+
+@pytest.mark.parametrize("how", ("as drawn", "mirrored"))
+def test_a_hand_points_where_it_is_told_whatever_its_forearm_does(how) -> None:
+    g, s = STANDS[how](girl()), P.Scene(fps=FPS)
+    s.add(g)
+    x, y = reach(g)
+    for at, way, angle in (((x, y + .8), "up", 90), ((x + .1, y + .5), "in", 0), ((x, y + .6), (1, 1), 45)):
+        s.play(P.Act(g, {.6: {R: {"at": (x, y + .3)}}, 1.2: {R: {"at": at, "fingers": way}}}))
+        t = float(now([g._places[R].node.read("angle")], "a hand")[0]) + g._way_drawn(R)  # as the figure has it, whose right hand is on our left
+        assert math.degrees(math.remainder(t - math.radians(angle), 2 * math.pi)) == pytest.approx(0, abs=.5), way
+
+
 def test_two_hands_on_one_thing_have_their_thumbs_over_it(film) -> None:
     s, g = P.Scene(fps=FPS), with_thumbs("g")
     tray = P.Rectangle(width=1.2, height=.08, key="tray", fill_opacity=1).move_to((0, 2.4, 0))
@@ -275,3 +316,196 @@ def test_a_second_hand_closes_on_the_tray_too(film) -> None:
     of = "tray", "g r palm", "g r thumb", "g l palm", "g l thumb", "g r flat", "g l flat"
     assert painted(draws, 34, *of) == "g r palm g l palm tray g r thumb g l thumb"
     assert painted(draws, 52, *of) == "g r palm tray g r thumb g l flat"
+
+
+# -- what a hand is round and doesn't carry -----------------------------------------------------------------
+def pulling(**more):
+    """A rope that hangs from a wheel to a hand's palm, and goes with it."""
+    s, g = P.Scene(fps=FPS), with_thumbs("g", **more)
+    wheel = P.Circle(.2, key="wheel").move_to((-1.6, 4, 0))
+    rope = P.Line(wheel.get_right(), g["right palm"].live.get_center(), key="rope")
+    s.add(rope, wheel, g)
+    return s, g, rope
+
+
+def test_a_rope_lies_in_the_hand_that_is_round_it(film) -> None:
+    s, g, rope = pulling(drawings=True)
+    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
+    s.play(P.Act(g, {.6: {R: {"at": (-1.2, 2.6), "round": None}}, 1.4: {R: {"at": None}}}))
+    draws, of = film(s), ("rope", "coat", "g r flat", "g r palm", "g r thumb")
+    assert painted(draws, 2, *of) == painted(draws, 65, *of) == "rope coat g r flat"
+    seen = {k: painted(draws, k, *of) for k in range(20, 46)}
+    assert {k for k, p in seen.items() if p != "coat g r palm rope g r thumb"} == set()  # and stays so through poses that don't speak of it
+
+
+@pytest.mark.parametrize("both", (True, False))
+def test_both_hands_are_round_a_rope(film, both) -> None:
+    s, g, rope = pulling(thumbs=(R, L) if both else (R,))
+    s.play(P.Act(g, {.8: {R: {"at": (-1.3, 2.9), "round": rope}, L: {"at": (-.95, 3.2), "round": rope}}, 1.4: {R: {"at": (-1.2, 2.3)}}}))
+    draws, of = film(s), ("rope", "coat", "g r palm", "g r thumb", "g l palm", "g l thumb")
+    assert painted(draws, 0, *of) == "rope coat g r palm g r thumb g l palm g l thumb"
+    # A hand of which nobody says what lies over the rope is over it whole.
+    assert painted(draws, 30, *of) == ("coat g r palm g l palm rope g r thumb g l thumb" if both else "coat g r palm rope g r thumb g l palm g l thumb")
+
+
+def test_a_hand_that_is_closed_on_a_thing_has_hold_of_it(film) -> None:
+    """`hold` on what it is at, as solid hands have it: round it for as long as it is there."""
+    s, g = P.Scene(fps=FPS), with_thumbs("g", drawings=True)
+    rail = P.Rectangle(width=3, height=.08, key="rail", fill_opacity=1).move_to((-.5, 2.6, 0))
+    s.add(rail, g)
+    s.play(P.Act(g, {.8: {R: {"at": rail, "by": (-.7, 0), "hold": 1}}, 1.6: {R: {"at": (-1.2, 2.3)}}, 2.2: {R: {"at": None, "hold": 0}}}))
+    draws, of = film(s), ("rail", "coat", "g r flat", "g r palm", "g r thumb")
+    assert painted(draws, 24, *of) == "coat g r palm rail g r thumb"
+    assert painted(draws, 0, *of) == "rail coat g r flat" and painted(draws, 45, *of).startswith("rail coat")
+
+
+def test_the_fingers_come_to_a_thing_that_the_script_puts_somewhere(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    rail, front = (P.Rectangle(width=3, height=.1, key=k, fill_opacity=1).move_to((0, y, 0)) for k, y in (("rail", 2.4), ("front", 1)))
+    s.add(rail, g, front)
+    rail.set_order(in_front_of=front)
+    s.play(P.Act(g, {.8: {R: {"at": rail, "by": (-.6, 0), "round": rail}}, 1.6: {R: {"at": None, "round": None}}}))
+    draws, of = film(s), ("rail", "front", "coat", "g r palm", "g r thumb")
+    assert painted(draws, 0, *of) == painted(draws, 50, *of) == "coat g r palm g r thumb front rail"
+    assert painted(draws, 22, *of) == "coat g r palm front rail g r thumb"
+
+
+def test_a_thing_lies_between_two_parts_of_a_figure(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g")
+    sword = P.Rectangle(width=1.6, height=.1, key="sword", fill_opacity=1).move_to((0, 2.2, 0))
+    s.add(sword, g)
+    s.wait(.5)
+    sword.set_order(in_front_of=g["body"])
+    s.play(P.Act(g, {.5: {"chest": .1}}), run_time=.5)
+    sword.set_order()
+    s.wait(.5)
+    draws, of = film(s), ("sword", "coat", "g r palm")
+    assert [painted(draws, k, *of) for k in (3, 20, 30)] == ["sword coat g r palm", "coat sword g r palm", "sword coat g r palm"]
+
+
+def test_what_stands_on_a_tray_is_taken_from_it_and_put_back(pld_ir, tmp_path) -> None:  # noqa: F811
+    """By another, and by the one who carries the tray: what the tray does the cup does, until a hand has it."""
+    s, g, other = P.Scene(fps=FPS), girl(), girl().shift((-2.6, 0, 0))
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, other, tray, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+    at, back = (-1.2, 2.6), (-1.0, 2.69)
+    s.play(P.Act(g, {.5: {R: {"at": tray, "holds": tray}}, 1.0: {R: {"at": at, "holds": None}}, 2.3: {R: {"at": cup, "holds": cup}}, 3.0: {R: {"at": back, "holds": None}}, 3.6: {R: {"at": None}}}),
+           P.Act(other, {1.5: {L: {"at": cup, "holds": cup}}, 1.9: {L: {"at": (-1.4, 2.9)}}, 2.9: {L: {"at": None}}}))
+    seen = np.array([[float.fromhex(v) for v in r["on the cup"]["properties"]["translation"][:2]] for r in values(s, tmp_path, pld_ir)])
+    for t, p in ((.4, (-1.0, 2.39)), (1.1, back), (1.45, back), (1.95, (-1.4, 2.9)), (2.25, (-1.4, 2.9)), (3.1, back), (3.6, back)):
+        assert np.allclose(seen[round(t * FPS)], p, atol=2e-3), t
+    assert np.linalg.norm(np.diff(seen, axis=0), axis=1).max() < .16
+
+
+def test_one_hand_carries_the_tray_and_the_other_is_on_the_cup(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-.6, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on the cup").move_to(cup.live.get_center()))
+    hand, = watched(s, g[L])
+    g.set_pose({R: {"at": tray, "holds": tray}, L: {"at": cup}})
+    s.play(P.Act(g, {.8: {R: {"at": (-.7, 2.7)}}}))
+    seen = np.array([[[float.fromhex(v) for v in r[k]["properties"]["translation"][:2]] for k in ("on the cup", hand)] for r in values(s, tmp_path, pld_ir)])
+    off = np.linalg.norm(seen[:, 0] - seen[:, 1], axis=1)
+    assert off[0] < 1e-3 and off[-1] < 1e-3 and off.max() < .06 and np.allclose(seen[-1, 0], (-.5, 2.79), atol=1e-3)
+
+
+# -- using a thing, and having one by both hands ---------------------------------------------------------
+def on_it(x, k, p):
+    """Where a point of a thing is at a frame, `x` of `frames`, that was at `p` as the thing lay."""
+    a = x[k, 2]
+    return x[k, :2] + (math.cos(a) * p[0] - math.sin(a) * p[1], math.sin(a) * p[0] + math.cos(a) * p[1])
+
+
+@pytest.mark.parametrize("how", ("as drawn", "mirrored, turned and small"))
+def test_a_pen_goes_by_its_tip_and_slants_until_it_is_put_down(how, pld_ir, tmp_path) -> None:  # noqa: F811
+    g, s = STANDS[how](girl()), P.Scene(fps=FPS)
+    near = lambda x, y: tuple(float(v) for v in np.add(g[R].get_center()[:2], (x, y)))  # noqa: E731
+    lay, a, b, c = near(-.1, .7), near(-.1, .8), near(.1, .9), near(0, .8)
+    pen = P.Rectangle(width=.5, height=.04, key="pen").move_to((*lay, 0))
+    nib = lay[0] + .25, lay[1]
+    s.add(g, pen)
+    s.play(one := P.Act(g, {.6: {R: {"at": pen, "holds": pen}}, 1.2: {R: {"at": a, "with": nib, "aims": "down"}}, 1.8: {R: {"at": b}}}))
+    now_ = pen.get_center()[:2]
+    s.play(P.Act(g, {.6: {R: {"at": c}}, 1.2: {R: {"at": c, "with": "palm"}}, 1.8: {R: {"at": lay, "holds": None}}}))
+    s.wait(.1)
+    x = frames(s, tmp_path, pld_ir, "pen")[:, 0]
+    then = one.run_time
+    at = {t: (on_it(x, round(t * FPS), nib), on_it(x, round(t * FPS), lay)) for t in (1.2, 1.79, then + .61, then + 1.21)}
+    assert np.allclose(at[1.79][1], now_, atol=.01)
+    for t, p in ((1.2, a), (1.79, b), (then + .61, c)):
+        assert np.allclose(at[t][0], p, atol=.012), t
+        assert np.allclose((at[t][0] - at[t][1]) / .25, {"as drawn": (0, -1)}.get(how, (-math.sin(.3), -math.cos(.3))), atol=.03), t
+    assert np.allclose(at[then + 1.21][1], c, atol=.012)  # by its middle again
+    assert np.allclose(x[-1], (0, 0, 0, 1, 1), atol=5e-3)
+    middle = np.array([on_it(x, k, lay) for k in range(len(x))])
+    assert np.linalg.norm(np.diff(middle, axis=0), axis=1).max() < .2
+
+
+def test_both_hands_hold_a_box_and_each_stays_where_it_has_it(pld_ir, tmp_path) -> None:  # noqa: F811
+    """One of them has it, and the script is the same as for solid figures: both say that they hold it, wherever it goes."""
+    g, s = girl(), P.Scene(fps=FPS)
+    box = P.Rectangle(width=1.2, height=.5, key="box").move_to((0, 2.4, 0))
+    s.add(g, box)
+    left, right = watched(s, g[L], g[R])
+    both = lambda what: {R: {"at": what, "by": (-.6, 0), "holds": box}, L: {"at": what, "by": (.6, 0), "holds": box}}  # noqa: E731
+    s.play(P.Act(g, {.6: both(box), 1.2: {h: {"at": (.1, 2.8), "holds": box} for h in (R, L)}}))
+    s.play(P.Act(g, {.7: {h: {"at": (0, 2.5), "holds": box} for h in (R, L)}, 1.4: {h: {"at": (0, 2.4), "holds": None} for h in (R, L)}, 2.2: g.rest}))
+    assert [h for _, h in box.__dict__["_lent"].hands] == [R]
+    x = frames(s, tmp_path, pld_ir, "box", left, right)
+    for t, p in ((1.21, (.1, .4)), (1.91, (0, .1)), (2.65, (0, 0)), (3.3, (0, 0))):
+        assert np.allclose(x[round(t * FPS), 0, :2], p, atol=4e-3), t
+    has = slice(round(.65 * FPS), round(2.6 * FPS))
+    for k, by in ((1, .6), (2, -.6)):
+        assert np.allclose(x[has, k, :2] - x[has, 0, :2], (by, 2.4), atol=.02)
+    assert np.linalg.norm(x[-1, 1, :2] - (.6, 2.4)) > .3
+
+
+def test_what_cannot_be_used_so_says_why() -> None:
+    g, s, pen = girl(), P.Scene(fps=FPS), P.Square(.2).move_to((-1.2, 2.5, 0))
+    s.add(g, pen)
+    for poses in ({.5: {R: {"at": pen, "holds": pen, "with": (-1.2, 2.6)}}}, {.5: {R: {"at": pen, "with": (-1.2, 2.6)}}}):
+        with pytest.raises(ValueError, match="holds nothing yet: say them in a pose after"):
+            s.play(P.Act(g, poses))
+    g, s, pen = girl(), P.Scene(fps=FPS), P.Square(.2).move_to((-1.2, 2.5, 0))
+    s.add(g, pen)
+    with pytest.raises(ValueError, match="so say which"):
+        s.play(P.Act(g, {.5: {R: {"at": pen, "holds": pen}}, 1.0: {R: {"at": (-1, 2.6), "aims": "down"}}}))
+
+
+# -- where a hand does not reach ----------------------------------------------------------------------------
+def test_a_hand_that_stops_short_is_said() -> None:
+    from palladion.rig.misses import ReachWarning
+
+    s, g, far = P.Scene(fps=FPS), girl(), (-2.5, 2.6)
+    cup = P.Square(.2, key="cup").move_to((-3, 2.6, 0))
+    s.add(g, cup)
+    with pytest.warns(ReachWarning, match=r"'right hand' at 0.8 s stops 0\.\d+ short") as told:
+        s.play(P.Act(g, {.8: {R: {"at": far}}, 1.6: {R: {"at": (-1.3, 2.6)}}}))
+    assert len(told) == 1 and told[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.play(P.Act(g, {.8: {R: {"at": cup}}}), cup.animate.shift((1.7, 0, 0)))  # it comes to the hand
+        s.play(g.animate.shift((-1.2, 0, 0)), P.Act(g, {.8: {R: {"at": far}}}))  # and she goes there
+
+
+# -- and what light has of it -----------------------------------------------------------------------------
+def test_shadows_have_a_held_thing_where_the_hand_has_it() -> None:
+    from palladion.light import _painted
+    from palladion.mobject.tests.test_effects import compiled
+
+    s, g, seen = P.Scene(fps=FPS), with_thumbs("g"), []
+    cup = P.Square(.2, key="cup", fill_opacity=1).move_to((-1.3, 2.6, 0))
+    s.add(cup, g)
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}}))
+
+    def look(core) -> None:
+        nodes, order = [core.root], _painted(core.root)
+        for n in nodes:
+            nodes += n.children
+        assert len(order) == len(nodes)
+        seen.extend(n.key for n in sorted(nodes, key=lambda n: order[id(n)]) if n.key in ("cup", "g r palm", "g r thumb", "coat"))
+
+    compiled(s, look)
+    assert seen == ["coat", "g r palm", "cup", "g r thumb"]
