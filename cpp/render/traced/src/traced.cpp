@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -39,9 +40,9 @@ enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart };  //
 enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work, LitPlaces };
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
-constexpr U kCells = 1 << 17, kCellRows = 512;  // traced_learned.slang's
+constexpr U kCells = 1 << 16, kCellRows = 512;  // traced_learned.slang's
 #ifndef WAYS_ACROSS
-#define WAYS_ACROSS 16
+#define WAYS_ACROSS 8
 #endif
 constexpr A kHeard = 12 * WAYS_ACROSS * WAYS_ACROSS, kCell = 2 * WAYS_ACROSS * (WAYS_ACROSS + 1) + 8;
 constexpr U kBeams = 1 << 15, kLit = 1 << 19;  // traced_lit.slang's
@@ -101,6 +102,17 @@ static_assert(kPieces >= 2 * kSamples / 64 / kPiece);  // each place's last may 
 float tried(const char* name, float or_else) {
   const char* v = std::getenv(name);
   return v ? std::strtof(v, nullptr) : or_else;
+}
+// For trials: a module's words from PLD_SPV/<its id>.spv, where there is one.
+std::shared_ptr<const gpu::ShaderModule> swapped(std::shared_ptr<const gpu::ShaderModule> m) {
+  const char* from = std::getenv("PLD_SPV");
+  std::FILE* f = from ? std::fopen((std::string(from) + "/" + m->id + ".spv").c_str(), "rb") : nullptr;
+  if (!f) return m;
+  auto out = std::make_shared<gpu::ShaderModule>(*m);
+  out->spirv.clear();
+  for (int b; (b = std::fgetc(f)) != EOF;) out->spirv.push_back(std::uint8_t(b));
+  std::fclose(f);
+  return out;
 }
 U first_samples(A width, A height) { return U(std::clamp<A>(kSamples / (width * height), 4, 8)) / 4 * 4; }
 A places_of(A width, A height) { return ((width + 7) / 8) * ((height + 7) / 8); }
@@ -518,13 +530,13 @@ void register_traced(Registry& r) {
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm}, {kSumForm}}};
     auto& x = i.exec;
-    x.modules = {addresses.module, shaders::traced(), shaders::traced_glass(), shaders::traced_sums(), shaders::traced_learn()};
+    x.modules = {addresses.module, swapped(shaders::traced()), swapped(shaders::traced_glass()), swapped(shaders::traced_sums()), swapped(shaders::traced_learn())};
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], "csPaths", glass == 2 ? "traced.paths.glass" : "traced.paths"});
     for (const char* entry : {"csBegin", "csGroups", "csMeasure", "csRound", "csLevel"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], entry, std::string("traced.") + entry});
     for (const char* entry : {"csRecall", "csLearn", "csRecallBeams", "csLearnBeams"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], entry, std::string("traced.") + entry});
     for (const U glass : {1u, 2u}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], "csFall", glass == 2 ? "traced.fall.glass" : "traced.fall"});
-    const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced(), shaders::traced_images()}, {shaders::traced_glass(), shaders::traced_glass_images()}};
+    const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{x.modules[1], swapped(shaders::traced_images())}, {x.modules[2], swapped(shaders::traced_glass_images())}};
     view3d::images_step::with_images(x, pairs);
     x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes); };
     x.outputs = outputs, x.sizes = sizes, x.cpu = put, x.record = record;

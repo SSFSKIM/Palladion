@@ -8,9 +8,9 @@
 // The ways of a cell's half room lie in a square, each part of it with as much of the cosine as any other (Shirley and Chiu's disc).
 #pragma once
 #ifndef WAYS_ACROSS
-#define WAYS_ACROSS 16
+#define WAYS_ACROSS 8
 #endif
-static const uint kCells = 1u << 17, kWaysAcross = WAYS_ACROSS, kWays = kWaysAcross * kWaysAcross;
+static const uint kCells = 1u << 16, kWaysAcross = WAYS_ACROSS, kWays = kWaysAcross * kWaysAcross;
 static const uint kFacings = 54u;
 static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0;  // of a radiance that is told, as whole numbers: 131 thousand of the brightest fit
 struct Heard {             // of each part of the square: the light that came along ways in it, summed, and how many there were
