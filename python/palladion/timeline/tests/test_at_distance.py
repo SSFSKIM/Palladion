@@ -984,7 +984,7 @@ def goes_two_ways():
     (amid_a_move_of_the_camera, r"Write `x\.at_distance\(30\)` on a line of its own, before that play or after it"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
     (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, motion_blur=True), "is flat"),
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
-    (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
+    (lambda: dot().at_distance(bottom=5, top=40, distance=5), "say one of the two"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),
     (flat_is_sharp_between, r"camera\.sharp_between\(\.\.\.\) .*at_distance"),
     (sharp_between(24, 24.0), r"sharp_between\(24, 24\): nothing lies between.*camera\.focus = x"),

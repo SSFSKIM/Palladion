@@ -31,7 +31,14 @@ scene.play(door.animate.rotate(-80*P.DEGREES, axis=P.UP, about_edge=P.LEFT))
 - In a plan one unit drawn is one unit on the plane: the SDK takes the scale of the anchor's distance out in the entry's `L`. For a card that turns it stays in, since a card looks unchanged until it turns.
 - `rotate` about an edge that isn't the anchor also moves the anchor along the arc. A flat object keeps Manim's squash without perspective.
 - `stand_on` sets the distance once; that he comes before his ground holds. On level ground he stays on it as he walks. `always.stand_on(ramp)` comes second; until then a walk along a plane that isn't level is refused. `lay_on` a ground painted as seen is refused, with `at_distance(on=floor)` as the line to write.
-- **What a script reads** from a thing on a plane is what is drawn, by the nine numbers, live while the camera moves: `square.get_top()`, `next_to(door)`; and `square.point_at((3, 12))` is a spot on it, for a label, an arrow, a focus or a move. Whatever of this isn't built yet is refused by name.
+- **What a script reads.** `square.point_at((3, 12))` is where a spot of a plan is seen, live while the camera moves, for a label, an arrow or the focus; `camera.project(x)` and `camera.label(words, at=x)` go by the picture too. `square.get_top()` and `next_to` on a plan count in the plan's own drawing, so that what is put beside its cover lies beside it on the ground.
+
+**As built** (2026-12-26, `python/palladion/mobject/planes.py`):
+
+- Everything is worked out as the film is compiled, from how the camera first stands, so its `fov`, `lens_shift` and place may be said after these words. The words that go by what is seen are refused once the camera has moved.
+- A plan keeps its coordinates: a group that is put round it takes it to its place. So does what stands `at=` a place.
+- `foot=` is the point of the drawing that touches the ground, `at=` a place of the ground's plan (agreed with `C2-shapes-svg` and `C3`: `P.Ground` becomes one class for these words and for the light on a drawn ground, with `below=` or a painter's `y, horizon=, eye=`).
+- Refused by name, each with what to write instead: a second axis of a card; a plan that tips over; one that is turned and walks aside; a card given its distance after a play that then turns; two feet; every paint but one colour, on a plane (`_NOT_YET`, one table, from which a line goes when the engine draws it).
 
 ## The record
 
