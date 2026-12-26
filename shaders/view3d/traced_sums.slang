@@ -4,17 +4,18 @@
 //
 // By how much: the mean over a pixel's samples has a spread that the samples themselves tell, and what the picture shows of it is a
 // step of codes, found by showing the pixel that much brighter and that much darker, through its look. A place's number is the
-// root of the mean square over its pixels, so that a pixel's few samples are judged with its neighbours'.
+// root of the mean square over its pixels, so that a pixel's few samples are judged with its neighbours'. Samples that lie evenly
+// (even_numbers.slang) are off by less than as many at random: kEven of it.
 //
 // Which places: those that are furthest off, each as many as bring it down to one level, the same for all. The level is as low as a
 // node's samples reach. So a sum's places come to be equally good, and what is still in the dark or behind glass gets what a lit
-// wall no longer needs. No place at once more than it had, since what tells how much it needs is a guess as well; and one goes by
-// the worst of those round it, which may have met what it has not yet.
+// wall no longer needs. No place at once more than it had, since what tells how much it needs is a guess as well; and one gets at
+// least a quarter of what each of those round it does (kRound), which may have met what it has not yet.
 //
 //   csBegin    the sum before, as this node's; and the list of places that get samples
 //   csGroups   how large the dispatches of the paths are
 //   csMeasure  the pieces of a place that has some, added to it; and by how much each is off now
-//   csRound    and those round it; how many places are how far off
+//   csRound    what it goes by, with those round it; how many places are how far off
 //   csLevel    the sum's numbers, and the level for the node after this one
 //
 // The list's order is the card's and changes no byte: a place's samples hang on nothing but its own number, and are added in their order.
@@ -102,6 +103,9 @@ void csGroups() {
     }
 }
 
+static const float kEven = 0.8;  // 0.78 to 0.84 in three scenes, with 350 to 3,000 samples a pixel and held against 20,000
+static const float kRound = 0.5;
+
 float encoded(float light) {
     const float l = saturate(light);
     return l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1.0 / 2.4) - 0.055;
@@ -140,7 +144,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         const float spread = sqrt(max(g.squares[here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
         if (all > 0.0 && spread > all * 1e-5) {
             const float by = spread / all;
-            const float off = 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));
+            const float off = kEven * 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));
             gOff[index] = off * off;
         }
     }
@@ -162,8 +166,8 @@ void csRound(uint3 id : SV_DispatchThreadID) {
     float most = 0.0;
     for (int y = max(here.y - 1, 0); y <= min(here.y + 1, int(places.y) - 1); ++y)
         for (int x = max(here.x - 1, 0); x <= min(here.x + 1, int(places.x) - 1); ++x) most = max(most, g.places[y * places.x + x].off);
-    g.places[at].round = most;
     const float off = g.places[at].off;
+    g.places[at].round = max(off, kRound * most);
     if (off > 1.0 / 32.0) InterlockedAdd(g.work->off[binOf(off)], 1u);
     const uint2 end = min(uint2(here) * 8u + 8u, size()) - uint2(here) * 8u;
     const uint all = g.places[at].samples * end.x * end.y;

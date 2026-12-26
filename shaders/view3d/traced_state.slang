@@ -15,7 +15,7 @@ struct Quarters {
 };
 struct Patch {
     float off;             // by how many codes of 255 a pixel here may be off, the root of the mean square; 0: by none
-    float round;           // the most that it is here and in the eight places round it
+    float round;           // and what it goes by: more, where a place beside it is off by more than twice as much
     uint samples;          // that each of its pixels has
 };
 struct State {
