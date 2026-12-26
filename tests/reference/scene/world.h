@@ -232,6 +232,8 @@ struct SkyPicture {
   Vec seen(const Vec& d) const { return at(d, colors_); }
   Vec lights(const Vec& d) const { return at(d, capped_.empty() ? colors_ : capped_); }  // with its caps filled
   const Vec& mean() const { return mean_; }  // of what it lights with, over all directions
+  /// Of that the means over the half about `up`, over it times the sine of the height, and over the other half.
+  std::array<Vec, 3> halves(const Vec& up) const;
 
  private:
   Vec at(const Vec& d, const std::vector<float>& of) const;
@@ -251,25 +253,39 @@ struct Sky {
     Vec lights(const Vec& d) const { return lit_in(primaries, picture->lights({dot(d, x), dot(d, y), dot(d, z)}) * color); }
   };
   std::vector<Pictured> pictures;
-  Vec less;  // what of the light from each direction goes to the fill, where there are pictures; without them it is off the three
   Vec from(const Vec& d) const {
     Vec out = d.z < 0 ? ground : horizon + (overhead - horizon) * d.z;
     if (pictures.empty()) return out;
     for (const Pictured& p : pictures) out += p.lights(d);
-    return {std::max(out.x - less.x, 0.0), std::max(out.y - less.y, 0.0), std::max(out.z - less.z, 0.0)};
-  }
-  Vec mean() const {
-    Vec out = ((overhead + horizon) * 0.5 + ground) * 0.5;
-    for (const Pictured& p : pictures) out += lit_in(p.primaries, p.picture->mean() * p.color);
     return out;
   }
+  /// The overhead, the horizon and the ground of a sky without pictures that is most like it: with as much light in its upper
+  /// half and as much on a floor under that, and as much in its lower half.
+  std::array<Vec, 3> as_three() const;
 };
 
 struct Fill {
   Vec radiance;
   double reach = 1.2;
   bool whole = false;  // a see-through layer takes its opacity at any distance, as engines did until 2026-12-24
-  Vec lean;  // g t of an automatic fill: at a normal n its radiance is times max(0, 1 + n·lean)
+  /// What the scene's surfaces send on of its light, measured (the definition's "What surfaces send on, measured"): for each
+  /// colour what comes from all round alike, how that grows along x, y and z, and what a hollow lacks of it; of all lights
+  /// together at an instant.
+  using Sent = std::array<std::array<double, 5>, 3>;
+  struct Place {
+    Vec at;
+    double reach = 1;
+    Sent sent{};
+  };
+  std::vector<Place> places;
+  bool some() const { return largest(radiance) > 0 || !places.empty(); }
+  /// The places' numbers at a point, the nearer ones' most.
+  Sent sent(const Vec& at) const;
+  /// What of them comes along the way `to`, to what mirrors.
+  static Vec along(const Sent& sent, const Vec& to);
+  /// What an even surface of the colour `color` gets of both, times 1 / its colour: `open` of even light arrives there, and
+  /// from about `toward`.
+  Vec even(const Sent* sent, double open, const Vec& toward, const Vec& color) const;
 };
 
 struct Camera {
@@ -311,14 +327,8 @@ struct World {
   Fill fill;
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
   std::optional<Sky> sky_mirrored;
+  bool sky_kept_off = true;  // by what stands in its way; else all of it is everywhere
   std::optional<Vec> fill_mirrored;
-  /// What an open mirrored way finds, where that is another sky and fill than those: the whole sky, and nothing of what it sends on, which
-  /// stands for light among matte things.
-  struct Open {
-    Sky sky;
-    Fill fill;
-  };
-  std::optional<Open> open;
   /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
   /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
   /// there is black.
@@ -331,21 +341,6 @@ struct World {
   std::vector<Sky::Pictured> behind;  // what the camera sees in its place, as the scene's light: all of them together
   std::string look = "film";
 };
-
-/// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine. `sends`: the share of
-/// light that the scene's surfaces send on evenly; their area; the middle of the box about them and how far from it they reach.
-struct Surroundings {
-  Vec sends;
-  double area = 0;
-  Vec middle;
-  double reach = 0;
-};
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries = Primaries::Srgb);
-
-/// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
-/// leans, and the whole of it as much less as that is of its light. What is mirrored of the two, where that is other light, loses
-/// and gets the same: what a matte part was given is what is sent on.
-void send_on(Sky& sky, Fill& fill, double share, Primaries primaries = Primaries::Srgb, Sky* sky_mirrored = nullptr, Vec* fill_mirrored = nullptr);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
@@ -508,6 +503,8 @@ class Stage {
     double sky = 1, fill = 1;
   };
   Around around(const Spot& spot, const Vec& way) const;
+  /// What a surface's even part gets of the fill and of what surfaces send on.
+  Vec filled(const Spot& s, std::uint64_t seed) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
   /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does, with the body's place among
   /// the world's bodies; and for the faces of those that are cut.

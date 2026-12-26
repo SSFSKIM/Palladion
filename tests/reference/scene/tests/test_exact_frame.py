@@ -15,7 +15,8 @@ import pytest
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, SoftPicture, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
-from palladion.core.tables import Copies, Table
+from palladion.core.tables import Copies, Lines, Table
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import cos, sin
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -46,7 +47,7 @@ def sheet(key="sheet", **kw):
 def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
     scene.camera.finish = None  # the light itself
-    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies)) else Mobject(c) for c in content))
+    scene.add(*(c if not isinstance(c, (Surface, Light, Camera, Copies, Lines, Table)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
@@ -219,20 +220,32 @@ def test_a_frame_without_3d(tmp_path):
     assert draw(tmp_path, square(), size=WIDE, options=("--leave-out", "overlay"))[0].returncode == 3
 
 
-def test_what_a_sky_sends_on(tmp_path):
-    def room(*options):
-        sky = Light(kind="environment", key="sky")
+def test_a_lid_under_a_sky(tmp_path):
+    def room(casts):
+        sky = Light(kind="environment", key="sky", casts_shadows=casts)
         sky.color, sky.illuminance = (1.0, 1.0, 1.0), 0.4
         lid = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="lid")
-        lid.base_color = (0.0, 0.0, 0.0)
+        lid.base_color, lid.specular = (0.0, 0.0, 0.0), 0.0
         floor = sheet()
         floor.base_color, floor.metalness, floor.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
-        return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined", *options))
+        return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined"))
 
-    for options, share in ((), 0.5), (("--sky-sent-on", "0"), 0.0):
-        _, picture, record = room(*options)
-        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=4e-3) and record["sky_sent_on"] == share
-    assert room("--sky-sent-on", "2")[0].returncode == 2
+    _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
+    assert np.allclose(picture, encoded(0.4), atol=4e-3)
+    _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
+    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured 52" and "sky_sent_on" not in record
+
+
+def test_the_daylight_of_an_automatic_fill(tmp_path):
+    # In the open an even surface has it whole beside its sun: an eighth of what that gives, from all round, in a sky's colour.
+    far = 2.0 / np.pi / 8 * np.array([.70, 1.036, 1.53])
+    for options in ((), ("--light", "all")):
+        _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), options=("--surface", "matte", *options))
+        assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + far)), atol=6e-3)
+    stated = Light(kind="fill", key="fill", color=(1.0, 1.0, 1.0))
+    stated.illuminance = .3
+    _, picture, _ = draw(tmp_path, sheet(), sun(), stated, camera(), options=("--surface", "matte"))
+    assert np.allclose(picture, encoded(.5 * (2.0 / np.pi + .3)), atol=4e-3)
 
 
 def test_a_picture_as_the_sky(tmp_path):
@@ -256,14 +269,14 @@ def test_a_picture_as_the_sky(tmp_path):
         s.base_color = (1.0, 1.0, 1.0)
         return s
 
-    _, lit, _ = scene(floor(), options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    _, lit, _ = scene(floor(), options=("--tolerance", "0.4"))
     # Down to the equator the upper half is even; the row on it goes over into the dark below it, half a row's height each way.
     edge = [min(1, max(0, .5 + a * 8 / np.pi)) for a in (np.arange(4000) + .5) / 4000 * np.pi / 2]
     share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
     assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
     # Of twice as many rows the upper one's middles lie .098 from straight up, within the cap.
     fine = np.repeat(np.repeat(picture, 2, axis=0), 2, axis=1)
-    lit, dim = (scene(floor(), picture=fine, caps=caps, options=("--sky-sent-on", "0", "--tolerance", "0.4"))[1] for caps in ((), [((0, 0, 1), .17, 0.0)]))
+    lit, dim = (scene(floor(), picture=fine, caps=caps, options=("--tolerance", "0.4"))[1] for caps in ((), [((0, 0, 1), .17, 0.0)]))
     assert (dim < lit).all()
 
 
@@ -278,9 +291,13 @@ def test_what_a_surface_mirrors(tmp_path):
         s.base_color, s.emission = (0.0, 0.0, 0.0), (0.25, 0.25, 0.25)
         return s
 
-    for rule, light in ((), 0.0), (("--mirror", "sky"), 0.0), (("--mirror", "neighbours"), 0.25):
+    # What shines sends light on, as the package measured it; along its own way a mirror finds the thing itself.
+    for rule, light in ((), None), (("--mirror", "sky"), None), (("--mirror", "neighbours"), 0.25):
         _, picture, record = draw(tmp_path, floor(), ceiling(), sun(), camera(), options=(*rule, "--surface", "defined"))
-        assert np.allclose(picture, encoded(light) if light else 0, atol=1e-3)
+        if light is None:
+            assert encoded(0.15) < np.mean(picture) < encoded(0.26) and record["mirror"] == "sky" and record["mirror_steps"] == 0
+            continue
+        assert np.allclose(picture, encoded(light), atol=0.01)  # the ceiling's own gloss sends a little on of the light that is measured there
         assert record["mirror"] == (rule[1] if rule else "sky") and record["mirror_steps"] == (light > 0)
     run, _, _ = draw(tmp_path, floor(), sun(), camera(), options=("--mirror-steps", "2"))
     assert run.returncode == 2
@@ -646,7 +663,7 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     table = Table(n)
     for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
         table.constant(name, values, kind)
-    own = tuple(table.read("color", k) for k in range(3))
+    own = tuple(table.cell("color", k) for k in range(3))
     copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
     copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
     run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
@@ -1046,6 +1063,74 @@ def test_a_thread(tmp_path):
         assert np.allclose(seen_at(tmp_path, s, to, lux, at=(0, y)), want * lux, atol=1.5e-3), (y, to)
 
 
+def test_lines_in_space(tmp_path):
+    # Eight pixels by eight over a frame 8 units high, so that a pixel is a unit of the frame, seen from straight above.
+    def table(at, **more):
+        t = Table(len(at))
+        t.constant("at", np.array(at, np.float32), "place")
+        for name, (values, kind) in more.items():
+            t.constant(name, np.array(values), kind)
+        return t
+
+    def picture(node, t, *more, options=(), **said):
+        for name, value in said.items():
+            setattr(node, name, value)
+        c = Camera(key="camera", orthographic=True)
+        c.translation, c.ortho_height, c.exposure = (0, 0, 3), 8.0, math.log2(1 / 1.2)
+        run, seen, record = draw(tmp_path, t, node, c, *more, options=("--tolerance", ".1", *options), size=(8, 8))
+        assert run.returncode == 0, run.stderr
+        assert record["lines"]["seen_by"] == "the eye alone"
+        return seen, record
+
+    def shown(light):
+        return np.where(light > .0031308, encoded(np.maximum(light, 1e-9)), 12.92 * light)
+
+    # A drawing two pixels wide, whose colour goes from red to blue as it is encoded, of which a half is there.
+    t = table([(-4, 0, 0), (4, 0, 0)], tint=([(1, 0, 0), (0, 0, 1)], "color"))
+    seen, _ = picture(Lines(t, place="at", color="tint", cap="butt", domain="display"), t, stroke_width=2.0, stroke_color=(1.0, 1.0, 1.0), trim_end=.5)
+    want = np.zeros((8, 8, 3))
+    for x in range(4):
+        want[3:5, x] = shown(np.mean([srgb_to_linear(np.array([1 - s, 0, s])) for s in (np.arange(400) + .5) / 3200 + x / 8], axis=0))
+    assert np.allclose(seen, want, atol=2e-3)
+    # Light a quarter of a pixel wide, of two lines of one table, one twice as bright; a row that is not there parts the second.
+    t = table([(-4, 1.5, 0), (4, 1.5, 0), (-4, -1.5, 0), (-2, -1.5, 0), (0, -1.5, 0), (2, -1.5, 0), (4, -1.5, 0)],
+              line=([0, 0, 1, 1, 1, 1, 1], "whole"), much=([1, 1, 2, 2, 2, 2, 2], "number"), there=([1, 1, 1, 1, 0, 1, 1], "number"))
+    seen, record = picture(Lines(t, place="at", line="line", light="much", shown="there", cap="butt"), t, stroke_width=.25, emission=(.8, .4, .2))
+    want = np.zeros((8, 8, 3))
+    want[2, :], want[5, [0, 1, 6, 7]] = encoded(np.array([.2, .1, .05])), encoded(np.array([.4, .2, .1]))
+    assert np.allclose(seen, want, atol=2e-3) and record["lines"]["curves"] == 3
+    # Dots three pixels across in their own space, whose node is half as large; behind one is a wall, before the other another.
+    t = table([(-4, 0, 0), (4, 0, 0)])
+    near = Surface(positions=[(0, -9, 1), (9, -9, 1), (9, 9, 1), (0, 9, 1)], indices=SHEET["indices"], key="near")
+    near.base_color = (0.0, 0.0, 0.0)
+    seen, _ = picture(Lines(t, place="at", dots=True, width_in="space"), t, near, stroke_width=6.0, emission=(.5, .5, .5), scale=(.5, .5, .5))
+    light = np.zeros((8, 8))
+    inside = (np.arange(1600) + .5) / 200 - 4
+    disc = np.hypot(inside[None, :] + 2, inside[:, None]) < 1.5
+    light = np.where(disc, 1.0, 0).reshape(8, 200, 8, 200).mean((1, 3))
+    assert np.allclose(seen, shown(.5 * light)[..., None], atol=8e-3)
+
+    # What a surface mirrors of a line no page defines yet.
+    node = Lines(table([(-4, 0, 0), (4, 0, 0)]), place="at")
+    node.stroke_width, node.emission = 1.0, (1.0, 1.0, 1.0)
+    run, _, _ = draw(tmp_path, node, camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-line" in run.stderr
+    assert draw(tmp_path, node.copy(), camera(), options=("--mirror", "neighbours", "--leave-out", "mirrored-line"))[2]["left_out"]["mirrored-line"]
+
+    # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
+    def moving(blur, smear):
+        t = Table(2, step=FLICKS_PER_SECOND // 60)
+        t.sampled("at", 3, "place")
+        t.sample({"at": np.array([[(-9, -2, 0), (9, -2, 0)], [(-9, 2, 0), (9, 2, 0)]], np.float32)}, count=2)
+        return picture(Lines(t, place="at", most_smear=smear), t, stroke_width=1.0, emission=(.5, .5, .5), motion_blur=blur,
+                       options=("--shutter", "exact", "--instants", "256", "--angle", "360"))[0][:, 4, 0]
+
+    rows = np.abs((np.arange(1600) + .5) / 200 - 4)
+    for blur, smear, way in ((1.0, 0.0, 4), (.5, 0.0, 2), (1.0, 2.0, 2), (.5, 1.0, 1), (0.0, 0.0, 0)):
+        share = np.clip((way / 2 + .5 - rows) / max(way, 1e-9), 0, min(1, 1 / max(way, 1e-9)))
+        assert np.allclose(moving(blur, smear), shown(.5 * share.reshape(8, 200).mean(1)), atol=8e-3), (blur, smear)
+
+
 def test_the_finish(tmp_path):
     # An even sheet: twice the light, and more contrast about a middle grey. What is fixed to the frame lies over it as it is.
     import palladion as P
@@ -1076,6 +1161,8 @@ def test_the_finish(tmp_path):
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
     assert record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
+    assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"

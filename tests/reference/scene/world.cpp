@@ -24,35 +24,6 @@ double Lamp::cone(const Vec& at) const {
   return t * t * (3 - 2 * t);
 }
 
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries) {
-  Vec falls, way;
-  double weights = 0;
-  // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
-  // the surfaces, and from twice as far as they reach what a thing at their middle gets.
-  const auto lands = [&](const Lamp& l) {
-    const Vec to = scene.middle - l.middle;
-    const bool ball = l.kind == Lamp::Kind::Ball;
-    // Of a ball's lumens so much leaves its cone.
-    const double d = length(to), leaves = ball ? (2 - std::cos(l.angle / 2) - std::cos((1 - l.softness) * l.angle / 2)) / 4 : 1, all = leaves / scene.area;
-    if (d <= scene.reach) return all;
-    const double cos = dot(l.way, to) / d, far = ball ? std::min(1 / scene.area, l.cone(scene.middle) / (16 * kPi * d * d)) : std::min(all, (l.two_sided ? std::fabs(cos) / 2 : std::max(cos, 0.0)) / (4 * kPi * d * d));
-    return d >= 2 * scene.reach ? far : all + (far - all) * (d / scene.reach - 1);
-  };
-  for (const Lamp& l : lamps) {
-    const double falls_here = l.diffuse * (l.kind == Lamp::Kind::Sun ? l.lux / 4 : scene.area > 0 ? l.lumens * lands(l) : 0);
-    if (!(falls_here > 0)) continue;
-    const double w = luminance(l.color, primaries) * falls_here;
-    falls += l.color * falls_here;
-    weights += w;
-    if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
-    else if (l.kind == Lamp::Kind::Panel && !l.two_sided) way += l.way * w;
-  }
-  const Vec sent = falls * scene.sends;
-  const double own = luminance(sent, primaries);
-  const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
-  return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
-}
-
 SkyPicture::SkyPicture(std::uint32_t width, std::uint32_t height, std::vector<float> colors, const std::vector<Cap>& caps) : width_(width), height_(height), colors_(std::move(colors)) {
   if (!width || !height || colors_.size() != std::size_t(width) * height * 3) throw std::runtime_error("a picture of the sky that lacks some");
   if (!caps.empty()) {
@@ -116,19 +87,82 @@ Vec SkyPicture::at(const Vec& d, const std::vector<float>& of) const {
   return (texel(a, b) * (1 - p) + texel(a + 1, b) * p) * (1 - q) + (texel(a, b + 1) * (1 - p) + texel(a + 1, b + 1) * p) * q;
 }
 
-void send_on(Sky& sky, Fill& fill, double share, Primaries primaries, Sky* sky_mirrored, Vec* fill_mirrored) {
-  const Vec sent = sky.mean() * share;
-  for (Sky* one : {&sky, sky_mirrored})
-    if (one && !one->pictures.empty()) one->less += sent;
-    else
-    for (Vec* part : one ? std::initializer_list<Vec*>{&one->overhead, &one->horizon, &one->ground} : std::initializer_list<Vec*>{}) {
-      const Vec less = *part - sent;
-      *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
+std::array<Vec, 3> SkyPicture::halves(const Vec& up) const {
+  // By places no wider than its texels: each stands for as much round itself as a texel's own light does.
+  const std::uint32_t across = (1023 + width_) / width_, down = (511 + height_) / height_, wide = width_ * across, high = height_ * down;
+  const std::vector<float>& of = capped_.empty() ? colors_ : capped_;
+  std::array<Vec, 3> out{};
+  std::array<double, 2> all{};
+  std::vector<std::array<double, 2>> round(wide);
+  for (std::uint32_t x = 0; x < wide; ++x) round[x] = {std::sin(2 * kPi * ((x + 0.5) / wide - 0.5)), std::cos(2 * kPi * ((x + 0.5) / wide - 0.5))};
+  for (std::uint32_t y = 0; y < high; ++y) {
+    const double v = kPi * (y + 0.5) / high, solid = std::cos(kPi * y / high) - std::cos(kPi * (y + 1) / high), flat = std::sin(v), z = std::cos(v);
+    for (std::uint32_t x = 0; x < wide; ++x) {
+      const Vec d{flat * round[x][0], flat * round[x][1], z};
+      const float* t = across * down == 1 ? &of[(std::size_t(y) * width_ + x) * 3] : nullptr;
+      const Vec light = t ? Vec{t[0], t[1], t[2]} : at(d, of);
+      const double u = dot(d, up);
+      if (u > 0) out[0] += light * solid, out[1] += light * (solid * u), all[0] += solid;
+      else out[2] += light * solid, all[1] += solid;
     }
-  if (fill_mirrored) *fill_mirrored += sent;
-  const double own = luminance(fill.radiance, primaries);
-  fill.radiance += sent;
-  if (const double all = luminance(fill.radiance, primaries); all > 0) fill.lean = fill.lean * (own / all);
+  }
+  return {out[0] / all[0], out[1] / all[0], out[2] / all[1]};
+}
+
+std::array<Vec, 3> Sky::as_three() const {
+  std::array<Vec, 3> out{overhead, horizon, ground};
+  if (pictures.empty()) return out;
+  Vec mean, floor, below;  // of the upper half its mean, and that by the height's sine; of the lower half its mean
+  for (const Pictured& p : pictures) {
+    const auto [upper, by_sine, lower] = p.picture->halves({p.x.z, p.y.z, p.z.z});
+    const auto of = [&](const Vec& c) { return lit_in(p.primaries, c * p.color); };
+    mean += of(upper), floor += of(by_sine), below += of(lower);
+  }
+  const auto fit = [&](double Vec::* c) {
+    const double m = mean.*c, f = floor.*c, level = std::clamp(4 * m - 6 * f, 0.0, std::max(2 * m, 0.0));
+    out[0].*c += 2 * m - level, out[1].*c += level, out[2].*c += below.*c;
+  };
+  fit(&Vec::x), fit(&Vec::y), fit(&Vec::z);
+  return out;
+}
+
+Fill::Sent Fill::sent(const Vec& at) const {
+  Sent out{};
+  double all = 0;
+  // Each reaches 4.5 times its reach; where none does, all of them count.
+  for (const bool far : {false, true}) {
+    for (const Place& p : places) {
+      const double nearness = 1 / std::pow(4.5 * p.reach, 2), off = nearness * dot(at - p.at, at - p.at);
+      const double v = nearness * (far ? std::pow(1 + off, -4) : std::pow(std::max(1 - off, 0.0), 3));
+      all += v;
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t k = 0; k < 5; ++k) out[c][k] += v * p.sent[c][k];
+    }
+    if (all > 0) break;
+  }
+  if (all > 0)
+    for (auto& c : out)
+      for (double& x : c) x /= all;
+  return out;
+}
+
+Vec Fill::along(const Sent& sent, const Vec& to) {
+  const auto one = [&](std::size_t c) { return std::max(sent[c][0] + sent[c][1] * to.x + sent[c][2] * to.y + sent[c][3] * to.z, 0.3 * sent[c][0]); };
+  return {one(0), one(1), one(2)};
+}
+
+Vec Fill::even(const Sent* sent, double open, const Vec& toward, const Vec& color) const {
+  const auto one = [&](std::size_t c, double stated, double color) {
+    // What stands near is of the same colour and sends light on too, over and over.
+    const double lifted = 1 / (1 - 0.9 * std::clamp(color, 0.0, 1.0) * (1 - open)), keeps = open * lifted;
+    double out = stated * keeps;
+    if (sent) {
+      const auto& [all, x, y, z, lacks] = (*sent)[c];
+      out += std::min(open / 0.1, 1.0) * std::max(all + lifted * (x * toward.x + y * toward.y + z * toward.z) - (1 - keeps) * lacks, 0.1 * keeps * all);
+    }
+    return out;
+  };
+  return {one(0, radiance.x, color.x), one(1, radiance.y, color.y), one(2, radiance.z, color.z)};
 }
 
 namespace {
@@ -406,7 +440,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   if (world_.fill_mirrored && !world_.sky_mirrored) world_.sky_mirrored = world_.sky;
   for (const Sky* s : {&world_.sky, world_.sky_mirrored ? &*world_.sky_mirrored : nullptr})
     if (s && (!s->pictures.empty() || largest(s->overhead) > 0 || largest(s->horizon) > 0 || largest(s->ground) > 0)) skylit_ = true;
-  filled_ = largest(world_.fill.radiance) > 0 || (world_.fill_mirrored && largest(*world_.fill_mirrored) > 0);
+  filled_ = world_.fill.some() || (world_.fill_mirrored && largest(*world_.fill_mirrored) > 0);
   layered_ = std::any_of(world_.bodies.begin(), world_.bodies.end(), [](const Body& b) { return b.display_referred; }) ||
              std::any_of(world_.cards.begin(), world_.cards.end(), [](const Card& c) { return c.display_referred; }) ||
              std::any_of(world_.air.begin(), world_.air.end(), [](const Density& d) { return d.display_referred; }) ||
@@ -698,6 +732,7 @@ struct Stage::Spot {
   std::array<double, 2> place{};  // a formula's parameters
   Vec color, emission;
   Vec beneath{1, 1, 1};  // what all that mirrors leaves to the matte part, and
+  Vec sends;           // the colour by which what stands near it sends light on
   Vec own_matte;       // that part's own colour: `matte` is the two together
   /// Of a body that light goes into; `sent` is what of it comes to the viewer, beside what is matte.
   struct Inside {
@@ -941,13 +976,13 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   thin.clear();
   // Past the fill's reach it matters only whether anything stands there, and that only for the sky.
   const double own = far_side(s, way);
-  walk({s.start(way), way}, skylit_ ? nearest : reach, [&](const Meeting& m, double& r) {
+  walk({s.start(way), way}, skylit_ && world_.sky_kept_off ? nearest : reach, [&](const Meeting& m, double& r) {
     const Body& b = world_.bodies[m.body];
     if (m.body == s.body && m.at <= own) return;
-    if (b.display_referred || own_grain(s, way, m)) return;
+    if (b.display_referred || !b.casts_shadows || own_grain(s, way, m)) return;
     const double o = opacity(b, m);
     if (o >= 1) nearest = std::min(nearest, m.at), r = filled_ ? std::min(m.at, reach) : 0;
-    else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
+    else if (o > 0) thin.push_back({m.at, o});
   });
   Around out;
   std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
@@ -963,7 +998,42 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   out.fill += gives(nearest) * through;
   out.sky = nearest < 1e299 ? 0 : 1;
   for (const auto& t : thin) out.sky *= 1 - t.second;
+  if (!world_.sky_kept_off) out.sky = 1;
   return out;
+}
+
+Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
+  const Fill& fill = world_.fill;
+  if (world_.all_light || s.round() || !(largest(s.matte) > 0) || !fill.some()) return {};
+  std::optional<Fill::Sent> sent;
+  if (!fill.places.empty()) sent = fill.sent(s.at);
+  // The answer is no sum over directions but follows from two of them: how much of even light arrives, and from where. From a few
+  // directions it is wrong in the mean too, so what twice as many change is added, by a number of doublings that is drawn by
+  // lot, and as many times as it is seldom drawn: in the mean that is the answer of directions without end.
+  struct Sums {
+    double open = 0, ways = 0;
+    Vec lost;
+  };
+  const auto asked = [&](std::uint32_t pair, std::uint32_t from, std::uint32_t to, std::uint32_t of) {
+    Sums out;
+    for (std::uint32_t j = from; j < to; ++j) {
+      const Vec l = s.toward_dull(Point(seed, 0).pair(pair, j, of));
+      const double gives = around(s, s.way(l)).fill;
+      out.open += gives, out.lost += s.frame.out(l) * (1 - gives), out.ways += 1;
+    }
+    return out;
+  };
+  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
+  constexpr std::uint32_t kFew = 4, kMost = 16;  // of half a million no more is asked
+  const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
+  std::uint32_t times = 0;
+  double often = 1 - on, below = often;  // of this many doublings, and of so many or fewer
+  while (lot >= below && times < kMost) ++times, often *= on, below += often;
+  if (times == kMost) often /= 1 - on;  // it stands for all that are more
+  const std::uint32_t half = kFew << times;
+  const Sums first = asked(2, 0, half, 2 * half), second = asked(2, half, 2 * half, 2 * half);
+  const Sums both{first.open + second.open, first.ways + second.ways, first.lost + second.lost};
+  return answer(asked(1, 0, kFew, kFew)) + (answer(both) - (answer(first) + answer(second)) / 2) / often;
 }
 
 namespace {
@@ -1438,6 +1508,10 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
   }
 }
 
+namespace {
+std::uint64_t bits_of(const Pair& p) { return std::bit_cast<std::uint64_t>(p.a) ^ std::rotl(std::bit_cast<std::uint64_t>(p.b), 32); }
+}  // namespace
+
 Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
   Vec out;
   if (s.alone) return out;
@@ -1458,8 +1532,11 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
-  const double leans = std::max(0.0, 1 + dot(s.frame.z, world_.fill.lean));
-  const Vec fill = world_.fill.radiance * leans, fill_mirrored = world_.fill_mirrored ? *world_.fill_mirrored * leans : fill;
+  // Of the fill and of what surfaces send on the even part's answer is found by itself.
+  const Vec fill = world_.fill.radiance, fill_mirrored = world_.fill_mirrored ? *world_.fill_mirrored : fill;
+  std::optional<Fill::Sent> sent_there;
+  if (!all && !world_.fill.places.empty()) sent_there = world_.fill.sent(s.at);
+  if (filled_ && !all) out += s.matte * filled(s, mix(bits_of(point.pair(even_pair)))) * s.shaded;
   const Sky& sky_mirrored = world_.sky_mirrored ? *world_.sky_mirrored : world_.sky;
   const bool odd = s.odd();
   if (others && !glowing_.empty()) {
@@ -1475,9 +1552,10 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   const auto arrives = [&](const Vec& l, double density, const Vec& gloss, std::uint32_t pair, std::uint32_t j, std::uint32_t of) {
     if (all) return gathered(s, l, density, gloss, point.part(j, of), own(pair)) * s.shaded;
     const Around a = around(s, s.way(l));
-    const Vec out = s.frame.out(l), even = world_.sky.from(out) * a.sky + fill * a.fill;
-    if (!world_.sky_mirrored) return even * s.shaded;
-    return (even + (sky_mirrored.from(out) * a.sky + fill_mirrored * a.fill - even) * gloss) * s.shaded;
+    const Vec out = s.frame.out(l), sent = sent_there ? Fill::along(*sent_there, out) : Vec{};
+    const Vec even = world_.sky.from(out) * a.sky + (s.round() ? (fill + sent) * a.fill : Vec{});
+    if (!world_.sky_mirrored && !filled_) return even * s.shaded;
+    return (even + (sky_mirrored.from(out) * a.sky + (fill_mirrored + sent) * a.fill - even) * gloss) * s.shaded;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const Vec one{1, 1, 1};
@@ -1487,7 +1565,6 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     Vec met;
     const Vec through = neighbours(s, l, density, point.part(j, of), own(pair), steps - 1, met);
     const Vec out = s.frame.out(l);
-    if (world_.open) return (met + (world_.open->sky.from(out) + world_.open->fill.radiance * std::max(0.0, 1 + dot(s.frame.z, world_.open->fill.lean))) * through) * s.shaded;
     return (met + (sky_mirrored.from(out) + fill_mirrored) * through) * s.shaded;
   };
   Vec before, before_mirrored;
@@ -1856,7 +1933,7 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness, const
   const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
   s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};
   if (world_.surfaces == Surfaces::Matte) metalness = 0, s.beneath = one, s.bounce = {};
-  s.own_matte = s.color * (1 - metalness), s.matte = s.own_matte * s.beneath;
+  s.sends = s.own_matte = s.color * (1 - metalness), s.matte = s.own_matte * s.beneath;
   if (world_.surfaces == Surfaces::Mirror) s.matte = {}, s.f0 = s.bounce = one, s.f90 = 1;
 }
 
@@ -2136,14 +2213,18 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   struct Sums {
     std::vector<std::array<double, 3>> lamps;  // what arrives on the side that is asked for, that with nothing in the way, and what lands on the surface
     Vec highlight, around, bare;
+    double open = 0;  // to even light, and what of it is kept off, by its ways
+    Vec lost;
     double ways = 0;
     void add(const Sums& s) {
       for (std::size_t k = 0; k < lamps.size(); ++k)
         for (std::size_t i = 0; i < 3; ++i) lamps[k][i] += s.lamps[k][i];
-      highlight += s.highlight, around += s.around, bare += s.bare, ways += s.ways;
+      highlight += s.highlight, around += s.around, bare += s.bare, open += s.open, lost += s.lost, ways += s.ways;
     }
   };
-  const Vec fill = world_.all_light ? Vec{} : world_.fill.radiance * std::max(0.0, 1 + dot(n, world_.fill.lean));
+  std::optional<Fill::Sent> sent;
+  if (!world_.fill.places.empty()) sent = world_.fill.sent(front.at);
+  const Vec sends = lit_in(world_.primaries, body.color);
   const auto answer = [&](const Sums& s) {
     Arriving a;
     Vec rest, unshaded;
@@ -2162,8 +2243,10 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
       a.lamps[i] = {s.lamps[k][1] > 0 ? s.lamps[k][0] / s.lamps[k][1] : 0, lamps[k].facing, written(lamps[k].color * (lamps[k].falls / kPi)), lamps[k].middle};
     }
     a.together = strongest > 0 ? together / strongest : 0, a.shine = brightest > 0 ? y(s.highlight) / s.ways / brightest : 0;
-    a.open = y(s.bare) > 0 ? y(s.around) / y(s.bare) : 1;
-    a.around = written(s.around / s.ways), a.rest = written(rest), a.unshaded = written(unshaded), a.highlight = written(s.highlight / s.ways);
+    const auto even = [&](double open, const Vec& toward) { return filled_ && !world_.all_light ? world_.fill.even(sent ? &*sent : nullptr, open, toward, sends) : Vec{}; };
+    const Vec around = s.around / s.ways + even(s.open / s.ways, n - s.lost * (1.5 / s.ways)), bare = s.bare / s.ways + even(1, n);
+    a.open = y(bare) > 0 ? y(around) / y(bare) : 1;
+    a.around = written(around), a.rest = written(rest), a.unshaded = written(unshaded), a.highlight = written(s.highlight / s.ways);
     return body.written->shown(t, a);
   };
   // The answer is no sum, so the light is asked for until what is known of it by quarters gives the same: what they differ by is
@@ -2200,7 +2283,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
           const Vec l = front.toward_dull(point.pair(pair++, j, many)), to = front.frame.out(l);
           const Around a = around(front, front.way(l));
           const Vec sky = world_.sky.from(to);
-          s.bare += sky + fill, s.around += sky * a.sky + fill * a.fill;
+          s.bare += sky, s.around += sky * a.sky, s.open += a.fill, s.lost += to * (1 - a.fill);
         }
         s.ways += 1;
       }
@@ -2295,8 +2378,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   if (!world_.air.empty()) air.emplace(world_.air, ray, layers != nullptr);
   struct Share {
     std::size_t stretches;  // before it
-    Vec share;
-    double whole;  // without the written lights before it
+    Vec share, whole;  // whole: without the written lights before it
   };
   thread_local std::vector<Share> shares;
   thread_local std::vector<Layer> own;
@@ -2304,22 +2386,18 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   thread_local std::vector<Vec> wider;  // of `own`: by how much more of the place it was sent than it covers
   shares.clear(), own.clear(), lit.clear(), wider.clear();
   Vec glare;  // of the picture, by written lights
-  /// What the air and the shown lines before it that add to it (`dims`: what these leave) leave of a surface at `at` that has the
-  /// share `of` of the picture.
-  const auto leaves = [&](double at, double of, const Vec& dims, bool in_air = true) {
-    if ((!air || !in_air) && dims == one) return one * of;
-    Vec by;
-    if (air && in_air) air->to(at), by = air->glare();
-    if (dims != one) by = one - (one - by) * dims;
-    const Vec rest = (one - by) * of;
+  /// What the air leaves of what stands at `at` and has the share `of` of the picture.
+  const auto leaves = [&](double at, const Vec& of) {
+    if (!air) return of;
+    air->to(at);
+    const Vec by = air->glare(), rest = (one - by) * of;
     out.display += by * of, glare += by * of;
-    if (!air || !in_air) return rest;
     shares.push_back({air->stretches().size(), rest, of});
     return rest * air->through();
   };
   const auto put = [&](double at, const Vec& shown, const Vec& veil, const Vec& light) { own.push_back({at, at, shown, veil, 0}), lit.push_back(light); };
-  const auto surface = [&](const Met& m, Spot& s, bool display, double of, const Vec& dims) {
-    const Vec share = leaves(cam.near + m.at, of, dims);
+  const auto surface = [&](const Met& m, Spot& s, bool display, const Vec& of) {
+    const Vec share = leaves(cam.near + m.at, of);
     if (display) out.display += s.color * share, put(cam.near + m.at, s.color * share, share, {});
     else {
       out.scene += share;
@@ -2328,8 +2406,8 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       pair += 4 + std::uint32_t(world_.lamps.size());
     }
   };
-  const auto beyond_all = [&](double of, const Vec& dims) {
-    const Vec share = leaves(cam.far, of, dims);
+  const auto beyond_all = [&](const Vec& of) {
+    const Vec share = leaves(cam.far, of);
     if (world_.behind.empty()) out.display += world_.background * share;
     else {
       Vec light;
@@ -2350,11 +2428,11 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       bool display;
       Spot s;
       if (!shown(m, seen, v, eye, s, opacity, display)) continue;
-      surface(m, s, display, left * opacity, one);
+      surface(m, s, display, one * (left * opacity));
       left *= 1 - opacity;
       if (left <= 0) break;
     }
-    if (left > 0) beyond_all(left, one);
+    if (left > 0) beyond_all(one * left);
   } else {
     // What the place shows, the nearest first, each with its share of the picture: first without the lines.
     struct Part {
@@ -2363,18 +2441,14 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       std::size_t spot = 0;
       double of = 0;
       bool display = false;
-      Vec dims{1, 1, 1};
+      Vec dims{1, 1, 1};  // what the shown lines before it that add leave of it
+      Vec takes;          // of such a line: its share, by channel. To add as Screen does is to cover by so much, in white.
       double wider = 0;  // the share of the picture by which its light was sent beyond `of`; or all of it, of light that is added
       double first = 0;  // `of` a surface before any line is laid
     };
-    struct Screened {
-      double at;
-      Vec all;
-    };
-    thread_local std::vector<Screened> screened;  // what shown lines that add to it take of the picture
     thread_local std::vector<Part> parts;
     thread_local std::vector<Spot> spots;
-    parts.clear(), spots.clear(), screened.clear();
+    parts.clear(), spots.clear();
     for (const Met& m : met) {
       double opacity;
       bool display;
@@ -2412,37 +2486,46 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
           const bool adds = parts[k].strip && !world_.lines[parts[k].strip->line].covers;
           parts[k].of *= leaves_, parts[k].wider *= adds ? 1 - strip.opacity * strip.thin : leaves_;
         }
-        for (Screened& s : screened) s.all = s.all * (1 - strip.opacity * strip.thin);
         const double wider = behind > 0 ? strip.opacity * (1 - strip.thin) * open * (behind_shown / behind) : 0;
         parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = much, .display = line.display_referred, .wider = wider});
+        // All of them together are the picture: what the others leave is of the lines that add, each by what it had.
+        Vec had, left_over = one;
+        for (const Part& p : parts) had += p.takes, left_over = left_over - p.dims * p.of;
+        if (had != Vec{})
+          for (Part& p : parts)
+            for (double Vec::* const c : {&Vec::x, &Vec::y, &Vec::z})
+              if (had.*c > 0) p.takes.*c *= std::max(0.0, left_over.*c) / had.*c;
       } else if (line.display_referred) {
         // As `Screen` adds: what it gives, and of what is behind it one less that.
         const Vec gives = held(strip.color) * (strip.opacity * strip.thin), past = behind > 0 ? gives * std::min(1.0, open / behind) : Vec{}, over = open > behind && before > 0 ? gives * ((open - behind) / before) : Vec{};
-        for (std::size_t k = 0; k < parts.size(); ++k) parts[k].dims = parts[k].dims * (one - (k < place ? over : past));
-        screened.push_back({strip.at, past * behind + over * before});
+        Vec takes;
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+          const Vec by = k < place ? over : past;
+          takes += (parts[k].dims * parts[k].of + parts[k].takes) * by;
+          parts[k].dims = parts[k].dims * (one - by), parts[k].takes = parts[k].takes * (one - by);
+        }
+        parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .display = true, .takes = takes});
       } else parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = 0, .wider = much});
     }
-    if (layers)
-      for (const Screened& s : screened) layers->push_back({s.at, s.at, s.all, s.all, 0, true, true});
     for (const Part& p : parts) {
       if (p.met) {
-        surface(*p.met, spots[p.spot], p.display, p.of, p.dims);
+        surface(*p.met, spots[p.spot], p.display, p.dims * p.of);
         continue;
       }
       if (!p.strip) {
-        if (p.of > 0) beyond_all(p.of, p.dims);
+        if (p.of > 0) beyond_all(p.dims * p.of);
         continue;
       }
       const Strip& strip = *p.strip;
       const Line& line = world_.lines[strip.line];
       if (line.display_referred) {
-        const Vec share = leaves(strip.at, p.of, p.dims, false), color = held(strip.color);
+        const Vec share = leaves(strip.at, line.covers ? p.dims * p.of : p.takes), color = line.covers ? held(strip.color) : one;
         out.display += color * share, put(strip.at, color * share, share, {});
         continue;
       }
       const Vec gives = lit_in(world_.primaries, strip.color);
       if (line.covers) {
-        const Vec share = leaves(strip.at, p.of, p.dims), light = gives * share;
+        const Vec share = leaves(strip.at, p.dims * p.of), light = gives * share;
         out.scene += share, out.radiance += light, out.light += light * cam.exposure(), put(strip.at, {}, {}, light * cam.exposure());
         // Its light was sent by as much of the place as it would have were it as wide as it is drawn.
         if (p.wider > 0) wider.resize(own.size()), wider.back() = share * (p.wider / p.of), out.air = true;
@@ -2457,8 +2540,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   const std::size_t of_surfaces = own.size();
   if (air) {
     out.air = true;
-    Vec beyond;  // the shares of all that is seen through a stretch
-    double whole = 0;
+    Vec beyond, whole;  // the shares of all that is seen through a stretch
     std::size_t next = shares.size();
     struct Spreading {
       std::size_t stretch;
