@@ -17,7 +17,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 
-from .charts import MAPS, PI, Projection, held, least, most, where
+from .charts import MAPS, OURS, PI, Projection, held, least, most, where
 
 #: The least a sheet is bent: a radius of 20,000 Earths, which no frame shows as other than flat.
 FLAT = 5e-5
@@ -51,9 +51,6 @@ def known(said) -> str:
         raise ValueError(f"projection={said!r}: " + (f"did you mean {' or '.join(map(repr, near))}? " if near else "") +
                          f"There are 'globe', {', '.join(map(repr, OURS))}, and your own, P.Projection(formula)")
     return k
-
-
-OURS = tuple(MAPS)  # by the names they have in a script
 
 
 def is_about(name: str) -> bool:
@@ -309,7 +306,7 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
     else:
         x, lat = x0, lat0 = held(want[0], -3.0, 3.0), held(want[1], -1.3, 1.3)
         for name, w in shares.items():
-            if MAPS[name].start is not None:
+            if name not in OURS:
                 p, q = MAPS[name].begin(*want)
                 x, lat = x + w * (p - x0), lat + w * (q - lat0)
         for _ in range(6):
@@ -326,7 +323,8 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
     c = np.cos(lat)
     lon = held(x, -PI, PI) + cut
     return (tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat))),
-            (held(x, -4, 4), lat, where(there, 1.0, 0.0), step))
+            # Far from the sheet it is nowhere: the edge's points lie evenly then (`outline.sea_formula`).
+            tuple(where(found > .3, a, b) for a, b in ((0.0, held(x, -4, 4)), (0.0, lat))) + (where(there, 1.0, 0.0), where(found > .3, 1.0, step)))
 
 
 def placed(v: View, lon, lat):

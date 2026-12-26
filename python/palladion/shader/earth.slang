@@ -94,18 +94,24 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
     const float2 ends = charts_ends(v.shares, v.more);
     const float e = 2e-3;
     float2 g = rounds < 8 ? from : charts_start(v.shares, v.more, want);
-    float most = 0.5;
-    for (int i = 0; i < clamp(rounds, 1, 8); ++i) {
+    float2 best = g;
+    float most = 0.5, missed = 1e30;
+    const int steps = clamp(rounds, 1, 8);
+    for (int i = 0; i <= steps; ++i) {
         const float s = g.y > 0.0 ? -e : e;
         const float2 here = chart(v, g), off = want - here;
-        if (dot(off, off) < 1e-13) break;
+        if (dot(off, off) < missed) {
+            missed = dot(off, off);
+            best = g;
+        }
+        if (i == steps || missed < 1e-13) break;
         const float2 ex = (chart(v, g + float2(e, 0.0)) - here) / e, ey = (chart(v, g + float2(0.0, s)) - here) / s;
         const float d = ex.x * ey.y - ey.x * ex.y, by = 1.0 / (abs(d) > 1e-4 ? d : 1e-4);
-        if (i > 3) most *= 0.4;
+        if (i > 3) most *= 0.6;
         g.x = held(g.x + held((off.x * ey.y - off.y * ey.x) * by, -1.0, 1.0), -kPi, kPi);
         g.y = held(g.y + held((off.y * ex.x - off.x * ex.y) * by, -most, most), ends.x, ends.y);
     }
-    return g;
+    return best;
 }
 
 // A place and what a pixel covers there: the longer way across it and the shorter one, in radians of longitude and latitude.

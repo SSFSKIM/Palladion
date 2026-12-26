@@ -126,8 +126,9 @@ OWN, TRUE = 1.4, 4.0
 
 
 def keeps_shape(name: str) -> bool:
-    """Whether a map stays itself however near one comes. One about a point does: what it says is how far a place is from there."""
-    return name in ("globe", "mercator") or pr.is_about(name)
+    """Whether a map stays itself however near one comes. One about a point does: what it says is how far a place is from there;
+    and one of an author's own, which may be made for the part that is looked at, as a cone is."""
+    return name in ("globe", "mercator") or name not in pr.OURS or pr.is_about(name)
 
 
 def own_share(size, whole: float, frame: tuple):

@@ -100,10 +100,11 @@ class Projection:
         if self.about:
             c = np.linspace(0, self.ends[1], 721)
             r = self.at(c)
-            one, near = (float(self.at(v)) / v for v in (1e-4, 1e-2))
-            if abs(r[0]) > 1e-9 or not np.isfinite([one, near]).all() or not .5 < near / one < 2 or one < 0:
+            some = min(1e-2, self.ends[1])
+            one, near = (float(self.at(v)) / v for v in (some / 100, some))
+            if abs(r[0]) > 1e-9 or not np.isfinite([one, near]).all() or one <= 0 or not .5 < near / one < 2:
                 raise ValueError(f"P.Projection(distance=...): the distance is 0 in the middle and grows evenly from there, as `c` does, and this one is {r[0]:g} there, "
-                                 f"{self.at(1e-2):.3g} at .01 and {self.at(1e-4):.3g} at .0001")
+                                 f"{near * some:.3g} at {some:g} and {one * some / 100:.3g} at {some / 100:g}")
             self._scale = 1 / one
             r = r / one
             if not np.isfinite(r).all() or r.max() > 20:
@@ -190,21 +191,45 @@ class Projection:
 
     @functools.cached_property
     def start(self) -> tuple | None:
-        """What the shader's way back from a point of the sheet to its place starts from (`chart` in earth.slang): None, the point itself, where eight steps lead to the
-        place from there; else a polynomial of the fifth degree, for instance of a cone laid flat: the sheet's box and what each of `_powers` counts."""
+        """About where the place of a point of the sheet is, for the way back to it (`place` in earth.slang) to start from: the sheet's box, and what each of `_powers`
+        counts in a polynomial of the fifth degree. None for those of ours where the way leads there from the point itself."""
+        if self.about or self.name in OURS and self.name != "mercator":
+            return None
         lo, hi = self.ends
         x, y = np.meshgrid(np.linspace(-PI, PI, 61) * .999, lo + (hi - lo) * np.linspace(.005, .995, 61))
-        a, b = self(x, y)
-        if self._missed(a, b, held(a, -3.0, 3.0), held(b, -1.3, 1.3)) < 2e-3:
-            return None
-        box = self.box
-        p = _powers(*_in(box, a, b)).reshape(-1, 21)
-        w = np.sqrt(np.cos(y) + .02).reshape(-1, 1)
-        c = np.linalg.lstsq(p * w, np.c_[x.ravel(), y.ravel()] * w, rcond=None)[0].round(9)
-        if self._missed(a, b, *(held(v.reshape(x.shape), *e) for v, e in zip((p @ c).T, ((-3.1, 3.1), (.97 * lo, .97 * hi))))) > 2e-3:
-            raise ValueError(f"{self!r}: a picture or numbers under its borders, and relief=, need the way back from a point of the map to its place, and eight steps don't find it everywhere. "
-                             "The map is drawn without them, or with latitudes= nearer to its middle")
-        return box, c
+        p, w = _powers(*_in(self.box, *self(x, y))).reshape(-1, 21), np.sqrt(np.cos(y) + .02).reshape(-1, 1)
+        return self.box, np.linalg.lstsq(p * w, np.c_[x.ravel(), y.ravel()] * w, rcond=None)[0].round(9)
+
+    @functools.cached_property
+    def found(self) -> bool:
+        """Whether the shader's eight steps lead back to a point's place, on the flat map and as the globe opens into it: `place` in earth.slang, with numpy."""
+        e = 2e-3
+        for w in (.6, .9, 1.0):
+            lo, hi = self.ends if w == 1 else (-PI / 2, PI / 2)
+
+            def sheet(x, y):
+                a, b = self(x, held(y, *self.ends))
+                return w * a + (1 - w) * x * np.cos(y), w * b + (1 - w) * y
+
+            a, b = sheet(*np.meshgrid(np.linspace(-PI, PI, 61) * .999, lo + (hi - lo) * np.linspace(.005, .995, 61)))
+            x, y = x0, y0 = held(a, -3.0, 3.0), held(b, -1.3, 1.3)
+            if self.start is not None:
+                x, y = (o + w * (v - o) for o, v in zip((x0, y0), self.begin(a, b)))
+            best, reach = np.inf, .5
+            for i in range(9):
+                p, q = sheet(x, y)
+                u, v = a - p, b - q
+                best = np.minimum(best, np.hypot(u, v))
+                s = np.where(y > 0, -e, e)
+                (px, qx), (py, qy) = sheet(x + e, y), sheet(x, y + s)
+                px, qx, py, qy = (px - p) / e, (qx - q) / e, (py - p) / s, (qy - q) / s
+                d = px * qy - py * qx
+                d = np.where(np.abs(d) > 1e-4, d, 1e-4)
+                reach *= .6 if i > 3 else 1
+                x, y = held(x + held((u * qy - v * py) / d, -1, 1), -PI, PI), held(y + held((v * px - u * qx) / d, -reach, reach), lo, hi)
+            if (best > .02).mean() > .02:
+                return False
+        return True
 
     def begin(self, a, b) -> tuple:
         """About where the place is that lies at (a, b) on the sheet, by `start`; of a point out of the sheet, by the nearest one of its box."""
@@ -256,9 +281,8 @@ class Projection:
                 said[id(e)] = _number(e.value)
             elif e.op == Op.Param:
                 said[id(e)] = "xy"[e.index]
-            elif e.op == Op.Pow and e.args[1].op == Op.Const and float(e.args[1].value).is_integer() and abs(e.args[1].value) <= 16:  # Slang's own takes no base below 0
-                n, base = int(e.args[1].value), said[id(e.args[0])]
-                by = " * ".join([base] * abs(n)) or "1.0"
+            elif e.op == Op.Pow and e.args[1].op == Op.Const and float(e.args[1].value).is_integer() and abs(e.args[1].value) <= 64:  # Slang's own takes no base below 0
+                n, by = int(e.args[1].value), " * ".join([said[id(e.args[0])]] * int(abs(e.args[1].value))) or "1.0"
                 said[id(e)] = t = f"t{len(lines)}"
                 lines.append(f"    const float {t} = {f'1.0 / ({by})' if n < 0 else by};")
             else:
@@ -281,6 +305,10 @@ class Projection:
 def module(names) -> str:
     """The Slang of several flat maps, `charts.slang`, which `shader/earth.slang` reads: each has its share in one of eight slots."""
     maps = [MAPS[n] for n in names]
+    for p in maps:
+        if not p.about and p.name not in OURS and not p.found:
+            raise ValueError(f"{p!r}: a picture or numbers under its borders, and relief=, need the way back from a point of the map to its place on the Earth, and for this formula it isn't "
+                             "found everywhere. The map is drawn without them, or with latitudes= nearer to its middle")
     slot = [f"{'ab'[i // 4]}.{'xyzw'[i % 4]}" for i in range(len(maps))]
     given = "float4 a, float4 b"
     sheets, points = [(i, p) for i, p in enumerate(maps) if not p.about], [(i, p) for i, p in enumerate(maps) if p.about]
@@ -424,6 +452,7 @@ Projection(distance=lambda c: 2 * np.sin(c / 2), _name="azimuthal equal area")
 Projection(distance=lambda c: 2 * np.tan(c / 2), reach=math.radians(130), _name="stereographic")
 Projection(distance=np.tan, reach=math.radians(70), _name="gnomonic")
 
+OURS = tuple(MAPS)  # by the names they have in a script
 #: Those that a cut along a meridian lays flat.
 SHEETS = [n for n, p in MAPS.items() if not p.about]
 

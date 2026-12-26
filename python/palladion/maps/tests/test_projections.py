@@ -27,13 +27,13 @@ def test_the_slang_of_a_formula_gives_its_numbers() -> None:
     """What is written for the graphics card is read here as Python, line by line."""
     names = dict(sin=math.sin, cos=math.cos, tan=math.tan, asin=math.asin, acos=math.acos, atan=math.atan, exp=math.exp, log=math.log, sqrt=math.sqrt, max=max, min=min, abs=abs,
                  clamp=lambda v, a, b: min(max(v, a), b), float2=lambda *v: v)
-    P.Projection(lambda x, y: (x * (1 - .1 * y ** 2) + .01 * y ** 3, y + .02 * (2 + y) ** -1.0), _name="powers")
+    P.Projection(lambda x, y: (x * (1 - .1 * y ** 2) + .01 * y ** 3 + .001 * (y / 1.57) ** 17, y + .02 * (2 + y) ** -1.0), _name="powers")
     for name, p in charts.MAPS.items():
         for x, y in PLACES:
             here = dict(names, x=x, y=y) if not p.about else dict(names, x=min(abs(x), p.ends[1]))
             if not p.about:
                 here["y"] = min(max(y, p.ends[0]), p.ends[1])
-            for line in p.slang("f").splitlines()[1:-1]:
+            for line in p.slang("f").split("\n}")[0].splitlines()[1:]:
                 line = re.sub(r"^\s*(const (float|bool) )?|;$", "", line)
                 line = re.sub(r"= (\w+) \? (.+) : (.+)$", r"= \2 if \1 else \3", line)
                 if line.startswith("return"):
@@ -47,7 +47,7 @@ def test_the_slang_of_a_formula_gives_its_numbers() -> None:
     (dict(formula=lambda x, y: (x, X.log(X.tan(math.pi / 4 + y / 2)))), "latitudes="), (dict(formula=lambda x, y: (-x, y)), "folds"), (dict(formula=lambda x, y: (x, abs(y))), "folds"),
     (dict(formula=lambda x, y: (x + X.where(x > .5, 1, 0), y)), "is cut"), (dict(formula=lambda x, y: x), "two"), (dict(formula=lambda x, y: (x * P.time(), y)), "changes in time"),
     (dict(distance=X.tan), "reach="), (dict(distance=X.sin), "reach="), (dict(distance=lambda c: c + 1), "0 in the middle"),
-    (dict(distance=lambda c: c ** 2), "evenly"), (dict(distance=lambda c: 2 * X.tan(c / 2), reach=2.8), "to open into"), (dict(formula=lambda x, y: (x, 3 * y)), "to open into"),
+    (dict(distance=lambda c: c ** 2), "evenly"), (dict(distance=lambda c: c * 0), "evenly"), (dict(distance=lambda c: 2 * X.tan(c / 2), reach=2.8), "to open into"), (dict(formula=lambda x, y: (x, 3 * y)), "to open into"),
     (dict(formula=lambda x, y: (x, y + X.where(y > 0, 1, 0))), "is cut")])
 def test_what_is_no_map_is_refused_with_the_word_that_mends_it(said, why) -> None:
     with pytest.raises(ValueError, match=why):
@@ -70,7 +70,24 @@ def test_the_way_back_from_a_cone_begins_near_its_place() -> None:
             assert eval(line[7:], env) == pytest.approx([x[0], y[0]], abs=.1)  # noqa: S307
         else:
             exec(line, env)  # noqa: S102
-    assert charts.MAPS["winkel tripel"].start is None
+    assert charts.MAPS["winkel tripel"].start is None and all(p.found for n, p in charts.MAPS.items() if n in charts.OURS and not p.about) and cone.found
+
+
+def test_a_formula_whose_way_back_is_not_found_is_drawn_without_a_ground() -> None:
+    steep = P.Projection(lambda x, y: (X.atan(50 * x), y), latitudes=(-60, 85))
+    assert P.WorldMap(steep).dots("Seoul")._still()
+    with pytest.raises(ValueError, match="without them"):
+        P.WorldMap(steep, relief=True)
+    assert P.Projection(distance=lambda c: c, reach=.004)
+
+
+def test_land_and_sea_are_not_exchanged_where_a_sheet_ends_in_an_arc() -> None:
+    cone = P.Projection(lambda x, y: ((1.9 - y) * X.sin(.6 * x), 1.3 - (1.9 - y) * X.cos(.6 * x)), latitudes=(-40, 85))
+    world = P.WorldMap(cone)
+    lines = atlas.atlas().rings(atlas.country("Antarctica"))
+    data, starts = outline.sheet_rows(lines, None, [0.0])
+    x, y, _ = outline.sheet_formula(world._still()[0])[0](*data.T.astype(float))
+    assert lines.turns.any() and all(abs(areas.area(np.c_[x[a:b], y[a:b]])) < .05 for a, b in zip(starts, starts[1:]))
 
 
 def test_between_two_maps_about_a_point_what_both_show_stays() -> None:

@@ -148,13 +148,33 @@ def point_formula(view: pr.View, frame: pr.View | None = None, closed: bool = Tr
     return place, keep
 
 
+def _along_the_pole(lines: Lines) -> Lines:
+    """With points on the way to the pole and back that ends a ring round it (`areas.Areas.rings`): a sheet may have the pole, or the latitude where it ends, as an arc. Of such
+    a coast some points are always there, since it may lie on that arc itself."""
+    if lines.turns is None or not lines.turns.any():
+        return lines
+    parts, count = [], lines.count.copy()
+    for k, (a, b) in enumerate(zip(lines.starts, lines.starts[1:])):
+        at = lines.at[a:b]
+        if not lines.turns[k]:
+            parts.append((at, lines.detail[a:b], lines.whence[a:b]))
+            continue
+        down, over = np.linspace(0, 1, 24)[1:], np.linspace(0, 1, 240)[1:]
+        way = np.concatenate([at[-3] + down[:, None] * (at[-2] - at[-3]), at[-2] + over[:, None] * (at[-1] - at[-2]), at[-1] + down[:-1, None] * (at[0] - at[-1])])
+        detail = lines.detail[a:b - 2].copy()
+        detail[1:][np.diff(np.floor(at[:-2, 0] / .025)) != 0] = np.inf
+        parts.append((np.r_[at[:-2], way], np.r_[detail, np.full(len(way), np.inf)], np.r_[lines.whence[a:b - 2], way]))
+        count[k] = len(at) - 2 + len(way)
+    return Lines(*(np.concatenate(c) for c in zip(*parts)), np.r_[0, np.cumsum(count)], lines.closed, lines.turns)
+
+
 def both_rows(lines: Lines, stretch, cuts, middles) -> tuple[np.ndarray, np.ndarray]:
     """What the points of a film with flat maps of both kinds bring: `sheet_rows`', and last whether a line is a sheet's (1), a map's about a point (2) or both's (0)."""
     data, starts = sheet_rows(lines, stretch, cuts)
     other = about_points(lines, middles)
     changed = other.count[:len(lines)] != lines.count  # round a pole, or with more points near the place opposite to a middle
     data = np.c_[data, np.zeros(len(data))]
-    data[:starts[len(lines)], -1] = np.repeat(changed, lines.count)
+    data[:starts[len(lines)], -1] = np.repeat(changed, np.diff(starts[:len(lines) + 1]))
     own = np.r_[changed, np.ones(len(other) - len(lines), bool)]  # what it has otherwise
     if not own.any():
         return data.astype(np.float32), starts
@@ -188,6 +208,7 @@ def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.nd
     cap that holds the line. A line that the sheet's edge may divide is there twice, the second time for what is on the other
     side (its width below 0): one that comes to the meridian opposite any of `cuts`, the middles that the map has at some time, or
     every one if that is None. `stretch`: by how much a flat map makes a latitude larger than it is, so that what it shows large is fine."""
+    lines = _along_the_pole(lines)
     spans, count = lines.spans, lines.count
     turns = lines.turns if lines.turns is not None else np.zeros(len(count), bool)
     twice = ~turns
