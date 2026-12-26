@@ -45,7 +45,7 @@ def _moved(X, P):
 def skin(skins, name, levels=None, corner=(0, 0), tiles=(1, 1)) -> Skin:
     """`levels`: how often its faces are divided, else as its artist has it; 0: the faces as they are. `corner` and `tiles`: where its picture lies
     among its coordinates, and how many of their units it is wide and high."""
-    m = skins.meshes[name]
+    m = skins.mesh(name)
     to = m.own[0] if m.own else None
     scale = 1.0 if to is None else float(abs(numpy.linalg.det(to[:3, :3])) ** (1 / 3))
     rest, stages, numbers, margin = _moved(to, m.points.astype(float)), [], 0, 0.0
@@ -209,7 +209,7 @@ class Recording:
             told = {k: tape.input(repr(k), v) for k, v in inputs.items()}
             S = make(told)
             for name in meshes:
-                m = K.meshes[name]
+                m = K.mesh(name)
                 P = K.palette(m, S)
                 for j in range(len(m.joints)):
                     tape.lay((name, "joint", j), _flat(P[:, j]))
@@ -238,7 +238,7 @@ class Recording:
         self.program, self.meshes, self.bones = tape.program(), list(meshes), [*bones, *(more or ())]
         #: Which of the bones lean and which change their size, for any of some sets of what may be told; what never does is a plain place and turn.
         self.leans, self.grows = self._leaning(list(bones))
-        self.joints = {n: len(K.meshes[n].joints) + bool(K.meshes[n].loose.any()) for n in meshes}
+        self.joints = {n: len(K.mesh(n).joints) + bool(K.mesh(n).loose.any()) for n in meshes}
 
     def _leaning(self, bones) -> tuple[list, list]:
         if not bones:

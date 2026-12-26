@@ -331,24 +331,30 @@ def _three(v, name: str) -> tuple:
     return v
 
 
-def _hemmed(pattern: np.ndarray, faces: np.ndarray, hem: float) -> np.ndarray | None:
+def _hemmed(pattern: np.ndarray, faces: np.ndarray, hem: float, sewn: np.ndarray | None = None) -> np.ndarray | None:
     """For each triangle how many layers lie there and how many times as stiff they bend. One that the hem covers in part has that part
-    of it, so that a coarse cloth has a hem of the same weight."""
+    of it, so that a coarse cloth has a hem of the same weight. `pattern`: its points, flat or in space; `sewn`: rims that have none."""
     if hem <= 0:
         return None
     from scipy.spatial import cKDTree
 
-    a, b = (pattern[k] for k in cut.rim_edges(faces).T)
+    rims = cut.rim_edges(faces)
+    if sewn is not None and len(sewn):
+        name = lambda e: np.sort(np.asarray(e, np.int64), 1) @ (len(pattern), 1)  # noqa: E731
+        rims = rims[~np.isin(name(rims), name(sewn))]
+        if not len(rims):
+            return None
+    a, b = (pattern[k] for k in rims.T)
     n = max(1, math.ceil(float(np.sqrt(((b - a) ** 2).sum(1)).max()) / (hem / 4)))
-    rim = cKDTree((a[:, None] + (b - a)[:, None] * (np.arange(n) / n)[:, None]).reshape(-1, 2))
+    rim = cKDTree((a[:, None] + (b - a)[:, None] * (np.arange(n) / n)[:, None]).reshape(-1, pattern.shape[1]))
     corners = pattern[faces]
-    near = np.flatnonzero(rim.query(corners.reshape(-1, 2))[0].reshape(-1, 3).min(1) < hem)
+    near = np.flatnonzero(rim.query(corners.reshape(-1, pattern.shape[1]))[0].reshape(-1, 3).min(1) < hem)
     i, j = np.divmod(np.arange(64), 8)
     u, v = (i + .5) / 8, (j + .5) / 8
     u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)  # 64 places, even over a triangle
     at = np.einsum("kc,fcx->fkx", np.stack([1 - u - v, u, v], 1), corners[near])
     part = np.zeros(len(faces))
-    part[near] = (rim.query(at.reshape(-1, 2))[0].reshape(len(near), -1) < hem).mean(1)
+    part[near] = (rim.query(at.reshape(-1, pattern.shape[1]))[0].reshape(len(near), -1) < hem).mean(1)
     return 1 + part[:, None] * (np.array(_HEM) - 1)
 
 
@@ -402,6 +408,16 @@ def _area(pattern: np.ndarray, faces: np.ndarray) -> float:
     return float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2)
 
 
+def spaced_for(area: float, fabric: Fabric, spacing: float | None = None) -> tuple[float, bool]:
+    """How far apart the points of so much of a fabric lie, unless that is said, and whether that is a draft."""
+    each = 2 / 3**.5 * area
+    if spacing is None:
+        spacing = min(max(.6 * fabric.fold, math.sqrt(each / _MOST)), math.sqrt(each / _LEAST))
+    if draft := invocation.draft() and each / spacing**2 > 1.2 * _DRAFT:
+        spacing = math.sqrt(each / _DRAFT)
+    return spacing, bool(draft)
+
+
 def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
     """Its points in space, its triangles, its points in the plane of the cloth, warp along x, and whether it is a draft."""
     if spacing is not None and not (isinstance(spacing, (int, float)) and math.isfinite(spacing) and spacing > 0):
@@ -431,14 +447,9 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
     area = 2 * max(areas) - sum(areas)  # one outline, and holes in it
     if not area > 0:
         _refuse(f"P.{what}(shape): one closed outline, and holes in it if there are some, that encloses some cloth")
-    if spacing is None:
-        each = 2 / 3**.5 * area
-        spacing = min(max(.6 * fabric.fold, math.sqrt(each / _MOST)), math.sqrt(each / _LEAST))
-    elif 2 / 3**.5 * area / spacing**2 > 2_000_000:
+    if spacing is not None and 2 / 3**.5 * area / spacing**2 > 2_000_000:
         _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
-    draft = invocation.draft() and 2 / 3**.5 * area / spacing**2 > 1.2 * _DRAFT
-    if draft:
-        spacing = math.sqrt(2 / 3**.5 * area / _DRAFT)
+    spacing, draft = spaced_for(area, fabric, spacing)
     if shape is not None:
         rims = [_spaced(r, spacing) for r in rims]
     pattern, faces = cut.cut(rims, spacing)
