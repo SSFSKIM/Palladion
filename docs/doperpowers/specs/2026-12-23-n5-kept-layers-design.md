@@ -166,7 +166,7 @@ Read from the profiles of the same run, at parts of 126:
 So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
 - **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch: 0.27 GB in place of 3.4 for the first four frames at 1080p (lavapipe, which counts as the L4 does), in one unit in place of 42.
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
-- **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame. That is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
+- **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame: it is described again without them, so their own draws stand in it (`scene::Worker::describe`, `drawn`). Until 2026-12-26 what stood in it was the kept picture still, which the processor then made pixels of in every frame: `painted` at 4K under a limit of 384 MB took 280 s for 3.7. The limit is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
 
 **After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
 
@@ -261,6 +261,22 @@ The graphics clock fell below its hold in part of the runs, which took turns. Th
 - **What made it so:** every frame had asked again of each moving node whether it still moved, looked at each draw twice, and copied its description before it found that none of it is kept, up to 0.4 ms of a processor a frame. `orbits` was measured before that change, the others after it. Now a node that moves is known to until its change ends (`Held::moves_to`), a still node's draws are asked once for each worker, and a frame says that it keeps nothing (`FrameDescription::keeps_none`).
 - **Memory** that the daemon still holds when a film is done: 8.4 GiB for 6.2 after `painted` and those that keep nothing, 12.7 to 13.3 for 6.4 to 6.9 after `orbits`. The store's share of it is an eighth of the device, 3 GiB.
 - The clocks fell below their hold in part of the runs. Of `orbits` and `raindrop` the encoder writes another file in each run, with the layers off too, so files don't show whether two pictures are the same there.
+
+### At 4K (2026-12-26)
+
+The same daemon with `master-4k`, a trial with the merged 4K cure of `c12/image-pieces`; each start makes each film twice, two starts for each limit on what a frame may read. Seconds of the first and the second making, means of two.
+
+| film | off | at most 1.5 GB | at most 768 MB |
+|---|---|---|---|
+| `painted` | 3.77, 3.66 | 2.95, 2.57 | 2.74, 2.27 |
+| `orbits`, all 3238 frames | 12.93, 12.68 | 12.09, 11.19 | 12.24, 10.97 |
+| `pan` | 3.57, 3.21 | 3.55, 3.22 | 3.50, 3.17 |
+| `illustration` | 0.859, 0.728 | 0.864, 0.738 | 0.856, 0.733 |
+| `raindrop`, all 1800 frames | 5.47, 5.47 | 5.51, 5.49 | 5.34, 5.34 |
+
+- **The daemon holds** 16.0 to 16.6 GiB at the most for 13.0 without layers.
+- **The two limits do the same:** both films read less than 768 MB in every frame. The differences between them are the scatter; the graphics clock was not held.
+- So the older finding that a 4K video is slower with layers no longer stands for these films.
 
 ## What is worth keeping (2026-12-25)
 
