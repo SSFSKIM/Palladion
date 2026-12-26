@@ -22,6 +22,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/patches/chooser.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
@@ -101,6 +102,9 @@ Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scen
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
   Blur out{eval::Shutter::of(settings), only_3d, kept};
+  out.height = settings.output_height;
+  // Best, or fast: the evaluators are the presets' own word for which of the two they are for.
+  out.cell = settings.expr_evaluator == schema::ExprEvaluator::Kernel ? 4 : 8;
   if (!two_views || preset.group(view3d::kShutter).empty()) return out;
   out.size = {settings.output_width, settings.output_height};
   out.lit = registry.kind(view3d::kShutterLookup) != nullptr;
@@ -127,11 +131,16 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
+std::shared_ptr<const scene::FrameDescription> Describer::cut(std::shared_ptr<const scene::FrameDescription> frame, const Blur& blur) const {
+  return patches::by_the_picture(std::move(frame), resources_of(scene_), {blur.height, blur.cell});
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur));
   if (!two || later.has_errors()) return nullptr;
+  two = cut(std::move(two), blur);  // before its points are counted
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   // Where a row is between the two, no renderer works out yet.
@@ -169,7 +178,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
-  return worker_.describe(frame, blur.shutter, diagnostics, keeps(blur));
+  return cut(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur)), blur);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
@@ -565,7 +574,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d) data.world = world.world;
-      if (node.kind->id == graph::kExprSurface && !data.expressions)
+      if ((node.kind->id == graph::kExprSurface || node.kind->id == exprnodes::kPatchesKind) && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == shapes::kKind && !data.shapes) data.shapes = shapes::FrameData::make(*description->scene3, samples);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);

@@ -346,6 +346,7 @@ inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.fo
 /// points slide, in the words that shaders/exprnodes/patches.slang reads.
 struct Patches {
   std::uint32_t count = 0;
+  std::uint32_t edges = 0;  // sides of patches that lie at the end of a range that closes on itself
   std::vector<std::uint32_t> words;
   Hash hash;
 };

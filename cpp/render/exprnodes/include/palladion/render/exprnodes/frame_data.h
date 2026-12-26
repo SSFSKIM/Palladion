@@ -25,6 +25,10 @@ namespace palladion::render::exprnodes {
 /// abi.h's job record for a surface: a grid, its regions at layout.h's offsets from `offset` on, the derivative stream
 /// off, the seam's words where there are cells (always, for a surface's grid).
 std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset);
+/// Of a surface that is cut by the picture, for one of its steps: explicit points. `places`: kPlacesShares where the streams have
+/// the shares of its samples, kPlacesValues where this is the step that says u and v for all.
+std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset, std::uint32_t step, std::uint32_t places);
+inline constexpr std::uint32_t kJobPlaces = 15, kPlacesShares = 1, kPlacesValues = 2;  // the job's last word, which abi.h leaves free
 
 /// What a workgroup reads of the surface it evaluates (bind.py's member): abi.h's job, then where its own inputs start,
 /// in words from the pushed addresses, and its first unit on each axis (cost.h). The units of a step are `main` ones and,
@@ -34,7 +38,7 @@ struct Record {
   std::uint32_t leaves = 0, aux = 0, uv = 0;
   std::uint32_t first[2] = {0, 0};
   std::uint32_t main = 0, seam = 0;
-  std::uint32_t pad = 0;
+  std::uint32_t patches = 0;  // where the words of its patches are; else unread
 };
 static_assert(sizeof(Record) == 24 * 4);
 
@@ -44,6 +48,8 @@ struct FrameData {
     const scene::Kernel* kernel = nullptr;
     StreamsLayout layout;
     std::uint64_t offset = 0;
+    std::span<const float> leaves{};  // that its record reads
+    std::uint32_t step = 0;           // of a surface that is cut by the picture, the one that its record is for
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -52,6 +58,8 @@ struct FrameData {
     std::uint64_t bytes = 0;      // the product's
     std::uint64_t units[2] = {0, 0};  // the axes' extents
     std::uint64_t leaves = 0;         // the words of all of them
+    // Of a surface that is cut by the picture, and of the number that its colour follows: a record and an entry for each step.
+    std::shared_ptr<const scene::Patches> patches;
   };
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);

@@ -8,7 +8,7 @@ add_custom_command(
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py VERBATIM)
 pld_gpu_shader_library(pld_exprnodes_shaders NAMESPACE palladion::render::exprnodes::shaders
-  SOURCES "${_gen}/exprnodes_fused.slang")
+  SOURCES "${_gen}/exprnodes_fused.slang" patches.slang)
 
 # The harness's negative controls (test-only; never linked by a production target): one bounded perturbation each of
 # regions A, F, I and S (bind.py's --perturb).

@@ -56,7 +56,11 @@ bool parted(Surface f, Corners t, Placed stand, bool back, float3 shares) {
     return dot(off, off) > 1e-3;
 }
 
-float2 gridPlace(FormulaRange* of, uint corner) { return float2(corner % of->across, corner / of->across); }
+// In cells of its grid, or in shares of the range where it is cut by the picture.
+float2 gridPlace(FormulaRange* of, uint* vertices, uint corner) {
+    if (of->shares != 0u) return float2(asfloat(vertices[of->shares + 2u * corner]), asfloat(vertices[of->shares + 2u * corner + 1u]));
+    return float2(corner % of->across, corner / of->across);
+}
 
 void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     const Surface f = unpackSurface(k, s, index);
@@ -67,7 +71,7 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     const Corners t = cornersOf(f.triangle, chunk, stand);
     const float2 px = float2(p) + f.place;
     const float3 shares = t.shares(px, pictureSize());
-    const float2 a = gridPlace(of, t.at.x), b = gridPlace(of, t.at.y) - a, c = gridPlace(of, t.at.z) - a;
+    const float2 a = gridPlace(of, t.vertices, t.at.x), b = gridPlace(of, t.vertices, t.at.y) - a, c = gridPlace(of, t.vertices, t.at.z) - a;
 
     SurfaceCamera* camera = (SurfaceCamera*)(g.shaded->step + 1);
     const float3 aside = camera->across * px.x + camera->down * px.y;
@@ -84,7 +88,7 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
     may.low = min(of->range.xy, of->range.zw), may.high = max(of->range.xy, of->range.zw);
     // As far as its triangle is long, or a hundredth of the way to it.
     const float3 ab = stand.way(t.pb - t.pa), ac = stand.way(t.pc - t.pa);
-    may.aside = abs(cell) * 2.0, may.along = max(.01 * f.depth, sqrt(max(dot(ab, ab), dot(ac, ac)))), may.pixel = pixel, may.side = side;
+    may.aside = abs(cell) * 2.0 * (of->shares != 0u ? max(abs(b), max(abs(c), abs(b - c))) : 1.0), may.along = max(.01 * f.depth, sqrt(max(dot(ab, ab), dot(ac, ac)))), may.pixel = pixel, may.side = side;
     Stood<Formula> surface = { { of }, stand };
     const MovedHit hit = movedHit<Stood<Formula>>(surface, of->moment, sight, uv, f.depth, may, kSteps);
     if (hit.what == HitIs::Triangles) return;

@@ -11,7 +11,9 @@ struct FormulaRange {
     uint moments, moment;  // how many there are; the view's
     uint aux;            // the constants, or the tape
     uint follows;        // whether something on it reads where its hits were moved to
-    uint pad0, pad1;
+    uint shares;         // of one that is cut by the picture: where its vertices' shares of the range are, in words from its
+                         // vertices, and it has one "cell"; 0: a grid
+    uint pad;
 };
 static const uint kKeepsCorners = 0xffffffffu;
 static const uint kHitLists = 32u;      // at most: kernels past so many share one

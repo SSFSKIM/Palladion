@@ -24,8 +24,8 @@ namespace palladion::render::exprnodes {
 /// engine.expr_surface's two evaluators, two identity groups (node.h).
 enum class Evaluator : std::uint8_t { Tape, Kernel };
 
-/// The three passes, in order.
-enum class Pass : std::uint8_t { Evaluate, Fixup, Flags };
+/// The three passes, in order; and the one before them that places the samples of a surface cut by the picture (engine.expr_patches).
+enum class Pass : std::uint8_t { Evaluate, Fixup, Flags, Place };
 
 inline constexpr char kGroups[] = "expr.groups";            // the evaluate pass's axis: main groups x steps
 inline constexpr char kGroupsSeam[] = "expr.groups_seam";   // the fix-up and flags passes': (main + seam groups) x steps
@@ -41,8 +41,8 @@ inline constexpr char kDepth[] = "expr.depth_operations";
 /// A row of coefficients, femtoseconds (graph::Cost::Fs, N3's terms).
 struct Coefficients {
   using Fs = graph::Cost::Fs;
-  Fs dispatch_fs[3];  // fixed, per dispatch, by Pass
-  Fs group_fs[3];     // per unit (one workgroup of one step), by Pass
+  Fs dispatch_fs[4];  // fixed, per dispatch, by Pass
+  Fs group_fs[4];     // per unit (one workgroup of one step), by Pass
   Fs operation_fs;    // per sample-operation of the evaluate pass (kEvaluations)
   Fs scan_fs;         // per seam word a copy thread reads, in the flags pass (kSeamScan)
   Fs latency_fs;      // per operation of the deepest thread, once a dispatch (kDepth)

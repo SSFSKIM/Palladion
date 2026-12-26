@@ -23,20 +23,44 @@ namespace layout = shaders::push::exprnodes_fused;
 
 static_assert(layout::gPush::size == sizeof(ExprPush));
 
-constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags"};
+constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags", "expr.place"};
 
 // Pipelines, in the order Executable::pipelines declares them: the evaluate pass's are last (the interpreter, or the
 // package's kernels by structure).
-enum Pipe : std::uint32_t { kFixup, kFlags, kEvaluate };
+enum Pipe : std::uint32_t { kFixup, kFlags, kEvaluate };  // and of a surface that is cut by the picture the one that places it before those
 
 /// What an implementation's functions share.
 struct Impl {
   Evaluator evaluator = Evaluator::Tape;
+  bool patches = false;  // engine.expr_patches
   Options options;
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
 
+const char* kind_of(const Impl& im) { return im.patches ? kPatchesKind : kKind; }
+
+/// engine.expr_patches: where the samples stand, then as the other kind, the evaluation reading u and v from beside the product.
+Fragment plan_patches(const Impl& im) {
+  using enum gpu::Access;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"input", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"places"}};
+  const Coefficients row = im.options.coefficients.value_or(coefficients(im.evaluator));
+  for (const Pass k : {Pass::Place, Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+    PassTemplate p;
+    p.name = kPassNames[int(k)];
+    p.kind = gpu::PassKind::Compute;
+    p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), k == Pass::Place ? Write : ReadWrite, gpu::kStageCompute}};
+    if (k == Pass::Place || k == Pass::Evaluate) p.uses.push_back({SlotRef::own(1), k == Pass::Place ? Write : Read, gpu::kStageCompute});
+    p.cost = cost_of(k, row, k == Pass::Evaluate ? 2 : 1);
+    p.cut = axis_of(k);
+    f.passes.push_back(std::move(p));
+  }
+  return f;
+}
+
 Fragment plan(const Impl& im) {
+  if (im.patches) return plan_patches(im);
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
@@ -67,14 +91,15 @@ const FrameData::Prepared* prepared(const void* frame, const Node& node) {
 
 /// Where each surface's own inputs lie in the stream, in words: behind the table the leaves, then what the evaluator reads.
 struct Places {
+  std::uint64_t patches = 0;
   std::uint64_t leaves = 0;
   Auxiliary aux;  // per entry
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
-  const std::uint64_t leaves = g.records.size() * (sizeof(Record) / 4);
+  const std::uint64_t patches = g.records.size() * (sizeof(Record) / 4), leaves = patches + (g.patches ? g.patches->words.size() : 0);
   std::vector<const Surface*> surfaces;
   for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
-  return {leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
+  return {patches, leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
 }
 
 std::string too_large(const char* what, std::uint64_t needed, std::uint64_t limit) {
@@ -93,7 +118,7 @@ std::string refusal(const Impl& im, const FrameData& fd, const FrameData::Entry&
     return who + "its leaves hold " + std::to_string(steps) + " steps, outside 1 to abi.h's " + std::to_string(abi::kMaxSteps) + " steps a dispatch";
   if (steps > 2 && steps != shutter)  // two: a blurred frame described at two moments (scene/moments.h)
     return who + "its leaves hold " + std::to_string(steps) + " steps, neither 1 (collapsed leaves) nor 2 nor the frame's shutter steps (" + std::to_string(shutter) + ")";
-  if (std::uint64_t(k.u_samples) * k.v_samples > abi::kMaxSamplesPerStep)
+  if (!k.patches && std::uint64_t(k.u_samples) * k.v_samples > abi::kMaxSamplesPerStep)
     return who + std::to_string(std::uint64_t(k.u_samples) * k.v_samples) + " samples a step, over abi.h's " + std::to_string(abi::kMaxSamplesPerStep);
   if (!fd.package()) return who + "the frame's expression data holds no opened package";
   if (!e.surface) return who + "the surface of kernel " + k.kernel.hex() + " was not lowered when the package opened";
@@ -123,6 +148,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     for (const FrameData::Entry& e : g->entries) {
       s.error = refusal(im, fd, e, std::max<std::uint32_t>(1, ctx.settings.shutter_steps));
       if (!s.error.empty()) return s;
+      if (e.step) continue;  // counted with its first
       work.push_back({e.layout, im.evaluator == Evaluator::Tape ? e.surface->tape_operations : e.surface->operations});
     }
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -134,6 +160,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     if (!s.error.empty()) return s;
     s.counts = counts_of(work);
     s.slots = {input};
+    if (im.patches) s.slots.push_back(8ull * g->entries.front().layout.count);
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -156,13 +183,14 @@ void cpu(const CpuContext& c, const Impl& im) {
   std::byte* const in = c.stream[0].data();
   std::uint64_t leaves = at.leaves;
   for (std::size_t i = 0; i < g->records.size(); ++i) {
-    const std::vector<float>& own = g->entries[i].kernel->params;
+    const std::span<const float> own = g->entries[i].leaves;
     Record r = g->records[i];
-    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i];
+    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i], r.patches = std::uint32_t(at.patches);
     std::memcpy(in + i * sizeof r, &r, sizeof r);
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
+  if (g->patches) std::memcpy(in + 4 * at.patches, g->patches->words.data(), 4 * g->patches->words.size());
   at.aux.write(in);
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
@@ -174,8 +202,8 @@ void cpu(const CpuContext& c, const Impl& im) {
 void record(RecordContext& c, const Impl& im) {
   const FrameData::Prepared* g = prepared(c.frame, *c.nodes.front());
   if (!g) throw std::logic_error("engine.expr_surface: a record of a node that was not sized");
-  const Pass pass = Pass(c.template_index);
-  const int axis = pass == Pass::Evaluate ? 0 : 1;
+  const Pass pass = im.patches ? std::array{Pass::Place, Pass::Evaluate, Pass::Fixup, Pass::Flags}[c.template_index] : Pass(c.template_index);
+  const int axis = pass == Pass::Evaluate || pass == Pass::Place ? 0 : 1;
   if (c.uses[1].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
   // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
   const std::uint64_t whole = g->units[axis];
@@ -185,7 +213,7 @@ void record(RecordContext& c, const Impl& im) {
                            ") outside its pass's extent " + std::to_string(whole));
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[1][0]);
+  const std::uint64_t in = e->address(c.uses[0][0]), out = e->address(c.uses[1][0]), uv = im.patches && axis == 0 ? e->address(c.uses[2][0]) : in;
   const auto first = [&](std::uint32_t i) { return i < g->records.size() ? g->records[i].first[axis] : whole; };
   // The last record that starts at or before a unit.
   const auto holds = [&](std::uint64_t unit) {
@@ -195,15 +223,16 @@ void record(RecordContext& c, const Impl& im) {
     // From `at` on, the chunk's units that one pipeline evaluates: all of them, or those of the surfaces of one kernel.
     const std::uint32_t from = holds(at);
     std::uint32_t to = holds(end - 1) + 1;
-    gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : kEvaluate];
+    const std::uint32_t evaluate = kEvaluate + (im.patches ? 1 : 0);
+    gpu::Pipeline* pipe = c.pipelines[pass == Pass::Fixup ? kFixup : pass == Pass::Flags ? kFlags : pass == Pass::Place ? kEvaluate : evaluate];
     if (pass == Pass::Evaluate && im.evaluator == Evaluator::Kernel) {
       const std::uint32_t kernel = g->entries[from].surface->kernel;
       to = std::uint32_t(std::ranges::upper_bound(g->entries.begin() + from, g->entries.begin() + to, kernel, {},
                                                   [](const FrameData::Entry& x) { return x.surface->kernel; }) - g->entries.begin());
-      pipe = c.pipelines[kEvaluate + im.kernel_of.at(g->entries[from].surface->structure)];
+      pipe = c.pipelines[evaluate + im.kernel_of.at(g->entries[from].surface->structure)];
     }
     const std::uint64_t last = std::min(end, first(to)), units = last - at;
-    const ExprPush q{in, in, in, in, out, std::uint32_t(at), std::uint32_t(last), from, to - from};
+    const ExprPush q{in, in, in, uv, out, std::uint32_t(at), std::uint32_t(last), from, to - from};
     const std::uint32_t x = std::uint32_t(std::min<std::uint64_t>(units, kFold)), y = std::uint32_t((units + kFold - 1) / kFold) + im.options.pad_rows;
     if (im.options.observe) im.options.observe(pass, {q, x, y, 1, sizeof q, c.pass, c.chunk});
     e->dispatch(pipe, &q, sizeof q, x, y);
@@ -215,7 +244,7 @@ void record(RecordContext& c, const Impl& im) {
 Implementation make(const Impl& im, const char* id, const char* group, const std::vector<std::shared_ptr<const gpu::ShaderModule>>& kernels) {
   const auto fused = im.options.fused ? im.options.fused : shaders::exprnodes_fused();
   Implementation i;
-  i.kind = kKind;
+  i.kind = kind_of(im);
   i.id = im.options.id ? im.options.id : id;
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
@@ -223,6 +252,12 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.exec.modules = {fused};
   i.exec.pipelines = {gpu::ComputePipelineDesc{fused, "exprFixupFused", "expr.fixup_fused"},
                       gpu::ComputePipelineDesc{fused, "exprFlagsFused", "expr.flags_fused"}};
+  if (im.patches) {
+    const auto patches = shaders::patches();
+    i.exec.modules.push_back(patches);
+    i.exec.pipelines = {gpu::ComputePipelineDesc{patches, "exprFixupPatches", "expr.fixup_patches"}, gpu::ComputePipelineDesc{patches, "exprFlagsPatches", "expr.flags_patches"},
+                        gpu::ComputePipelineDesc{patches, "exprPlacePatches", "expr.place_patches"}};
+  }
   if (im.evaluator == Evaluator::Tape)
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{fused, "exprInterpretFused", "expr.interpret_fused"});
   for (const auto& m : kernels) {
@@ -247,6 +282,11 @@ void register_tape(Registry& r, const Options& o) {
   im.options = o;
   std::string error;
   if (!r.add_implementation(make(im, kTapeImplementation, kTapeGroup, {}), &error)) throw std::logic_error(error);
+  if (!r.kind(kPatchesKind)) return;
+  im.patches = true;
+  if (!r.add_implementation(make(im, kTapeImplementation, kTapeGroup, {}), &error)) throw std::logic_error(error);
+  for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kPatchesKind, c, {kTapeGroup}, &error)) throw std::logic_error(error);
 }
 
 std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> package, const Options& o) {
@@ -266,6 +306,8 @@ std::size_t add_kernel_evaluator(Registry& r, std::shared_ptr<const Package> pac
       }
   std::string error;
   if (!r.add_implementation(make(im, kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
+  im.patches = true;
+  if (r.kind(kPatchesKind) && !r.add_implementation(make(im, kKernelImplementation, kKernelGroup, modules), &error)) throw std::logic_error(error);
   return modules.size();
 }
 

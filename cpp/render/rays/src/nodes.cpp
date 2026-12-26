@@ -302,7 +302,7 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool re
     Way::Set& set = w.sets.emplace_back();
     set.first = w.parts.size(), set.count = sheets.size(), set.scratch = w.scratch;
     for (const Sheet& s : sheets) {
-      const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves), w.corners);
+      const Way::Part& p = w.parts.emplace_back(s, s.patches ? exprnodes::patches_layout(s.patches, s.edges, of_leaves) : exprnodes::streams_layout(s.u, s.v, of_leaves), w.corners);
       gpu::TriangleDesc t;
       t.triangles = 2 * p.streams.cells;
       t.vertices = many ? 3 * t.triangles : p.streams.count;

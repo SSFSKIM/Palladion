@@ -127,6 +127,7 @@ static_assert(sizeof(CopiesOf) == 128);
 /// A formula surface's points in the product that has them.
 struct Sheet {
   std::uint32_t u = 0, v = 0;
+  std::uint32_t patches = 0, edges = 0;  // of one that is cut by the picture (scene::Patches)
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
 };
 

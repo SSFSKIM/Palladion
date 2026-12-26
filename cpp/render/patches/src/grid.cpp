@@ -124,6 +124,8 @@ class Maker {
     return out_;
   }
 
+  std::size_t asked() const { return asked_; }  // patches, whether they were kept or not
+
  private:
   using At = Bounds::At;
   U across(U j) const { return out_.across << j; }
@@ -351,10 +353,11 @@ class Maker {
   }
   void choose() {
     find_most();
+    asked_ = 0;
     const auto walk = [&](const auto& self, const Grid::Patch& p) -> void {
-      if (out_.patches.size() > rule_.most) return;
+      if (asked_ > 32 * std::size_t(rule_.most)) return;
       if (p.level == kTop || !above(p)) {
-        out_.patches.push_back(p);
+        if (++asked_ <= rule_.most) out_.patches.push_back(p);
         return;
       }
       for (U k = 0; k < 4; ++k) self(self, {p.level + 1, 2 * p.a + (k & 1), 2 * p.b + (k >> 1)});
@@ -371,6 +374,7 @@ class Maker {
   const Rule& rule_;
   const double numbers_, scale_;
   double smallest_ = 0;
+  std::size_t asked_ = 0;
   U row_ = 0, rows_ = 0;  // points of the first table in a row, and rows
   Grid out_;
   std::unordered_map<std::uint64_t, U> names_;  // of a table's points, their entries
@@ -381,10 +385,12 @@ class Maker {
 
 Grid grid_of(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double numbers) {
   Maker maker(m, now, bounds, stand, eye, rule, numbers);
-  // A picture that asks for more patches than a frame should hold gets wider cells.
-  for (double smallest = rule.smallest;; smallest *= std::sqrt(2.)) {
+  // A picture that asks for more patches than a frame should hold gets wider cells, by how many more it asked for, so that they
+  // grow as evenly as the camera moves.
+  for (double smallest = rule.smallest;;) {
     Grid g = maker.grid(smallest);
-    if (g.patches.size() <= rule.most) return g;
+    if (maker.asked() <= rule.most) return g;
+    smallest *= 1.02 * std::sqrt(double(maker.asked()) / rule.most);
   }
 }
 
@@ -466,12 +472,21 @@ std::array<float, 2> slide(const Grid& g, U i, U k) {
 scene::Patches packed(const Grid& g) {
   scene::Patches out;
   out.count = U(g.patches.size());
-  constexpr U kHead = 8;
+  constexpr U kHead = 10;
+  // Which sides lie at an end that is the other one again: the patch's number, twice, and 1 for the end of v.
+  std::vector<U> edges;
+  for (U n = 0; n < out.count; ++n)
+    for (U way = 0; way < 2; ++way) {
+      const Grid::Patch& p = g.patches[n];
+      if (g.range.closed[way] && (way ? p.b : p.a) + 1 == g.range.bases[way] << p.level) edges.push_back(2 * n + way);
+    }
+  out.edges = U(edges.size());
   std::vector<U>& w = out.words;
-  const U tiles = kHead + 3 * out.count, points = tiles + 5 * U(g.tiles.size());
-  w = {out.count, g.range.bases[0], g.range.bases[1], (g.range.closed[0] ? 1u : 0u) | (g.range.closed[1] ? 2u : 0u), g.shift, g.across, tiles, points};
+  const U tiles = kHead + 3 * out.count + out.edges, points = tiles + 5 * U(g.tiles.size());
+  w = {out.count, g.range.bases[0], g.range.bases[1], (g.range.closed[0] ? 1u : 0u) | (g.range.closed[1] ? 2u : 0u), g.shift, g.across, tiles, points, out.edges, kHead + 3 * out.count};
   w.reserve(points + 2 * g.points.size());
   for (const Grid::Patch& p : g.patches) w.insert(w.end(), {p.level, p.a, p.b});
+  w.insert(w.end(), edges.begin(), edges.end());
   for (const Grid::Tile& t : g.tiles) {
     // Each by its place in the words, so that nothing is multiplied to find it.
     for (const U c : t.corner) w.push_back(points + 2 * c);

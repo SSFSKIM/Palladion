@@ -27,6 +27,18 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& 
   return job;
 }
 
+std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset, std::uint32_t step, std::uint32_t places) {
+  namespace abi = expr::abi;
+  auto job = job_record(k, l, offset);
+  const auto at = [&](std::uint64_t region) { return std::uint32_t((offset + region) / 4); };
+  job[abi::kJobMode] = abi::kModePoints;
+  job[abi::kJobLeafStride] = 0;
+  job[abi::kJobOutA] = at(l.draw_offset(step)), job[abi::kJobOutF] = at(l.flags_offset(step)), job[abi::kJobOutI] = at(l.index_offset(step));
+  static_assert(kJobPlaces < abi::kJobWords && kJobPlaces > abi::kJobOutS);
+  job[kJobPlaces] = places;
+  return job;
+}
+
 std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& d, std::shared_ptr<const Package> package) {
   auto f = std::make_shared<FrameData>();
   f->package_ = std::move(package);
@@ -38,18 +50,27 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
     for (const Member& m : g.members) {
       if (m.again) continue;
       const scene::Draw3& draw = d.scene3->draw(m.draw);
-      p.entries.push_back({f->package_ ? f->package_->find(draw.kernel.kernel, outputs_of(draw, m)) : nullptr, &draw.kernel, m.layout, m.offset});
+      const scene::Kernel& k = draw.kernel;
+      const Surface* const surface = f->package_ ? f->package_->find(k.kernel, outputs_of(draw, m)) : nullptr;
+      const std::uint32_t apart = m.layout.patches ? m.layout.steps : 1;
+      for (std::uint32_t step = 0; step < apart; ++step) p.entries.push_back({surface, &k, m.layout, m.offset, std::span(k.params).subspan(k.params.size() / apart * step, k.params.size() / apart), step});
+      if (m.layout.patches) p.patches = k.patches;
     }
     std::ranges::stable_sort(p.entries, {}, [](const Entry& e) { return e.surface ? e.surface->kernel : 0; });
     for (const Entry& e : p.entries) {
       Record r;
-      r.job = job_record(*e.kernel, e.layout, e.offset);
+      if (p.patches) {
+        // The number that its colour follows, which lies behind it, is asked at the same places.
+        r.job = job_record(*e.kernel, e.layout, e.offset, e.step, e.offset ? 0 : kPlacesShares | (e.step ? 0 : kPlacesValues));
+      } else {
+        r.job = job_record(*e.kernel, e.layout, e.offset);
+      }
       r.main = std::uint32_t(main_groups(e.layout)), r.seam = e.layout.seam_words;
       for (int axis = 0; axis < 2; ++axis) {
         r.first[axis] = std::uint32_t(p.units[axis]);
-        p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout);
+        p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout) / (p.patches ? e.layout.steps : 1);
       }
-      p.leaves += e.kernel->params.size();
+      p.leaves += e.leaves.size();
       p.records.push_back(r);
     }
     f->groups_.push_back(std::move(p));

@@ -327,6 +327,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       head.uv[0] = shapes::faces_of(f.residents()->layout(place)).uv, head.skin = f.residents()->address(place);
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      if (const auto* s = f.view3d.list->surface(look.draw)) head.uv[0] = s->layout.shares_words();
     }
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;

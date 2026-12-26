@@ -128,7 +128,7 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula that is cut by the picture uv[0] from the draw's vertices, else 0
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows

@@ -20,8 +20,11 @@
 namespace palladion::render::exprnodes {
 
 inline constexpr char kKind[] = "engine.expr_surface";
+/// The same for a surface that is cut by the picture (scene::Patches), which is always alone in its node: beside what the other's
+/// hash covers, this one's covers its patches. Its samples are placed before they are evaluated, so it has a pass more.
+inline constexpr char kPatchesKind[] = "engine.expr_patches";
 
-/// Declares the kind. Throws std::logic_error when the registry refuses it.
+/// Declares both kinds. Throws std::logic_error when the registry refuses one.
 void register_kind(graph::Registry& r);
 
 }  // namespace palladion::render::exprnodes

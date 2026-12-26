@@ -22,7 +22,7 @@ namespace {
 // formula_table.slang's.
 struct Range {
   float range[4];
-  U across, down, asks, list, leaves, stride, moments, moment, aux, follows, pad[2];
+  U across, down, asks, list, leaves, stride, moments, moment, aux, follows, shares, pad;
 };
 static_assert(sizeof(Range) == 64);
 constexpr U kKeepsCorners = UINT32_MAX, kLists = 32, kHead = 4;
@@ -107,6 +107,7 @@ FormulaHits::Work FormulaHits::work(const void* frame, U step) const {
     if (by && s->leaf_count == k.leaf_count && k.params.size() == std::size_t(moments) * k.leaf_count) {
       for (int a = 0; a < 2; ++a) r.range[a] = k.domain[2 * a], r.range[2 + a] = k.domain[2 * a + 1];
       r.across = k.u_samples, r.down = k.v_samples, r.asks = *by;
+      if (k.patches) r.across = r.down = 2, r.shares = at.layout.shares_words();
       U list = U(std::ranges::find(w.asked, *by) - w.asked.begin());
       if (list == w.asked.size()) w.asked.push_back(*by);
       r.list = list % kLists;

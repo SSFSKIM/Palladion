@@ -62,6 +62,8 @@ Brought join(std::span<const Brought> all);
 // `size`: the picture's, where engine.shutter may draw it: then a frame that it draws, and one whose 3D stands still, are
 // described at two moments only, a quarter and three quarters into the shutter, and the overlay is placed at as many as it
 // needs (scene/moments.h). `lit`: so are those whose light is drawn. Which frames these are follows from the frame alone.
+// `height`: the picture's, by which a surface that asks for it is cut into triangles no smaller than `cell` pixels
+// (render/patches); 0: it keeps an even grid.
 // `middle`: such a frame has a third step in the middle of its shutter (scene::with_middle), for one view there.
 enum class Kept : std::uint8_t {
   None,
@@ -75,6 +77,8 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  std::uint32_t height = 0;
+  double cell = 4;
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -94,6 +98,7 @@ class Describer {
   // Null where the frame has to be described at every step.
   std::shared_ptr<const scene::FrameDescription> at_two(std::int64_t frame, const Blur&);
   std::shared_ptr<const scene::FrameDescription> blurred(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  std::shared_ptr<const scene::FrameDescription> cut(std::shared_ptr<const scene::FrameDescription>, const Blur&) const;
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;

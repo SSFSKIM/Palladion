@@ -56,7 +56,7 @@ struct Rule {
   double outside = 4;      // out of the picture everything grows to 2^4 times, over
   double fades = .35;      // so many radians
   U deepest = 14;          // tables in each other
-  U most = 1u << 15;       // patches: with more the smallest cell grows
+  U most = 20'000;         // patches, some ten million triangles: with more the smallest cell grows
 };
 
 /// The bounds of a formula's edges over the tiles of its range (eval/misses.h), each worked out once. For several frames where
@@ -124,7 +124,8 @@ std::array<bool, 2> closes(const eval::Misses& m, const eval::Misses::Instant& n
 /// Where the point (i, k) stands, in shares of the range from 0 to 1: patches.slang's, operation for operation.
 std::array<float, 2> slide(const Grid& g, U i, U k);
 
-/// The words that the card reads (patches.slang): the head, the patches, the tiles and the points.
+/// The words that the card reads (patches.slang): the head, the patches, the sides at the end of a closed range, the tiles and the
+/// points.
 scene::Patches packed(const Grid& g);
 
 }  // namespace palladion::render::patches

@@ -167,7 +167,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
 }
 
 // One that a flat grid's structure is worth keeping for.
-bool large(std::span<const Sheet> s) { return s.size() == 1 && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
+bool large(std::span<const Sheet> s) { return s.size() == 1 && !s[0].patches && std::uint64_t(s[0].u - 1) * (s[0].v - 1) >= kSheetFrom; }
 // Or that of its shape at rest.
 bool large(std::span<const Posed> p) { return p.size() == 1 && p[0].corners / 3 >= shapes::kRestFrom; }
 bool large(const Casters::Part& p) { return large(p.sheets) || large(p.posed); }
@@ -274,9 +274,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         scene::Encoder e("palladion.rays.sheets.v1");
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
-          const Sheet& s = part.sheets.emplace_back(draws[k]->kernel.u_samples, draws[k]->kernel.v_samples, streams.at(k).offset);
+          const scene::Kernel& of = draws[k]->kernel;
+          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset);
           if (k != i) part.more.push_back(k);
           e.u32(s.u).u32(s.v).u64(s.offset);
+          if (s.patches) e.u32(s.patches).u32(s.edges);
         }
         part.meshes = e.done();
       } else if (same.next[i] != Alike::kNone) {

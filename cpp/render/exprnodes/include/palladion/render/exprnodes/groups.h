@@ -6,7 +6,8 @@
 // points: they share two nodes. Those whose formula reads nothing that changes (no leaf) are one, whose product is kept
 // for as long as the same ones are shown; the others are the second, evaluated together whenever one of them changes. One
 // that is itself a lot of work is a node of its own, so that it is not done again for a small neighbour's sake. The same
-// surface drawn in several places is evaluated once.
+// surface drawn in several places is evaluated once. One that is cut by the picture (scene::Patches) is always a node of its
+// own, and of its own kind (kind.h), as its samples have to be placed first.
 //
 // Header-only, on layout.h and the scene's description: the graph's builder and engine.view3d link no evaluator.
 #pragma once
@@ -38,6 +39,7 @@ struct Member {
 struct Group {
   std::vector<Member> members;  // in the draws' order
   std::uint64_t bytes = 0;      // the product's
+  bool patches = false;         // its surface is cut by the picture
 };
 
 inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;   // streams of this size and more have their own node
@@ -45,10 +47,16 @@ inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;  // the ot
 
 /// 1 where the leaves are the same at every shutter step, or there are none; else the frame's shutter steps.
 inline std::uint32_t leaf_steps(const scene::Kernel& k) { return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1; }
+inline constexpr std::uint32_t kMostPatches = 1u << 16;
 /// Whether abi.h can lay the surface out. One it cannot is a node of its own, which refuses it by name.
 inline bool fits_layout(const scene::Kernel& k) {
+  if (k.patches) return k.patches->count && k.patches->count <= kMostPatches && leaf_steps(k) >= 1 && leaf_steps(k) <= expr::abi::kMaxSteps;
   return k.u_samples >= 2 && k.v_samples >= 2 && std::uint64_t(k.u_samples) * k.v_samples <= expr::abi::kMaxSamplesPerStep &&
          leaf_steps(k) >= 1 && leaf_steps(k) <= expr::abi::kMaxSteps;
+}
+/// How it does.
+inline StreamsLayout layout_of(const scene::Kernel& k) {
+  return k.patches ? patches_layout(k.patches->count, k.patches->edges, leaf_steps(k)) : streams_layout(k.u_samples, k.v_samples, leaf_steps(k));
 }
 /// Whether the draw is a formula's with a grid: one without shows nothing, and nothing evaluates it.
 inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.u_samples && d.kernel.v_samples; }
@@ -63,7 +71,7 @@ inline std::vector<std::uint32_t> outputs_of(const scene::Draw3& d, const Member
 /// Whether the evaluation reads the same of both, bit for bit: copies of an object in several places do.
 inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
   return a.kernel == b.kernel && a.outputs == b.outputs && a.u_samples == b.u_samples && a.v_samples == b.v_samples &&
-         a.leaf_count == b.leaf_count && a.params.size() == b.params.size() && !std::memcmp(&a.domain, &b.domain, sizeof a.domain) &&
+         a.leaf_count == b.leaf_count && (a.patches ? a.patches->hash : ir::Hash{}) == (b.patches ? b.patches->hash : ir::Hash{}) && a.params.size() == b.params.size() && !std::memcmp(&a.domain, &b.domain, sizeof a.domain) &&
          (a.params.empty() || !std::memcmp(a.params.data(), b.params.data(), a.params.size() * 4));
 }
 
@@ -77,15 +85,15 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     Member m;
     m.draw = i;
     std::uint64_t bytes = 4;
-    if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
+    if (fits_layout(k)) m.layout = layout_of(k), bytes = m.layout.bytes();
     if (m.layout.count && numbered(s.draw(i))) {
       Member number = m;
       number.offset = bytes, number.value = true;
-      out.push_back({{m, number}, 2 * bytes});
+      out.push_back({{m, number}, 2 * bytes, k.patches != nullptr});
       return;
     }
-    if (!m.layout.count || bytes >= kAloneBytes) {
-      out.push_back({{m}, bytes});
+    if (!m.layout.count || bytes >= kAloneBytes || k.patches) {
+      out.push_back({{m}, bytes, k.patches != nullptr});
       return;
     }
     std::size_t key = 0;
@@ -135,6 +143,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(outputs_of(s.draw(m.draw), m));
     put(k.domain);
     put(k.params);
+    if (k.patches) put(k.patches->hash.bytes);
   }
   const auto bytes = std::as_bytes(std::span(words));
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
