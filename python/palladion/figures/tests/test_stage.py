@@ -7,6 +7,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.figures import stage, vrm
+from palladion.rig.reads import current_value, now
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -140,6 +141,23 @@ def test_a_hand_lies_on_the_side_of_a_thing_that_its_palm_looks_at(file):
     box = P.Box(.1, .1, .3).move_to((-.2, -.3, 1.1))
     by = lambda **how: girl.act({0: {"right hand": {"at": box, "palm": "down", "fingers": "forward", "flat": 1, **how}}}, alive=0).state([.1]).matrix("rightHand")[0, :3, 3]  # noqa: E731
     assert np.allclose(by() - by(by=(0, 0, 0)), (0, 0, .15), atol=1e-6)
+
+
+def test_a_hand_closes_as_far_as_what_it_takes_is_thick(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    thin, thick = P.Cylinder(radius=.008, height=.3).move_to((-.2, -.35, 1.2)), P.Cylinder(radius=.03, height=.3).move_to((-.5, -.2, 1.2))
+    s.add(girl, thin, thick)
+    fingers = lambda: [now([current_value(girl._value(("right hand", ("curl", f))))], "a curl")[0] for f in ("index", "middle", "ring", "pinky")]  # noqa: E731
+    how = {"palm": "in", "fingers": "forward"}
+    s.play(P.Act(girl, {.8: {"right hand": {"at": thin, "holds": thin, **how}}}))
+    round_thin = fingers()
+    s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "holds": None}}}))
+    assert not any(fingers()) and now([current_value(girl._value(("right hand", ("drawing", "relaxed"))))], "it")[0] == 1.0
+    s.play(P.Act(girl, {.8: {"right hand": {"at": thick, "holds": thick, **how}}}))
+    round_thick = fingers()
+    assert all(0 < b < a <= 1 for a, b in zip(round_thin, round_thick)), (round_thin, round_thick)
+    s.play(P.Act(girl, {.5: {"right hand": {"holds": thick, "at": thick, "open": 1}}}))  # as a pose says itself
+    assert not any(fingers())
 
 
 def test_what_is_held_is_a_thing_of_the_scene(file):

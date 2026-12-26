@@ -31,7 +31,7 @@ from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import holding, lamps, record
+from . import grasp, holding, lamps, record
 from . import turns as T
 from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, not_wide, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
@@ -391,6 +391,9 @@ class Figure(Posable, SpaceHandle):
         said = self._all_said()
         plain, takes = self._takes_apart({0.0: pose})
         steps = {}
+        if any(c[0] in self._controls.hands for c in plain[0.0]):
+            start = self._starts([Pose(plain[0.0], self._controls)])
+            self._fits(plain, takes, start, lambda keys: self.plain.ways(keys, start))
         if takes or self._in_hands(said):
             start = self._starts([Pose(plain[0.0], self._controls)])
             steps = self._through_hands(plain, takes, start, lambda keys: self.plain.ways(keys, start))
@@ -458,6 +461,7 @@ class Figure(Posable, SpaceHandle):
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
         laden = lambda hand, t: next((of is not None for at, h, of in reversed(takes) if h == hand and at <= t + 1e-6), hand in has)  # noqa: E731
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off(), laden=laden)  # noqa: E731
+        self._fits(plain, takes, start, through, overlap)
         steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or has else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:
@@ -513,6 +517,64 @@ class Figure(Posable, SpaceHandle):
         v = of.values[n, which, 0]
         v = values.get(("holds", (of, n, which, 0)), v) if of.hands[n - 1][0]() is self._itself else v
         return float(now([current_value(v)], "a hand")[0]) if isinstance(v, ValueTracker) else float(v)
+
+    def _fits(self, plain, takes, start, through, overlap=None) -> None:
+        """Has a hand that takes or pinches a thing close as far as that is thick (`grasp.py`), unless a pose says itself how its fingers are: it comes open and closes as it
+        is there. Once it has it no longer it is loose again."""
+        F, c = self.plain, self._controls
+        late = overlap if isinstance(overlap, (int, float)) else {**OVERLAP, **(overlap or {})}.get("hands", 0.0)
+        for hand in c.hands:
+            shape = F.hand(hand.split(" ")[0])
+            if shape is None or "index" not in shape.bones:
+                continue
+            of = lambda says, kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: B023, E731
+            was, curls = of(start, "drawing"), of(start, "curl")
+            fitted = was.get("flat", 0.0) > .99 and len(curls) > 3 and min(abs(curls.get(f, 0.0)) for f in grasp.FINGERS[1:]) > 0 or min(was.get("pinch", 0.0), was.get("open", 0.0)) > 1e-6
+            has, moments = any(h == hand for h in self._in_hands(start)), sorted(plain)
+            for t, after in zip(moments, [*moments[1:], math.inf]):
+                says = plain[t]
+                told, own = {d for d, v in of(says, "drawing").items() if v}, of(says, "curl")
+                got = [what for at, h, what in takes if at == t and h == hand]
+                has = got[-1] is not None if got else has
+                on = next((g for g, v in of(says, "on").items() if v), None)
+                thing = got[-1].of if got and got[-1] is not None else on.at.of if on is not None and isinstance(on.at, Follows) else None
+                pinches = says.get((hand, ("with", "pinch")), 0.0) > .5 or "pinch" in told
+                half = None if thing is None or own or says.get((hand, ("with", "wrist"))) or pinches and "thumb" not in shape.bones or not (told <= {"pinch"} if pinches else told <= {"hold"} and (got or told)) else Goal(thing).across()
+                if half is None or not any(half):
+                    if (told or own or fitted and not has and (got or on is not None)) and fitted:
+                        says |= {(hand, ("curl", f)): own.get(f, 0.0) for f in grasp.FINGERS}
+                        if not told:
+                            says |= {(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()}
+                        fitted = False
+                    continue
+                comes = t + late if t else 0.0
+                ways = through({s: Pose({k: v for k, v in p.items() if k != ("gaze", "at")}, c) for s, p in plain.items()})
+                values, _ = self._numbered({k: v for k, v in start.items() if k[0] not in ("gaze", "holds")} | {k: float(w(np.array([comes]))[0]) for k, w in ways.items() if k[0] not in ("gaze", "holds")})
+                M = F.rig(F.said(values, 1, looks=False), 1).matrix(F.card.side(F.card.body["hand"], shape.side))[0]
+                A, b = self._stands_at()
+                size = float(np.linalg.norm(A[:, 0]))
+                turn = record._upright(M[None, :3, :3])[0][0] @ np.asarray(F.rig.bones[F.card.side(F.card.body["hand"], shape.side)]["rest"], float)[:3, :3].T @ shape.frame
+                across = np.linalg.norm((A @ turn).T / size * np.asarray(half, float), axis=1) / size
+                if pinches:
+                    how = {**dict.fromkeys(c.drawings[hand], 0.0), **grasp.pinched(shape, across)}
+                    closed, wide = {(hand, ("drawing", d)): v for d, v in how.items()}, max(how["pinch"] - .35, 0.0)
+                    open_ = closed | {(hand, ("drawing", "pinch")): wide, (hand, ("drawing", "open")): 1.0 - wide}
+                    if fitted:
+                        closed, open_ = ({**dict.fromkeys(((hand, ("curl", f)) for f in grasp.FINGERS), 0.0), **x} for x in (closed, open_))
+                else:
+                    middle = (np.linalg.solve(A, np.asarray(self._goal_now(Goal(thing), {}), float) - b) - M[:3, 3]) @ turn
+                    if np.linalg.norm(middle) > 6 * np.linalg.norm(shape.knuckles - shape.wrist) + across.max():
+                        continue  # it doesn't get there
+                    curl = grasp.held(shape, middle, across)
+                    flat = {(hand, ("drawing", d)): float(d == "flat") for d in c.drawings[hand]}
+                    closed, open_ = (flat | {(hand, ("curl", f)): v * m for f, v in curl.items()} for m in (1.0, grasp.COMES_OPEN))
+                room = min(max(late, .06) + .06, .45 * (after - t))
+                if t > 0 and room > .05 and not (has and not got):
+                    says |= open_
+                    plain[t + room] = {**plain.get(t + room, {}), **closed}
+                else:
+                    says |= closed
+                fitted = True
 
     def _through_hands(self, plain, takes, start, through, overlap=None, when=None) -> dict:
         """The ways of what is known of the things that its hands take and let go in an act. `plain`, what the poses say by their seconds, comes to say

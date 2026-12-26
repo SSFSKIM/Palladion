@@ -154,6 +154,29 @@ def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
     assert .5 < hip[2] < .65 and abs(knee[2] - hip[2]) < .2 and abs(foot[1] - knee[1]) < .15 and foot[2] == pytest.approx(figure.state({}).matrix("leftFoot")[0, 2, 3])
 
 
+@pytest.mark.parametrize("at, gives", [((-.15, -.4, .10), "knees"), ((-.2, -.30, 2.0), "heels"), ((-.15, -.85, 1.4), "back"), ((-.9, -.2, 1.35), "back")])
+def test_the_whole_body_goes_for_what_an_arm_does_not_reach(figure, at, gives):
+    S, stands = figure.state({"right hand": {"at": at, "with": "wrist"}}), figure.state({})
+    where = lambda b, S=S: S.matrix(b)[0, :3, 3]  # noqa: E731
+    assert np.allclose(where("rightHand"), at, atol=.02), where("rightHand")
+    assert np.linalg.norm(where("rightHand") - where("rightUpperArm")) < .511
+    hips, before = where("hips"), where("hips", stands)
+    foot = [where(f"{s}Foot") - where(f"{s}Foot", stands) for s in ("left", "right")]
+    lean = np.degrees(np.arccos(S.matrix("chest")[0, 2, 2] * 1.0)) if gives == "back" else 0.0
+    if gives == "knees":
+        assert hips[2] < before[2] - .3 and abs(hips[1] - before[1]) < .2
+    elif gives == "heels":
+        assert max(f[2] for f in foot) > .005 and hips[2] > before[2]
+    else:
+        assert lean > 15 and hips[2] > before[2] - .12
+    act = figure.act({0: {}, 2: {"right hand": {"at": at}}, 4: {"right hand": None}}, alive=0)
+    t = np.linspace(0, 6, 361)
+    for b in ("hips", "rightHand", "head", "leftFoot"):
+        p = act.state(t).matrix(b)[:, :3, 3]
+        assert np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max() * 3600 < 30, b
+        assert np.allclose(p[0], p[-1], atol=2e-3)
+
+
 def test_any_moment_alone_is_the_moment_among_others(figure):
     act = figure.act({0: {}, 1: {"face": "happy", "right hand": {"at": "chin"}, "gaze": (1, -1, 1)}, 2: {"face": "sad"}})
     t = np.linspace(0, 2.5, 11)
