@@ -42,7 +42,7 @@ def sent_on(tree):
 
 
 def as_a_video(tree):
-    """What makes `palladion frame` draw a frame as a video has it. From the 52nd landing on a still cleans the edges of solids and a video doesn't,
+    """What makes `palladion frame` draw a frame as a video has it. From the 52nd landing on a still of a master preset cleans the edges of solids and a video doesn't,
     so a plain still would be scored for a picture that no video shows. A form that says `--edges` itself comes later and is heeded."""
     jobs = tree/"cpp/daemon/jobs/schema/jobs.fbs"
     return ("--edges", "samples") if jobs.exists() and re.search(r"^\s*edges: string;", jobs.read_text(), re.M) else ()
