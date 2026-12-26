@@ -691,7 +691,8 @@ def main() -> int:
         size = f" ({was.st_size} bytes, then {now.st_size})" if kept and not same else ""
         if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
             os.truncate(kept[0], was.st_size // 2)
-        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
+        # Its set comes from what the driver keeps, in some 8 s on an L4: a daemon that ends sooner never says that it is ready.
+        its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="20")
         made &= run(*master, "--size", a.size, env=its).returncode == 0
         bad.append(ends(p))
         hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
