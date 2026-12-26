@@ -4564,8 +4564,9 @@ struct SumJob {
     source->onDescribe = std::move(onDescribe);
     w.r.engine->add(std::move(j));
   }
-  // How much of the sum that a position's picture reads is stored.
-  std::uint32_t standing(ShotRig& w, std::uint32_t pos) { return w.r.engine->standing(*source->describe(0, pos), *preset, *w.r.w.snapshot(), {}); }
+  // How much of the sum that a position's picture reads is stored; and how far that sum was asked for so far.
+  Engine::Standing chain(ShotRig& w, std::uint32_t pos) { return w.r.engine->standing(*source->describe(0, pos), *preset, *w.r.w.snapshot(), {}); }
+  std::uint32_t standing(ShotRig& w, std::uint32_t pos) { return chain(w, pos).now; }
 };
 
 // Each part goes on from the sum that the one before left, though no other position was known to want it when it was made: every
@@ -4608,6 +4609,7 @@ TEST(TraceLoop, OlderSumsMakeRoomFirst) {
     EXPECT_LE(made, kParts * kFrames * 4 / 3);
     EXPECT_LE(w.draws("standin.tier0"), 4u);
     EXPECT_EQ(job.standing(w, 0), 0u) << "nothing had to go";
+    EXPECT_EQ(job.chain(w, 0).ever, kParts) << "the first one alone does not tell how far to look";
   }
 }
 

@@ -71,7 +71,7 @@ struct SumsPush {
 };
 static_assert(sizeof(SumsPush) == shaders::push::traced_sums::g::size && sizeof(SumsPush) <= gpu::kPushBytes);
 struct ShowPush {
-  A light, shown, places, store, state, told, ow, s, edge;
+  A light, shown, squares, places, store, state, told, ow, s, edge;
   U width, height;
   float background[4];
 };
@@ -337,7 +337,7 @@ Fragment show_plan(std::span<const NodeShape>) {
   Fragment f;
   f.slots = {{"told", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
   PassTemplate show{"light.show", gpu::PassKind::Compute}, tell{"light.tell", gpu::PassKind::Compute};
-  for (const U part : {Light, Shown, PlacesOf}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
+  for (const U part : {Light, Shown, Squares, PlacesOf}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
   for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
   tell.uses = {{SlotRef::input(0, 0, StateOf), Read, cs}, {SlotRef::own(0), Write, cs}};
   f.passes = {std::move(show), std::move(tell)};
@@ -350,7 +350,7 @@ void record_show(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const auto in = [&](U part) { return address_of(c, *e, SlotRef::input(0, 0, part)); };
   const auto out = [&](U part, bool handle = true) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part), handle); };
-  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
+  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Squares), in(PlacesOf), out(3, false), in(StateOf), address_of(c, *e, SlotRef::own(0)), out(0), out(1), out(2), c.width, c.height, {}};
   std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
   if (c.template_index == 0) e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   else e->dispatch(c.pipelines[1], &p, sizeof p, U((told_bytes(n.params[2].u) / 4 + 63) / 64));

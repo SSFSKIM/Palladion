@@ -274,8 +274,10 @@ class LoopPictures final : public PicturePath {
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
-    for (std::uint32_t k = 0; from.sums && stats && k < count; ++k)
+    for (std::uint32_t k = 0; from.sums && stats && k < count; ++k) {
       if (const auto light = from.sums->state(k)) stats->light_grain = std::max(stats->light_grain, light->worst), stats->light_samples = std::max(stats->light_samples, light->samples);
+      short_ += from.sums->ended_short(k);
+    }
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
@@ -345,9 +347,9 @@ class LoopPictures final : public PicturePath {
         stats.readback_bytes += rgba8.size() * (entity_ ? 2 : 1);
       }, &stats);
     }
-    if (by_.light.codes > 0 && stats.light_grain > by_.light.codes * 1.1f && !by_.light.samples)
-      d.add(ir::code("LIGHT_GRAIN_LEFT"), "a picture was given out with places that are off by " + tenth(stats.light_grain) + " codes, after " + std::to_string(std::lround(stats.light_samples)) +
-                                              " samples a pixel; " + tenth(by_.light.codes) + " were asked for");
+    if (short_ && by_.light.codes > 0)
+      d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(short_) + (short_ == 1 ? " picture was" : " pictures were") + " given out with places that are off by up to " + tenth(stats.light_grain) + " codes, after " +
+                                              std::to_string(std::lround(stats.light_samples)) + " samples a pixel; " + tenth(by_.light.codes) + " were asked for");
     by_.refuse_on_errors();
     by_.in_steps->tell(d);
     return stats;
@@ -363,6 +365,7 @@ class LoopPictures final : public PicturePath {
   const std::filesystem::path blobs_;
   const bool entity_, opening_;
   const bool measured_;
+  std::uint32_t short_ = 0;  // pictures with all of their light that ended before they were good enough
   LoopRequest by_;
   std::unique_lock<std::mutex> threads_{by_.g.threads_use, std::defer_lock};
   PictureMaker m_;

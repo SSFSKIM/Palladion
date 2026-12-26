@@ -66,6 +66,7 @@ TEST(SumsSource, AFrameIsTheSumAfterTheFirstThatIsGoodEnough) {
   EXPECT_TRUE(job.more.last);
   EXPECT_EQ(job.source->frames(0, 9), 2u);
   ASSERT_TRUE(job.source->state(1));
+  EXPECT_FALSE(job.source->ended_short(1));
   EXPECT_EQ(job.source->state(1)->parts, 4u);
 }
 TEST(SumsSource, OrWhenItHasSoManySamples) {
@@ -77,6 +78,7 @@ TEST(SumsSource, OneThatIsNeverGoodEnoughEnds) {
   Job job({true}, {.1f, 0}, 4);
   job.run();
   EXPECT_EQ(job.made, (Names{"0:1", "0:2", "0:3", "0:4", "0:4", "0:4!"}));
+  EXPECT_TRUE(job.source->ended_short(0));
   EXPECT_TRUE(job.more.last);
 }
 TEST(SumsSource, FramesWithoutLightAreOnePositionEach) {

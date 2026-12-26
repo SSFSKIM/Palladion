@@ -56,6 +56,10 @@ std::optional<traced::State> SumsSource::state(U frame) const {
   const auto it = states_.find(frame);
   return it == states_.end() ? std::nullopt : std::optional(it->second);
 }
+bool SumsSource::ended_short(U frame) const {
+  std::lock_guard l(m_);
+  return short_.contains(frame);
+}
 U SumsSource::begun(U stream, U frame) {
   if (!with_.standing) return 0;
   {
@@ -105,6 +109,7 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
     if (with_.enough(after)) break;
   }
   if (good < state.parts || state.parts >= with_.most) {
+    if (good == state.parts) short_.insert(frame_);
     at_.push_back({frame_, 0, std::min(good + 2, with_.most)});
     ++frame_;
     next_frames();
