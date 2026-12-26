@@ -12,24 +12,29 @@ foreach(name opaque build_metal card_build_metal resolve
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
-             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_cards shade_cards card_ids tile_draw tile_fold
-             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_cards_air)
+             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_cards shade_cards card_ids tile_draw tile_fold
+             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air lit_cards_air)
   list(APPEND _modules "${_gen}/view_${name}.slang")
+endforeach()
+# What cleans the edges of a sharp picture: apart, for these read the looks (finished.slang), as the composite does.
+set(_edges "")
+foreach(name pick name many areas store)
+  list(APPEND _edges "${_gen}/edges_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
 foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
-             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see
+             lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see
              count_build_metal requested_build_metal see_air shade_air shade_cards_air
-             lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air
+             lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
-list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang")
+list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang")
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang" "${_old}/../common/palladion/looks.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
            "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
@@ -38,26 +43,32 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images surface_image places painted_points)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values images cutter surface_image turning places painted_points through)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
-add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
+add_custom_command(OUTPUT ${_modules} ${_edges} ${_exact} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang painted_points.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
-          open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
+          ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
+          edge_types.slang edges.slang edges_plane.slang edges_pick.slang edges_name.slang edges_areas.slang edges_store.slang finished.slang
+          ../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h
+          open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang ../regions/alike.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
-pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang
-  addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copied_materials.slang
+  bodies.slang cloud_shape.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
   SOURCES shaded_bytes.slang shaded_planes.slang shaded_bytes_images.slang shaded_planes_images.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}" "${_gen}")
 add_dependencies(pld_view3d_fused_shaders pld_motion_shaders pld_view3d_shaders)
+pld_gpu_shader_library(pld_view3d_edge_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
+  SOURCES ${_edges} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${_views_gen}")
+add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
   SOURCES control.slang "${_poison}")

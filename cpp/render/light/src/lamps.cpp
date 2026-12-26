@@ -62,6 +62,15 @@ LampRecord sphere(Vec3 middle, double radius, Vec3 colour, double lumens, double
   return r;
 }
 
+LampRecord ball(Vec3 middle, double radius, Vec3 way, double angle, double softness, Vec3 colour, double lumens, double exposure) {
+  LampRecord r = sphere(middle, radius, colour, lumens, exposure);
+  if (float(angle) >= float(2 * std::numbers::pi) && !(softness > 0)) return r;
+  r.flags = kCone, r.x = way;
+  const double outer = std::sin(angle / 4), inner = std::sin((1 - softness) * angle / 4);
+  r.y = {float(4 * outer * outer), float(4 * (outer * outer - inner * inner)), 0};
+  return r;
+}
+
 LampRecord sky(Vec3 overhead, Vec3 horizon, Vec3 below, double exposure) {
   LampRecord r;
   r.kind = kSky;

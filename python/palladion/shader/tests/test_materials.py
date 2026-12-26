@@ -142,3 +142,26 @@ def test_a_material_is_no_object_no_effect_and_no_texture():
         pl.ShaderEffect(STONE, "Grade", paper=marble())
     with pytest.raises(TypeError, match="a material is a P.ShaderMaterial, not ShaderEffect"):
         pl.Sphere(material=pl.ShaderEffect(STONE, "Grade"))
+
+
+def test_each_copy_has_a_materials_numbers_of_its_row():
+    s = pl.Scene()
+    rows = pl.Rows(place=np.eye(3), grain=[.1, .2, .3], stone=[pl.RED, pl.GREEN, pl.BLUE])
+    s.add(pl.Copies(lambda r: pl.Sphere(material=marble(grain=r.grain, stone=r.stone)), rows))
+    s.wait(1)
+    w = Worn(s)
+    (of,) = w.shaders
+    assert w.made_of() == [of]
+    assert w.comp.ColumnReadsLength() == 4  # one of the grain, three of the colour
+
+
+def test_a_mesh_gives_a_material_its_vertices_colours_and_numbers():
+    corners, faces = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+    s = pl.Scene()
+    s.add(pl.Mesh(corners, faces, vertex_colors=[pl.WHITE, pl.BLACK, pl.WHITE], values=[1, 2, 4], material=marble()))
+    s.wait(1)
+    w = Worn(s)
+    mesh = w.mesh(w.surfaces[0])
+    assert mesh.ValuesAsNumpy().tolist() == [1, 2, 4] and mesh.ColorsLength() == 9
+    with pytest.raises(TypeError, match="for a material to read"):
+        pl.Mesh(corners, faces, values=[1, 2, 4])

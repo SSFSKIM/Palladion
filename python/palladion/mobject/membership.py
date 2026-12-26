@@ -828,8 +828,8 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         for n in claimed_by_root:
             if id(n) in parent:
                 o = n
-                while id(o) in parent:
-                    o = owner_of(id(o))
+                while id(o) in parent or id(o) not in top_level and getattr(o, _OWNER, None) is not None and o.parent is not None:
+                    o = owner_of(id(o)) if id(o) in parent else o.parent  # what goes along with a solid (`cuts.Holder`)
                 if id(o) not in top_level:
                     held_by, whole = _holder(n, owner_of(id(n)))
                     raise ValueError(f"{what}: {held_by}, which is not added with it: "

@@ -31,6 +31,7 @@ struct PictureOptions {
   std::uint32_t width = 0, height = 0;
   std::string look;  // --look; empty: the package's own
   std::string output_transform;  // --output-transform; empty: sRGB
+  std::string moving_places;  // --moving-places; empty: the preset's
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's

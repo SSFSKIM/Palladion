@@ -45,19 +45,29 @@ graph::Judgement judge(U views, std::span<const std::byte> report, bool samples 
 /// The pipelines: a mesh's and a card's fragments, the arguments', then a queue's each: four classes and the short lists.
 inline constexpr U kPipelines = 9;  // and last the films'
 using ExecPipeline = graph::PipelineDesc;
-std::vector<ExecPipeline> pipelines(bool lit = false);
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false);
+/// `materials`: of a lit layer whose surfaces may wear a package's material.
+std::vector<ExecPipeline> pipelines(bool lit = false, bool materials = false);
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit = false, bool materials = false);
 
 void record_clear(graph::RecordContext&), record_initialize(graph::RecordContext&), record_report(graph::RecordContext&);
 /// `meshes`: of pipelines()' first, `cards` the second.
 void record_build(graph::RecordContext&, const raster_step::Pipelines& meshes, gpu::Pipeline* cards, U view, U step, const raster_step::Target&, bool blended, bool lit = false);
+/// All of a view's see-through surfaces, for a node with a raster of its own: what it pushes but for the table, and the pass's use
+/// that its surfaces begin at (the surfaces' products, once each). False where something cannot be pinned: the recording is refused.
+bool draw(graph::RecordContext&, gpu::PassEncoder&, const raster_step::Pipelines&, const abi::Raster&, U first, U step);
 /// With pipelines()' last.
 void record_films(graph::RecordContext&, const raster_step::Pipelines&, U view, U step, const raster_step::Target&, bool blended);
 void record_arguments(graph::RecordContext&, std::span<gpu::Pipeline* const>, U view);
 /// Says to an encoder that its kernel, which routes the pixels, takes tickets of the view's queues.
 void declare_queues(gpu::PassEncoder&, U use, U view, const graph::Sizes&);
 /// Layer flags (glass_pixel.slang).
-inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;
+inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18, kShown = 1u << 19;
 void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, U width, U height, std::uint64_t layer, U sample_words = 0);
 
 }  // namespace palladion::render::view3d::glass_step
+
+namespace palladion::render::view3d {
+/// engine.shutter.glass.materials' implementation (shutter_glass.cpp), for a registry of a package with a surface's shader; its kind
+/// comes with engine.shutter.glass.
+void register_shutter_material_glass(graph::Registry&);
+}  // namespace palladion::render::view3d

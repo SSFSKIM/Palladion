@@ -118,6 +118,7 @@ std::vector<std::uint32_t> shipped(const Module& module, bool differ = false);
 struct RunTexture {
   std::uint32_t width = 0, height = 0, levels = 1;
   std::function<std::array<std::uint32_t, 4>(std::uint32_t level, std::uint32_t x, std::uint32_t y)> texel;
+  bool single = false;  // a table of floats of 32 bits, whose means not every GPU takes
 };
 struct RunSampler {
   bool smooth = true;

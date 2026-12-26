@@ -67,7 +67,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
   for (double v : n.world) h = mix(h, v);
-  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
+  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::CutColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
   if (n.paints) {
@@ -142,7 +142,9 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
       children[std::size_t(up)].push_back(i);
     if (in_part[i] || fades[i]) acts.push_back(i);
-    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
+    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light ||
+        nodes[i]->kind_type() == S::NodeKind::Cutter)
+      view.push_back(i);
   }
 
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
@@ -154,12 +156,12 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
-      if (nodes[i]->kind_type() == S::NodeKind::Light && !s.nodes[i].visible) {  // an unlit lamp, whatever it does
+      if (nodes[i]->kind_type() != S::NodeKind::Camera && !s.nodes[i].visible) {  // an unlit lamp, or what cuts nothing, whatever it does
         seen_from = mix(seen_from, std::uint64_t(0));
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor, P::LampRadius, P::ConeAngle, P::ConeSoftness})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     // What a clip, a mask or a fade does to the picture of everything in its group.

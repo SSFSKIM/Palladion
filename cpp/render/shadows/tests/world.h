@@ -72,13 +72,19 @@ struct Ask {
   U step = 0;
   bool whole = false;
   Rays rays = kRays[0];
+  U node = 0;        // which of view3d::share_nodes the check looks at
   std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
+  std::vector<LightPlace> places;  // and which places are told theirs (engine.placed_light), with room at first for so many
+  U expected = 0;
+  bool changes = false;  // whether what each lamp's share goes through within the shutter is read, too (engine.lamp_changes)
 };
+inline constexpr char kCheckPlaces[] = "check.places";
 
 inline Variant variant(const Ask& ask, const scene::FrameDescription& d, std::size_t scenes) {
   bool opaque = false;
-  d.scene3->each_draw([&](U, const scene::Draw3& w) { opaque |= rays::Casters::blocks(w, false) && !w.translucent && !scene::has_holes(w); });
-  return {scenes == 2 || !opaque ? taken_by(*d.scene3) : view3d::Takes{}, ask.whole ? movers(d, ask.step) : Movers{}};
+  const auto in_way = view3d::share_casters(*d.scene3, view3d::share_nodes(*d.scene3).at(ask.node));
+  d.scene3->each_draw([&](U k, const scene::Draw3& w) { opaque |= rays::Casters::blocks(w) && (in_way.empty() || in_way[k]) && !w.translucent && !scene::has_holes(w); });
+  return {scenes == 2 || (scenes && !opaque) ? taken_by(*d.scene3) : view3d::Takes{}, ask.whole ? movers(d, ask.step) : Movers{}};
 }
 
 inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
@@ -89,7 +95,11 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   PortDecl surfaces, scene, shares;
   surfaces.name = "surfaces", scene.name = "scene", scene.structure = Structure::Records;
   scene.list = true, shares.name = "shares", shares.list = true;
-  k.inputs = {surfaces, scene, shares};
+  PortDecl placed;
+  placed.name = "placed", placed.structure = Structure::Records, placed.list = true;
+  PortDecl changes;
+  changes.name = "changes", changes.list = true;
+  k.inputs = {surfaces, scene, shares, placed, changes};
   ParamDecl nonce;
   nonce.name = "nonce";
   nonce.type = ParamType::U32;
@@ -105,7 +115,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   Implementation i;
   i.kind = kCheck, i.id = "check";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}}};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}, {kPlacedLightForm}, {kLampChangesForm}}};
   i.exec.modules = {check::check(), check::check_glass(), check::check_moves(), check::check_glass_moves()};
   for (const auto& m : i.exec.modules) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCheck", "check"});
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
@@ -116,13 +126,27 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"looks", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
     PassTemplate p, q;
     p.name = "check";
-    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(1, 0), Read, cs}, {SlotRef::input(1, n[0].inputs[1].size() == 2), Read, cs}};
+    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}};
     for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
       for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
+    for (U k = 0; k < n[0].inputs[1].size(); ++k) p.uses.push_back({SlotRef::input(1, std::int32_t(k)), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
+    if (!n[0].inputs[4].empty()) {  // or places, or these
+      f.slots.push_back({"changes", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+      for (U e = 0; e < n[0].inputs[4].size(); ++e) {
+        q.name = "changes", q.uses = {{SlotRef::input(4, std::int32_t(e), 0), Read, copy}, {SlotRef::own(3), Write, copy}};
+        f.passes.push_back(q);
+      }
+    }
+    if (n[0].inputs[3].empty()) return f;
+    f.slots.push_back({"placed", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+    for (U e = 0; e < n[0].inputs[3].size(); ++e) {
+      q.name = "placed", q.uses = {{SlotRef::input(3, std::int32_t(e)), Read, copy}, {SlotRef::own(3), Write, copy}};
+      f.passes.push_back(q);
+    }
     return f;
   };
   const auto bytes = [ask](U width, U height) { return ask->read ? A(width) * height * sizeof(Seen) : A(64); };
@@ -132,21 +156,34 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const A draws = f.description->scene3->draw_count, chunks = view3d::chunk_draws(*f.producers.view).size();
     const Variant v = variant(*ask, *f.description, c.nodes[0]->inputs.at(1).size());
     Sizes s;
-    s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks), sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
+    s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks) + insides_bytes(U(draws)) + (4 * chunks + 15) / 16 * 16, sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
+    if (const auto& placed = c.nodes[0]->inputs.at(3); !placed.empty()) s.slots.push_back(8 * ask->places.size() * placed.size());
+    if (const auto& changes = c.nodes[0]->inputs.at(4); !changes.empty()) s.slots.push_back(A(8) * c.width * c.height * changes.size());
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
     const auto& frame = regions::FrameContext::from(c.frame);
     const auto& d = *frame.description;
-    const auto lamps = casting_lamps(*d.scene3);
+    const std::vector<U> lamps = view3d::share_nodes(*d.scene3).at(ask->node);
     Frame f{};
     f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(ask->step, d.view->steps.size() - 1)], ask->width, ask->height);
-    put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole}, f);
+    put_lamps(d, {lamps, ask->step, ask->whole}, f);
     const Variant v = variant(*ask, d, c.nodes[0]->inputs.at(1).size());
     const auto chunks = view3d::chunk_draws(*frame.producers.view);
     std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
-    f.solid = v.taken.words.empty() || c.nodes[0]->inputs.at(1).size() == 2;
-    put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, nullptr, f, c.stream[0].data());
+    const std::size_t scenes = c.nodes[0]->inputs.at(1).size();
+    f.solid = scenes == 2 || (scenes && v.taken.words.empty());
+    std::size_t more = put_after(d, frame.producers.view.get(), ask->step, v.taken, v.m, chunks, nullptr, f, c.stream[0].data());
+    if (const auto in = insides(*d.scene3, lamps); !in.empty()) {
+      f.insides = U(sizeof f + more);
+      std::memset(c.stream[0].data() + f.insides, 0, insides_bytes(d.scene3->draw_count));
+      put_insides(in, c.stream[0].data() + f.insides);
+      more += insides_bytes(d.scene3->draw_count);
+    }
+    if (const auto lights = lights_of(*d.scene3, lamps, chunks); !lights.empty()) {
+      f.reach = U(sizeof f + more);
+      std::memcpy(c.stream[0].data() + f.reach, lights.data(), 4 * lights.size());
+    }
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     Looks l{};
     const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
@@ -157,7 +194,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (std::size_t j = 0; j < lamps.size() && j < 8; ++j) {
       const auto& lamp = d.scene3->lamps[lamps[j]];
       const auto& v = lamp.value.at(ask->step);
-      const double area = lamp.kind == schema::LightKind::Rectangle ? double(lamp.width) * lamp.height * M_PI * (lamp.two_sided ? 2 : 1) : 1;
+      const double area = lamp.kind == schema::LightKind::Rectangle ? double(lamp.width) * lamp.height * M_PI * (lamp.two_sided ? 2 : 1) : lamp.kind == schema::LightKind::Ball ? 4 * M_PI : 1;
       for (int k = 0; k < 3; ++k) l.light[j][k] = float(v.color[k] * v.strength * exposure / area);
     }
     std::byte* to = c.stream[1].data();
@@ -166,21 +203,29 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     std::memcpy(to, chunks.data(), chunks.size() * 4);
   };
   i.exec.record = [ask](RecordContext& c) {
-    if (c.template_index) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
+    if (c.template_index == 1) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
+    if (c.template_index && !c.nodes[0]->inputs.at(4).empty())
+      return void(c.list.copy(c.pass, 0, A(8) * c.width * c.height * (c.template_index - 2), A(8) * c.width * c.height, 0, c.width * 8));
+    if (c.template_index) {
+      const A all = 8 * ask->places.size(), there = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse].slot].bytes;  // fewer at first
+      return void(c.list.copy(c.pass, 0, all * (c.template_index - 2), std::min(all, there)));
+    }
     auto* e = c.open();
     if (!e) return;
     const auto& d = *regions::FrameContext::from(c.frame).description;
-    const auto in = [&](U component) { return c.uses[5 + component][0]; };
+    const auto in = [&](U component) { return c.uses[3 + component][0]; };
     CheckPush p{};
     p.k = e->handle(in(view3d::SurfacesK)), p.s = e->handle(in(view3d::SurfacesS)), p.more = e->handle(in(view3d::SurfacesMore));
     p.others = e->address(in(view3d::SurfacesRest));
-    for (std::size_t j = 0; 9 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[9 + 2 * j][0]), p.rest[j] = e->address(c.uses[10 + 2 * j][0]);
-    // By the place among those that cast, which the kernel counts by.
-    for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
+    const std::size_t at = 3 + 4 + 2 * ask->node, scenes = c.nodes[0]->inputs.at(1).size();
+    p.first[0] = p.first[1] = e->handle(c.uses[at][0]), p.rest[0] = p.rest[1] = e->address(c.uses[at + 1][0]);
+    const std::size_t lamps_here = view3d::share_nodes(*d.scene3).at(ask->node).size();
+    for (U j = 0; j < lamps_here; ++j) p.where |= (j + 1) << 8 * j;  // by the place in the node, which the kernel counts by
     p.room = ~0u;
-    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]), p.glass = e->handle(c.uses[4][0]);
+    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]);
+    if (scenes) p.scene = e->handle(c.uses[c.uses.size() - scenes][0]), p.glass = e->handle(c.uses.back()[0]);
     if (ask->read) {
-      const U rows = ask->exact ? kBand : c.height, lamps = U(std::clamp<std::size_t>(casting_lamps(*d.scene3).size(), 1, kNodeLamps));
+      const U rows = ask->exact ? kBand : c.height, lamps = U(lamps_here);
       const U columns = ask->exact ? std::max(kMostRays / (rows * ask->exact * lamps), 8u) / 8 * 8 : c.width;
       gpu::Pipeline* pipeline = c.pipelines[variant(*ask, d, c.nodes[0]->inputs.at(1).size()).index()];
       for (; p.row < c.height; p.row += rows)
@@ -190,6 +235,39 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
   ASSERT_TRUE(r.prefer(kCheck, gpu::DeviceClass::VulkanCore, {"check"}, &why)) << why;
+
+  NodeKind given;
+  given.id = kCheckPlaces, given.stage = Stage::Data;
+  given.params = {nonce};
+  given.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
+  ASSERT_TRUE(r.add_kind(std::move(given), &why)) << why;
+  Implementation g;
+  g.kind = kCheckPlaces, g.id = "given", g.classes = {gpu::DeviceClass::VulkanCore}, g.forms = {kLightPlacesForm, "", {}};
+  g.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"given", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+    PassTemplate p;
+    p.name = "given", p.kind = gpu::PassKind::Copy;
+    p.uses = {{SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy}, {SlotRef::output(), gpu::Access::Write, gpu::kStageCopy}};
+    f.passes = {p};
+    return f;
+  };
+  const auto size = [ask] { return A(sizeof(LightPlacesHead) + sizeof(LightPlace) * ask->places.size()); };
+  g.exec.outputs = [size](const SizeContext&) { return std::vector<std::vector<A>>{{size()}}; };
+  g.exec.sizes = [size](const SizeContext&) {
+    Sizes s;
+    s.slots = {size()};
+    return s;
+  };
+  g.exec.cpu = [ask](const CpuContext& c) {
+    const U n = U(ask->places.size());
+    const LightPlacesHead head{{std::min((n + 63) / 64, 1024u), (n + 65535) / 65536, 1}, n, {}};
+    std::memcpy(c.stream[0].data(), &head, sizeof head), std::memcpy(c.stream[0].data() + sizeof head, ask->places.data(), n * sizeof(LightPlace));
+  };
+  g.exec.record = [size](RecordContext& c) { c.list.copy(c.pass, 0, 0, size()); };
+  ASSERT_TRUE(r.add_implementation(std::move(g), &why)) << why;
+  ASSERT_TRUE(r.prefer(kCheckPlaces, gpu::DeviceClass::VulkanCore, {"given"}, &why)) << why;
 }
 
 /// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.
@@ -206,6 +284,8 @@ struct World {
   std::function<void(InstanceContext&)> change;  // of a frame's context
   /// Of the last frame.
   std::vector<Seen> seen;
+  std::vector<std::vector<float>> placed;  // of each of Ask::places, by lamp
+  std::vector<U> changed;                  // of each pixel's first surface two words, one node's after another's
   U attempts = 0;
   std::vector<std::pair<std::string, A>> times;     // each pass's name and nanoseconds, where they were timed
   std::map<std::string, std::vector<U>> reports;    // the head of each node's list of those that ask for themselves
@@ -244,13 +324,16 @@ struct World {
 
   void frame(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources,
              std::shared_ptr<const exprnodes::Package> formulas) {
-    times.clear(), reports.clear(), seen.clear();
+    times.clear(), reports.clear(), seen.clear(), placed.clear(), changed.clear();
     ASSERT_TRUE(casts(*desc));
     rays::Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
     choice.between = ask->whole;
-    const auto found = rays::Scenes::of(desc, U(scene::scene3_steps(*desc)), choice);
-    const auto casters = found.all();
+    const auto found = scenes_of(desc, U(scene::scene3_steps(*desc)), choice);
+    std::vector<std::shared_ptr<const rays::Casters>> casters;
+    for (const auto& s : found)
+      for (const auto& c : s.all())
+        if (std::ranges::find(casters, c) == casters.end()) casters.push_back(c);
     ASSERT_FALSE(casters.empty());
     GraphBuilder b(*registry);
     const std::vector<Input> products = formula_surfaces(b, *desc->scene3);
@@ -258,16 +341,23 @@ struct World {
       return b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {products});
     };
     const auto surfaces = seen_at(ask->step);
-    const CastScenes scenes = add_scenes(b, found);
+    std::vector<CastScenes> scenes;
+    for (const auto& s : found) scenes.push_back(add_scenes(b, s));
     std::vector<Input> asked;
-    for (const auto& n : {scenes.opaque, scenes.translucent})
+    for (const auto& n : {scenes.at(ask->node).opaque, scenes.at(ask->node).translucent})
       if (n) asked.push_back(Input::of(*n));
     std::vector<Input> shares;
     const auto was = ask->from ? seen_at(*ask->from) : surfaces;
     auto made = add_shares(b, *desc, was, scenes, ask->from.value_or(ask->step), ask->whole || ask->from);
     if (ask->from) made = add_shares_from_first(b, *desc, surfaces, ask->step, was, made, *ask->from, scenes);
     for (const NodeRef n : made) shares.push_back(Input::of(n));
-    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares}));
+    std::vector<Input> placed_light;
+    if (!ask->places.empty())
+      for (const NodeRef n : add_placed_light(b, *desc, b.add(kCheckPlaces, {Value::u32(0)}, {}), scenes, ask->step, ask->whole, ask->expected)) placed_light.push_back(Input::of(n));
+    std::vector<Input> changes;
+    if (ask->changes)
+      for (const NodeRef n : add_changes(b, *desc, surfaces, made, scenes, ask->step)) changes.push_back(Input::of(n));
+    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares, placed_light, changes}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const Canonical canon = canonical(*built.graph);
@@ -308,11 +398,18 @@ struct World {
         for (const SegmentOutcome& s : u)
           for (const auto& [c, demand] : s.verdict.demands) capacities.learn(made.capacities[c], demand);
       times.clear();
-      inst = retry(made, outcomes, ctx);
+      inst = instantiate(ctx);  // a retry would keep what the first attempt made, which lies in a frame that is gone here
+    }
+    if (ask->changes) changed = told;
+    const std::size_t n = ask->places.size(), lamps = casting_lamps(*desc->scene3).size();
+    for (std::size_t i = 0; i < n; ++i) {
+      auto& to = placed.emplace_back();
+      for (std::size_t j = 0; j < lamps; ++j) to.push_back(float(told.at(2 * (j / kNodeLamps * n + i) + j % kNodeLamps / 2) >> (16 * (j % kNodeLamps & 1)) & 0xffff) / 65535);
     }
   }
 
  private:
+  std::vector<U> told;  // the placed light as it came
   void run(const Instance& inst, InstanceContext& ctx, std::vector<UnitOutcome>& outcomes) {
     std::string why;
     std::vector<std::uint8_t> bad(inst.units.size());
@@ -343,6 +440,8 @@ struct World {
             if (!ask->read) continue;
             seen.resize(bytes.size() / sizeof(Seen));
             std::memcpy(seen.data(), bytes.data(), seen.size() * sizeof(Seen));
+          } else if (site.role == SlotSite::Role::Own && inst.works[site.index].implementation == "check") {
+            told.resize(bytes.size() / 4), std::memcpy(told.data(), bytes.data(), told.size() * 4);
           } else if (site.role == SlotSite::Role::Own) {
             auto& to = reports[inst.works[site.index].implementation + "." + std::to_string(site.index)];
             to.resize(bytes.size() / 4);

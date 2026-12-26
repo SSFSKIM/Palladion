@@ -145,7 +145,7 @@ TEST_P(RasterOutputs, ARectangleLightIsNotLeftOut) {
     ASSERT_NO_FATAL_FAILURE(try_frame(trace->device(), reg, pl, desc, meshes, store, by, f));
     EXPECT_EQ(bool(f.inst.instance), apple) << f.inst.error;
     if (apple) continue;
-    EXPECT_NE(f.inst.error.find("Rectangle light"), std::string::npos) << f.inst.error;
+    EXPECT_NE(f.inst.error.find("a Rectangle"), std::string::npos) << f.inst.error;
   }
 }
 
