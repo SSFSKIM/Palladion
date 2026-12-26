@@ -455,6 +455,56 @@ TEST(Cloth, OnePeriodIsShort) {
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
 
+// Everything at once that a scene can have: a round cut with a hole in it, a seam all round, held at the hole and at one place more,
+// lying on a table and a floor from the first moment on, in a wind.
+Cloth skirt(std::uint32_t steps) {
+  Cloth c = spread(steps);
+  const ClothMesh whole = std::move(c.mesh);
+  c.mesh = {};
+  std::vector<std::uint32_t> now(whole.points, ~0u);
+  const auto far = [&](std::uint32_t v) { return std::hypot(whole.start[v][0], whole.start[v][1]); };
+  for (std::size_t f = 0; f < whole.faces.size(); ++f) {
+    const auto& q = whole.faces[f];
+    const float most = std::max({far(q[0]), far(q[1]), far(q[2])}), least = std::min({far(q[0]), far(q[1]), far(q[2])});
+    if (most > .37f || least < .06f) continue;
+    std::array<std::uint32_t, 3> face{};
+    for (int k = 0; k < 3; ++k) {
+      if (now[q[k]] == ~0u) now[q[k]] = c.mesh.points++, c.mesh.start.push_back({whole.start[q[k]][0], whole.start[q[k]][1], .0022f});
+      face[k] = now[q[k]], c.mesh.pattern.push_back(whole.pattern[3 * f + k]);
+    }
+    c.mesh.faces.push_back(face), c.mesh.layers.push_back(most > .33f || least < .09f ? std::array<float, 2>{3, 8} : std::array<float, 2>{1, 1});
+  }
+  ClothPin ring, place;
+  for (std::uint32_t v = 0; v < c.mesh.points; ++v) {
+    const float r = std::hypot(c.mesh.start[v][0], c.mesh.start[v][1]);
+    if (r < .085f) ring.points.push_back(v), ring.at.push_back(c.mesh.start[v]);
+    else if (place.points.empty() && r > .3f) place.points.push_back(v), place.at.push_back(c.mesh.start[v]);
+  }
+  c.pins = {ring, place};
+  ClothBody round;  // a round table with many points: rings over its top, down its side and under it
+  constexpr std::uint32_t kRound = 24, kRings = 10;
+  round.points.push_back({0, 0, .175f});
+  for (std::uint32_t k = 0; k < kRings; ++k)
+    for (std::uint32_t j = 0; j < kRound; ++j) {
+      const float a = 6.2831853f * float(j) / kRound, r = k < 7 ? .03f * float(k + 1) : .21f, z = k < 7 ? .175f : .175f - .1f * float(k - 6);
+      round.points.push_back({r * std::cos(a), r * std::sin(a), z});
+    }
+  round.points.push_back({0, 0, -.125f});
+  const auto on = [&](std::uint32_t k, std::uint32_t j) { return 1 + kRound * k + j % kRound; };
+  for (std::uint32_t j = 0; j < kRound; ++j) {
+    round.faces.push_back({0, on(0, j), on(0, j + 1)}), round.faces.push_back({on(kRings - 1, j + 1), on(kRings - 1, j), 1 + kRound * kRings});
+    for (std::uint32_t k = 0; k + 1 < kRings; ++k) round.faces.push_back({on(k, j), on(k + 1, j), on(k + 1, j + 1)}), round.faces.push_back({on(k, j), on(k + 1, j + 1), on(k, j + 1)});
+  }
+  c.bodies[0] = round;
+  return c;
+}
+ClothGiven skirt_given(std::uint32_t n) {
+  ClothGiven g = windy(n);
+  const ClothHold table{raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, floor{raised(0, -.25f), {}, raised(0, -.25f), {}, 1};
+  g.holds = {{still(), {}, still(), {}, 1}, {still(), {}, still(), {}, 1}, table, floor};
+  return g;
+}
+
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it
 // takes minutes.
 TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
@@ -465,14 +515,7 @@ TEST(Cloth, NoKernelReachesPastWhatItWasGiven) {
   const Folder f;
   const auto plan = cloth_plan(flag(2, 2, .04, 2), [](std::uint32_t n) { return windy(n); });
   EXPECT_TRUE(go(f.at, *plan, *d).whole);
-  Cloth on = spread(3);  // held at a corner, and lying on what it touches from the first moment on
-  for (auto& p : on.mesh.start) p[2] = .0024f;
-  on.pins = {{{0}, {on.mesh.start[0]}}};
-  const auto touching = cloth_plan(on, [](std::uint32_t) {
-    ClothGiven g;
-    g.holds = {{still(), {}, still(), {}, 1}, {raised(0, -.175f), {}, raised(0, -.175f), {}, 1}, {raised(0, -.25f), {}, raised(0, -.25f), {}, 1}};
-    return g;
-  });
+  const auto touching = cloth_plan(skirt(4), skirt_given);
   EXPECT_TRUE(go(f.at, *touching, *d).whole);
   EXPECT_EQ(d->errorCount(), 0u) << told(*d);
 }
