@@ -219,7 +219,7 @@ float insideOf(float2 at, float2 extent, float per) {
 
 // How much of `far` a narrower width's mean `near` bears out: all where it is as much, nothing where it is nothing, and no kink between.
 float3 found(float3 near, float3 far) {
-    const float3 t = saturate(near / max(far, 1e-7));
+    const float3 t = saturate(near / select(far == 0.0, float3(1.0), far));  // a colour past sRGB has a channel below 0 in both
     return t * (2.0 - t);
 }
 

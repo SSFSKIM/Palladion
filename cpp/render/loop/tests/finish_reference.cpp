@@ -70,7 +70,7 @@ Rgb3 shown(Rgb3 light, double peak) {
 
 // How much of `far` a narrower width's mean bears out (finish_spread.slang).
 double found(double near, double far) {
-  const double t = far > 0 ? std::clamp(near / far, 0., 1.) : 0;
+  const double t = far != 0 ? std::clamp(near / far, 0., 1.) : 0;
   return t * (2 - t);
 }
 double inside(double x, double extent, double width) { return 0.5 * (std::erf(x / width / std::sqrt(2.0)) + std::erf((extent - x) / width / std::sqrt(2.0))); }
