@@ -37,7 +37,7 @@ s.add(P.Box(.1, 5.2, 2.7, **look[0]).move_to((-2.05, 2.5, 1.35)), P.Box(.1, 5.2,
 (top, k0), (side, k1) = LAMPS
 s.add(lamp((0, 2.5, 2.69), (0, 2.5, 0), (1, 1), top, k0 / 6), lamp((-1.99, 1.7, 1.6), (1.99, 1.7, 1.6), (1, 1.2), side, k1 / 8))
 s.camera.set(look_at=(0, 1.05, 1.35), distance=1.0, azimuth=-90 * P.DEGREES, elevation=0, fov=59.8 * P.DEGREES)
-s.wait(1 / 24)
+s.wait(float(os.environ.get("LASTS", 1 / 24)))
 
 if __name__ == "__main__":
     P.run(s)
