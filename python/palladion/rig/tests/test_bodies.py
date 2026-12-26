@@ -350,7 +350,19 @@ def test_what_doesnt_hang(build: str) -> None:
     assert not b._falls
 
 
-def test_a_cape_hangs_from_the_shoulders_if_somebody_says_so() -> None:
+def test_cloth_hangs_from_a_bar_and_from_the_end_of_an_arm_if_somebody_says_so() -> None:
+    bar = Rig(joints={"pole": (0, 0), "tip": (2, 0)}, chains={"bar": "pole tip"})
+    arm = Rig(joints={"top": (0, 2), "end": (0, 1)}, chains={"arm": "top end"})
+    ends = {bar: [((.2, 0), (.2, -1.6)), ((1.8, 0), (1.8, -1.6))], arm: [((-.3, 1), (-.3, -.4)), ((.3, 1), (.3, -.4))]}
+    for b, how, joint in ((bar, 1, "pole"), (arm, P.Hang(below="end", on=()), "top")):
+        dots = [[P.Dot((*p, 0), radius=1e-3) for p in pair] for pair in ends[b]]
+        cloth = P.Polygon(*((*p, 0) for p in (*ends[b][0], *ends[b][1][::-1])), fill_opacity=1)
+        b.add(cloth, *(d for pair in dots for d in pair), on=next(iter(b.skeleton.chains)), hangs=how)
+        for turn in (-.5, .5):
+            b.set_pose({joint: turn})
+            for a, z in dots:
+                x, y = (z.get_center() - a.get_center())[:2]
+                assert abs(math.atan2(x, -y)) < .2 * abs(turn) and math.hypot(x, y) == pytest.approx(1.6 if b is bar else 1.4, rel=.05)
     b = built("hips and chest")
     cape = P.Polygon((-.1, .9, 0), (.05, .9, 0), (.02, .3, 0), (-.2, .3, 0), fill_opacity=1)
     b.mark({"nape": (0, .88)}, on="chest")
