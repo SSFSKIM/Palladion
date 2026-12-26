@@ -112,6 +112,15 @@ struct EngineTestPeer {
     if (here) e.destroy(std::move(o));
   }
   static void evict(Engine& e) { e.evictProducts(); }
+  /// The stored products of chains that are for later (graph::Form::for_later) and wanted by a described position: how many of its chain
+  /// were made before each, and whether somebody holds it.
+  static std::map<std::uint32_t, bool> chained(Engine& e) {
+    std::lock_guard l(e.eM_);
+    std::map<std::uint32_t, bool> out;
+    for (const auto& [which, p] : e.products_)
+      if (const auto w = e.wants_.find(which.first); w != e.wants_.end() && w->second.chain) out[w->second.before] = p.product.use_count() != 1;
+    return out;
+  }
   static std::shared_ptr<gpu::ResidentRange> resident(Engine& e, const ResidentSet& set, std::uint32_t place) {
     return e.residents_->range(set, place);
   }
@@ -4544,10 +4553,15 @@ class SumSource final : public JobSource {
   }
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
     if (onDescribe) onDescribe(pos);
-    return each_.at(pos)->describe(s, pos);
+    auto d = each_.at(pos)->describe(s, pos);
+    if (!reads.contains(pos)) return d;
+    auto out = std::make_shared<Described>(*d);
+    out->residents = reads.at(pos);
+    return out;
   }
   std::uint32_t frames(std::uint32_t, std::uint32_t pos) const override { return pos % parts_ + 1 == parts_; }
   std::function<void(std::uint32_t pos)> onDescribe;
+  std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> reads;  // by position: resident memory that it waits for
 
  private:
   const std::uint32_t parts_;
@@ -4557,11 +4571,12 @@ struct SumJob {
   std::shared_ptr<TestSink> sink = std::make_shared<TestSink>(0, Consumer::Eager);
   std::shared_ptr<SumSource> source;
   std::shared_ptr<const graph::ResolvedPreset> preset;
-  SumJob(ShotRig& w, JobId id, std::uint32_t parts, std::uint32_t frames, std::uint32_t window, std::function<void(std::uint32_t pos)> onDescribe = {}) {
+  SumJob(ShotRig& w, JobId id, std::uint32_t parts, std::uint32_t frames, std::uint32_t window, std::function<void(std::uint32_t pos)> onDescribe = {},
+         std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> reads = {}) {
     EngineJob j = jobAt(w.r, id, Class::Master, 64, parts * frames, window, sink);
     preset = j.preset;
     j.source = source = std::make_shared<SumSource>(w.r, *j.preset, parts, frames);
-    source->onDescribe = std::move(onDescribe);
+    source->onDescribe = std::move(onDescribe), source->reads = std::move(reads);
     w.r.engine->add(std::move(j));
   }
   // How much of the sum that a position's picture reads is stored; and how far that sum was asked for so far.
@@ -4570,7 +4585,7 @@ struct SumJob {
 };
 
 // Each part goes on from the sum that the one before left, though no other position was known to want it when it was made: every
-// node is made once. And nobody is shown a part but the last, whose frames come in order. Kept as other products are, each
+// node is made once, but for the first ones where several parts begin at once: two of them can make the same. And nobody is shown a part but the last, whose frames come in order. Kept as other products are, each
 // would be drawn again with every part after it.
 TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
   constexpr std::uint32_t kParts = 5, kFrames = 3;
@@ -4581,8 +4596,9 @@ TEST(TraceLoop, ASumGoesOnFromTheOneBefore) {
     registerSum(w.r.w.r, later, [&] { ++made; });
     SumJob job(w, 1, kParts, kFrames, window);
     w.delivered(1, *job.sink, kFrames);
-    if (later) EXPECT_EQ(made, kParts * kFrames);
-    else EXPECT_GT(made, kParts * kFrames);
+    EXPECT_GE(made, kParts * kFrames);
+    if (later) EXPECT_LE(made, kParts * kFrames + window - 1);
+    else EXPECT_GT(made, 2 * kParts * kFrames);
     if (later) EXPECT_EQ(job.standing(w, kParts * kFrames - 1), kParts);
   }
 }
@@ -4617,18 +4633,39 @@ TEST(TraceLoop, OlderSumsMakeRoomFirst) {
 // that the more is asked for once nothing else is left.
 TEST(TraceLoop, ASumThatIsGoneOnFromIsGivenUpLast) {
   constexpr std::uint32_t kParts = 6;
+  // What the fourth part reads is not loaded before the store is emptied: until then it is described and holds nothing.
+  std::mutex m;
+  std::condition_variable cv;
+  bool asked = false, emptied = false;
+  const auto late = std::make_shared<MadeLoader>();
+  late->onWrite = [&](Made) {
+    std::unique_lock l(m);
+    asked = true;
+    cv.notify_all();
+    EXPECT_TRUE(cv.wait_for(l, 60s, [&] { return emptied; }));
+  };
   std::atomic<std::uint32_t> made{0};
   ShotRig w;
   registerSum(w.r.w.r, true, [&] { ++made; });
-  // The fifth part is described while the fourth is, or waits to be, on its way, and what they go on from is stored.
-  const auto evict = [&](std::uint32_t pos) {
-    if (pos == 4) EngineTestPeer::evict(*w.r.engine);
-  };
-  SumJob job(w, 1, kParts, 1, 2, evict);
+  SumJob job(w, 1, kParts, 1, 1, {}, {{3, residents(w.r, {{1, 4096}}, late)}});
+  {
+    std::unique_lock l(m);
+    ASSERT_TRUE(cv.wait_for(l, 30s, [&] { return asked; })) << "the fourth part is not entered";
+  }
+  // The three before it are done, and whoever made and read their sums has let go of them.
+  const std::map<std::uint32_t, bool> three{{0, false}, {1, false}, {2, false}};
+  for (const auto until = std::chrono::steady_clock::now() + 30s; EngineTestPeer::chained(*w.r.engine) != three && std::chrono::steady_clock::now() < until;) std::this_thread::sleep_for(1ms);
+  EXPECT_EQ(EngineTestPeer::chained(*w.r.engine), three);
+  EngineTestPeer::evict(*w.r.engine);
+  EXPECT_EQ(EngineTestPeer::chained(*w.r.engine), (std::map<std::uint32_t, bool>{{2, false}})) << "the older ones go, and the one that is gone on from stays";
+  {
+    std::lock_guard l(m);
+    emptied = true;
+  }
+  cv.notify_all();
   w.delivered(1, *job.sink, 1);
   EXPECT_EQ(made, kParts);
   EXPECT_EQ(job.standing(w, kParts - 1), kParts);
-  EXPECT_LT(w.r.w.td->device().derivedBudget().used(), 5 * kSumBytes) << "the older ones did not go";
   // Nobody is to go on from it now.
   EngineTestPeer::evict(*w.r.engine);
   EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
@@ -4662,7 +4699,8 @@ TEST(TraceLoop, AStoppedSumIsGoneOnFrom) {
     EXPECT_EQ(first.standing(w, 0), 1u) << "of a part, no more than the part";
     SumJob again(w, 2, kParts, 2, window);
     w.delivered(2, *again.sink, 2);
-    EXPECT_EQ(made - before, 2 * kParts - stood);
+    EXPECT_GE(made - before, 2 * kParts - stood);
+    EXPECT_LE(made - before, 2 * kParts - stood + window - 1);  // two that begin at once can make the same
   }
 }
 
