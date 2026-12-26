@@ -203,9 +203,9 @@ class Held:
         for which, when, new in ((IN, who > .5, lies), (AT, who > -1.0, before)):  # a hand that takes it goes on being where it was then
             for i, v in enumerate((*new[0], *new[1])):
                 out.append((self.kept[which, i].node, lambda s, when=when, v=v: (X.where(changed & when, v, s.value[0]), 0.0)))
-        calm = self._along(enumerate(self.hands, 1), True)[0]
+        calm = self._along(enumerate(self.hands, 1), True)
         out += [(self.kept[SEEN, i].node, lambda s, v=v: (v, 0.0)) for i, v in enumerate((*there[0], *there[1]))]
-        out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(there[0], calm))]
+        out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(self.seen(there), self.seen(calm)))]  # of its middle, for a hand may be turned otherwise too
         for n, (f, hand) in enumerate(self.hands, 1):
             if (KEEP, n, 0) in self.kept:
                 as_taken = changed & X.eq(who, float(n))

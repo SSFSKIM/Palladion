@@ -37,6 +37,8 @@ IN_IT = .15, .3
 ROLLS = np.array([.3, 1.0, 1.0])
 #: What a way of having a thing costs at the least besides how it is found, and by how much one may be dearer than the best and still be gone on from.
 AT_LEAST, ALMOST = .12, .25
+#: What a hand's length more than the arm is long costs.
+OUT_OF_REACH = 6.0
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: From how well fingers lie on a thing on that they are no better there.
@@ -132,6 +134,8 @@ class Task:
     heavy: float = 1.0  # how much it weighs for this hand: 1, as much as is felt
     told: bool = False  # whether a pose says by what part of it, or where on it, a hand has it
     away: float = .15  # how much it counts if a hand has it elsewhere than there, by hands' lengths
+
+    reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
 
     def leant(self, L) -> "Task":
         """The same for a hand that is another way round."""
@@ -486,6 +490,10 @@ def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
             mine = order[of[order] == k]
             for i in dict.fromkeys([*mine[mine < many][:4], (k + 1) * many // len(Ls) - 1, *mine[mine >= many][:4]]):  # the one with its weight over the palm among them
                 got[k].append((float(cost[i]), rows[[i]], {f: a[i] for f, a in angles.items()}))
+    if task.reach is not None:  # it is no hold where the arm doesn't come
+        shoulder, much = np.asarray(task.reach[:3]), task.reach[3]
+        for k, L in enumerate(Ls):
+            got[k] = [(cost + OUT_OF_REACH * max(float(np.linalg.norm(task.at - one.at[0] @ L.T - shoulder)) - much, 0.0) / long, one, angles) for cost, one, angles in got[k]]
     every = sorted(((cost + own[k], k, one, angles) for k, rows in enumerate(got) for cost, one, angles in rows), key=lambda g: g[0])
     best: dict = {}
     for cost, k, one, angles in every:  # what it costs besides is not nothing, so what is dear already needs no closer look

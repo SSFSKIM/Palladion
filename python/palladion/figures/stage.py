@@ -848,11 +848,14 @@ class Figure(Hands, Posable, SpaceHandle):
                 on, at = None, (there - M[:3, 3]) @ turn
             elbow = F.elbow_at(S, shape.side)
             elbow = elbow if elbow is None else (elbow - M[:3, 3]) @ turn
+            reach = None if chain is not None or on is None else F.reach_at(S, shape.side)
+            if reach is not None:  # from the wrist as it is wanted, which may be farther than it comes
+                reach = (*((reach[0] - np.asarray(wants[hand], float)[0]) @ turn), reach[1])
             near = np.linalg.norm(at) < 6 * long
             if not near and (takes is None or lies) or lies and on is None:
                 return None  # it doesn't get there
             got = _gripped_so(self.plain, hand if chain is not None else shape.side, ways, (own(tris) - there) @ turn, at if near else None, near and on is None, elbow, (weight - there) @ turn, T.unit(down[None] @ turn)[0], heavy, away,
-                              None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
+                              None if beside is None else (beside - there) @ turn, 0.0 if was_free is None else was_free, reach, tuple(sorted((d, v) for d, v in of("drawing").items() if v)) if lies else ())
             if got is None:
                 return None
             at, angles, lean = got
@@ -1221,10 +1224,10 @@ class Part(Owner):
         return tuple(self.node.read_world(i) for i in (12, 13, 14))
 
 
-def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, flat=()):
+def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=()):
     """How a hand has a thing (`grasp.solved`) by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm).
     `still`: the hand is not on it, and only its fingers go there. `flat`: how much of which drawings a hand is held in that it only lies on. The new place, the fingers' joints and
-    the hand's own turn."""
+    the hand's own turn. `reach`: where its shoulder is and how long its arm."""
     tris, at, elbow, weight, down, beside = (None if v is None else np.round(v, 7) for v in (tris, at, elbow, weight, down, beside))
 
     def make():
@@ -1244,7 +1247,8 @@ def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, do
             start = palm - near[far.argmin()]
         middle = palm - start
         field = lambda t: skin.Field(t - middle, (0.0, 0.0, 0.0), 3.2 * long, seen_from=None if t is tris else -down)  # noqa: E731
-        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside), heavy, away > .15, away)
+        task = grasp.Task(field(tris), start + middle, weight - middle, down, elbow, None if beside is None or flat else field(beside), heavy, away > .15, away,
+                          None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]))
         if flat:
             return grasp.lies(task, hand, {f: sum(v * grasp.row(d, f, hand) for d, v in flat) for f in hand.bones}) - middle, {}, (0.0,) * 3
         if still:
@@ -1258,7 +1262,7 @@ def _gripped_so(plain, side: str, ways, tris, at, still: bool, elbow, weight, do
         return got[0] - middle @ L, got[1], tuple(np.asarray(got[2], float).tolist())
 
     keys = [None if v is None else hashlib.sha256(np.asarray(v, float).tobytes()).hexdigest() for v in (tris, at, elbow, weight, down, beside)]
-    return _kept("grip", (plain.file.key, side, ways, still, free, round(heavy, 6), away, flat, *keys), make)
+    return _kept("grip", (plain.file.key, side, ways, still, free, round(heavy, 6), away, None if reach is None else tuple(round(float(v), 6) for v in reach), flat, *keys), make)
 
 
 class _Ahead:
