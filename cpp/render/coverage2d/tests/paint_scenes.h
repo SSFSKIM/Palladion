@@ -576,8 +576,25 @@ class PaintScenes {
       scene::View view;
       view.frame_size = {200, 120};
       db.view(view);
-      db.overlay_step(std::move(all));
+      db.overlay_step(all);
       out.push_back({"forms alone", db.finish(), 200, 120});
+      // The same frame with a net and torn strokes, and a plane of one colour beneath the other draws.
+      // Tiles crossed by a solid or the edge of the form still take the general path.
+      auto brushed = *all[0].form, level = *all[2].form;
+      brushed.strokes = scene_image(2), brushed.stroke_reach = 7, brushed.torn = .7;
+      brushed.strokes_place = {1.7, 0, .2, -1.5, -100, 45};
+      brushed.lights[0].grain = .7;
+      all[0].form = scene::make_form_use(std::move(brushed));
+      PaintScenes(84).bend(all[0], 100);
+      scene::FormPiece plane;
+      plane.shape = scene::FormPiece::Shape::Plane, plane.from = {0, 1, 0, 33}, plane.to = {0, 40, .005, 0};
+      level.form = scene::make_form(0, {plane});
+      level.lights[0].far = true, level.lights[0].lamp = {.5, .3, -.4};
+      all[2].form = scene::make_form_use(std::move(level));
+      scene::DescriptionBuilder mixed;
+      mixed.view(view);
+      mixed.overlay_step(std::move(all));
+      out.push_back({"forms brush and plane", mixed.finish(), 200, 120});
     }
     scene::Draw2 d;
     d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{-20, -20}, {20, -20}, {0, 25}}));
