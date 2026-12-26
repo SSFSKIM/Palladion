@@ -4,13 +4,17 @@ draw is refused where it is written, by name."""
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
 import pytest
 
-from palladion import ParametricSurface
+from palladion import ParametricSurface, ValueTracker
+from palladion import expr as X
 from palladion.core import Camera, Surface, SurfaceKeywordWarning
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject
 from palladion.timeline import Scene
@@ -101,3 +105,46 @@ def test_the_core_nodes_old_attribute_is_samples():
     with pytest.raises(DiagnosticError) as info:
         node.resolution = (1, 4)
     assert info.value.code == "SURFACE_RESOLUTION_INVALID" and "write samples=(2, 4)" in str(info.value)
+
+
+def _patches(surface):
+    """What the package says of the scene's one surface: samples and coarsest patches."""
+    nodes = fb.ScenePackage.GetRootAs(container.read(_built(surface)).ir).Composition()
+    for i in range(nodes.NodesLength()):
+        if nodes.Nodes(i).KindType() == fb.NodeKind.Surface:
+            of = fb.Surface()
+            of.Init(nodes.Nodes(i).Kind().Bytes, nodes.Nodes(i).Kind().Pos)
+            made = fb.ParametricSurface()
+            made.Init(of.Source().Bytes, of.Source().Pos)
+            return (made.USamples(), made.VSamples()), (made.UPatches(), made.VPatches())
+    raise AssertionError("no surface")
+
+
+def test_auto_leaves_the_triangles_to_the_picture():
+    assert _patches(ParametricSurface(_plane, resolution=(4, 6))) == ((5, 7), (0, 0))
+    grid, patches = _patches(ParametricSurface(_plane, resolution="auto"))
+    assert patches == (1, 1) and min(grid) > 100  # and an even grid for who can't
+    assert _patches(ParametricSurface(lambda u, v: (u, 9 * v, 0), resolution="auto"))[1] == (1, 8)
+    assert _patches(ParametricSurface(lambda u, v: (1000 * u, v, 0), resolution="auto"))[1] == (64, 1)
+
+
+def test_the_coarsest_patches_are_about_square_whatever_the_formula_reads():
+    wide = ValueTracker(3)
+    tau = 2 * math.pi
+    ring = lambda u, v: ((2 + .7 * X.cos(tau * v)) * X.cos(tau * u), (2 + .7 * X.cos(tau * v)) * X.sin(tau * u), .7 * X.sin(tau * v))  # noqa: E731
+    assert _patches(ParametricSurface(ring, resolution="auto"))[1] == (4, 1)
+    assert _patches(ParametricSurface(lambda u, v: (wide.live.get_value() * u, v, X.time()), resolution="auto"))[1] == (4, 1)
+    assert _patches(ParametricSurface(lambda u, v: (0 * u, 0 * v, 0), resolution="auto"))[1] == (1, 1)  # of no size
+
+
+def test_the_core_node_says_auto_too():
+    node = Surface(_plane, samples="auto")
+    assert node.by_picture
+    with pytest.warns(SurfaceKeywordWarning):
+        node.resolution = (5, 5)
+    assert not node.by_picture and node.samples == (5, 5)
+    with pytest.warns(SurfaceKeywordWarning):
+        node.resolution = "auto"
+    assert node.by_picture
+    with pytest.raises(DiagnosticError, match='or "auto", not \'fine\''):
+        ParametricSurface(_plane, resolution="fine")
