@@ -69,6 +69,15 @@ struct Rows : Package {
     for (const auto& x : of(node).samples) all += x->count;
     along(node, min(b.time(), b.constant(all * double(kStep) / double(kFlicksPerSecond))));
   }
+  /// Lines in space whose points are the rows of `table`, at its column `place`.
+  std::uint32_t lines(std::uint32_t table, std::uint32_t place, std::uint32_t parent = 0) {
+    S::LinesT l;
+    l.table = table, l.place = place;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    return add(std::move(k), parent, "Lines");
+  }
+  S::LinesT& of_lines(std::uint32_t node) { return *pkg->composition->nodes[node]->kind.AsLines(); }
   std::uint32_t reads(std::uint32_t table, std::uint32_t column, std::uint32_t component = 0) {
     auto r = std::make_unique<S::ColumnReadT>();
     r->table = table, r->column = column, r->component = component;

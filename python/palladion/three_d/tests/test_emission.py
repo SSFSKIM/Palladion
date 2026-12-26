@@ -25,8 +25,8 @@ X = P.expr
 FPS = 10
 SQUARE = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 3)]
 THINGS = {
-    "curve": lambda **k: P.Curve3D(lambda t: (X.cos(t), X.sin(t), t), t_range=(0, 2), samples=8, **k),
-    "curve through points": lambda **k: P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], **k),
+    "curve": lambda **k: P.Curve3D(lambda t: (X.cos(t), X.sin(t), t), t_range=(0, 2), samples=8, thickness=.05, **k),
+    "curve through points": lambda **k: P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], thickness=.05, **k),
     "line": lambda **k: P.Line3D(P.LEFT, P.RIGHT, **k), "dot": lambda **k: P.Dot3D(**k),
     "sphere": lambda **k: P.Sphere(**k), "box": lambda **k: P.Box(bevel=.1, **k), "cone": lambda **k: P.Cone(**k),
     "torus": lambda **k: P.Torus(**k), "extrusion": lambda **k: P.Extrusion(P.Triangle(), .5, **k),
@@ -177,7 +177,7 @@ def test_the_engine_has_the_product_while_both_are_animated(film):
 
 
 def test_a_thing_without_light_begins_to_shine(film):
-    ball = P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], key="ball")
+    ball = P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], thickness=.05, key="ball")
     film.scene.add(ball)
     film.scene.play(ball.animate(rate_func=P.linear).set(emission=P.YELLOW, emission_strength=4))
     film.scene.wait(.2)
@@ -496,7 +496,7 @@ def test_an_updater_says_it_too(film):
 
 
 def test_a_curve_drawn_on_shines_all_along(film):
-    curve = P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], emission=P.YELLOW, emission_strength=2, unlit=False, key="it")
+    curve = P.Curve3D([(0, 0, 0), (1, 0, 1), (1, 2, 0)], thickness=.05, emission=P.YELLOW, emission_strength=2, unlit=False, key="it")
     film.scene.play(P.Create(curve), curve.animate(rate_func=P.linear).set(emission_strength=4))
     ev = golden.Evaluated(film.exe, film.scene, film.tmp)
     for frame in (0, 5):
