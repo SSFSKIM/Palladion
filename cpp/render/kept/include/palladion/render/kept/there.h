@@ -24,6 +24,7 @@ inline constexpr std::uint32_t kMostKeys = 6, kMostLevels = 3, kNoPart = 255, kN
 struct Seen {
   std::shared_ptr<const scene::FrameDescription> seen;
   std::uint32_t width = 0, height = 0;
+  std::shared_ptr<const view3d::FrameData> view;  // its own: where its corners are
 };
 /// Of a view that reads keys (regions::Producers::kept). Of a span `keys` are the one that its picture is not of, that one, and
 /// then the instants between them at which it asks, whose own data `between` has in the same order.
@@ -47,7 +48,7 @@ struct KeyPlace {
 static_assert(sizeof(KeyPlace) == 112);
 struct Carried {
   float row[3][4];
-  std::uint32_t there = 0, copied = 0, pad[2]{};
+  std::uint32_t there = 0, number = 0, pad[2]{};
 };
 static_assert(sizeof(Carried) == 64);
 struct CopiedThere {
@@ -55,7 +56,12 @@ struct CopiedThere {
   float space[3][4], below[3][4];
   std::uint32_t child = 0, rows = 0, pad[2]{};
 };
-static_assert(sizeof(CopiedThere) == 128);
+struct ReshapedThere {
+  std::uint64_t now = 0, then = 0, corners = 0;
+  std::uint32_t first = 0, pad = 0;
+  float here[3][4], there[3][4];
+};
+static_assert(sizeof(CopiedThere) == 128 && sizeof(ReshapedThere) == sizeof(CopiedThere));  // they lie among one another
 struct Finder {
   view3d::SurfaceCamera camera;
   std::uint32_t draws = 0, chunks = 0, carried = 0, keys = 0;
@@ -74,19 +80,23 @@ struct Tables {
 };
 static_assert(offsetof(Tables, places) == 16 * kMostKeys + 8 * kMostLevels + 8);
 
-/// The copies of a draw that stand elsewhere at a key's instant: Carried::copied counts them. The addresses are left out.
-struct CopiedIn {
-  CopiedThere there;
-  std::uint32_t key = 0;
+/// A draw of which no one matrix says where it is at a key's instant: its copies stand elsewhere (`rows`), or it has another shape there,
+/// of the same triangles (none). Carried::number counts them. The addresses are left out.
+struct Elsewhere {
+  std::uint32_t key = 0, draw = 0, other = 0;  // `other`: the draw there
   std::shared_ptr<const eval::RowWork> rows;
+  CopiedThere copied;
+  ReshapedThere reshaped;
 };
 /// By draw of `from`, which draw it is there: a thing is known by its node and its place among that node's draws.
 std::vector<std::uint32_t> draws_there(const scene::Scene3& from, const scene::Scene3& there);
 inline constexpr std::uint32_t kNotThere = 0xFFFFFFFFu;
 
-std::vector<CopiedIn> copied_there(const scene::FrameDescription&, std::uint32_t step, std::span<const Seen> keys);
+std::vector<Elsewhere> elsewhere(const scene::FrameDescription&, std::uint32_t step, std::span<const Seen> keys);
 /// Whose rows those are, each once.
-std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const CopiedIn>);
+std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const Elsewhere>);
+/// Of which keys corners are read, ascending; where there are any, the picture's own are too.
+std::vector<std::uint32_t> reshaped_in(std::span<const Elsewhere>);
 
 /// uint4 a pixel of a key's first component, for lamps in so many nodes.
 constexpr std::uint32_t stride_of(std::uint32_t nodes) { return nodes <= 2 ? 1 : 1 + (nodes - 2 + 3) / 4; }

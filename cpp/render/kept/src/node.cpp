@@ -1,11 +1,14 @@
 #include <algorithm>
+#include <array>
 #include <cstring>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/kept/nodes.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
@@ -78,27 +81,62 @@ struct Recorder {  // a pass, open: what its kernel reads, by name
   }
 };
 
-// Of a node that finds places: what its table adds to a Tables, after it the places of copies.
-void put_copied(const Recorder& r, U port_copies, U port_rows, U step, std::span<const Seen> keys, Tables& t, std::byte* after) {
+/// The ports of a node that finds places: engine.copies, the rows of those that stand elsewhere, and the corners of what has other
+/// shapes: the picture's own products (graph::formula_surfaces), and after them those of each key in which there are some.
+struct Ports { U copies, rows, made; };
+void use_places(std::vector<UseTemplate>& uses, const NodeShape& n, const Ports& ports) {
+  if (!n.inputs[ports.copies].empty()) uses.push_back({SlotRef::input(ports.copies), Read, cs});
+  for (const U port : {ports.rows, ports.made})
+    for (U k = 0; k < n.inputs[port].size(); ++k)
+      if (n.inputs[port][k].first_same == k) uses.push_back({SlotRef::input(port, std::int32_t(k)), Read, cs});
+}
+// What the node's table adds to a Tables, and after it the ReshapedThere and CopiedThere. False: what they name isn't there, and the recording is refused.
+bool put_places(const Recorder& r, const Ports& ports, U step, std::span<const Seen> keys, Tables& t, std::byte* after) {
   const Node& n = *r.c.nodes[0];
   const auto& view = view_of(r.c.frame);
-  if (n.inputs[port_copies].empty()) return;
-  t.copies = r.address(SlotRef::input(port_copies));
-  t.places = view3d::Copies::of_frame(r.c.frame, view).seen_at(step, {});
-  const auto there = copied_there(*view.source, step, keys);
+  if (!n.inputs[ports.copies].empty()) t.copies = r.address(SlotRef::input(ports.copies)), t.places = view3d::Copies::of_frame(r.c.frame, view).seen_at(step, {});
+  const auto there = elsewhere(*view.source, step, keys);
+  if (there.empty()) return true;
+  const auto product = [&](U port, std::size_t element) {  // one that stands twice in the list is used where it first does
+    const auto& list = n.inputs[port];
+    std::size_t same = 0;
+    while (list[same].node != list.at(element).node) ++same;
+    return r.address(SlotRef::input(port, std::int32_t(same)));
+  };
   const auto works = works_there(there);
-  for (std::size_t i = 0; i < there.size(); ++i) {
-    CopiedThere to = there[i].there;
-    const rows::Layout l = rows::layout_of(*there[i].rows);
-    const auto at = std::ranges::find(works, there[i].rows->hash, [](const auto& w) { return w->hash; }) - works.begin();
-    const A rows = r.address(SlotRef::input(port_rows, std::int32_t(at)));
-    to.which = rows + 4 * l.which, to.matrices = rows + 4 * l.matrices;
-    std::memcpy(after + i * sizeof to, &to, sizeof to);
+  std::array<std::size_t, kMostKeys> made{};  // where a key's products begin
+  std::size_t next = view.view3d.list->surface_groups;
+  for (const U k : reshaped_in(there)) made.at(k) = next, next += keys[k].view->view3d.list->surface_groups;
+  for (const Elsewhere& of : there) {
+    if (of.rows) {
+      CopiedThere to = of.copied;
+      const rows::Layout l = rows::layout_of(*of.rows);
+      const A rows = product(ports.rows, std::size_t(std::ranges::find(works, of.rows->hash, [](const auto& w) { return w->hash; }) - works.begin()));
+      to.which = rows + 4 * l.which, to.matrices = rows + 4 * l.matrices;
+      std::memcpy(after, &to, sizeof to);
+    } else {
+      ReshapedThere to = of.reshaped;
+      const auto *own = view.view3d.list->surface(of.draw), *theirs = keys[of.key].view->view3d.list->surface(of.other);
+      if (own && theirs && own->indices() == theirs->indices()) {
+        const U at = std::min(step, own->steps() - 1);
+        const A streams = product(ports.made, own->group);
+        to.now = streams + own->vertices(at), to.then = product(ports.made, made[of.key] + theirs->group) + theirs->vertices(0);
+        to.corners = streams + own->triangles(at);
+        if (own->is_mesh()) {
+          const gpu::Pin faces = view.residents()->pin(r.c, view.residence->faces.at(own->faces));
+          if (!faces.ok()) return false;
+          to.corners = faces.address;
+        }
+        const auto& chunks = view.set->chunks;
+        to.first = U(std::ranges::find(chunks, of.draw, &view3d::abi::Chunk::draw) - chunks.begin());
+      }
+      std::memcpy(after, &to, sizeof to);
+    }
+    after += sizeof(CopiedThere);
   }
+  return true;
 }
-A tables_bytes(const view3d::FrameData& view, const Node& n, U port_copies, U step, std::span<const Seen> keys) {
-  return sizeof(Tables) + (n.inputs[port_copies].empty() ? 0 : copied_there(*view.source, step, keys).size() * sizeof(CopiedThere));
-}
+A tables_bytes(const view3d::FrameData& view, U step, std::span<const Seen> keys) { return sizeof(Tables) + elsewhere(*view.source, step, keys).size() * sizeof(CopiedThere); }
 
 // ---- engine.light_key ----------------------------------------------------------------------------------------------------------------
 
@@ -165,7 +203,8 @@ void record(RecordContext& c) {
 
 namespace span {
 
-enum Port : U { Surfaces, Other, Own, Copied, Rows, Scenes };
+enum Port : U { Surfaces, Other, Own, Copied, Rows, Scenes, Made };
+constexpr Ports kPlaces{Copied, Rows, Made};
 enum Slot : U { Values, Table, Grown, Frames };
 enum Param : U { Reach, Seeds, Differs, Places, Opaque, Glass, Between };
 enum Pipe : U { Hold, Grow, Close, Ask, AskGlass };
@@ -213,8 +252,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   std::vector<UseTemplate> uses{own(Values, Read), own(Table, Read), out(0, Write), in(Surfaces, 0, view3d::SurfacesK), in(Surfaces, 0, view3d::SurfacesS)};
   for (const U port : {Other, Own})
     for (const U component : {KeyLamps, KeyRound}) uses.push_back(in(port, 0, component));
-  if (!inputs[Copied].empty()) uses.push_back({SlotRef::input(Copied), Read, cs});
-  for (std::size_t k = 0; k < inputs[Rows].size(); ++k) uses.push_back({SlotRef::input(Rows, std::int32_t(k)), Read, cs});
+  use_places(uses, nodes[0], kPlaces);
   f.passes = {pass("light_span.hold", uses)};
   uses[2] = out(0, ReadWrite), uses.push_back(own(Frames, Read));
   for (const Asks& a : asks_of(nodes[0].param("opaque")->u, nodes[0].param("glass")->u)) {
@@ -240,7 +278,7 @@ Sizes sizes(const SizeContext& c) {
       if (2 + a.instant >= keys.keys.size() || a.instant >= keys.between.size()) throw std::invalid_argument("light from keys: a span's instants are not the node's");
       frames += frame_room(keys, a);
     }
-    s.slots = {sizeof(Head) + finder_bytes(view, keys.keys.size()), tables_bytes(view, *c.nodes[0], Copied, 0, keys.keys), 4 * tiles_of(c.width, c.height), frames};
+    s.slots = {sizeof(Head) + finder_bytes(view, keys.keys.size()), tables_bytes(view, 0, keys.keys), 4 * tiles_of(c.width, c.height), frames};
     if (asks.empty()) s.absent = {Frames};
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -279,7 +317,7 @@ void record(RecordContext& c) {
   if (row.bytes.empty()) return;
   Tables t{};
   for (const U port : {Other, Own}) t.key[port - Other] = {r.address(SlotRef::input(port, 0, KeyLamps)), r.address(SlotRef::input(port, 0, KeyRound))};
-  put_copied(r, Copied, Rows, 0, keys.keys, t, row.bytes.data() + sizeof t);
+  if (!put_places(r, kPlaces, 0, keys.keys, t, row.bytes.data() + sizeof t)) return;
   std::memcpy(row.bytes.data(), &t, sizeof t);
   const A k = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), s = r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS));
   if (c.template_index == 0) {
@@ -303,7 +341,8 @@ void record(RecordContext& c) {
 
 namespace read {
 
-enum Port : U { Surfaces, Keys, Spans, Copied, Rows };
+enum Port : U { Surfaces, Keys, Spans, Copied, Rows, Made };
+constexpr Ports kPlaces{Copied, Rows, Made};
 enum Slot : U { Values, Table, Work, Counts, Report };
 enum Param : U { Step, Nodes, Round, Levels, Apart, Fine };
 struct Level {
@@ -335,8 +374,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       for (const U component : {KeyLamps, KeyRound}) all.push_back(in(Keys, std::int32_t(k), component));
     for (std::size_t k = 0; k < inputs[Spans].size(); ++k)
       if (inputs[Spans][k].from != InputShape::From::Absent) all.push_back(in(Spans, std::int32_t(k), 0));
-    if (!inputs[Copied].empty()) all.push_back({SlotRef::input(Copied), Read, cs});
-    for (std::size_t k = 0; k < inputs[Rows].size(); ++k) all.push_back({SlotRef::input(Rows, std::int32_t(k)), Read, cs});
+    use_places(all, nodes[0], kPlaces);
     all.insert(all.end(), more.begin(), more.end());
     return all;
   };
@@ -373,7 +411,7 @@ Sizes sizes(const SizeContext& c) {
     const auto& keys = keys_of(c.frame);
     if (keys.keys.size() != n.inputs[Keys].size() || keys.levels.size() != n.inputs[Spans].size()) throw std::invalid_argument("light from keys: the frame's keys are not the node's");
     if (c.width < view.width || c.height < view.height || (c.width - view.width) % 2 || c.width - view.width != c.height - view.height) throw std::invalid_argument("light from keys: a view that is not the frame's with a margin");
-    s.slots = {sizeof(Head) + finder_bytes(view, keys.keys.size()), tables_bytes(view, n, Copied, step_of(n, Step), keys.keys),
+    s.slots = {sizeof(Head) + finder_bytes(view, keys.keys.size()), tables_bytes(view, step_of(n, Step), keys.keys),
                8 * A((c.width - 1) / view3d::kKnotsApart + 1) * ((c.height - 1) / view3d::kKnotsApart + 1), kReport, kReport};
     if (!n.params[Round].u) s.absent = {Work};
   } catch (const std::exception& e) {
@@ -413,7 +451,7 @@ void record(RecordContext& c) {
   Tables t{};
   for (std::size_t k = 0; k < keys.keys.size(); ++k) t.key[k] = {r.address(SlotRef::input(Keys, std::int32_t(k), KeyLamps)), r.address(SlotRef::input(Keys, std::int32_t(k), KeyRound))};
   for (std::size_t l = 0; l < keys.levels.size(); ++l) t.span[l] = r.address(SlotRef::input(Spans, std::int32_t(l), 0));
-  put_copied(r, Copied, Rows, step_of(n, Step), keys.keys, t, row.bytes.data() + sizeof t);
+  if (!put_places(r, kPlaces, step_of(n, Step), keys.keys, t, row.bytes.data() + sizeof t)) return;
   std::memcpy(row.bytes.data(), &t, sizeof t);
   const auto kept = [&](U component) { return r.address(SlotRef::output(graph::Port::Main, component)); };
   const Push p{r.address(SlotRef::own(Values)), row.address, r.address(SlotRef::input(Surfaces, 0, view3d::SurfacesRest)), kept(KeptAsked), kept(KeptShares), kept(KeptSharesRest), kept(KeptKnots),
@@ -444,10 +482,16 @@ NodeRef add_key(GraphBuilder& b, NodeRef surfaces, std::span<const NodeRef> shar
 }
 
 namespace {
-std::vector<Input> rows_of(GraphBuilder& b, const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
-  std::vector<Input> out;
-  const graph::Sized of_no_picture(b);  // as every reader of a table has it: the one of the instant that it is of
-  for (const auto& w : works_there(copied_there(d, step, keys))) out.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+struct Reads { std::vector<Input> rows, made; };
+Reads reads_of(GraphBuilder& b, const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
+  Reads out;
+  const auto there = elsewhere(d, step, keys);
+  const graph::Sized of_no_picture(b);  // as every reader of a table or of corners has it: those of the instant that they are of
+  for (const auto& w : works_there(there)) out.rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  if (const auto reshaped = reshaped_in(there); !reshaped.empty()) {
+    out.made = graph::formula_surfaces(b, *d.scene3);
+    for (const U k : reshaped) std::ranges::copy(graph::formula_surfaces(b, *keys[k].seen->scene3), std::back_inserter(out.made));
+  }
   return out;
 }
 std::vector<Input> list(const std::optional<NodeRef>& n) { return n ? std::vector{Input::of(*n)} : std::vector<Input>{}; }
@@ -468,9 +512,10 @@ NodeRef add_span(GraphBuilder& b, const scene::FrameDescription& mine, NodeRef s
     }
     then.push_back(keys.keys[2 + k].seen->digest);
   }
+  Reads reads = reads_of(b, mine, 0, keys.keys);
   const ir::Hash between = then.empty() ? ir::Hash{} : ir::blake3({reinterpret_cast<const std::uint8_t*>(then.data()), then.size() * sizeof(ir::Hash)});
   return b.add(kLightSpan, {Value::u32(rules.reach), Value::u32(rules.seeds), Value::f32(rules.differs), Value::u32(rules.places), Value::u32(opaque), Value::u32(glass), Value::of(between)},
-               {{Input::of(surfaces)}, {Input::of(others_light)}, {Input::of(light)}, list(copies), rows_of(b, mine, 0, keys.keys), std::move(way)});
+               {{Input::of(surfaces)}, {Input::of(others_light)}, {Input::of(light)}, list(copies), std::move(reads.rows), std::move(way), std::move(reads.made)});
 }
 
 NodeRef add_kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, const FrameData& keys, std::span<const NodeRef> lights, std::span<const std::optional<NodeRef>> spans,
@@ -483,8 +528,9 @@ NodeRef add_kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surf
     const auto& v = keys.levels[l];
     levels[4 * l] = float(v.before), levels[4 * l + 1] = float(v.after), levels[4 * l + 2] = float(v.map == kNoMap ? 2 : v.map), levels[4 * l + 3] = v.weight;
   }
+  Reads reads = reads_of(b, d, step, keys.keys);
   return b.add(kLightKept, {Value::u32(step), Value::u32(rules.lamps ? U(nodes_of(*d.scene3).size()) : 0), Value::u32(rules.round), Value::f32s(levels), Value::f32(rules.apart), Value::f32(rules.fine)},
-               {{Input::of(surfaces)}, std::move(of), std::move(told), list(copies), rows_of(b, d, step, keys.keys)});
+               {{Input::of(surfaces)}, std::move(of), std::move(told), list(copies), std::move(reads.rows), std::move(reads.made)});
 }
 
 void register_kept(Registry& r) {
@@ -538,10 +584,10 @@ void register_kept(Registry& r) {
   {
     NodeKind k;
     k.id = kLightSpan, k.reuse = Reuse::Shared;
-    k.inputs = {port("surfaces"), port("other"), port("light"), port("copies", true, true), port("rows", true, true), port("scenes", true, true)};
+    k.inputs = {port("surfaces"), port("other"), port("light"), port("copies", true, true), port("rows", true, true), port("scenes", true, true), port("made", true, true)};
     k.params = {param("reach", ParamType::U32), param("seeds", ParamType::U32), param("differs", ParamType::F32), param("places", ParamType::U32), param("opaque", ParamType::U32, true), param("glass", ParamType::U32, true), param("between", ParamType::Hash)};
     Implementation i;
-    i.forms = {kLightSpanForm, "", {surfaces, {kLightKeyForm}, {kLightKeyForm}, {view3d::kCopiesForm}, {rows::kForm}, {rays::kSceneForm}}};
+    i.forms = {kLightSpanForm, "", {surfaces, {kLightKeyForm}, {kLightKeyForm}, {view3d::kCopiesForm}, {rows::kForm}, {rays::kSceneForm}, view3d::surface_forms()}};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
     i.exec.modules = {shaders::span(), shaders::between(), shaders::between_glass()};
     for (const char* entry : {"csHold", "csGrow", "csClose"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, std::string("light_span.") + entry});
@@ -553,10 +599,10 @@ void register_kept(Registry& r) {
   {
     NodeKind k;
     k.id = kLightKept, k.reuse = Reuse::Frame;
-    k.inputs = {port("surfaces"), port("keys", false, true), port("spans", false, true), port("copies", true, true), port("rows", true, true)};
+    k.inputs = {port("surfaces"), port("keys", false, true), port("spans", false, true), port("copies", true, true), port("rows", true, true), port("made", true, true)};
     k.params = {param("step", ParamType::U32), param("nodes", ParamType::U32), param("round", ParamType::U32, true), param("levels", ParamType::F32, false, 16), param("apart", ParamType::F32), param("fine", ParamType::F32)};
     Implementation i;
-    i.forms = {kLightKeptForm, "", {surfaces, {kLightKeyForm}, {kLightSpanForm}, {view3d::kCopiesForm}, {rows::kForm}}};
+    i.forms = {kLightKeptForm, "", {surfaces, {kLightKeyForm}, {kLightSpanForm}, {view3d::kCopiesForm}, {rows::kForm}, view3d::surface_forms()}};
     i.exec.modules = {shaders::read()};
     for (const char* entry : {"csKnots", "csRead"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, std::string("light_kept.") + entry});
     i.exec.plan = read::plan, i.exec.outputs = read::outputs, i.exec.sizes = read::sizes, i.exec.cpu = read::cpu, i.exec.record = read::record, i.exec.judge = read::judge;

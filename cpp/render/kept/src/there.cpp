@@ -23,30 +23,36 @@ constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  /
 
 const scene::Pose& pose_at(const scene::Draw3& d, U step) { return d.model.at(d.model.size() == 1 ? 0 : std::min<std::size_t>(step, d.model.size() - 1)); }
 
-// Whether a thing has the shape there that it has here. One whose points are worked out anew at each instant (a formula over time, a
-// mesh whose points are data) is another there: where a point of it has gone the matrix doesn't say.
-bool same_shape(const scene::Draw3& a, U step, const scene::Draw3& b) {
-  if (a.kind != b.kind || bool(a.copied) != bool(b.copied)) return false;
+// What a thing is there of what it is here. One whose points are worked out anew at each instant (a formula over time, a mesh whose
+// points are data, a skin) has the same triangles with other corners: a point of it is where they have it.
+enum class Is { Another, Reshaped, Same };
+Is what_is(const scene::Draw3& a, U step, const scene::Draw3& b) {
+  if (a.kind != b.kind || bool(a.copied) != bool(b.copied)) return Is::Another;
+  const auto at_step = [&](std::size_t steps) { return std::min<std::size_t>(step, steps - 1); };
   switch (a.kind) {
-    case scene::Draw3::Kind::Mesh: return a.mesh == b.mesh;
+    case scene::Draw3::Kind::Mesh: return a.mesh == b.mesh ? Is::Same : Is::Another;
     case scene::Draw3::Kind::Kernel: {
       const auto &x = a.kernel, &y = b.kernel;
-      if (x.kernel != y.kernel || x.outputs != y.outputs || x.u_samples != y.u_samples || x.v_samples != y.v_samples || x.domain != y.domain || x.leaf_count != y.leaf_count) return false;
-      const std::size_t n = x.leaf_count, steps = n ? x.params.size() / n : 0;
-      return !n || (steps && y.params.size() >= n && std::equal(y.params.begin(), y.params.begin() + std::ptrdiff_t(n), x.params.begin() + std::ptrdiff_t(n * std::min<std::size_t>(step, steps - 1))));
+      if (x.kernel != y.kernel || x.outputs != y.outputs || x.u_samples != y.u_samples || x.v_samples != y.v_samples || x.leaf_count != y.leaf_count || x.texture_count != y.texture_count) return Is::Another;
+      const std::size_t n = x.leaf_count, m = x.texture_count, steps = x.steps();
+      if (!steps || x.params.size() < n * steps || x.textures.size() < m * steps || y.params.size() < n || y.textures.size() < m) return Is::Another;
+      const auto textures = std::span(x.textures).subspan(m * at_step(steps), m);
+      const bool same = x.domain == y.domain && std::equal(y.params.begin(), y.params.begin() + std::ptrdiff_t(n), x.params.begin() + std::ptrdiff_t(n * at_step(steps))) &&
+                        std::ranges::equal(textures, std::span(y.textures).first(m), {}, scene::texture_hash, scene::texture_hash);
+      return same ? Is::Same : Is::Reshaped;
     }
     case scene::Draw3::Kind::Shape: {
       const auto &x = *a.shape, &y = *b.shape;
-      if (x.mesh != y.mesh || x.skinned() != y.skinned()) return false;
-      if (x.skinned()) return false;
-      const auto &p = x.at.at(x.at.size() == 1 ? 0 : std::min<std::size_t>(step, x.at.size() - 1)), &q = y.at.at(0);
-      return x.samples.at(p.from) == y.samples.at(q.from) && x.samples.at(p.to) == y.samples.at(q.to) && p.share == q.share;
+      if (x.mesh != y.mesh || x.skinned() != y.skinned() || x.triangles != y.triangles) return Is::Another;
+      if (x.skinned()) return Is::Reshaped;
+      const auto &p = x.at.at(at_step(x.at.size())), &q = y.at.at(0);
+      return x.samples.at(p.from) == y.samples.at(q.from) && x.samples.at(p.to) == y.samples.at(q.to) && p.share == q.share ? Is::Same : Is::Reshaped;
     }
   }
-  return false;
+  return Is::Another;
 }
 // Whether the draw's copies have other places there: other rows, or others of their parts.
-bool elsewhere(const scene::Draw3& w, U step, const scene::Draw3& there) {
+bool copies_elsewhere(const scene::Draw3& w, U step, const scene::Draw3& there) {
   if (!w.copied) return false;
   const auto& below = w.copied->below;
   return w.copied->places->hash != there.copied->places->hash || w.copied->places->steps > 1 || !(below.at(below.size() == 1 ? 0 : step) == there.copied->below.at(0));
@@ -97,30 +103,49 @@ std::vector<U> draws_there(const scene::Scene3& from, const scene::Scene3& there
   return out;
 }
 
-std::vector<CopiedIn> copied_there(const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
-  std::vector<CopiedIn> out;
+// By which of Carried's ways a draw is found there: 0: it isn't, 1: by a matrix.
+static U way_there(const scene::Draw3& w, U step, const scene::Draw3& there) {
+  const Is is = what_is(w, step, there);
+  if (is == Is::Reshaped) return w.copied ? 0 : 3;  // copies of what changes its shape: by none
+  return is == Is::Another ? 0 : copies_elsewhere(w, step, there) ? 2 : 1;
+}
+
+std::vector<Elsewhere> elsewhere(const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
+  std::vector<Elsewhere> out;
   for (U k = 0; k < keys.size(); ++k) {
     const scene::Scene3& there = *keys[k].seen->scene3;
     const std::vector<U> draw = draws_there(*d.scene3, there);
     d.scene3->each_draw([&](U i, const scene::Draw3& w) {
       if (draw[i] == kNotThere) return;
       const scene::Draw3& other = there.draw(draw[i]);
-      if (!same_shape(w, step, other) || !elsewhere(w, step, other)) return;
-      CopiedIn& c = out.emplace_back();
-      const scene::Mat4 space = seen_from(other.model.at(0), there.origin), &below = other.copied->below.at(0);
-      for (std::size_t row = 0; row < 3; ++row)
-        for (std::size_t at = 0; at < 4; ++at) c.there.space[row][at] = float(space[4 * at + row]), c.there.below[row][at] = float(below[4 * at + row]);
-      c.there.child = other.copied->child, c.there.rows = rows::layout_of(*other.copied->places).rows;
-      c.key = k, c.rows = other.copied->places;
+      const U way = way_there(w, step, other);
+      if (way < 2) return;
+      Elsewhere& c = out.emplace_back();
+      c.key = k, c.draw = i, c.other = draw[i];
+      const auto put = [](const scene::Mat4& m, float (&to)[3][4]) {
+        for (std::size_t row = 0; row < 3; ++row)
+          for (std::size_t at = 0; at < 4; ++at) to[row][at] = float(m[4 * at + row]);
+      };
+      const scene::Mat4 space = seen_from(other.model.at(0), there.origin);
+      if (way == 3) return void((put(seen_from(pose_at(w, step), d.scene3->origin), c.reshaped.here), put(space, c.reshaped.there)));
+      put(space, c.copied.space), put(other.copied->below.at(0), c.copied.below);
+      c.copied.child = other.copied->child, c.copied.rows = rows::layout_of(*other.copied->places).rows;
+      c.rows = other.copied->places;
     });
   }
   return out;
 }
 
-std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const CopiedIn> all) {
+std::vector<U> reshaped_in(std::span<const Elsewhere> all) {
+  std::vector<U> out;
+  for (const Elsewhere& c : all)
+    if (!c.rows && (out.empty() || out.back() != c.key)) out.push_back(c.key);
+  return out;
+}
+std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const Elsewhere> all) {
   std::vector<std::shared_ptr<const eval::RowWork>> out;
-  for (const CopiedIn& c : all)
-    if (std::ranges::none_of(out, [&](const auto& w) { return w->hash == c.rows->hash; })) out.push_back(c.rows);
+  for (const Elsewhere& c : all)
+    if (c.rows && std::ranges::none_of(out, [&](const auto& w) { return w->hash == c.rows->hash; })) out.push_back(c.rows);
   return out;
 }
 
@@ -146,7 +171,7 @@ void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCame
   const auto nodes = nodes_of(s);
   std::vector<Carried> carried;
   carried.reserve(keys.size() * s.draw_count);
-  U copies = 0;
+  U number = 0;
   for (std::size_t k = 0; k < keys.size(); ++k) {
     const scene::Scene3& there = *keys[k].seen->scene3;
     f.key[k] = place_of(view3d::surface_camera(keys[k].seen->view->steps.at(0), keys[k].width, keys[k].height));
@@ -165,8 +190,9 @@ void put_finder(const view3d::FrameData& view, U step, const view3d::SurfaceCame
       Carried& c = carried.emplace_back();
       if (draw[i] == kNotThere) return;
       const scene::Draw3& other = there.draw(draw[i]);
-      if (!same_shape(w, step, other)) return;
-      if (elsewhere(w, step, other)) return void((c.there = 2, c.copied = copies++));
+      const U way = way_there(w, step, other);
+      if (way == 0) return;
+      if (way > 1) return void((c.there = way, c.number = number++));
       c.there = carry(pose_at(w, step), s.origin, other.model.at(0), there.origin, c.row);
     });
   }
