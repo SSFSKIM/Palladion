@@ -494,11 +494,16 @@ class Change:
     # Expressions `places` ends on that go on following what they read, where any other argument of a move holds its end
     # value: where an object that follows a value is put back (`mobject.pose`).
     keeps: tuple = ()
+    # It doesn't stop with the animation: how its value goes on until it rests, or the next clip of the property (`timeline.rests.GoesOn`),
+    # on `finish`. `value` has all of it come to rest by progress 1, for whoever knows no after.
+    goes_on: object = None
+    # It goes from wherever the property is: `current` may go on moving, as what was before the animation has it.
+    takes: bool = False
 
     def of(self, value: Callable) -> Change:
-        """This change with another `value`: `dataclasses.replace`, for one of every member."""
+        """This change with another `value`: `dataclasses.replace`, for one of every member. What goes on after it does so no more."""
         new = object.__new__(type(self))
-        new.__dict__.update(self.__dict__, value=value)
+        new.__dict__.update(self.__dict__, value=value, goes_on=None, takes=False)
         return new
 
 

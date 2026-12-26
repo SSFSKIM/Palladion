@@ -225,7 +225,7 @@ class Drawings(Posed):
 
     @property
     def _ACTS(self) -> dict:
-        return {**Posed._ACTS, "within": {...: OTHER, **self._change()}}
+        return {**Posed._ACTS, "within": {...: OTHER}}
 
     def _change(self) -> dict:
         """Of drawings that change places each is held until its moment, but in a row, which an act may run through."""

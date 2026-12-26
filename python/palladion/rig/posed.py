@@ -48,7 +48,7 @@ class Posable(Mobject):
     _ACTS = {"overlap": .06, "push": 1.0}
 
     def _change(self) -> dict:
-        """How long the changes of its parts that are several drawings take in an act, whatever it says of all the others: 0 for one that takes
+        """How long the changes between the drawings of its parts take in an act that doesn't say it of that part, by the part's name: 0 where one takes
         another's place."""
         return {}
 

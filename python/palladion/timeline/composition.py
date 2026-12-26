@@ -358,8 +358,17 @@ class AnimationGroup(Animation):
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
                               level=all(c.level for _, c in ws), places=ws[-1][1].places, keeps=ws[-1][1].keeps,
-                              chain=_one_chain_of(ws), by=by, conflict=conflict))
+                              chain=_one_chain_of(ws), by=by, conflict=conflict, goes_on=self._goes_on(ws), takes=ws[0][1].takes and len(ws) == 1))
         return out
+
+    def _goes_on(self, ws: list):
+        """How a member's change goes on after the member, in the group and after it; None where the group's rate bends its time, which has no after."""
+        (k, c), *more = ws
+        starts, ends, M = self._float_timings()
+        s, long = starts[k], ends[k] - starts[k]
+        if c.goes_on is None or more or not self._linear() or not M or not long:
+            return None
+        return c.goes_on.on(lambda p: _from0((p * M - s) / long), (s + c.goes_on.until * long) / M)
 
     def _window(self, k: int, c: Change) -> tuple:
         """The part of the group's progress over which member `k` makes the change `c`."""
@@ -616,6 +625,15 @@ class Succession(AnimationGroup):
 
         return value
 
+    def member_goes_on(self, k: int, frames, change: Change):
+        """How member k's change goes on after its frames of the group's clock, at the group's pace; None as in `_goes_on`."""
+        (b0, b1, N), (starts, ends, M) = frames, self._float_timings()
+        s, long = starts[k], ends[k] - starts[k]
+        if change.goes_on is None or not self._linear() or not N or not M or not long or b1 == b0:
+            return None
+        return change.goes_on.on(lambda p: _from0(((b0 + p * (b1 - b0)) / N * M - s) / long),
+                                 ((s + change.goes_on.until * long) / M * N - b0) / (b1 - b0))
+
 
 # Expression helpers that fold numbers: a nested group's member is asked for its value
 # at progress 0 and 1, where everything is a number.
@@ -637,6 +655,10 @@ def _clip01(v):
     if _num(v):
         return min(max(float(v), 0.0), 1.0)
     return X.minimum(X.maximum(v, 0.0), 1.0)
+
+
+def _from0(v):
+    return max(float(v), 0.0) if _num(v) else X.maximum(v, 0.0)
 
 
 def _exact(v):
