@@ -563,7 +563,7 @@ class Figure(Hands, Posable, SpaceHandle):
         had = lambda hand, t: next((what if what is None else holding.holding(what.of) for at, h, what in reversed(takes) if h == hand and at <= t + 1e-6), has.get(hand))  # noqa: E731
         laden = lambda hand, t: had(hand, t) is not None  # noqa: E731
         late = self._late(overlap)
-        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, when) if of is had(hand, u)] for hand in c.hands}
+        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
         self._fits(plain, takes, start, through, late, when)
@@ -660,13 +660,13 @@ class Figure(Hands, Posable, SpaceHandle):
                         else:
                             says |= closed
                             self._closed.setdefault(hand, []).append((t, t))
-                        fitted, now_ = True, {**now_, **closed}
+                        fitted, now_ = True, {**now_, **closed, **{k: says[k] for k in upright if k in says}}
                 for u in [u for u, what in lost if t <= u < after and (what is None or what is has)]:
                     if fitted and (has is not None or not u):  # another has it now, and this one opens behind it
                         has, fitted = None, False
                         u = u + min(BOTH_HOLD, .3 * (after - u)) if u else u  # once the other's fingers are round it
                         v = u + min(.35, .9 * (after - u))
-                        plain[u] = {**now_, **plain.get(u, {})}
+                        plain[u] = {k: v for k, v in now_.items() if k[1][0] not in ("fingers", "palm")} | plain.get(u, {})  # as it is turned, until it goes
                         plain[v] = {**loose, **plain.get(v, {})}
 
     def _fits_there(self, plain, hand: str, t, there: tuple) -> bool:

@@ -215,3 +215,18 @@ def test_a_hand_has_hold_of_a_part_of_another_figure_by_its_skin(file):
     palm = (hand.wrist + hand.inside @ hand.frame.T) @ M[:3, :3].T + M[:3, 3]
     off = np.linalg.norm(palm - post["knob"].get_center(), axis=1) - .04
     assert abs(off.min()) < .012 and girl._starts([])[R, ("fitted",)] == 1
+
+
+def test_a_machines_hand_holds_out_what_it_gives_until_the_other_has_it(file, pld_ir, tmp_path):  # noqa: F811
+    """Its next pose has it elsewhere, a while after the other takes: it sets out for that then, and not at once with the thing."""
+    s, it, girl = P.Scene(fps=FPS), claw(), P.Figure(file, alive=0)
+    A, b = girl._stands_at()
+    ball = P.Sphere(radius=.03, key="ball").move_to((.05, -1.05, 1.0))
+    out = np.array((.05, -.95, 1.1))
+    girl.shift(out - (A @ np.array((-.2, -.4, 1.1)) + b))
+    s.add(it, girl, ball)
+    s.play(P.Act(it, {.8: {"claw": {"at": ball, "holds": ball}}, 1.4: {"claw": {"at": tuple(out)}}, 3.0: {"claw": {"at": (.1, -.7, 1.5)}}}),
+           P.Act(girl, {2.2: {R: {"at": ball, "holds": ball}}, 3.0: {R: {"at": tuple(out + (0, .03, .1))}}}))
+    M = _frames(values(s, tmp_path, pld_ir), "ball")
+    given = M[round(1.45 * FPS):round(2.2 * FPS)]
+    assert np.allclose(given[:, :3, 3], out, atol=3e-3) and np.allclose(_turns(given), _turns(given[:1]), atol=1e-2)
