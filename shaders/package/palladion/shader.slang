@@ -840,7 +840,7 @@ public struct InsidePoint {
     public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
                            // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
     public float seconds;  // the body's time, which is the film's for one that has none of its own
-    public float depth;    // metres to its skin, at rest; below 0 outside. Worked out only for a type that reads it
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
 }
 
 // What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is

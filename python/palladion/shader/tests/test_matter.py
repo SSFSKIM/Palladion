@@ -103,9 +103,10 @@ def test_a_copy_is_named_by_what_is_made_of_it_and_a_field_goes_before_the_engin
     (tmp_path / "own.slang").write_text("import palladion.shader;\nstruct Own : IMatter {\n    struct Params { float finest; };\n"
                                         "    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(p.finest); }\n};\n")
     own = pl.ShaderMatter(tmp_path / "own.slang", "Own", finest=.15)
-    assert own.finest == .15
+    said = lambda: own.fields["finest"][0].node.base("value")[0]  # noqa: E731
+    assert said() == .15
     own.finest = .26
-    assert own.finest == .26 and pl.Sphere(inside=own).node.inside.finest == 0
+    assert said() == .26 and pl.Sphere(inside=own).node.inside.finest == 0
 
 
 @pytest.mark.parametrize("body, own", [

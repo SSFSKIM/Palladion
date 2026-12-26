@@ -261,7 +261,10 @@ struct MatterDeep : IMatter {
         const float3 off = abs(at.place - p.middle), to = p.half - off;
         float deep = min(to.x, min(to.y, to.z));
         if (deep < 0.0) deep = length(max(-to, 0.0));  // a part of a pixel past the rim
-        if (p.hollow > 0.0) deep = min(deep, length(max(off - p.hollow * p.half, 0.0)));
+        if (p.hollow > 0.0) {
+            const float3 out = off - p.hollow * p.half;
+            deep = min(deep, all(out < 0.0) ? -max(out.x, max(out.y, out.z)) : length(max(out, 0.0)));
+        }
         return Matter(abs(at.depth - deep) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -778,7 +781,10 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     Pictures plain, deep;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, {.hollow = true}));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, {.hollow = true}));
-    expect_alike(plain, deep);
+    {
+      SCOPED_TRACE("hollow");
+      expect_alike(plain, deep);
+    }
     // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
     Pictures inside, told, carved;
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, {.glows = true}));

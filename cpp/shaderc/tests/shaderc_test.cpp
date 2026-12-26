@@ -1269,7 +1269,7 @@ TEST(ShadercTables, WhatABodyIsMadeOfHasThemToo) {
     if (c->compiled->codes.empty()) return said(c->compiled->messages);
     std::erase_if(c->compiled->fields, [](const auto& f) { return f->name.find('.') != f->name.npos; });
     auto q = with_tables(*c->compiled, x, row);
-    q.check->box = {-1, -1, -1, 1, 1, 1};
+    q.check->scene[0]->places = {0.1f, 0.5f, 0, 0.5f, -1, 0, 0, 0, 0.6f, 0.2f, 0.9f, 0.1f};
     q.check->scene[0]->inside = {2, 0, 0, 0, 0, 0, 0};
     const auto done = client().ask(q);
     EXPECT_GE(done->checked->runs, 1u);
