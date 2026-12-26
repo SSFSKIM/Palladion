@@ -230,7 +230,7 @@ class Rig(Sees):
             else:
                 paths = what.get_family()
             (mine if what is self or self in _above(what) else others).extend(paths)
-        return capsules([h for h in mine if theirs(h)] + others, thick)
+        return capsules([h for h in mine if theirs(h)] + others, thick, on is not None)
 
     def _floor(self, ground: bool | float):
         """How high the ground is in the scene as the film begins; None for none."""

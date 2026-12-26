@@ -8,7 +8,6 @@ bends or by itself."""
 
 from __future__ import annotations
 
-import functools
 import math
 from typing import Iterable, NamedTuple, Sequence
 
@@ -24,12 +23,16 @@ from .reads import as_it_begins
 
 #: The most capsules that stand for one drawing on which something lies.
 MOST = 4
+#: And of all that one chain lies on: `landing` keeps a bit of each in one number. Beyond that the thickest stay.
+ALL = 40
 #: They follow its outline to so much of how thick what lies there is, and at least to so much of its size.
 CLOSE, SIZE = .3, .008
+#: So thin a thing, of how thick what lies there is, and no longer than that is wide, holds nothing by itself.
+SMALL = .8
 #: An edge that something lies on is straight, and at least so long, of the drawing's size.
 EDGE, STRAIGHT = .2, .002
 #: A drawing that bends does so between the ends of a capsule where what moves its middle strays so far from what moves them.
-BENDS = .12
+BENDS = .2
 
 
 class Capsule(NamedTuple):
@@ -111,8 +114,9 @@ class Lies(NamedTuple):
     of: int
 
 
-def capsules(paths: Iterable, thick: float = 0.0) -> list[Lies]:
-    """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene."""
+def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Lies]:
+    """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene; `small`: with what
+    is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses."""
     from .drawn import One
     from .parts import Carried, ImageMobject, edge_of, half_stroke
     from .sheet import lying
@@ -144,7 +148,10 @@ def capsules(paths: Iterable, thick: float = 0.0) -> list[Lies]:
             continue
         key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen))
         groups.setdefault(key, (by, sheet, joint, seen, []))[4].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
-    return [c for g in groups.values() for c in _of_group(*g, CLOSE * thick)]
+    out = [c for g in groups.values() for c in _of_group(*g, thick, small)]
+    if len(out) > ALL:
+        out = sorted(out, key=lambda c: -at_first(X.maximum(c.ra, c.rb), 0.0))[:ALL]
+    return out
 
 
 def _empty(h) -> bool:
@@ -158,15 +165,17 @@ def _hull(points: np.ndarray) -> np.ndarray:
     return points[ConvexHull(points).vertices]
 
 
-def _of_group(by, sheet, joint, seen: Sequence, outlines: list, fine: float) -> list[Lies]:
+def _of_group(by, sheet, joint, seen: Sequence, outlines: list, thick: float, small: bool) -> list[Lies]:
     node = by.node
     a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
     size = X.sqrt(abs(a * d - b * c) + 1e-18)
-    fine = fine / at_first(size, 1.0)
-    ways = _ways([o[:2] for o in outlines if not o[2]], fine, None if sheet is None else lambda p: np.asarray(by._sheet(sheet).way.weights(p), float))
+    thick = thick / at_first(size, 1.0)
+    ways = _ways([o[:2] for o in outlines if not o[2]], CLOSE * thick, None if sheet is None else lambda p: np.asarray(by._sheet(sheet).way.weights(p), float))
     for lines, _, empty, half in outlines:
         if empty and half > 0:  # a line by itself is as thick as its stroke
             ways += [((*p, half), (*q, half)) for line in lines for p, q in zip(*(lambda k: (line[k[:-1]], line[k[1:]]))(_few(line, half)))][:LINE]
+    if not small:
+        ways = [w for w in ways if max(w[0][2], w[1][2]) > SMALL * thick or math.dist(w[0][:2], w[1][:2]) > 4 * thick]
     if not ways:
         return []
     out = []
@@ -175,6 +184,7 @@ def _of_group(by, sheet, joint, seen: Sequence, outlines: list, fine: float) -> 
     shows = True
     for one in seen:
         if isinstance(v := fold(one.node.base("visible")), X.Expr):
+            v = v if v.type == X.Type.Bool else v > .5
             shows = v if shows is True else shows & v
     for k, ((*_, ra), (*_, rb)) in enumerate(ways):
         p, q = there[2 * k:2 * k + 2]
@@ -215,13 +225,7 @@ def _ways(outlines: list, fine: float = 0.0, weights=None) -> list[tuple]:
         return []
     size = float(np.ptp(np.vstack([line for lines, _ in outlines for line in lines]), 0).max())
     fine = max(fine, SIZE * size)
-    out, p = _fitted(tuple((tuple(line.tobytes() for line in lines), evenodd) for lines, evenodd in outlines), round(fine, 9))
-    out = list(out)
-    if weights is not None:
-        out = sorted((piece for way in out for piece in _cut(way, weights)), key=lambda w: math.dist(w[0][:2], w[1][:2]))
-        for way in list(out):  # without a piece that the others hold the place of
-            if len(rest := [w for w in out if w is not way]) and np.abs(_off(p, rest)).max() <= 2 * fine:
-                out = rest
+    out = _fitted(outlines, fine, weights)
     if len(outlines) == 1:
         edges = []
         for line in outlines[0][0]:
@@ -243,14 +247,12 @@ def _ways(outlines: list, fine: float = 0.0, weights=None) -> list[tuple]:
     return out
 
 
-@functools.lru_cache(256)
-def _fitted(outlines: tuple, fine: float) -> tuple[list[tuple], np.ndarray]:
-    """Those that follow outlines, given by their bytes, and places along these: begun as the ones that throw its shadow (`light.form.limbs`), then moved and widened until the outline runs along
-    theirs, one more as long as it is off by more than `fine`."""
+def _fitted(outlines: list, fine: float, weights=None) -> list[tuple]:
+    """Those that follow outlines: begun as the one that throws the most of its shadow (`light.form.limbs`), then moved and widened until the outline runs along it, cut where
+    the drawing bends, and one more as long as the outline is off by more than `fine`."""
     from scipy import ndimage
     from scipy.optimize import least_squares
 
-    outlines = [([np.frombuffer(b).reshape(-1, 2) for b in lines], evenodd) for lines, evenodd in outlines]
     p = np.vstack([line for lines, _ in outlines for line in lines])
     grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
     inside = np.zeros((grid.rows, grid.cols), bool)
@@ -258,19 +260,39 @@ def _fitted(outlines: tuple, fine: float) -> tuple[list[tuple], np.ndarray]:
         inside |= grid.inside(lines, evenodd)
     rings = [np.vstack([line, line[:1]]) for lines, _ in outlines for line in lines]
     p = np.vstack([_even(ring, 1.5 * grid.cell) for ring in rings])
-    p = p[grid.seen(ndimage.distance_transform_edt(inside), *p.T) < 2]  # the outline of all of them together
+    room, beyond = ndimage.distance_transform_edt(inside), ndimage.distance_transform_edt(~inside) * grid.cell
+    p = p[grid.seen(room, *p.T) < 2]  # the outline of all of them together
     ways, out = F.limbs(grid, inside), []
     if not len(p) or not ways:
-        return ways[:1], p
-    while len(out) < MOST and ways:
-        k = max(range(len(ways)), key=lambda k: _beyond(ways[k], out) * math.sqrt(ways[k][0][2] + ways[k][1][2]) if out else -k)
-        out.append(ways.pop(k))
-        off = lambda q: _off(p, q.reshape(-1, 2, 3))  # noqa: E731
-        q = least_squares(off, np.array(out, float).ravel(), x_scale=max(grid.size), max_nfev=40).x
-        out = [((*map(float, a[:2]), abs(float(a[2]))), (*map(float, b[:2]), abs(float(b[2])))) for a, b in q.reshape(-1, 2, 3)]
-        if np.abs(off(q)).max() <= fine:
-            break
-    return out, p
+        return ways[:1]
+    (x0, y0), (x1, y1), turn = p.min(0), p.max(0), np.linspace(0, math.tau, 16, endpoint=False)
+    around, most = np.stack([np.cos(turn), np.sin(turn)], 1), room.max() * grid.cell
+
+    def off(q):  # the drawing's outline from theirs, and theirs where it is outside the drawing
+        ends = q.reshape(-1, 2, 3)
+        theirs = (ends[:, :, None, :2] + ends[:, :, None, 2:] * around).reshape(-1, 2)
+        return np.concatenate([_off(p, ends), grid.seen(beyond, *theirs.T)])
+
+    def fitted(to: list) -> tuple[list, float]:
+        low, high = np.tile((x0, y0, 0), 2 * len(to)), np.tile((x1, y1, 1.02 * most), 2 * len(to))
+        q = np.array(to, float)
+        long = (y1 - y0, x1 - x0)
+        for way in q:  # a ball would find no way to grow long
+            if math.dist(way[0, :2], way[1, :2]) < .2 * most:
+                way[0, int(long[0] > long[1])] -= .1 * most
+                way[1, int(long[0] > long[1])] += .1 * most
+        q = least_squares(off, np.clip(q.ravel(), low + 1e-9, high - 1e-9), bounds=(low, high), x_scale=max(grid.size), max_nfev=40).x
+        return [(tuple(map(float, a)), tuple(map(float, b))) for a, b in q.reshape(-1, 2, 3)], float(np.quantile(np.abs(off(q)[:len(p)]), .95))  # corners stay round
+
+    cut = lambda out: out if weights is None else [piece for way in out for piece in _cut(way, weights)]  # noqa: E731
+    out, far = fitted([ways.pop(0)])
+    while far > fine and len(out) < MOST:
+        if len(more := cut(out)) == len(out):
+            if not ways:
+                break
+            more = out + [ways.pop(max(range(len(ways)), key=lambda k: _beyond(ways[k], out) * math.sqrt(ways[k][0][2] + ways[k][1][2])))]
+        out, far = fitted(more[:MOST])
+    return cut(out)
 
 
 def _even(line: np.ndarray, step: float) -> np.ndarray:
@@ -286,14 +308,22 @@ def _off(p: np.ndarray, ways) -> np.ndarray:
     d = (b - a)[:, None, :2]
     q = p - a[:, None, :2]
     f = np.clip((q * d).sum(2) / np.maximum((d * d).sum(2), 1e-300), 0, 1)
-    return (np.hypot(*np.moveaxis(q - f[..., None] * d, 2, 0)) - np.abs(a[:, None, 2] + f * (b - a)[:, None, 2])).min(0)
+    return (np.hypot(*np.moveaxis(q - f[..., None] * d, 2, 0)) - a[:, None, 2] - f * (b - a)[:, None, 2]).min(0)
 
 
 def _cut(way: tuple, weights) -> list[tuple]:
-    """A capsule in pieces, each of which goes as its two ends do."""
+    """A capsule in pieces, three at the most, each of which goes about as its two ends do."""
     a, b = (np.array(end) for end in way)
-    w = weights((a + np.linspace(0, 1, 17)[:, None] * (b - a))[:, :2])
-    ends = _few(w, BENDS)
+    w, ends = weights((a + np.linspace(0, 1, 17)[:, None] * (b - a))[:, :2]), [0, 16]
+    while len(ends) < 4:
+        strays = {}
+        for i, j in zip(ends, ends[1:]):
+            for k in range(i + 1, j):
+                strays[k] = float(np.linalg.norm(w[k] - w[i] - (k - i) / (j - i) * (w[j] - w[i])))
+        k = max(strays, key=strays.get)
+        if strays[k] < BENDS:
+            break
+        ends = sorted([*ends, k])
     at = [tuple(map(float, a + k / 16 * (b - a))) for k in ends]
     return list(zip(at, at[1:]))
 

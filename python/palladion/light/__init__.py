@@ -786,6 +786,7 @@ def _under(*roots) -> list:
 def _look(nodes: list, scene) -> None:
     """Tells each body of what is lit how fine a frame shows it where it is seen the largest: as the film begins or as its plays leave
     it, from the nearest that the camera was at the end of one."""
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.rig.reads import as_it_begins, as_left
     from palladion.timeline.script_state import _ValueUnknown
     from palladion.timeline.view import frame_height, frame_of
@@ -801,7 +802,7 @@ def _look(nodes: list, scene) -> None:
         for one, number in seen:
             try:
                 size[body] = max(size.get(body, body.scale), _length(one, node.lit, number))
-            except (NotImplementedError, ValueError, SceneInvalid, _ValueUnknown):  # not known, or another drawing by then
+            except (NotImplementedError, ValueError, SceneInvalid, DiagnosticError, _ValueUnknown):  # not known, or another drawing by then
                 size.setdefault(body, body.scale)
     for body, long in size.items():
         body.fine = fine * long

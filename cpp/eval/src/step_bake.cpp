@@ -267,7 +267,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   std::map<std::uint32_t, States> states;
   const auto domain_of = [&](const Run& r) { return e.domains.empty() ? 0u : e.domain_of[r.plan->node]; };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, bool>, std::shared_ptr<const ClipGraph::Walk>> walks;
-  std::map<std::tuple<std::size_t, std::uint32_t, std::int64_t>, bool> taken_now;  // (run, read, interval)
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::int64_t>, bool> taken_now;  // (domain, order, read, interval)
   std::vector<std::pair<std::uint32_t, std::uint32_t>> reached;
 
   // Read r's value in state `st` at frame f: the steps it waits for run there first.
@@ -374,6 +374,14 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   views.has = [&](std::uint32_t d, const DomainState& at, std::uint32_t r) { return written(d, at, r, false); };
 
   std::vector<double> reads(e.read_entries.size(), 0.0);
+  // What a read takes before a clip's end goes by the frame, the order and the domain alone (Leave::self): it is taken once
+  // for all the clips that ask. `asked_in`: the asking it was found in.
+  struct Found {
+    std::uint64_t asked_in = 0;
+    double value = 0;
+  };
+  std::vector<Found> found(reads.size());
+  std::uint64_t asking = 0;
   std::vector<std::size_t> group;
   bool refused = false;
   const bool reversed = groups_reversed.load(std::memory_order_relaxed);
@@ -410,10 +418,13 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       for (std::size_t x = g; x < h; ++x)
         if (const std::size_t i = batch[x]; runs[i].plan->f0 < k && k <= runs[i].plan->f1) group.push_back(i);
       if (reversed) std::reverse(group.begin(), group.end());
+      std::uint32_t asks = 0;  // the domain that did last
+      ++asking;
       for (std::size_t i : group) {
         Run& run = runs[i];
         const StepClipPlan& p = *run.plan;
         const std::uint32_t domain = domain_of(run);
+        if (domain != asks) asks = domain, ++asking;
         auto& [scenes, cur, prev, left] = states.at(domain);
         const std::int64_t j = k - p.f0, n = p.f1 - p.f0;
         if (j == 1) {
@@ -428,19 +439,24 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
         for (std::uint32_t r : run.live) {
           // W(r, k) by reach, in the state the read is taken in at k (S1 at the clip's end).
           const bool at_end = j == n;
+          const auto& mis = e.step_misread;
+          const bool amiss = mis.on && mis.track == p.track && mis.clip == p.clip && mis.frame == k && mis.read == r;
+          if (!at_end && !amiss && found[r].asked_in == asking) {
+            reads[r] = found[r].value;
+            continue;
+          }
           const std::int64_t iv = at_end ? -1 : interval_of(k);
           bool now;
-          if (auto it = taken_now.find({i, r, iv}); iv >= 0 && it != taken_now.end()) {
+          if (auto it = taken_now.find({domain, p.order, r, iv}); iv >= 0 && it != taken_now.end()) {
             now = it->second;
           } else {
             reached.clear();
             graph.steps_reached({r}, at_end ? Leave{k, true, false, false} : Leave{k, false, false, true},
                                 Memo{Memo::Kind::End, p.track, p.clip}, reached);
             now = std::all_of(reached.begin(), reached.end(), [&](const auto& x) { return order.at(x) < p.order; });
-            if (iv >= 0) taken_now[{i, r, iv}] = now;
+            if (iv >= 0) taken_now[{domain, p.order, r, iv}] = now;
           }
-          const auto& mis = e.step_misread;
-          if (mis.on && mis.track == p.track && mis.clip == p.clip && mis.frame == k && mis.read == r) now = !now;
+          if (amiss) now = !now;
           // What stands at a time of its own is reached at that time, whichever is stepped first: at this frame where
           // its samples there are written, else as the frame before shows it.
           if (now && by_other_times(i, r)) {
@@ -457,6 +473,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
             if (prev->frame != k - 1) prev->reset(e, k - 1, domain);
             reads[r] = take(*prev, k - 1, false, r, run);
           }
+          if (!at_end && !amiss) found[r] = {asking, reads[r]};
           if (defect(run, k)) return std::nullopt;
         }
         // Progress, the previous sample, elapsed seconds and the frame period (package.fbs StepClip).

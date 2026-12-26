@@ -183,7 +183,7 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
         answers = _answers(turns, stiff, m)
         pushed = [_sum(turns[i][0] * rx + turns[i][1] * ry for rx, ry in rests[i:]) for i in range(n)]
         for i in range(n - 1):
-            by = stiff * (swung[i + 1][0] + speeds[i + 1] * h - swung[i][0] - speeds[i] * h)
+            by = stiff * (swung[i + 1][0] + speeds[i + 1] * h - swung[i][0] - speeds[i] * h - between(hangs.lies[i + 1]))
             pushed[i], pushed[i + 1] = pushed[i] + by, pushed[i + 1] - by
         falling = [swung[i][0] + speeds[i] * h + _sum(answers[i][j] * pushed[j] for j in range(n)) for i in range(n)]
         # As it swings by itself, where it isn't limp.
