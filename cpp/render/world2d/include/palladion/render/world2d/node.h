@@ -8,7 +8,8 @@
 //                   (planes.h), and halved for the lens.
 //   engine.lens2d.plane (that name)  <- it; the same as the lens blurs it, another width at every place.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
-//                   frame, planes; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//   engine.world2d.planes  the same, and planes among them.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
 // The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.
@@ -48,9 +49,12 @@ struct Options {
 /// The kinds, their forms and members, and the presets' lines. On a registry with the composite's forms
 /// (regions::register_composite), engine.layer2d's (coverage2d::register_coverage2d) and add_package_picture's.
 void register_world2d(graph::Registry& r, const Options& options = {});
+/// What draws layers on planes too, on a registry with those and engine.cards2d: its kernels are as many again as those of
+/// a world without, and larger.
+void register_planes2d(graph::Registry& r, const Options& options = {});
 
 graph::Implementation lens_member(const char* kind);
-/// engine.planes2d, its form and its member; on a registry with the layers' form.
+/// engine.planes2d and engine.lens2d.plane, their form and members; on a registry with the layers' form.
 void add_planes(graph::Registry& r);
 graph::Params plane_params(const PlanePicture&);
 

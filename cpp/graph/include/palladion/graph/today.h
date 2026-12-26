@@ -177,8 +177,9 @@ Views views_of(const scene::FrameDescription& d, const TodayRoots& roots);
 /// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
 inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
 /// All that lies in one plane, a picture on the frame's pixels, from engine.cards2d's drawings of what lies there.
-/// And as the lens blurs it.
-inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane";
+/// And as the lens blurs it. What lays such pictures among the layers does what engine.world2d does besides, and is a kind of
+/// its own, so that a scene without planes has nothing to compile for them.
+inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane", kWorld2dPlanes[] = "engine.world2d.planes";
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)

@@ -209,7 +209,7 @@ class Stage {
     coverage2d::register_layer2d(r, o);
     coverage2d::register_layers2d(r, o);
     coverage2d::register_cards2d(r, o);
-    register_world2d(r, options);
+    register_world2d(r, options), register_planes2d(r, options);
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})

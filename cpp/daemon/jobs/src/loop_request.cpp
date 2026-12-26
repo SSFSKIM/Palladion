@@ -188,19 +188,23 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
 }
 
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-// `world`: with the nodes that draw layers in the world.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false) {
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, World world = World::None) {
   // Whose implementations the other shares, and so its pipelines.
-  const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views ? &drawing_of(g, overlay, false) : nullptr;
+  const Drawing* const base = world == World::Planes ? &drawing_of(g, overlay, two_views, World::Upright)
+                              : world == World::Upright ? &drawing_of(g, overlay, two_views)
+                              : two_views ? &drawing_of(g, overlay, false) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
-  const Drawing* const steps = world && two_views ? &drawing_of(g, overlay, false, true) : nullptr;
+  const Drawing* const steps = world != World::None && two_views ? &drawing_of(g, overlay, false, world) : nullptr;
   const std::lock_guard l(g.m);
   const Drawing::Name name{overlay, two_views, world};
   if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
   if (base) {
     Drawing d;
     d.two_views = two_views;
-    d.registry = steps ? source::add_two_views(*steps->registry) : world ? source::add_world(*base->registry) : source::add_two_views(*base->registry);
+    d.registry = steps ? source::add_two_views(*steps->registry)
+                 : world == World::Planes ? source::add_planes(*base->registry)
+                 : world == World::Upright ? source::add_world(*base->registry)
+                 : source::add_two_views(*base->registry);
     d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
     return g.drawings.emplace(name, std::move(d)).first->second;
   }
@@ -441,10 +445,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   }
 }
 
-std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(bool world) const {
+std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world) const {
   if (!how.only_3d || draws_3d_) {
-    Drawing& all = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
-    return pipelines_for(g, all, world ? *preset_on(*all.plain) : *preset);
+    const bool own = world != World::None;
+    Drawing& all = own ? drawing_of(g, overlay_of(settings), how.two_views, world) : drawing;
+    return pipelines_for(g, all, own ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
   Drawing& steps = drawing_of(g, overlay_of(settings), false, world);
@@ -490,11 +495,12 @@ SavedShaders& saved_shaders() {
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  const bool world = brought.world && blur.kept != source::Kept::None;
+  const World world = !brought.world || blur.kept == source::Kept::None ? World::None : brought.planes ? World::Planes : World::Upright;
+  const bool own = world != World::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
-  const Drawing& by = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
-  out.registry = by.plain, out.preset = world ? preset_on(*by.plain) : preset;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), how.two_views, world) : drawing;
+  out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
     out.registry = source::add_kernels(*by.registry, brought.formulas);

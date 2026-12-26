@@ -190,6 +190,7 @@ bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e-
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::has_planes() const { return impl_->e->planes; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }

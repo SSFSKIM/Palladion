@@ -36,8 +36,11 @@ namespace palladion::daemon::jobs::detail {
 
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
+// And of the scenes with nothing in the world, with layers that stand there, or with some that lie on planes: each brings
+// kernels that take long to compile, which nobody waits for who has no use for them.
+enum class World : std::uint8_t { None, Upright, Planes };
 struct Drawing {
-  using Name = std::tuple<std::string, bool, bool>;  // the function's, two_views, and whether with what draws layers in the world
+  using Name = std::tuple<std::string, bool, World>;  // the function's, and two_views
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -169,7 +172,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
+  std::shared_ptr<const graph::Pipelines> pipelines(World world = World::None) const;
   Laps* const laps_;
   const For what_;
   const bool draws_3d_;

@@ -346,8 +346,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
     }
-    comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
-                 {kept(world->layers), std::move(copies), std::move(fresh), std::move(planes)});
+    std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};
+    const char* const kind = planes.empty() ? kWorld2d : kWorld2dPlanes;
+    if (!planes.empty()) reads.push_back(std::move(planes));
+    comp = b.add(kind, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)}, std::move(reads));
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
   } else if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, part()); both are lit as

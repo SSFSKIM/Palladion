@@ -970,7 +970,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       step = with_groups(std::move(stand), step->groups);
     };
     for (auto& step : bare.overlay) plain(step);
-    for (SeenLayer& l : bare.world) plain(l.content);
+    for (SeenLayer& l : bare.world)
+      if (l.content) plain(l.content);  // one that leans has its drawing in its card
     if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, [](const Card& c) { return c.layer.has_value(); })) {
       auto scene = std::make_shared<Scene3>(*bare.scene3);
       for (Card& c : scene->cards) {

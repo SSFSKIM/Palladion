@@ -39,10 +39,12 @@ bool inverse(const Map& m, Map& out) {
 }
 
 // The lines of sight of a camera: at a distance s along the view and a place q of the picture, -1 to 1 and up, the eye at
-// eye + (s ahead + s (q.x across + q.y up)) in perspective, and eye + s ahead + q.x across + q.y up else.
+// eye + (s ahead + s (q.x across + q.y up)) in perspective, and eye + s ahead + q.x across + q.y up else. The lens shows that
+// place of the picture at q + moved.
 struct Sight {
   V3 eye, across, up, ahead;
   bool perspective;
+  double moved[2];
 };
 Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const auto& v = c.view_from_world;
@@ -53,7 +55,8 @@ Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const bool perspective = c.projection == schema::Projection::Perspective;
   const double half = perspective ? std::tan(double(c.vertical_fov) / 2) / unit : double(c.ortho_height) / 2;
   const double wide = double(p.width) / (p.height - 2 * p.margin), high = double(p.height) / (p.height - 2 * p.margin);  // over the frame's height
-  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective};
+  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective,
+          {2 * c.shift[0] / wide, 2 * c.shift[1] / high}};
 }
 
 template <class T>
@@ -75,10 +78,10 @@ double through_middle(const Density& d) {
   return 2 / a * std::atan(1 / a) - 2 * w * (1 + w * (2. / 3 + w * 8 / 15));
 }
 
-// The part of the picture, -1 to 1 each way, where it may show.
+// The part of the picture where it may show, by the places of Sight.
 struct Box {
   double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
-  void whole() { lo[0] = lo[1] = -1, hi[0] = hi[1] = 1; }
+  void whole() { lo[0] = lo[1] = -INFINITY, hi[0] = hi[1] = INFINITY; }
 };
 void ball_bounds(const Map& m, const Sight& e, Box& box) {
   // In the coordinates of the view: the middle, and each axis' length along the three, as |rows| of the ball's map.
@@ -201,15 +204,15 @@ std::uint64_t bit_words(const scene::Scene3& s, const AirPicture& p) {
 struct Tiles {
   U x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
-Tiles tiles_of(const Box& b, const AirPicture& p) {
+Tiles tiles_of(const Box& b, const Sight& e, const AirPicture& p) {
   if (!(b.lo[0] <= b.hi[0])) return {};
   // Half a pixel more on each side, for the float arithmetic of whoever asks.
   const auto range = [](double lo, double hi, U px) {
     const double a = std::clamp((lo * .5 + .5) * px - .5, 0., double(px)), z = std::clamp((hi * .5 + .5) * px + .5, 0., double(px));
     return std::pair{U(a) / abi::kAirTile, a < z ? std::min(U(std::ceil(z)) / abi::kAirTile + 1, tiles(px)) : 0};
   };
-  const auto [x0, x1] = range(b.lo[0], b.hi[0], p.width);
-  const auto [y0, y1] = range(-b.hi[1], -b.lo[1], p.height);
+  const auto [x0, x1] = range(b.lo[0] + e.moved[0], b.hi[0] + e.moved[0], p.width);
+  const auto [y0, y1] = range(-b.hi[1] - e.moved[1], -b.lo[1] - e.moved[1], p.height);
   return x0 < x1 && y0 < y1 ? Tiles{x0, y0, x1, y1} : Tiles{};
 }
 Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture& p) {
@@ -221,7 +224,7 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
       const double more = kWidth / (c ? p.height : p.width);
       box.lo[c] -= more, box.hi[c] += more;
     }
-  return tiles_of(box, p);
+  return tiles_of(box, e, p);
 }
 }  // namespace
 
@@ -248,7 +251,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const auto depth = raster_depth(camera);
   const double half = std::tan(double(camera.vertical_fov) / 2);
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, down,
-                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
+                    {float(2. / p.width), float(-2. / p.height)}, {float(-1 - e.moved[0]), float(1 - e.moved[1])}, {depth[0], depth[1]}, {0, 0},
                     e.perspective, own, look, 0};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();

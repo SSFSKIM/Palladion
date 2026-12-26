@@ -32,10 +32,11 @@ struct Push {
 };
 using Layout = shaders::push::world2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
-              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes);
+              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
+              sizeof(Push) == shaders::push::world2d_planes::g::size);
 
-constexpr U kFind = 0, kFindPlanes = 1, kLay = 2;  // and the same with planes one further, two by two
-U lay_pipeline(const FrameWorld& w) { return kLay + 2 * (U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared)) + U(!w.planes.pictures.empty()); }
+constexpr U kFind = 0, kLay = 1, kFindPlanes = 9;  // the last of kWorld2dPlanes alone
+U lay_pipeline(const FrameWorld& w) { return kLay + U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
@@ -61,7 +62,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
       for (std::size_t e = 0; e < s.inputs[port].size(); ++e) p.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, gpu::kStageCompute});
     if (!s.inputs[kDrawn].empty())
       for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, 0, part), Read, gpu::kStageCompute});
-    for (std::size_t e = 0; e < s.inputs[kPlanes].size(); ++e) p.uses.push_back({SlotRef::input(kPlanes, std::int32_t(e)), Read, gpu::kStageCompute});
+    for (std::size_t e = 0; s.inputs.size() > kPlanes && e < s.inputs[kPlanes].size(); ++e) p.uses.push_back({SlotRef::input(kPlanes, std::int32_t(e)), Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
   }
   return f;
@@ -74,7 +75,7 @@ Sizes sizes(const SizeContext& c) {
     const auto& in = c.nodes.front()->inputs;
     if (w.hash != c.nodes.front()->params[0].hash) s.error = "world2d: the frame's data is another world's";
     else if (w.size != std::array<U, 2>{c.width, c.height}) s.error = "world2d: the layers were not laid out at the node's size";
-    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0) || in[kPlanes].size() != w.planes.pictures.size())
+    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0) || (in.size() > kPlanes ? in[kPlanes].size() : 0) != w.planes.pictures.size())
       s.error = "world2d: the node reads other pictures than its layers'";
     if (!s.error.empty()) return s;
     const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), planes = w.planes.pictures.size(), looks = tiles * (words_each(w.layers) + planes);
@@ -121,7 +122,7 @@ void record(RecordContext& c, const Options& o) {
     run(lay_pipeline(w), p.count);
   } else {
     run(kFind, (std::uint64_t(p.count) * words_each(w.layers) + 63) / 64);
-    run(kFindPlanes, (std::uint64_t(p.count) * p.planes + 63) / 64);  // it reads nothing that the other writes
+    if (p.planes) run(kFindPlanes, (std::uint64_t(p.count) * p.planes + 63) / 64);  // it reads nothing that the other writes
   }
   e->end();
 }
@@ -179,6 +180,38 @@ ParamDecl param(const char* name, ParamType type, std::uint8_t count = 1) {
   ParamDecl p;
   p.name = name, p.type = type, p.count = count;
   return p;
+}
+
+/// engine.world2d; or the same with planes among the layers.
+NodeKind world_kind(bool planes) {
+  NodeKind k;
+  k.id = planes ? kWorld2dPlanes : kWorld2d, k.stage = Stage::Frame, k.conversion = Conversion::Composite;
+  for (const char* name : {"layers", "copies", "drawn"}) k.inputs.push_back(port(name, Domain::Data, Structure::Records, graph::Coverage::None, true));
+  if (planes) k.inputs.push_back(port("planes", Domain::Data, Structure::Records, graph::Coverage::None, true));
+  k.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
+  k.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, Raster{}});
+  k.reuse = Reuse::Shared;  // under flat drawings that change, a world that stands still is read
+  return k;
+}
+Implementation world_member(bool planes, const Options& options) {
+  Implementation i;
+  i.kind = planes ? kWorld2dPlanes : kWorld2d, i.id = i.group = kGroup;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
+  if (planes) i.forms.inputs.push_back({kPlaneForm});
+  const auto module = planes ? shaders::world2d_planes() : shaders::world2d();
+  i.exec.modules = {module};
+  const auto entry = [&](const std::string& e) { i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + e}); };
+  entry("find");
+  for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
+    entry(e + std::string(planes ? "Planes" : ""));
+  if (planes) entry("findPlanes");
+  if (options.exact) entry("layExact");
+  i.exec.plan = plan;
+  i.exec.sizes = sizes;
+  i.exec.cpu = cpu;
+  i.exec.record = [options](RecordContext& c) { record(c, options); };
+  return i;
 }
 
 }  // namespace
@@ -257,7 +290,6 @@ void register_world2d(Registry& r, const Options& options) {
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
   require(r.add_form({kCopyForm, {words}, ""}, &error));
-  add_planes(r);
 
   const PortDecl layers = port("layers", Domain::Data, Structure::Records, graph::Coverage::None, true);
   NodeKind lens;
@@ -272,48 +304,29 @@ void register_world2d(Registry& r, const Options& options) {
   require(r.add_kind(std::move(lens), &error));
   require(r.add_kind(std::move(drawn), &error));
 
-  Raster raster;
-  const ProductType picture{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, raster};
-  NodeKind world;
-  world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
-  PortDecl copies = layers;
-  copies.name = "copies";
-  PortDecl planes = layers;
-  planes.name = "planes";
-  world.inputs = {layers, copies, port("drawn", Domain::Data, Structure::Records, graph::Coverage::None, true), planes};
-  world.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
-  world.output = fixed(picture);
-  world.reuse = Reuse::Shared;  // under flat drawings that change, a world that stands still is read
-  require(r.add_kind(std::move(world), &error));
+  require(r.add_kind(world_kind(false), &error));
 
   NodeKind over;
   over.id = kOver2d, over.stage = Stage::Frame, over.conversion = Conversion::Composite;
   over.inputs = {port("world", Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, false),
                  port("overlay", Domain::SrgbEncoded, Structure::PerPixel, graph::Coverage::Overlay, false)};
-  over.output = fixed(picture);
+  over.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, graph::Coverage::None, Raster{}});
   require(r.add_kind(std::move(over), &error));
 
-  Implementation i;
-  i.kind = kWorld2d, i.id = i.group = kGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}, {kPlaneForm}}};
-  const auto module = shaders::world2d();
-  i.exec.modules = {module};
-  const auto entry = [&](const std::string& e) { i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + e}); };
-  entry("find"), entry("findPlanes");
-  for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
-    entry(e), entry(std::string(e) + "Planes");
-  if (options.exact) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "layExact", "world2d.layExact"});
-  i.exec.plan = plan;
-  i.exec.sizes = sizes;
-  i.exec.cpu = cpu;
-  i.exec.record = [options](RecordContext& c) { record(c, options); };
-  require(r.add_implementation(std::move(i), &error));
+  require(r.add_implementation(world_member(false, options), &error));
   for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.add_implementation(lens_member(kind), &error));
   require(r.add_implementation(over_member(), &error));
   require(r.prefer(kWorld2d, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
   for (const char* kind : {kLens2d, kLens2dDrawn}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {kGroup}, &error));
   for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) require(r.prefer(kOver2d, cls, {"world2d.over"}, &error));
+}
+
+void register_planes2d(Registry& r, const Options& options) {
+  add_planes(r);
+  std::string error;
+  if (!r.add_kind(world_kind(true), &error) || !r.add_implementation(world_member(true, options), &error) ||
+      !r.prefer(kWorld2dPlanes, gpu::DeviceClass::VulkanCore, {kGroup}, &error))
+    throw std::logic_error("world2d: " + error);
 }
 
 }  // namespace palladion::render::world2d

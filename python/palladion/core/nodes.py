@@ -282,6 +282,8 @@ class WorldLayer:
             raise ValueError(f"a layer stands in the {', '.join(STANDS)}: not {self.stands!r}")
         if self.plane not in PLANES:
             raise ValueError(f"a layer in the world is {', '.join(PLANES)}: not {self.plane!r}")
+        if self.lies and self.on is None:
+            raise ValueError("a layer that lies on a ground (lies=True) names it: on=...")
 
 
 def _takes_one_more(fn: Callable, n: int) -> bool:

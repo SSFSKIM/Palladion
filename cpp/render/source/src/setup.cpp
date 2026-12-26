@@ -155,8 +155,18 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   };
   if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
   coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);
-  if (!base.kind(coverage2d::kCardsKind)) coverage2d::register_cards2d(r), prefer(coverage2d::kCardsKind);  // of the layers on planes
   world2d::register_world2d(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  if (!base.kind(coverage2d::kCardsKind)) {  // which draw what lies there
+    coverage2d::register_cards2d(r);
+    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  }
+  world2d::register_planes2d(r);
   return r.freeze();
 }
 

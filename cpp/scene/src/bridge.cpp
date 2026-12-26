@@ -645,6 +645,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   if (!d.world.empty()) s.world = std::make_unique<S::WorldSectionT>();
   for (const SeenLayer& l : d.world) {
+    if (l.leans) continue;  // a snapshot has its card, as it has those on planes, and says nothing of how they are laid down
     auto layer = std::make_unique<S::SeenLayerT>();
     layer->entity = l.entity;
     if (l.content) {

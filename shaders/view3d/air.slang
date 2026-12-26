@@ -10,7 +10,7 @@
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
-    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up
+    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up, as an unmoved lens would show it
     float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
