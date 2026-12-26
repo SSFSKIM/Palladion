@@ -738,11 +738,7 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
       S::NodeKindUnion k;
       k.Set(S::InsideT{});
       const auto in = s.add(std::move(k), 0, "Inside");
-      S::ShaderValueT v;
-      v.field = "color";
-      S::NodeKindUnion one;
-      one.Set(std::move(v));
-      s.base(s.add(std::move(one), in, "ShaderValue"), P::ShaderElement, constant({inside[0], inside[1], inside[2]}));
+      s.shader_value(in, "color", {inside[0], inside[1], inside[2]});
       s.pkg->composition->nodes[solid]->kind.AsSurface()->inside = in;
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
