@@ -99,8 +99,6 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   f.cpu = true;
   const auto view = id_step::slots();
   f.slots = {view[0], view[1], view[id_step::kAddresses], {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"own"}, {"rays"}, {"more"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"means"}, {"sides"}, {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}};
-  // The first frame of a film makes five records, one after another: in one room.
-  for (const U s : {U(Rays), U(More), U(Means), U(Sides)}) f.slots[s].lifetime_local = true;
   const auto shades = [&](const char* name) {
     PassTemplate p{name, gpu::PassKind::Compute};
     auto uses = id_step::uses(n);
