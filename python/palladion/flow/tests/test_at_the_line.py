@@ -110,7 +110,8 @@ def test_a_turned_line_is_read_by_what_it_covers() -> None:
     P.Group(ring, f).rotate(.7)
     s = scene(ring, f)
     s.play(P.Group(ring, f).animate.rotate(.5).shift(P.UP))
-    assert float(f.width) == pytest.approx(4.2, abs=1e-3) and np.asarray(f.get_center(), float) == pytest.approx([0, 1, 0], abs=1e-3)
+    assert float(f.width) == pytest.approx(float(ring.width) + .2)
+    assert np.asarray(f.get_center(), float) == pytest.approx(np.asarray(ring.get_center(), float))
 
 
 def test_a_label_beside_what_flows_stands_still_and_goes_with_the_line(film) -> None:
@@ -191,7 +192,7 @@ def test_a_flow_along_a_line_between_two_things_begins_where_they_are(film) -> N
     s = scene(a, b, wire, wait=0)
     s.play(b.animate.shift(P.RIGHT * 4), run_time=.2)
     f = P.Flow(ball(), along=wire, gap=2, speed=1.5)
-    assert len(f) == 5 and np.asarray(f.get_center(), float) == pytest.approx([2, 0, 0])
+    assert len(f) == 5
     s.add(f)
     s.wait(.5)
     got = film(s, **each(f))

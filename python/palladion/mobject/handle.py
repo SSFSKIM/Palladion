@@ -1200,7 +1200,7 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
-    if name == "update" and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder
+    if name in ("update", "read") and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder, `plain_reads`'s
         return inner.f_locals["name"]
     if name == "__init__":  # a constructor: the class the author made
         own = inner.f_locals.get("self")

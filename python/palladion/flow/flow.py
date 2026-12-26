@@ -14,7 +14,7 @@ from palladion.core.nodes import Updater
 from palladion.expr import Expr
 from palladion.mobject import at_line
 from palladion.mobject.animate import FLOWS
-from palladion.mobject.frame import add, inverse, map_rows, mul
+from palladion.mobject.frame import add, inverse, linear_of, map_rows, mul
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.plain_reads import line
 from palladion.mobject.tracker import ValueTracker
@@ -181,7 +181,7 @@ class Flow(Copies):
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all of them reach: their ways, as far aside as they go and as large as they are."""
-        return self._course.reach(self)
+        return self._course.reach(self, anchors)
 
     def _member_groups(self, member, groups: list) -> list:
         return super(Copies, self)._member_groups(member, groups)
@@ -825,10 +825,10 @@ class Course:
                 w.node = self.kept.get(id(w.node), w.node)
                 w.base = stands(w.node)
                 if (formula := w.formula) is not None:
-                    w.formula = lambda u, f=formula: C.under(tuple(map(X.lift, f(u))), self.kept)
+                    w.formula = lambda u, f=formula: C.under(tuple(map(X.lift, f(u))), self.kept, True)
         return found
 
-    def _own(self, memo: dict) -> tuple[Course, dict]:
+    def _own(self, memo: dict, kept: bool = False) -> tuple[Course, dict]:
         """This one again, with tables and values of its own, which read what `memo` has copies of of the copies; and `memo` with them."""
         new = object.__new__(Course)
         new.__dict__.update(self.__dict__)
@@ -842,11 +842,11 @@ class Course:
             own[id(n)] = n.copy()
         both = {**memo, **own}
         for t in (new.track.table, new.roads.table, new.rows.table):
-            t.columns = tuple(replace(c, formula=C.under(c.formula, both)) if c.formula else c for c in t.columns)
+            t.columns = tuple(replace(c, formula=C.under(c.formula, both, kept)) if c.formula else c for c in t.columns)
         new.goings, new.totals = [own[id(n)] for n in self.goings], [own[id(n)] for n in self.totals]
-        new.gones = [(own[id(n)], C.under((by,), both)[0] if is_expr(by) else by) for n, by in self.gones]
+        new.gones = [(own[id(n)], C.under((by,), both, kept)[0] if is_expr(by) else by) for n, by in self.gones]
         for n in (*new.goings, *new.totals):
-            n.value = C.under(n.base("value"), both)
+            n.value = C.under(n.base("value"), both, kept)
         new.frame = self.frame.again(own)
         new.values = tuple(memo.get(id(n), n) for n in self.values)
         new.seats, new.updaters = {}, [Updater(), Updater()]
@@ -896,7 +896,7 @@ class Course:
         follows += [e for w in self.ways if w.formula is not None for e in map(X.lift, w.formula(X.param(0)))]
         follows += [n.read("value") for n in self.values] + ([] if self.half is None else [self.half])
         keep(tuple(map(X.lift, follows)))
-        node.course, _ = self._own(copies)
+        node.course, _ = self._own(copies, True)
         node.course.kept, node.course.seen, node.table = copies, self.seen, node.course.rows.table
 
     def seat(self, row, what: str) -> tuple:
@@ -941,25 +941,23 @@ class Course:
                 n.value = v[2 * k:2 * k + 2]
 
     # -- reads ---------------------------------------------------------------------------------------------------------------------
-    def reach(self, flow) -> list:
-        """A box about each of the ways and all that goes along it, as they stand at this line of the script, in the coordinates that
-        `flow` is drawn in."""
-        out = []
-        for k, w in enumerate(ways(self.along)):
-            if w.lost is not None:
-                raise w.lost
-            groups, side = [(w.points if w.points is not None else C._made(w)[0], _NONE)], self._side(k) * self._drawn_at(flow.node)
-            if w.of is not None:
-                groups = _stood(w.of, flow, groups)
-            for a, off in groups:
-                if isinstance(a, np.ndarray) and a.dtype != object:
-                    lo, hi = a.min(0) - side, a.max(0) + side
-                    out.append((_corners(lo, hi, self.flat), off))
-                    continue
-                size = np.maximum(np.linalg.norm(w.base[:, :3], axis=0), 1e-9) if np.isfinite(w.base).all() else 1.0
-                p = w.points if w.points is not None else C._made(w)[0]
-                out += _stood(w.of, flow, [(_corners(p.min(0) - side / size, p.max(0) + side / size, self.flat), _NONE)])
+    def reach(self, flow, anchors: bool) -> list:
+        """What a read of the flow reduces: the points of its line, as that stands at this line of the script, as far to every side as what
+        goes along it reaches; in the coordinates that `flow` is drawn in."""
+        M, out = linear_of(flow.node), []
+        size = np.linalg.norm(M.astype(float), axis=1) if not any(map(is_expr, np.ravel(M))) else np.ones(3)
+        for of, k in self._lines():
+            side = self._side(k) * size * ((1, 1, 0) if self.flat else 1)
+            for a, off in _stood(of, flow, anchors) if of is not None else _within(flow, [(self.ways[k[0]].points, _NONE)]):
+                out += [(a + -side, off), (a + side, off)]
         return out
+
+    def _lines(self) -> list:
+        """Each object along which they go, or None for points, with the numbers of its ways."""
+        found: dict = {}
+        for k, w in enumerate(self.ways):
+            found.setdefault(id(w) if w.of is None else id(w.of), (w.of, []))[1].append(k)
+        return list(found.values())
 
     def box(self, view, which: str) -> tuple[list, list]:
         """The same as a view of the flow reads it, `.animate` as its animation finds them and `.live` at each moment: `(least, greatest)`
@@ -969,27 +967,27 @@ class Course:
         for op in view._ops:
             if op[0] == "affine":
                 size = [_norm([fold(op[1][r, c]) for c in range(3)]) * s for r, s in enumerate(size)]
-        for k, w in enumerate(self.ways):
-            if w.of is not None:
-                lo, hi = view._vs.view(w.of)._box(which)
+        for of, k in self._lines():
+            if of is not None:
+                lo, hi = view._vs.view(of)._box(which)
             else:
-                lo, hi = ([Lin.of(float(v)) for v in f(w.points, 0)] for f in (np.min, np.max))
+                lo, hi = ([Lin.of(float(v)) for v in f(self.ways[k[0]].points, 0)] for f in (np.min, np.max))
             by = [0.0 if self.flat and d == 2 else fold(self._side(k) * size[d]) for d in range(3)]
             lows.append([Lin.of(add(x.value(), mul(-1.0, b))) for x, b in zip(lo, by, strict=True)])
             highs.append([Lin.of(add(x.value(), b)) for x, b in zip(hi, by, strict=True)])
         return [lin_reduce([v[d] for v in lows], True) for d in range(3)], [lin_reduce([v[d] for v in highs], False) for d in range(3)]
 
-    def _side(self, k: int) -> float:
-        """How far from the way's middle line what goes along it reaches, as the flow was made."""
+    def _side(self, ways: list) -> float:
+        """How far from the middle of these ways what goes along them reaches, as the flow was made."""
         rows = np.arange(len(self.rows))
         of = {}
         for name in ("own size", "own offset"):
             column = next((c for c in self.rows.table.columns if c.name == name), None)
             got = None if column is None else starts([self.rows.table.read(name, i) for i in range(column.width)], (rows, rows))
             of[name] = 0.0 if got is None or not np.isfinite(got).all() else float(np.abs(got).max())
-        half = self.tracks[k].half
+        half = None if self.half is None else max(float(self.tracks[k].half.max()) for k in ways)
         aside = max(self.length, self.across) / 2 * (of["own size"] or 1.0) + of["own offset"]
-        return aside + (0.0 if half is None else float(half.max()) - self.across / 2)
+        return aside + (0.0 if half is None else half - self.across / 2)
 
     def _drawn_at(self, node) -> np.ndarray:
         """How many times as large as it was made the flow is drawn at this line, by the scene's axes."""
@@ -1000,10 +998,6 @@ class Course:
 _NONE = (None, None, None)
 
 
-def _corners(lo, hi, flat: bool) -> np.ndarray:
-    return np.array([[(lo, hi)[i >> k & 1][k] if k < 2 or not flat else (lo[k] + hi[k]) / 2 for k in range(3)] for i in range(4 if flat else 8)])
-
-
 def _norm(v):
     """How long a vector is, by its numbers where it has no others."""
     v = [fold(x) for x in v]
@@ -1011,20 +1005,28 @@ def _norm(v):
     return 0.0 if not some else abs(some[0]) if len(some) == 1 and not is_expr(some[0]) else X.sqrt(C._dot(some, some))
 
 
-def _stood(of, flow, groups: list) -> list:
-    """Points of a line's own coordinates in those that `flow` is drawn in, the line `of` as it stands at this line of the script."""
-    from palladion.mobject.frame import frame_of
-    from palladion.mobject.membership import owner_of, scene_affine
+def _stood(of, flow, anchors: bool) -> list:
+    """The points that a read of a line reduces, in the coordinates that `flow` is drawn in, the line as it stands at this line of the
+    script; refused where that isn't known."""
+    from palladion.mobject.membership import member_read, owner_of
 
-    state, own = line(), owner_of(flow)
-    of = of if state is None else state.state(of)
-    groups = frame_of(of).map_groups(groups)
+    if (state := line()) is not None:
+        state.answer(of, "get_center")
+        of = state.state(of)
+    member_read(of)
+    groups, own = of._placed_local_groups(anchors), owner_of(flow)
     while (o := owner_of(of)) is not None and o is not own:
         groups, of = o._member_groups(of, groups), o
-    if own is None or o is own:
+    return groups if o is own else _within(flow, groups)
+
+
+def _within(flow, groups: list) -> list:
+    """Points of the scene in the coordinates that `flow` is drawn in."""
+    from palladion.mobject.membership import scene_affine
+
+    if (own := scene_affine(flow)) is None:
         return groups
-    A, b = scene_affine(flow)
-    A, b = inverse(A), [mul(-1.0, v) for v in b]
+    A, b = inverse(own[0]), [mul(-1.0, v) for v in own[1]]
     return [(map_rows(a, A), tuple(_plus(A, b, off, i) for i in range(3))) for a, off in groups]
 
 

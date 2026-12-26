@@ -304,11 +304,12 @@ def put(rows: Rows, name: str, *, values=None, formula=None) -> None:
     table.columns = (*table.columns[:k], c, *table.columns[k + 1:])
 
 
-def under(exprs, memo: dict) -> tuple:
-    """Expressions with what they read of the objects and tables that `memo` has copies of, by id, read of the copies."""
+def under(exprs, memo: dict, kept: bool = False) -> tuple:
+    """Expressions with what they read of the objects and tables that `memo` has copies of, by id, read of the copies. `kept`:
+    copies that the build keeps beside an edit, not the author's."""
     from palladion.mobject.copying import read_in_copy
 
-    roots, done = X.replace_leaves(exprs, read_in_copy(memo)), {}
+    roots, done = X.replace_leaves(exprs, read_in_copy(memo, kept)), {}
     stack = [(e, False) for e in roots]
     while stack:
         e, ready = stack.pop()

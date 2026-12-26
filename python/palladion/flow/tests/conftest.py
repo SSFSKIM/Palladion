@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[4]
 
 @pytest.fixture
 def film(tmp_path: Path):
+    return films(tmp_path)
+
+
+def films(tmp_path: Path):
     exe = os.environ.get("PALLADION_PLD_IR") or str(ROOT / "build" / "release" / "cpp" / "ir" / "pld-ir")
     if not os.path.isfile(exe):
         if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":

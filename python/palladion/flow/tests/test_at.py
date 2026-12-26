@@ -26,6 +26,29 @@ def test_a_share_is_manims_to_the_last_bit(curve) -> None:
         c.at(share=1.2)
 
 
+@pytest.mark.parametrize("curve", [bent, lambda: P.CubicBezier(P.LEFT, P.UP * 2, P.RIGHT * 3, P.DOWN)], ids=["smooth", "a cubic"])
+def test_a_share_is_the_same_place_in_the_script_and_in_the_film(curve, film) -> None:
+    c, shares = curve(), (0, .1, 1 / 3, .77, 1)
+    s = P.Scene()
+    s.add(c)
+    s.wait(.1)
+    s.play(c.animate.shift(P.UP).scale(2), run_time=.1)
+    said = [c.at(share=k) for k in shares]
+    got = film(s, place=[list(c.live.at(share=k).place) for k in shares], left=[list(c.live.at(share=k).left) for k in shares])
+    assert got["place"][-1] == pytest.approx(np.array([x.place for x in said], float), abs=1e-9)
+    assert got["left"][-1] == pytest.approx(np.array([x.left for x in said], float), abs=2e-2)
+
+
+@pytest.mark.parametrize("read", [dict(share=.4), dict(distance=1.)], ids=["a share", "a distance"])
+def test_a_place_on_a_line_that_becomes_something_else_is_refused(read) -> None:
+    s, line, dot = P.Scene(), bent(), P.Dot()
+    dot.always.move_to(line.live.at(**read).place)
+    s.add(line, dot)
+    s.play(P.Transform(line, P.Circle()))
+    with pytest.raises(Exception, match="reads the points|read of|point_from_proportion"):
+        s.to_wire()
+
+
 def test_a_distance_is_true_length() -> None:
     c = P.Circle(2)
     spot = c.at(distance=np.pi)

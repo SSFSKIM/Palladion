@@ -453,9 +453,10 @@ def _as_posed(v, poses: dict):
     return {k: _as_posed(x, poses) for k, x in v.items()} if type(v) is dict else v
 
 
-def read_in_copy(memo: dict):
+def read_in_copy(memo: dict, kept: bool = False):
     """For `expr.replace_leaves`: what stands in the copy for a read of something copied. A read names both a physical node
-    and, for a live box, the role that a Transform follows; both are the copy's."""
+    and, for a live box, the role that a Transform follows; both are the copy's. `kept`: the copies are of nodes alone, kept off
+    stage as a line of the script finds them (`timeline/mapped.py`), whose paths have the points that the originals are proved to have."""
     from dataclasses import replace
 
     from palladion import expr as X
@@ -486,7 +487,7 @@ def read_in_copy(memo: dict):
         r = e.owner
         node = memo.get(id(r.node), r.node)
         frame = memo.get(id(r.frame), r.frame)
-        if r.channel == "world" and node is not r.node and id(node) not in proved:
+        if r.channel == "world" and not kept and node is not r.node and id(node) not in proved:
             from .constant_points import copy_world_reads
 
             copy_world_reads(r.node, node, memo)
