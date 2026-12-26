@@ -173,18 +173,14 @@ bool LayerRule::adds(std::span<const Listed> nodes, const OverlayStep& step, std
   });
 }
 
-bool LayerRule::laid(std::int32_t group, const Scene& sc, std::int64_t frame) const {
-  std::size_t deep = 0;
-  for (std::int32_t g = group; g >= 0; g = e_.group_up[std::size_t(g)]) {
-    const std::uint32_t i = e_.grouped[std::size_t(g)];
-    const eval::NodePrep& p = e_.nodes[i];
-    const bool clipped = p.clip >= 0, masked = p.mask >= 0 && o_.varies->present_at(std::uint32_t(p.mask), frame) && sc.node(std::uint32_t(p.mask)).visible;
-    const float fade = float(eval::picture_fade(p, sc.node(i), sc.node(i).within));
-    const bool apart = ir::isolates(p.isolate && (p.mixes || clipped), fade, p.blend, masked ? p.mask_kind : S::MaskKind::None);
-    if (!apart && !clipped) continue;  // it is no group in this frame (GroupRuns::made)
-    if (!apart || ++deep > kMostLaid || p.mixes || p.blend != S::BlendMode::Normal || !(fade > 0)) return false;
-  }
-  return true;
+LayerRule::Does LayerRule::does(std::int32_t group, const Scene& sc, std::int64_t frame) const {
+  const std::uint32_t i = e_.grouped[std::size_t(group)];
+  const eval::NodePrep& p = e_.nodes[i];
+  const bool clipped = p.clip >= 0, masked = p.mask >= 0 && o_.varies->present_at(std::uint32_t(p.mask), frame) && sc.node(std::uint32_t(p.mask)).visible;
+  const float fade = float(eval::picture_fade(p, sc.node(i), sc.node(i).within));
+  const bool apart = ir::isolates(p.isolate && (p.mixes || clipped), fade, p.blend, masked ? p.mask_kind : S::MaskKind::None);
+  if (!apart && !clipped) return Does::Nothing;  // it is no group in this frame (GroupRuns::made)
+  return apart && !p.mixes && p.blend == S::BlendMode::Normal && fade > 0 ? Does::Lays : Does::Blends;
 }
 
 std::vector<DrawGroup> LayerRule::groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone) const {
@@ -619,7 +615,7 @@ void LayerRule::find_among(std::span<const Listed> all, std::size_t first, std::
   }
 }
 
-double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame) {
+double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep) {
   constexpr double kNever = std::numeric_limits<double>::infinity();
   const double stretch = kStretch * least_, layer = least_ - stretch;
   struct Item {
@@ -629,9 +625,14 @@ double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std
   };
   std::vector<Item> items;
   double mattes = 0;
+  std::size_t open = 0;  // of the groups that do nothing in this frame, whose steps are as of the one around
   for (; at < memo_.steps.size(); ++at) {
     const Step& s = memo_.steps[at];
-    if (s.kind == Step::End) break;
+    if (s.kind == Step::End) {
+      if (open == 0) break;
+      --open;
+      continue;
+    }
     const std::size_t first = run;
     if (s.kind == Step::Matte) {
       mattes += stretch;
@@ -640,12 +641,14 @@ double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std
     } else if (s.kind == Step::Run) {
       const Found& r = memo_.runs[run++];
       items.push_back({r.worth, keep_[first] ? layer : kNever, first, run});
+    } else if (const Does what = does(s.group, sc, frame); what == Does::Nothing) {
+      ++open;
     } else {
-      const double inside = choose(++at, run, sc, frame);
+      const double inside = choose(++at, run, sc, frame, deep + 1);
       double drawn = 0;
       for (std::size_t k = first; k < run; ++k) drawn += memo_.runs[k].worth;
       const bool any = std::any_of(keep_.begin() + std::ptrdiff_t(first), keep_.begin() + std::ptrdiff_t(run), [](char k) { return k; });
-      items.push_back({drawn, any && laid(s.group, sc, frame) ? inside : kNever, first, run});
+      items.push_back({drawn, any && what == Does::Lays && deep < kMostLaid ? inside : kNever, first, run});
     }
   }
   std::array<double, 2> before{kNever, 0};
@@ -694,7 +697,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     return Widths{in_view, size};
   };
   std::vector<Affine2d> places(runs.size());
-  keep_.assign(runs.size(), 0);
+  std::vector<char> may(runs.size());
   for (std::size_t k = 0; k < runs.size(); ++k) {
     Found& r = runs[k];
     const std::uint32_t space = std::uint32_t(r.at.space);
@@ -707,37 +710,48 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       r.grown = r.worth = 0;  // whatever a frame before asked
       continue;
     }
-    keep_[k] = 1;
+    may[k] = 1;
     // In steps, so that a slow zoom sums what they take in few of its frames, and each frame the same alone.
     const double part = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area, grown = std::exp2(std::ceil(8 * std::log2(part)) / 8);
     if (r.draws.empty()) r.draws = lay(nodes, space, widths(space, in_view), *step, sc, false).draws;
     if (r.grown != grown) r.grown = grown, r.worth = LayerPictures::worth(r.draws, grown);
   }
-  std::size_t at = 0, next = 0;
-  choose(at, next, sc, frame);
-  double worth = 0;
-  for (std::size_t k = 0; k < runs.size(); ++k) worth += keep_[k] ? runs[k].worth : 0;
-  if (worth < least_) return nullptr;  // a frame that takes little is drawn as exactly as it can be
-  for (std::size_t k = 0; k < runs.size(); ++k) {
-    if (!keep_[k]) continue;
+  // One that can't be kept after all is known once its pictures are made: the others are chosen again without it.
+  const auto keeps = [&](std::size_t k) {
     Found& r = runs[k];
-    const std::uint32_t space = std::uint32_t(r.at.space);
-    const std::span<const Listed> nodes = all.subspan(r.first, r.end - r.first);
-    const bool in_view = space == e_.view_group || e_.nodes[space].in_view;
-    const Affine2d& place = places[k];
     if (!r.pictures) {
+      const std::uint32_t space = std::uint32_t(r.at.space);
+      const std::span<const Listed> nodes = all.subspan(r.first, r.end - r.first);
       SharedLayers::Key key{std::uint64_t(r.around + 1) << 32 | space, std::uint64_t(keyed(r.at.frames).first), std::uint64_t(keyed(r.at.frames).end)};
       // How its geometry goes out too: at several shutter steps a frame is written first as the one before it was, and a
       // picture made then may name as a path what the frame itself names as a resource.
       for (const Listed& l : nodes)
         key.push_back(std::uint64_t(l.node) << 32 | std::uint64_t(step->draws[l.first]->geometry.kind) << 28 | l.count);
-      r.pictures = made_for(key, nodes, space, widths(space, in_view), *step, sc, frame, {r.around, r.whole, false}, check);
+      r.pictures = made_for(key, nodes, space, widths(space, space == e_.view_group || e_.nodes[space].in_view), *step, sc, frame, {r.around, r.whole, false}, check);
       now_.push_back({key, r.pictures});
     }
-    const std::shared_ptr<const LayerPictures>& pictures = r.pictures;
-    if (pictures->contents.size() > 1 && r.worth < least_ * double(pictures->contents.size())) continue;
+    if (r.pictures->contents.size() > 1 && r.worth < least_ * double(r.pictures->contents.size())) return false;
     // By what the frame's draw shows, which of one colour is its alpha's (make_soft_picture).
-    if (!drawn_.empty() && std::ranges::any_of(pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); })) continue;
+    return drawn_.empty() || std::ranges::none_of(r.pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); });
+  };
+  for (bool again = true; again;) {
+    again = false;
+    keep_ = may;
+    std::size_t at = 0, next = 0;
+    choose(at, next, sc, frame, 0);
+    double worth = 0;
+    for (std::size_t k = 0; k < runs.size(); ++k) worth += keep_[k] ? runs[k].worth : 0;
+    if (worth < least_) return nullptr;  // a frame that takes little is drawn as exactly as it can be
+    for (std::size_t k = 0; k < runs.size(); ++k)
+      if (keep_[k] && !keeps(k)) may[k] = 0, again = true;
+  }
+  for (std::size_t k = 0; k < runs.size(); ++k) {
+    if (!keep_[k]) continue;
+    const Found& r = runs[k];
+    const std::uint32_t space = std::uint32_t(r.at.space);
+    const bool in_view = space == e_.view_group || e_.nodes[space].in_view;
+    const Affine2d& place = places[k];
+    const std::shared_ptr<const LayerPictures>& pictures = r.pictures;
     if (!made) made = std::make_shared<std::vector<Draw2>>();
     instead.push_back({r.first, r.end, made->size(), pictures->paints.size(), r.around});
     const float fade = r.whole < 0 ? 1.0f : float(eval::picture_fade(e_.nodes[space], sc.node(space), sc.node(space).within));  // then it is one picture

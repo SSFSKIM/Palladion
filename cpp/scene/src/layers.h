@@ -214,7 +214,8 @@ class LayerRule {
   /// Which of the runs are kept (`keep_`), so that the frame takes least: reading what is kept, drawing what isn't, and what
   /// each stretch of draws between two that are kept takes besides, whatever it holds. Of the steps from `at` on, to the end
   /// of the group they are in; what they take. `run`: the next run, that is moved on as well.
-  double choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame);
+  /// `deep`: how many groups they lie in.
+  double choose(std::size_t& at, std::size_t& run, const Scene& sc, std::int64_t frame, std::size_t deep);
   const Above& above(std::int32_t m, std::int64_t frame);
   const Stretch& widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
@@ -247,9 +248,11 @@ class LayerRule {
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   /// Whether any of them, or such a group, adds its light to what lies below.
   bool adds(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
-  /// Whether a layer in group `group` is laid as one in none is, and not binned with the draws about it, which takes longer
-  /// than most layers do to draw: what the groups do in this frame is no more than to cut, mask and fade (LayerStack).
-  bool laid(std::int32_t group, const Scene& sc, std::int64_t frame) const;
+  /// What a group does in this frame: nothing, so that it is none; no more than to cut, mask and fade, so that a layer in it
+  /// is laid as one in none is (LayerStack); or more, and a layer in it would be binned with the draws about it, which takes
+  /// longer than most layers do to draw.
+  enum class Does { Nothing, Lays, Blends };
+  Does does(std::int32_t group, const Scene& sc, std::int64_t frame) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
