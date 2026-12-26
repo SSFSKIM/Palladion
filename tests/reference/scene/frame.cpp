@@ -14,13 +14,81 @@ namespace palladion::reference::scene {
 namespace {
 
 struct Sums {
-  Vec display, light;
-  double scene = 0, covered = 0;  // the cover, and the cover times the light's luminance
+  Vec display, light, scene, sent;  // as a point sees them
+  double much = 0;  // the light's luminance
+  bool air = false;
   void add(const Stage::Seen& s, double weight = 1) {
-    display += s.display * weight, light += s.light * weight, scene += s.scene * weight, covered += s.scene * luminance(s.light) * weight;
+    display += s.display * weight, light += s.light * weight, scene += s.scene * weight, sent += s.sent * weight, much += s.much * weight, air |= s.air;
   }
-  void add(const Sums& s) { display += s.display, light += s.light, scene += s.scene, covered += s.covered; }
+  void add(const Sums& s) { display += s.display, light += s.light, scene += s.scene, sent += s.sent, much += s.much, air |= s.air; }
 };
+
+/// What of the shown colours at a place stands before its light, and the share of the picture that it takes (root I4's F and V,
+/// as the light page states them): at each depth the mean over all the place's points of what is nearer, whether light comes
+/// at that point or not; and of these the mean over the depths that light comes from, by its luminance.
+struct Before {
+  Vec shown, veil;
+  Before& operator+=(const Before& b) { return shown += b.shown, veil += b.veil, *this; }
+  Before operator+(const Before& b) const { return {shown + b.shown, veil + b.veil}; }
+  Before operator*(double k) const { return {shown * k, veil * k}; }
+};
+/// How much of something lies nearer than a depth, where some of it lies at one depth and some evenly over a stretch.
+class Nearer {
+ public:
+  void add(const Stage::Layer& l) {
+    const Before b{l.shown, l.veil};
+    if (l.to > l.from) places_.push_back({l.from, {}, b * (1 / (l.to - l.from))}), places_.push_back({l.to, {}, b * (-1 / (l.to - l.from))});
+    else places_.push_back({l.from, b, {}});
+    all += b;
+  }
+  void done() {
+    std::sort(places_.begin(), places_.end(), [](const Place& a, const Place& b) { return a.at < b.at; });
+    Before now, rate, sum;
+    double at = 0;
+    for (Place& p : places_) {
+      const double on = p.at - at;
+      sum += now * on + rate * (on * on / 2), now += rate * on;
+      now += p.here, rate += p.rate, at = p.at;
+      p.here = now, p.rate = rate, p.sum = sum;
+    }
+  }
+  /// In the mean over a stretch, or at a depth.
+  Before mean(double from, double to) const { return to > from ? (sum(to) + sum(from) * -1.0) * (1 / (to - from)) : at(from); }
+  Before all;
+
+ private:
+  struct Place {
+    double at;
+    Before here, rate;  // what lies there; once done, all as far as there with it, and by how much that grows from there on
+    Before sum{};       // and its integral as far as there
+  };
+  const Place* last(double z) const {
+    const auto p = std::lower_bound(places_.begin(), places_.end(), z, [](const Place& a, double z) { return a.at < z; });
+    return p == places_.begin() ? nullptr : &p[-1];
+  }
+  Before at(double z) const {
+    const Place* p = last(z);
+    return p ? p->here + p->rate * (z - p->at) : Before{};
+  }
+  Before sum(double z) const {
+    const Place* p = last(z);
+    if (!p) return {};
+    const double on = z - p->at;
+    return p->sum + p->here * on + p->rate * (on * on / 2);
+  }
+  std::vector<Place> places_;
+};
+Before before(const std::vector<Stage::Layer>& layers, double points) {
+  Nearer things, glares;
+  for (const Stage::Layer& l : layers)
+    if (largest(l.shown) > 0 || largest(l.veil) > 0) (l.glare ? glares : things).add(l);
+  things.done(), glares.done();
+  Before out;
+  double much = 0;
+  for (const Stage::Layer& l : layers)
+    if (l.light > 0) much += l.light, out += (things.mean(l.from, l.to) + (l.air ? glares.all : glares.mean(l.from, l.to))) * l.light;
+  return much > 0 ? out * (1 / (much * points)) : Before{};
+}
 
 /// What the places of a pixel show, summed: each by its own mean light, and by half its points at a time.
 struct Shows {
@@ -68,49 +136,64 @@ struct Rare {
   static double grey(double light, const Look& look) { return look(Vec{light, light, light}).y; }
 };
 
+/// What the places of a pixel show by one look.
+struct Looked {
+  Shows places, open_places;
+  Rare rare, open_rare;
+  void add(const Looked& l) { places.add(l.places), open_places.add(l.open_places), rare.add(l.rare), open_rare.add(l.open_rare); }
+};
+
 /// What a pixel's points sum to: as they are, and weighted by what the overlay leaves open at each.
 struct Tally {
   Sums all, open;
   double openness = 0, open_squares = 0;  // of what the overlay leaves open; its squares by place
   Vec radiance;  // before the exposure
-  Shows places, open_places;
-  Rare rare, open_rare;
+  std::vector<Looked> looks;
   void add(const Stage::Seen& s) { all.add(s), radiance += s.radiance; }
   void add(const Stage::Seen& s, double b) { add(s), open.add(s, 1 - b), openness += 1 - b; }
   void add(const Tally& t) {
     all.add(t.all), open.add(t.open), openness += t.openness, open_squares += t.open_squares, radiance += t.radiance;
-    places.add(t.places), open_places.add(t.open_places), rare.add(t.rare), open_rare.add(t.open_rare);
+    if (looks.size() < t.looks.size()) looks.resize(t.looks.size());
+    for (std::size_t k = 0; k < t.looks.size(); ++k) looks[k].add(t.looks[k]);
   }
 };
 
-/// O + W TM(S / W) of the means.
-Vec backdrop(const Sums& s, double points, const Look& look) {
-  Vec c = s.display / points;
-  if (s.scene > 0) c += look(s.light / s.scene) * (s.scene / points);
-  return c;
+/// The look of `light`, which comes at the cover `cover` of so many points, by channel, times that cover.
+Vec at_cover(const Vec& light, const Vec& cover, const Look& look) {
+  const auto part = [](double a, double b) { return b > 0 ? a / b : 0; };
+  return look({part(light.x, cover.x), part(light.y, cover.y), part(light.z, cover.z)}) * cover;
 }
 
 /// The picture at a place of the pixel, of the sums over its points in time and on the lens (root I4, "The picture at a
 /// place of the pixel").
-Vec shown(const Sums& s, double points, const Look& look) {
-  const Vec o = s.display / points;
-  if (!(s.scene > 0)) return o;
-  const double w = s.scene / points, y = luminance(s.light);
-  const Vec as_cover = look(s.light / s.scene) * w;
+Vec shown(const Sums& s, double points, const Look& look, const Before& before = {}) {
+  const Vec o = s.display / points, w = s.scene / points, light = s.light / points;
+  if (!(largest(s.light) > 0) && !(largest(w) > 0)) return o;
+  const Vec as_cover = at_cover(light, w, look);
   // The cover at which the light was sent.
-  const double sent = y > 0 ? std::clamp(s.covered / y, 0.0, 1.0) : w;
-  if (!(sent > 0) || std::fabs(sent - w) <= 1e-9 * w) return o + as_cover;
-  const Vec as_light = look(s.light / points / sent) * sent;
+  const double y = s.much;
+  const auto held = [&](double sent, double cover) { return y > 0 ? std::clamp(sent / y, 0.0, 1.0) : cover; };
+  const Vec sent{held(s.sent.x, w.x), held(s.sent.y, w.y), held(s.sent.z, w.z)};
+  if (largest(sent - w) <= 1e-9 * largest(w)) return o + as_cover;
+  const Vec as_light = at_cover(light, sent, look);
   const auto of = [&](int k) {
-    const double beside = 1 - w > 1e-9 ? std::clamp(o[k] / (1 - w), 0.0, 1.0) : 1;
+    // The colour that shows beside the light and behind it.
+    const double room = 1 - w[k] - before.veil[k], beside = room > 1e-9 ? std::clamp((o[k] - before.shown[k]) / room, 0.0, 1.0) : 0;
     return o[k] + (1 - beside) * as_light[k] + beside * as_cover[k];
   };
   return {of(0), of(1), of(2)};
 }
 
+/// O + W TM(S / W) of the means; where there is light in the air, which covers nothing, as `shown` has it.
+Vec backdrop(const Sums& s, double points, const Look& look) {
+  if (s.air) return shown(s, points, look);
+  const Vec o = s.display / points;
+  return largest(s.scene) > 0 ? o + at_cover(s.light / points, s.scene / points, look) : o;
+}
+
 /// Whether nothing of what is behind it shows. Light laid on by `plus` past white is held at the brighter of white and
 /// the backdrop, which is then asked for.
-bool covers(const Paint& p) { return p.alpha == 1 && largest(p.color) <= 1; }
+bool covers(const Paint& p) { return p.alpha == 1 && (p.past_white || largest(p.color) <= 1); }
 
 /// A class's light under its overlay: laid in encoded values over the light that it leaves open (root I4). `behind` gives
 /// that, of all or of what is open.
@@ -118,7 +201,7 @@ template <class F>
 Vec laid(const Paint& paint, bool open, F&& behind) {
   const auto decoded = [&](double o, double b) {
     const double behind = encode(b), sum = o + (1 - paint.alpha) * behind;
-    return decode(o > paint.alpha ? std::min(sum, std::max(1.0, behind)) : sum);
+    return decode(!paint.past_white && o > paint.alpha ? std::min(sum, std::max(1.0, behind)) : sum);
   };
   if (paint.alpha == 0 && paint.color == Vec{}) return behind(false);
   if (covers(paint)) return decode(paint.color);
@@ -133,11 +216,32 @@ struct Classes {
   std::vector<Paint> paint{{}};
 };
 
+/// What the places of a pixel give to the finish: what the bloom takes, what it spreads, what the halation and what the glare does.
+struct Given {
+  static constexpr int kNumbers = 10;
+  using Numbers = std::array<double, kNumbers>;
+  double places = 0;
+  Numbers all{}, off{};        // their sum; and of what the look of few points may have left in it
+  std::vector<Numbers> parts;  // of the pixel, by its cells
+  Places seen;
+  void add(const Numbers& whole, const Numbers& halves, std::size_t part) {
+    ++places;
+    for (std::size_t k = 0; k < kNumbers; ++k) {
+      const double more = (whole[k] - halves[k]) * 0.5;
+      all[k] += whole[k] + more, off[k] += more, parts[part][k] += whole[k] + more;
+    }
+  }
+};
+
 /// A round of a pixel's points: for each batch and class, their sums and how many they are.
 struct Round {
-  explicit Round(std::size_t classes) : tally(classes * std::size_t(kBatches)), points(tally.size()) {}
+  Round(std::size_t classes, std::size_t looks) : tally(classes * std::size_t(kBatches)), points(tally.size()) {
+    for (Tally& t : tally) t.looks.resize(looks);
+  }
   std::vector<Tally> tally;
   std::vector<double> points;
+  std::vector<Given> given;  // by batch, where a finish asks for it
+  void ask_given(int cells) { given.assign(std::size_t(kBatches), {}); for (Given& g : given) g.parts.resize(std::size_t(cells) * std::size_t(cells)); }
 };
 
 struct Value {
@@ -153,11 +257,18 @@ Value jackknife(F&& of) {
   return {of(-1), {std::sqrt(squares.x), std::sqrt(squares.y), std::sqrt(squares.z)}};
 }
 
+/// Light in codes: as an ordinary screen shows it, or, before a finish whose exposure is `finish`, as far above white and below 0 as it lies.
+Vec coded(const Vec& light, double finish) {
+  if (!(finish > 0)) return code(light);
+  return Vec{encode(light.x * finish), encode(light.y * finish), encode(light.z * finish)} * 255;
+}
+
 /// So many places that an overlay leaves open tell what is behind it there.
 constexpr double kMet = 16;
 /// Where fewer than `enough` places met what an overlay leaves open of a pixel, what is behind it there may be anything: so many
-/// codes. In the picture it is then the pixel's mean.
-double unmet(const Round& round, const Classes& classes, double enough) {
+/// codes. In the picture it is then the pixel's mean. Before a finish the look ends at one part of its exposure, not at 1.
+double unmet(const Round& round, const Classes& classes, double enough, double finish, double peak) {
+  const double white = finish > 0 ? std::max(1.0, peak / finish) : 1;
   Vec least, most;
   const std::size_t many = classes.share.size();
   for (std::size_t c = 0; c < many; ++c) {
@@ -166,20 +277,23 @@ double unmet(const Round& round, const Classes& classes, double enough) {
     double open = 0, squares = 0;
     for (std::size_t k = c; k < round.tally.size(); k += many) open += round.tally[k].openness, squares += round.tally[k].open_squares;
     if (squares > 0 && open * open >= enough * squares) continue;
-    least += laid(paint, false, [](bool) { return Vec{}; }) * classes.share[c], most += laid(paint, false, [](bool) { return Vec{1, 1, 1}; }) * classes.share[c];
+    least += laid(paint, false, [](bool) { return Vec{}; }) * classes.share[c], most += laid(paint, false, [&](bool) { return Vec{white, white, white}; }) * classes.share[c];
   }
-  return largest(code(most) - code(least));
+  return largest(coded(most, finish) - coded(least, finish));
 }
 
 struct Judged : Value {
   Vec bias, bias_error;  // what the look of noisy means may leave, in codes, and that number's own standard error
   double noise = 0;      // the rest of the error
+  Vec light, light_error;  // the value as light, with the exposure of a finish, and its error
   double rare = 0;       // and what it would change were each light that few points met there for all
 };
 /// By LookAt::Place: the look of a mean over few points is off by about as much as twice that mean's points take it off
 /// again, or by less, the points being more even than chance. So half of what the halves differ by is taken off, and as much
 /// may be left.
-Judged judged_by_place(const Round& round, const Classes& classes, const Look& look) {
+/// `at`: which of the round's looks `look` is.
+/// `finish`: the exposure of the finish that comes after it, or 0: as `coded` has it.
+Judged judged_by_place(const Round& round, const Classes& classes, const Look& look, std::size_t at, double finish) {
   const std::size_t many = classes.share.size();
   const auto of = [&](bool halves) {
     return [&, halves](int skip) {
@@ -187,34 +301,35 @@ Judged judged_by_place(const Round& round, const Classes& classes, const Look& l
       for (std::size_t c = 0; c < many; ++c) {
         Shows all, open;
         for (int k = 0; k < kBatches; ++k)
-          if (k != skip) all.add(round.tally[std::size_t(k) * many + c].places), open.add(round.tally[std::size_t(k) * many + c].open_places);
+          if (k != skip) all.add(round.tally[std::size_t(k) * many + c].looks[at].places), open.add(round.tally[std::size_t(k) * many + c].looks[at].open_places);
         const auto behind = [&](bool of_open) {
           const Shows& s = of_open ? open : all;
           return (halves ? s.halves : s.whole) / s.weight;
         };
         if (all.weight > 0 || covers(classes.paint[c])) light += laid(classes.paint[c], open.weight > 0, behind) * classes.share[c];
       }
-      return code(light);
+      return coded(light, finish);
     };
   };
   const auto whole = of(false), halves = of(true);
   const Value off = jackknife([&](int skip) { return (whole(skip) - halves(skip)) * 0.5; });
   Judged v{jackknife([&](int skip) { const Vec w = whole(skip); return w + (w - halves(skip)) * 0.5; }), {std::fabs(off.code.x), std::fabs(off.code.y), std::fabs(off.code.z)}, off.error};
-  v.code = {std::clamp(v.code.x, 0.0, 255.0), std::clamp(v.code.y, 0.0, 255.0), std::clamp(v.code.z, 0.0, 255.0)};
+  if (!(finish > 0)) v.code = {std::clamp(v.code.x, 0.0, 255.0), std::clamp(v.code.y, 0.0, 255.0), std::clamp(v.code.z, 0.0, 255.0)};
   Vec found, spread;
   for (std::size_t c = 0; c < many; ++c) {
     Rare rare, open;
-    for (std::size_t k = c; k < round.tally.size(); k += many) rare.add(round.tally[k].rare), open.add(round.tally[k].open_rare);
+    for (std::size_t k = c; k < round.tally.size(); k += many) rare.add(round.tally[k].looks[at].rare), open.add(round.tally[k].looks[at].open_rare);
     if (open.any()) rare = open;  // what the overlay leaves open is what shows
     const auto shows = rare.found_and_spread(look);
     const auto under = [&](double s) { return laid(classes.paint[c], false, [&](bool) { return Vec{s, s, s}; }) * classes.share[c]; };
     found += under(shows[0]), spread += under(shows[1]);
   }
-  const Vec luck = code(spread) - code(found);
+  const Vec luck = coded(spread, finish) - coded(found, finish);
   v.rare = std::max({std::fabs(luck.x), std::fabs(luck.y), std::fabs(luck.z)});
   v.noise = largest(v.error);
   const auto with = [&](double error, double bias) { return std::hypot(error, bias, v.rare); };
   v.error = {with(v.error.x, v.bias.x), with(v.error.y, v.bias.y), with(v.error.z, v.bias.z)};
+  v.light = decode(v.code / 255), v.light_error = (decode((v.code + v.error) / 255) - decode((v.code - v.error) / 255)) * 0.5;
   return v;
 }
 
@@ -278,7 +393,10 @@ std::vector<Pair> sample_places(int n) {
 }
 
 namespace {
-Picture draw_all(std::span<const Stage* const> instants, const Look& look, const Ask& ask) {
+/// `moments`: each place is seen at one moment alone, which a finish asks for.
+Picture draw_all(std::span<const Stage* const> instants, const Look& first_look, const Ask& ask, bool moments = false) {
+  std::vector<const Look*> looks{&first_look};
+  looks.insert(looks.end(), ask.also.begin(), ask.also.end());
   if (!ask.places.empty() && (ask.least % ask.places.size() || ask.most % ask.places.size())) throw std::invalid_argument("a batch holds each of a pixel's places as often");
   const auto start = std::chrono::steady_clock::now();
   const int w = ask.width, h = ask.height;
@@ -286,6 +404,10 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   const auto instant = [&](const Point& p) {
     return instants.size() == 1 ? 0 : std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())));
   };
+  const Glows* glows = ask.glows && ask.glows->finish.spreads() && (moments || instants.size() == 1) ? ask.glows.get() : nullptr;
+  const double exposed = ask.glows ? ask.glows->finish.exposure : 0, peak = ask.glows ? ask.glows->peak : 1;
+  const int cells = cells_for(h);
+  if (ask.glows && (ask.look_at != LookAt::Place || !ask.also.empty())) throw std::invalid_argument("a finish is of one look, of each place");
   const auto over = [&](std::size_t k) { return ask.over.empty() ? nullptr : ask.over[ask.over.size() == 1 ? 0 : k]; };
   // Two instants' overlays may have one mean in a pixel and leave open different parts of it.
   const auto alike = [&](std::size_t a, std::size_t b, int x, int y) {
@@ -325,6 +447,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   // By LookAt::Place `each` consecutive points of a batch, which are as even among themselves as so many can be, are of one
   // place, and their light is seen through the look by itself, and by halves of them.
   const bool by_place = ask.look_at == LookAt::Place;
+  const bool layered = std::any_of(instants.begin(), instants.end(), [](const Stage* s) { return s->layered(); });
   const auto add_places = [&](std::uint32_t b, Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, std::uint32_t each, const Stage::Search& search) {
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y)), places = mix(pixel + b + 0x9A5E);
     const std::uint32_t many = std::uint32_t(ask.places.size());
@@ -333,20 +456,22 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       Sums half[2];
       std::uint32_t points[2] = {0, 0};
       double top = 0, bright = 0, open = 1;
+      std::vector<Stage::Layer> layers[2];
     };
     thread_local std::vector<Part> parts;
     for (std::uint32_t first = from; first < to; first += each) {
       parts.assign(all, {});
       const std::uint32_t place = first / each;
       const Pair p = many ? ask.places[place % many] : Point(places, place).pair(0);
+      const std::size_t moment = moments ? instant(Point(places, place)) : 0;
       for (std::uint32_t j = 0; j < each; ++j) {
         const Point point(mix(pixel + b) + (many ? place % many : 0), many ? place / many * each + j : first + j);
-        const std::size_t k = instant(point), c = classes.of.empty() ? 0 : classes.of[k], in = b * all + c;
+        const std::size_t k = moments ? moment : instant(point), c = classes.of.empty() ? 0 : classes.of[k], in = b * all + c;
         ++to_round.points[in];
         if (!ask.covered && covers(classes.paint[c])) continue;  // whatever is behind it
-        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
         Part& part = parts[c];
         const std::size_t half = j < each / 2 ? 0 : 1;
+        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search, layered ? &part.layers[half] : nullptr);
         if (const Over* o = over(k)) {
           if (!(part.points[0] + part.points[1])) part.open = 1 - o->alpha(x + p.a, y + p.b);
           to_round.tally[in].add(seen, 1 - part.open);
@@ -356,20 +481,56 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         const double bright = largest(seen.light);
         part.half[half].add(seen), ++part.points[half], part.bright += bright, part.top = std::max(part.top, bright);
       }
+      const std::size_t cell = std::min(std::size_t(p.b * cells), std::size_t(cells) - 1) * std::size_t(cells) + std::min(std::size_t(p.a * cells), std::size_t(cells) - 1);
+      const auto gives = [&](const Sums& s, double points, const Before& before, std::pair<Vec, Vec>& shows) {
+        const Paint paint = over(moment) ? over(moment)->at(x + p.a, y + p.b) : Paint{};
+        const double e = glows->finish.exposure;
+        const auto seen = [&](const Look& look) { return laid(paint, true, [&](bool) { return shown(s, points, look, before); }) * e; };
+        shows = {seen(glows->own), seen(glows->bright)};
+        const Vec wide = shows.second, takes = gives_bloom(shows.first, glows->finish.bloom_from), bloom = gives_bloom(wide, glows->finish.bloom_from);
+        const Vec glare = glows->finish.glare > 0 && largest(wide) > 1 ? gives_glare(seen(glows->bare), wide) : Vec{};
+        return Given::Numbers{takes.x, takes.y, takes.z, bloom.x, bloom.y, bloom.z, gives_halation(wide, glows->finish.bloom_from), glare.x, glare.y, glare.z};
+      };
+      const bool given_here = !to_round.given.empty();
       for (std::size_t c = 0; c < all; ++c) {
-        const Part& part = parts[c];
+        Part& part = parts[c];
         const double n = part.points[0] + part.points[1];
+        if (given_here && !(n > 0) && c == (classes.of.empty() ? 0 : classes.of[moment])) {  // what covers it gives as well
+          std::pair<Vec, Vec> shows;
+          const Given::Numbers of = gives({}, 1, {}, shows);
+          to_round.given[b].add(of, of, cell), to_round.given[b].seen.add(shows.first, shows.second);
+        }
         if (!(n > 0)) continue;
         Sums sum = part.half[0];
         sum.add(part.half[1]);
-        const Vec whole = shown(sum, n, look);
-        Vec halves = whole;
-        if (part.points[0] && part.points[1]) halves = (shown(part.half[0], part.points[0], look) + shown(part.half[1], part.points[1], look)) * 0.5;
+        const bool two = part.points[0] && part.points[1];
+        std::array<Before, 2> before_halves;
+        if (two)
+          for (const std::size_t h : {0u, 1u}) before_halves[h] = before(part.layers[h], part.points[h]);
+        part.layers[0].insert(part.layers[0].end(), part.layers[1].begin(), part.layers[1].end());
+        const Before before_all = before(part.layers[0], n);
+        if (given_here) {
+          std::pair<Vec, Vec> shows;
+          std::array<std::pair<Vec, Vec>, 2> by_halves;
+          const Given::Numbers of = gives(sum, n, before_all, shows);
+          Given::Numbers halves = of;
+          if (two) {
+            const Given::Numbers one = gives(part.half[0], part.points[0], before_halves[0], by_halves[0]), other = gives(part.half[1], part.points[1], before_halves[1], by_halves[1]);
+            for (std::size_t k = 0; k < halves.size(); ++k) halves[k] = (one[k] + other[k]) / 2;
+          }
+          to_round.given[b].add(of, halves, cell), to_round.given[b].seen.add(shows.first, shows.second, two ? &by_halves : nullptr);
+        }
         Tally& t = to_round.tally[b * all + c];
-        t.places.add(whole, halves, 1), t.open_places.add(whole, halves, over(0) ? part.open : 0);
-        t.rare.add(part.top, part.bright, n, look);
+        for (std::size_t l = 0; l < looks.size(); ++l) {
+          const Look& look = *looks[l];
+          const Vec whole = shown(sum, n, look, before_all);
+          const Vec halves = two ? (shown(part.half[0], part.points[0], look, before_halves[0]) + shown(part.half[1], part.points[1], look, before_halves[1])) * 0.5 : whole;
+          Looked& to = t.looks[l];
+          to.places.add(whole, halves, 1), to.open_places.add(whole, halves, over(0) ? part.open : 0);
+          to.rare.add(part.top, part.bright, n, look);
+          if (over(0) && part.open > 0) to.open_rare.add(part.top, part.bright, n, look, part.open);
+        }
         if (over(0)) t.open_squares += std::pow(n * part.open, 2);
-        if (over(0) && part.open > 0) t.open_rare.add(part.top, part.bright, n, look, part.open);
       }
     }
   };
@@ -417,12 +578,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     return {std::max(points, 4 * each), each};
   };
   /// What to ask for next after `n` gave `round`, or the same where it is enough, with the error aimed at.
-  const auto next_of = [&](const Many& n, const Round& round, const Classes& classes) -> Many {
+  const auto next_by = [&](const Many& n, const Round& round, const Classes& classes, bool met, std::size_t l) -> Many {
+    const Look& look = *looks[l];
     const double aim = 0.7 * ask.tolerance;
-    if (n.points >= ask.most) return n;
-    const bool met = given || ask.over.empty() || unmet(round, classes, kMet) <= aim;
     if (!by_place) return met && largest(judged_by_pixel(round, classes, look).error) <= aim ? n : Many{n.points * 2, 1};
-    const Judged v = judged_by_place(round, classes, look);
+    const Judged v = judged_by_place(round, classes, look, l, exposed);
     if (given) return largest(v.error) <= aim ? n : Many{n.points * 2, n.each * 2};
     // More at each place where the look of their mean is off by too much, or may be, and by more than chance makes: before that
     // more places tell better how much it is, and serve either way.
@@ -436,6 +596,17 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     const std::uint32_t most = ask.most / 4, to = each >= most ? std::max(most, n.each) : std::max(std::bit_ceil(std::uint32_t(std::ceil(each))), n.each);
     if (to > n.each) return {std::max(n.points, 2 * to), to};
     return met && largest(v.error) <= aim ? n : Many{n.points * 2, n.each};
+  };
+  /// The most that one of the looks asks for.
+  const auto next_of = [&](const Many& n, const Round& round, const Classes& classes) -> Many {
+    if (n.points >= ask.most) return n;
+    const bool met = given || ask.over.empty() || unmet(round, classes, kMet, exposed, peak) <= 0.7 * ask.tolerance;
+    Many most = n;
+    for (std::size_t l = 0; l < looks.size(); ++l) {
+      const Many next = next_by(n, round, classes, met, l);
+      most = {std::max(most.points, next.points), std::max(most.each, next.each)};
+    }
+    return most;
   };
 
   Picture out{.width = w, .height = h};
@@ -461,12 +632,12 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y, 2)) continue;  // each pixel takes from those around it, and a wanted one from those around these
       const Classes one;
-      Round round(1);
+      Round round(1, looks.size());
       const Stage::Search learn{.learnt = &found[at(x, y)], .learnt_mirrored = neighbours ? &found_mirrored[at(x, y)] : nullptr};
       if (ask.over.empty()) add(round, one, 0, x, y, 0, first, 1, learn);
       else {
         const Classes classes = classes_of(x, y);
-        Round many(classes.share.size());
+        Round many(classes.share.size(), looks.size());
         add(many, classes, 0, x, y, 0, first, 1, learn);
       }
     }
@@ -551,8 +722,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     Many n;
     std::size_t classes;
     std::uint32_t drawn = 0;     // of `n.points`, in `round`
-    std::optional<Round> round;  // or none, and nothing is drawn
-    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + sizeof(double)); }
+    std::optional<Round> round = {};  // or none, and nothing is drawn
+    std::size_t looks = 1, given = 0;  // bytes of a batch's Given
+    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + looks * sizeof(Looked) + sizeof(double)) + kBatches * given; }
   };
   std::mutex mutex;
   std::vector<Hard> hard;
@@ -564,7 +736,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       std::vector<Hard> these;
       for (std::size_t used = 0; !hard.empty() && (these.empty() || used + hard.back().room() <= ask.room); hard.pop_back()) {
         used += hard.back().room(), these.push_back(std::move(hard.back()));
-        if (Hard& p = these.back(); !p.round) p.round.emplace(p.classes);
+        if (Hard& p = these.back(); !p.round) p.round.emplace(p.classes, looks.size());
       }
       take(these);
     }
@@ -594,7 +766,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       };
       const bool hidden = !ask.covered && std::all_of(p.classes.paint.begin(), p.classes.paint.end(), covers);
       if (neighbours && !hidden && p.classes.of.empty()) {
-        Round few(p.classes.share.size());
+        Round few(p.classes.share.size(), looks.size());
         const Many n = at_first(least, p.classes);
         add(few, p.classes, 2, x, y, 0, n.points, n.each, learning(p.search({})));
         if (next_of(n, few, p.classes) == n) {
@@ -603,7 +775,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         }
       }
       if (!hidden) ways[at(x, y)] = p.many = ways_of(x, y, p.bend, p.mirrored);
-      Round round(p.classes.share.size());
+      Round round(p.classes.share.size(), looks.size());
       // Where the overlay changes, every class has points in every batch.
       Many n = at_first(p.classes.of.empty() ? least : std::max(least, std::uint32_t(std::bit_ceil(2 * instants.size()))), p.classes);
       bool enough = false;
@@ -613,14 +785,14 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         enough = next == n;
         if (enough || n.points >= kMany) break;
         // The points of a place are other ones where they are more.
-        if (next.each != n.each) drawn = 0, round = Round(p.classes.share.size());
+        if (next.each != n.each) drawn = 0, round = Round(p.classes.share.size(), looks.size());
         else drawn = n.points;
         n = next;
       }
       if (enough) needs(x, y, n);
       else {
         const std::scoped_lock lock(mutex);
-        Hard q{x, y, n, p.classes.share.size()};
+        Hard q{.x = x, .y = y, .n = n, .classes = p.classes.share.size(), .looks = looks.size()};
         if (kept + q.room() <= ask.room) kept += q.room(), q.drawn = n.points, q.round = std::move(round);
         hard.push_back(std::move(q));
       }
@@ -637,7 +809,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
           needs(p.x, p.y, p.n), done[std::size_t(k)] = 1;
           return;
         }
-        if (next.each != p.n.each) p.round.emplace(p.classes), p.drawn = 0;
+        if (next.each != p.n.each) p.round.emplace(p.classes, looks.size()), p.drawn = 0;
         p.n = next;
       });
       std::vector<Hard> left;
@@ -647,19 +819,29 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     }
   });
 
-  std::vector<float> bias(by_place ? pixels : 0);
+  if (ask.glows) {
+    out.unfinished = std::make_shared<Unfinished>(Unfinished{.width = w, .height = h, .cells = cells});
+    out.unfinished->value = out.unfinished->value_error = out.value;
+  }
+  if (glows) {
+    Unfinished& u = *out.unfinished;
+    const std::size_t parts = std::size_t(cells) * std::size_t(cells);
+    const float none = std::numeric_limits<float>::quiet_NaN();
+    u.seen_count.assign(pixels, 0), u.seen_from.assign(pixels, 0);
+    if (glows->finish.bloom > 0) u.taken.assign(pixels * 3, none), u.taken_error = u.taken, u.bloom.assign(pixels * parts * 3, none), u.bloom_error = u.bloom_off = u.taken;
+    if (glows->finish.halation > 0) u.halation.assign(pixels * parts, none), u.halation_error.assign(pixels, none), u.halation_off = u.halation_error;
+    if (glows->finish.glare > 0) u.glare.assign(pixels * parts * 3, none), u.glare_error.assign(pixels * 3, none), u.glare_off = u.glare_error;
+  }
+  std::vector<std::vector<float>> seen_at(glows ? pixels : 0);
+  std::vector<std::vector<float>> bias(looks.size(), std::vector<float>(by_place ? pixels : 0));
   if (by_place) out.by_pixel = out.by_pixel_error = out.value;
+  out.others.assign(ask.also.size(), {.width = w, .height = h, .value = out.value, .error = out.error, .by_pixel = out.by_pixel, .by_pixel_error = out.by_pixel_error});
   const auto finish = [&](int x, int y, std::uint32_t n, const Round& round, const Classes& classes) {
-    const Value by_pixel = judged_by_pixel(round, classes, look);
-    Value v = by_pixel;
-    if (by_place) {
-      const Judged j = judged_by_place(round, classes, look);
-      v = j, bias[at(x, y)] = float(std::hypot(largest(j.bias), j.rare));
-    }
     Vec light, spread;
     double over_error = 0;
     for (const Over* o : ask.over) over_error = std::max(over_error, o->error(x, y));
-    if (!ask.over.empty() && !given) over_error += unmet(round, classes, kMet / 4);
+    const double over_alone = over_error;
+    if (!ask.over.empty() && !given) over_error += unmet(round, classes, kMet / 4, 0, 1);
     const auto batch_light = [&](int k) {
       Vec sum;
       for (std::size_t c = 0; c < classes.share.size(); ++c) sum += round.tally[std::size_t(k) * classes.share.size() + c].radiance;
@@ -673,9 +855,58 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int k = 0; k < 3; ++k) {
       out.radiance[at(x, y) * 3 + std::size_t(k)] = float(light[k]);
       out.radiance_error[at(x, y) * 3 + std::size_t(k)] = float(std::sqrt(spread[k]));
-      out.value[at(x, y) * 3 + std::size_t(k)] = float(v.code[k] / 255);
-      out.error[at(x, y) * 3 + std::size_t(k)] = float(v.error[k] + over_error);
-      if (by_place) out.by_pixel[at(x, y) * 3 + std::size_t(k)] = float(by_pixel.code[k] / 255), out.by_pixel_error[at(x, y) * 3 + std::size_t(k)] = float(by_pixel.error[k] + over_error);
+    }
+    for (std::size_t l = 0; l < looks.size(); ++l) {
+      Picture& to = l ? out.others[l - 1] : out;
+      const Value by_pixel = judged_by_pixel(round, classes, *looks[l]);
+      Value v = by_pixel;
+      if (by_place) {
+        const Judged j = judged_by_place(round, classes, *looks[l], l, 0);
+        double left = std::hypot(largest(j.bias), j.rare);
+        if (ask.glows) {
+          const Judged of = judged_by_place(round, classes, *looks[l], l, exposed);
+          const double behind = ask.over.empty() ? 0 : unmet(round, classes, kMet / 4, exposed, peak);
+          for (int k = 0; k < 3; ++k) {
+            // What covers the view states its own error in codes, and before the exposure.
+            const double most = of.light[k] + of.light_error[k], before = most / exposed;
+            out.unfinished->value[at(x, y) * 3 + std::size_t(k)] = float(of.light[k]);
+            out.unfinished->value_error[at(x, y) * 3 + std::size_t(k)] =
+                float(of.light_error[k] + (decode(encode(before) + over_alone / 255) - before) * exposed + decode(encode(most) + behind / 255) - most);
+          }
+          left = std::hypot(largest(of.bias), of.rare);
+        }
+        v = j, bias[l][at(x, y)] = float(left);
+      }
+      for (int k = 0; k < 3; ++k) {
+        const std::size_t i = at(x, y) * 3 + std::size_t(k);
+        to.value[i] = float(v.code[k] / 255), to.error[i] = float(v.error[k] + over_error);
+        if (by_place) to.by_pixel[i] = float(by_pixel.code[k] / 255), to.by_pixel_error[i] = float(by_pixel.error[k] + over_error);
+      }
+    }
+    if (!round.given.empty()) {
+      Unfinished& u = *out.unfinished;
+      double places = 0;
+      for (const Given& g : round.given) places += g.places;
+      const auto put = [&](std::vector<float>& to, std::vector<float>& error, std::vector<float>* offs, std::vector<float>* parts, std::size_t from, std::size_t many) {
+        for (std::size_t k = 0; !error.empty() && k < many; ++k) {
+          double mean = 0, squares = 0, off = 0;
+          for (const Given& g : round.given) mean += g.all[from + k] / places, off += g.off[from + k] / places;
+          for (const Given& g : round.given) squares += std::pow(g.all[from + k] / g.places - mean, 2) / (kBatches * (kBatches - 1));
+          if (!parts) to[at(x, y) * many + k] = float(mean);
+          if (offs) (*offs)[at(x, y) * many + k] = float(off);
+          error[at(x, y) * many + k] = float(offs ? std::sqrt(squares) : std::hypot(std::sqrt(squares), off));
+          const std::size_t all = std::size_t(cells) * std::size_t(cells);
+          for (std::size_t c = 0; parts && c < all; ++c) {
+            double sum = 0;
+            for (const Given& g : round.given) sum += g.parts[c][from + k];
+            (*parts)[(at(x, y) * all + c) * many + k] = float(sum / places);
+          }
+        }
+      };
+      Places seen;
+      for (const Given& g : round.given) seen.add(g.seen);
+      seen.write(seen_at[at(x, y)]), u.seen_from[at(x, y)] = float(seen.many()), u.seen_count[at(x, y)] = float(seen_at[at(x, y)].size() / Places::kNumbers);
+      put(u.taken, u.taken_error, nullptr, nullptr, 0, 3), put(u.bloom, u.bloom_error, &u.bloom_off, &u.bloom, 3, 3), put(u.halation, u.halation_error, &u.halation_off, &u.halation, 6, 1), put(u.glare, u.glare_error, &u.glare_off, &u.glare, 7, 3);
     }
     out.samples[at(x, y)] = n * kBatches;
   };
@@ -690,10 +921,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       n.points = std::max(n.points * ask.times, by_place ? 2 * n.each : 1);
       if (by_place && given) n.each = n.points / given;
       const Classes classes = classes_of(x, y);
-      Round round(classes.share.size());
+      Round round(classes.share.size(), looks.size());
+      if (glows) round.ask_given(cells);
       if (n.points > kMany) {
         const std::scoped_lock lock(mutex);
-        hard.push_back({x, y, n, classes.share.size()});
+        hard.push_back({.x = x, .y = y, .n = n, .classes = classes.share.size(), .looks = looks.size(), .given = glows ? Places::bytes() + sizeof(Given) + std::size_t(cells) * std::size_t(cells) * sizeof(Given::Numbers) : 0});
         continue;
       }
       const How p = how(x, y, true);
@@ -702,16 +934,27 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     }
   });
   by_room([&](std::vector<Hard>& these) {
+    if (glows)
+      for (Hard& p : these) p.round->ask_given(cells);
     side_by_side(these, 3);
     rows(int(these.size()), ask.threads, rays, [&](int k) {
       const Hard& p = these[std::size_t(k)];
       finish(p.x, p.y, p.n.points, *p.round, classes_of(p.x, p.y));
     });
   });
-  std::size_t drawn = 0;
-  for (std::size_t k = 0; k < bias.size(); ++k)
-    if (out.samples[k]) ++drawn, out.look_bias += double(bias[k]), out.look_bias_most = std::max(out.look_bias_most, double(bias[k]));
-  if (drawn) out.look_bias /= double(drawn);
+  for (std::size_t l = 0; l < looks.size(); ++l) {
+    Picture& to = l ? out.others[l - 1] : out;
+    std::size_t drawn = 0;
+    for (std::size_t k = 0; k < bias[l].size(); ++k)
+      if (out.samples[k]) ++drawn, to.look_bias += double(bias[l][k]), to.look_bias_most = std::max(to.look_bias_most, double(bias[l][k]));
+    if (drawn) to.look_bias /= double(drawn);
+  }
+  if (glows) {
+    std::size_t numbers = 0;
+    for (const std::vector<float>& s : seen_at) numbers += s.size();
+    out.unfinished->seen.reserve(numbers);
+  }
+  for (std::vector<float>& s : seen_at) out.unfinished->seen.insert(out.unfinished->seen.end(), s.begin(), s.end()), std::vector<float>().swap(s);
   out.rays = rays;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return out;
@@ -721,7 +964,15 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
 Picture draw(std::span<const std::unique_ptr<const Stage>> instants, const Look& look, const Ask& ask) {
   std::vector<const Stage*> all;
   for (const auto& s : instants) all.push_back(s.get());
-  return draw_all(all, look, ask);
+  Picture out = draw_all(all, look, ask);
+  if (!ask.glows || !ask.glows->finish.spreads() || instants.size() == 1) return out;
+  // What light a place gives it gives at each moment by itself: of other points, each of whose places is seen at one alone.
+  Ask other = ask;
+  other.seed = mix(ask.seed ^ 0x610E), other.tolerance = 2 * ask.tolerance;
+  Picture glow = draw_all(all, look, other, true);
+  glow.unfinished->value = std::move(out.unfinished->value), glow.unfinished->value_error = std::move(out.unfinished->value_error);
+  out.unfinished = glow.unfinished, out.rays += glow.rays, out.seconds += glow.seconds;
+  return out;
 }
 Picture draw(const Stage& stage, const Look& look, const Ask& ask) {
   const Stage* one = &stage;

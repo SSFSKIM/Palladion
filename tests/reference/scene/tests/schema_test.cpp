@@ -39,16 +39,15 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
-                   "body", "body_with"}},  // of what a Cutter leaves, which is refused,
+                   "body", "body_with", "inside", "at_rest"}},  // of what a Cutter leaves
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
       {"Camera", {"projection", "frame_distance"}},
-      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach",
-                 "picture", "unseen", "caps",     // of the first the rest
-                 "stands_in", "lights", "casts"}},  // of a Ball the first
+      {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
+                 "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
       {"Things", {"only", "but"}},
       {"SkyCap", {"direction", "half_angle", "level"}},
   };
@@ -70,15 +69,14 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "Inside", "SampledField", "Density", "FrameFinish",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
-        "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
-        "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
-        "LampRadius", "ConeAngle", "ConeSoftness",  // of a Ball
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "LightColor", "Strength",
+        "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
         "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
+        "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
         // of 2D and of definitions
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
         "DashOffset", "MorphProgress", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -24,7 +25,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 16";
+constexpr const char* kRenderer = "exact-3d 21";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -37,8 +38,17 @@ const char* kUsage =
     "of it is taken off the picture and stated as well, the rest only stated); least_share, the smallest share of a pixel's\n"
     "lens, shutter, area and directions by which a light is sure to be met: what comes by less may be missing from both.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
+    "A frame with 3D is drawn with its finish (`finish-1`, without grain and dither). Its light before that lies in DIR/unfinished; a part\n"
+    "of a frame (--crop) has that alone finished with the others. For PQ (--output pq) picture.f32 is over Rec. 2020's primaries, by\n"
+    "sRGB's curve, which goes on above white as the codes of error.f32 do; pq.f32 is its signal, and picture.png ends at white. A part\n"
+    "of a frame is finished so:\n"
+    "       pld-exact-frame --finish-of DIR --out DIR2, where DIR/unfinished is the whole frame's, its parts' files one after another\n"
     "\n"
-    "  --look NAME           film, vivid or soft, in place of the scene's; none: light as it is\n"
+    "  --look NAME[,NAME...] film, film-2, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
+    "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
+    "                        in DIR/NAME\n"
+    "  --primaries NAME      light is worked out in srgb's or in rec2020's: a colour is made whole in sRGB and goes over where it\n"
+    "                        meets light, and light goes into the look from there (srgb)\n"
     "  --look-at PLACE       place: the look is of the mean light at each place in the pixel, over the shutter and the lens, and\n"
     "                        the pixel is the mean of these (root I4 since 2026-12-25); pixel: of the pixel's mean light, as\n"
     "                        engines had it up to the 50th\n"
@@ -56,7 +66,7 @@ const char* kUsage =
     "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
-    "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
+    "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
     "  --sky-sent-on B       how much of a sky's mean is a fill (0.5; engines before c5/light-50: 0)\n"
@@ -73,6 +83,9 @@ const char* kUsage =
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
     "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
+    "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
+    "                        they do not: the package does not tell them apart, so without this both are refused where\n"
+    "                        surfaces mirror what stands about them\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
@@ -82,8 +95,88 @@ std::string joined(const std::vector<std::string>& v) {
   return v.size() > 8 ? s + " and " + std::to_string(v.size() - 8) + " more" : s;
 }
 
+/// A frame before its finish, as files: what the numbers are of in `about.txt`.
+void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, scene::Primaries primaries, const std::vector<float>& fixed) {
+  std::filesystem::create_directories(dir);
+  const auto put = [&](const char* name, const std::vector<float>& v) {
+    const std::string path = dir + "/" + name + ".f32";
+    if (v.empty()) std::filesystem::remove(path);  // of an earlier frame
+    else write_raw(path, v.data(), v.size() * sizeof(float));
+  };
+  put("seen_count", u.seen_count), put("seen", u.seen), put("seen_from", u.seen_from);
+  put("bloom_off", u.bloom_off), put("halation_off", u.halation_off), put("glare_off", u.glare_off);
+  put("value", u.value), put("value_error", u.value_error), put("taken", u.taken), put("taken_error", u.taken_error), put("bloom", u.bloom), put("bloom_error", u.bloom_error);
+  put("halation", u.halation), put("halation_error", u.halation_error), put("glare", u.glare), put("glare_error", u.glare_error), put("fixed", fixed);
+  char about[512];
+  std::snprintf(about, sizeof about, "width %d\nof_height %d\ncells %d\nhalf_tan %.17g\noutput %s\nbends %d\nlook %s\nprimaries %s\n", whole[0], whole[1], u.cells, u.half_tan, output.rec2020 ? "pq" : "srgb", int(output.bends), look.c_str(), primaries == scene::Primaries::Srgb ? "srgb" : "rec2020");
+  const std::string text = about + scene::written_out(finish);
+  write_raw(dir + "/about.txt", text.data(), text.size());
+}
+scene::Finished finish_with(const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, int threads) {
+  if (!finish.spreads()) return scene::finished(u, finish, threads, nullptr, output);
+  const scene::Look of(look, PALLADION_AGX_OCIO, scene::Primaries::Rec2020), own = of.with(output.peak, 1, output.rec2020), bright = of.with(100, 1);
+  const auto grey = [](const scene::Look& look) { return [&look](double l) { return std::max(0.0, scene::largest(look({l, l, l}))); }; };
+  const scene::Screens screens{scene::Shoulder(grey(own), grey(bright), output.peak), [&](const scene::Vec& light) { return bright(scene::to_rec2020(light)); }};
+  return scene::finished(u, finish, threads, &screens, output);
+}
+/// SMPTE ST 2084's signal of each channel of a finished picture for PQ, white at 203 of its 10,000 nits.
+void write_pq(const std::string& path, std::vector<float> v) {
+  for (float& x : v) {
+    const double l = std::pow(scene::decode(double(x)) * 203 / 10000, 2610.0 / 16384);
+    x = float(std::pow((3424.0 / 4096 + 2413.0 / 128 * l) / (1 + 2392.0 / 128 * l), 2523.0 / 32));
+  }
+  write_raw(path, v.data(), v.size() * sizeof(float));
+}
+/// The whole frame from its parts' files.
+int finish_of_parts(const std::string& from, const std::string& out, int threads) {
+  const auto text = reference::read_file(from + "/unfinished/about.txt");
+  const std::string about(text.begin(), text.end());
+  std::istringstream in(about);
+  std::string word, look, primaries, screen;
+  bool bends = true;
+  scene::Unfinished u;
+  int height = 0;
+  if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries)) throw std::runtime_error("no about.txt of a frame before its finish");
+  const scene::Finish finish = scene::read_finish(about.substr(std::size_t(in.tellg())));
+  const auto get = [&](const char* name) {
+    const std::string path = from + "/unfinished/" + name + ".f32";
+    std::vector<float> v;
+    if (!std::filesystem::exists(path)) return v;
+    v.resize(std::filesystem::file_size(path) / sizeof(float));  // of a large frame gigabytes
+    std::ifstream file(path, std::ios::binary);
+    if (!v.empty() && !file.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size() * sizeof(float)))) throw std::runtime_error("cannot read " + path);
+    return v;
+  };
+  u.value = get("value"), u.value_error = get("value_error"), u.taken = get("taken"), u.taken_error = get("taken_error"), u.bloom = get("bloom"), u.bloom_error = get("bloom_error");
+  u.halation = get("halation"), u.halation_error = get("halation_error"), u.glare = get("glare"), u.glare_error = get("glare_error");
+  u.seen_count = get("seen_count"), u.seen = get("seen"), u.seen_from = get("seen_from");
+  u.bloom_off = get("bloom_off"), u.halation_off = get("halation_off"), u.glare_off = get("glare_off");
+  const std::size_t pixels = u.value.size() / 3;
+  u.height = height;
+  if (u.width <= 0 || height <= 0 || std::size_t(height) * std::size_t(u.width) != pixels || u.cells != scene::cells_for(height)) throw std::runtime_error("these are not the parts of one whole frame");
+  const scene::Output output = screen == "pq" ? scene::Output::pq(bends) : scene::Output{.bends = bends};
+  scene::Finished f = finish_with(u, finish, output, look, threads);
+  const std::vector<float> fixed = get("fixed");
+  if (!fixed.empty() && fixed.size() != pixels * 5) throw std::runtime_error("what is fixed to the frame is not told for all of it");
+  if (!fixed.empty())
+    for (std::size_t i = 0; i < pixels; ++i) {
+      const scene::Fixed p{{fixed[i * 5], fixed[i * 5 + 1], fixed[i * 5 + 2]}, fixed[i * 5 + 3]};
+      scene::lay_fixed(f, i, std::span(&p, 1), fixed[i * 5 + 4], output);
+    }
+  std::filesystem::create_directories(out);
+  write_raw(out + "/picture.f32", f.value.data(), f.value.size() * sizeof(float)), write_raw(out + "/error.f32", f.error.data(), f.error.size() * sizeof(float));
+  if (output.rec2020) write_pq(out + "/pq.f32", f.value);
+  ImageU8 png{u.width, u.height, 3, std::vector<std::uint8_t>(pixels * 3)};
+  std::size_t broken = 0;
+  for (std::size_t i = 0; i < pixels * 3; ++i) png.v[i] = std::isfinite(f.value[i]) ? to_code(f.value[i]) : 255, broken += !std::isfinite(f.value[i]) || !std::isfinite(f.error[i]);
+  write_png(out + "/picture.png", png);
+  if (broken) throw std::runtime_error(std::to_string(broken) + " values are no numbers");
+  return 0;
+}
+
 int run(int argc, char** argv) {
-  std::string file, out, look, only;
+  std::string file, out, look, only, parts;
+  bool pq = false;
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
   bool unchecked = false, linear = false, exact = false, held = false;
@@ -105,7 +198,18 @@ int run(int argc, char** argv) {
     else if (a == "--size") {
       if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
     } else if (a == "--out") out = next();
+    else if (a == "--finish-of") parts = next();
+    else if (a == "--output") {
+      const std::string of = next();
+      if (of != "srgb" && of != "pq") throw std::invalid_argument("--output takes srgb or pq");
+      pq = of == "pq";
+    }
     else if (a == "--look") look = next();
+    else if (a == "--primaries") {
+      const std::string of = next();
+      if (of != "srgb" && of != "rec2020") throw std::invalid_argument("--primaries takes srgb or rec2020");
+      choices.primaries = of == "srgb" ? scene::Primaries::Srgb : scene::Primaries::Rec2020;
+    }
     else if (a == "--look-at") {
       const std::string at = next();
       if (at != "place" && at != "pixel") throw std::invalid_argument("--look-at takes place or pixel");
@@ -152,6 +256,7 @@ int run(int argc, char** argv) {
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
+    else if (a == "--cards-mirror") choices.cards_mirror = true;
     else if (a == "--leave-out") {
       std::stringstream s(next());
       for (std::string k; std::getline(s, k, ',');) {
@@ -160,6 +265,10 @@ int run(int argc, char** argv) {
       }
     } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
     else file = a;
+  }
+  if (!parts.empty()) {
+    if (!file.empty() || out.empty()) throw std::invalid_argument("--finish-of takes a directory, and --out another");
+    return finish_of_parts(parts, out, ask.threads);
   }
   if (file.empty() || (out.empty() && !motion) || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
     throw std::invalid_argument("needs a package, --frame, --size and --out");
@@ -253,6 +362,7 @@ int run(int argc, char** argv) {
   struct Instants {
     std::vector<std::unique_ptr<const scene::Stage>> stages;
     std::vector<std::shared_ptr<const scene::Over>> overlays;  // one for each, or none, or null where nothing shows
+    std::vector<std::shared_ptr<const scene::Over>> fixed;     // and of what lies over the finish
   };
   scene::Reading told;
   const auto stages_of = [&](int many, const scene::Choices& with) {
@@ -264,9 +374,10 @@ int run(int argc, char** argv) {
       scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
       worlds.push_back(std::move(one.world));
-      all.overlays.push_back(one.overlay);
+      all.overlays.push_back(one.overlay), all.fixed.push_back(one.fixed);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills;
+      if (!one.shaders.types.empty()) told.shaders = one.shaders;
       told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
@@ -319,14 +430,69 @@ int run(int argc, char** argv) {
   if (flat && !choices.leave_out.empty()) throw Refused("--leave-out, of a frame without 3D");
   if (flat && !ask.places.empty()) throw Refused("--places, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
+  std::optional<scene::Finish> finish;
+  if (!flat && !choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
+  if (flat && pq) throw Refused("--output pq, of a frame without 3D");
+  const bool says_finish = finish.has_value();
+  const scene::Output output = pq ? scene::Output::pq(says_finish) : scene::Output{};
+  if (pq && !finish) finish = scene::Finish{};  // that changes nothing: what comes after the look
   const Instants all = flat ? Instants{} : stages_of(instants, choices);
   scene::Reading reading = std::move(told);
   if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
   if (surface == "matte") reading.undrawn["gloss"];
   if (surface == "mirror") reading.undrawn["matte"];
-  const scene::Look view(flat ? "none" : look, PALLADION_AGX_OCIO);
+  std::vector<scene::Look> looks;
+  std::vector<std::string> of_looks;
+  for (std::size_t from = 0, to; from <= look.size(); from = to + 1) {
+    to = std::min(look.find(',', from), look.size());
+    of_looks.push_back(look.substr(from, to - from));
+    if (std::count(of_looks.begin(), of_looks.end(), of_looks.back()) > 1) throw std::invalid_argument("--look names a look twice");
+  }
+  if (flat && of_looks.size() > 1) throw Refused("--look with several, of a frame without 3D");
+  for (const std::string& name : of_looks) looks.emplace_back(flat ? "none" : name, PALLADION_AGX_OCIO, choices.primaries);
+  if (finish) {
+    if (looks.size() > 1) throw Refused("--look with several, of a frame with a finish: --leave-out finish draws it without");
+    if (ask.look_at != scene::LookAt::Place || !ask.places.empty()) throw Refused("--look-at pixel or --places, of a frame with a finish");
+    if (finish->spreads() && !looks[0].has_peaks()) throw Refused("a finish that spreads light, by the look '" + looks[0].name() + "': no page says what that is for a brighter screen");
+    if (pq && !looks[0].has_peaks()) throw Refused("--output pq, by the look '" + looks[0].name() + "'");
+    const double e = finish->exposure;
+    ask.glows = std::make_shared<const scene::Glows>(scene::Glows{*finish, looks[0].with(output.peak, e, pq), looks[0].has_peaks() ? looks[0].with(100, e) : looks[0].with(1, e), scene::Look("none", "", choices.primaries), output.peak});
+  }
+  const scene::Look& view = finish ? ask.glows->own : looks[0];
+  for (std::size_t l = 1; l < looks.size(); ++l) ask.also.push_back(&looks[l]);
   ask.covered = linear;
   scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
+  const scene::Picture before_finish = picture;
+  const std::shared_ptr<scene::Unfinished> unfinished = picture.unfinished;
+  std::vector<float> fixed;  // the mean composite of what lies over the finish, and its error
+  if (finish) {
+    const scene::Camera& c = all.stages[all.stages.size() / 2]->world().camera;
+    unfinished->half_tan = c.perspective ? c.height / 2 : 0.2;
+    picture.by_pixel.clear(), picture.by_pixel_error.clear();
+    const bool lies_over = std::any_of(all.fixed.begin(), all.fixed.end(), [](const auto& p) { return p != nullptr; }), still = std::equal(all.fixed.begin() + 1, all.fixed.end(), all.fixed.begin());
+    if (lies_over && still)
+      for (int y = 0; y < ask.height; ++y)
+        for (int x = 0; x < ask.width; ++x) {
+          const scene::Paint p = all.fixed[0]->mean(x, y);
+          for (const double v : {p.color.x, p.color.y, p.color.z, p.alpha, all.fixed[0]->error(x, y)}) fixed.push_back(float(v));
+        }
+    if (ask.only.empty()) {
+      scene::Finished f = finish_with(*unfinished, *finish, output, looks[0].name(), ask.threads);
+      if (lies_over)
+        for (std::size_t i = 0; i < pixels; ++i) {
+          std::vector<scene::Fixed> paints;
+          double error = 0;
+          for (const auto& o : all.fixed) {
+            const int x = int(i % std::size_t(ask.width)), y = int(i / std::size_t(ask.width));
+            const scene::Paint p = o ? o->mean(x, y) : scene::Paint{};
+            paints.push_back({p.color, p.alpha}), error = std::max(error, o ? o->error(x, y) : 0);
+            if (still) break;
+          }
+          scene::lay_fixed(f, i, paints, error, output);
+        }
+      picture.value = std::move(f.value), picture.error = std::move(f.error);
+    } else if (lies_over && !still) throw Refused("a part of a frame with a finish, over which something changes while the shutter is open");
+  }
   if (flat) reading.traced = std::size_t(drawing.traced), reading.traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, a formula's triangles twice as
@@ -336,22 +502,28 @@ int run(int argc, char** argv) {
     std::string name;
     double rms = 0, largest = 0, noise = 0;
   };
-  std::vector<Change> changes;
+  std::vector<std::vector<Change>> changes(looks.size());
   const auto again = [&](const std::string& name, int many, const scene::Choices& with) {
     scene::Ask some = ask;
+    some.glows = nullptr;  // before the finish
     some.only.assign(pixels, 0);
     std::size_t n = 0;
     for (std::size_t i = 0; i < pixels; ++i) some.only[i] = scene::mix(i ^ 0x51) % 16 == 0 && (ask.only.empty() || ask.only[i]);
     const scene::Picture p = flat ? flat_of(many, some.only) : drawn_of(stages_of(many, with), view, some);
-    Change c{name};
-    for (std::size_t i = 0; i < pixels * 3; ++i) {
-      const double off = (double(p.value[i]) - picture.value[i]) * 255;
-      if (!std::isfinite(off)) continue;
-      ++n, c.rms += off * off, c.largest = std::max(c.largest, std::fabs(off));
-      c.noise += double(p.error[i]) * p.error[i] + double(picture.error[i]) * picture.error[i];
+    const scene::Picture& picture = before_finish;
+    for (std::size_t l = 0; l < looks.size(); ++l) {
+      const scene::Picture &q = l ? p.others[l - 1] : p, &own = l ? picture.others[l - 1] : picture;
+      Change c{name};
+      n = 0;
+      for (std::size_t i = 0; i < pixels * 3; ++i) {
+        const double off = (double(q.value[i]) - own.value[i]) * 255;
+        if (!std::isfinite(off)) continue;
+        ++n, c.rms += off * off, c.largest = std::max(c.largest, std::fabs(off));
+        c.noise += double(q.error[i]) * q.error[i] + double(own.error[i]) * own.error[i];
+      }
+      if (n) c.rms = std::sqrt(c.rms / double(n)), c.noise = std::sqrt(c.noise / double(n));
+      changes[l].push_back(c);
     }
-    if (n) c.rms = std::sqrt(c.rms / double(n)), c.noise = std::sqrt(c.noise / double(n));
-    changes.push_back(c);
   };
   if (exact && !unchecked) again("instants", instants * 2, choices);
   if (reading.formulas && !choices.grid && !unchecked) {
@@ -377,93 +549,147 @@ int run(int argc, char** argv) {
       }
       of = std::move(some);
     };
-    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.by_pixel, 3), cut(picture.by_pixel_error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    const auto cut_shown = [&](scene::Picture& p) { cut(p.value, 3), cut(p.error, 3), cut(p.by_pixel, 3), cut(p.by_pixel_error, 3); };
+    cut_shown(picture), cut(drawing.bent, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    for (scene::Picture& p : picture.others) cut_shown(p);
+    if (unfinished) {
+      scene::Unfinished& u = *unfinished;
+      const std::size_t parts = std::size_t(u.cells) * std::size_t(u.cells);
+      if (!u.seen_count.empty()) {  // so many numbers for each pixel
+        std::vector<float> some;
+        std::size_t from = 0;
+        for (std::size_t p = 0; p < u.seen_count.size(); ++p) {
+          const std::size_t n = std::size_t(u.seen_count[p]) * scene::Places::kNumbers, x = p % std::size_t(whole[0]), y = p / std::size_t(whole[0]);
+          if (x >= std::size_t(crop[0]) && x < std::size_t(crop[0] + crop[2]) && y >= std::size_t(crop[1]) && y < std::size_t(crop[1] + crop[3])) some.insert(some.end(), u.seen.begin() + std::ptrdiff_t(from), u.seen.begin() + std::ptrdiff_t(from + n));
+          from += n;
+        }
+        u.seen = std::move(some), cut(u.seen_count, 1), cut(u.seen_from, 1);
+      }
+      cut(u.value, 3), cut(u.value_error, 3), cut(u.taken, 3), cut(u.taken_error, 3), cut(u.bloom, 3 * parts), cut(u.bloom_error, 3), cut(u.halation, parts), cut(u.halation_error, 1);
+      cut(u.glare, 3 * parts), cut(u.glare_error, 3), cut(u.bloom_off, 3), cut(u.halation_off, 1), cut(u.glare_off, 3), cut(fixed, 5), u.width = crop[2], u.height = crop[3];
+    }
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
-  std::filesystem::create_directories(out);
-  write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
-  if (!drawing.bent.empty()) write_raw(out + "/bent.f32", drawing.bent.data(), drawing.bent.size() * sizeof(float));
-  write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
-  if (!picture.by_pixel.empty()) {
-    write_raw(out + "/picture_pixel.f32", picture.by_pixel.data(), picture.by_pixel.size() * sizeof(float));
-    write_raw(out + "/error_pixel.f32", picture.by_pixel_error.data(), picture.by_pixel_error.size() * sizeof(float));
-  }
-  write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
-  if (linear) {
-    write_raw(out + "/radiance.f32", picture.radiance.data(), picture.radiance.size() * sizeof(float));
-    write_raw(out + "/radiance_error.f32", picture.radiance_error.data(), picture.radiance_error.size() * sizeof(float));
-  }
-  ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
-  std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
-  double points = 0;
-  const std::vector<float>& shown = drawing.bent.empty() ? picture.value : drawing.bent;
-  std::size_t drawn = 0, above = 0, broken = 0;
-  for (std::size_t i = 0; i < pixels; ++i) {
-    if (!picture.samples[i]) continue;
-    ++drawn, points += picture.samples[i];
-    fewest = std::min(fewest, picture.samples[i]), highest = std::max(highest, picture.samples[i]);
-    float error = 0;
-    for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = std::isfinite(shown[i * 3 + k]) ? to_code(shown[i * 3 + k]) : 255, error = std::max(error, picture.error[i * 3 + k]);
-    bool whole = true;
-    for (std::size_t k = 0; k < 3; ++k) whole &= std::isfinite(picture.value[i * 3 + k]) && std::isfinite(picture.error[i * 3 + k]);
-    broken += !whole, above += !whole || error > ask.tolerance;
-  }
-  write_png(out + "/picture.png", png);
-
-  cli::Json j;
-  j.obj();
-  j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
-  j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
-  if (crop[2]) j.key("crop").obj().kv("x", crop[0]).kv("y", crop[1]).kv("of_width", whole[0]).kv("of_height", whole[1]).end();
-  if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
-  else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
-  else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
-  // How much of the errors stated is what the look of a mean over few points may leave, in codes.
-  if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
-  j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-  if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-  else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
-  std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
-  for (const auto& stage : all.stages)
-    for (const scene::Body& b : stage->world().bodies) {
-      const auto past = [](const scene::Vec& c) { return std::min({c.x, c.y, c.z}) < 0 || std::max({c.x, c.y, c.z}) > 1; };
-      const auto& corners = b.shape->colors;
-      if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), [&](const scene::Vec& c) { return past(b.color * c); })) past_range.insert(b.node);
+  if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed);
+  std::size_t broken = 0;
+  const std::string whole_out = out;
+  for (std::size_t l = 0; l < looks.size(); ++l) {
+    const scene::Picture& shown = l ? picture.others[l - 1] : picture;
+    const std::string out = l ? whole_out + "/" + looks[l].name() : whole_out;
+    std::filesystem::create_directories(out);
+    write_raw(out + "/picture.f32", shown.value.data(), shown.value.size() * sizeof(float));
+    if (pq && ask.only.empty()) write_pq(out + "/pq.f32", shown.value);
+    if (!drawing.bent.empty()) write_raw(out + "/bent.f32", drawing.bent.data(), drawing.bent.size() * sizeof(float));
+    write_raw(out + "/error.f32", shown.error.data(), shown.error.size() * sizeof(float));
+    if (!shown.by_pixel.empty()) {
+      write_raw(out + "/picture_pixel.f32", shown.by_pixel.data(), shown.by_pixel.size() * sizeof(float));
+      write_raw(out + "/error_pixel.f32", shown.by_pixel_error.data(), shown.by_pixel_error.size() * sizeof(float));
     }
-  j.kv("surfaces_stated_past_range", past_range.size());
-  if (flat) j.kv("world_layers", drawing.layers);
-  else {  // the lens at the first instant and at the last
-    const scene::Camera &a = all.stages.front()->world().camera, &z = all.stages.back()->world().camera;
-    const auto both = [&](const char* name, double first, double last) { j.key(name).arr().val(first).val(last).end(); };
-    both("aperture", a.aperture, z.aperture), both("focus_distance", std::max(a.focus, a.near), std::max(z.focus, z.near));
-    both("lens_shift_x", a.shift[0], z.shift[0]), both("lens_shift_y", a.shift[1], z.shift[1]);  // of the picture's height
+    write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
+    if (linear) {
+      write_raw(out + "/radiance.f32", picture.radiance.data(), picture.radiance.size() * sizeof(float));
+      write_raw(out + "/radiance_error.f32", picture.radiance_error.data(), picture.radiance_error.size() * sizeof(float));
+    }
+    ImageU8 png{ask.width, ask.height, 3, std::vector<std::uint8_t>(pixels * 3)};
+    std::uint32_t fewest = 0xFFFFFFFFu, highest = 0;
+    double points = 0;
+    const std::vector<float>& seen = drawing.bent.empty() ? shown.value : drawing.bent;
+    std::size_t drawn = 0, above = 0;
+    for (std::size_t i = 0; i < pixels; ++i) {
+      if (!picture.samples[i]) continue;
+      ++drawn, points += picture.samples[i];
+      fewest = std::min(fewest, picture.samples[i]), highest = std::max(highest, picture.samples[i]);
+      float error = 0;
+      for (std::size_t k = 0; k < 3; ++k) png.v[i * 3 + k] = std::isfinite(seen[i * 3 + k]) ? to_code(seen[i * 3 + k]) : 255, error = std::max(error, shown.error[i * 3 + k]);
+      bool whole = true;
+      for (std::size_t k = 0; k < 3; ++k) whole &= std::isfinite(shown.value[i * 3 + k]) && std::isfinite(shown.error[i * 3 + k]);
+      broken += !whole, above += !whole || error > ask.tolerance;
+    }
+    write_png(out + "/picture.png", png);
+
+    cli::Json j;
+    j.obj();
+    j.kv("package", package->container().package_hash.hex()).kv("scene", std::filesystem::path(file).stem().string());
+    j.kv("frame", (long long)frame).kv("width", ask.width).kv("height", ask.height);
+    if (crop[2]) j.key("crop").obj().kv("x", crop[0]).kv("y", crop[1]).kv("of_width", whole[0]).kv("of_height", whole[1]).end();
+    if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
+    else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
+    else j.key("shutter").obj().kv("steps", 1).end();
+    j.kv("look", looks[l].name()).kv("look_definition", looks[l].definition()).kv("primaries", choices.primaries == scene::Primaries::Srgb ? "srgb" : "rec2020").kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
+    if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
+    if (!flat) {
+      j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
+      if (says_finish) {
+        const auto of = [&](const char* name, const scene::Vec& v) { j.key(name).arr().val(v.x).val(v.y).val(v.z).end(); };
+        j.kv("exposure", finish->exposure).kv("bloom", finish->bloom).kv("bloom_from", finish->bloom_from).kv("halation", finish->halation).kv("glare", finish->glare).kv("corners", finish->corners);
+        j.kv("contrast", finish->contrast).kv("contrast_around", finish->contrast_around).kv("saturation", finish->saturation), of("tint_darks", finish->darks), of("tint_lights", finish->lights);
+        // The spread light is a pixel's mean, told by so many parts of each pixel's side; what the bloom takes is taken at each place.
+        j.kv("grain_stated_not_drawn", finish->grain).kv("dither", "none").kv("spread", "a pixel's mean").kv("comes_over_3d", "by the look's shoulder, at each place and moment").kv("cells", unfinished->cells).kv("cells_leave", "under 0.0034 of the narrowest glow's height");
+      }
+      j.end();
+    }
+    // How much of the errors stated is what the look of a mean over few points may leave, in codes.
+    if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", shown.look_bias).kv("most", shown.look_bias_most).end();
+    if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
+    j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
+    if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
+    else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+    std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
+    for (const auto& stage : all.stages)
+      for (const scene::Body& b : stage->world().bodies) {
+        const auto past = [](const scene::Vec& c) { return std::min({c.x, c.y, c.z}) < 0 || std::max({c.x, c.y, c.z}) > 1; };
+        const auto& corners = b.shape->colors;
+        if (corners.empty() ? past(b.color) : std::any_of(corners.begin(), corners.end(), [&](const scene::Vec& c) { return past(b.color * c); })) past_range.insert(b.node);
+      }
+    j.kv("surfaces_stated_past_range", past_range.size());
+    if (flat) j.kv("world_layers", drawing.layers);
+    else {  // the lens at the first instant and at the last
+      const scene::Camera &a = all.stages.front()->world().camera, &z = all.stages.back()->world().camera;
+      const auto both = [&](const char* name, double first, double last) { j.key(name).arr().val(first).val(last).end(); };
+      both("aperture", a.aperture, z.aperture), both("focus_distance", std::max(a.focus, a.near), std::max(z.focus, z.near));
+      both("lens_shift_x", a.shift[0], z.shift[0]), both("lens_shift_y", a.shift[1], z.shift[1]);  // of the picture's height
+    }
+    j.kv("light", choices.all_light ? "all" : "page").kv("mirror", choices.all_light ? "all" : neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
+    if (ask.places.empty()) j.kv("pixel", "whole");
+    else j.kv("pixel", std::to_string(ask.places.size()) + " places");
+    j.kv("least", int(ask.least) * scene::kBatches);
+    // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
+    // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
+    if (!flat && drawn) j.kv("least_share", 3.0 / fewest);
+    j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
+    j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
+    j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
+    if (finish) j.kv("step_change_covers", "the picture before its finish, up to white");
+    j.key("step_change").obj();  // before the finish; rms over a sixteenth of the pixels, in codes
+    for (const Change& c : changes[l]) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
+    j.end();
+    j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
+    j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
+    j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
+    j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("cards_mirror", choices.cards_mirror).kv("card_chords_pixels", reading.chords);
+    if (!flat && !all.stages[0]->world().air.empty()) {
+      // Seen by the eye and in mirrors, there as far as `far` where a way meets nothing; nothing that lights a surface is dimmed by it.
+      std::size_t covers = 0;
+      for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
+      j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", choices.all_light ? "all light" : "what is seen").end();
+    }
+    if (const auto& own = reading.shaders; !own.types.empty()) {
+      const auto list = [](const std::set<std::string>& of) {
+        std::string all;
+        for (const std::string& s : of) all += (all.empty() ? "" : " ") + s;
+        return all;
+      };
+      j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
+    }
+    j.key("left_out").obj();
+    for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
+    j.end();
+    j.kv("rays", (unsigned long long)picture.rays).kv("seconds", picture.seconds).kv("threads", ask.threads);
+    j.end();
+    write_raw(out + "/record.json", j.text().data(), j.text().size());
+    std::printf("%zu pixels in %.1f s, %.0f points each, %.1f million rays a second; %zu above %g codes%s%s\n", drawn, picture.seconds,
+                drawn ? points / double(drawn) : 0, double(picture.rays) / std::max(picture.seconds, 1e-9) / 1e6, above, ask.tolerance, looks.size() > 1 ? ", " : "", looks.size() > 1 ? looks[l].name().c_str() : "");
   }
-  j.kv("light", choices.all_light ? "all" : "page").kv("mirror", choices.all_light ? "all" : neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
-  if (ask.places.empty()) j.kv("pixel", "whole");
-  else j.kv("pixel", std::to_string(ask.places.size()) + " places");
-  j.kv("least", int(ask.least) * scene::kBatches);
-  // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
-  // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
-  if (!flat && drawn) j.kv("least_share", 3.0 / fewest);
-  j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
-  j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
-  j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
-  j.key("step_change").obj();  // rms over a sixteenth of the pixels, in codes
-  for (const Change& c : changes) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
-  j.end();
-  j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
-  j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
-  j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
-  j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
-  j.key("left_out").obj();
-  for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
-  j.end();
-  j.kv("rays", (unsigned long long)picture.rays).kv("seconds", picture.seconds).kv("threads", ask.threads);
-  j.end();
-  write_raw(out + "/record.json", j.text().data(), j.text().size());
-  std::printf("%zu pixels in %.1f s, %.0f points each, %.1f million rays a second; %zu above %g codes\n", drawn, picture.seconds,
-              drawn ? points / double(drawn) : 0, double(picture.rays) / std::max(picture.seconds, 1e-9) / 1e6, above, ask.tolerance);
   if (broken) throw std::runtime_error(std::to_string(broken) + " pixels are no numbers");
   return 0;
 }

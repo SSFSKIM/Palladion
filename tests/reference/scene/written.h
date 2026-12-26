@@ -1,0 +1,162 @@
+// A surface's look written as code of the package's own, by the page that says what it is told and what it answers
+// (docs/doperpowers/specs/2026-12-25-materials-exactly.md). The code is the author's Slang and the module that it imports, both as
+// the package holds them; slangc makes C++ of them, and a caller of our own asks it at each place a ray sees.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "vec.h"
+
+namespace palladion::reference::scene {
+
+struct Image;
+
+/// A place of a surface as its code is told of it. `...x` and `...y`: the change to a place a 1024th of a pixel to the right and below.
+struct Told {
+  static constexpr double kFiner = 1024;
+  Vec at, at_x, at_y;
+  Vec own, own_x, own_y;
+  Vec normal, normal_x, normal_y, flat, to_eye;
+  bool front = true;
+  std::array<std::array<double, 2>, 2> uv{}, uv_x{}, uv_y{};  // two sets
+  Vec color{1, 1, 1};
+  double alpha = 1, value = 0;
+  Vec base;
+  double frame = 0;
+  Vec tangent;
+  double hand = 0;
+};
+
+/// What a material answers, before the light page's rules of holding it.
+struct Answered {
+  Vec base, light;  // over sRGB's primaries; light in cd/m2
+  double metalness = 0, roughness = 1;
+  double shaded = 1, opacity = 1;  // of the light from all round; and of the surface's own opacity
+  std::optional<Vec> normal;       // of any length
+  double spread = 0;
+  bool alone = false;  // `light` is all it sends
+};
+
+/// How much light arrives at a painted surface, as the page has it; its colours over sRGB's primaries, in cd/m2.
+struct Arriving {
+  struct Lamp {
+    double arrives = 0, facing = -1;
+    Vec light, to;
+  };
+  static constexpr std::size_t kLamps = 4;
+  std::array<Lamp, kLamps> lamps;  // those that it is told of apart
+  double together = 0, open = 1, shine = 0;
+  Vec around, rest, highlight, unshaded;
+};
+/// What a painted surface answers: a colour as the picture shows it, or light in cd/m2, over sRGB's primaries.
+struct Shown {
+  Vec color;
+  bool light = false;
+  double opacity = 1;  // of its own
+};
+
+class Written {
+ public:
+  virtual ~Written() = default;
+  /// Of a material; and of a surface that is painted, which has no matter.
+  virtual Answered at(const Told& told) const = 0;
+  virtual bool painted() const { return false; }
+  virtual Shown shown(const Told&, const Arriving&) const { return {}; }
+};
+
+/// A texture of numbers, `channels` to a texel, each the bits of a float or, where they are `whole`, itself. Rows from the top.
+/// Whoever reads one that lacks channels gets 0 for blue and green and 1 for alpha.
+struct Numbers {
+  std::uint32_t width = 0, height = 0;
+  unsigned channels = 4;
+  bool whole = false;
+  std::vector<std::uint32_t> words;
+};
+
+/// Numbers on a regular grid at an instant, as the schema (SampledField, ColumnKind) and the page say what lies between them.
+struct Grid {
+  struct Axis {
+    std::int64_t count = 1;
+    enum class Past : std::uint8_t { Pad, Reflect, Repeat } past = Past::Pad;
+    double first = 0, step = 1;  // the place of sample 0, and from one to the next
+  };
+  std::vector<Axis> axes;  // 1 to 3
+  unsigned width = 1;      // numbers to a place
+  /// The i-th number of the moment's sample and of the one after it, the first axis' places the fastest; and of what they
+  /// change by in a second, or the flow that carries them.
+  using Of = std::function<double(std::size_t)>;
+  Of now, next, from, to;
+  enum class Between : std::uint8_t { Still, Mixed, Cubic, Followed } between = Between::Still;
+  double share = 0, seconds = 0;  // how far from the one to the other, and how long that takes
+  bool nearest = false;   // the nearest place's
+  bool weighed = false;   // a colour counts by its alpha, the fourth
+  bool encoded = false;   // a colour is mixed as it is encoded, and is light after that
+  /// At a place counted in samples from the first one.
+  std::array<double, 4> at(std::array<double, 3> samples) const;
+
+ private:
+  std::array<double, 4> mixed(const Of& of, const std::array<double, 3>& samples, unsigned width, bool value) const;
+};
+
+/// A shader's code, made to run here.
+class Code {
+ public:
+  /// What calls it: a surface's material, a painted surface, what makes a texture, and what makes one in several passes.
+  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes };
+  struct File {
+    std::string path, text;  // the path as an import finds it
+  };
+  struct Field {
+    enum class Type : std::uint8_t { Float, Int, Uint, Bool, Texture, Whole, Sampler, Grid } type = Type::Float;  // Whole: a texture of whole numbers
+    std::string name;
+    unsigned size = 1, elements = 1;
+    unsigned axes = 0;  // of a Grid
+  };
+  struct Sampler {
+    bool smooth = true;
+    enum class Wrap : std::uint8_t { Clamp, Repeat, Mirror } u = Wrap::Clamp, v = Wrap::Clamp;
+  };
+  struct Texture {
+    std::shared_ptr<const Image> image;
+    bool color = false;  // its colours arrive as light
+    std::shared_ptr<const Numbers> numbers = {};  // in place of the image
+  };
+  struct Values {
+    std::vector<double> numbers;  // of the fields of numbers, in their order
+    std::vector<Texture> textures;
+    std::vector<Sampler> samplers;
+    std::vector<std::shared_ptr<const Grid>> grids;
+  };
+  /// What a texture's texel is stored as.
+  struct Texel {
+    unsigned channels = 4;  // 1, 2 or 4
+    bool whole = false, half = false;
+  };
+  /// `module`: the text of palladion.shader. Of `files` the first holds the type. Throws Refused with what slangc says.
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind, Texel texel);
+  Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, Kind kind = Kind::Material) : Code(module, files, type, std::move(fields), kind, Texel{}) {}
+  ~Code();
+  Code(const Code&) = delete;
+  std::unique_ptr<const Written> with(Values values) const;
+  /// The texture that it makes, of a Texel or Passes; each texel by itself.
+  std::shared_ptr<const Numbers> make(Values values, std::uint32_t seed, std::uint32_t width, std::uint32_t height, int threads) const;
+  /// Whose C++ it is.
+  static std::string compiler();
+
+ private:
+  struct Library;
+  struct Held;
+  void hold(Held& to, Values values) const;
+  std::vector<Field> fields_;
+  Kind kind_;
+  Texel texel_;
+  bool sizes_ = false;  // its passes have sizes of their own
+  std::shared_ptr<const Library> library_;
+};
+
+}  // namespace palladion::reference::scene
