@@ -34,7 +34,7 @@ class _Now(_Start):
 
 def of(rows, name, row, time=0.0):
     now = _Now(rows.table, row, time)
-    asked = [X.lift(rows.table.read(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
+    asked = [X.lift(rows.table.cell(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
     return np.array([float(now.at_start(e)) for e in asked])
 
 
@@ -217,8 +217,8 @@ def test_places_that_the_author_has():
             ask()
 
 
-def test_the_nearest_place_of_a_triangle():
-    from palladion.three_d.strewn import _nearest
+def test_thenearest_place_of_a_triangle():
+    from palladion.three_d.strewn import nearest
 
     g = np.random.default_rng(3)
     corners, points = g.normal(size=(40, 3, 3)), 2 * g.normal(size=(60, 3))
@@ -226,7 +226,7 @@ def test_the_nearest_place_of_a_triangle():
     s = np.stack(np.meshgrid(np.linspace(0, 1, 60), np.linspace(0, 1, 60)), -1).reshape(-1, 2)
     s = s[s.sum(1) <= 1]
     s = np.column_stack([1 - s.sum(1), s])
-    t, shares, far = _nearest(points, corners)
+    t, shares, far = nearest(points, corners)
     np.testing.assert_allclose(np.linalg.norm(np.einsum("ni,nij->nj", shares, corners[t]) - points, axis=1), far, atol=1e-9)
     tried = np.linalg.norm(np.einsum("si,tij->stj", s, corners)[None] - points[:, None, None], axis=3).min((1, 2))
     assert (far <= tried + 1e-9).all() and (far > tried - .08).all()
@@ -290,7 +290,7 @@ def test_copies_go_by_the_thing_alone():
     by, table = fur.node.by, fur.rows.table
     for k in range(3):
         now = _Now(table, k)
-        asked = [table.read(by["place"], i) for i in range(3)] + [table.read(by["size"], 0)]
+        asked = [table.cell(by["place"], i) for i in range(3)] + [table.cell(by["size"], 0)]
         *at, size = (float(now.at_start(e)) for e in asked)
         M = now.placed(fur.node)
         scene = M[:3, :3] @ at + M[:3, 3]
@@ -351,3 +351,58 @@ def test_eighty_thousand_hairs_are_dealt_in_a_moment():
     before = time.process_time()
     P.Rows.on(body, 80_000, where=lambda r: ~r.inside, along=lambda r: r.place - 3 * P.OUT)
     assert time.process_time() - before < 5
+
+
+def test_they_fill_a_ball_evenly_and_go_with_it():
+    ball = P.Sphere((1, 0, 0), 2)
+    rows = P.Rows.inside(ball, 4000)
+    r = np.linalg.norm(rows.stood - (1, 0, 0), axis=1)
+    assert r.max() <= 2 and np.mean(r < 1) == pytest.approx(1 / 8, abs=.03)  # by volume
+    assert np.abs(rows.stood.mean(0) - (1, 0, 0)).max() < .06
+    more = P.Rows.inside(ball, 9000)
+    np.testing.assert_allclose(more.stood[:4000], rows.stood)
+    ball.scale(.5).rotate(P.PI / 2, P.OUT).shift((0, 3, 0))
+    for k in range(3):
+        x, y, z = rows.stood[k] - (1, 0, 0)
+        np.testing.assert_allclose(of(rows, "place", k), (1 - y / 2, 3 + x / 2, z / 2), atol=1e-5)
+        q = turn(of(rows, "turn", k))
+        np.testing.assert_allclose(q @ q.T, np.eye(3), atol=1e-6)
+        assert of(rows, "size", k) == pytest.approx(.5)
+
+
+def test_what_lies_within_two_things_is_filled_once():
+    pair = P.Group(P.Box(2, 2, 2), P.Box(2, 2, 2).shift(P.RIGHT))
+    rows = P.Rows.inside(pair, 6000, up=P.OUT)
+    x = rows.stood[:, 0]
+    assert np.histogram(x, 3, (-1, 2))[0] / 6000 == pytest.approx([1 / 3] * 3, abs=.03)
+    part = np.array([of(rows, "part", k)[0] for k in range(60)])
+    np.testing.assert_array_equal(part, x[:60] > 1)
+    np.testing.assert_allclose(turn(of(rows, "turn", 7)) @ (0, 0, 1), (0, 0, 1), atol=1e-6)
+
+
+def test_inside_by_a_gap_a_condition_and_places_of_ones_own():
+    box = P.Box(2, 1, 1)
+    rows = P.Rows.inside(box, gap=.2, where=lambda r: r.own[0] > 0)
+    d = np.linalg.norm(rows.stood[:, None] - rows.stood[None], axis=2)
+    assert d[~np.eye(len(d), dtype=bool)].min() >= .2 and rows.stood[:, 0].min() > 0 and rows.count > 60
+    np.testing.assert_allclose(P.Rows.inside(box, at=[(.5, .2, .1)]).stood, [(.5, .2, .1)])
+
+
+@pytest.mark.parametrize("ask, says", [
+    (lambda: P.Rows.inside(P.ParametricSurface(lambda u, v: (u, v, u * v)), 9), "not closed"),
+    (lambda: P.Rows.inside(P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]), 9), "no inside"),
+    (lambda: P.Rows.inside(P.Box(1, 1, 1), at=[(3, 0, 0)]), "not within it"),
+    (lambda: P.Rows.inside(P.Sphere(), 9, tint=lambda r: r.uv[0]), "inside it"),
+    (lambda: P.Rows.inside(P.Sphere(), 9, where=lambda r: r.normal[2] > 0), "depth"),
+])
+def test_what_has_no_inside_is_refused(ask, says):
+    with pytest.raises(DiagnosticError, match=says):
+        ask()
+
+
+def test_how_deep_each_is():
+    ball = P.Sphere(radius=2)
+    rows = P.Rows.inside(ball, 300, where=lambda r: r.depth > .5)
+    r = np.linalg.norm(rows.stood, axis=1)
+    assert r.max() < 1.5
+    assert [of(rows, "depth", k)[0] for k in range(5)] == pytest.approx(2 - r[:5], abs=.02)

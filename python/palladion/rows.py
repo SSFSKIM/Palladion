@@ -288,6 +288,19 @@ class Rows(AlongSamples):
 
         return on(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=seed, source=source, unit=unit, **columns)
 
+    @staticmethod
+    def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+        """Rows that are inside a closed thing, spread evenly through its volume, and go along with it as it moves, turns, grows and bends:
+
+            seeds = P.Copies(P.Sphere(radius=.03), P.Rows.inside(fruit, 90, gap=.08, where=lambda r: r.depth > .1))
+
+        `thing`, `gap`, `where`, `up`, `along` and `seed` are as in `Rows.on`; by itself each is turned any way. `at=points` takes points
+        of the scene that lie within it. A row has `place`, `turn`, `chance`, `r.random(...)`, `grown`, `part`, `own` and `depth`, how far
+        below the skin it is as the thing stands at this line."""
+        from palladion.three_d.strewn import inside
+
+        return inside(thing, count, gap=gap, where=where, at=at, up=up, along=along, seed=seed, source=source, unit=unit, **columns)
+
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
         if bad := [n for n in (*given, *(sampled[1] if sampled else ())) if n in _TAKEN or n.startswith("_")]:
