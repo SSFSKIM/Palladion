@@ -47,11 +47,11 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
     }
     // Every op either has a tape instruction or is a register alias the compiler resolves.
     if (row->tape == TapeOp::None) {
-      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly)
+      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly || (op.flags & pe::kOfKernel))
           << op.name;
     }
-    // A CPU-only op is exactly one that reads a table of rows.
-    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & (pe::kOfRow | pe::kOfGrid)) != 0) << op.name;
+    // A CPU-only op is exactly one that reads a table of rows, or a scale, which is written out before.
+    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & (pe::kOfRow | pe::kOfGrid)) != 0 || op.op == ExprOp::ScaleColor) << op.name;
   }
   EXPECT_EQ(lowering_table().size(), ops.size()) << "a lowering row for an op the operation table does not have";
 }

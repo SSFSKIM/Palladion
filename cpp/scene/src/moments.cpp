@@ -5,9 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
@@ -46,7 +48,7 @@ bool alike(const PictureUse* a, const PictureUse* b) {
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
-/// A field, a form under light, a soft edge and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// A field, a form under light, a soft edge, a drawing at rest and a shader: only one that holds still. One that changes has the frame described at each
 /// of its steps.
 template <class T>
 bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
@@ -57,7 +59,7 @@ bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
          alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
-         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest);
+         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest) && same(a.shader, b.shader);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -306,6 +308,72 @@ std::array<double, 16> thickened(const std::array<double, 16>& m) {
   return out;
 }
 
+double largest_side(const std::array<double, 16>& m) {
+  double most = 0;
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double *a = &m[4 * c], *b = &m[4 * ((c + 1) % 3)];
+    most = std::max(most, std::hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]));
+  }
+  return most;
+}
+
+bool rows_come_or_go(const Lines& l) {
+  // Of each value of a work's plan, whether it may be another at another step, and whether a row may have it at one and not at another.
+  struct Changes { std::vector<char> values, rows; };
+  const auto of = [](const eval::RowWork& w) {
+    using Of = eval::RowPlan::Value::Of;
+    const auto& values = w.ask->plan.values;
+    Changes to{std::vector<char>(values.size()), std::vector<char>(values.size())};
+    const std::size_t all = w.leaves.size() / std::max(w.steps, 1u);
+    std::size_t from = 0;
+    for (std::size_t i = 0; i < values.size(); ++i) {  // each after what it uses
+      const eval::RowPlan::Value& v = values[i];
+      const eval::RowTable* const t = v.of == Of::Row || v.of == Of::Stored ? w.tables->table(v.table) : nullptr;
+      const auto first = t ? w.moment(0, v.table) : eval::RowTable::Moment{};
+      for (std::uint32_t k = 1; k < w.steps; ++k) {
+        if (t && t->samples() > 0) {
+          const auto m = w.moment(k, v.table);
+          if (!(t->rows_key(m) == t->rows_key(first))) to.rows[i] = to.values[i] = true;
+          if (v.of == Of::Stored && t->sampled(v.column) && (m.k != first.k || m.share != first.share)) to.values[i] = true;
+        }
+        for (std::size_t n = from; n < from + v.leaves.size(); ++n)
+          if (w.leaves[k * all + n] != w.leaves[n]) to.values[i] = true;
+      }
+      from += v.leaves.size();
+      for (const auto& u : v.uses)
+        if (to.values[u.value]) to.values[i] = true;
+      if (v.itself != eval::kNone && to.values[v.itself]) to.values[i] = to.rows[i] = true;
+    }
+    return to;
+  };
+  const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
+  if (l.places && l.places->steps > 1) {
+    const Changes its = of(*l.places);
+    const auto& wanted = l.places->ask->plan.wanted;
+    if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
+  }
+  if (!l.copied || !l.copied->places || l.copied->places->steps < 2 || !l.copied->places->ask->placing) return false;
+  const Changes its = of(*l.copied->places);
+  const eval::Placing& p = *l.copied->places->ask->placing;
+  return any(its.values, p.shown) || any(its.values, p.which) || any(its.values, p.itself) || any(its.rows, p.place) || any(its.rows, p.turn) || any(its.rows, p.size);
+}
+bool comes_or_goes(const Scene3& s) {
+  const auto one = [](const auto& places, const auto& turn) {
+    double least = INFINITY, most = 0;
+    for (const auto& p : places) {
+      std::array<double, 16> m;
+      std::ranges::copy(turn(p), m.begin());
+      const double side = largest_side(m);
+      least = std::min(least, side), most = std::max(most, side);
+    }
+    return most > 0 && least <= kNoSide * most;
+  };
+  return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
+         }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
+         std::ranges::any_of(s.lines, rows_come_or_go);
+}
+
 static Between::Place place_of(const Pose& p) {
   Between::Place out;
   std::ranges::copy(p.turn, out.begin());
@@ -426,7 +494,8 @@ static Mat4 narrow(const Between::Place& m) {
 EyeBetween::EyeBetween(const std::vector<CameraStep>& steps) : a_(steps.front()), b_(steps.back()), still_(reversed(wide(a_.view_from_world))) {
   if (steps.size() < 2) return;
   way_.emplace(still_, reversed(wide(b_.view_from_world)));
-  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far;
+  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far ||
+           a_.shift != b_.shift || a_.aperture != b_.aperture || a_.focus != b_.focus;
 }
 CameraStep EyeBetween::lens(double sixteenths) const {
   CameraStep out = a_;
@@ -435,6 +504,10 @@ CameraStep EyeBetween::lens(double sixteenths) const {
   const auto between = [&](float a, float b) { return a == b ? a : float(shown<double>(a, b, t)); };
   out.vertical_fov = between(a_.vertical_fov, b_.vertical_fov), out.ortho_height = between(a_.ortho_height, b_.ortho_height);
   out.near = between(a_.near, b_.near), out.far = between(a_.far, b_.far);
+  for (std::size_t k = 0; k < 2; ++k) out.shift[k] = mix(a_.shift[k], b_.shift[k], t);
+  out.aperture = between(a_.aperture, b_.aperture);
+  // A step without a lens has no focus: that of the other then.
+  out.focus = out.aperture == 0 ? 0 : a_.aperture == 0 ? b_.focus : b_.aperture == 0 ? a_.focus : between(a_.focus, b_.focus);
   return out;
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
@@ -480,12 +553,23 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
-    for (Card& c : scene->cards)
-      if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Card& c : scene->cards) {
+      if (c.plane.size() != 2) continue;
+      Mat4 between;
+      if (c.layer)  // which may be no body that moves: its numbers in their own scale
+        for (std::size_t k = 0; k < between.size(); ++k) between[k] = float((double(c.plane[0][k]) + double(c.plane[1][k])) / 2);
+      else
+        between = narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8));
+      c.plane.insert(c.plane.begin() + 1, between), c.leaf = named(c.leaf);
+    }
+    for (Cutter& c : scene->cutters) {
+      if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
+      c.exact.clear();  // so that a body's are not asked for either: they have no middle
+    }
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);
@@ -546,31 +630,46 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       is.at = mix(a.at, b.at, .5);
       is.radius = mix(a.radius, b.radius, .5), is.angle = mix(a.angle, b.angle, .5), is.softness = mix(a.softness, b.softness, .5);
     }
-    Coloured light;
-    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength);
+    Coloured light, parts;
+    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength), parts.add({value.at(k).specular, value.at(k).diffuse, 0}, value.at(k).strength);
     is.color = value.values.size() == 1 ? value.at(0).color : light.mean(is.color);
+    if (value.values.size() > 1) {
+      const Vec3 part = parts.mean({is.specular, is.diffuse, 0});
+      is.specular = part[0], is.diffuse = part[1];
+    }
     is.strength = float(light.light / double(*all));
     lamp.value = {{is}, {}};
   }
-  const auto mean = [&](const auto& of, auto... part) {  // of colours at each step
-    std::remove_cvref_t<decltype(of.at(0))> is = of.at(0);
-    const auto one = [&](auto field) {
-      std::array<double, 3> sum{};
-      for (std::size_t k = 0; k < *all; ++k)
-        for (std::size_t c = 0; c < 3; ++c) sum[c] += (of.at(k).*field)[c];
-      for (std::size_t c = 0; c < 3; ++c) (is.*field)[c] = float(sum[c] / double(*all));
-    };
-    (one(part), ...);
+  // Of all the numbers at each step. What a surface mirrors is another than its matte part gets at every step, or at none.
+  const auto mean = [&]<class V>(const Within<V>& of, const auto& apart) {
+    static_assert(std::is_trivially_copyable_v<V> && sizeof(V) % sizeof(float) == 0);
+    std::vector<double> sum(sizeof(V) / sizeof(float));
+    std::vector<float> one(sum.size());
+    for (std::size_t k = 0; k < *all; ++k) {
+      const V v = apart(of.at(k));
+      std::memcpy(one.data(), &v, sizeof v);
+      for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += one[n];
+    }
+    std::ranges::transform(sum, one.begin(), [&](double x) { return float(x / double(*all)); });
+    V is;
+    std::memcpy(&is, one.data(), sizeof is);
     return is;
   };
-  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] { return mean(from.sky, &SkyValue::overhead, &SkyValue::horizon, &SkyValue::ground); });
-  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
-    FillValue is = mean(from.fill, &FillValue::color);
-    Coloured lean;
-    for (std::size_t k = 0; k < *all; ++k) lean.add(from.fill.at(k).lean, double(from.fill.at(k).color[0]) + from.fill.at(k).color[1] + from.fill.at(k).color[2]);
-    is.lean = lean.mean(is.lean);
-    return is;
+  const auto as_said = [](const auto& v) { return v; };
+  const bool sky_apart = std::ranges::any_of(from.sky.values, [](const SkyValue& v) { return v.apart != 0; }), fill_apart = std::ranges::any_of(from.fill.values, [](const FillValue& v) { return v.apart != 0; });
+  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] {
+    return mean(from.sky, [&](SkyValue v) {
+      if (sky_apart && v.apart == 0) v.mirrored = {v.overhead, v.horizon, v.ground}, v.apart = 1;
+      return v;
+    });
   });
+  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
+    return mean(from.fill, [&](FillValue v) {
+      if (fill_apart && v.apart == 0) v.mirrored = v.color, v.apart = 1;
+      return v;
+    });
+  });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;
@@ -582,7 +681,7 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
       is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
     }
-    is.color = mean(value, &PictureValue::color).color;
+    is.color = mean(value, as_said).color;
     own = {{is}, {}};
   }
   scene->hash = scene3_hash(*scene);

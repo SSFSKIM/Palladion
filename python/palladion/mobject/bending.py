@@ -430,12 +430,15 @@ class _Placing:
     def run(self) -> None:
         if not self.acts and not OF_COPIES[0]:
             return
-        surfaces, copies, riders = [], [], []
+        surfaces, copies, riders, lying = [], [], [], []
         stack = [(self.root, ())]
         while stack:
             n, acts = stack.pop()
             if (own := self.on.get(id(n))) is not None:
                 acts = tuple(sorted({*acts, *own}))
+            if isinstance(n, Copies) and n.lies_on:  # which go by what they lie on
+                lying.append(n)
+                continue
             if not acts:
                 stack.extend((c, ()) for c in n.children)
                 continue
@@ -460,8 +463,28 @@ class _Placing:
                     self.bends.setdefault(id(n.table), acts)
                 continue
             if isinstance(n, Surface) and acts:
+                up = n
+                while up is not None and not up.cut_by:
+                    up = up.parent
+                if up is not None:
+                    _refuse(f"bent_by: {n.type_name} is cut open (cut_by), and what is cut can't be bent yet: leave it out of the bend with "
+                            "stiff=, or bend it whole", self.acts[acts[0]].site)
+                if getattr(n, "bent", None) is not None:
+                    _refuse(f"bent_by: {n.type_name} is a figure's, which its rig bends, and nothing bends that further yet: name the figure "
+                            "as stiff=, so that it goes along", self.acts[acts[0]].site)
                 surfaces.append((n, acts))
             stack.extend((c, acts) for c in n.children)
+        for n in lying:
+            by = {self.bends.get(id(m), ()) for m in n.lies_on}
+            if len(by) > 1:
+                _refuse("bent_by: rows lie on several parts of a thing (P.Rows.on), and not all of them are bent alike: make rows on "
+                        "each part by itself", self.acts[max(by)[0]].site)
+            if acts := by.pop():
+                if any(id(m) in self.acts[k].stiff for m in n.lies_on for k in acts):
+                    continue  # it rides, and is read where it then is
+                copies.append((n, acts))
+                self.copied[id(n)] = self.bends[id(n)] = acts
+                self.bends.setdefault(id(n.table), acts)
         for n, _ in riders:
             self._below(n)
         self._across = self._extents(surfaces)
@@ -776,12 +799,12 @@ class _Placing:
         if table.parent is None:
             self.core.enroll(table)
         by = dict(n.by)
-        at = tuple(table.read(by["place"], i) for i in range(3)) if by["place"] is not None else (0.0,) * 3
+        at = tuple(table.cell(by["place"], i) for i in range(3)) if by["place"] is not None else (0.0,) * 3
         to, slope = self._with_slope(n, acts)
         flat = X.substitute((*to, *(v for c in slope for v in c)), dict(enumerate(at)))
         q = turned([flat[3 + 3 * j: 6 + 3 * j] for j in range(3)])
         if by["turn"] is not None:
-            q = multiplied(q, [table.read(by["turn"], i) for i in range(4)])
+            q = multiplied(q, [table.cell(by["turn"], i) for i in range(4)])
         names = {c.name for c in table.columns}
         for word, value in (("place", flat[:3]), ("turn", q)):
             name = next(x for i in range(len(names) + 1) if (x := f"{word}, bent{f' {i + 1}' if i else ''}") not in names)

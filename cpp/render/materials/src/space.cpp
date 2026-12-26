@@ -119,13 +119,13 @@ void cpu(const CpuContext& c) {
   const view3d::BodyArea a = area_of(c);
   const scene::Density& of = *a.shader;
   const U step = n.params[Step].u;
-  const view3d::AirSight e = view3d::air_sight(*f.source, picture_of(f), step);
+  const view3d::AirSight e = view3d::walk_sight(*f.source, picture_of(f), a);
   Head h{};
   const auto put3 = [](float (&to)[3], const std::array<double, 3>& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
   put3(h.eye, e.eye), put3(h.across, e.across), put3(h.up, e.up), put3(h.ahead, e.ahead);
   h.perspective = e.perspective, h.tiles_across = a.across, h.tiles = a.tiles, h.walked = a.walked;
   h.scale[0] = 2.f * float(a.divide) / float(f.width), h.scale[1] = -2.f * float(a.divide) / float(f.height);
-  h.first[0] = -1 + h.scale[0] / 2, h.first[1] = 1 + h.scale[1] / 2;
+  h.first[0] = float(-1 + h.scale[0] / 2 - e.moved[0]), h.first[1] = float(1 + h.scale[1] / 2 - e.moved[1]);
   const auto in = view3d::air_inverse(*f.source, of, step);
   for (std::size_t k = 0; k < 3; ++k)
     for (std::size_t j = 0; j < 4; ++j) h.own[k][j] = float(in[k][j]);

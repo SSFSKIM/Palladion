@@ -90,16 +90,24 @@ class Name {
   std::vector<std::uint8_t> bytes_;
 };
 
-Formula formula_of(const ir::Hash& kernel, const std::vector<std::uint32_t>& outputs, const Resources& resources) {
+/// `least`: not 0 where the fourth output is a number that a scale colours by its ratio to the ends, and then the lower one. Of such
+/// a number its logarithm counts.
+Formula formula_of(const ir::Hash& kernel, std::vector<std::uint32_t> outputs, float least, const Resources& resources) {
   Formula f;
   const std::span<const std::uint8_t> bytes = resources(kernel);
   eval::TablesByContent tables;
   if (bytes.empty()) return f;
-  const auto graph = eval::kernel_graph(bytes, resources, tables);
+  auto graph = eval::kernel_graph(bytes, resources, tables);
   if (!graph) return f;
   for (const eval::ExprNode& n : graph->nodes) {
     if (n.op == eval::ExprOp::Time) f.leaves.push_back(-1);
     if (n.op == eval::ExprOp::Read) f.leaves.push_back(std::int32_t(n.index)), f.reads = std::max<std::size_t>(f.reads, n.index + 1);
+  }
+  if (least > 0) {
+    const auto put = [&](eval::ExprNode n) { return graph->nodes.push_back(std::move(n)), std::uint32_t(graph->nodes.size() - 1); };
+    const std::uint32_t low = put({.op = eval::ExprOp::Const, .value = double(least)});
+    const std::uint32_t held = put({.op = eval::ExprOp::Max, .a = outputs.at(3), .b = low});
+    outputs[3] = put({.op = eval::ExprOp::Log, .a = held});
   }
   std::string error;
   const auto program = eval::Program::compile(*graph, outputs, 2, error);
@@ -141,9 +149,15 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
   const scene::Kernel& k = d.kernel;
   std::vector<std::uint32_t> outputs = k.outputs;
   double numbers = 0;
-  if (d.color_by && d.color_by->value == schema::SurfaceValue::Formula) outputs.push_back(d.color_by->output), numbers = std::fabs(double(d.color_by->high) - d.color_by->low);
+  float least = 0;
+  if (d.color_by && d.color_by->value == schema::SurfaceValue::Formula) {
+    const scene::ValueColor& by = *d.color_by;
+    outputs.push_back(by.output), numbers = std::fabs(double(by.high) - by.low);
+    if (const float low = std::min(by.low, by.high); by.scale && by.scale->ratio && low > 0) least = low, numbers = std::fabs(std::log(double(by.high) / by.low));
+    if (!std::isfinite(numbers)) numbers = 0;
+  }
   outputs.insert(outputs.end(), k.rest.begin(), k.rest.end());
-  const auto of = formulas().get((Name() << k.kernel.bytes << outputs).done(), [&] { return std::make_shared<const Formula>(formula_of(k.kernel, outputs, resources)); });
+  const auto of = formulas().get((Name() << k.kernel.bytes << outputs << least).done(), [&] { return std::make_shared<const Formula>(formula_of(k.kernel, outputs, least, resources)); });
   if (!of->misses || of->leaves.size() != k.leaf_count || k.outputs.size() != 3) return nullptr;
   double time = 0;
   std::vector<double> reads(of->reads);
@@ -159,7 +173,7 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
 
   const bool stretch = of->misses->steps() >= kWaves && std::ranges::count(of->leaves, -1) > 0;
   const double first = stretch ? std::floor(time / kStretch) * kStretch : time;
-  const auto kept = bounds().get((Name() << k.kernel.bytes << outputs << range.domain << range.bases << range.closed << stretch << first << reads).done(), [&] {
+  const auto kept = bounds().get((Name() << k.kernel.bytes << outputs << least << range.domain << range.bases << range.closed << stretch << first << reads).done(), [&] {
     Misses::Instant through = now;
     if (stretch) {
       std::vector<eval::Interval> each;
@@ -177,9 +191,10 @@ std::shared_ptr<const scene::Patches> chosen(const scene::Draw3& d, const eval::
 }
 
 /// One with an image that lets light through keeps its grid: a ray that asks the image finds its place by the grid's numbers
-/// (rays/let_by.slang), and a patch's places are known on the card alone.
+/// (rays/let_by.slang), and a patch's places are known on the card alone. So does one that is cut, whose cut faces are made of its
+/// grid (render/cuts), and one that reads a field from place to place, of which no bound is known.
 bool asked(const scene::Draw3& d) {
-  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches &&
+  return d.kind == scene::Draw3::Kind::Kernel && d.kernel.bases[0] && !d.kernel.patches && !d.kernel.texture_count && d.cut_by.empty() &&
          std::ranges::none_of(d.maps, [&](const scene::SurfaceMap& m) { return scene::lets_light(d, m); });
 }
 }  // namespace

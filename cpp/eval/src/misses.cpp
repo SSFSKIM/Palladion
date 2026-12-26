@@ -258,6 +258,8 @@ class MissReader {
       default: break;
     }
     for (U k = 0; k < n.count; ++k) o.in[o.count++] = slot(p_->operands_[n.first + k], f);
+    // Whether a number is one (scene.cpp, told). Where it isn't, what is made of it isn't either, and says so by itself.
+    if (n.op == ExprOp::Eq && o.in[0] == o.in[1]) o = {ExprOp::Const, {}}, o.context.constant = 1;
     return put(o, slot(i, f));
   }
 

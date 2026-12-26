@@ -37,3 +37,11 @@ def outline_columns(points: np.ndarray) -> np.ndarray:
 
 #: The values of `outline_columns` that leave the outline as it is.
 AT_REST = ((1.0, 0.0), (0.0, 1.0))
+
+
+def moving(columns: np.ndarray, values: Sequence[tuple]) -> list[tuple]:
+    """The term of `columns` (float32) times the `values`, x and y of each, without the columns that move nothing, or none: a sleeve
+    goes by few of a body's joints, and every column is gone through at every frame."""
+    columns = np.asarray(columns, dtype=np.float32)
+    used = np.flatnonzero(columns.any(0)) if len(values) else ()
+    return [(np.ascontiguousarray(columns[:, used]), [values[k] for k in used])] if len(used) else []

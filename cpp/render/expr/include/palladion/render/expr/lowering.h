@@ -50,7 +50,7 @@ enum class TapeOp : std::uint8_t {
   Const = 0,       // dst = f32 bits in a
   Leaf = 1,        // dst = leaves[leafBase + a] (Time and Read)
   Param = 2,       // dst = parameter a, tangent a seeded with 1
-  // 3 .. 33, 39 (Mod) and 40 (Sampled): the ExprOp with that id, operands in registers a, b, c.
+  // 3 .. 33, 39 (Mod), 40 (Sampled) and 44 (Random): the ExprOp with that id, operands in registers a, b, c.
   // Sampled: its argument in register a, its column's header (columns.h) at word b of the tape.
   LoopIndex = 34,  // dst = float(counter[a])
   LoopBegin = 36,  // counter[b] = 0; if a (trip count) is 0, jump to c
@@ -131,6 +131,7 @@ struct Lowered {
   std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
   std::vector<std::uint8_t> divided;       // per graph node: divided_again
   std::uint32_t max_depth = 0;             // deepest loop nesting
+  std::uint32_t textures = 0;              // it reads those below, by their place in a step (eval::kFetch); no old pre-pass has any
   ir::Hash structure;                      // the structure key
 
   /// The scope a value is read from inside `scope`: its own if evaluated there, else the top.
@@ -168,7 +169,8 @@ std::vector<std::uint8_t> divided_again(const Lowered& lowered);
 
 /// Whether its derivatives say more of the shape that is meant than the normals at a grid's corners. Not where it reads
 /// samples along the surface (Sampled, at a place that u or v changes): between two of them it goes straight, and its slope is
-/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other.
+/// that line's or a blend of the samples' own. One that reads them at a time alone is as any other. Nor where it reads a field
+/// from point to point, which is such a grid too, whose textures the evaluator of its points alone is given.
 bool slopes_are_meant(const Lowered& lowered);
 
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column

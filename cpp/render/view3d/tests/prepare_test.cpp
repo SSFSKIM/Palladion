@@ -1,6 +1,7 @@
 // CPU only: W-3d from the snapshot bridge, and analytical descriptions built at N1's boundary.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -16,6 +17,7 @@
 #include "palladion/ir/light_colour.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/stop_colours.h"
@@ -107,17 +109,31 @@ scene::View ortho() {
   return v;
 }
 
+// Cameras of both kinds, turned by 30 degrees about the axis and 40 about their own x, and away from the origin. One with a
+// margin has a lens that moves its picture.
+struct Looks {
+  bool perspective;
+  float scale;
+  uint32_t margin;
+};
+constexpr Looks kLooks[] = {{false, 1, 0}, {true, 1, 0}, {false, 2.5f, 16}, {true, 2.5f, 48}};
+scene::View looking(const Looks& by) {
+  auto view = ortho();
+  auto& c = view.steps[0];
+  c.view_from_world = {.866025404f, .383022222f, .321393805f, 0, -.5f, .663413948f, .556670399f, 0, 0, -.642787610f, .766044443f, 0, .3f, -.2f, -5, 1};
+  for (float& e : c.view_from_world) e /= by.scale;
+  c.view_from_world[15] = 1;
+  if (by.perspective) c.projection = schema::Projection::Perspective, c.vertical_fov = .7f;
+  if (by.margin) c.shift = {.125f, -.25f};
+  return view;
+}
+
 // A point that a kernel finds from a pixel and a depth (surfaces.slang) is one that the raster draws at that pixel.
 TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
-  for (const auto& [perspective, scale, margin] : {std::tuple{false, 1.f, 0u}, {true, 1.f, 0u}, {false, 2.5f, 16u}, {true, 2.5f, 48u}}) {
+  for (const auto& [perspective, scale, margin] : kLooks) {
     SCOPED_TRACE(::testing::Message() << (perspective ? "perspective" : "orthographic") << ", the camera's scale " << scale << ", margin " << margin);
-    auto view = ortho();
-    auto& c = view.steps[0];
-    // Turned by 30 degrees about its axis and 40 about its own x, and away from the origin.
-    c.view_from_world = {.866025404f, .383022222f, .321393805f, 0, -.5f, .663413948f, .556670399f, 0, 0, -.642787610f, .766044443f, 0, .3f, -.2f, -5, 1};
-    for (float& e : c.view_from_world) e /= scale;
-    c.view_from_world[15] = 1;
-    if (perspective) c.projection = schema::Projection::Perspective, c.vertical_fov = .7f;
+    const auto view = looking({perspective, scale, margin});
+    const auto& c = view.steps[0];
     scene::DescriptionBuilder b;
     b.view(view);
     b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
@@ -140,7 +156,78 @@ TEST(View3dPrepare, APixelsLineOfSightRunsThroughWhatIsDrawnThere) {
       EXPECT_NEAR(clip[2] / clip[3], perspective ? (9 / (depth / scale) - 1) / 8 : (9 - depth / scale) / 8, 1e-5);
     }
     EXPECT_NEAR(s.pixel, perspective ? 2 * std::tan(.35) / 100 : .03 * scale, 1e-6);
+    // The axis is seen an eighth of the picture's height to the right of its middle, and a quarter below it.
+    if (margin && perspective)
+      for (int r = 0; r < 2; ++r) {
+        float across = 0;
+        for (int a = 0; a < 3; ++a) across += c.view_from_world[4 * a + r] * (s.ahead[a] + s.across[a] * (112.5f + margin) + s.down[a] * (75.f + margin));
+        EXPECT_NEAR(across, 0, 1e-5);
+      }
   }
+}
+
+// A scale's colours are held once for all that it colours alike, beside the images, and a view without one has nothing of it.
+TEST(View3dPrepare, AScaleIsHeldOnceAndByItsStops) {
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {.5f, {0, 1, 0, 1}}, {1, {1, 1, 1, 1}}}, schema::Interpolation::Linear, false);
+  scene::Draw3 d;
+  d.model = {identity};
+  d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
+  d.color_by->scale = scene::ValueColor::Scale{false, false, {}, {-2, 2, 6}};
+  b.draw3(d);
+  d.color_by->value = schema::SurfaceValue::X;  // another number: the same colours
+  b.draw3(d);
+  d.color_by->scale->none = {1, 0, 1};
+  b.draw3(d);
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
+  const auto p = prepare_view(*desc, preset(), {});
+  ASSERT_EQ(p.images.size(), 3u);
+  EXPECT_NE(p.images[0].scale, 0u);
+  EXPECT_EQ(p.images[0].scale, p.images[1].scale);
+  EXPECT_NE(p.images[0].scale, p.images[2].scale);
+  EXPECT_EQ(p.record_count, 1 + 2 * 2 + 3u);  // six entries each, four to a record, and a record for what each draw has on it
+  for (uint32_t i = 0; i < 3; ++i) EXPECT_FALSE(p.list->flags[i] & kFlagColoured) << i;
+  const auto entry = [&](uint32_t e) { return std::span(p.records[p.images[0].scale + e / 4].mvp + 4 * (e % 4), 4); };
+  EXPECT_EQ(entry(0)[0], 3);
+  EXPECT_EQ(entry(4)[0], 2);
+  EXPECT_EQ(entry(4)[2], 1);
+}
+
+// What lies in the air is seen where a surface at its place is, a moved lens and a margin or not: the line of sight of that
+// pixel goes through its middle at its depth, and the pixel's tile asks for it.
+TEST(View3dPrepare, TheAirIsSeenWhereASurfaceThereIs) {
+  for (const Looks& by : kLooks)
+    for (const auto& [x, y, depth] : {std::array{3.f, 5.f, 2.f}, {190.f, 95.f, 7.f}, {31.5f, 77.25f, 3.f}}) {
+      SCOPED_TRACE(::testing::Message() << (by.perspective ? "perspective" : "orthographic") << ", margin " << by.margin << ", " << x << ", " << y);
+      const auto view = looking(by);
+      const SurfaceCamera s = surface_camera(view.steps[0], 200, 100, by.margin);
+      const AirPicture picture{s.width, s.height, by.margin};
+      scene::Density ball;
+      ball.covers = true, ball.color = {1, 1, 1}, ball.amount = 1;
+      scene::Pose pose;
+      pose.turn = {.01f, 0, 0, 0, 0, .01f, 0, 0, 0, 0, .01f, 0, 0, 0, 0, 1};
+      for (int a = 0; a < 3; ++a) pose.at[a] = s.origin[a] + s.ahead[a] * depth + (s.across[a] * x + s.down[a] * y) * (by.perspective ? depth : 1);
+      ball.pose = {pose};
+      scene::DescriptionBuilder b;
+      b.view(view), b.density(ball), b.overlay_step({});
+      const auto frame = b.finish();
+      std::vector<std::byte> bytes(air_bytes(*frame, picture));
+      put_air(*frame, picture, 0, 1, 0, 0, bytes);
+      abi::AirHead head;
+      abi::AirRow row;
+      std::memcpy(&head, bytes.data(), sizeof head), std::memcpy(&row, bytes.data() + sizeof head + sizeof(abi::AirLayer), sizeof row);
+      const float q[2] = {x * head.scale[0] + head.first[0], y * head.scale[1] + head.first[1]};
+      for (int a = 0; a < 3; ++a) {  // air.slang's airRun, in the ball's own radii
+        const float side = row.px[a] * q[0] + row.py[a] * q[1];
+        EXPECT_NEAR(row.p[a] + side + (depth - row.at) * (row.d[a] + side * row.inv), 0, 2e-2);
+      }
+      const auto tiles = air_tiles(*frame, picture, 0, {}).some;
+      EXPECT_NE(std::ranges::find(tiles, uint32_t(y) / 8 * ((s.width + 7) / 8) + uint32_t(x) / 8), tiles.end());
+      EXPECT_LT(tiles.size(), 40u);
+    }
 }
 
 // The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
@@ -575,14 +662,14 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_TRUE(none.images.empty());
   EXPECT_EQ(none.record_count, 1u);
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.record_count, 3u);  // six entries
+  EXPECT_EQ(p.record_count, 3u);  // four entries, and two
   EXPECT_EQ(p.images[0].draw, 0u);
   EXPECT_EQ(p.images[0].first, kImagesARecord);
   EXPECT_EQ(p.images[1].draw, 2u);
-  EXPECT_EQ(p.images[1].first, kImagesARecord + 4);
+  EXPECT_EQ(p.images[1].first, 2 * kImagesARecord);
   EXPECT_EQ(std::memcmp(&p.looks[1], &none.looks[1], sizeof(abi::Look)), 0);
-  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | p.images[0].first << (kFirstImageFrom - kImageKindsFrom));
-  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | p.images[1].first << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[0].meta[0] >> kImageKindsFrom, (1u << 0 | 1u << 2 | 1u << 3) | 1u << (kFirstImageFrom - kImageKindsFrom));
+  EXPECT_EQ(p.looks[2].meta[0] >> kImageKindsFrom, 1u << 1 | 2u << (kFirstImageFrom - kImageKindsFrom));
   // What is never opaque says so in the same word, and is not taken for a draw with an image.
   auto glass = d, pane = with({Color});
   for (auto* g : {&glass, &pane}) g->translucent = g->glass = true;
@@ -590,7 +677,7 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(q.looks[0].meta[0] >> kImageKindsFrom & 63u, 0u);
   EXPECT_EQ(q.looks[1].meta[0] >> kImageKindsFrom & 63u, 1u);
   for (const int k : {0, 1}) EXPECT_NE(q.looks[std::size_t(k)].meta[0] & kFlagGlass, 0u);
-  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first);
+  EXPECT_EQ(q.looks[1].meta[0] >> kFirstImageFrom, q.images.at(0).first / kImagesARecord);
   abi::SurfaceImage e[4];
   std::memcpy(e, reinterpret_cast<const std::byte*>(p.records.data()) + p.images[0].first * sizeof e[0], sizeof e);
   EXPECT_EQ(std::vector(e[1].u, e[1].u + 3), (std::vector<float>{1, 3, 5}));
@@ -599,6 +686,14 @@ TEST(View3dPrepare, ImagesOnSurfacesAreEntriesPastTheRecords) {
   EXPECT_EQ(e[2].bits, 0u);
   EXPECT_EQ(e[3].bits, 1u);
   EXPECT_EQ(e[3].strength, .5f);
+  // A kind for which the flags have no room is an entry like the others, before the lines, and the flags say that there is more.
+  auto glossy = with({Color, Cut, Specular}), alone = with({Specular});
+  glossy.lines = scene::SurfaceLines{5, 1, {1, 0, .5f, .25f}, .02f};
+  const auto g = of({glossy, alone});
+  ASSERT_EQ(g.images.size(), 2u);
+  EXPECT_EQ(g.images[1].first, g.images[0].first + 5);
+  EXPECT_EQ(g.looks[0].meta[0] & ~kFlagDisplay, kFlagMore | (1u << 0 | 1u << 5) << kImageKindsFrom | g.images[0].first / kImagesARecord << kFirstImageFrom);
+  EXPECT_EQ(g.looks[1].meta[0] & ~kFlagDisplay, kFlagMore | g.images[1].first / kImagesARecord << kFirstImageFrom);
 }
 
 // Films are blended into what is behind them, and go with it while the shutter is open.
@@ -738,9 +833,9 @@ TEST(View3dPrepare, LinesOnASurfaceAreAnEntryAfterItsImages) {
   for (const auto* o : {&d, &both, &none}) b.draw3(*o);
   const auto p = prepare_view(*b.finish(), preset(), {});
   ASSERT_EQ(p.images.size(), 2u);
-  EXPECT_EQ(p.images[1].first, p.images[0].first + 2);
-  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first << kFirstImageFrom);
-  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first << kFirstImageFrom);
+  EXPECT_EQ(p.images[1].first, p.images[0].first + kImagesARecord);
+  EXPECT_EQ(p.looks[0].meta[0], kFlagMore | p.images[0].first / kImagesARecord << kFirstImageFrom);
+  EXPECT_EQ(p.looks[1].meta[0], kFlagMore | 1u << kImageKindsFrom | p.images[1].first / kImagesARecord << kFirstImageFrom);
   EXPECT_EQ(p.looks[2].meta[0], 0u);
   for (const auto at : {p.images[0].first + 1, p.images[1].first + 2}) {
     abi::SurfaceLines l;

@@ -54,7 +54,7 @@ class Package {
  public:
   struct Kernel {
     std::shared_ptr<const expr::Lowered> lowered;
-    std::uint32_t structure = 0;  // its place in structures()
+    std::uint32_t structure = 0;  // its place in this package's structures(), which orders what is dispatched together
     std::uint64_t operations = 0;
     // Its constants and, from word `headers` on, the headers of the sampled functions it reads (expr/columns.h), whose samples
     // these are, one copy for all of the package's formulas.
@@ -109,8 +109,9 @@ struct FrameData {
   const eval::RowWork* find(const ir::Hash& rows) const;
 };
 
-/// What a frame's copies need worked out, each once, in the order of their draws.
+/// What a frame's copies and lines need worked out, each once, in the order of their draws; and what its copied draws alone do.
 std::vector<std::shared_ptr<const eval::RowWork>> works_of(const scene::Scene3& s);
+std::vector<std::shared_ptr<const eval::RowWork>> copies_works_of(const scene::Scene3& s);
 
 /// Declares the kind and its form. Throws std::logic_error when the registry refuses.
 void register_kind(graph::Registry& r);

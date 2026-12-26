@@ -43,7 +43,7 @@ enum PropertyId : ushort {
   StrokeColor = 9,    // 3: sRGB-encoded
   StrokeOpacity = 10, // 1
   StrokeWidth = 11,   // 1: frame units, applied after the transform
-  BaseColor = 12,     // 3: linear reflectance, sRGB primaries
+  BaseColor = 12,     // 3: linear reflectance, sRGB primaries. A Lines that states none reflects nothing
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
@@ -64,7 +64,8 @@ enum PropertyId : ushort {
                       // u range they are counted over, which is then not the surface's own.
   TrimEnd = 26,       // 1: the end of that range
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
-  MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
+                      // 28 was a Morph's progress: since the change of shape nothing has a property of that kind (LinearPath).
+                      // The ids after it keep their numbers, so no package without one changed.
   Geometry = 29,      // 0: a node's geometry; only a Warp clip writes it, and it has no base value
   Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
                       // integer k with 0 <= k <= the number of its alternates selects choice k; any
@@ -127,17 +128,17 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first at 0.
-                      // Unread where a field has none. Of a
-                      // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
-                      // clip's, its slot's own clock (table Footage)
+  SampleTime = 61,    // 1: of a Table, a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first
+                      // at 0. Unread where a table or a field has none. Of a Footage, the seconds along it, its first frame at 0; stated
+                      // nowhere, of one that is a generated clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
   // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
   Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
   BloomFrom = 65,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
   Halation = 66,      // 1: how much of the light above white comes back red through the film. Base 0
-  Contrast = 67,      // 1: a power of the light about ContrastAround. Base 1
+  Contrast = 67,      // 1: how steep the picture is about ContrastAround. Below 1 a power of the light about it. Above 1, of each channel's sRGB
+                      // code as a share t of the brightest code, t / (1 - t) goes to this power, times what leaves ContrastAround. Base 1
   ContrastAround = 68, // 1: the light that keeps its place under it, over 0. Base 0.18
   Saturation = 69,    // 1: base 1
   TintDarks = 70,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
@@ -162,6 +163,20 @@ enum PropertyId : ushort {
                       // moves with u) towards the way across it. Base 0
   Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
   SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  CutColor = 86,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
+                      // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
+  LightShadowed = 87,  // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
+  PlaneTurn = 88,     // 4: a quaternion, as Rotation's: how the plane of an entry on one (WorldLayer.plane) is turned about its
+                      // anchor, from the card that faces the layout's camera there, in that camera's axes: x right, y up,
+                      // z back towards the eye. Base 0, 0, 0, 1
+  Glare = 89,         // 1: the veil that light far above white lays over the picture, by the angle from it: 1 is an eye's. Base 0
+  Vignette = 90,      // 1: how much darker the picture is towards its corners: light is multiplied by 1 - Vignette s, no less than 0,
+                      // s = t t (3 - 2 t) of t = (q - 0.35) / 1.55 held to [0, 1], q = (x/w)^2 + (y/h)^2 for half the frame's sides w and h. Base 0
+  MotionBlur = 91,    // 1: the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What
+                      // it sends is still the whole shutter's: only the way is shorter. Base 1; held between 0 and 1.
+  ScaleRange = 92,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
+  Age = 93,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
+                      // CloudOf says it, 2, and above, gone. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -191,6 +206,8 @@ enum ReadChannel : ubyte {
   /// Where the node is seen: components 0-5 its map from the layout's coordinates (Node.world) to the frame's, as
   /// Affine2d's; 6 how far ahead of the eye it stands, at its anchor. Of a node without entries, those of the nearest
   /// node above it that has some; without one it is plain flat. What is flat or fixed stands on the frame's own plane.
+  /// Components 7 to 9 are the map's third row, for x, for y and alone, over which 0-5 are its first two: 0, 0, 1 but for
+  /// what is on a plane (WorldLayer.plane), where it gives times how far ahead of the eye a place is.
   /// By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
   /// the view group, WorldChoice and Distance, and neither focus nor aperture.
   Seen = 4,
@@ -201,7 +218,8 @@ enum ReadChannel : ubyte {
   /// the part's units, of an uneven one the third in those of its area's square root.
   ///
   /// Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera
-  /// has gone since. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
+  /// has gone since. For a part on a plane of its own (WorldLayer.plane) in plan, the axes are the plane's, turned as it is
+  /// turned then, and the third its normal; one drawn as seen has those of a card that faces its layout's camera at its anchor. Two that are both flat, or both fixed, lie on one plane. Of any other two, each is taken as it
   /// lies in its own layout's coordinates, as if both lay flat on one plane, and no Distance counts: where the author
   /// saw them, a layer being laid down where its layout has it. For something fixed, whose coordinates are the frame's,
   /// that is its place on the screen only while the view group is at rest; by the part's Seen, its map from the layout
@@ -209,6 +227,10 @@ enum ReadChannel : ubyte {
   /// is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
   /// size.
   PlaceIn = 5,
+  /// Number `component` of a Rig's program (RigProgram.outputs, Rig.readings): a bone's place, turn and size in the figure's own space,
+  /// for a node that a hand holds or that stands at the eyes. It waits for the inputs of the rig that reach that number, and
+  /// for no other: who looks at the letter in her hand makes no circle. No frame.
+  RigNumber = 6,
 }
 
 /// An entry of Composition.reads, which a Read leaf names by its index.
@@ -232,8 +254,15 @@ table Read {
   /// nothing at or above `frame`. A captured read takes that product at the clip's
   /// start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
   /// validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
-  /// an ancestor of it. Of a PlaceIn read it is the part, any node.
+  /// an ancestor of it. Of a PlaceIn read it is the part, any node. Of a Seen read it is a Footage with a view, whose
+  /// camera and frame it then goes through, for a place in that view's picture; the scene's own by default.
   frame:uint = 4294967295 (id: 5);
+  /// (Since the change of shape) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
+  /// with, whatever it holds: that drawing's outline and the warps that began on it, untrimmed and undashed, of this node
+  /// alone and none of its descendants. Such a read follows nothing of the node's Choice, nor of its other drawings, so an
+  /// outline may be captured, or mixed, from the box of another drawing of its own node. 0xFFFFFFFF (the default): what the
+  /// node and its descendants draw. Refused (PACKAGE_INVALID) on another channel and where the node has no such drawing.
+  drawing:uint = 4294967295 (id: 6);
 }
 
 // ---------------------------------------------------------------- node kinds
@@ -292,20 +321,55 @@ enum MorphRule : ubyte {
   Topology = 1,  // the topology-aware rule, no self-intersection pop (opt-in)
 }
 
-/// A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
-/// interval `interval`, taken before activation (C3 AD7), to node `target`'s
-/// evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
-/// Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-/// `path_arc` radians) and style (in encoded sRGB). That style is the base value of
-/// this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
-/// AD15): its own clips of those five apply over it, and each starts at or after the
-/// interval's end.
-table Morph {
-  source:uint (id: 0);
-  target:uint (id: 1);
+/// An outline a change of shape goes from or to (OutlineCapture): what node `node` draws, in its own coordinates, its
+/// warps, dash and trim applied (but for the node that draws the LinearPath, whose trim goes on cutting what it draws, so
+/// its own end is taken untrimmed, and undashed where the LinearPath's drawing is dashed), at the start of the capture's
+/// interval as the instant's steps leave it (C3 AD7), or with `at_end` in the left limit of its end. `choice` is the
+/// drawing taken, by the number the node's Choice picks it with, whatever it holds then (the warps of that drawing with
+/// it); without it, the one it picks then. A Glyph's items are outlines like any other. With `point`, one curve of no
+/// length at the middle of the anchor box of the node and all it holds, or at the origin of the scene (of the view group
+/// under it) where `node` is 0xFFFFFFFF, which only `point` may be. A drawing that is empty is such a point: at its node's
+/// own origin where its Choice picks nothing, and of an outline without a point at the scene's.
+///
+/// `move`: two outputs in the scene's coordinates (the view group's under it, the card's plane on a card), read at the
+/// interval's start as its steps leave it, which the end's points come less, since the way of the node that draws them
+/// adds it back. Absent: none.
+table OutlineEnd {
+  node:uint = 4294967295 (id: 0);
+  choice:uint = 4294967295 (id: 1);
+  at_end:bool (id: 2);
+  point:bool (id: 3);
+  move:ExprRef (id: 4);
+}
+
+/// Two outlines paired by the build (C3's change of shape), which a LinearPath mixes: `source` and `target`, aligned by
+/// `rule` by the curves their authors drew (PathVerbs.pieces), in the coordinates of the node that draws the LinearPath.
+/// An end's points go through inverse(W) (V q - move), W and V the plane parts of the transforms of that node and of the
+/// end's at the interval's start, both in the scene (in the view group, under it; on a card, in its plane), so that they
+/// lie where they lay; where V is W, bit for bit, and nothing moves, as they are. For an end that is that node's own V is
+/// W, whatever W is: without a `move` it keeps its points to the last bit.
+///
+/// `place`: the node whose transform is W, where given, in place of the one that draws the LinearPath: one that stands
+/// where that one stood when the change was called for, before what the same instant's later steps make of it. It is in
+/// the same coordinates (in the view group, under it, or on the same card). A Glyph's outlines, and a Glyph as `place`,
+/// stand in the place of the Glyph's own item.
+///
+/// Layers (Node.world): an end is taken where the layout has it, and the outline is seen as the node that draws it is. A
+/// target that is plain flat at the interval's start so lends its shape to the layer it is drawn in. Every other end, and
+/// `place`, is seen there as that node is, by one layer or by two that stand alike, and a target with a layer at the
+/// interval's end too, or the build refuses it (MORPH_ENDPOINT); but for what no instant shows, whose Visible is a constant
+/// 0 or that stands under such a node, which has its place in the layout alone, as an end and as what draws the outline.
+///
+/// The matrix has 4 columns: x and y of the source, x and y of the target. With `turned`, 4 more: the same after a quarter
+/// turn, counterclockwise in the scene, inverse(W) J W. So the values (1 - a, 0), (0, 1 - a), (a, 0), (0, a) are the
+/// straight way at progress a, and those of two complex numbers with the sum 1 an arc.
+table OutlineCapture {
+  source:OutlineEnd (id: 0);
+  target:OutlineEnd (id: 1);
   interval:uint (id: 2);
-  path_arc:double (id: 3);
-  rule:MorphRule (id: 4);
+  rule:MorphRule (id: 3);
+  turned:bool (id: 4);
+  place:uint = 4294967295 (id: 5);
 }
 
 /// What a LatticeLines node draws of its lattice (C3 V7).
@@ -381,7 +445,7 @@ enum LatticePart : ubyte {
 ///
 /// Refused: a node that is not screen content or lies on an in-world card; a node
 /// outside the view group when one is marked; a ratio below 2; TrimStart or
-/// TrimEnd off their defaults, a Dash, a clip on Geometry, and a Morph that names the node.
+/// TrimEnd off their defaults, a Dash, a clip on Geometry, and an OutlineEnd that names the node.
 table LatticeLines {
   /// Where the plane's axes cross, in the node's local units: line 0 of each family
   /// passes through it.
@@ -451,7 +515,7 @@ struct PathAlt {
 /// Refused at load (PACKAGE_INVALID): an alternate whose PathData has no points; a
 /// non-finite value in an alternate's points or in its `place`; on the Path2D, a `dash`,
 /// a non-default `trim_mode`, or a TrimStart, TrimEnd, DashOffset or Geometry track (a
-/// path operation or a warp on a slot); a Morph whose source or target is such a node;
+/// path operation or a warp on a slot); an OutlineEnd that names such a node;
 /// on such a node's Choice property, a base value that is not a Constant integer k with
 /// 0 <= k <= the number of alternates (an expression is refused, even one that folds), a
 /// clip that is not a StepClip, or a StepClip
@@ -481,9 +545,39 @@ table LinearTerm {
 /// the snapshot's inline path, made once when no value varies, a point that is not finite no error, trims, dashes and
 /// warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
 /// whose values are not two per column; a path with points and no term.
+///
+/// With `captured` (since the change of shape) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
+/// one term has no `data`. Such a path stands only as an alternate of a PathSwitch or among a Glyph's outlines.
 table LinearPath {
   verbs:ResourceRef (id: 0);
   terms:[LinearTerm] (id: 1);
+  captured:OutlineCapture (id: 2);
+}
+
+/// An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
+/// PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
+/// first). Its outputs are x and y in local units, and with a third the stroke's width there, as a share of StrokeWidth
+/// from 0 to 1 (PathData.widths; clamped, NaN as 0). So a drawing is laid along a curve or on a surface that moves, or a thousand
+/// points turn as one, for one formula and their numbers.
+///
+/// A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
+/// do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
+/// live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
+/// two or three outputs not given, a Param past the columns, more than 256 columns, another number of rows than the verbs
+/// consume points.
+///
+/// `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
+/// out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
+/// one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
+/// Beside it the verbs are MoveTo, LineTo and Close, in one piece each, and a trim or a dash goes by length (TrimMode
+/// ArcLength; a dash with a pattern or of equal lengths), since the points it would count come and go; anything else is
+/// refused. It is worked out at each instant as `map` is: who writes it lets it read what holds for whole frames (a
+/// StepClip under SampleMode Hold), and the outline has the same points at every step of a frame's shutter.
+table MappedPath {
+  verbs:ResourceRef (id: 0);
+  data:ResourceRef (id: 1);
+  map:ExprRef (id: 2);
+  keep:ExprRef (id: 3);
 }
 
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant
@@ -496,27 +590,40 @@ table LinearPath {
 /// Choice holds for whole frames, so that a frame's shutter steps show one drawing. Its base is a Constant, its clips are
 /// zero-length Tweens to a value (an instant's write) and StepClips; a write whose value is an expression stands where a
 /// StepClip starts, and gives its sample 0. Refused at load (PACKAGE_INVALID): any other clip there; a constant, or a
-/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is a Morph,
-/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in; a Geometry
-/// track on a node whose Choice has a track (a warp takes the points at its clip's start, which are one alternate's); a
-/// Morph whose source or target is such a node with a tracked Choice.
+/// StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is
+/// LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in.
+///
+/// A warp belongs to the drawing it began on (since the change of shape): it stands while Choice keeps the value it had at the warp's
+/// start, and another choice draws its own outline, unwarped until a warp begins on it.
 table PathSwitch {
   alternates:[PathAlternate] (id: 0);
 }
 
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
-/// is an appended member, and what a path is does not change.
+/// is an appended member, and what a path is does not change. 5 was Morph, until the change of shape.
 union PathSource {
-  PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail, PathChoice, LinearPath, PathSwitch
+  PathResource = 1, ParametricCurve = 2, SampledCurve = 3, ExprPath = 4, LatticeLines = 6, StepTrail = 7, PathChoice = 8,
+  LinearPath = 9, PathSwitch = 10, MappedPath = 11
 }
 
-/// An alternate of a PathSwitch. What it has of the rest is in place of the Path2D's own while it is chosen; absent, the
-/// Path2D's counts.
+/// How an outline is drawn, apart from its colours and width.
+table PathLook {
+  fill_rule:FillRule (id: 0);
+  join:LineJoin (id: 1);
+  cap:LineCap (id: 2);
+  miter_limit:double = 4.0 (id: 3);
+  dash:Dash (id: 4);
+}
+
+/// An alternate of a PathSwitch, or one of a Glyph's outlines. What it has of the rest is in place of the node's own
+/// while it is drawn; absent, the node's counts. `look` stands in the place of the node's own fill rule, join, cap, miter
+/// limit and dash, a dash it does not state included. A Glyph's outline has only a source and a look.
 table PathAlternate {
   source:PathSource (id: 1);
   rest:uint = 4294967295 (id: 2);
   fill_paint:PaintUse (id: 3);
   stroke_paint:PaintUse (id: 4);
+  look:PathLook (id: 5);
 }
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -525,7 +632,7 @@ table PathAlternate {
 /// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
-  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments). Where the
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a LinearPath, a SampledCurve's segments). Where the
   /// source's PathVerbs says how many pieces each curve was cut into, the curves counted are the ones before the cut.
   ///
   /// (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
@@ -615,6 +722,28 @@ table LinearGradient {
   interpolation:Interpolation (id: 2);
   premultiplied:bool (id: 3);  // interpolate colours multiplied by their alpha
   grain:PaintUse (id: 4);
+}
+
+/// How far a number lies along a ColorScale: evenly between the ends of its range, or by its ratio to them.
+enum ScaleSpacing : ubyte { Even = 0, Ratio = 1 }
+
+/// One colour for one number, for everything that names it: a definition, as a gradient is. The colour of a value v is its
+/// StopList's at the place
+///   t = (v - low) / (high - low),   with Ratio log(v / low) / log(high / low),
+/// low and high its ScaleRange, held between 0 and 1; 1/2 where the range has no width. Where two stops lie at one place
+/// the number there, low + t (high - low) or low (high / low)^t in 64 bits brought to 32, is told from v in 32 bits, and has
+/// the colour on the side of the greater ones: the second's, or in a range that falls the first's.
+/// There is no t where v is no number or one larger than 1e30, where the range has such an end, and with Ratio where the two
+/// ends, or v and they, lie on two sides of 0 or an end is 0; a v of 0 lies beyond the end that is nearer to it. The colour
+/// is then the scale's own FillColor with its own Opacity, 0 or 1: with 0 there is no colour, and what has no other is not
+/// drawn there. ScaleRange alone may move: the stops and the scale's own colour are constants, and refused otherwise.
+///
+/// Who has one value reads it by a ScaleColor leaf (expr.fbs). Who mixes between places, a surface (ColorBy.scale), mixes the
+/// numbers and names the scale, since the way from one colour to another leads through colours that aren't on it.
+table ColorScale {
+  stops:uint = 4294967295 (id: 0);  // a StopList, its own or another's
+  interpolation:Interpolation = OkLab (id: 1);
+  spacing:ScaleSpacing (id: 2);
 }
 
 /// Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
@@ -776,7 +905,32 @@ table FormLamp {
 /// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
 ///   strength E^power (b + sheen s),
 /// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
-/// alpha.
+/// alpha. After the last light, and not before, each channel is held to the alpha.
+///
+/// The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
+/// `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+/// ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
+///   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
+/// as the mean over the pixel, w = shadow_softness, 0 for a hard edge, and in the first two factors `shadow_spread` times
+/// |A - P| across the picture's plane more, so that an edge is the softer the farther it lies from what throws it. `way`, a length of the form's across the picture's
+/// plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
+/// `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
+/// that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
+/// marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
+/// its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
+/// leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
+///
+/// `torn` above 0 lets the strokes say where every border runs: each lies on one side of it or, nearly so, on the other, and
+/// goes over once, at a light of its own. stroke_share + torn (1 - stroke_share) then stands for stroke_share, and with
+/// w = 1 - 0.9 torn and h the stroke's hairs less 1/2, a light's t is, in place of what `grain` makes of it,
+///   (t + grain h max(1 - 4 t^2, 0)) / w,
+/// and what the casters take together, T, counts as
+///   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
+/// A how much of them is there: with s what a capsule would take if its caster were all there and a how much of it is, the
+/// sum of a^2 s over that of a s, no less than T, and 1 where nothing is taken. The strokes are then read at
+/// every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
+/// mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
+/// read once a pixel there, smoothed.)
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 /// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
@@ -791,6 +945,30 @@ table FormPaint {
   /// rest only where this one is too.
   base:PaintUse (id: 4);
   shade_sheen:double (id: 5);
+  casters:[FormCaster] (id: 6);
+  shadow_reach:double (id: 7);
+  shadow_softness:double (id: 8);
+  shadow_lift:double (id: 9);
+  shadow_spread:double (id: 10);
+  torn:double (id: 11);  // 0 to 1
+  ground:uint = 4294967295 (id: 12);  // a Form as `form` is, over the same places: what a caster that `lies` lies on; none: `form`
+}
+
+/// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
+/// where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
+/// user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
+/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
+/// as a lamp may.
+/// One that `lies` goes over what it shades wherever it is moved: its marks' heights count from the ground there, the highest
+/// that FormPaint.ground stands within a mark's radius of it, 0 where it is lower or none. Each capsule is lifted at both its
+/// marks by as much more as the ground stands over the line between its heights at the two, so that one that lies on the rim at
+/// both ends does not go through the middle.
+table FormCaster {
+  node:uint = 4294967295 (id: 0);  // a node of 2D
+  form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
+  raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
+  filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path
+  lies:bool (id: 4);
 }
 
 /// A light of the FormPaint it lies under.
@@ -821,6 +999,10 @@ enum ShaderPoint : ubyte {
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
   PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
+  Paint = 5,            // IPaint: the colour of each point of a path's fill or stroke, which uses it as it does a gradient
+                        // (PaintUse). It is told the point in its own space, which PaintUse.place takes to the user's
+                        // coordinates (its unit is User), and in the user's box as PaintUnit.Box has it, and never where
+                        // on the screen it is. Not in what a SoftPicture shows, or on an in-world card
   AlongRay = 6,         // IAlongRay: what a line of sight meets of something in space, light and cover (Density.shader)
 }
 
@@ -837,7 +1019,8 @@ enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
 
 /// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
 /// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
-/// stands at too, `node` being the Footage.
+/// stands at too, `node` being the Footage; and a Tex2D a table: a constant column of a SampledField with two axes, each of
+/// whose places is a texel that holds its numbers as they are.
 /// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 table ShaderTexture {
   field:string (id: 0);
@@ -882,8 +1065,10 @@ table Shader {
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
 /// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
-/// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
-/// not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+/// `size` numbers, 1 to 4, which is how many the field's type has. An array of 2 to 4 numbers, `float x[3]`, may be given
+/// whole by its element 0, as a float3 is: a script writes both as three numbers, and only the type knows which it is. An
+/// integer takes the nearest, a bool whether it is not 0. A field marked as a colour takes the sRGB-encoded values, as every
+/// colour of a package but a material's is.
 table ShaderValue {
   field:string (id: 0);
   element:uint (id: 1);
@@ -894,7 +1079,7 @@ table ShaderValue {
 enum PaintUnit : ubyte {
   User = 0,  // the user's local coordinates
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
-             // instant, morphed and warped but not trimmed or dashed, without its stroke. For a gradient a side of
+             // instant, warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
   Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
              // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
@@ -1151,7 +1336,38 @@ table SampledMesh {
                                 // by it light that falls through its images asks their smaller copies; 0: not told
 }
 
-union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }
+/// A figure's rig: what moves its bones and its skins, as steps over numbers. A definition, as a Table is: it draws nothing.
+/// Its place in the tree is where the figure stands: a surface that it bends (SkinnedMesh), and a node that takes a bone's
+/// place from it (ReadChannel.RigNumber), have the same parent.
+///
+/// The inputs are the only way in. No step reads the time, a node, a column or a field, and a program with one that does is
+/// refused: so what a bone waits for, what a frame's hash holds and what many figures share follow from the inputs alone.
+/// Below a Copies, `values` may read the copy's row, a phase or a height of its own; until the engine works that out it is
+/// refused by name.
+table Rig {
+  program:ResourceRef (id: 0);  // a RigProgram
+  inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
+  values:ExprRef (id: 2);       // an output for each of them; absent where none is told
+  readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+}
+/// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
+table RigReading {
+  name:string (id: 0);          // unique in its rig
+  count:uint (id: 1);
+  waits:[uint] (id: 2);         // the inputs that reach them, by their place in Rig.inputs, ascending: the program's steps say the same
+}
+
+/// A mesh that a rig bends. Its points are in the surface's own space, as the rig gives them: beside the rig it stands where the
+/// figure stands, and anywhere else it is the same pose at another place, a statue of it.
+table SkinnedMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh of the points that the skin's stages leave; absent where the last of them divides faces
+  skin:ResourceRef (id: 1);     // a SkinData
+  rig:uint = 4294967295 (id: 2);  // the Rig
+  part:uint (id: 3);            // RigProgram.parts': which of them bends it
+  slot:uint (id: 4);            // SkinDivide.slots': which of them this is; else 0
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh, SkinnedMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1163,13 +1379,16 @@ table ColorBy {
   value:SurfaceValue (id: 0);
   formula:uint = 4294967295 (id: 1);  // SurfaceValue.Formula of a ParametricSurface: a node of the scene's graph, of
                                       // Param 0 = u and Param 1 = v; else 0xFFFFFFFF
-  palette:[PaletteStop] (id: 2);      // one at least
+  palette:[PaletteStop] (id: 2);      // one at least; none beside a scale
   interpolation:Interpolation = OkLab (id: 3);
   /// The build finds the range (Baked.color_ranges), and low and high hold zero.
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
   of:uint (id: 7);                    // of Vertex on a SampledMesh, which of its values; else 0
+  /// A ColorScale in place of a palette, an interpolation and a range of its own, which are then none, OkLab and 0. Where the
+  /// number is none the scale's own colour lies over BaseColor by its opacity, so there is never a hole.
+  scale:uint = 4294967295 (id: 8);
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1227,19 +1446,45 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+  /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+  body:bool (id: 12);
+  /// Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+  /// polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+  /// together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+  /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
+  /// faces look as that one says, by its own BaseColor.
+  body_with:uint = 4294967295 (id: 13);
   /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
   /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
   /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
   /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
-  closed:bool (id: 12);
+  closed:bool (id: 14);
   /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
   /// lowest corner and then its highest. None: the box round the surface itself.
-  closed_box:[double] (id: 13);
+  closed_box:[double] (id: 15);
   /// Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
   /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
   /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
-  bend:ExprRef (id: 14);
+  bend:ExprRef (id: 16);
 }
+
+/// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+/// place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+/// to nothing, takes nothing away.
+///
+/// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+/// the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
+/// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape at that instant, times its
+/// transform's determinant at the frame; of equal ones the later in the paint order.
+enum CutterShape : ubyte {
+  HalfSpace = 0,  // z > 0
+  Box = 1,        // |x|, |y|, |z| < 1/2
+  Ball = 2,       // |p| < 1/2
+  Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
+}
+table Cutter { shape:CutterShape (id: 0); }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -1263,11 +1508,11 @@ table Tracker {
 /// 0's placement. Every item of the request is named exactly once over its glyph
 /// nodes, as a node's own key or as one alternate. A box read of the node is over the
 /// chosen item at the instant read; at the empty choice the node contributes nothing
-/// to a box. A Morph endpoint that is this node takes the item chosen at the
-/// endpoint's instant (the Morph's start for `source`, its end for `target`), and
-/// an endpoint at the empty choice is an empty path at choice 0's placement, so the
-/// Morph grows from or shrinks to that point. With no alternates the node draws its own
-/// item.
+/// to a box. With no alternates the node draws its own item.
+///
+/// `outlines` (since the change of shape): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
+/// alternate, in the coordinates choice 0's outline has: at choice 0's placement, before its item's linear part. The
+/// refusals of a PathSwitch's alternates are theirs.
 table Glyph {
   source_start:uint (id: 0);
   source_end:uint (id: 1);
@@ -1277,6 +1522,7 @@ table Glyph {
   /// Proportion counts curves of the chosen outline. ArcLength measures distance
   /// along that outline in its own coordinates, as for a PathResource (see TrimMode).
   trim_mode:TrimMode (id: 5);
+  outlines:[PathAlternate] (id: 6);
 }
 
 /// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
@@ -1285,33 +1531,34 @@ table Glyph {
 struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
-/// Camera node in node order.
+/// Camera node in node order, unless Composition.camera names it.
 table Camera {
   projection:Projection (id: 0);
   /// How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
   /// it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
   frame_distance:double = 20 (id: 1);
+  /// Of a camera that may come near straight above or below what it looks at.
+  upright:Upright (id: 2);
 }
 
-/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
-/// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
-struct SkyCap { direction:Vec3; half_angle:double; level:double; }
-
-/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
-/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
-/// under the root of all; it holds nothing (FINISH_INVALID).
+/// Which way is up in the picture of a camera near straight above or below what it looks at, which the build finds (cpp/eval
+/// upright.h) from how the camera goes: the Trackers `azimuth`, `elevation`, `roll` (what its author rolls it by, if
+/// anything), `home` (the azimuth its author stated last) and `said` (1 while its angles are the author's own, else 0).
 ///
-/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
-/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
-/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
-table FrameFinish {
-  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
-  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
-  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
-  /// Stands.Fixed, and it is not named here.
-  over:[uint] (id: 0);
+/// `table` is a SampledFunction of three components over the film's seconds: the cosine and the sine of the azimuth by which
+/// the picture stands, and whether it does so (1) or stands by the camera's own (0). The Tracker `lean` holds the roll that
+/// follows by an expression that reads it, and the camera's Rotation takes that. In the wire form `table` is a stand-in, equal
+/// to no other table of the scene's. The build puts its own in the place of that wherever it is read, and sets `made`; until
+/// then `lean` counts as not baked yet.
+table Upright {
+  azimuth:uint (id: 0);
+  elevation:uint (id: 1);
+  home:uint (id: 2);
+  said:uint (id: 3);
+  lean:uint (id: 4);
+  table:ResourceRef (id: 5);
+  made:bool (id: 6);
+  roll:uint = 4294967295 (id: 7);
 }
 
 /// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
@@ -1319,6 +1566,27 @@ table FrameFinish {
 table Things {
   only:[uint] (id: 0);
   but:[uint] (id: 1);
+}
+
+/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
+/// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
+struct SkyCap { direction:Vec3; half_angle:double; level:double; }
+
+/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
+/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+/// under the root of all; it holds nothing (FINISH_INVALID).
+///
+/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+/// drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
+/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+table FrameFinish {
+  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+  /// Stands.Fixed, and it is not named here.
+  over:[uint] (id: 0);
 }
 
 /// A field of another kind than the light's holds its default.
@@ -1378,13 +1646,54 @@ table Light {
 /// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 /// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 /// shader lets through.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Shader = 6 }
+/// Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
+/// itself, but casts no shadow yet. CloudOf says what it is made of.
+/// Point: a point of light, a star or a far lamp. It is
+/// drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+/// how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+/// it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+/// piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+/// the Point is nothing; in any other the drawing is.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Point = 7 }
+
+/// What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
+/// surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
+/// heap, a tower or a plume is like is the author's to say, by where the balls are. A row whose radius isn't above 0 is none.
+/// The columns are its table's, 0xFFFFFFFF for none, each a Number 1 wide unless another is named.
+table CloudOf {
+  table:uint (id: 0);                 // the node, of up to 65,536 rows
+  place:uint = 4294967295 (id: 1);    // a Place 3 wide, which it has
+  radius:uint = 4294967295 (id: 2);   // which it has
+  flat:uint = 4294967295 (id: 3);     // how high a ball is, of how wide; none: 1
+  heads:uint = 4294967295 (id: 4);    // how high the heads on it stand, of as high as they may; none: 1
+  torn:uint = 4294967295 (id: 5);     // 0: round heads, which grow; 1: rags, which dry out; none: 0
+  thin:uint = 4294967295 (id: 6);     // how much of its mist is there, 0 to 1; none: 1
+  streaks:uint = 4294967295 (id: 7);  // 1: drawn out along the wind, as ice is; none: 0
+  /// A Number 3 wide: how far what is there has come, whose heads come with it. None: of a Sampled place, from where the
+  /// row was first; of another, nothing has.
+  came:uint = 4294967295 (id: 8);
+  /// A Number 4 wide: the ages at which a ball is born, is full grown, begins to fray away and is gone; the first below 1, the
+  /// third 1 at least. It is as its row says at the age 1. None: it is so at every age.
+  life:uint = 4294967295 (id: 9);
+  rises:uint = 4294967295 (id: 10);   // a Number 3 wide: how far a ball has come by the age 1; none: 0
+  spreads:uint = 4294967295 (id: 11); // a Number 3 wide: from what it comes with to it, which is as much shorter as it is smaller; none: 0
+  drawn:uint = 4294967295 (id: 12);   // how much of what that comes farther after the age 1 it does itself, 0 to 1; none: 1
+  heads_wide:double (id: 13);         // how wide the largest heads are; 0: none: soft balls that fill each other up, without a surface
+  edge:double (id: 14);               // over what depth below its surface it comes to its whole thickness
+  thick:double = 1 (id: 15);          // the optical depth of a unit of it where it is thickest, at the Strength 1
+  ragged:double (id: 16);             // how much of what has stopped growing is torn, 0 to 1
+  base:bool (id: 17);                 // all of it ends at z = 0, flat
+  wind:double (id: 18);               // where the wind blows to: radians about the node's local +Z, from +X
+  seed:Vec3 (id: 19);                 // which place of the noise, each 0 to 1
+}
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
-/// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+/// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+/// one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-/// It casts no shadow, nothing casts one on it, and no 2D content is under it.
+/// It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 table Density {
   kind:DensityKind (id: 0);
   covers:bool (id: 1);     // a mist; a Haze always
@@ -1393,9 +1702,10 @@ table Density {
   /// Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
   /// then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
   shader:uint = 4294967295 (id: 4);
-  low:Vec3 (id: 5);
+  low:Vec3 (id: 5);  // of a Cloud too: where all of it ever is; neither: the engine finds that, of rows by a formula anew for each frame
   high:Vec3 (id: 6);
-  detail:double = 1 (id: 7);
+  detail:double = 1 (id: 7);  // of a Cloud too
+  cloud:CloudOf (id: 8);      // of a Cloud, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1410,7 +1720,13 @@ enum ColumnKind : ubyte {
                // alphas are mixed and divided by the mixed alpha, and where that is 0 it is x's colour
   Whole = 5,   // width 1 to 4: x. Which of several shapes, whether it is shown, a category
 }
-enum ColumnSource : ubyte { Constant = 0, Sampled = 1, Formula = 2 }
+enum ColumnSource : ubyte {
+  Constant = 0,
+  Sampled = 1,
+  Formula = 2,
+  Made = 3,    // of a SampledField: the texture that a DataTexel Shader makes, texel (i, j) the place (i, j), once for each
+               // instant at which the field is read
+}
 
 /// A value of each row of a Table.
 table Column {
@@ -1426,6 +1742,11 @@ table Column {
   /// then the cubic Hermite through the two values with these slopes (a Turn's is (velocity, 0) q / 2, y's with the sign that
   /// y was given, and the result is divided by its length).
   rate:uint = 4294967295 (id: 6);
+  /// Made: the node of the Shader whose texture it is, as wide and as high as the grid has places along its one or two axes,
+  /// a component for each of the column's `width`.
+  maker:uint = 4294967295 (id: 7);
+  least:[double] (id: 8);         // Made: what each component lies between. A made value is held to it, since the bound of
+  greatest:[double] (id: 9);      // what is drawn from the field rests on it
 }
 
 /// Samples of a Table's Sampled columns that follow one another and have the same rows. The entries of a Table go on
@@ -1441,7 +1762,7 @@ table TableSamples {
 /// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 /// Several users may name one, and each says what the columns are to it.
 ///
-/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 /// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 /// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 table Table {
@@ -1450,7 +1771,6 @@ table Table {
   columns:[Column] (id: 2);
   samples:[TableSamples] (id: 3); // with a Sampled column one at least
   sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
-  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
 }
 
 /// One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the
@@ -1472,7 +1792,7 @@ table FieldAxis {
 /// sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 table SampledField {
   axes:[FieldAxis] (id: 0);       // 1 to 3; along the first the values follow one another
-  columns:[Column] (id: 1);       // Constant or Sampled; Number, Color, Light or Whole
+  columns:[Column] (id: 1);       // Constant, Sampled or, with one or two axes, Made; Number, Color, Light or Whole
   samples:[TableSamples] (id: 2); // every place in each. Where they lie along time is the node's SampleTime
   sample_step:long (id: 3);       // a Table's
   /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second
@@ -1481,9 +1801,10 @@ table SampledField {
 }
 
 /// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
-/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column.
+/// 0xFFFFFFFF its author's number, of any column. What a Field leaf reads: a component of a SampledField's column. What a
+/// ScaleColor leaf reads: of a ColorScale, whose column is 0, components 0 to 2 the colour and 3 its opacity.
 table ColumnRead {
-  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField
+  table:uint (id: 0);             // the node, a Table; of a Field leaf a SampledField, of a ScaleColor leaf a ColorScale
   column:uint (id: 1);
   component:uint (id: 2);
 }
@@ -1504,6 +1825,55 @@ table Copies {
   which:uint = 4294967295 (id: 5);
 }
 
+enum LineWidth : ubyte {
+  Frame = 0,  // units of the frame, as every stroke's: as wide on the screen wherever the line stands
+  Space = 1,  // units of the node's own space, across: a round thread of that thickness
+}
+
+/// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
+/// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
+/// close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+/// all its shutter steps. Between two rows a width runs evenly, and a colour as its
+/// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
+/// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
+/// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
+/// others pass behind and before takes several rows. Where the two touch in space, as lines of one plane
+/// do, the later in the scene lies over the earlier; of one node, the later row.
+///
+/// DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
+/// light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
+/// TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+table Lines {
+  table:uint (id: 0);               // the node; the columns below are its own, 0xFFFFFFFF for none
+  place:uint (id: 1);               // a Place 3 wide, in this node's space
+  line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
+                                    // None: all rows are one. A row that is not there parts its line in two
+  dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
+  closed:bool (id: 4);              // the last row of each line is joined to its first, where all of its rows are there
+  /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
+  /// neither. Of Space it is scaled as all of its space is.
+  width_in:LineWidth (id: 5);
+  cap:LineCap = Round (id: 6);
+  covers:bool = true (id: 7);       // it hides what is behind it by its opacity. False: it adds its light; a drawn one then
+                                    // adds as the blend mode Screen does
+  casts_shadows:bool (id: 8);
+  /// How far motion may smear it across itself, in its own widths, its light staying the same; 0: as far as it goes. At a
+  /// point of a line let d be the way across itself that it goes within its share of the shutter, and w its width after "at
+  /// least a pixel": its poses then move about the middle by the factor min(1, most_smear * w / |d|).
+  most_smear:double (id: 9);
+  // Of each row; the node's own multiplies them.
+  width:uint = 4294967295 (id: 10); // a Number 1 wide, times StrokeWidth
+  color:uint = 4294967295 (id: 11); // a Color or a Light 3 or 4 wide, times StrokeColor or Emission in linear light; a fourth
+                                    // is an opacity
+  light:uint = 4294967295 (id: 12); // a Number 1 wide, times Emission; not of a drawn one
+  shown:uint = 4294967295 (id: 13); // a Number or a Whole 1 wide: at 0 the row is not there
+  // Of each line, read at its first row.
+  start:uint = 4294967295 (id: 14); // Numbers 1 wide, in place of TrimStart and TrimEnd
+  end:uint = 4294967295 (id: 15);
+  along:uint = 4294967295 (id: 16); // a Number 1 wide, 0 at a line's first row to 1 at its last, never falling: how the two are
+                                    // counted. None: by the rows, evenly
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -1521,7 +1891,36 @@ table PointSplatCloud {}
 /// pictures its ends were conditioned on, by one correction for the whole clip. It is opaque.
 table Footage {
   clip:uint = 4294967295 (id: 0);  // an entry of Composition.generated that is bound
-  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here. One of the two
+  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here
+  view:View (id: 2);               // or what a camera sees. One of the three
+}
+/// What a camera sees of a scene, as a picture of its own: at the scene's moment, or where SampleTime is stated at the
+/// frame nearest to that many seconds of the scene, before its start the first and past its end the last. It is a frame as
+/// the scene's own is, with the shutter's blur in it, over the scene's background, and has none of the scene's effects.
+///
+/// Its camera and its frame are one pair, through which everything in it is seen: solids, layers in the world and flat
+/// drawings. Without either it is the scene's; with a camera alone the frame is at rest; with a frame alone the camera is
+/// the scene's, which shows a part of a drawn world larger. A layer in the world keeps the distance and the layout that it
+/// has before the scene's own. A read answers as it does in the scene.
+///
+/// What it leaves out gives it no light, no shadow and no reflection either: whatever shows it, also through other views;
+/// what is not in `sees`; and what is not in `sees.only` of these: what is fixed to the scene's frame, so not under the
+/// view group where there is one, and with a camera of its own every flat drawing, which was laid out for the scene's.
+///
+/// Refused by name so far (VIEW_UNSUPPORTED): `shot`, `light` and `given`.
+table View {
+  shot:uint = 4294967295 (id: 0);    // another package of the film; absent: this one
+  sees:Things (id: 1);               // absent: what the scene's own picture shows, but for what is said above
+  camera:uint = 4294967295 (id: 2);  // a Camera
+  frame:uint = 4294967295 (id: 3);   // a Group whose transform is this camera's as Composition.view_group's is the scene's: beside that one, it holds nothing
+  size:Vec2 (id: 4);                 // its frame, in units; absent: the scene's
+  light:bool (id: 5);                // it lights what stands before it
+  given:[ViewGiven] (id: 6);
+}
+/// In this view the Tracker has this value in place of its own.
+table ViewGiven {
+  tracker:uint (id: 0);
+  value:ExprRef (id: 1);
 }
 
 table ImplicitExpr {}
@@ -1535,7 +1934,10 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage,
+  Density, FrameFinish, Footage, Cutter,
+  Rig,
+  ColorScale,
+  Lines,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1565,8 +1967,15 @@ enum Part : ubyte {
 enum Stands : ubyte { World = 0, Flat = 1, Fixed = 2 }
 
 /// What an open shutter makes of a layer in the world: seen at one instant, or smeared by its own movement and the
-/// camera's. What moves inside it is never smeared.
+/// camera's. A move that takes all that it shows along alike is its own; what moves inside it otherwise is never smeared.
 enum LayerShutter : ubyte { Sharp = 0, Blurred = 1 }
+
+/// What an entry that stands in the world stands on: a card that faces the camera, or a plane fixed in the world, on which
+/// its drawing lies as it was seen from the layout's camera, as a painter draws a floor, or as a plan of it, in true lengths.
+enum LayerPlane : ubyte { Upright = 0, AsSeen = 1, InPlan = 2 }
+
+/// What a layer is to its ground: upright on it, and whole before it, or on its plane, which it takes over at every moment.
+enum OnLayer : ubyte { Stands = 0, Lies = 1 }
 
 /// One way a node, with all under it, stands before the camera, laid out at a moment. The layout's coordinates are those
 /// below the view group (Composition.view_group), or the frame's in a scene without one. eval/world_layers.h has the
@@ -1583,6 +1992,15 @@ table WorldLayer {
   /// The point, in the layout's coordinates, by which it stands in the world. A turn of the camera leaves it in its place.
   anchor:Vec2 (id: 3);
   shutter:LayerShutter (id: 4);
+  /// Not Upright: the plane goes through the anchor, which is where an upright layer's is, Distance ahead, and PlaneTurn
+  /// turns it there. From behind it is seen as through glass.
+  plane:LayerPlane (id: 5);
+  /// The node of another layer in the world, its ground; 0xFFFFFFFF: none. Shown or not, it is one.
+  on:uint = 4294967295 (id: 6);
+  /// One that Lies takes its ground's plane, shutter, Distance and PlaneTurn, and lies on it: of all things whose ground is
+  /// already drawn, or that have none, the one painted first is drawn next. In plan, it comes to where the ground's plan has its
+  /// places.
+  on_as:OnLayer (id: 7);
 }
 
 enum OrderSide : ubyte {
@@ -1647,6 +2065,12 @@ table Node {
   /// overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it, that is no Clip,
   /// Mask or Source itself; and a node above it, but not above the named one, with a clip, a mask or a blend mode, or that
   /// is a Mask or a Source, which act on the picture it would leave.
+  ///
+  /// Of what stands before the camera by an entry in `world`: the order holds between two such, and between one and what is
+  /// flat, but not between what one of them holds and what it does not (LAYER_UNSUPPORTED). In a frame that shows one of
+  /// the two in the world, both stand there on one plane, at one distance, or the frame is refused (LAYER_INVALID): of two at
+  /// different ones the nearer covers the other. It is refused too where a layer in the world has its place in a picture that
+  /// another node makes.
   order_by:[OrderBy] (id: 17);
   /// The ways the node stands before the camera, of which WorldChoice picks one at a time. Refused by name
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
@@ -1682,6 +2106,21 @@ table Node {
   /// OWN_TIME_INVALID.
   shown_frame:ExprRef (id: 19);
   own_time:ExprRef (id: 20);
+  /// Whether the node and all below it are worked out once for each frame of the film, at the frame's opening: a domain
+  /// too, whose time over a whole frame, wherever the shutter opens, is the time around it at the start of the film's
+  /// frame, and then its `own_time` of that. So it counts the film's frames, where `shown_frame` counts those of the time
+  /// around the node, which begin at other moments in a layer that is late or slow; and unlike that it leaves a
+  /// `shown_frame` further out in force: in a drawing on twos it is on twos. What a frame's still shows is as if it were
+  /// not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
+  /// once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
+  /// one number in a frame, while what moves it goes on.
+  /// It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+  /// what is around it can move within a frame, and is PACKAGE_INVALID.
+  at_opening:bool = false (id: 21);
+  /// Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+  /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+  /// A Density below it is not cut: the glow of a solid stays that of the whole one.
+  cut_by:[uint] (id: 22);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -1859,9 +2298,10 @@ table WarpClip {
 }
 
 /// Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
-/// the builder at the stage's callouts (the external form below). Shipped values never
-/// change meaning.
-enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3 }
+/// the builder at the stage's callouts (the external form below); or, of a Planned one, which
+/// stands on a Tracker that a NamePlace or a Name of Composition.names gives, the plan of names. It
+/// has no step, no reads and order 0. Shipped values never change meaning.
+enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3, Planned = 4 }
 
 /// The state a read the builder declares or queries is taken in, at frame k (the stage
 /// plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
@@ -1987,8 +2427,8 @@ table NarrationClip {
 /// One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
 /// node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 /// points, resolved before the package: a file without tags has what was measured in their place, so 2
-/// (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
-/// not is refused where it is bound.
+/// (unspecified) is refused. A generated clip's frames are evenly spaced, upright and of square pixels; a file that is
+/// not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is.
 table ClipFile {
   blob:uint (id: 0);          // an index into ScenePackage.blobs
   frames:long (id: 1);        // > 0
@@ -2001,6 +2441,8 @@ table ClipFile {
   chroma_location:ubyte (id: 8);  // chroma_sample_loc_type
   full_range:bool (id: 9);
   sound:bool (id: 10);        // it has a sound track, which the mix plays from the slot's start
+  turned:ubyte (id: 11);      // quarter turns clockwise, 0 to 3, after which its picture is upright; width and height are the file's
+  uneven:bool (id: 12);       // its frames have times of their own: frame n here is the file's nearest to n / rate after its first, ties to the earlier
 }
 
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
@@ -2030,11 +2472,19 @@ table GeneratedClip {
   last:uint = 4294967295 (id: 6);
 }
 
-/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+/// How loud a sound is from `at` on, on the way to the next one's level in a straight line.
+struct SoundLevel {
+  at:long;       // Flicks from where the sound starts
+  level:double;  // of 1, its loudness as the file has it, in [0, 1]
+}
+
+/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`), or a stretch of a video's own sound (`with_picture`). Its event is the solved start of `interval`, or its
 /// solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
 /// `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
 /// timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
-/// reads it; no picture does.
+/// reads it; no picture does. A film's cut keeps an effect whole or drops it, by its event. A sound `with_picture` is heard
+/// where its scene's picture is seen and nowhere else, fades with it in a passage, and counts for the loudness that the mix
+/// is brought to, as a generated clip's does.
 table SoundClip {
   blob:uint (id: 0);      // an index into ScenePackage.blobs
   interval:uint (id: 1);
@@ -2043,6 +2493,10 @@ table SoundClip {
   delay:long (id: 4);     // Flicks; negative where the sound begins ahead of its event, with which a film's cut keeps or drops it
   gain_db:double (id: 5); // beside the narration, finite, in [-100, 40]
   name:string (id: 6, non_semantic);
+  from:long (id: 7);        // Flicks of the file passed over, >= 0
+  duration:long (id: 8);    // Flicks of it to play, 0 for all that is left
+  levels:[SoundLevel] (id: 9);  // ascending in `at`; the first's before it, the last's after it. None: 1 throughout
+  with_picture:bool (id: 10);
 }
 
 // ---------------------------------------------------------------- layout poses
@@ -2135,6 +2589,57 @@ table Claim {
 
 // ---------------------------------------------------------------- package
 
+/// Where names stand round the things that they are the names of.
+enum NameStand : ubyte {
+  /// In two columns, left and right of `around`, each level with its place or as near as the others allow. While the
+  /// thing leaves the frame no room for them, as Beside.
+  Margins = 0,
+  Beside = 1,  // near its place, on a short leader, and with it
+  On = 2,      // centred on its place, without a leader
+}
+
+/// What a name leads to, in one of two ways: a point of a node, which what stands before it hides; or a place in the frame
+/// that Trackers give, for what is no solid. None is 0xFFFFFFFF.
+table NamePlace {
+  node:uint = 4294967295 (id: 0);   // it goes with this node. Its own surfaces and those below it hide it only from behind
+  point:Vec3 (id: 1);               // in the node's own space; absent: the build finds one on those surfaces, for the eye to meet
+  at:uint = 4294967295 (id: 2);     // a Tracker: x and y in the frame
+  there:uint = 4294967295 (id: 3);  // a Tracker: above 0 where it can be seen; and, of On, the radius round it that the words
+                                    // have to lie in, no matter how large at 0. Absent: always, and no matter
+  /// Trackers whose values the build writes, each by a track of one Planned StepClip.
+  end:uint = 4294967295 (id: 4);    // x and y in the frame: where a leader ends
+  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and how much it is in the frame
+  copy:uint = 4294967295 (id: 6);   // where `node` is a Copies: the row whose copy alone is meant, without a `point`
+}
+
+table Name {
+  /// What draws the words: its box, which their place doesn't change, is their size, and while it shows they are needed.
+  words:uint = 4294967295 (id: 0);
+  /// Trackers whose values the build writes, as those of a place.
+  at:uint = 4294967295 (id: 1);     // x and y in the frame of the middle of the words
+  show:uint = 4294967295 (id: 2);   // the side that they run to from their leader, 1 right, -1 left, 0 for both; how much they show, 0 to 1
+  places:[NamePlace] (id: 3);       // one at least
+}
+
+/// Names that the build places, over the whole of the time in which they are needed, clear of each other, of those of the
+/// entries before this one and of `around`, so that each stands calmly. One that comes on elsewhere, or changes at a cut,
+/// is nowhere drawn between its two places, inside a frame's shutter neither (BakedTrackData.jumps). What shows is the plan's: a name whose place is
+/// hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
+/// scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
+///
+/// The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+/// named node stands or a Tracker of a place that does is refused.
+table Names {
+  names:[Name] (id: 0);             // the first has the first choice
+  around:[uint] (id: 1);            // nodes, with all below them
+  stand:NameStand (id: 2);
+  keeps_hidden:bool (id: 3);        // a name whose place is hidden stays where it is
+  area:[double] (id: 4);            // x and y of the lowest and of the highest corner of what the words stay in
+  gap:double (id: 5);               // between two names
+  buff:double (id: 6);              // between a margin and the thing
+  fade:double (id: 7);              // seconds in which a name goes
+}
+
 table Composition {
   nodes:[Node] (id: 0);
   expr:ExprGraph (id: 1);
@@ -2164,9 +2669,9 @@ table Composition {
   /// kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
   /// GridContainer; and when a node placed by avoidance holds it, or is not on the same
   /// side of it as an obstacle it names (both under it, or neither under it nor holding
-  /// it); and when a Morph is on the other side of it from its source or its target (the
-  /// three all under it, or none of them), or its source or its target holds it (the
-  /// Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds it, has a
+  /// it); and when a node that draws a captured outline (OutlineCapture) is on the other
+  /// side of it from one of its ends (all under it, or none of them), or an end holds it
+  /// (under MORPH_ENDPOINT); and when it, or a node that holds it, has a
   /// Rotation other than the constant identity: the camera turns its content in the
   /// frame's plane, by Angle. So is a World, AnchorBox or PointsBox read of it or of
   /// anything under it whose frame (Read.frame) is none or an ancestor of the view group:
@@ -2190,6 +2695,20 @@ table Composition {
   /// opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
   /// validation (PACKAGE_INVALID) where it is no Path2D.
   background_of:uint = 4294967295 (id: 18);
+  /// The names that the build places, in the order in which it does: a later entry keeps clear of the earlier ones.
+  names:[Names] (id: 19);
+  /// The scene's camera; absent: the first Camera node in node order.
+  camera:uint = 4294967295 (id: 20);
+  /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
+  /// for and that a Seen read asks for. Such a scene names no finish.
+  laid_for:Eye (id: 21);
+}
+
+/// What a frame is seen by: a Camera, and the Group whose transform is that camera's in the frame. Absent: none.
+table Eye {
+  camera:uint = 4294967295 (id: 0);
+  group:uint = 4294967295 (id: 1);
+  height:double (id: 2);  // the frame's, in units
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -2337,11 +2856,14 @@ table LayoutBox {
   origin:Vec2 (id: 5);
 }
 
-/// A Morph's aligned endpoints and both styles, baked by the morph stage (C3 AD8):
-/// `data` names a MorphData resource.
-table MorphBake {
+/// A captured outline as the build paired it (OutlineCapture): alternate `alternate` (from 0) of node `node`'s PathSwitch,
+/// or that one of its Glyph's outlines. `verbs` names a PathVerbs resource, its curves the pairs of the author's with the
+/// pieces they were cut into; `data` a LinearData, wide, of 4 or 8 columns.
+table OutlineBake {
   node:uint (id: 0);
-  data:ResourceRef (id: 1);
+  alternate:uint (id: 1);
+  verbs:ResourceRef (id: 2);
+  data:ResourceRef (id: 3);
 }
 
 /// A StepTrail node's polyline, written by the build's trail stage from its track's baked
@@ -2390,15 +2912,22 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 
 /// What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 /// (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-///   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
-/// with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+///   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+/// (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
+/// between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
+/// matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
+/// mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
+/// colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
 table SentLight {
   places:[Vec3] (id: 0);         // in the world, at most 64
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
-  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a and b
+  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a, b and c
   near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
+  /// Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
+  /// numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+  rests:[long] (id: 6);
 }
 
 /// What a field of a shader's Params holds.
@@ -2466,9 +2995,9 @@ table Baked {
   tracks:[BakedTrack] (id: 2);
   typeset:[TypesetResult] (id: 3);
   layout:[LayoutBox] (id: 4);
-  morphs:[MorphBake] (id: 5);        // by node
+  outlines:[OutlineBake] (id: 5);        // by node, then alternate, unique
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
-  trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
+  trails:[BakedTrail] (id: 7);           // by node, unique
   color_ranges:[ColorRange] (id: 8);     // by node, unique
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is

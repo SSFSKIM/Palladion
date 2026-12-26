@@ -45,7 +45,7 @@ enum Pass : U { Addresses, Numbers, Initialize, ClearLeft, FindSurfaces, FindLef
 enum : U { FormulaSlots = Left + 1 };
 // Whether its hits are moved onto the formulas: what lies in front keeps its triangles', as transparent things are shaded.
 template <class N>
-bool moves(const N& node, Of of) { return of != Of::Front && !node.inputs.at(0).empty(); }
+bool moves(const N& node, const FormulaHits* formulas) { return formulas && !node.inputs.at(0).empty(); }
 constexpr U kFound = 2;  // of the last but one's uses, the first that they write
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, const FormulaHits* formulas) {
@@ -62,15 +62,17 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   PassTemplate draw = id_step::pass(pc.device_class, nodes.front());
   for (auto& use : draw.uses)
     if (use.slot == SlotRef::own(id_step::kIds) || use.slot == SlotRef::own(raster_step::kDepth)) use.slot = raster(use.slot.index);
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   PassTemplate find{"surfaces", gpu::PassKind::Compute, 0, Axis::None, {{raster(id_step::kIds), Read, cs}, {SlotRef::own(Left), ReadWrite, cs}}, {}, {}};
   for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) find.uses.push_back({SlotRef::output(Port::Main, component), Write, cs});
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   // Twice what an L4 took, raster included, for Classroom at 4K when one kernel did every pixel: 1.73 ms, which is 209 ps a
-  // pixel. The second may have them all to do.
-  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  // pixel. The second may have them all to do. A Mac's is provisional, ten times as much.
+  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs((apple ? 10 : 1) * 400'000)}}};
+  if (apple) find.cut = CutAxis{"rows", 1, std::nullopt};  // both
   PassTemplate left = find;
   left.name = "surfaces left";
-  left.uses[1] = {SlotRef::own(Left), Read, cs | gpu::kStageIndirect};
+  left.uses[1] = {SlotRef::own(Left), Read, apple ? cs : cs | gpu::kStageIndirect};
   for (U k = 0; k < 4; ++k) left.uses[kFound + k].access = ReadWrite;
   left.uses.push_back({SlotRef::own(Pool), ReadWrite, cs});
   find.cut = CutAxis{"rows", 1, std::nullopt};
@@ -84,7 +86,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
-  if (moves(nodes.front(), of)) formulas->plan(f, nodes.front(), FormulaSlots);
+  if (moves(nodes.front(), formulas)) formulas->plan(f, nodes.front(), FormulaSlots);
   else f.passes[FindSurfaces].uses.push_back({SlotRef::output(Port::Main, SurfacesMoved), Write, cs});  // a word that nobody reads: who makes a product names all of it
   return f;
 }
@@ -114,7 +116,7 @@ Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
     drawn = (given(*c.nodes.front(), true) ? 0 : drawn) + (Bytes(front_of(c).count) << data_of(c.frame).triangle_ids().bits);
   }
   s.counts.push_back({"rows", c.height, 1});
-  if (moves(*c.nodes.front(), of)) formulas->sizes(c, s, FormulaSlots);
+  if (moves(*c.nodes.front(), formulas)) formulas->sizes(c, s, FormulaSlots);
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
   if (c.slot_bytes_limit && rest_records(c) * kRecordWords * 4 > c.slot_bytes_limit)
@@ -124,7 +126,7 @@ Sizes sizes(const SizeContext& c, Of of, const FormulaHits* formulas) {
 
 void upload(const CpuContext& c, Of of, const FormulaHits* formulas) {
   id_step::upload(c);
-  if (moves(*c.nodes.front(), of)) formulas->upload(c, FormulaSlots);
+  if (moves(*c.nodes.front(), formulas)) formulas->upload(c, FormulaSlots);
   const auto& f = data_of(c.frame);
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
@@ -158,7 +160,8 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   if (!e) return;
   const auto out = [&](U component) { return c.uses[kFound + component][0]; };
   const bool left = c.template_index == FindLeft;
-  const U begin = left ? 0 : U(c.chunk.begin), end = left ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
+  const bool whole = left && !c.tmpl.cut;  // by one indirect dispatch
+  const U begin = whole ? 0 : U(c.chunk.begin), end = whole ? c.height : U(c.chunk.end), pool = c.uses.back()[0];
   if (left) e->bump({pool, 0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 3 * kRecordWords, 0, gpu::BumpForm::Guarded});
   U from = 1;  // the first number that it looks for
   U copies = 1;  // and of the copies' numbers
@@ -171,7 +174,8 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   }
   const Find push{e->address(c.uses[kFound + 4][0]), left ? e->address(pool) : 0, e->address(out(SurfacesRest)), e->address(c.uses[1][0]), {0, begin}, {c.width, end}, from, copies,
                   e->handle(c.uses[0][0]), e->handle(out(SurfacesK)), e->handle(out(SurfacesS)), e->handle(out(SurfacesMore))};
-  if (left) e->dispatchIndirect(c.pipelines[own - 1], &push, sizeof push, c.uses[1][0], 0);
+  if (whole) e->dispatchIndirect(c.pipelines[own - 1], &push, sizeof push, c.uses[1][0], 0);
+  else if (left) e->dispatch(c.pipelines[own - 1], &push, sizeof push, (c.width + 63) / 64, end - begin);
   else e->dispatch(c.pipelines[2], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
   e->end();
 }
@@ -281,16 +285,21 @@ void register_surfaces_kind(Registry& r) {
   add_kind(r, kWideFrontSurfaces, Grid::frame(), Reuse::Frame, true, true);
 }
 
+std::string surfaces_implementation(gpu::DeviceClass cls) { return cls == gpu::DeviceClass::AppleTile ? "surfaces.ids.metal" : "surfaces.ids"; }
+
 namespace {
-void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false, const std::shared_ptr<const FormulaHits>& kernels = nullptr) {
+void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false, const std::shared_ptr<const FormulaHits>& kernels = nullptr, bool apple = false) {
   static const auto tape = std::make_shared<const FormulaHits>(FormulaHits::tape());
-  const auto formulas = of == Of::Front ? nullptr : kernels ? kernels : tape;
+  // A Mac shades a formula's surface as its triangles have it.
+  const auto formulas = apple || of == Of::Front ? nullptr : kernels ? kernels : tape;
   ensure_surface_forms(r);
   Implementation i;
+  std::string name = kind;
   i.kind = kind;
-  i.id = kernels ? "surfaces.ids.kernel" : "surfaces.ids";
+  const auto cls = apple ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore;
+  i.id = kernels ? "surfaces.ids.kernel" : surfaces_implementation(cls);
   if (formulas) i.group = kernels ? exprnodes::kKernelGroup : exprnodes::kTapeGroup;
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {cls};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
              {"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }}};
@@ -320,15 +329,17 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     for (auto& p : formulas->pipelines()) x.pipelines.push_back(std::move(p));
   }
   x.outputs = [of, formulas](const SizeContext& c) {
-    return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16, moves(*c.nodes.front(), of) ? formulas->moved_bytes(c, rest_records(c)) : sizeof(U)}};
+    return std::vector<std::vector<Bytes>>{{0, 0, 0, rest_records(c) * 16, moves(*c.nodes.front(), formulas.get()) ? formulas->moved_bytes(c, rest_records(c)) : sizeof(U)}};
   };
   x.sizes = [of, formulas](const SizeContext& c) { return sizes(c, of, formulas.get()); };
   x.cpu = [of, formulas](const CpuContext& c) { upload(c, of, formulas.get()); };
   x.record = [of, formulas, own](RecordContext& c) { record(c, of, formulas.get(), own); };
   x.judge = judge;
   std::string error;
-  if (!r.add_implementation(std::move(i), &error) || (!kernels && !r.prefer(kind, gpu::DeviceClass::VulkanCore, {formulas ? exprnodes::kTapeGroup : "surfaces.ids"}, &error)))
-    throw std::logic_error("register_surfaces: " + error);
+  bool ok = r.add_implementation(std::move(i), &error);
+  if (!kernels) ok = ok && r.prefer(kind, cls, {formulas ? std::string(exprnodes::kTapeGroup) : surfaces_implementation(cls)}, &error);
+  if (!ok) throw std::logic_error("register_surfaces: " + error);
+  if (!kernels && !apple) implement(r, std::move(name), of, wide, nullptr, true);
 }
 }  // namespace
 

@@ -1,10 +1,3 @@
-suite/filters/feBlend/mode=color-burn.svg
-suite/filters/feBlend/mode=hue.svg
-suite/filters/feColorMatrix/invalid-type.svg
-suite/filters/feColorMatrix/type=luminanceToAlpha.svg
-suite/filters/feColorMatrix/type=matrix-with-non-normalized-values.svg
-suite/filters/feColorMatrix/type=matrix.svg
-suite/filters/feColorMatrix/without-a-type.svg
 suite/filters/feComponentTransfer/mixed-types.svg
 suite/filters/feComponentTransfer/type=table-on-alpha.svg
 suite/filters/feComposite/operator=arithmetic-and-invalid-k1-4.svg
@@ -120,12 +113,3 @@ suite/filters/feTile/with-region.svg
 suite/filters/feTile/with-subregion-1.svg
 suite/filters/feTile/with-subregion-2.svg
 suite/filters/feTile/with-subregion-3.svg
-suite/painting/mix-blend-mode/color-burn.svg
-suite/painting/mix-blend-mode/color-dodge.svg
-suite/painting/mix-blend-mode/color.svg
-suite/painting/mix-blend-mode/difference.svg
-suite/painting/mix-blend-mode/exclusion.svg
-suite/painting/mix-blend-mode/hard-light.svg
-suite/painting/mix-blend-mode/hue.svg
-suite/painting/mix-blend-mode/luminosity.svg
-suite/painting/mix-blend-mode/saturation.svg

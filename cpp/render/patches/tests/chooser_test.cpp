@@ -127,6 +127,42 @@ TEST(Chooser, WhatLetsLightThroughByAnImageKeepsItsGrid) {
   EXPECT_TRUE(given(schema::SurfaceMapKind::Normal, false, false));
 }
 
+// The faces of a cut are made of the even grid (render/cuts), and no bound is known of a field that a formula reads.
+TEST(Chooser, WhatIsCutOrReadsAFieldKeepsItsGrid) {
+  Scenes all;
+  const Shape sphere = shape("sphere");
+  scene::Draw3 cut = all.draw(sphere, 0), reads = cut;
+  cut.cut_by = {0}, reads.kernel.texture_count = 4, reads.kernel.textures.resize(4);
+  EXPECT_FALSE(asks(*all.frame({cut, reads}, sphere.flight(0))->scene3));
+  EXPECT_TRUE(asks(*all.frame({cut, all.draw(sphere, 0)}, sphere.flight(0))->scene3));
+}
+
+// A colour scale asks whether its number is one, which it is, and may take it by its ratio to the ends: then it is the small ones
+// that need short edges.
+TEST(Chooser, TheNumberOfAScale) {
+  Scenes all;
+  Shape plane = shape("plane");
+  eval::Builder& b = plane.graph;
+  const eval::Builder::E number = b.param(0) + b.constant(.001 - plane.u0);
+  const auto told = b.op(eval::ExprOp::Select, b.op(eval::ExprOp::Eq, number, number), b.op(eval::ExprOp::Min, b.op(eval::ExprOp::Max, number, b.constant(-1e30)), b.constant(1e30)), b.constant(3e38));
+  const auto patches = [&](std::optional<std::uint32_t> of, bool ratio) {
+    Shape s = plane;
+    if (of) s.outputs.push_back(*of);
+    scene::Draw3 d = all.draw(s, 0);
+    if (of) {
+      scene::ValueColor by;
+      by.value = schema::SurfaceValue::Formula, by.low = .001f, by.high = float(plane.u1 - plane.u0), by.share = 1, by.output = d.kernel.outputs[3];
+      if (ratio) by.scale = scene::ValueColor::Scale{.ratio = true};
+      d.color_by = by, d.kernel.outputs.resize(3);
+    }
+    return by_the_picture(all.frame({d}, s.flight(0)), all.find, {1080})->scene3->draw(0).kernel.patches->count;
+  };
+  EXPECT_EQ(patches(number.id, false), patches({}, false));
+  EXPECT_EQ(patches(told.id, false), patches({}, false));
+  EXPECT_GT(patches(told.id, true), patches({}, false));
+  EXPECT_EQ(patches(told.id, true), patches(number.id, true));
+}
+
 // A long formula is lit by its triangles' corners where it is interpreted, so its cells aren't coarser there.
 TEST(Chooser, ALongFormulaHasTheFinestCells) {
   Scenes all;

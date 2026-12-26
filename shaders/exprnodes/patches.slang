@@ -12,6 +12,7 @@ struct Chunk {
     uint* aux;
     float* uv;      // u and v of every sample
     uint* outw;
+    uint64_t textures;  // read by the evaluators alone
     uint unitBase;  // the dispatch's first unit
     uint unitEnd;   // one past its last
     uint first;     // the first of the records that they belong to

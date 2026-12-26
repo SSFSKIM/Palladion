@@ -95,7 +95,17 @@ constexpr LowerRow kRows[] = {
      "a value of a table of rows: a load where a column is worked out for every row (lower_rows, rows.h); validation refuses "
      "it in a parametric surface, and lower() in any graph it is given"},
     {ExprOp::Field, "Field", T::None, F::CpuOnly, 0, "none",
-     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other is refused"},
+     "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other as Fetch and Held"},
+    {ExprOp::ScaleColor, "ScaleColor", T::None, F::CpuOnly, 0, "none",
+     "the colour of a value on a scale: written out in other operations before a row's kernel is lowered (eval/scales.h "
+     "without_scales); a surface gets it as a leaf where the value is one for all of it, and any other is refused"},
+    {ExprOp::Random, "Random", op_tape(ExprOp::Random), F::Composite, 0, "floor, ^, *, +, >>, float",
+     "the bits of the shader module's random(index, 0, int3(a, b, c)), each operand n = floor(x + 0.5) taken modulo 2^32 (|n| less "
+     "its whole part of 2^32, negated as a uint below 0), 0 for one that is absent; NaN where one is not finite. No tangent. The "
+     "tape has the seed's halves above the registers of a and b"},
+    {eval::kFetch, "Fetch", T::None, F::Composite, 0, "read",
+     "a component of a texel of one of the surface's textures; by the emitted kernels of the frame's graph alone"},
+    {eval::kHeld, "Held", T::None, F::Composite, 0, "x", "the number itself, without its tangent"},
 };
 
 }  // namespace
@@ -114,6 +124,7 @@ namespace {
 /// Which tangents an op's result may carry, given its operands' (`t` of an operand).
 template <class F>
 std::uint8_t node_tangents(const eval::ExprNode& n, bool places, F t) {
+  if (n.op == eval::kFetch || n.op == eval::kHeld) return 0;
   switch (n.op) {
     case ExprOp::Const:
     case ExprOp::Time:
@@ -127,6 +138,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, bool places, F t) {
     case ExprOp::Not:
     case ExprOp::And:
     case ExprOp::Or:
+    case ExprOp::Random:
       return 0;
     case ExprOp::Param:
       return places ? 3 : static_cast<std::uint8_t>(1u << n.index);
@@ -267,11 +279,13 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && ((!rows && nodes[i].op == ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
+    if (a.live[i] && ((!rows && nodes[i].op == ExprOp::Column) || nodes[i].op == ExprOp::Field || nodes[i].op == ExprOp::ScaleColor)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
     }
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (a.live[i] && nodes[i].op == eval::kFetch) out.textures = std::max(out.textures, nodes[i].index / 4 + 1);
   out.column_of.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     if (!a.live[i] || nodes[i].op != ExprOp::Sampled) continue;
@@ -388,9 +402,10 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
   };
   std::vector<std::vector<std::uint32_t>> order;
   for (std::uint32_t s = 0; s < out.scopes.size(); ++s) order.push_back(lightest_order(out, s));
-  const std::uint32_t own = rows ? 0 : tape_registers(out);
+  const bool taped = !rows && !out.textures;
+  const std::uint32_t own = taped ? tape_registers(out) : 0;
   put(order);
-  if (!rows && tape_registers(out) > own) put(order);
+  if (taped && tape_registers(out) > own) put(order);
   return out;
 }
 
@@ -404,6 +419,7 @@ std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std:
 }
 
 bool slopes_are_meant(const Lowered& l) {
+  if (l.textures) return false;
   for (std::uint32_t s = 0; s < l.scopes.size(); ++s)
     for (const std::uint32_t x : l.scopes[s].nodes)
       if (l.graph.nodes[x].op == ExprOp::Sampled && l.tangents_of(s, l.graph.nodes[x].a)) return false;

@@ -17,7 +17,8 @@ from palladion.animation.tests.golden import Evaluated
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
 from palladion.core import Group
-from palladion.mobject import Owner
+from palladion.layout.measure import LayoutBox, RecordedLayout
+from palladion.mobject import Owner, using_measure_provider
 
 from .test_moved_bindings import center
 
@@ -43,8 +44,9 @@ class Thing:
         c, s = np.cos(self.angle(t)), np.sin(self.angle(t))
         return self.at(t) + self.size(t) / 2 * np.array([c - s, s + c])
 
-    def moves_with(self, i, things) -> bool:
-        return any(any(o is x for x in things) or o.moves_with(j, things) for o, j in self.follows[i])
+    def moves_with(self, i, things, both=(True, True)) -> bool:
+        """Whether what coordinate `i` is taken from goes with `things`, of which a move changes `both` coordinates or one."""
+        return any(both[j] and any(o is x for x in things) or o.moves_with(j, things, both) for o, j in self.follows[i])
 
 
 def edits_of(rng, names):
@@ -131,14 +133,9 @@ def move_one(x, edits, now):
 
 
 def move_group(things, edits, t):
-    points, half = np.array([x.at(t) for x in things]), np.array([x.half(t) for x in things])[:, None]
-    steps = []
-    for e in edits:
-        lo, hi = (points - half).min(0), (points + half).max(0)
-        steps.append(((hi - lo) / 2, (lo + hi) / 2, e))
-        points = np.array([moved(p, *steps[-1][:2], e) for p in points])
-        half = half * (e[1] if e[0].startswith("scale") else 1)
-    held = [[x.moves_with(i, things) for i in range(2)] for x in things]
+    half, steps = np.array([x.half(t) for x in things])[:, None], []
+    both = [any(e[0] != "shift" or e[1][j] for e in edits) for j in range(2)]  # a shift along one axis leaves the other
+    held = [[x.moves_with(i, things, both) for i in range(2)] for x in things]
     for x, h in zip(things, held):
         def after(t, at=x.at, h=h):
             p = q = at(t)
@@ -149,6 +146,12 @@ def move_group(things, edits, t):
         if not any(h) and sum(e[1] for e in edits if e[0].startswith("rotate")) % 2:
             x.follows = x.follows[::-1]
         x.at = after
+    for e in edits:  # each by the box of where the ones before it have left the things
+        points = np.array([x.at(t) for x in things])
+        lo, hi = (points - half).min(0), (points + half).max(0)
+        steps.append(((hi - lo) / 2, (lo + hi) / 2, e))
+        half = half * (e[1] if e[0].startswith("scale") else 1)
+    for x in things:
         x.size = lambda t, size=x.size: size(t) * np.prod([e[1] for e in edits if e[0].startswith("scale")])
         turned(x, edits)
 
@@ -242,6 +245,13 @@ def film(seed, owned=False, row=False, plays=6, log=lambda *x: None, turns=False
     return s, said
 
 
+class _Row(RecordedLayout):
+    """The row of two squares, as the daemon measures it for a scene."""
+
+    def layout_boxes(self, request):
+        return [LayoutBox(x - w, -.5, x + w, .5, x, 0., -.5) for x, w in ((0., 1.25), (-.75, .5), (.75, .5))]
+
+
 def agree(ev, said):
     for frame, at in said:
         for key, (want, corner) in at.items():
@@ -249,19 +259,20 @@ def agree(ev, said):
             np.testing.assert_allclose(ev.points(key, frame)[0, :2], corner, atol=1e-5, err_msg=f"{key}'s corner at {frame}")
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", [*range(40), 997, 1635, 1895, 1980])  # (three with a follower of what an earlier play took off)
 def test_random_moves_of_live_places_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2))
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(200, 260))
+@pytest.mark.parametrize("seed", [*range(200, 260), 943])
 def test_random_moves_of_what_a_value_turns_and_sizes_follow_the_rule(pld_ir, seed):
     s, said = film(seed, owned=bool(seed % 2), turns=True)
     agree(Evaluated(pld_ir.exe, s, pld_ir.tmp), said)
 
 
-@pytest.mark.parametrize("seed", range(100, 112))
+@pytest.mark.parametrize("seed", [*range(100, 112), 159, 162])
 def test_random_moves_of_a_rows_items_follow_the_rule(pld_ir, release, seed):  # noqa: F811
-    s, said = film(seed, row=True)
+    with using_measure_provider(_Row()):
+        s, said = film(seed, row=True)
     agree(_run(s, pld_ir.tmp, pld_ir.exe), said)

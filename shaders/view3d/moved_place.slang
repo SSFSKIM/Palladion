@@ -4,6 +4,7 @@
 // than at the surface's point, two halves (from the nearest place within a cell of the triangle, if that lies further off, as it
 // may where one triangle stands for several). So the word is off by a thousandth of the way that the hit went, and not by a part
 // of a triangle that may be as large as the picture. 0: the surface was not asked for such a place, and its triangle says all.
+// The includer has surfaces.slang.
 #pragma once
 #include "half16.slang"
 float2 startOf(float3 shares) { return clamp(shares.yz, -1.0, 2.0); }
@@ -18,4 +19,9 @@ bool unpackMoved(uint word, inout float3 shares) {
     const float2 v = startOf(shares) + unpackHalf2(word);
     shares = float3(1.0 - v.x - v.y, v);
     return true;
+}
+// Where in the words of a view's moved hits (`moved`, or null) surface `s` of pixel `p` has its own, and that word, or 0.
+uint movedWord(uint* moved, uint2 size, Surface s, int2 p) {
+    if (moved == nullptr) return 0u;
+    return moved[s.index == kFirstSurface ? uint(p.y) * size.x + uint(p.x) : size.x * size.y + s.index];
 }

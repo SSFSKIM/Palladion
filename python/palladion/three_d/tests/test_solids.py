@@ -1,10 +1,13 @@
 """Solids as objects: where Python says they are, against the points they are drawn by, live or not."""
 
+import math
+
 import numpy as np
 import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.core import meshes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -192,12 +195,12 @@ def test_a_side_of_a_solid_has_the_box_round_all_of_it():
     assert len(swept.submobjects) > 3 and {m.node.closed_box for m in swept.submobjects} == {(-2, -2, 0, 2, 2, 1)}
     tube = P.Curve3D([(0, 0, 0), (2, 0, 0), (2, 3, 0), (2, 3, 1)], thickness=.2)
     low, high = tube._points().min(0), tube._points().max(0)
-    assert tube.node.closed and not tube.node.closed_box
+    assert tube.node.shuts and not tube.node.closed_box
     scene = P.Scene()
     scene.play(P.Create(tube))
     scene.to_wire()
     parts = [tube.node, *(n for n in tube.node.children if n.type_name == "Stretch")]
-    assert len(parts) > 3 and all(n.closed and not n.double_sided for n in parts)
+    assert len(parts) > 3 and all(n.shuts and not n.double_sided for n in parts)
     for n in parts:  # in the tube's space it holds the tube, and is no larger than a turn makes it
         box = np.array(n.closed_box).reshape(2, 3)
         corners = np.array([[box[k >> a & 1][a] for a in range(3)] for k in range(8)])
@@ -226,6 +229,8 @@ def test_an_unchanging_surface_answers_and_a_changing_one_says_how():
 
 @pytest.mark.parametrize("make, says", [
     (lambda t: P.Sphere(radius=0), "above 0"), (lambda t: P.Box(1, 1, 1, bevel=0.6), "0.5"),
+    (lambda t: P.Cylinder(1, 1, bevel=.6), "half its height, 0.5"), (lambda t: P.Cone(1, 1, bevel=.6), "at most 0.414"),
+    (lambda t: P.Cone(1, 1, show_base=False, bevel=.1), "leave one"), (lambda t: P.Cylinder(t, 1, bevel=.1), "stretch the rounding"),
     (lambda t: P.Box(t, 1, 1, bevel=0.1), "stretch the rounding"), (lambda t: P.Torus(t), "animate its scale"),
     (lambda t: P.Cylinder(direction=(0, 0, 0)), "no direction"), (lambda t: P.Line3D(P.UP, P.UP), "one point"),
     (lambda t: P.Sphere(resolution=2), "at least 3"), (lambda t: P.Cone(height=-1), "above 0")])
@@ -247,3 +252,18 @@ def test_a_surface_drawn_on_to_its_end_is_the_surface() -> None:
     assert len(grid) == len(rest)
     for (u, v), at in list(zip(grid, rest))[::97]:
         np.testing.assert_allclose(now(X.substitute(made.node.components, {0: u, 1: v})), at, atol=1e-12)
+
+
+@pytest.mark.parametrize("solid, sharp, less", [
+    (P.Cylinder(1, 2, bevel=.2), 2 * math.pi, 2 * math.pi - 6.18013), (P.Cylinder(1, 2, bevel=1), 2 * math.pi, 2 * math.pi / 3),
+    (P.Cone(1, 2, bevel=.1), 2 * math.pi / 3, None), (P.Cone(1, 2, bevel=(math.sqrt(5) - 1) / 2), 2 * math.pi / 3, None)])
+def test_a_rounded_rim_is_smooth_and_closed(solid, sharp, less) -> None:
+    p, t, n = (a.reshape(-1, 3) for a in solid.node.mesh)
+    assert meshes.closed(p, t) and np.allclose(np.linalg.norm(n, axis=1), 1)
+    taken = sharp - meshes.volume(p, t)
+    assert taken > 0 and (less is None or taken == pytest.approx(less, abs=.006))
+    corners = p[t]
+    flat = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    flat /= np.linalg.norm(flat, axis=1)[:, None]
+    assert np.einsum("ni,nji->nj", flat, n[t]).min() > (.99 if isinstance(solid, P.Cylinder) else .98)
+    assert solid.width == pytest.approx(np.ptp(p[:, 0]), abs=1e-3) and solid.node.uvs.min() >= 0 and solid.node.uvs.max() <= 1
