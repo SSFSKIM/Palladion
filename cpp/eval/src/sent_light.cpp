@@ -1399,7 +1399,7 @@ void moved(const Instant& in, const Seen& seen, const Places& places, const Numb
     const V3 shade = seen.matte[i] + seen.mirror[i];
     const V3 keeps{lifted(seen.open[i], seen.matte[i].x), lifted(seen.open[i], seen.matte[i].y), lifted(seen.open[i], seen.matte[i].z)};
     const float now = luminance(shade * (lamps + sky + sent)), then = luminance(shade * (lamps + sky * .5f + (fill * std::max(1 + dot(lean, n), 0.f) + half) * keeps));
-    if (now > 0 && then > 0) stops.push_back(std::log2(now / then));
+    if (now > 0 && then > 0) stops.push_back(float(std::log(double(now / then)) / std::numbers::ln2));
   }
 }
 
