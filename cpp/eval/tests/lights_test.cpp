@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../src/frame_light.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -697,6 +698,62 @@ TEST(Lights, EveryKindIsDrawn) {
     ir::Diagnostics d;
     EXPECT_TRUE(ir::build_package(s.wire(), d)) << angle << ": " << messages(d);
   }
+}
+
+// What a Cutter took from a body sends no light on and is in none's way, and the face that it leaves does as any skin: an orange block that
+// is cut lights its surroundings as one that was made as large as what is left, whatever shape cuts it there.
+TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
+  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}) {
+    Package s;
+    const auto eye = s.camera();
+    s.base(eye, P::Translation, constant({0, 0, 9}));
+    const auto block = [&](std::array<double, 3> low, std::array<double, 3> high, std::vector<double> color) {
+      std::vector<double> p;
+      for (int k = 0; k < 8; ++k)
+        for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? high[a] : low[a]);
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    block({-6, -4, -1}, {6, 4, 0}, {.7, .7, .7});
+    block({1.4, -1.5, 0}, {1.6, 1.5, 2.5}, {.7, .7, .7});  // which the cut faces
+    const auto solid = block({-1, -1, 0}, {until, 1, 2}, {.9, .4, .05});
+    s.pkg->composition->nodes[solid]->kind.AsSurface()->body = true;
+    if (by) {
+      S::CutterT c;
+      c.shape = *by;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const auto cutter = s.add(std::move(k), 0, "Cutter");
+      const double size = *by == S::CutterShape::Box ? 10 : 2000;
+      if (*by == S::CutterShape::HalfSpace) s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
+      else s.base(cutter, P::Scale, constant({size, size, size})), s.base(cutter, P::Translation, constant({.2 + size / 2, 0, 0}));
+      s.pkg->composition->nodes[solid]->cut_by = {cutter};
+      s.base(solid, P::CutColor, constant({inside[0], inside[1], inside[2]}));
+    }
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && out->places.size() == 1) << messages(d);
+    return out ? out->numbers : std::vector<SentLight::Place>{};
+  };
+  // By the light of the sky, how far two are from each other, as a part of the one.
+  const auto apart = [](const std::vector<SentLight::Place>& a, const std::vector<SentLight::Place>& b) {
+    double off = 0, all = 0;
+    for (std::size_t i = 0; i < 3 && i < std::min(a.size(), b.size()); ++i)
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t k = 0; k < 4; ++k) off += std::abs(double(a[i][c][k] - b[i][c][k])), all += std::abs(double(b[i][c][k]));
+    return off / all;
+  };
+  const auto made = sent(std::nullopt, .2), whole = sent(std::nullopt, 1);
+  EXPECT_GT(apart(whole, made), .05);
+  for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
+  EXPECT_GT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}), made), .01) << "the face is in the colour that the body has inside";
 }
 
 }  // namespace

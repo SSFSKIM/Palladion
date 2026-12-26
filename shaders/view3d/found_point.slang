@@ -3,13 +3,15 @@
 // too. The includer has scene_types.slang's records, triangles.slang and surfaces.slang.
 #pragma once
 #include "corner_values.slang"
+#include "moved_place.slang"
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
-// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0.
-MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
+// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0. `moved`: movedWord's, or 0.
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
     float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
-    w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
+    const bool onto = unpackMoved(moved, w);
+    if (!onto) w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = position;
     at.own = t.point(w);
@@ -18,7 +20,7 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.flatNormal = s.flat;
     const float3 n = place.normal(t.normal(w)) * side;
     const float size = max(length(n), 1e-30);
-    at.normal = n / size;
+    at.normal = onto ? s.normal : n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     if (of->bits != 0u) {  // its triangles are too thin to tell a place by

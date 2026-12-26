@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "../../view3d/tests/store.h"
+#include "groups_fixture.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -369,7 +370,7 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
       ASSERT_TRUE(f.error.empty()) << f.error;
       const auto in = graph::instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore && d == shallow);
+      EXPECT_EQ(f.fronted(*in.instance), c == DeviceClass::VulkanCore);  // however deep
       // The CPU draws nothing the front passes will.
       EXPECT_EQ(f.data->find(d->overlay[0]->hash) == nullptr, f.fronted(*in.instance));
       const auto r = record_unit(f, *in.instance, 0);
@@ -389,8 +390,8 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     EXPECT_TRUE(f.fronted(*in.instance));
     EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.lay").size(), opacity < 1 ? 1u : 0u);
   }
-  // Nor a tile's segments past what its slowest kernel is let have.
-  for (const uint32_t points : {4000u, 40000u}) {
+  // But not a path of more segments in a tile than its slowest kernel is let have.
+  for (const uint32_t points : {4000u, 160000u}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
     NodeFrame f(*dev, reg, knots(points), nothing(), {1920, 1080});
     ASSERT_TRUE(f.error.empty()) << f.error;
@@ -398,15 +399,15 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_EQ(f.fronted(*in.instance), points == 4000);
   }
-  // Alone, it says what is too deep.
+  // Alone, it says what is too much.
   Options o;
   o.members = Options::Members::Front;
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  NodeFrame f(*dev, registry(o), deep, nothing(), {160, 96});
+  NodeFrame f(*dev, registry(o), knots(160000), nothing(), {1920, 1080});
   ASSERT_TRUE(f.error.empty()) << f.error;
   const auto in = graph::instantiate(f.ic);
   EXPECT_FALSE(in.instance);
-  EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("P6 tile segments"), std::string::npos) << in.error;
 }
 
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is
@@ -436,6 +437,9 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
     const auto in = graph::instantiate(f.ic);
     EXPECT_TRUE(in.instance) << in.error;
     if (!in.instance) return Found{};
+    // What one part's pack pass asks for sizes that part and no other.
+    for (const graph::CapacityId& c : in.instance->capacities)
+      if (c.kind == kLayerKind) EXPECT_FALSE(c.node.is_zero()) << c.role;
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
@@ -556,13 +560,34 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
   uint64_t bytes = 0;
+  std::array<uint64_t, 2> own{};
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
-    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
+    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
+      const uint64_t takes = 4 * (uint64_t(facts->place.first()) + std::max(facts->words, facts->most_words));
+      bytes += takes, own[n.content == contents[1]->hash] += takes;
+    }
+  ASSERT_LT(own[1], own[0]);
+  // They have that room from the start, also where they are joined with a frame's others, whose parts begin with less.
+  const auto other = make.content(30, 3, true, false);
+  const auto joined = LayerData::make({contents[0], contents[1], other}, store, nullptr, nullptr, {&all.data, 1});
+  for (const auto& c : contents) EXPECT_TRUE(all.data->whole(c->hash) && joined->whole(c->hash));
+  EXPECT_FALSE(joined->whole(other->hash));
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
   EXPECT_TRUE(read(16, store).empty());
+
+  // It is the lowest that the frame draws itself, whatever its size, but for one that takes too much alone.
+  const auto over = [&](size_t lowest, uint64_t most) {
+    std::vector<scene::Draw2> by;
+    for (uint32_t i = 0; i < 2; ++i) by.push_back(coverage2d::testing::KeptScenes::layer(contents[(lowest + i) % 2], coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
+    return read_layers(*coverage2d::testing::KeptScenes::frame(std::move(by), 160, 96), 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn;
+  };
+  EXPECT_EQ(over(0, bytes - 1), std::vector{contents[0]->hash});
+  EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
+  EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
+  EXPECT_TRUE(over(0, bytes).empty());
 }
 
 // The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they
@@ -715,6 +740,19 @@ TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
   ASSERT_TRUE(f.error.empty()) << f.error;
   const auto in = graph::instantiate(f.ic);
   EXPECT_TRUE(in.instance) << in.error;
+}
+
+// A tile of a thousand draws in groups is no longer than either device lets a dispatch be (hard_dispatch_ns).
+TEST(CoverageNode, DeepTilesAreNotRefused) {
+  for (const DeviceClass c : kClasses)
+    for (int kind = 0; kind < 5; ++kind) {
+      const auto s = kind < 4 ? testing::stacked(kind) : testing::loops();
+      auto dev = gpu::trace::TraceDevice::running(c);
+      NodeFrame f(*dev, registry(), testing::frame_of(s), nothing(), {uint32_t(s.width), uint32_t(s.height)});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      EXPECT_TRUE(in.instance) << kind << ": " << in.error;
+    }
 }
 
 TEST(CoverageNode, EveryLoopHasAPrice) {

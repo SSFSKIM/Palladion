@@ -273,6 +273,8 @@ struct Hit {
   float t = Extent::kFar;
   std::uint32_t body = ~0u, triangle = 0;
   float b = 0, c = 0;  // how much of its second and of its third corner
+  bool cut = false;    // it is a cut face, which has no triangle: `n` is square to it
+  V3 n{};
   bool any() const { return body != ~0u; }
 };
 

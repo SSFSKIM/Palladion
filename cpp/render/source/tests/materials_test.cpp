@@ -3,37 +3,33 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "block_build.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/testkit.h"
-#include "palladion/media/loop_sinks.h"
-#include "palladion/render/source/package.h"
-#include "palladion/render/source/setup.h"
 #include "palladion/scene/frame_program.h"
+#include "drawn_frames.h"
 #include "scene_build.h"
 #include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
 
-using namespace std::chrono_literals;
 using P = schema::PropertyId;
 using At = schema::ShaderPoint;
 using U = std::uint32_t;
 using eval::test::constant;
 using eval::test::Kind;
 using Surface = schema::SurfaceT;
-using Pictures = std::vector<std::vector<std::uint8_t>>;
 
 constexpr U kWide = 160, kHigh = 90;
 constexpr double kCamera = 7;  // its height over the scene's middle
@@ -188,7 +184,7 @@ struct MarksOfTables : ILitAtPlace {
     }
 };
 // How much of the light from all round is not hidden; blue where none of it is told.
-struct Open : IPaintedSurface {
+struct AllRound : IPaintedSurface {
     struct Params { float none; };
     static const uint reads = 0u;
     static const uint lamps = 0u;
@@ -295,7 +291,7 @@ std::vector<std::uint8_t> card_mesh(bool corners = false) {
 /// Hills given as a formula and a bent card given as a mesh, turned, stretched and placed, over a plain floor under one
 /// lamp. The card's look is brass and the hills' clay, by their own numbers or by a shader's.
 std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
-  eval::test::Package s;
+  eval::test::Rows s;
   const U span = s.frames(std::max(ask.frames, 2u));
   s.t().root = span;
   const U camera = s.camera();
@@ -372,76 +368,12 @@ class Materials : public ::testing::Test {
   }
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
-    Brought brought = brought_by(scene);
-    if (ask.blobs) brought.blobs = ask.blobs;
-    const auto workers = std::make_shared<SceneWorkers>(scene, brought);
-    Parts parts;
-    parts.rays = ask.rays && device->facts().rays.enabled, parts.two_views = ask.two_views;
-    auto registry = make_registry(device->deviceClass(), parts);
-    if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
-    if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
-    const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
-      p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
-      if (!ask.dispatch_ns) return;
-      std::erase_if(p.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
-      auto t = std::make_unique<schema::TuningEntryT>();
-      t->name = "dispatch_ns", t->value = ask.dispatch_ns;
-      p.tuning->entries.push_back(std::move(t));
-    });
-    const std::uint64_t errors = device->errorCount();
-    loop::Engine engine(*device, {});
-    std::vector<std::int64_t> frames(ask.frames);
-    for (U k = 0; k < ask.frames; ++k) frames[k] = k;
-    loop::EngineJob job;
-    job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
-    job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views});
-    job.spec.id = 1;
-    job.spec.streams.push_back({source->positions(), 0});
-    job.source = source;
-    media::LoopRawSinkOptions raw;
-    raw.format = {kWide, kHigh, {30, 1}};
-    out.clear();
-    raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
-    std::string why;
-    job.sinks.push_back(media::createLoopRawSink(raw, &why));
-    ASSERT_TRUE(job.sinks.back()) << why;
-    engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
-    for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
-    if (refused) *refused = engine.failureText(1);
-    else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
-    if (const char* to = std::getenv("PLD_KEEP"))  // the pictures, in the order they are drawn, to look at
-      for (const auto& picture : out) {
-        static int number = 0;
-        const std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
-        std::ofstream file(std::string(to) + "/" + test + "." + std::to_string(number++) + ".ppm", std::ios::binary);
-        file << "P6 " << kWide << " " << kHigh << " 255\n";
-        for (std::size_t k = 0, each = picture.size() / (kWide * kHigh); k + 2 < picture.size(); k += each) file.write(reinterpret_cast<const char*>(picture.data()) + k, 3);
-      }
+    draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
+                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
 };
-
-/// The most two pictures are apart in a channel, and how many channels are apart by more than one code.
-std::pair<int, std::size_t> apart(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
-  int most = a.size() == b.size() ? 0 : 999;
-  std::size_t many = 0;
-  for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k) {
-    const int off = std::abs(int(a[k]) - int(b[k]));
-    most = std::max(most, off), many += off > 1;
-  }
-  return {most, many};
-}
-void expect_alike(const Pictures& a, const Pictures& b) {
-  ASSERT_EQ(a.size(), b.size());
-  for (std::size_t k = 0; k < a.size(); ++k) {
-    const auto [most, many] = apart(a[k], b[k]);
-    EXPECT_LE(most, 1) << "frame " << k << ": " << many << " channels of " << a[k].size() << " by more than one code";
-  }
-}
 
 TEST_F(Materials, OneOfConstantsIsTheSurfacesOwn) {
   Pictures own, same;
@@ -541,17 +473,21 @@ TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
     return all;
   };
   const Values values = {{"ink", {0.2159, 0.7157, 0.0331}}, {"sun", {0, -std::sin(kA), std::cos(kA)}}, {"other", {std::sin(kB), 0, std::cos(kB)}}, {"lux", {kLux}}, {"less", {kLess}}};
-  for (const auto& [exposure, rays] : {std::pair{0.0, true}, {2.0, true}, {0.0, false}}) {  // nothing casts, so a device without rays draws it too
+  struct Drawn {
+    double exposure;
+    bool blurred, rays;
+  };
+  for (const auto& [exposure, blurred, rays] : {Drawn{0, false, true}, {2, false, true}, {2, true, true}, {0, false, false}}) {  // nothing casts, so a device without rays draws it too
     Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Painter", values, +lamps, exposure), .rays = rays}, out));
+    ASSERT_NO_FATAL_FAILURE(draw({.moves = blurred, .steps = blurred ? 8u : 1u, .more = kPaint("Painter", values, +lamps, exposure), .two_views = blurred, .rays = rays}, out));
     std::size_t ink = 0, wrong = 0;
     for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
       const std::uint8_t* c = out[0].data() + k;
       ink += std::abs(c[0] - 128) <= 1 && std::abs(c[1] - 219) <= 1 && std::abs(c[2] - 51) <= 1;
       wrong += c[0] > 180 && c[1] < 120 && c[2] > 180;
     }
-    EXPECT_GT(ink, 1500u) << exposure;
-    EXPECT_EQ(wrong, 0u) << exposure;
+    EXPECT_GT(ink, blurred ? 1000u : 1500u) << exposure << (blurred ? ", while it moves" : "");
+    EXPECT_EQ(wrong, 0u) << exposure << (blurred ? ", while it moves" : "");
   }
 }
 
@@ -608,7 +544,7 @@ TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
         const U sky = s.light(0, schema::LightKind::Sky), fill = s.light(0, schema::LightKind::Fill);
         s.base(sky, P::LightColor, constant({.4, .6, 1})), s.base(sky, P::HorizonColor, constant({.7, .8, 1})), s.base(sky, P::GroundColor, constant({.3, .3, .3}));
         s.base(sky, P::Illuminance, constant({1})), s.base(fill, P::Illuminance, constant({.3}));
-        const U shader = s.shader(At::PaintedSurface, "Open", kLook);
+        const U shader = s.shader(At::PaintedSurface, "AllRound", kLook);
         s.shader_value(shader, "none", {0});
         s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = shader;
         if (!over) return;
@@ -1581,6 +1517,43 @@ TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {
     for (std::size_t k = row * (kHigh / 2 + 4); k < whole[0].size(); ++k) off += std::abs(int(whole[0][k]) - int(cut.at(0)[k])) > 2, ++there;  // over the floor
     EXPECT_LT(off, there / 400) << "of " << there << (walks ? ", a march" : ", a formula");
   }
+}
+
+TEST_F(Materials, ALineInWhatAShaderDrawsIsSeenThroughWhatIsBeforeIt) {
+  // It runs through the middle of a mist, wide enough to fill pixels: what of the mist lies under it changes nothing there.
+  for (const bool light : {true, false})
+    for (const bool walks : {false, true}) {
+      const auto over = [&](std::optional<double> cut) {
+        return [=](eval::test::Package& s, U hills, U card) {
+          for (const U n : {hills, card}) s.base(n, P::Visible, constant({0}));
+          if (cut) with(mist(walks, {0, -1.4, -1.5}, *cut))(s, hills, card);
+          auto& rows = static_cast<eval::test::Rows&>(s);
+          const U t = rows.table(2);
+          rows.constants(t, "at", schema::ColumnKind::Place, 3, {-0.9f, -1.4f, -1.5f, 0.9f, -1.4f, -1.5f});
+          const U line = rows.lines(t, 0);
+          rows.of_lines(line).width_in = schema::LineWidth::Space;
+          s.base(line, P::StrokeWidth, constant({0.5}));
+          s.base(line, light ? P::Emission : P::StrokeColor, constant({0.1, 0.4, 0.9}));
+          if (!light) s.pkg->composition->nodes[line]->domain = schema::RadiometricDomain::DisplayReferred;
+        };
+      };
+      Pictures bare, cut, whole;
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over({})}, bare));
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over(-9.)}, whole));
+      ASSERT_NO_FATAL_FAILURE(draw({.more = over(0.)}, cut));
+      const std::size_t pixel = whole.at(0).size() / (kWide * kHigh);
+      int most = 0, dimmed = 255;
+      for (U y = 62; y < 65; ++y)  // the line's middle, 63 px down
+        for (U x = 74; x < 87; ++x)
+          for (U c = 0; c < 3; ++c) {
+            const std::size_t k = (y * kWide + x) * pixel + c;
+            most = std::max(most, std::abs(int(whole[0][k]) - int(cut.at(0)[k])));
+            if (c == 2) dimmed = std::min(dimmed, int(bare.at(0)[k]) - int(whole[0][k]));
+          }
+      const std::string what = std::string(light ? "a light" : "a drawing") + (walks ? ", in a march" : ", in a formula");
+      EXPECT_LE(most, 2) << what;
+      EXPECT_GT(dimmed, 20) << what;
+    }
 }
 
 TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
