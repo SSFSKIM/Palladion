@@ -1,6 +1,6 @@
 # Drawings in the light: a drawing as the paint of a surface
 
-Proposed by C12-cards, 2026-12-26. Not built. It continues rules 6 and 10 of [cards as pictures](2026-12-23-c12-card-pictures-design.md); what a picture must come to is in [the light page, "Cards"](2026-12-24-3d-light-definition.md).
+Proposed by C12-cards, 2026-12-26; read once by an independent reviewer, whose four objections made rules 2, 3, 4 and 8 what they are. Not built. It continues rules 6 and 10 of [cards as pictures](2026-12-23-c12-card-pictures-design.md); what a picture must come to is in [the light page, "Cards"](2026-12-24-3d-light-definition.md).
 
 ## What it is for
 
@@ -22,25 +22,29 @@ It opens more than cards: the lamp that carries a picture which C5 asks for (a w
 - *By the eye, on a flat sheet:* the picture of rule 12, drawn for the frame through the plane's map. Exact cover, one fetch.
 - *By a ray, and on any curved surface:* kept cells of the drawing's own coordinates, with averages of 2, 4, 8 ... cells, whatever the camera does. The sizes needed follow from the surface's size and, on a mesh, from the finest footprint in the shot, laddered as kept layers are. An animated drawing makes new cells at each frame that it changes.
 
-**2. The light at a place does not depend on the drawing** (binding: this is what makes it cheap). What arrives at the sheet is found once for each sheet that a pixel sees, at the sheet's plane there, and multiplies the colour that the picture has: a hundred paths on a sheet cost one question to the lamps. The drawings of one sheet mix in encoded values first, as they do flat; the result is decoded, lit once, and laid on what is behind as light.
+**2. A drawing is an input of the surface's material, and paths never multiply the work of light** (binding). It hands the ordinary surface material sampled values: the colour, the cover, the light sent, and later a normal or a roughness. The usual scattering makes light of them, so a black line on paper keeps the paper's white glint, metal tints what it mirrors, and a coat lies over the drawing. The drawings of one sheet mix among themselves first, in encoded values as they do flat; what comes out is lit once, whatever is drawn. *A label's cover need not be its bottle's:* the author says whether what the drawing leaves empty is a hole or the material below. No second model of a material comes with this. The cover has to be known before a material's own kernel runs, and to rays, so it is read from the cells and is never a formula in such a kernel.
 
-**3. Which sheets a pixel asks for** (binding that none that shows is left out; the passes provisional).
-- *Where a tile of the picture is opaque,* it is a surface: its quads go into `engine.surfaces.drawn` with a number like a triangle's, and shadows, light from all round, mirrored rays and motion follow with nothing new. What it hides is not lit, which also closes the open point of rule 14.
-- *Where a tile is partly covered,* a compute pass goes through the pixel's sheets from the nearest on, as `flat_walk.slang` does, and keeps a record of each that has cover there until one hides the rest: pixels at a drawn edge have two or three, others one. The records are in the surfaces' own form, so the nodes that ask lamps, the sky and the rest read them unchanged. A pixel at the edge of one sheet so has the right light on the sheet behind it too. Keeping only the nearest, as see-through surfaces do today, would leave a bright rim round every figure whose neighbour lies in shadow.
+**3. The light on a sheet is a picture of its own, in the sheet's coordinates** (binding: where it is kept and that every sheet that shows has it; the passes provisional). This is what the [3D picture](2026-12-24-c12-3d-picture-design.md), section 5, says a layer needs. Light without shadow is smooth over a plane, and only a shadow's edge is fine. So a sheet asks lamps, sky and the rest on cells of about 4 x 4 pixels, front and back apart, finer where neighbours differ (a shadow's edge, a near lamp), and only where the drawing has cover in view. A pixel reads it at the sheet's place, as it reads the drawing. (On a mesh the triangles are surfaces like others, with the drawing as their paint, and ask as those do.)
+- *Any number of sheets over one another works,* with no record for each pixel's fifth layer: today's surfaces give a pixel four at most, one a sample. Twelve full-size see-through sheets cost twelve pictures of light at a sixteenth of the pixels each, less than one layer asked at every pixel.
+- *What an edge shows is right on both sides of it:* the sheet behind a figure has its own light there. Keeping only the nearest, as see-through meshes do today, would leave a bright rim round a figure whose neighbour lies in shadow.
+- *Kept* while the sheet, the lamps and what casts on it rest, whatever the drawing or the camera does.
+- *Gloss* depends on the eye, so of a coat or a metal this picture keeps what arrives (each lamp's share), and the lamp's own highlight is worked out at the pixel. What such a sheet mirrors is asked as any surface's.
 
-**4. Its material.** Paper unless said otherwise: rough, two-sided, lit from the side that is seen. The words that a surface has (roughness, metal, coat) hold for a sheet as for a mesh. *Light through paper* is one number, the share of what arrives from behind that comes through, scattered: a lantern, a shadow play, a leaf.
+**4. Cover is told apart from opacity** (binding). A pixel that two drawn shapes on two sheets share half and half shows no background, and a bright sign over half of it shows half of the bright sign's picture, not the picture of half its light. An averaged alpha says neither. So at a drawn edge a sheet gives which of the pixel's sample places it holds (four today, by the preset) beside its opacity there, and takes its place among solids, other sheets, films and densities sample by sample, as section 2 of the 3D picture asks of every layer. The front passes know this: they work out 64 places of an edge before they average. Where nothing else is at an edge the average is enough, and stays. A border between tiles is no edge of anything.
 
-**5. It throws a shadow where its author says so** (`casts_shadows`, as rule 10 has it): a ray stops at the sheet's quad or the mesh's triangle, asks the tile's word, and only where that is neither empty nor opaque the alpha. *Coloured light:* a sheet that is said to be glass takes from the ray, by channel, what its colour takes. The same question serves a mask before a lamp.
+**5. Opaque tiles hide.** Their quads go into the raster of surfaces before anything is lit, so what lies behind a sheet costs no light, which also closes the open point of rule 14. They are a sheet's pixels like any other of its pixels and take their light from the same picture, so no line shows where a tile ends.
 
-**6. Light that it sends** is stated by a factor in the units of the scene, times the drawing's colour. It is seen by the camera and by the lens's glow as light, and whether it lights others is a second word, since that costs rays: then the sheet is a lamp with a picture, chosen from by its cells' averages.
+**6. It throws a shadow where its author says so** (`casts_shadows`, as rule 10 has it): a ray stops at the sheet's quad or the mesh's triangle, asks the tile's word, and only where that is neither empty nor opaque the alpha. *Coloured light:* a sheet that is said to be glass takes from the ray, by channel, what its colour takes. The same question serves a mask before a lamp.
 
-**7. In a shutter** the sheet's light is found in the two views, kept without the colour, and read at the sheet's own place at each moment; the picture is read at that moment as now. A figure that runs from light into shade so has the shade's edge on the wall's side and its own lines sharp along their way.
+**7. Light that it sends** is stated by a factor in the units of the scene, times the drawing's colour. It is seen by the camera and by the lens's glow as light, and whether it lights others is a second word, since that costs rays: then the sheet is a lamp with a picture, chosen from by its cells' averages.
 
-**8. Ink stays ink.** A display-referred card is untouched by all of this, and stays the default.
+**8. In a shutter** what is seen, what is drawn there and what light arrives belong to one place and one moment (binding). A narrow figure that crosses a column's shadow between the two views is lit in both and dark between them. So where a sheet moves against its lamps or its casters, its picture of light has moments, as many as the shadow's way over the sheet needs (1, 2, 4 or 8), and a pixel's moment reads the drawing and the light of that moment. At a sixteenth of the pixels eight moments cost half of what one view of the scene asks. Where light moves with the sheet or both rest there is one.
+
+**9. Ink stays ink.** A display-referred card is untouched by all of this, and stays the default.
 
 ## What it needs from others
 
-- *C5, `3d-light`:* the ray's reader of alpha (rule 5); the lamp with a picture (rule 6) on this form.
+- *C5, `3d-light`:* the ray's reader of alpha (rule 6); the lamp with a picture (rule 7) on this form; lamps, sky and mirrored light asked at given places, a sheet's cells, and not at a picture's pixels alone.
 - *C2, C5:* the author's words: that a card is lit, a material on it, how much light comes through or is sent; a drawing as a mesh's paint.
 - *C9:* a sheet's one picture lit once is drawn by the exact renderer already; the drawing on a mesh, the light through and the sent light are not.
 
@@ -48,12 +52,13 @@ It opens more than cards: the lamp that carries a picture which C5 asks for (a w
 
 Reference samples, each against the exact renderer and looked at enlarged and in motion: a paper theatre of 12 layers with a lamp that passes between them; one drawn figure walking through the shadow of a column, sharp and blurred; a drawing on a cylinder seen from near and at a glancing angle; a sign in a dark room.
 
-The measure for speed: a sheet that fills the picture costs what one opaque mesh there costs plus one read, whatever is drawn on it, and the paper theatre at 1080p no more than 1.5 times a scene of the same pixels with one layer.
+The measure for speed, at 1080p on an L4: twelve sheets that rest, each with a hundred paths, cost no more than twelve reads a pixel once their light is kept; under a lamp that moves, twelve cutouts (one or two seen at a pixel) and twelve see-through sheets over one another (twelve seen) are two figures, each beside one opaque mesh that fills the picture. What the light on 4 x 4 cells leaves out beside the light at each pixel is measured in the picture before it is bound.
 
 ## Order
 
-1. Rules 2 and 3 for flat sheets, sharp: opaque tiles as surfaces, records for the rest, plain paper; the refusals of paints on lit cards go.
-2. The shutter (rule 7).
-3. Shadows and coloured light thrown (rule 5), with `3d-light`: the kept cells with averages.
-4. The drawing on a mesh, and the material's words.
-5. Light sent, and light through.
+1. A trial that decides rule 3: the light of one sheet on cells, against the exact renderer and against asking at each pixel, with a shadow's edge, a near lamp and a sheet seen at a glancing angle.
+2. Rules 2 to 5 for flat sheets, sharp, plain paper; the refusals of paints on lit cards go.
+3. The shutter (rule 8).
+4. Shadows and coloured light thrown (rule 6), with `3d-light`: the kept cells with averages.
+5. The drawing on a mesh, and the material's words.
+6. Light sent, and light through paper.
