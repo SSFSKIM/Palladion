@@ -570,8 +570,9 @@ bool fromCell(uint j, Corners all, float3 flat, float tolerance, out FromKey o) 
         const KeyPatch v = at[k];
         if (v.flat == 0u) return false;
         // Where the view shows another thing the light of this one isn't known; and one a pixel behind another is another.
-        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > g.frame->fine || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
+        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > .5 || (g.frame->fine == 3.0 && countbits(v.flat >> 16) < 8u) || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
         patchAt(v, px - float2(low * kCell) - .5 * float(kCell - 1u), o.light, o.opens);
+        if (g.frame->fine == 2.0) o.light = aroundOf(v.light);
         o.found = 1.0, o.even = true;
         return true;
     }
@@ -713,6 +714,10 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
         }
         // The two tell of one light, which stands still: where one alone tells of it at once, that is enough.
         const bool first = a.found > .2, second = b.found > .2;
+        if (Quick && ((g.frame->fine == 1.0 && (a.unknown || b.unknown)) || (g.frame->fine == 4.0 && first && second && any(abs(a.light - b.light) > .1)))) {
+            o.light = kWaits, o.unknown = true;
+            return o;
+        }
         o.light = kWaits, o.unknown = (a.unknown || b.unknown) && !first && !second;
         if (!first && !second) return o;
         const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
