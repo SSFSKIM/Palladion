@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../src/expr_line.h"
+#include "../src/line_lanes.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/fields.h"
 #include "scene_build.h"
@@ -154,6 +155,9 @@ TEST(FieldLeaf, AlongALineEveryEvaluatorSaysTheSame) {
     std::string error;
     const auto program = Program::compile(b.graph, std::span(&out, 1), 1, error);
     ASSERT_TRUE(program) << error;
+    line::Kernels rules = line::kernels();  // with the library's sine, as the program has it
+    rules.sine = nullptr, rules.sine_points = nullptr;
+    const line::Instead exact(rules);
     auto line = LineProgram::make(*program, 0, {}, -2, 6);
     ASSERT_TRUE(line);
     std::vector<double> ts, got, knots;
@@ -173,7 +177,7 @@ TEST(FieldLeaf, AlongALineEveryEvaluatorSaysTheSame) {
       ASSERT_EQ(knots[ts.size() + k], d.d[0]);
     }
     const bool followed = f.field->flow() != kNone && f.field->moves(f.column), whole = f.field->kind(f.column) == Kind::Whole;
-    std::vector<double> at = line->knots_between(-2, 6);
+    std::vector<double> at = line->corners_between(-2, 6);
     if (g % 2 == 0) EXPECT_GE(at.size(), 9u) << g;
     if (g % 2 || followed || whole) continue;
     // From one border to the next it is a polynomial, and known as one: a cubic fits it to what `twist` says.

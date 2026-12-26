@@ -129,6 +129,8 @@ def _drawn(of) -> bool:
     parts = drawn(vars(of).get("_real", of))
     for m in parts:
         n = m.node
+        if n.in_space:
+            return False
         while n is not None:
             if n.embedding in (planar, curve):
                 return False
@@ -152,7 +154,7 @@ class Camera(FrameCamera, Mobject):
     drawings the camera looks level along +y, and up is +z.
 
     What its lens, its film and the developing do to the whole picture: `bloom` (bright light glows round itself), `halation`
-    (a red rim round what is brighter than white), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
+    (a red rim round what is brighter than white), `glare` (a veil over everything from a blinding light), `vignette` (darker corners), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
     dark and for the light parts), `grain` and `exposure` (in stops: -1 is half the light). `scene.camera.set(bloom=1, grain=1)`
     are the natural amounts, 0 is none and 2 twice that. What `fix_in_frame()` holds is under none of them. A film takes
     them for all its scenes, `P.Film(..., grain=1)`.
@@ -190,6 +192,7 @@ class Camera(FrameCamera, Mobject):
                  fov=2 * math.atan(4 / 20), *, at=None, roll=None, turn=None, focus=None, aperture=None, lens_shift=None,
                  near: float = 0.1, far: float = 1000.0, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
+        self.node._palladion_camera = self
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
@@ -300,8 +303,14 @@ class Camera(FrameCamera, Mobject):
         The light above which `bloom` acts: 1 is white, so that paper does not glow and a lamp does. 0 is all light, a haze.""")
     halation = finish.word("halation", """
         A red rim round what is brighter than white, as film has it: 1 is natural.""")
+    glare = finish.word("glare", """
+        The veil that a light far brighter than white lays over all of the picture, as in an eye: a flash, a star, a welding arc.
+        1 is what an eye sees. It goes by how bright the light is and how large, so a lamp's is hardly there.""")
+    vignette = finish.word("vignette", """
+        Darker corners, as a lens has them, which lead the eye to the middle: 1 takes four tenths of the light in the corners,
+        a seventh in the middle of a side, and nothing from the inner half. Over 1.5 it is plainly an effect.""")
     contrast = finish.word("contrast", """
-        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
+        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter, but nothing to white.""")
     contrast_around = finish.word("contrast_around", """
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
@@ -318,6 +327,9 @@ class Camera(FrameCamera, Mobject):
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey.""")
+    finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast
+        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
 
     def _quantity(self, name: str):
         self._posed = True
@@ -402,8 +414,15 @@ class Camera(FrameCamera, Mobject):
 
     def _plane(self) -> float:
         """How far ahead of the camera the frame lies, on whose plane its units are true and what is flat stands."""
+        from palladion.core.lighting import _Unknown
+
         height = current_theme().frame_y_radius * 2 if self._scene is None else self._scene.core.frame_size[1]
-        ahead = 0.5 * float(height) / math.tan(0.5 * _at_start(self._values["fov"].base))
+        try:
+            angle = _at_start(self._values["fov"].base)
+        except _Unknown as why:
+            _refuse("camera.fov: how far ahead of the camera the frame lies goes by the fov that the film starts with, which is known here "
+                    f"only as it plays. {str(why) or 'Give it a value that is known at 0 s'}")
+        ahead = 0.5 * float(height) / math.tan(0.5 * angle)
         return 20.0 if math.isclose(ahead, 20.0, rel_tol=1e-9) else ahead
 
     def _trackers(self) -> list[ValueTracker]:
@@ -632,6 +651,7 @@ class Camera(FrameCamera, Mobject):
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
+        values = self._finish.opened(values)
         values = {n: _with(v, {id(t.node): t for t in self._makes(n)}, lambda t: fold(t.base)) for n, v in values.items()}
         rest, at, turn, home = self._placing(values)
         around = [n for n in ("distance", "azimuth", "elevation") if n in rest]
@@ -674,6 +694,13 @@ class Camera(FrameCamera, Mobject):
         self._to_go = tuple(map(add, had, by))  # which way that is is known when the scene is handed over
         return self
 
+    def _before(self, at) -> list:
+        """The place `at` of the camera, with the way it is told to travel before the first frame."""
+        if self._to_go is None:
+            return list(at)
+        way = _going(_axes(*(_at_start(t.base) for t in self._turning())), self._to_go)
+        return [_at_start(add(float(a), b)) for a, b in zip(at, way, strict=True)]
+
     def orbit(self, azimuth=0.0, elevation=0.0) -> Camera:
         """Further round what it looks at, and higher, by these angles."""
         if self._played("orbit", azimuth, elevation):
@@ -713,9 +740,15 @@ class Camera(FrameCamera, Mobject):
             if layers and self._plane() != 20.0 and "focus_distance" not in self.node.stated_properties():
                 self.node.focus_distance = self._plane()
         if self._to_go is not None:
-            angles = [_at_start(t.base) for t in self._turning()]
-            if self._leans is not None:
-                angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            from palladion.core.lighting import _Unknown
+
+            try:
+                angles = [_at_start(t.base) for t in self._turning()]
+                if self._leans is not None:
+                    angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            except _Unknown as why:
+                _refuse("camera.travel(...) before the first play goes the way the camera looks as the film starts, which is known here only as "
+                        f"it plays. {str(why) or 'Give the angles as numbers'}")
             starts = self._starts(angles)
             if self._stands is not None:
                 self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(
@@ -728,7 +761,6 @@ class Camera(FrameCamera, Mobject):
         steps = self._join()
         if self._came is not None and steps is not None:
             self._count(steps)
-        self._finish.write(self._scene.core, self._own_moves())
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
@@ -1104,6 +1136,7 @@ class CameraMove(Animation):
         if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
         view = self._view
+        values = view._finish.opened(values, played=True)
         values = {n: self._as_it_is(v, view._makes(n)) for n, v in values.items()}
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])

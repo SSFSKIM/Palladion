@@ -2,8 +2,23 @@
  "gen0040": {
   "refused": "NotImplementedError"
  },
+ "gen0072": {
+  "refused": "NotImplementedError"
+ },
+ "gen0204": {
+  "rejected": true
+ },
+ "gen0215": {
+  "rejected": true
+ },
  "gen0271": {
   "refused": "ModelStopped"
+ },
+ "gen0309": {
+  "rejected": true
+ },
+ "gen0362": {
+  "rejected": true
  },
  "gen0403": {
   "refused": "NotImplementedError"
@@ -11,10 +26,25 @@
  "gen0410": {
   "refused": "OrderRefused"
  },
+ "gen0450": {
+  "rejected": true
+ },
+ "gen0468": {
+  "rejected": true
+ },
  "gen0478": {
   "refused": "OrderRefused"
  },
  "gen0483": {
+  "rejected": true
+ },
+ "gen0489": {
+  "rejected": true
+ },
+ "gen0529": {
+  "rejected": true
+ },
+ "own0007": {
   "rejected": true
  },
  "own0027": {
@@ -26,11 +56,23 @@
  "own0037": {
   "rejected": true
  },
+ "own0040": {
+  "rejected": true
+ },
+ "own0063": {
+  "rejected": true
+ },
  "own0081": {
   "refused": "NotImplementedError"
  },
+ "own0152": {
+  "rejected": true
+ },
  "own0164": {
   "refused": "ModelStopped"
+ },
+ "own0183": {
+  "rejected": true
  },
  "own0199": {
   "rejected": true
@@ -38,14 +80,29 @@
  "own0257": {
   "refused": "ModelStopped"
  },
+ "own0311": {
+  "rejected": true
+ },
  "own0348": {
   "refused": "OrderRefused"
+ },
+ "own0352": {
+  "rejected": true
+ },
+ "own0423": {
+  "rejected": true
  },
  "own0429": {
   "rejected": true
  },
+ "own0432": {
+  "rejected": true
+ },
  "own0455": {
   "rejected": true
+ },
+ "own0473": {
+  "refused": "NotImplementedError"
  },
  "own0503": {
   "refused": "ModelStopped"
@@ -55,6 +112,9 @@
  },
  "own0520": {
   "refused": "OrderRefused"
+ },
+ "own0528": {
+  "rejected": true
  },
  "own0544": {
   "refused": "OrderRefused"
@@ -68,17 +128,32 @@
  "own0619": {
   "refused": "NotImplementedError"
  },
+ "own0657": {
+  "rejected": true
+ },
+ "own0683": {
+  "rejected": true
+ },
  "own0705": {
   "refused": "ModelStopped"
  },
+ "own0750": {
+  "rejected": true
+ },
  "own0762": {
   "refused": "OrderRefused"
+ },
+ "own0784": {
+  "rejected": true
  },
  "own0812": {
   "refused": "OrderRefused"
  },
  "own0833": {
   "refused": "OrderRefused"
+ },
+ "own0834": {
+  "rejected": true
  },
  "own0843": {
   "refused": "OrderRefused"
@@ -88,5 +163,11 @@
  },
  "own0857": {
   "refused": "OrderRefused"
+ },
+ "own0863": {
+  "rejected": true
+ },
+ "own0886": {
+  "refused": "NotImplementedError"
  }
 }

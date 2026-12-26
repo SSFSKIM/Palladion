@@ -268,7 +268,7 @@ std::vector<std::uint8_t> blended_snapshot() {
   f.contrast = 1.25f, f.contrast_around = 0.625f, f.saturation = 0.75f;
   f.tint_darks = std::make_unique<S::Vec3f>(-0.125f, 0.0625f, 0.25f);
   f.tint_lights = std::make_unique<S::Vec3f>(0.1875f, 0.03125f, -0.375f);
-  f.grain = 0.0078125f, f.exposure = 2, f.time = 0x0102030405060708;
+  f.grain = 0.0078125f, f.exposure = 2, f.glare = 0.5f, f.vignette = 0.75f, f.time = 0x0102030405060708;
   f.fixed = std::make_unique<S::OverlayStepT>();
   f.fixed->draws.push_back(fill(102, 0, false, 26));
   return packed(s);

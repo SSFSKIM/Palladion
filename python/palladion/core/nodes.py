@@ -518,6 +518,7 @@ class Node:
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
+    in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -602,7 +603,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by:
+            if c.NAMES or c.order_by or c.cut_by:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -621,9 +622,15 @@ class Node:
                     setattr(c, name, new)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+            if c.cut_by:  # by the copy of a cutter copied with it
+                c.cut_by = tuple(made.get(id(o), o) for o in c.cut_by)
         for c in readers:
             c.copied(made)
         return out
+
+    def written(self, stated: dict) -> dict:
+        """What a package holds of the properties that are `stated` of it."""
+        return stated
 
     def named(self) -> list[Node]:
         """The nodes this one names in `NAMES`."""
@@ -656,6 +663,8 @@ class Node:
     # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
     # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
     order_by: tuple[tuple[Node, bool], ...] = ()
+    # The Cutters that take part of it and of all below it away (package.fbs Node.cut_by).
+    cut_by: tuple[Node, ...] = ()
 
     def beside(self, node: Node, *, behind: bool = False) -> int:
         """The value of `paint_order` that places the node beside `node`: drawn, with all it holds,
@@ -693,6 +702,12 @@ class Node:
     # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
     # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
     own_time = OwnTime(time, "the time in seconds")
+
+    # Whether the node and all it holds are worked out once for each frame of the film, at the frame's opening, whatever
+    # time is around them (package.fbs): one thing in a frame of a film with motion blur. A frame's still is the same with
+    # it, so nothing that is worked out here for a frame asks for it. It is for trackers, and for groups that hold nothing
+    # but trackers: the build refuses it anywhere else (`PACKAGE_INVALID`).
+    at_opening = False
 
     def keeps_time(self) -> bool:
         """Whether it has time of its own."""
@@ -1169,7 +1184,10 @@ class PaintUse:
 
 SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
-                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular}
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular,
+                "coat": fb.SurfaceMapKind.Coat, "coat_normal": fb.SurfaceMapKind.CoatNormal,
+                "anisotropy": fb.SurfaceMapKind.Anisotropy, "sheen": fb.SurfaceMapKind.Sheen}
+LEANING = ("normal", "coat_normal", "anisotropy")  # those that lie by the tangents of a mesh
 
 
 @dataclass(frozen=True)
@@ -1440,6 +1458,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    bare = False  # written as a group, for it draws nothing (`draws_nothing`)
     # Where its points lay before they were bent, for paints whose unit is "rest".
     rest: RestMesh | None = None
     edge: Edge | None = None  # of its fill
@@ -1457,6 +1476,14 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
+
+    def draws_nothing(self, keep=()) -> None:
+        """Makes it, in what is written, a place that others stand by: a group with its transform, its opacity and its clips, and
+        without what is of a drawing, but the properties `keep` (their ids), which something reads."""
+        kept = keep | {p.pid for name in dir(Group) if isinstance(p := getattr(Group, name), Prop)}
+        self.bare = True
+        self._props = {pid: v for pid, v in self._props.items() if pid in kept}
+        self._clips = [c for c in self._clips if c.prop.pid in kept]
 
 
 class Path(_Path2D):
@@ -1857,6 +1884,8 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # Whether an animation of one that goes by something ends that; else it goes by it again after, as a paint does.
+    takes_over = True
     # True of one that holds a constant which only the compile can find, and that nothing
     # moves: what reads it is not bound to it, and an animation of that stays where it ends.
     found_at_build = False
@@ -2187,6 +2216,10 @@ class Surface(Node):
     ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
     function that reads time() or a tracker.
 
+    `double_sided`: both its sides are drawn, else the front of its triangles alone. `shuts`: they shut a space in, facing
+    out, so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
+    something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
+
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
     `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
 
@@ -2210,22 +2243,40 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    closed_box: tuple = ()
+    sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
+    mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
+    # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
+    # `mesh` and the rest then are its first moment's.
+    shape = shape_value = None
+    sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
+    body = False  # it bounds a body, whose cut faces are filled (package.fbs Surface.body)
+    # Whether it does, for one of which the package says so only where something cuts it (`says_body`): True, False, or what
+    # is asked then (`meshes.BoundsBody`).
+    closed: bool | Callable = False
+    skin = None  # what it bounds a body together with (`bodies.Skin`)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     specular = Prop(P.Specular, 1)  # how much white gloss it has: 1 that of paint, glass or skin; a metal has its own
-    coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later()
-    sheen, sheen_roughness, strand, scale_tilt = _Later(), _Later(), _Later(), _Later()
+    coat = Prop(P.Coat, 1)  # how much of it lies under a clear coat
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    anisotropy = Prop(P.Anisotropy, 1)  # how far its gloss is drawn out one way: along the way u grows, or
+    anisotropy_turn = Prop(P.AnisotropyTurn, 1)  # turned by so much from there towards v
+    sheen = Prop(P.Sheen, 3)  # the soft rim of fibres that stand off it, linear
+    sheen_roughness = Prop(P.SheenRoughness, 1)
+    strand, scale_tilt = _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
-                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
@@ -2235,7 +2286,7 @@ class Surface(Node):
             samples = resolution
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
-        self.double_sided = bool(double_sided)
+        self.double_sided, self.shuts = bool(double_sided), bool(shuts)
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
@@ -2250,7 +2301,7 @@ class Surface(Node):
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
-            self.components = trace(fn, 2)
+            self.components, self.mathematics = trace(fn, 2), "formula"
             if len(self.components) != (4 if color_by is not None and color_by.value == "formula" else 3):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
@@ -2279,6 +2330,30 @@ class Surface(Node):
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
             self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
+
+    def alone(self) -> bool:
+        """Whether it bounds a body by itself."""
+        return self.body or bool(self.closed() if callable(self.closed) else self.closed)
+
+    def bounds_body(self) -> bool:
+        """Whether it bounds a body, by itself or with those beside it: the face where it is cut is filled."""
+        if self.skin is None or self.alone():
+            return self.alone()
+        from . import bodies
+
+        return bodies.of(self) is not None
+
+    def says_body(self) -> bool:
+        """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
+        a scene without either stay what they are, and nothing is asked of its meshes."""
+        if self.body:
+            return True
+        if not self.closed:
+            return False
+        n = self
+        while n is not None and not n.cut_by:
+            n = n.parent
+        return (n is not None or P.CutColor in self._props) and self.alone()
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2364,6 +2439,42 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
+class Cutter(Node):
+    """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
+    all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
+
+    KIND = fb.NodeKind.Cutter
+    SHAPES = {"half space": fb.CutterShape.HalfSpace, "box": fb.CutterShape.Box, "ball": fb.CutterShape.Ball,
+              "cylinder": fb.CutterShape.Cylinder}
+
+    def __init__(self, shape: str = "half space", *children: Node, **kw):
+        if shape not in self.SHAPES:
+            raise ValueError(f"Cutter({shape!r}): one of {', '.join(map(repr, self.SHAPES))}")
+        super().__init__(*children, **kw)
+        self.shape = self.SHAPES[shape]
+
+
+class CutterPlace(Group):
+    """Where a shape stands that cuts others and is not drawn itself: its Cutters lie below it. `mesh` is the shape's, from
+    which its object still tells its place and its size."""
+
+    mesh: tuple | None = None
+    color_by = None
+
+    @classmethod
+    def of(cls, node: Node) -> None:
+        """Makes this place of the node of a shape that was drawn: it keeps where it stands and what follows it."""
+        kept = {p.pid for p in (Node.translation, Node.rotation, Node.angle, Node.skew, Node.scale, Node.visible)}
+        node.__class__ = cls
+        node._props = {pid: v for pid, v in node._props.items() if pid in kept}
+        for name in _SURFACE_ALONE & vars(node).keys():
+            del vars(node)[name]
+
+
+_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
+                            "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
+
+
 # What an author calls each kind of light.
 LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment,
                "rectangle": fb.LightKind.Rectangle, "sky": fb.LightKind.Sky, "fill": fb.LightKind.Fill, "ball": fb.LightKind.Ball}
@@ -2421,13 +2532,20 @@ class Light(Node):
       alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
       its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
       mean of the two. Both follow `color`.
-    - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
-      the scene's surfaces send on of its lamps' light.
+    - "fill": without a `color`, what the scene's surfaces throw back of its lamps' light, as the build measures it, and
+      `strength` how many times as much: 1 is what the lamps really give, more a painter's choice. With a `color`, an
+      artist's light, the same from every side, which only what is near darkens; nothing is measured beside it unless that
+      is stated too. For an evening's blue from outside that still lets a red wall colour the floor, state a sky or an
+      environment, `P.Scene(sky="#7fa6e6")`.
 
     A sun, a rectangle and a ball can be lamps for some things alone, as a stage's or a film's are: with `only`, a node or
     several, it lights those and all that is below them; with `exclude`, everything but those. Its light and its glints
     alike. A thing that the lamp doesn't light stands in nobody's way either: it throws no shadow of this lamp.
     `casts_shadows="all"` has everything throw one, whether or not the lamp lights it, and a list of nodes has those.
+
+    `strength` is of every kind how many times as strong it is as its numbers say: a value of its own, 1 unless set and 0 for
+    off, which may change over the film, `lamp.strength = P.stops({0: 0, 2: 1, 6: .3})` or
+    `scene.play(lamp.strength.animate.set_value(0))`. One that gives nothing at a frame costs that frame nothing.
 
     `specular` and `diffuse` multiply, each by itself, what of the light glints and what of it lights the matte part of
     things: 0 takes it away, 1 is the light there is. A lamp with `diffuse=0` only sets glints; one with `specular=0` lights
@@ -2450,6 +2568,7 @@ class Light(Node):
     softness = Prop(P.ConeSoftness, 1)
     specular = Prop(P.LightSpecular, 1)
     diffuse = Prop(P.LightDiffuse, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     horizon = SkySide(P.HorizonColor, _horizon)
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
@@ -2501,6 +2620,7 @@ class Light(Node):
         # The nodes that its shadows are of; none: everything; None: what it lights.
         self.casters: tuple[Node, ...] | None = () if isinstance(casts_shadows, str) else _things("casts_shadows", casts_shadows) if listed else None
         self.casts_shadows = True if listed else bool(casts_shadows)
+        self.casts_not: tuple[Node, ...] = ()  # nodes that throw none of its shadow (`default_light`)
         self.stands_in = stands_in
         if radius is not None:
             self.radius = radius
@@ -2514,6 +2634,55 @@ class Light(Node):
             self.horizon = horizon
         if ground is not None:
             self.ground = ground
+
+    @property
+    def strength(self):
+        """How many times as strong it is as its numbers say, a `ValueTracker`."""
+        from palladion.mobject.tracker import ValueTracker
+
+        node = self._strength()
+        if node is None:
+            self.add(node := Tracker(type_name="Strength"))
+            node.value = 1.0, 0.0
+        if (held := node.__dict__.get("_held")) is None or held.node is not node:  # none yet, or that of the one this is a copy of
+            node._held = held = ValueTracker.__new__(ValueTracker)
+            super(ValueTracker, held).__init__(node)
+        return held
+
+    @strength.setter
+    def strength(self, value) -> None:
+        held = self.strength
+        if value is held:  # `lamp.strength *= 2`, which has changed it
+            return
+        value = value.value if isinstance(value, type(held)) else value
+        if not isinstance(value, Expr) and not (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
+                                                and math.isfinite(value) and value >= 0):
+            raise ValueError(f"Light.strength = {value!r}: how many times as strong as its numbers say, 0 or more, or a value that changes")
+        held.set_value(value)
+
+    def _strength(self) -> Tracker | None:
+        """The node that holds it, once it is asked for."""
+        return next((c for c in self.children if isinstance(c, Tracker) and c.type_name == "Strength"), None)
+
+    def written(self, stated: dict) -> dict:
+        node = self._strength()
+        if node is None:
+            return stated
+        much = node.base("value")[0]
+        if node._clips or isinstance(much, Expr):
+            much = node.read("value")
+        elif much == 1:
+            return stated
+        moved = {c.prop.pid for c in self._clips}
+        unit = Light.power.pid if self.light_kind in (fb.LightKind.Rectangle, fb.LightKind.Ball) else Light.illuminance.pid
+        colors = (Light.color.pid, *((Light.horizon.pid, Light.ground.pid) if self.light_kind == fb.LightKind.Sky else ()))
+        # Its clips say what the one is, so the other takes it.
+        for pids in ((unit,), () if self.automatic else colors):
+            if pids and not moved.intersection(pids):
+                return stated | {pid: tuple(v * much for v in stated.get(pid, UNSET[pid])) for pid in pids}
+        from palladion.ir.diagnostics import DiagnosticError
+        raise DiagnosticError("LIGHT_INVALID", "Light.strength: its own numbers and its colour both change, and strength multiplies one that "
+                              "stays: say how it comes and goes by strength alone", *self.site)
 
     @property
     def automatic(self) -> bool:
@@ -2534,7 +2703,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft}
+                 "shaft": fb.DensityKind.Shaft, "point": fb.DensityKind.Point, "shader": fb.DensityKind.Shader}
 
 
 class Density(Node):
@@ -2549,6 +2718,9 @@ class Density(Node):
     - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
       softly; a beam where `core` is 1.
     - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
+    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
+    - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
+      and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2562,7 +2734,7 @@ class Density(Node):
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -2575,7 +2747,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind == "haze"
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "shader")
+        self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
             self.base_color = color

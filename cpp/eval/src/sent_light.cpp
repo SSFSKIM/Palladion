@@ -1328,6 +1328,9 @@ struct EarlierFill {
   float area = 0, reach = 0;
 
   static std::optional<EarlierFill> of(const S::ScenePackage& package, const std::array<double, 3>& origin) {
+    // The lamps that a scene without any gets (python's core/lighting.py KEY) are others than those of before.
+    for (const S::Node* n : *package.composition()->nodes())
+      if (const S::Light* l = n->kind_as_Light(); l && ir::is_lamp(l->kind()) && n->key() && n->key()->string_view().starts_with("palladion.default_light.")) return std::nullopt;
     for (const S::Node* n : *package.composition()->nodes())
       if (const S::Light* l = n->kind_as_Light(); l && l->automatic() && l->mean_color() && l->middle())
         return EarlierFill{to_light({float(l->mean_color()->x()), float(l->mean_color()->y()), float(l->mean_color()->z())}),

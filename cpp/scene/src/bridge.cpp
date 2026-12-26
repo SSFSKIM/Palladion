@@ -544,7 +544,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     }
   if (const S::FinishSection* x = snapshot.finish()) {
     Finish f;
-    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation();
+    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation(), f.glare = x->glare(), f.vignette = x->vignette();
     f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
     if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
     if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
@@ -630,6 +630,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         S::MeshGeometryT g;
         g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
         draw->geometry.Set(std::move(g));
+      } else if (r.kind == Draw3::Kind::Shape) {
+        throw std::invalid_argument("a snapshot holds no mesh whose points are given over time");
       } else {
         const Kernel& k = r.kernel;
         S::KernelGeometryT g;
@@ -646,6 +648,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       if (r.vertex_colors || (r.color_by && r.color_by->value > S::SurfaceValue::Z)) throw std::invalid_argument("a snapshot holds no colour by a formula or by vertices");
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
+      if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
+      if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
@@ -723,7 +727,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     const Finish f = d.finish ? *d.finish : Finish{};
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
-    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
+    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation, x.glare = f.glare, x.vignette = f.vignette;
     x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;

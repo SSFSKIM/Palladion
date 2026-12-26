@@ -6,6 +6,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/finish.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/reference/overlay.h"
@@ -412,7 +413,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
-      {"finish", "the bloom, halation, grade, grain and exposure of the whole picture"},
+      {"finish", "the bloom, halation, veil, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
   };
   return kinds;
@@ -565,21 +566,23 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     for (const std::uint32_t i : *scene.effects())
       if (now.nodes[i][PropertyId::Visible][0] != 0) out.undrawn["frame-effect"].push_back(name_of(*nodes.Get(i), i));
   const schema::Light* automatic = nullptr;
-  std::size_t automatic_node = 0;
+  std::size_t automatic_node = 0, camera_node = 0;
   bool skies = false, skies_send = false;  // a sky or an environment; one whose light things keep off
   bool stated_fill = false;
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
+  std::vector<char> opened(nodes.size(), 0);   // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
+    opened[i] = (node.parent() >= 0 && opened[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
     const Place place = Place::of(e.world);
     if (node.kind_type() == schema::NodeKind::Camera && !has_camera) {
-      has_camera = true;
+      has_camera = true, camera_node = i;
       if (!rigid(place)) throw std::runtime_error(name + ": a camera whose transform is not rigid");
       Camera& c = world.camera;
       c.place = place;
@@ -617,6 +620,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
       case schema::NodeKind::Footage:
+      case schema::NodeKind::Cutter:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -685,6 +689,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (opened[i]) not_drawn("surface that a cutter cuts open");
         if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
         if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
         if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
@@ -810,6 +815,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  for (Body& body : world.bodies) {  // one that shuts the camera in is seen from within
+    const eval::EvaluatedNode &e = now.nodes[body.node], &c = now.nodes[camera_node];
+    const schema::Surface& surface = *nodes.Get(body.node)->kind_as_Surface();
+    eval::Bounds box = e.local_bounds;
+    if (surface.closed_box() && surface.closed_box()->size())
+      for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = surface.closed_box()->Get(k), box.max[k] = surface.closed_box()->Get(k + 3);
+    if (!body.double_sided && surface.closed())
+      body.double_sided = eval::holds_eye(box, e.world, eval::eye_box(c, c.world, nodes.Get(std::uint32_t(camera_node))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()}));
+  }
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();

@@ -34,7 +34,7 @@ constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::Property
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
+                                            S::PropertyId::Geometry, S::PropertyId::SampleTime};
 /// What a Morph path computes from its MorphProgress besides its points: the style between its
 /// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
 constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
@@ -91,6 +91,8 @@ struct Roots {
   std::unordered_map<std::uint64_t, bool> tracked;
   /// node -> the expressions of its geometry.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
+  /// A Copies -> the tables its rows are worked out from.
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> tables;
 
   static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
 
@@ -120,7 +122,8 @@ struct Roots {
       }
       if (n.kind_as_Copies()) {  // its rows
         if (!graph) graph = from_schema(comp.expr());
-        g = row_sources(comp, *graph, i).outputs;
+        RowSources from = row_sources(comp, *graph, i);
+        g = std::move(from.outputs), tables[i] = std::move(from.tables);
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -758,10 +761,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
+  bool rows = false;  // copies, which come after where the tables of their rows stand, which may be later nodes
+  for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external && !stands) {  // node by node, as without reads
+      !external && !rows && !stands) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -916,6 +921,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     if (!unplaced(i)) waits_for(geometry(i), transform(i));
     for (S::PropertyId p : kGeometryProps) waits_for(geometry(i), prop(i, p));
+    if (const auto t = roots.tables.find(i); t != roots.tables.end())
+      for (const std::uint32_t table : t->second) waits_for(geometry(i), prop(table, S::PropertyId::SampleTime));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
@@ -1332,7 +1339,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       }
       continue;
     }
-    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel) {
+    if (n.geometry.kind == NodeGeometry::Kind::Mesh || n.geometry.kind == NodeGeometry::Kind::Kernel || n.geometry.kind == NodeGeometry::Kind::Shape) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       // As a trail's: a mesh's own box serves where each output coordinate takes one input coordinate,
       // and a formula's points always do, whose own box is an enclosure and may be larger.

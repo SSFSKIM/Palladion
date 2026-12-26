@@ -2,9 +2,15 @@
 // surfaces (lit.slang), a transparent one or a card where it is drawn (lit_through.slang), which gets all of their light.
 #pragma once
 #include "surfaces.slang"
+#ifdef VIEW_LAYERS
+#include "light/layers.slang"
+#else
 #include "light/lamps.slang"
+#endif
 #include "light/reach.slang"
 #include "shadows/arrives.slang"
+#include "through.slang"
+#include "shadows/many_arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
@@ -51,12 +57,16 @@ struct Lit {
     uint kinds;             // 1 << a lamp's kind, of those there are; kLampSky's is the light from all round; and kFrontLit
     Surfaces surfaces;
     LampShares shares;
+    ManyShares many;        // in the place of `shares`, of a frame of many lamps (kManyLit)
     LitRound around;        // how much of the light from all round arrives
     uint materialRoom;      // records of the next
     uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     LitMirror mirror;
+    uint* throughHeads;     // and those of the see-through fragments that wear one (through.slang): the pixels' heads, the lists'
+    ThroughEntry* throughEntries;  // entries and
+    uint4* throughLooks;    // a record for each
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -95,16 +105,26 @@ Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Li
 struct FrontLit {
     Surfaces surfaces[2];
     LampShares shares[2];
+    ManyShares many[2];
     LitRound around[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
+static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
-// How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
-bool castsShares(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }
-float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
-    if (place == 0u || !at.lit) return 1.0;
-    return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+// Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
+// and what arrives are the front's.
+Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
+uint sharesPlace(Lit* lit, uint lamp) { return lamp < 8u ? lampPlace(lit->shares.where[lamp >> 2], lamp) : 0u; }
+LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
+// Of what a surface `at` of pixel `p` scatters (x) and mirrors (y) of a lamp's light how much arrives; 1 of one that does not cast.
+bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
+float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    if ((lit->kinds & kManyLit) != 0u) {
+        const ManyKnown known = manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at));
+        return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0;
+    }
+    const uint place = sharesPlace(lit, lamp);
+    return place == 0u || !at.lit ? 1.0 : sharesOf(lit, place).at(p, at);
 }
 // Which lamps are for a thing, a draw's number (light/reach.slang): asked by hasLamp.
 uint2 lampsFor(Lit* lit, uint thing) {
@@ -119,6 +139,7 @@ static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kL
 static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
 static const uint kApart = 1u << 10;    // of Lit::kinds: what surfaces mirror of the light from all round is a GlintLight, after the table
 static const uint kLobeTableBytes = 16384u;  // lamps.h
+static const uint kDrawn = 1u << 11;    // of Lit::kinds: some surface's gloss is drawn out, and the table for that comes last of these
 // A pixel's two sides on a surface's plane, where a lamp asks for them; at grazing views 1 / .06 of the pixel at most.
 PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
     if ((lit->kinds & kConeLit) == 0u) return pointOn();
@@ -134,14 +155,16 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 }
 
 interface IArriving {
-    float share(uint lamp);
+    uint2 lamps();  // those that give it any light, as far as is known
+    float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
     float4 mirrored(Lit* lit);
 #endif
 }
 struct AllArrives : IArriving {
-    float share(uint lamp) { return 1.0; }
+    uint2 lamps() { return ~0u; }
+    float2 share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
@@ -243,9 +266,31 @@ float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lo
 }
 #endif
 
+#ifdef VIEW_LAYERS
+// And what lies over the surface sends of the same. The fibres find as much of the sky open as a matte surface does.
+float3 allRoundLayers(AroundLight* c, bool apart, GlintLight* glints, Over over, Scattering s, Round round, float4 asked) {
+    float3 light = 0.0;
+    if (over.coated > 0.0) light = allRound(c, apart, glints, over.coat, over.coatLobe, round, asked) * (over.coated * over.between);
+    if (any(over.fibres.reflected > 0.0)) {
+        const float3 whole = openSky(s.normal.z), part = round.part.xyz;
+        const float open = saturate((part.x + part.y + part.z) / max(whole.x + whole.y + whole.z, 1e-4));
+        light += skyLight(s, over.fibres, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored * open;
+        float3 fill = filled(c, round, s.position, s.normal, s.diffuse);  // as the matte surface under them gets it
+        if (apart) fill += (glints->fill.rgb - c->fill.rgb) * round.part.w;
+        light += over.fibres.reflected * fill;
+    }
+    return light;
+}
+#endif
+
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
 // `flat`: the plane that the pixel lies on. `thing`: whose surface it is, a draw's number.
+#ifdef VIEW_LAYERS  // with what lies over it and how its gloss is drawn out
+float3 litLight<A : IArriving>(Lit* lit, Scattering bare, Layers layers, float3 flat, float3 env, float open, uint thing, A arriving) {
+    const Scattering s = drawnOut(bare, layers);
+#else
 float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, uint thing, A arriving) {
+#endif
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -264,15 +309,45 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+#endif
+#ifdef VIEW_LAYERS  // of a frame whose light from all round is always here
+    if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
+    const bool lies = layers.any();
+    Over over = (Over)0;
+    over.under = 1.0;
+    const Round from = arriving.around(lit, s.normal.z);
+    // What rays have found is a coat's where there is one (mirror.slang), and its own under that as far as it is as smooth.
+    const float4 asked = arriving.mirrored(lit);
+    float own = s.widthAlong > 0.0 ? 0.0 : 1.0;
+    if (lies) {
+        over = layersOver(s, layers);
+        if (over.coated > 0.0) own *= saturate(2.0 - .5 * max(s.width / over.coat.width, over.coat.width / s.width)) * saturate(20.0 * dot(over.coat.normal, s.normal) - 19.0);
+    }
+    light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, from, float4(asked.rgb, asked.w * own)) * open;
+    if (lies) {
+        if (over.coated > 0.0) {
+            const LobeTableAt table = { shapes };
+            shapeLobe(over.coatLobe, over.coat, table);
+        }
+        light = light * over.under + allRoundLayers(around, (lit->kinds & kApart) != 0u, glints, over, s, from, asked) * open;
+    }
+#elif defined(VIEW_ALL_ROUND)
     if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
-    const uint2 mine = lampsFor(lit, thing);
-    for (uint k = 0; k < lit->lamps; ++k) {
-        if (!hasLamp(mine, k)) continue;
+    uint2 mine = arriving.lamps() & lampsFor(lit, thing);
+    mine &= uint2(lit->lamps >= 32u ? ~0u : (1u << lit->lamps) - 1u, lit->lamps >= 64u ? ~0u : lit->lamps > 32u ? (1u << (lit->lamps - 32u)) - 1u : 0u);
+    while (any(mine != 0u)) {
+        const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.total() * arriving.share(k);
+        const float2 share = arriving.share(k);
+#ifdef VIEW_LAYERS
+        const float3 above = lies ? layersLight<kLitLamps>(over, s, lamps[k], pixel) : 0.0;
+        if (one.cosine > 0.0 || any(above > 0.0)) light += (one.diffusePart() * share.x + one.mirroredPart() * share.y) * over.under + above * share.y;
+#else
+        if (one.cosine > 0.0) light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
+#endif
     }
     return light;
 }

@@ -130,16 +130,18 @@ struct FrameReach {
 
 class LightSteps {
  public:
-  /// `lights`: the scene's Light nodes in node order.
-  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights) : e_(e) {
+  /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
+  /// all of its own, and there is no fill.
+  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
     for (const std::uint32_t i : lights)
-      if (const auto kind = e.nodes[i].light; ir::is_lamp(kind))
+      if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
         around_.push_back(i), alone_ = alone_ && kind == Kind::Fill && e.nodes[i].automatic, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
         sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows),
         parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
-    if (!e.sent) return;
+    if (!e.sent || all) return;  // what surfaces send on is among all the light that is followed
     for (const SentLight::Light& l : e.sent->lights)
       if (l.of == SentLight::Of::Lamp) from_.push_back(std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()));
       else if (l.of == SentLight::Of::Shine) from_.push_back(lamps_.size() + 5 + shines_.size()), shines_.push_back(l.node);
@@ -242,7 +244,7 @@ class LightSteps {
     given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
-    if (e_.sent) send(time, given, scale);
+    if (sent_on_) send(time, given, scale);
     else  // nothing was seen that sends any on or darkens
       for (Round* of : {&matte, &glints})
         for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
@@ -335,6 +337,7 @@ class LightSteps {
     std::vector<ir::LampValue> steps;
   };
   const SceneEvaluator::Impl& e_;
+  const bool sent_on_;      // what surfaces send on is asked of what was measured
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills

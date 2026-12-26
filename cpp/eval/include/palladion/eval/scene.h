@@ -208,6 +208,7 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -222,6 +223,7 @@ struct NodeGeometry {
   bool head = false;
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
+  double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
@@ -406,6 +408,9 @@ struct EvaluatedNode {
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
+  /// Of a Copies whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
+  /// sees it, in the order of RowTables::nodes, those that its rows aren't made from at 0; null on any other.
+  std::shared_ptr<const std::vector<double>> along;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };
@@ -417,6 +422,9 @@ class DomainViews;  // own_time.h
 /// evaluated scene: its nodes are evaluated at this instant of its own time.
 struct DomainState {
   std::int64_t time = 0;  // Flicks
+  /// Its time at the opening of the film's frame that is asked about (package.fbs Node.at_opening): `time` where none is, and
+  /// in a package in which nothing goes by it.
+  std::int64_t opening = 0;
   /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
   /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
@@ -429,7 +437,7 @@ struct DomainState {
   std::vector<double> reads;
   std::vector<char> has_read;
   bool same_instant(const DomainState& o) const {
-    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+    return time == o.time && opening == o.opening && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
   }
 };
 

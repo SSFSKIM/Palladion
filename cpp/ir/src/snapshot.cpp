@@ -594,7 +594,7 @@ struct Checker {
     const auto held = [&](const char* name, float v, float low, float high = std::numeric_limits<float>::max()) {
       if (!(v >= low && v <= high)) fail(at(name), "outside its range, or no number");
     };
-    held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0);
+    held(".bloom", f.bloom(), 0, 1), held(".bloom_from", f.bloom_from(), 0), held(".halation", f.halation(), 0), held(".glare", f.glare(), 0), held(".vignette", f.vignette(), 0);
     held(".contrast", f.contrast(), 0), held(".contrast_around", f.contrast_around(), std::numeric_limits<float>::min());
     held(".saturation", f.saturation(), 0), held(".grain", f.grain(), 0), held(".exposure", f.exposure(), std::numeric_limits<float>::min());
     bool tints = false;
@@ -610,7 +610,7 @@ struct Checker {
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
-    if (!spreads && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
+    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
       fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
     if (!s) return;
     const At fixed = at(".fixed");

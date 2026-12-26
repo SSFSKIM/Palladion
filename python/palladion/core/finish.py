@@ -15,11 +15,20 @@ from .nodes import Prop, Tracker
 P = fb.PropertyId
 
 # Each word with its value where nobody says it. Of an amount, 1 is the natural one.
-WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "contrast": 1.0, "contrast_around": 0.18,
+WORDS = {"exposure": 0.0, "bloom": 0.0, "bloom_from": 1.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 1.0, "contrast_around": 0.18,
          "saturation": 1.0, "tint_darks": (0.0, 0.0, 0.0), "tint_lights": (0.0, 0.0, 0.0), "tint": 0.15, "grain": 0.0}
 TINTS = ("tint_darks", "tint_lights")
-_NATURAL = {"bloom": 0.28, "halation": 0.15, "grain": 0.0075}  # what 1 is, as the engine counts it
-_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
+# Finishes that have a name, `scene.camera.set(finish="film")`: words, each of which gives way to one that is said with it or after it.
+SETS = {
+    # What twelve authors of 3D films each wrote by hand, nearly alike (ledgers/2026-12-25-c5-wide-set-read-by-a-director.md, "The
+    # finish"), laid over eight of their scenes and matched by eye.
+    "film": {"bloom": 0.5, "bloom_from": 0.6, "contrast": 1.175, "contrast_around": 0.214, "saturation": 1.075, "vignette": 1.0, "grain": 0.7},
+}
+# The one that a picture of lit things (`lighting.is_a_picture`) has where neither it nor its film names one: a name in SETS, or None.
+# The owner's ruling of 2026-12-26: every lit 3D scene starts with a film's finish; mathematics on a bare page stays clean.
+OF_A_LIT_SCENE: str | None = "film"
+_NATURAL = {"bloom": 0.28, "halation": 0.15, "vignette": 0.4, "grain": 0.0075}  # what 1 is, as the engine counts it
+_LEAST = {"bloom": 0.0, "bloom_from": 0.0, "halation": 0.0, "glare": 0.0, "vignette": 0.0, "contrast": 0.0, "saturation": 0.0, "tint": 0.0, "grain": 0.0}
 
 
 class FrameFinish(Tracker):
@@ -34,16 +43,19 @@ class FrameFinish(Tracker):
     tint_lights = Prop(P.TintLights, 3)
     grain = Prop(P.FilmGrain, 1)
     exposure = Prop(P.Exposure, 1)
+    glare = Prop(P.Glare, 1)
+    vignette = Prop(P.Vignette, 1)
 
 
 def say(core, words: dict, *, film: bool = False) -> None:
     """Has the core scene `core` finished as `words` say, numbers or values that change: the scene's own, or with `film` those
-    of the film it is in, which hold for a word that the scene doesn't say. A scene that neither says any of has no finish."""
+    of the film it is in, which hold for a word that the scene doesn't say; under both lies what a lit scene has of itself. A
+    scene that has none of any has no finish."""
     if film:
         core.film_finish = dict(words)
     else:
         core.own_finish = dict(words)
-    said = {**core.film_finish, **core.own_finish}
+    said = {**core.lit_finish, **core.film_finish, **core.own_finish}
     if core.finish is None:
         if not said:
             return
@@ -56,6 +68,15 @@ def say(core, words: dict, *, film: bool = False) -> None:
             setattr(core.finish, word, tuple(_times(amount, v) for v in value))
         elif word != "tint":
             setattr(core.finish, word, _times(_NATURAL.get(word, 1.0), value))
+
+
+def of_name(name: str | None, called: str) -> dict:
+    """The words of the finish `name`, or for None those that leave the picture as it is. A tint is a colour here, or None."""
+    if name is None:
+        return {word: None if word in TINTS else value for word, value in WORDS.items()}
+    if name not in SETS:
+        raise ValueError(f"{called}finish={name!r}: {', '.join(repr(n) for n in SETS)}, or None for no finish")
+    return SETS[name]
 
 
 def _times(a, b):
@@ -83,10 +104,13 @@ def film_text(words: dict) -> str:
     none."""
     from palladion.theme.colors import LiveColor, color
 
+    if "finish" in words:
+        words = dict(words)
+        words = {**of_name(words.pop("finish"), "Film: "), **words}
     said = {}
     for word, value in words.items():
         if word not in WORDS:
-            raise TypeError(f"Film() has no {word!r}: of the whole picture it takes look and {', '.join(WORDS)}")
+            raise TypeError(f"Film() has no {word!r}: of the whole picture it takes look, finish and {', '.join(WORDS)}")
         if word in TINTS:
             if isinstance(value := color("#000" if value is None else value), LiveColor):
                 raise TypeError(f"Film({word}=...) is one colour, and this one follows a value")
@@ -116,4 +140,4 @@ def write(b, over: list[int]) -> tuple[int, int]:
     return FrameFinish.KIND, fb.FrameFinishEnd(b)
 
 
-__all__ = ["FrameFinish", "TINTS", "WORDS", "checked", "film_text", "hue", "say", "say_film", "write"]
+__all__ = ["FrameFinish", "OF_A_LIT_SCENE", "SETS", "TINTS", "WORDS", "checked", "film_text", "hue", "of_name", "say", "say_film", "write"]

@@ -1,10 +1,12 @@
-"""When exact words conflict, ask the same solver for the least total slip in frames.
+"""Where a moment asked for by `.at` or `.until` can't be met, what is held to it waits, up to its `late=`.
 
-For this question alone the only waits (the solver's first rank) measure lateness.
-An empty detached sequence charges just its own length. The regular waits become
-free leaves, keeping their bounds. Thus no amount of stretching or holding buys a
-frame of lateness. Pin the resulting offsets and let the ordinary solve decide
-everything else, including how elasticity fills gaps. No extra clocks on the wire.
+What comes before an action is still running at a word, a second or the end of another action: the action then starts as
+soon as that is over. What it is held to stays where it is, and so does everything that does not follow the action. So
+each time is the earliest one the script leaves (`group_ends.Times`): a pin asks here only to be no earlier than its
+moment, and by how much it is later is read off. Where something free before the moment (a `Hold`, a length that
+stretches) can still make a pin good, it does so first, as in a timeline whose pins can all be met.
+
+The moments as they then are go into the table, for the ordinary solve to decide everything else.
 """
 
 from __future__ import annotations
@@ -16,112 +18,130 @@ from pathlib import Path
 
 from palladion.core import timing as T
 
-from . import solve
-from .animation import Item, Parallel, Sequential
+from . import group_ends, solve
+from .animation import Item, Parallel, Sequential, TimePoint
 from .composition import _written
 
 
 class LateCueWarning(UserWarning):
-    """A word came before the animation could start or finish."""
+    """An action can't start or finish at its moment, and does so later."""
 
 
 @dataclass
 class Pin:
     item: Item
-    cue: object
+    point: object  # as the author gave it
     edge: str
     constraint: T.Constraint
     offset: int  # original, on the frame grid
 
     @property
-    def limit(self):
-        return T.to_flicks(self.cue.late)
+    def late(self):
+        """How many seconds after its moment will do: none for the start that a delay below zero gives."""
+        return self.item._waits[self.edge][0] if self.edge in self.item._waits else 0
 
+    @property
+    def site(self) -> tuple:
+        return (self.item._waits[self.edge][1] if self.edge in self.item._waits else self.item._delay_site)[:2]
 
-def _probe(c, *, diagnose=False):
-    """For a diagnosis, charge only what exceeds each allowance, so a window
-    that can fit is not reported alongside a different one that cannot."""
-    table = c.core.timing_fork(omit=(p.constraint for p in c.word_pins))
-    waits = {iv: iv.group for iv in table.intervals() if not iv.children and iv.group != T.LEAF}
-    for p in c.word_pins:
-        # Shift both points forward for negative cue offsets: even a probe
-        # may not start an interval before the first frame.
-        word = max(0, p.offset)
-        edge = T.Flicks(max(0, -p.offset))
-        lag = table.seq(site=p.cue.site)
-        table.constrain(p.constraint.b, lag.end, lo=edge, hi=edge, site=p.cue.site)
-        if not diagnose:
-            t = T.Flicks(word)
-            table.constrain(p.constraint.a, lag.start, lo=t, hi=t, site=p.cue.site)
-            lag.max = min(p.limit, 1 << 48)
+    @property
+    def by_word(self) -> bool:
+        from palladion.narration.narration import NarrationCue
+
+        return isinstance(self.point, NarrationCue)
+
+    def __str__(self) -> str:
+        from .delays import as_given
+
+        if self.edge not in self.item._waits:
+            return as_given(self.item)
+        if self.by_word:
+            nth = f", {self.point.occurrence}" if self.point.occurrence > 1 else ""
+            point = self.point._said(f"cue({self.point.phrase!r}{nth})")
         else:
-            # Start the meter anywhere in the allowed window. For an end
-            # unable to reach its word, charge the distance in reverse.
-            limit = T.Flicks(min(word + p.limit, 1 << 48))
-            low = T.Flicks(word) if p.edge == "at" else None
-            table.constrain(p.constraint.a, lag.start, lo=low, hi=limit, site=p.cue.site)
-            if p.edge == "until":
-                early = table.seq(site=p.cue.site)
-                table.constrain(lag.start, early.start, lo=0, hi=0, site=p.cue.site)
-                table.constrain(p.constraint.a, early.end, lo=T.Flicks(word), site=p.cue.site)
-    try:
-        for iv in waits:
-            iv.group = T.LEAF
-        wire = table.timing_wire()
-    finally:
-        for iv, kind in waits.items():
-            iv.group = kind
-    answer = solve.solved_frames(wire)
-    index = c._interval_indices()
-    slips = []
-    for p in c.word_pins:
-        target = answer.intervals[index[id(p.cue.narration)]][0]
-        edge = answer.intervals[index[id(p.item)]][0 if p.edge == "at" else 1]
-        slips.append((edge - target) * table.frame - p.offset)
-    return slips, answer
+            point = self.point if isinstance(self.point, TimePoint) else f"{float(self.point):g}"
+        return f"{_name(self.item)}.{self.edge}({point})"
+
+
+def keep_lengths(c):
+    """Has what a script read went by for so many frames last as many."""
+    for (a, edge, b, other), (item, _, frames) in c.s._script.assumed.items() if c.s._script is not None else ():
+        if (a, edge, other) == (b, "start", "end") and a in c.intervals:
+            c.intervals[a].min = c.intervals[a].preferred = c.intervals[a].max = frames
 
 
 def recover(c, original):
-    # Script reads can already depend on the order two words gave actions on
-    # the same object. Keep that handoff even if one word has to move.
-    if c.s._script is not None:
-        for (a, edge, b, other), (before, after, least) in c.s._script.word_order.items():
-            if a not in c.intervals or b not in c.intervals:
-                raise original
-            c.core.constrain(getattr(c.intervals[a], edge), getattr(c.intervals[b], other), lo=T.Flicks(least),
-                             label=f"{_written(before)} {'a frame ' if least else ''}before {_written(after)}", site=after.site)
-    try:
-        slips, _ = _probe(c)
-    except solve.SolveRefused as error:
-        if error.code not in ("TIMING_CONFLICT", "GRID_INFEASIBLE"):
-            raise
+    """Has each pin that can't be met wait in the compile's table; refuses those that would wait too long."""
+    # What a script read may already have answered by the order that two moments gave.
+    for (a, edge, b, other), (before, after, least) in c.s._script.assumed.items() if c.s._script is not None else ():
+        if a == b:
+            continue
+        if a not in c.intervals or b not in c.intervals:
+            raise original
+        c.core.constrain(getattr(c.intervals[a], edge), getattr(c.intervals[b], other), lo=T.Flicks(least),
+                         label=f"{_written(before)} before {_written(after)}", site=after.site)
+    frame, pins = c.core.frame, c.pinned
+    times = group_ends.Times(c, without=[p.constraint for p in pins])
+    asks = [(times.time(p.constraint.a), times.time(p.constraint.b), p.offset // frame) for p in pins]
+    early = {}  # those that end before their moment however long they last -> by how many frames
+
+    def least(late=()) -> list:
+        return times.least([x for k, x in enumerate(asks) if k not in early] + [
+            (b, a, -(n + most)) for (a, b, n), most in zip(asks, late)])
+
+    while True:
         try:
-            slips, answer = _probe(c, diagnose=True)
-        except solve.SolveRefused:
-            raise original from None  # a contradiction independent of the words
-        misses = [(p, d) for p, d in zip(c.word_pins, slips, strict=True) if not 0 <= d <= p.limit]
-        if not misses:
-            raise original from None
-        lines = []
-        for p, d in misses:
-            file, line = p.cue.site
-            lines.append(f"  {Path(file).name}:{line}: {_message(c, p, d, answer)}")
-        raise solve.SolveRefused(original.code, "These words do not fit:\n" + "\n".join(lines),
-                                 *misses[0][0].cue.site, fix="Adjust the timings above or move the cues.") from None
-    for p, d in zip(c.word_pins, slips, strict=True):
-        if d:
+            at = least()
+            break
+        except group_ends.Circle as circle:
+            round_ = [k for k, x in enumerate(asks) if k not in early and any(x is y for y in circle.needs)]
+            short = next((k for k in round_ if pins[k].edge == "until"), None)
+            if short is None:
+                raise _in_a_circle([pins[k] for k in round_], original) from None
+            early[short] = circle.by
+    late = [at[b] - at[a] - n for a, b, n in asks]
+    for k, most in enumerate(late) if not early else ():
+        fewest = 0
+        while fewest < most:
+            try:
+                least([*late[:k], fewest, *late[k + 1:]])
+                break
+            except group_ends.Circle as circle:  # nothing before the moment gives way, but another pin or a length
+                fewest += circle.by
+        late[k] = min(fewest, most)
+    if not early:
+        at = least(late)
+    spans, wrong = times.spans(at), []
+
+    def span(item) -> tuple:
+        return spans[id(c.intervals[id(item)])]
+
+    for k, (p, (a, b, n)) in enumerate(zip(pins, asks, strict=True)):
+        d = (at[b] - at[a] - n if k not in early else -early[k]) * frame
+        if not 0 <= d <= T.to_flicks(p.late):
+            wrong.append((p.site, _message(c, p, d, span)))
+        elif d:
             p.constraint.lo = p.constraint.hi = p.offset + d
             if p.edge == "at":
                 c.slips[id(p.item)] = d
+    if len(wrong) > 1:
+        said = "".join(f"\n  {Path(file).name}:{line}: {' '.join(why)}" for (file, line), why in wrong)
+        wrong = [(wrong[0][0], (f"these moments do not fit:{said}", "Change these times."))]
+    for site, (why, fix) in wrong:
+        raise solve.SolveRefused(original.code, why, *site, fix=fix) from None
+    if not c.slips and all(p.constraint.lo == p.offset for p in pins):
+        raise original  # it was not for the pins
 
 
 def warn(c, answer):
-    for p in c.word_pins:
-        slip = p.constraint.lo - p.offset
-        if slip:
-            warnings.warn_explicit(_message(c, p, slip, answer), LateCueWarning, *p.cue.site)
+    index = c._interval_indices()
+    for p in c.pinned:
+        if late := p.constraint.lo - p.offset:
+            warnings.warn_explicit(" ".join(_message(c, p, late, lambda item: answer.intervals[index[id(item)]])),
+                                   LateCueWarning, *p.site)
 
 
+# -- what is said ------------------------------------------------------------------------------------------------------
 def _name(item):
     if isinstance(item, (Parallel, Sequential)):
         members = list(dict.fromkeys(_written(x) for x in item.items))
@@ -131,13 +151,25 @@ def _name(item):
     return _written(item) + (f" {key!r}" if key else "")
 
 
-def _before(c, item, answer):
+def _seconds(c, frames: int) -> str:
+    return f"{round(frames * c.core.frame / T.FLICKS_PER_SECOND, 3):g}"
+
+
+def _in_a_circle(pins, original):
+    if not pins:
+        return original  # a contradiction independent of the pins
+    first, *others = pins
+    why = (" and ".join(f"{p} (line {p.site[1]})" for p in pins) + " wait for each other." if others else
+           f"{first} waits for a moment that comes only after it has started.")
+    return solve.SolveRefused(original.code, why, *first.site, fix="Hold one of them to something else.")
+
+
+def _before(c, item, span):
     """What finished at this start, looking out through enclosing groups."""
-    indices = c._interval_indices()
-    start = answer.intervals[indices[id(item)]][0]
+    start = span(item)[0]
     if c.s._script is not None:
-        for (a, edge, b, other), (before, *_) in c.s._script.word_order.items():
-            if b == id(item) and (edge, other) == ("end", "start") and answer.intervals[indices[a]][1] == start:
+        for (a, edge, b, other), (before, *_) in c.s._script.assumed.items():
+            if b == id(item) and (edge, other) == ("end", "start") and a in c.intervals and span(before)[1] == start:
                 return before
     while True:
         place = c.places[id(item)]
@@ -146,62 +178,69 @@ def _before(c, item, answer):
             return None
         if isinstance(item, Sequential) and place.index:
             prev = item.items[place.index - 1]
-            if answer.intervals[indices[id(prev)]][1] != start:
+            if span(prev)[1] != start:
                 return None
             while isinstance(prev, (Parallel, Sequential)) and prev.items:
-                prev = max(prev.items, key=lambda x: answer.intervals[indices[id(x)]][1])
+                prev = max(prev.items, key=lambda x: span(x)[1])
             return prev
 
 
-def _pulled_by(c, item, answer):
-    """What holds a late start from after it: the action that ends on its own word and, with no
+def _pulled_by(c, item, span):
+    """What holds a late start from after it: the action that ends on its own moment and, with no
     `.at` and no `Hold` before it, starts as soon as `item` (or what follows it) is over, so that a
     gap longer than it lasts is taken up here; None where there is none."""
-    indices = c._interval_indices()
-    pins = {id(p.item): p for p in c.word_pins if p.edge == "until"}
+    pins = {id(p.item): p for p in c.pinned if p.edge == "until"}
     while True:
-        end = answer.intervals[indices[id(item)]][1]
+        end = span(item)[1]
         place = c.places[id(item)]
         while not (isinstance(place.parent, Sequential) and place.index + 1 < len(place.parent.items)):
-            if place.parent is None or answer.intervals[indices[id(place.parent)]][1] != end:
+            if place.parent is None or span(place.parent)[1] != end:
                 return None
             place = c.places[id(place.parent)]
         item = place.parent.items[place.index + 1]
-        if item._at is not None or id(item) not in indices or answer.intervals[indices[id(item)]][0] != end:
+        if item._at is not None or id(item) not in c.intervals or span(item)[0] != end:
             return None
         pin = pins.get(id(item))
         if pin is not None:
             return item if pin.constraint.lo == pin.offset else None
 
 
-def _message(c, p, d, answer):
-    previous = _before(c, p.item, answer)
-    nth = f", {p.cue.occurrence}" if p.cue.occurrence > 1 else ""
-    word = p.cue._said(f"cue({p.cue.phrase!r}{nth})")
+def _message(c, p, d, span) -> tuple:
+    """By how much `p.item` misses its moment and what it waited for, and what to write."""
+    previous = _before(c, p.item, span)
     seconds = abs(d) / T.FLICKS_PER_SECOND
     amount = f"{seconds:.4g} s"
-    when = "starts" if p.edge == "at" else "ends"
-    subject = f"{_name(p.item)}.{p.edge}({word})"
+    if p.edge not in p.item._waits:  # the start that a delay below zero gives, which is before what it overlaps
+        lasts = f"{(span(p.point.item)[1] - span(p.point.item)[0]) * c.core.frame / T.FLICKS_PER_SECOND:.4g}"
+        return f"{p} would start before what it overlaps: {_name(p.point.item)} lasts {lasts} s.", (
+            f"Write .delay(-{lasts}) or more.")
     if d < 0:
-        return (f"{subject} ends {amount} too early. Increase its run_time by {amount} "
-                "or add P.Hold() before it in a Sequential.")
-    after = f" after {_name(previous)} (line {previous.site[1]})" if previous is not None else ""
-    pulled = _pulled_by(c, p.item, answer) if p.edge == "at" and previous is None else None
+        return f"{p} ends {amount} too early.", (
+            f"Increase its run_time by {amount} or add P.Hold() before it in a Sequential.")
+    allow = f"late={math.ceil(seconds * 1000) / 1000:g}"
+    over = d > T.to_flicks(p.late)
+    after = "" if previous is None else (f" after {_name(previous)} (line {previous.site[1]}), which runs until "
+                                         f"{_seconds(c, span(previous)[1])} s")
+    pulled = _pulled_by(c, p.item, span) if p.edge == "at" and previous is None else None
     if pulled is not None:
         fix = (f"Put a P.Hold() before {_name(pulled)}.until(...) (line {pulled.site[1]}): it starts where this one "
-               "ends and lasts less than the time to its own word, which pulls this one later. The Hold takes up "
+               "ends and lasts less than the time to its own moment, which pulls this one later. The Hold takes up "
                "that time instead.")
-    elif previous is p.cue.narration:
-        fix = f"Play them together: scene.play(voice, {_name(p.item)}.{p.edge}(voice.{word}))."
+    elif p.by_word and previous is p.point.narration:
+        fix = f"Play them together: scene.play(voice, {_name(p.item)}.{p.edge}(voice.{p.point._said(f'cue({p.point.phrase!r})')}))."
     elif p.edge == "until":
-        fix = f"Shorten this run_time by {amount} or move the cue later."
-    elif previous is not None:
+        fix = f"Shorten this run_time by {amount} or move the {'cue' if p.by_word else 'moment'} later."
+    elif previous is not None and p.by_word:
         fix = f"Shorten the preceding run_time by {amount} or move the cue later."
+    elif previous is not None:
+        fix = "To start it then, write .at(first.end), with `first` the name of that one."
+        if not isinstance(p.point, TimePoint):
+            fix += " .at(s) counts from the start of the film, .delay(s) from that of the play."
     elif p.item._until is not None:
-        fix = f"Increase its maximum run_time by {amount} to keep both cues."
+        fix = f"Increase its maximum run_time by {amount} to keep both {'cues' if p.by_word else 'moments'}."
     else:
-        fix = f"Move the cue {amount} later to reach the start of this play."
-    if d > p.limit:
-        allow = math.ceil(seconds * 1000) / 1000
-        fix += f" To allow this, set late={allow:g} instead of {float(p.cue.late):g}."
-    return f"{subject} {when} {amount} late{after}. {fix}"
+        fix = f"Move the {'cue' if p.by_word else 'moment'} {amount} later to reach the start of this play."
+    if over:
+        fix += f" To allow this, set {allow} instead of {float(p.late):g}."
+    verb = p.edge == "at" and "start" or "end"
+    return f"{p} {f'would {verb}' if over else f'{verb}s'} {amount} late{after}.", fix

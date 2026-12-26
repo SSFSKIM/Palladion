@@ -5,11 +5,13 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
@@ -21,13 +23,26 @@ using U = std::uint32_t;
 struct Meshes {
   std::map<ir::Hash, std::vector<std::uint8_t>> bytes;
   ir::Hash cube, fan, hills;
+  ir::Hash fence;  // two rows of upright bars that run away from who stands between them: at 7.9 and -7.9, from .34 to 63 deep
   // Beside them, a ring given as a formula of u, v and one leaf: its graph, its x, y and z.
   ir::Hash ring;
   std::vector<U> ring_outputs;
   ir::Hash pattern;  // an image without two texels alike
+  std::shared_ptr<const ir::Blobs> blobs;  // where the points of those that change them lie
   Meshes() {
     std::vector<double> p, n;
     std::vector<U> at;
+    for (int bar = 1; bar <= 185; ++bar)
+      for (const double x : {-7.9, 7.9}) {
+        const U first = U(p.size() / 3);
+        for (const double y : {-7., 7.})
+          for (const auto& [a, b] : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}})
+            for (const double v : {x + .028 * a, y, -.34 * bar + .012 * b}) p.push_back(v);
+        for (U k = 0; k < 4; ++k)
+          for (U i : {k, (k + 1) % 4, (k + 1) % 4 + 4, k, (k + 1) % 4 + 4, k + 4}) at.push_back(first + i);
+      }
+    fence = add(p, {}, at);
+    p.clear(), at.clear();
     for (int axis = 0; axis < 3; ++axis)
       for (const double side : {-1., 1.}) {
         const U first = U(p.size() / 3);

@@ -498,8 +498,8 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };
-  with("states coat, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::Coat, constant({1})); });
-  with("states sheen, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.tween(n, P::Sheen, s.frames(30), constant({0, 0, 0}), constant({1, 1, 1})); });
+  with("coat is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Coat, constant({1})); });
+  with("sheen_roughness is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::SheenRoughness, constant({1})); });
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
   with("specular is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Specular, constant({0})); });
   with("is a strand of hair", [](Package&, std::uint32_t, S::SurfaceT& x) { x.strand = true; });
@@ -662,9 +662,21 @@ TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) 
       continue;
     }
     const std::string said = refusal(s);
-    for (const char* what : {"is one of 9 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+    for (const char* what : {"is one of 65 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "\"lamp7\" and 57 more", "room for 64"})
       EXPECT_NE(said.find(what), std::string::npos) << said;
   }
+}
+
+TEST(Lights, LampsWithoutANameAreRefusedByTheLinesThatMadeThem) {
+  Package s;
+  stage(s, 30);
+  for (std::uint32_t k = 0; k <= ir::kMostLamps; ++k) {
+    const auto n = panel(s, 100);
+    s.pkg->composition->nodes[n]->provenance = at_line(k < 2 ? 41 + k : 50);  // the last seven by one loop
+  }
+  s.t().root = s.frames(30);
+  const std::string said = refusal(s);
+  EXPECT_NE(said.find("(scene.py:41, scene.py:42, scene.py:50 makes 7)"), std::string::npos) << said;
 }
 
 TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
