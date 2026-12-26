@@ -108,9 +108,14 @@ Laid laid_out(const OverlayStep& s) {
 void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std::string& what) {
   const Laid a = laid_out(layered), b = laid_out(plain);
   ASSERT_EQ(a.draws.size(), b.draws.size()) << what;
-  std::set<std::size_t> clips;  // their colour shows nowhere
-  for (const DrawGroup& g : b.groups)
-    if (g.clipped) clips.insert(g.first);
+  std::set<std::size_t> unseen;  // their colour shows nowhere: a clip's, a mask's by alpha, and of what is transparent
+  for (const DrawGroup& g : b.groups) {
+    if (g.clipped) unseen.insert(g.first);
+    if (g.mask == MaskKind::Alpha)
+      for (std::size_t n = g.mask_first; n < g.last; ++n) unseen.insert(n);
+  }
+  for (std::size_t n = 0; n < b.draws.size(); ++n)
+    if (b.draws[n].color[3] == 0 || b.draws[n].opacity == 0) unseen.insert(n);
   for (std::size_t n = 0; n < a.draws.size(); ++n) {
     const Draw2 &x = a.draws[n], &y = b.draws[n];
     ASSERT_EQ(x.geometry.hash, y.geometry.hash) << what << ", draw " << n;
@@ -118,7 +123,8 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
     ASSERT_EQ(x.blend, y.blend) << what << ", draw " << n;
     ASSERT_FLOAT_EQ(x.opacity, y.opacity) << what << ", draw " << n;
     for (std::size_t k = 0; k < 6; ++k) ASSERT_NEAR(x.transform[k], y.transform[k], 1e-5 * std::max(1.f, std::fabs(y.transform[k]))) << what << ", draw " << n << ", " << k;
-    for (std::size_t k = 0; k < 4 && !clips.contains(n); ++k) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
+    for (std::size_t k = 0; k < 4; ++k)
+      if (k == 3 || !unseen.contains(n)) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
     ASSERT_EQ(bool(x.picture), bool(y.picture)) << what << ", draw " << n;
     if (x.picture) ASSERT_EQ(x.picture->soft ? x.picture->soft->hash : x.picture->image, y.picture->soft ? y.picture->soft->hash : y.picture->image) << what << ", draw " << n;
     if (x.picture) ASSERT_EQ(x.picture->place, y.picture->place) << what << ", draw " << n;
@@ -327,7 +333,7 @@ TEST(SceneLayers, AGroupThatFadesIsOnePictureThatFades) {
     EXPECT_EQ(got[10], Sizes{9});
     EXPECT_EQ(got[22], (Sizes{3, 4, 2}));
     EXPECT_EQ(got[30], (by == P::Opacity ? Sizes{3, 4} : Sizes{3, 4, 2})) << "two draws that lie over each other don't fade as one";
-    EXPECT_EQ(got[50], Sizes{9});
+    EXPECT_EQ(got[50], (by == P::Opacity ? Sizes{6} : Sizes{9})) << "what an opacity of 0 hides is not drawn";
   }
 }
 
