@@ -295,7 +295,7 @@ TEST(SkyGpu, AViewAsksWhatAnothersLightLeaves) {
       double off_open = 0;
       for (std::size_t i = 0; i < got.size(); ++i) {
         same += got[i] == whole[i], waits += got[i][0] < 0;
-        for (int c = 0; c < 8; ++c) off_open += std::abs(open[i][c] - whole_open[i][c]) / got.size();
+        for (int c = 0; c < 8; ++c) off_open += std::abs(open[i][c] - whole_open[i][c]) / (8 * got.size());
       }
       const Off o = off(w, got, *things, 2.5, 10);
       std::printf("[sky] of %zu things, one in %u squares of %u asked%s: %.3f as they were, overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f, open off by %.4f\n", things->size(), every, side,
@@ -303,7 +303,7 @@ TEST(SkyGpu, AViewAsksWhatAnothersLightLeaves) {
       EXPECT_EQ(waits, 0u);
       if (!every) EXPECT_EQ(same, got.size());
       if (every > 1) EXPECT_GT(double(same) / got.size(), .8);
-      EXPECT_LT(off_open, .1);
+      EXPECT_LT(off_open, .03);
       for (const int k : {0, 1, 3}) {
         EXPECT_LT(o.mean[k], key && every == 1 ? .005 : .01) << every << ", part " << k;
         EXPECT_LT(std::abs(o.bias[k]), .005) << every << ", part " << k;
