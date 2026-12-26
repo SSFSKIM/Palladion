@@ -33,8 +33,9 @@ static const uint kPoints = 256u;
 // The heads of a node's two lists: of tiles, of which the dispatches' arguments come first and, from kTurn on, how many of
 // the surfaces that ask for themselves are taken, of either sort; and of those surfaces, for each sort at 0 and at
 // kOwnThrough its dispatch's arguments and their count, the most of `rest` that any pixel names, the room for surfaces and
-// for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves.
-static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u;
+// for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves. Of a
+// first view the two counts are of lamps, and the surfaces' own with its dispatch at kKeeps.
+static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u, kKeeps = 20u;
 
 // A node's values, in stream memory; frame.h's Frame. After it, in GLASS, view3d::Takes (let_by.slang): a word for each draw; and
 // from `moves` on, in MOVES, a uint4 whose x is how many things move, for each of them and each moment the three rows that

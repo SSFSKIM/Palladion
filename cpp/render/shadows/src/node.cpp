@@ -26,15 +26,16 @@ constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 // shared_rays.slang's.
 struct Push {
   A frame, tiles, own, rest, spare, others;
-  A light, between, width, seen, edge;
+  A light, between, width, part, blocks;
   A glass, scene, k, s, more;
 };
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kTileHead = 128, kOwnHead = 96;                     // bytes
-constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16;  // words of the latter
+constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16, kKeeps = 20;  // words of the latter
+constexpr A kAlone = 20;  // bytes of a surface that asks for itself: itself, and a turn for each of its lamps
 
 // What a pass uses, by Push's field or the product's component.
-enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, K, S, More, Others, Scene, Glass, Light, Rest };
+enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Blocks, Report, K, S, More, Others, Scene, Glass, Light, Rest };
 struct Used {
   Of what;
   gpu::Access access;
@@ -46,7 +47,6 @@ struct Step {
   std::vector<Used> uses;
   bool glass = false;  // there where something translucent casts, and by the modules that can meet it
   bool behind = false;    // it has another kernel for clear glass (below)
-  Of part = Of::Between;  // the texture that it has none of, in whose place it is told where a part of it begins (shared_rays.slang)
 };
 constexpr U kList = 1000;
 using rays::parts::Over;
@@ -55,22 +55,22 @@ const std::vector<Step>& steps() {
   using enum Of;
   static const std::vector<Step> all = [] {
     const std::vector<Used> seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}};
-    const std::vector<Used> keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}};
+    const std::vector<Used> keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Blocks, Read}};
     const auto with = [](std::vector<Used> a, const std::vector<Used>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
-    const auto rest = with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
-    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const std::vector<Used> asks{{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Blocks, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}};
+    const std::vector<Used> own{{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Light, Read}, {Rest, Read}};
     return std::vector<Step>{
-        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
-        {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
-        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
-        {"rest", "csRest", kList, rest, false, false, Seen},
-        {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
-        {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
-        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
-        {"own", "csOwn", kList, own, false, false, Seen},
-        {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
-        {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
-        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
+        {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Blocks, Write}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        {"through", "csThrough", kList + 16, with(seen, asks), true, true},
+        {"need", "csNeed", 64, {{Values, Read}, {Blocks, Read}, {Tiles, ReadWrite}}},
+        {"rest", "csRest", kList, with(seen, asks)},
+        {"rest_through", "csRest", kList + 12, with(seen, asks), true, true},
+        {"edges", "csEdges", 64, {{Values, Read}, {Blocks, Read}, {Tiles, ReadWrite}}},
+        {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}})},
+        {"down", "csDown", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Own, ReadWrite}, {Spare, ReadWrite}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        {"own", "csOwn", kList, with(seen, own)},
+        {"own_through", "csOwn", kList + kOwnThrough, with(seen, own), true, true},
+        {"keep", "csKeep", kList + kKeeps, {{Values, Read}, {K, Read}, {More, Read}, {Own, Read, true}, {Spare, Read}, {Light, Write}, {Rest, Write}}}};
   }();
   return all;
 }
@@ -90,8 +90,8 @@ std::vector<SlotTemplate> slots() {
     s.format = format, s.usage = gpu::kTexSampled | gpu::kTexStorage;
     return s;
   };
-  return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"spare"}, texture("between", gpu::Format::R32Uint),
-          texture("width", gpu::Format::R32Uint), texture("seen", gpu::Format::R32Uint), texture("edge", gpu::Format::RGBA16Float),
+  return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"spare"}, texture("between", gpu::Format::RG32Uint),
+          texture("width", gpu::Format::R32Uint), texture("blocks", gpu::Format::RGBA32Uint),
           {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
 }
 SlotRef slot(Of what) {
@@ -209,21 +209,22 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + kAlone * own, 12 * rest + 4 * own + lets, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
     const A across = (c.width + 7) / 8, down = (c.height + 7) / 8, lamps = asked_of(*regions::FrameContext::from(c.frame).description->scene3, *c.nodes[0]).lamps.size();
     const A ray = lamps * kRay * (some_glass(*c.nodes[0]) ? 2 : 1);
     const auto say = [&](const char* pass, A many, A each) { count(s, std::string("shadows.") + pass, many, each); };
-    say("first", down, across * 64 * (kPixel + ray));
+    say("first", down, across * 64 * (kPixel + rays.shared * ray));
     say("need", 1, tiles * kTile), say("edges", 1, tiles * kTile);
     for (const char* pass : {"rest", "rest_through"}) say(pass, tiles, 64 * (kPixel + (rays.shared - 1) * ray));
-    for (const char* pass : {"own", "own_through"}) say(pass, own / 64, 64 * (kPixel + rays.own * ray));
+    for (const char* pass : {"own", "own_through"}) say(pass, 3 * own / 64, 64 * (kPixel + rays.own * ray / lamps));
+    say("keep", own / 64, 64 * kPixel);
     say("through", tiles, 64 * (kPixel + ray));
-    say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
+    say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
   }
-  for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
+  s.extents[U(Of::Blocks)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
     s.error = "shadows: " + std::to_string(tiles) + " tiles of 8 x 8, past the " + std::to_string(c.dispatch_limit) + " that one dispatch covers here";
   else if (own > UINT32_MAX || rest > UINT32_MAX)
@@ -231,8 +232,8 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   return s;
 }
 
-// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves. What it wrote, in bytes.
-A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U copies) {
+// `scenes`: how many of rays::Scenes; `own`: the slot of those that ask for themselves, of so many bytes `each`. What it wrote, in bytes.
+A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, A each, U copies) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const Asked a = asked_of(*d.scene3, n);
@@ -249,7 +250,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
-  f.list = U((c.sizes.slots[own] - kOwnHead) / 8);
+  f.list = U((c.sizes.slots[own] - kOwnHead) / each);
   view3d::Takes taken;
   if (some_glass(n)) {
     taken = taken_by(*d.scene3);
@@ -307,8 +308,7 @@ void record(RecordContext& c) {
       case Of::Spare: p.spare = e->address(at[0]); break;
       case Of::Between: p.between = e->handle(at[0]); break;
       case Of::Width: p.width = e->handle(at[0]); break;
-      case Of::Seen: p.seen = e->handle(at[0]); break;
-      case Of::Edge: p.edge = e->handle(at[0]); break;
+      case Of::Blocks: p.blocks = e->handle(at[0]); break;
       case Of::Report: break;
       case Of::K: p.k = e->handle(at[0]); break;
       case Of::S: p.s = e->handle(at[0]); break;
@@ -332,8 +332,7 @@ void record(RecordContext& c) {
   if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
   const Over over = over_of(s);
   if (over != Over::Whole) {
-    A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
-    if (to) throw std::logic_error("shadows: a pass has no room for where its part begins");
+    A& to = p.part;
     auto part = rays::parts::part(c, over);
     if (c.tmpl.cut && std::string_view(s.entry) == "csOwn") {  // where it ends: its threads take their surfaces in turn, as many threads as trace.slang's opensGroup says
       part[0] = U(std::min<A>(64 * c.chunk.end, UINT32_MAX));
@@ -351,7 +350,8 @@ void record(RecordContext& c) {
 }
 
 // The head of the list of those that ask for themselves: how many would have, of both sorts, the most of `rest` any pixel names, and,
-// from csFirst, how many of each there was room for.
+// from csFirst, how many of each there was room for. `again`: of a second view, whose list has other counts.
+template <bool again>
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   std::array<U, kOwnHead / 4> w{};
   std::memcpy(w.data(), words[0].data(), kOwnHead);
@@ -360,7 +360,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     if (demand > given) j.overflowed(capacity, demand);
     else j.needed(capacity, demand);
   };
-  hold(0, w[kOwnCount] + w[kOwnThrough + kOwnCount], w[6]);
+  hold(0, again ? w[kOwnCount] : w[kKeeps + kOwnCount], w[6]);
   hold(1, w[kOwnRest], w[7]);
   return j;
 }
@@ -638,8 +638,8 @@ void register_shadows(Registry& r) {
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
-    x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(kScenes).size(), U(Of::Own), kCopies); };
-    x.sizes = [asked](const SizeContext& c) { return sizes(c, asked); }, x.record = record, x.judge = judge;
+    x.cpu = [asked](const CpuContext& c) { upload(c, asked, c.nodes[0]->inputs.at(kScenes).size(), U(Of::Own), kAlone, kCopies); };
+    x.sizes = [asked](const SizeContext& c) { return sizes(c, asked); }, x.record = record, x.judge = judge<false>;
     require(r.add_implementation(std::move(i), &error));
 
     Implementation again;
@@ -652,19 +652,19 @@ void register_shadows(Registry& r) {
     y.modules = variants();
     y.modules.insert(y.modules.begin(), shaders::from_first());
     y.pipelines = {gpu::ComputePipelineDesc{y.modules[0], "csFromFirst", "shadows.from_first"}};
-    for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwn", "shadows.own"});
+    for (std::size_t v = 1; v < y.modules.size(); ++v) y.pipelines.push_back(gpu::ComputePipelineDesc{y.modules[v], "csOwnAgain", "shadows.own"});
     y.plan = second::plan;
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
-      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, 8, second::Copied);
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
       const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
       put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after);
     };
-    y.sizes = second::sizes, y.record = second::record, y.judge = judge;
+    y.sizes = second::sizes, y.record = second::record, y.judge = judge<true>;
     require(r.add_implementation(std::move(again), &error));
   }
   register_many(r);

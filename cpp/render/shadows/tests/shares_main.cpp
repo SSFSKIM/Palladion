@@ -105,8 +105,8 @@ TEST(Package, LampShares) {
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 19)
-        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
+      if (name.starts_with("shared_rays") && words.size() > 23)
+        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"alone\":" + std::to_string(words[23]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
     return out;
   };
   if (look) {
@@ -152,7 +152,9 @@ TEST(Package, LampShares) {
       for (const auto& [name, ns] : w.times) {
         const std::string pass = name.substr(name.find('.', name.find('#')) + 1);  // kind#node.pass
         of[pass] += double(ns) / 1e6;
-        if (pass.starts_with("shadows.")) all += double(ns) / 1e6;
+        if (!pass.starts_with("shadows.")) continue;
+        all += double(ns) / 1e6;
+        of["node" + name.substr(name.find('#'), name.find('.', name.find('#')) - name.find('#'))] += double(ns) / 1e6;
       }
       of["shadows"] = all;
       for (const auto& [name, ms] : of) took[name].push_back(ms);
