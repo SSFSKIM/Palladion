@@ -116,12 +116,14 @@ TEST(Package, LampShares) {
     in.read(reinterpret_cast<char*>(f.words.data()), std::streamsize(8 * std::size_t(many)));
     if (const char* v = std::getenv("FRESH_RAYS")) f.rays = U(std::atoi(v));
     if (const char* v = std::getenv("FRESH_OWN")) f.own = U(std::atoi(v));
+    const char* enough = std::getenv("FRESH_ENOUGH");
+    f.own = (f.own & 255) | U(enough ? std::atoi(enough) : 16) << 8;
   };
   const auto report = [&] {
     std::string out;
     for (const auto& [name, words] : w.reports)
-      if (name.starts_with("shared_rays") && words.size() > 19)
-        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "]}";
+      if (name.starts_with("shared_rays") && words.size() > 23)
+        out += ",\"" + name + "\":{\"own\":" + std::to_string(words[3] + words[19]) + ",\"rest\":" + std::to_string(words[4]) + ",\"rooms\":[" + std::to_string(words[6]) + "," + std::to_string(words[7]) + "],\"fresh\":[" + std::to_string(words[20]) + "," + std::to_string(words[21]) + "," + std::to_string(words[22]) + "," + std::to_string(words[23]) + "]}";
     return out;
   };
   if (look) {

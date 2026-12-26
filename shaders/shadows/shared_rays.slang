@@ -847,121 +847,202 @@ void csAcross(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<true>(group.x, lane.xy); }
 
 // ---- TRIAL: light at a list of places, the others' known -------------------------------------------------------------
-static const float kFromKept = 8.0;       // rays that a known neighbour's light is worth
-static const float kFreshEnough = 40.0;   // twice the rays that a window has to hold
-// In `own` after its head: the list, two words an entry, and then a word for each entry, its rays' widths. In `between`, or the
-// first of a surface's two words in `spare`: which lamps are asked anew there. In `width`, or the second: what their first rays found.
-uint freshOf(int2 p, uint index) { return index == kFirstSurface ? read(between, p) : roomFor(index) ? g.spare[2u * index] : 0u; }
-uint foundAt(int2 p, uint index) { return index == kFirstSurface ? read(width, p) : roomFor(index) ? g.spare[2u * index + 1u] : ~0u; }
+// `own` after its head: the list, two words an entry; of each entry its edges' mean width; the entries whose rays met glass; those
+// that ask for themselves, from the front what is opaque alone and from the back glass too; and then four words a surface of the
+// picture: what its first rays found, nine bits a lamp and which lamps are asked anew; their widths; and the row's sum, two words.
+static const float kFromKept = 16.0;  // rays that a known neighbour's light is worth
+static const uint kGlassMany = 20u, kPlainMany = 21u, kBackMany = 22u, kFreshRays = 23u;  // words of `own`'s head
+uint freshWidth(uint e) { return kOwnHead + 2u * g.frame->freshCount + e; }
+uint freshGlass(uint e) { return kOwnHead + 3u * g.frame->freshCount + e; }
+uint freshList(uint e) { return kOwnHead + 4u * g.frame->freshCount + e; }
+uint freshAt(int2 p, uint index) { return kOwnHead + 5u * g.frame->freshCount + 4u * (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + min(index, g.frame->room)); }
+uint packFound(float3 v, uint lamps) {
+    const uint3 u = uint3(saturate(v) * 511.0 + .5);
+    return u.x | u.y << 9 | u.z << 18 | lamps << 27;
+}
+float3 foundOf(uint w) { return float3(w & 511u, w >> 9 & 511u, w >> 18 & 511u) * (1.0 / 511.0); }
+bool3 those(uint lamps) { return bool3((lamps & 1u) != 0u, (lamps & 2u) != 0u, (lamps & 4u) != 0u); }
+struct Entry { int2 p; uint k, lamps; };
+Entry entryAt(uint e) {
+    const uint at = g.own[kOwnHead + 2u * e], what = g.own[kOwnHead + 2u * e + 1u];
+    return { int2(at & 0xffffu, at >> 16), what & 3u, what >> 2 & 7u };
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFreshMark(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = g.frame;
     if (any(id.xy >= size())) return;
-    const uint at = id.y * size().x + id.x, many = 2u * f->freshCount;
+    const uint pixels = size().x * size().y, at = id.y * size().x + id.x, many = 2u * f->freshCount;
     uint* from = (uint*)(uint64_t(f) + uint64_t(f->fresh));
     if (at < many) g.own[kOwnHead + at] = from[at];
-    if (at + size().x * size().y < many) g.own[kOwnHead + at + size().x * size().y] = from[at + size().x * size().y];
-    const uint mask = from[many + (at >> 1)] >> (16u * (at & 1u)) & 0xffffu;
-    write(between, int2(id.xy), mask & 7u);
-    const Pixel x = pixelAt(int2(id.xy));
-    for (uint k = 1; k < x.count; ++k) if (roomFor(x.more + k - 1u)) g.spare[2u * (x.more + k - 1u)] = mask >> (3u * k) & 7u;
+    if (at + pixels < many) g.own[kOwnHead + at + pixels] = from[at + pixels];
+    g.own[freshAt(int2(id.xy), kFirstSurface)] = 0u;
+    if (at < f->room) g.own[freshAt(0, at)] = 0u;
 }
+#ifndef GLASS
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFreshAsk(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = g.frame;
     if (id.x >= f->freshCount) return;
-    const uint at = g.own[kOwnHead + 2u * id.x], what = g.own[kOwnHead + 2u * id.x + 1u];
-    const uint2 px = uint2(at & 0xffffu, at >> 16);
-    const int2 p = int2(px);
-    const Pixel x = pixelAt(p);
+    const Entry e = entryAt(id.x);
+    const Surface s = surfaceIn(pixelAt(e.p), e.p, e.k);
     float3 light = 1.0, width = 0.0;
-    const Surface s = surfaceIn(x, p, what & 3u);
+    bool through = false;
     if (s.lit) {
-        const Spot spot = spotOf(f, px, s);
-        const uint share = shareOf(px), first = firstOf(share, f->freshRays);
+        const Spot spot = spotOf(f, uint2(e.p), s);
+        const uint share = shareOf(uint2(e.p)), first = firstOf(share, f->freshRays);
         for (uint j = 0; j < f->lamps; ++j) {
-            if ((what >> (2u + j) & 1u) == 0u || !everFaces(f, j, spot)) continue;
+            if ((e.lamps >> j & 1u) == 0u || !everFaces(f, j, spot)) continue;
             Asked o = {};
-            for (uint t = 0; t < f->freshRays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, t ^ first)), o);
+            for (uint t = 0; t < f->freshRays; ++t) ask<Asks::Both, true, true>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, t ^ first)), o);
             if (o.sent > 0.0) light[j] = o.arrived / o.sent;
             if (o.met > 0.0) width[j] = o.width / o.met;
+            through = through || o.glass;
         }
     }
-    keepWord(p, s.index, packLight(light));
-    g.own[kOwnHead + 2u * f->freshCount + id.x] = packWidth(width);
+    const uint to = freshAt(e.p, s.index);
+    g.own[to] = packFound(light, e.lamps), g.own[to + 1u] = packWidth(width) | (through ? 1u << 30 : 0u);
+    if (!through) return;
+    uint o;
+    InterlockedAdd(g.own[kGlassMany], 1u, o);
+    g.own[freshGlass(o)] = id.x;
+}
+#else
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFreshThrough(uint3 id : SV_DispatchThreadID) {
+    ShadowFrame* f = g.frame;
+    if (id.x >= g.own[kGlassMany]) return;
+    const Entry e = entryAt(g.own[freshGlass(id.x)]);
+    const Surface s = surfaceIn(pixelAt(e.p), e.p, e.k);
+    const Spot spot = spotOf(f, uint2(e.p), s);
+    const uint share = shareOf(uint2(e.p)), first = firstOf(share, f->freshRays), to = freshAt(e.p, s.index);
+    float3 light = foundOf(g.own[to]), width = widthOf(g.own[to + 1u]);
+    for (uint j = 0; j < f->lamps; ++j) {
+        if ((e.lamps >> j & 1u) == 0u || light[j] <= 0.0 || !everFaces(f, j, spot)) continue;
+        Asked o = {};
+        for (uint t = 0; t < min(f->freshRays, 2u); ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, t ^ first)), o);
+        if (o.sent <= 0.0) continue;
+        if (width[j] <= 0.0 && o.met > 0.0) width[j] = o.width / o.met;
+        light[j] *= o.arrived / o.sent;
+    }
+    g.own[to] = packFound(light, e.lamps), g.own[to + 1u] = packWidth(width) | 1u << 30;
+}
+#endif
+// One axis of the filter: the shares, how many rays they stand for (a full weight is 1), and whether two of them differ.
+struct Sum { float3 light, rays; uint differ; };
+Sum alongOf<let down : bool>(int2 p, Plane m, Reach r, float3 mine, float3 many, uint lamps) {
+    const int2 way = down ? int2(0, 1) : int2(1, 0);
+    float3 sum = mine * many, all = many, low = mine, high = mine;
+    const int far = any(r.nine > 0.0) ? 4 : 2;
+    for (int t = -far; t <= far; ++t) {
+        const int2 q = p + way * t;
+        if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
+        uint index;
+        float w;
+        if (!matching(m, q, index, w)) continue;
+        const uint at = freshAt(q, index), word = g.own[at];
+        const bool3 anew = those(word >> 27);
+        const float3 kept = lightOf(ownLight(q, index)), v = select(anew, down ? lightOf(g.own[at + 2u]) : foundOf(word), kept);
+        const float3 rays = select(anew, down ? widthOf(g.own[at + 3u]) : float3(float(g.frame->freshRays)), float3(kFromKept)), c = .5 * w * weightAt(r, abs(t)) * rays;
+        sum += v * c, all += c;
+        if (abs(t) <= 2) low = min(low, v), high = max(high, v);
+    }
+    const bool3 d = high - low >= 2e-3;
+    return { sum / all, all, (d.x ? 1u : 0u) | (d.y ? 2u : 0u) | (d.z ? 4u : 0u) };
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csFreshSettle(uint3 id : SV_DispatchThreadID) {
+void csFreshAcross(uint3 id : SV_DispatchThreadID) {
     ShadowFrame* f = g.frame;
-    uint next = 0u, index = 0u, left = 0u, j = 0u, asked = 0u;
+    if (id.x >= f->freshCount) return;
+    const Entry e = entryAt(id.x);
+    const Pixel x = pixelAt(e.p);
+    if (x.count == 0u) return;
+    float2 side;
+    float3 along[2];
+    const Plane m = planeOf(uint2(e.p), keyIn(x, e.k), side, along);
+    const uint to = freshAt(e.p, indexIn(x, e.k));
+    // How wide the edges are here: as the fresh about it found them.
+    float3 width = widthOf(g.own[to + 1u]), met = select(width > 0.0, float3(1.0), float3(0.0));
+    [ForceUnroll] for (uint i = 0; i < 8; ++i) {
+        const int step = int(i >> 1 & 1u) + 1, sign = (i & 1u) != 0u ? step : -step;
+        const int2 q = e.p + (i < 4u ? int2(sign, 0) : int2(0, sign));
+        if (any(q < 0) || any(q >= int2(size()))) continue;
+        uint index;
+        float w;
+        if (!matching(m, q, index, w)) continue;
+        const uint at = freshAt(q, index);
+        const float3 v = select(those(g.own[at] >> 27), widthOf(g.own[at + 1u]), float3(0.0));
+        width += v, met += select(v > 0.0, float3(1.0), float3(0.0));
+    }
+    width /= max(met, 1.0);
+    g.own[freshWidth(id.x)] = packWidth(width);
+    const Sum o = alongOf<false>(e.p, m, reachOf(width * along[0], side.x), foundOf(g.own[to]), float(f->freshRays), e.lamps);
+    g.own[to + 2u] = packLight(o.light, o.differ & 3u), g.own[to + 3u] = packWidth(o.rays) | (o.differ >> 2) << 30;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFreshDown(uint3 id : SV_DispatchThreadID) {
+    ShadowFrame* f = g.frame;
+    if (id.x >= f->freshCount) return;
+    const Entry e = entryAt(id.x);
+    const Pixel x = pixelAt(e.p);
+    if (x.count == 0u) return;
+    float2 side;
+    float3 along[2];
+    const Plane m = planeOf(uint2(e.p), keyIn(x, e.k), side, along);
+    const uint index = indexIn(x, e.k), to = freshAt(e.p, index), row = g.own[to + 2u], many = g.own[to + 3u];
+    const float3 width = widthOf(g.own[freshWidth(id.x)]);
+    const Sum o = alongOf<true>(e.p, m, reachOf(width * along[1], side.y), lightOf(row), widthOf(many), e.lamps);
+    const bool3 few = o.rays < float(f->freshOwn >> 8);
+    const uint left = (o.differ | row >> 30 | (many >> 30) << 2) & e.lamps & ((few.x ? 1u : 0u) | (few.y ? 2u : 0u) | (few.z ? 4u : 0u));
+    keepLight(e.p, index, packLight(select(those(e.lamps), o.light, lightOf(ownLight(e.p, index)))));
+    if (left == 0u) return;
+    const bool back = (g.own[to + 1u] >> 30) != 0u;
+    uint n;
+    InterlockedAdd(g.own[back ? kBackMany : kPlainMany], 1u, n);
+    g.own[freshList(back ? f->freshCount - 1u - n : n)] = id.x | left << 28;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFreshOwn(uint3 id : SV_DispatchThreadID) {
+    ShadowFrame* f = g.frame;
+#ifdef GLASS
+    const bool back = true;
+#else
+    const bool back = false;
+#endif
+    const uint many = g.own[back ? kBackMany : kPlainMany], own = f->freshOwn & 255u;
+    uint next = 0u, index = 0u, left = 0u, j = 0u, asked = 0u, rays = 0u;
     int2 p = 0;
     Spot spot = {};
-    float3 light = 0.0, found = 0.0;
+    float3 light = 0.0;
     Asked o = {};
     for (;;) {
         if (left == 0u) {
-            InterlockedAdd(g.tiles[kTurn + 2u], 1u, next);
-            if (next >= f->freshCount) break;
-            const uint at = g.own[kOwnHead + 2u * next], what = g.own[kOwnHead + 2u * next + 1u], mine = what >> 2 & 7u;
-            const uint2 px = uint2(at & 0xffffu, at >> 16);
-            p = int2(px);
+            InterlockedAdd(g.tiles[kTurn + (back ? 3u : 2u)], 1u, next);
+            if (next >= many) break;
+            const uint word = g.own[freshList(back ? f->freshCount - 1u - next : next)];
+            const Entry e = entryAt(word & 0xfffffffu);
+            p = e.p;
             const Pixel x = pixelAt(p);
-            const Surface s = surfaceIn(x, p, what & 3u);
+            const Surface s = surfaceIn(x, p, e.k);
             if (!s.lit) continue;
-            index = s.index;
-            const bool3 here = bool3((mine & 1u) != 0u, (mine & 2u) != 0u, (mine & 4u) != 0u);
-            found = lightOf(foundAt(p, index));
-            const float3 width = widthOf(g.own[kOwnHead + 2u * f->freshCount + next]);
-            float2 side;
-            float3 along[2];
-            const Plane m = planeOf(px, keyIn(x, what & 3u), side, along);
-            float3 low = found, high = found, sum = 2.0 * found * float(f->freshRays), all = 2.0 * float(f->freshRays), near = 0.0;
-            [ForceUnroll] for (uint axis = 0; axis < 2; ++axis) {
-                const int2 way = axis == 0u ? int2(1, 0) : int2(0, 1);
-                Reach r = reachOf(width * along[axis], side[axis]);
-                r.nine = 0.0;
-                for (int t = -2; t <= 2; ++t) {
-                    const int2 q = p + way * t;
-                    if (t == 0 || any(q < 0) || any(q >= int2(size()))) continue;
-                    uint other;
-                    float w;
-                    if (!matching(m, q, other, w)) continue;
-                    const uint anew = freshOf(q, other);
-                    const bool3 not = bool3((anew & 1u) != 0u, (anew & 2u) != 0u, (anew & 4u) != 0u);
-                    const float3 kept = lightOf(keptLight(q, other)), v = any(not && here) ? select(not, lightOf(foundAt(q, other)), kept) : kept;
-                    low = min(low, v), high = max(high, v);
-                    const float3 counts = w * select(not, float3(float(f->freshRays)), float3(kFromKept)), c = counts * weightAt(r, abs(t));
-                    sum += c * v, all += c, near += counts;
-                }
-            }
-            light = lightOf(ownLight(p, index));
-            left = 0u;
-            for (uint k = 0; k < f->lamps; ++k) {
-                if (!here[k]) continue;
-                light[k] = sum[k] / all[k];
-                if ((high[k] - low[k] >= 2e-3 || near[k] <= 0.0) && all[k] < kFreshEnough) left |= 1u << k;
-            }
-            if (left != 0u) {
-                spot = spotOf(f, px, s);
-                widen(p, x, what & 3u, s, spot.within);
-                for (uint k = 0; k < f->lamps; ++k) if ((left >> k & 1u) != 0u && !everFaces(f, k, spot)) left &= ~(1u << k);
-            }
-            if (left == 0u) {
-                keepLight(p, index, packLight(light));
-                continue;
-            }
-            InterlockedAdd(g.tiles[kTurn + 3u], countbits(left));
+            index = s.index, spot = spotOf(f, uint2(p), s), light = lightOf(ownLight(p, index));
+            widen(p, x, e.k, s, spot.within);
+            for (uint k = 0; k < f->lamps; ++k) if ((word >> (28u + k) & 1u) != 0u && everFaces(f, k, spot)) left |= 1u << k;
+            if (left == 0u) continue;
             j = firstbitlow(left), asked = 0u, o = {};
         }
         ask<Asks::Both, false>(g.scene, g.glass, f, j, spot, pointAt(f, pointsFor(f->lamp[j]), asked & (kPoints - 1u), spot), o);
-        ++asked;
-        const bool same = !o.mixed && (asked == 4u ? abs(o.first - found[j]) < 1.5e-3 : asked == 8u);
-        if (asked < f->freshOwn && !same) continue;
+        ++asked, ++rays;
+        const bool same = !o.mixed && (asked == 4u ? abs(o.first - light[j]) < 1.5e-3 : asked == 8u);
+        if (asked < own && !same) continue;
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
         left &= left - 1u, j = firstbitlow(left), asked = 0u, o = {};
         if (left == 0u) keepLight(p, index, packLight(light));
     }
+    InterlockedAdd(g.own[kFreshRays], rays);
 }

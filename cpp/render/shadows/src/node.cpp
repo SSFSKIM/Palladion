@@ -71,11 +71,13 @@ const std::vector<Step>& steps() {
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
         {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen},
-        {"fresh_mark", "csFreshMark", 8, with(keys, {{Own, ReadWrite}, {Spare, ReadWrite}, {Between, Write}})},
-        {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}})},
-        {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}, {Spare, ReadWrite}, {Width, Write}}), true},
-        {"fresh_settle", "csFreshSettle", 1, with(seen, {{Tiles, ReadWrite}, {Own, Read}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})},
-        {"fresh_settle", "csFreshSettle", 1, with(seen, {{Tiles, ReadWrite}, {Own, Read}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), true}};
+        {"fresh_mark", "csFreshMark", 8, with(keys, {{Own, ReadWrite}})},
+        {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}})},
+        {"fresh_through", "csFreshThrough", 1, with(seen, {{Own, ReadWrite}}), true},
+        {"fresh_across", "csFreshAcross", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, Read}})},
+        {"fresh_down", "csFreshDown", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        {"fresh_own", "csFreshOwn", 1, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})},
+        {"fresh_own_through", "csFreshOwn", 1, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}), true}};
   }();
   return all;
 }
@@ -144,7 +146,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     const bool sized = !rays::parts::held(pc.device_class);  // by its list
     for (const Used& u : uses_of(s, scenes)) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
     if (copies && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
-    if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
+    if (both && (s.glass || k == 0 || std::string_view(s.name) == "fresh_ask")) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
   }
@@ -156,14 +158,14 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 
 // Surfaces that may ask for themselves, and records of the pixels' other surfaces. The first sizes hold what the study's
 // scenes came to; a frame that needs more is drawn again.
-A own_room(const SizeContext& c) {
-  const A pixels = A(c.width) * c.height;
-  const A fresh = (fresh_places().words.size() * 3 / 2 + 1) / 2;
-  return (std::max(fresh, std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360)))) + 63) / 64 * 64;
-}
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   return std::min(3 * pixels, c.learned[1].value_or(view3d::first_rest(pixels)));
+}
+A own_room(const SizeContext& c) {
+  const A pixels = A(c.width) * c.height;
+  const A fresh = fresh_places().words.empty() ? 0 : fresh_places().words.size() * 5 / 4 + 2 * (pixels + rest_room(c)) + 4;
+  return (std::max(fresh, std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360)))) + 63) / 64 * 64;
 }
 Asked asked_of(const scene::Scene3& s, const Node& n) {
   const auto nodes = view3d::share_nodes(s);
@@ -348,8 +350,8 @@ void record(RecordContext& c) {
   if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
   if (const std::string_view entry = s.entry; entry.starts_with("csFresh")) {
     const Fresh& fresh = fresh_places();
-    const bool mine = !fresh.words.empty() && n.params[kFirst].u / kNodeLamps == fresh.node && (entry == "csFreshMark" || s.glass == some_glass(n));
-    const U many = U(fresh.words.size() / 2), groups = entry == "csFreshAsk" ? (many + 63) / 64 : std::min((many + 255) / 256, 1024u);
+    const bool mine = !fresh.words.empty() && n.params[kFirst].u / kNodeLamps == fresh.node && true;
+    const U many = U(fresh.words.size() / 2), groups = entry != "csFreshOwn" ? (many + 63) / 64 : std::min((many + 255) / 256, 1024u);
     if (mine && entry == "csFreshMark") e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     else if (mine) e->dispatch(pipeline, &p, sizeof p, groups, 1);
     e->end();
