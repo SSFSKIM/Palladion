@@ -76,12 +76,13 @@ def test_a_light_by_its_name_stands_beside_lamps_of_one_s_own(name):
 def test_a_scene_says_its_light():
     import palladion as P
 
-    def of(**kw):
+    def of(what=None, **kw):
         s = P.Scene(**kw)
-        s.add(P.Mobject(surface()))
+        s.add(P.Mobject(what or ball(1.0)))
         return [n.Key().decode() for n in wired(s.to_wire())]
 
     assert of() == of(light=DEFAULT) != of(light="night")
+    assert of(surface()) == of(light="clean")  # a function's surface alone is mathematics on a bare page
     assert of(light=None) == of(default_lights=False) == []
     with pytest.raises(ValueError, match='"?day"?.*evening.*pink horizon.*None'):
         P.Scene(light="noon")
