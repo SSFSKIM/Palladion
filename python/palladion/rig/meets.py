@@ -278,7 +278,7 @@ class Painted:
     def on(self, lies: Lies, places: Callable[[], tuple], low: np.ndarray, cell: float, size: np.ndarray) -> np.ndarray:
         """Its colour by how much is there, and how much, on `size` squares from `low` on, rows upward, where it `lies`. `places`: where on the drawing these
         squares are, and on which there is one."""
-        if self.use is not None and self.hides is None and lies.way is not None and self._folds(lies):
+        if self.use is not None and self.hides is None and lies.paint is not None and self._folds(lies):
             return self._laid_down(lies, low, cell, size)
         if self.use is not None:
             (q, on), out = places(), np.zeros((size[0] * size[1], 4))
