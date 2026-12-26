@@ -112,5 +112,10 @@ def _solid(b: Box) -> bool:
 
 
 def standin(form: Mapping[str, Any]) -> bytes:
-    """The stand-in of a thing: a box for each of its parts (``placed``), a socket as an empty part."""
+    """The stand-in of a thing: a box for each of its parts (``placed``), a socket as an empty part; of what acts, a body on
+    bones (``standin_figures``)."""
+    if "card" in form:
+        from .standin_figures import figure
+
+        return figure(form)
     return boxes_glb(placed(form))

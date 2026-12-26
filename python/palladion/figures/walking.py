@@ -44,6 +44,8 @@ NARROW = .5
 OVER, HANGS = .75, .055
 #: How far the head nods after the body as that goes up and down, in radians for each leg's length in a step.
 NODS = 4.0
+#: And at most, however hard a body comes down whose hind legs are shorter than its stride asks.
+NODS_MOST = .22
 #: How much of a way of walking is left in a step on the spot.
 STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3}
 #: How much of a drawn figure's swing an arm has that is seen from everywhere, and how much of its way forward: seen from the side a hand far before the body reaches for something.
@@ -417,6 +419,7 @@ class Way:
 
         early, late = lambda by: np.interp(q + by, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
         bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it
+        bobs = bobs / (1 + (bobs / NODS_MOST) ** 4) ** .25
         ahead = AHEAD * np.clip(_blurred(early(TWISTS) - turn, .1 * a_step), -.7, .7) if two else zero  # a body turns from the head down
         chest = chest[0] + ahead, *chest[1:]
         out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}

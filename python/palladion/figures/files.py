@@ -75,9 +75,17 @@ class FigureFile:
         return way, draft.Part(corners[fan], **kw)
 
 
-@functools.lru_cache(4)
 def opened(name):
-    """A figure by name: a folder, or one of `PALLADION_FIGURES`."""
+    """A figure by name, a folder or one of `PALLADION_FIGURES`; or an asset, a person or a creature that was asked for by words."""
+    if hasattr(name, "asset_id"):
+        from palladion.assets.figures import folder
+
+        name = folder(name)
+    return _opened(name)
+
+
+@functools.lru_cache(4)
+def _opened(name):
     among = [Path(d).expanduser() for d in os.environ.get("PALLADION_FIGURES", "~/.local/share/palladion/figures").split(os.pathsep)]
     for p in (Path(name).expanduser(), *(d / name for d in among)):
         if (p / f"{p.name}.rig.json").exists():

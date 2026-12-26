@@ -1,0 +1,369 @@
+"""The recipe ``figure``: a mesh on bones as a rigger gives it, brought to where it acts as its stand-in does.
+
+A rigger that has learnt from many files gives good places and weights but no names, bones twice, and weights far from
+where they belong. Mended, fitted and stood up as ``thing`` does; then every bone is named by where it is (``bones.py``), what
+nobody moves is laid into what it goes with, stray weights are cleared, and a card is written with the places that were
+measured on this body. A person's file says VRM's names, from which ``palladion.figures`` drafts the card itself."""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, NamedTuple
+
+import numpy as np
+
+from .. import bodies
+from . import Job, NotMade, bones, thing
+from .clean import places as one_place
+from .glb import Glb, Unread
+from .rays import Rays, unit
+
+OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes (y up, front +z) to the engine's
+GLTF = OURS.T
+
+
+class Piece(NamedTuple):
+    """A primitive on bones, in the engine's axes, as it stands."""
+
+    node: int
+    primitive: dict
+    points: np.ndarray
+    turns: np.ndarray  # of each point: what its normal goes through, from the file's axes
+    faces: np.ndarray
+    joints: np.ndarray  # numbers of the skeleton's bones
+    shares: np.ndarray
+
+
+def make(job: Job) -> dict:
+    body = job.parameters.get("body", "person")
+    if body != "person" and body not in bodies.BODIES:
+        raise NotMade(f"body is {body!r}, and may be person, {', '.join(bodies.BODIES)}")
+    ask = thing.asked({k: v for k, v in job.parameters.items() if k != "body"})
+    form = job.form
+    sockets = {p["name"]: p["box"][0] for p in form["parts"] if "box" in p and p["box"][0] == p["box"][1]}
+    form = {**form, "parts": [p for p in form["parts"] if p["name"] not in sockets] or [{"name": "body"}]}
+    if form["origin"][5:] in sockets and form["origin"].startswith("part:"):
+        raise NotMade("a figure stands on the ground: its origin may be ground, middle or top")
+    try:
+        g = Glb.read(job.input("mesh"))
+        if not g.doc.get("skins"):
+            raise NotMade("the mesh has no bones: a figure comes from a skeleton step")
+        if len(form["parts"]) > 1:  # the one name is all of it, however many meshes that is
+            thing.named(g, form)
+        found = thing.within(g, form["limits"], ask) | thing.placed(g, form, ask)
+        pieces, tree, called = _read(g)
+        try:
+            its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body)
+        except bones.NotFound as e:
+            raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
+        lost = _tidied(its, pieces, body)
+        card = _card(its, pieces, body)
+        _written(g, pieces, its, body, sockets, form)
+        g.compact()
+    except Unread as e:
+        raise NotMade(f"the mesh {e}") from None
+    (job.out / "figure.glb").write_bytes(g.bytes())
+    files = [{"path": "figure.glb", "role": "model", "media_type": "model/gltf-binary"}]
+    if card:
+        (job.out / "card.toml").write_text(bodies.toml(card, "Measured on this body: a line in metres is where it is at rest, x to its left, y behind it, z up."))
+        files.append({"path": "card.toml", "role": "card", "media_type": "application/toml"})
+    said = f"{len(its.names)} named of {len(tree.parents)}"
+    return {"main": "figure.glb", "files": files,
+            "tools": {**thing.tools(), **found, "bones": said + (f", weights of {lost} points taken from bones that are elsewhere" if lost else "")}}
+
+
+# -- reading -------------------------------------------------------------------------------------------------
+def _read(g: Glb) -> tuple[list[Piece], bones.Tree, dict[str, int]]:
+    """What is drawn, on one skeleton; and the bones by VRM's names, where the file says them."""
+    placed = {n: m for n, _, m in g.nodes()}
+    nodes = g.doc["nodes"]
+    above = {c: i for i, n in enumerate(nodes) for c in n.get("children", ())}
+    joints = [j for j in dict.fromkeys(j for s in g.doc["skins"] for j in s["joints"]) if j in placed]
+    number = {j: i for i, j in enumerate(joints)}
+
+    def up(n: int | None) -> int:
+        """The bone that a node hangs from."""
+        while (n := above.get(n)) is not None:
+            if n in number:
+                return number[n]
+        return -1
+
+    parents = [up(j) for j in joints]
+    at = np.array([placed[j][:3, 3] for j in joints]) @ OURS.T
+    pieces, seen = [], set()
+    for n, node, here in g.nodes():
+        if "mesh" not in node:
+            continue
+        for p in g.doc["meshes"][node["mesh"]]["primitives"]:
+            if p.get("mode", 4) != 4:
+                raise Unread("is drawn as strips or lines")
+            if id(p) in seen:
+                raise Unread("shows one form several times, which can't move by itself then")
+            seen.add(id(p))
+            points = g.table(p["attributes"]["POSITION"]).astype(float)
+            faces = (g.table(p["indices"]).astype(np.int64).ravel() if "indices" in p else np.arange(len(points)))
+            faces = faces[: len(faces) // 3 * 3].reshape(-1, 3)
+            if "skin" in node and "JOINTS_0" in p["attributes"]:
+                skin = g.doc["skins"][node["skin"]]
+                its = np.array([placed[j] for j in skin["joints"]])
+                if "inverseBindMatrices" in skin:
+                    its = its @ g.table(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)[: len(its)].astype(float)
+                sets = [k for k in range(8) if f"JOINTS_{k}" in p["attributes"]]
+                which = np.concatenate([g.table(p["attributes"][f"JOINTS_{k}"]).astype(np.int64) for k in sets], 1)
+                share = np.concatenate([g.table(p["attributes"][f"WEIGHTS_{k}"]).astype(float) for k in sets], 1)
+                share = np.where(np.isfinite(share), np.maximum(share, 0), 0)
+                whole = share.sum(1, keepdims=True)
+                share = np.where(whole > 0, share / np.where(whole > 0, whole, 1), np.eye(share.shape[1])[0])
+                m = np.einsum("nk,nkij->nij", share, its[which])
+                which = np.array([number[j] for j in skin["joints"]])[which]
+            else:  # what isn't on bones goes with the one that it hangs from, else with the nearest
+                k = number[n] if n in number else up(n)
+                if k < 0:
+                    k = int(np.linalg.norm(at - (points @ here[:3, :3].T + here[:3, 3]).mean(0) @ OURS.T, axis=1).argmin())
+                m = np.repeat(here[None], len(points), 0)
+                which, share = np.full((len(points), 1), k), np.ones((len(points), 1))
+            posed = np.einsum("nij,nj->ni", m[:, :3, :3], points) + m[:, :3, 3]
+            pieces.append(Piece(n, p, posed @ OURS.T, m[:, :3, :3], faces, which, share))
+    pieces = [p for p in pieces if len(p.faces)]
+    points = np.concatenate([p.points for p in pieces])
+    weights = np.zeros((len(points), len(joints)))
+    first = 0
+    for p in pieces:
+        np.add.at(weights, (np.arange(first, first + len(p.points))[:, None], p.joints), p.shares)
+        first += len(p.points)
+    human = (g.doc.get("extensions", {}).get("VRMC_vrm") or {}).get("humanoid", {}).get("humanBones", {})
+    called = {k: number[v["node"]] for k, v in human.items() if v.get("node") in number}
+    if not called:
+        plain = {str(nodes[j].get("name")): i for j, i in number.items()}
+        called = {k: plain[k] for k in bodies.HUMAN if k in plain}
+    return pieces, bones.Tree(parents, at, weights, points), called
+
+
+def _whole(pieces: list[Piece]) -> tuple[np.ndarray, np.ndarray]:
+    shift = np.cumsum([0, *(len(p.points) for p in pieces)])
+    return np.concatenate([p.points for p in pieces]), np.concatenate([p.faces + s for p, s in zip(pieces, shift)])
+
+
+def _tidied(its: bones.Named, pieces: list[Piece], body: str) -> int:
+    points, faces = _whole(pieces)
+    first, one = np.unique(one_place(points), return_index=True, return_inverse=True)[1:]
+    one = one.reshape(-1)
+    # A thick limb folds hard where one bone's hold ends at once; a thin one would lose its joint.
+    soft = 0.0
+    if body == "four-legged":
+        soft = 0.5 * bones.thickness(its, points)
+    weights, lost = bones.tidy(its.weights[first], its.parents, points[first], one[faces], soft=soft)
+    its.weights = weights[one]
+    return lost
+
+
+# -- the card -------------------------------------------------------------------------------------------------
+class Skin:
+    """The surface, for asking where it is."""
+
+    def __init__(self, its: bones.Named, pieces: list[Piece]):
+        self.its = its
+        self.points, self.faces = _whole(pieces)
+        self.rays = Rays(self.points, self.faces)
+        self.size = float(np.ptp(self.points[:, 2]))
+
+    def at(self, bone: str) -> np.ndarray:
+        return self.its.places[self.its.names.index(bone)]
+
+    def of(self, *names: str, least: float = 0.5) -> np.ndarray:
+        """The points that these bones move most."""
+        some = [i for i, n in enumerate(self.its.names) if n in names]
+        return self.points[self.its.weights[:, some].sum(1) > least]
+
+    def toward(self, start, way, most: float | None = None) -> np.ndarray | None:
+        """The last place of the surface that a way comes through, no further than ``most``: a body may be of several shells in one another."""
+        start, way = np.asarray(start, float), unit(np.asarray(way, float))
+        out, at = None, start
+        for _ in range(12):
+            hit = self.rays.cast(at[None], way[None])
+            here = at + way * hit.far[0]
+            if hit.face[0] < 0 or most is not None and (here - start) @ way > most and out is not None:
+                break
+            out, at = here, here + way * 1e-4 * self.size
+        return out
+
+    def first(self, start, way) -> np.ndarray | None:
+        start, way = np.asarray(start, float), unit(np.asarray(way, float))
+        hit = self.rays.cast(start[None], way[None])
+        return None if hit.face[0] < 0 else start + way * hit.far[0]
+
+
+def _card(its: bones.Named, pieces: list[Piece], body: str) -> dict[str, Any]:
+    skin = Skin(its, pieces)
+    if body in bodies.HUMAN_BODIES:
+        return {} if {"leftEye", "rightEye"} <= set(its.names) else _persons(skin)
+    known = {n: (None if p < 0 else its.names[p], tuple(at)) for n, p, at in zip(its.names, its.parents, its.places)}
+    return bodies.card(body, known, {k: tuple(v) for k, v in _spots(skin, body).items() if v is not None})
+
+
+def _persons(skin: Skin) -> dict[str, Any]:
+    """Where the features of a face are that the mesh has only as colour: read off its profile."""
+    neck, head = skin.at("neck") if "neck" in skin.its.names else skin.at("head") - (0, 0, 0.05 * skin.size), skin.at("head")
+    its = skin.of("head", least=0.35)
+    crown = float(its[:, 2].max())
+    x = float(np.median(its[:, 0]))
+    high = np.linspace(neck[2], crown, 161)
+    profile = np.array([hit[1] if (hit := skin.first((x, -10 * skin.size, z), (0, 1, 0))) is not None else np.nan for z in high])
+    ok = np.isfinite(profile)
+    if ok.sum() < 40:
+        return {}
+    profile = np.interp(high, high[ok], profile[ok])
+    tall = crown - float(head[2])
+    # The nose is what stands out furthest of the middle of the head, over the line of the face about it.
+    middle = (high > head[2] + 0.12 * tall) & (high < head[2] + 0.66 * tall)
+    around = np.convolve(np.pad(profile, 14, mode="edge"), np.ones(29) / 29, "valid")
+    k = int(np.flatnonzero(middle)[np.argmin((profile - 0.55 * around)[middle])])
+    nose = high[k]
+    # The chin is where the profile falls back to the neck, the steepest below the nose.
+    below = np.flatnonzero((high < nose - 0.10 * tall) & (high > neck[2] - 0.02 * tall))
+    if len(below) < 4:
+        return {}
+    back = np.gradient(profile, high)
+    chin = float(high[below[int(np.argmin(back[below]))]])
+    face = float(np.clip(nose - chin, 0.26 * tall, 0.46 * tall))
+    chin = float(nose - face)
+    eyes, mouth, apart = nose + 0.52 * face, chin + 0.57 * face, 0.255 * min(tall * 1.12, 0.16 * skin.size)
+
+    def front(x_: float, z: float) -> np.ndarray:
+        hit = skin.first((x_, -10 * skin.size, z), (0, 1, 0))
+        return hit if hit is not None else np.array([x_, profile[int(np.argmin(np.abs(high - z)))], z])
+
+    put = lambda p: ["head", *(round(float(v), 4) + 0.0 for v in p)]  # noqa: E731
+    left, right = (front(x + s * apart / 2, eyes) for s in (1, -1))
+    drop = eyes - mouth
+    middle_of = [x, float(head[1]) - 0.03 * skin.size / 1.7, eyes - 0.3 * drop]
+    return {"face_middle": [round(v, 4) + 0.0 for v in middle_of], "eyes": {"left": put(left), "right": put(right), "reach": [10, 6, 6]},
+            "places": {"mouth": put(front(x, mouth)), "chin": put(front(x, chin + 0.08 * face)), "forehead": put(front(x, eyes + 0.75 * drop)),
+                       "left cheek": put(front(x + 0.62 * apart, eyes - 0.6 * drop)), "right cheek": put(front(x - 0.62 * apart, eyes - 0.6 * drop))}}
+
+
+def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
+    """The places that a creature's card asks for."""
+    its, out = skin.its, {}
+    names = set(its.names)
+    head = skin.at("head")
+    heads = skin.of("head", *(n for n in names if n.startswith("snout")))
+    if len(heads) < 4:
+        raise NotMade("no skin goes with the bone of its head: take another seed of the skeleton")
+    snouts = bodies.row({n: 0 for n in names}, "snout")
+    way = unit((skin.at(snouts[-1]) if snouts else heads[np.argmin(heads[:, 1])]) - head)
+    if way[1] > -0.2:  # what lies before a head is before it
+        way = np.array([0, -1.0, 0])
+    nose = heads[int(np.argmax(heads @ way))]
+    long = float((nose - head) @ way)
+    out["beak's tip" if body == "bird" else "nose"] = nose
+    flat = unit(np.array([way[0], way[1], 0.0]))
+    left = np.array([-flat[1], flat[0], 0.0])  # to its left
+    if body != "bird":
+        out["mouth"] = skin.toward(nose - 0.12 * long * way + 1e-3 * skin.size, (0, 0, -1)) if long > 0 else nose
+        if out["mouth"] is None or np.linalg.norm(out["mouth"] - nose) > 0.6 * long:
+            out["mouth"] = nose
+    skull = 0.3 * long  # from the head's bone to between its eyes
+    if body == "bird":
+        skull = 0.9 * float((skin.at(snouts[0]) - head) @ way) if snouts else 0.1 * long
+    mid = head + skull * way
+    near = heads[np.abs((heads - mid) @ flat) < 0.18 * max(long, 0.02 * skin.size)]
+    near = near if len(near) > 8 else heads
+    low, high = np.quantile(near[:, 2], (0.03, 0.97))
+    across = (near - head) @ left
+    centre = float((across.min() + across.max()) / 2) if body in ("fish", "snake") else float(np.median(across))
+    for s, sign in (("left", 1.0), ("right", -1.0)):
+        eye = {"snake": 0.75, "fish": 0.62}.get(body, 0.66)
+        start = head + centre * left + (mid - head) @ flat * flat * (1.35 if body == "four-legged" else 1.0)
+        start = np.array([start[0], start[1], low + eye * (high - low)])
+        hit = skin.first(start, sign * left)
+        reach = np.quantile(np.abs(across - centre), 0.9)
+        out[f"{s} eye"] = hit if hit is not None and np.linalg.norm(hit - start) < 1.6 * reach else start + sign * reach * left
+    top = mid + centre * left
+    out["forehead"] = skin.toward(top, (0, 0, 1), 1.5 * (high - low))
+    if out["forehead"] is None:
+        out["forehead"] = np.array([*top[:2], high])
+    trunk = [skin.at(n) for n in ["hips", *bodies.row({n: 0 for n in names}, "spine")]]
+    fore, mid = trunk[-1], (trunk[0] + trunk[-1]) / 2
+    thick = 0.35 * skin.size
+    out["back"], out["belly"] = skin.toward(mid, (0, 0, 1), thick), skin.toward(mid, (0, 0, -1), thick)
+    out["chest"] = skin.toward(fore - (0, 0, 0.0 if body == "bird" else 0.05 * skin.size), (0, -1, 0), thick) if body in ("four-legged", "bird") else None
+    if tail := bodies.row({n: 0 for n in names}, "tail"):
+        its_tail = skin.of(tail[-1])
+        out["tail's end"] = skin.first(skin.at(tail[-1]), (0, 1, 0)) if body == "fish" else None  # between its two halves
+        if out["tail's end"] is None:
+            out["tail's end"] = its_tail[int(np.argmax(np.linalg.norm(its_tail - skin.at(tail[0]), axis=1)))] if len(its_tail) else skin.at(tail[-1])
+    for s in ("left", "right"):
+        if f"{s} ear 1" in names and len(ear := skin.of(*bodies.row({n: 0 for n in names}, f"{s} ear"))):
+            out[f"{s} ear's end"] = ear[int(np.argmax(np.linalg.norm(ear - head, axis=1)))]
+    return out
+
+
+# -- writing --------------------------------------------------------------------------------------------------
+def _written(g: Glb, pieces: list[Piece], its: bones.Named, body: str, sockets: Mapping[str, Any], form: Mapping[str, Any]) -> None:
+    """The file anew: every point where it stands, in metres, on bones that stand straight, each by its name."""
+    doc = g.doc
+    count = len(its.names)
+    nodes: list[dict] = []
+    at = its.places @ GLTF.T
+    for i, (name, p) in enumerate(zip(its.names, its.parents)):
+        nodes.append({"name": name, "translation": [round(float(v), 6) + 0.0 for v in at[i] - (at[p] if p >= 0 else 0)]})
+    for i, p in enumerate(its.parents):
+        if p >= 0:
+            nodes[p].setdefault("children", []).append(i)
+    back = np.repeat(np.eye(4)[None], count, 0)
+    back[:, :3, 3] = -at
+    doc["accessors"].append({"bufferView": g.hold(back.transpose(0, 2, 1).astype("<f4").tobytes()), "componentType": 5126, "count": count, "type": "MAT4"})
+    doc["skins"] = [{"joints": list(range(count)), "inverseBindMatrices": len(doc["accessors"]) - 1}]
+    roots = [i for i, p in enumerate(its.parents) if p < 0]
+    order = np.argsort(-its.weights, 1, kind="stable")[:, :4]
+    share = np.take_along_axis(its.weights, order, 1)
+    if count < 4:
+        order, share = (np.pad(v, ((0, 0), (0, 4 - count))) for v in (order, share))
+    share[share < 0.004] = 0
+    share /= np.maximum(share.sum(1, keepdims=True), 1e-12)
+    order = np.where(share > 0, order, 0)
+    first, by_node = 0, {}
+    for p in pieces:
+        some = slice(first, first + len(p.points))
+        first += len(p.points)
+        a, turned = p.primitive["attributes"], lambda v, p=p: np.einsum("nij,nj->ni", p.turns, v)
+        for k in [k for k in a if k.startswith(("JOINTS_", "WEIGHTS_"))]:
+            del a[k]
+        targets = [{k: g.put(turned(g.table(v)[:, :3].astype(float)).astype("<f4")) for k, v in t.items() if k == "POSITION"} for t in p.primitive.get("targets", ())]
+        for k in ("NORMAL", "TANGENT"):
+            if k in a:
+                v = g.table(a[k]).astype(float)
+                a[k] = g.put(np.concatenate([unit(turned(v[:, :3])), v[:, 3:]], 1).astype("<f4"))
+        a["POSITION"] = g.put((p.points @ GLTF.T).astype("<f4"))
+        a["JOINTS_0"], a["WEIGHTS_0"] = g.put(order[some].astype("<u2")), g.put(share[some].astype("<f4"))
+        if targets:
+            p.primitive["targets"] = targets
+        by_node.setdefault(p.node, []).append(p.primitive)
+    meshes = []
+    for n, primitives in by_node.items():
+        was = doc["nodes"][n]
+        old = doc["meshes"][was["mesh"]]
+        name = was.get("name") or form["parts"][0]["name"]
+        meshes.append({"name": name, "primitives": primitives, **{k: old[k] for k in ("extras", "weights") if k in old and "targets" in primitives[0]}})
+        roots.append(len(nodes))
+        nodes.append({"name": name, "mesh": len(meshes) - 1, "skin": 0})
+    for name, p in sockets.items():
+        roots.append(len(nodes))
+        nodes.append({"name": name, "translation": [round(float(v), 6) + 0.0 for v in GLTF @ np.array([float(v) for v in p])]})
+    doc["nodes"], doc["meshes"], doc["scenes"], doc["scene"] = nodes, meshes, [{"nodes": roots}], 0
+    for k in ("animations", "cameras"):
+        doc.pop(k, None)
+    known = doc.get("extensions", {})
+    for k in [k for k in known if k.startswith("VRM")]:
+        del known[k]
+    used = [k for k in doc.get("extensionsUsed", ()) if not k.startswith("VRM")]
+    if body in bodies.HUMAN_BODIES:
+        used.append("VRMC_vrm")
+        known = {**known, "VRMC_vrm": {
+            "specVersion": "1.0", "meta": {"name": form["parts"][0]["name"], "version": "1", "authors": ["generated"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
+            "humanoid": {"humanBones": {n: {"node": i} for i, n in enumerate(its.names)}}}}
+    for k, v in (("extensions", known), ("extensionsUsed", used)):
+        if v:
+            doc[k] = v
+        else:
+            doc.pop(k, None)

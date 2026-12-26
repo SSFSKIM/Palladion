@@ -195,6 +195,7 @@ class Figure:
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         for name, v in face_of(values, self._controls).items():
             add(out, c.face.get(name, ()), v if np.ndim(v) else full(v), n)
+        self._as_turns(out)  # what hangs and where a limb begins go by how the bones above them are turned
         self._hangs(out, values, n, settled)
         if "hand" in c.body or "foot" in c.body:
             self._limbs(out, values, n, sits, steps)

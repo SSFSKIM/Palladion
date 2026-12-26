@@ -1,0 +1,191 @@
+"""Persons and creatures that act before they are there, and the same acts once they are."""
+
+from __future__ import annotations
+
+import math
+import warnings
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.figures import walking as W
+from palladion.rig import walk as G
+from palladion.rig.paces import PACES
+from palladion_materializer import bodies, standin_figures
+from palladion_materializer.blobstore.local import BlobStore
+from palladion_materializer.formats.files import dump_files
+
+from .test_assets import bound, home, scene  # noqa: F401  (fixtures)
+
+BODY = {"four-legged": dict(size=(.33, 1.4, 1.0)), "bird": dict(height=.95), "fish": dict(depth=1.0), "snake": dict(depth=1.2)}
+#: An act for each kind of body, in its own words and the common ones.
+ACTS = {
+    "person": {0: {"gaze": (.5, -2, 1.5)}, 1: {"right hand": {"at": (-.2, -.45, 1.1), "hold": 1}, "mouth": {"smile": .5}}, 2: {"left hand": {"at": "chin", "with": "fingers"}, "face": "worried"}, 3: {"hips": {"at": (0, .3, .45)}}},
+    "four-legged": {0: {"gaze": (.5, -2, .5)}, 1: {"left front paw": {"at": (.12, -.5, .3)}, "wag": 1, "ears back": 1}, 2: {"left front paw": {"at": "left front foothold"}, "sits": 1}, 3: {"sits": 0, "lies": 1, "neck": {"nod": .1}}},
+    "bird": {0: {"gaze": (.5, -2, .5)}, 1: {"left foot": {"at": (.07, -.1, .2)}, "neck out": .5}, 2: {"left foot": {"at": "left foothold"}, "sits": 1, "tail up": 1}},
+    "fish": {0: {"swims": 1}, .5: {"swims": 0, "swims on": 1}, 1: {"fins out": 1, "gaze": (.5, -2, .2)}},
+    "snake": {0: {"winds": 1}, 1: {"winds on": 1, "rears": .8}, 2: {"coils": 1, "winds": 0, "gaze": (.5, -2, .2)}},
+}
+
+
+def asked(scene, body, name="it", **more):  # noqa: F811
+    if body == "person":
+        return scene.person(name, "somebody", **{"height": 1.68, **more})
+    return scene.creature(name, "an animal", body=body, **{**BODY[body], **more})
+
+
+def made(home, scene, body, lacks=(), grown=1.0):  # noqa: F811
+    """The one that takes the stand-in's place: another file, by the lock. ``lacks``: bones that it hasn't, and no face."""
+    asset = scene._declared[-1]
+    form = {**asset.form, "extent": [f"{float(v) * grown:.4f}".rstrip("0") for v in asset.form["extent"]]}
+    b = standin_figures.standing(form)
+    gone = {n for n in b.bones if n.startswith(tuple(lacks)) or "Eye" in n}
+    for s in b.skins.values():
+        s.keys.clear()
+        for w in s.weights:
+            for n in [n for n in w if n in gone]:
+                up = n
+                while up in gone:
+                    up = b.bones[up][0]
+                w[up] = w.get(up, 0) + w.pop(n)
+    for n in gone:
+        del b.bones[n]
+    store = BlobStore(home / "blobs")
+    data = standin_figures.glb(b, form)
+    if body == "person":
+        blob = store.put_bytes(data)
+    else:
+        text = bodies.toml(bodies.card(body, b.bones, b.spots)).encode()
+        rows = [{"path": p, "role": r, "media_type": m, "blob": store.put_bytes(d), "size": len(d)}
+                for p, r, m, d in (("figure.glb", "model", "model/gltf-binary", data), ("card.toml", "card", "application/toml", text))]
+        blob = store.put_bytes(dump_files(rows, "figure.glb"))
+    return blob, data
+
+
+def settled(home, scene, body, **how):  # noqa: F811
+    """The scene again, once the thing is there."""
+    blob, data = made(home, scene, body, **how)
+    if body == "person":
+        bound(home, scene.requests, home / "ward.lock", blob)
+    else:
+        bound_list(home, scene.requests, blob, data)
+    again = P.Scene()
+    again.lock_dir = home / "ward.lock"
+    return again
+
+
+def bound_list(home, requests, blob, data):  # noqa: F811
+    import palladion.assets.tests.test_assets as T
+
+    store = BlobStore(home / "blobs")
+    from palladion_materializer.recipes import measure as M
+
+    was = M.measure
+    M.measure = lambda path: {**was(store.get(store.put_bytes(data))), "container": "files"}
+    try:
+        T.bound(home, requests, home / "ward.lock", blob)
+    finally:
+        M.measure = was
+
+
+@pytest.mark.parametrize("body", ACTS)
+def test_an_act_plays_before_there_is_anything_and_unchanged_after(home, scene, body):  # noqa: F811
+    first = P.Figure(asked(scene, body))
+    act = first.act(ACTS[body])
+    t = np.linspace(0, 3.5, 8)
+    before = act.values(t)
+    again = settled(home, scene, body, lacks=("left ear", "right ear", "tail", "left fin", "right fin") if body != "snake" else ())
+    it = asked(again, body)
+    assert it.bound
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        second = P.Figure(it)
+        then = second.act(ACTS[body])
+    after = then.values(t)
+    assert second.plain.name == first.plain.name == "it"
+    assert {k for k in before if k[0] != "hangs"} == {k for k in after if k[0] != "hangs"}
+    for k in before:
+        if k[0] in ("sits", "wag", "swims", "winds"):
+            assert np.allclose(before[k], after[k], atol=1e-9)
+    assert np.isfinite(then.points(second.plain.file.skins.meshes and next(iter(second.plain.file.skins.meshes)), t, "skin")).all()
+
+
+@pytest.mark.parametrize("body", ["person", "four-legged", "bird"])
+def test_it_walks_on_the_legs_that_it_has(scene, body):  # noqa: F811
+    F = P.Figure(asked(scene, body)).plain
+    path = W.Path([(0, 0), (0, -1.5)])
+    way = W.Way(F, path, path.long, [PACES["usual"] if body == "four-legged" else G.NATURAL])
+    assert len(F.legs) == (4 if body == "four-legged" else 2) and way.steps >= 2
+    v = {("walk", k): r for k, r in way.rows.items() if k[0] != "place"}
+    n = len(way.times)
+    S = F.rig(F.said(v, n), n)
+    for leg in F.legs:  # each foot is where the walk has it
+        bone = F.card.limbs[leg.name].bones[-1] if leg.name in F.card.limbs else F.card.side(F.card.body["foot"], leg.name.split(" ")[0])
+        want = np.stack([way.rows.get((leg.name, k), np.zeros(n)) for k in "xyz"], 1) + leg.end
+        assert np.linalg.norm(S.matrix(bone)[:, :3, 3] - want, axis=1).max() < (.05 if body != "four-legged" else .13) * leg.long, leg.name
+
+
+def test_it_walks_through_a_scene(scene):  # noqa: F811
+    heron = P.Figure(asked(scene, "bird"))
+    scene.add(heron)
+    scene.play(P.Walk(heron, by=1), P.Act(heron, {.5: {"gaze": (2, -2, 1)}}))
+    assert math.isclose(heron.get_center()[1], -1, abs_tol=.25)
+
+
+def test_one_that_sits_has_its_paws_where_they_stood(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "four-legged")).plain
+    S, stood = F.state({"sits": 1}), F.state({})
+    hip = [x.matrix("hips")[0, 2, 3] for x in (S, stood)]
+    assert hip[0] < .65 * hip[1]
+    for name, limb in F.card.limbs.items():
+        assert np.linalg.norm(S.matrix(limb.bones[-1])[0, :3, 3] - stood.matrix(limb.bones[-1])[0, :3, 3]) < .01, name
+
+
+def test_a_persons_stand_in_has_a_whole_face_and_hands(scene):  # noqa: F811
+    F = P.Figure(asked(scene, "person")).plain
+    c = F._controls
+    assert all(not c.lacks(part, shape) for part in ("eyes", "brows", "mouth") for shape in c.shapes[part])
+    assert set(F.card.fingers) == {"index", "middle", "ring", "pinky", "thumb"} and set(F.card.balls) == {"left", "right"}
+    assert F.size[1][2] == pytest.approx(1.68, abs=.01)
+
+
+def test_what_the_one_that_was_made_lacks_is_said_once_where_it_is_shown(home, scene):  # noqa: F811
+    asked(scene, "person")
+    it = asked(settled(home, scene, "person"), "person")
+    with pytest.warns(UserWarning, match="its face: no expression.*it looks by its head") as told:
+        for _ in range(2):
+            P.Figure(it)
+    ours = [w for w in told if "stand-in shows" in str(w.message)]
+    assert len(ours) == 1 and ours[0].filename == __file__
+
+
+def test_a_creature_without_ears_says_so_and_keeps_the_words(home, scene):  # noqa: F811
+    asked(scene, "four-legged")
+    it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
+    with pytest.warns(UserWarning, match="its own words: ears back, ears out"):
+        P.Figure(it).plain.state({"ears back": 1})
+
+
+def test_a_size_that_is_stated_anew_scales_what_stands_and_its_card(home, scene):  # noqa: F811
+    asked(scene, "four-legged")
+    again = settled(home, scene, "four-legged")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        F = P.Figure(asked(again, "four-legged", size=(.66, 2.8, 2.0))).plain
+    assert F.size[1][2] == pytest.approx(2, abs=.03)
+    assert F.card.places["nose"][1:] == pytest.approx([2 * v for v in standin_figures.card(scene._declared[-1].form)["places"]["nose"][1:]], abs=.01)
+    S = F.state({"sits": 1})
+    assert S.matrix("hips")[0, 2, 3] < .65 * F.state({}).matrix("hips")[0, 2, 3]
+
+
+def test_a_place_that_the_author_named_is_the_figures_own(scene):  # noqa: F811
+    nurse = P.Figure(scene.person("nurse", "a nurse", height=1.68, places={"badge": (.08, -.12, 1.3)}))
+    bone, *at = nurse.plain.card.places["badge"]
+    assert at == [.08, -.12, 1.3] and bone in ("chest", "upperChest", "spine", "leftShoulder")
+    nurse["badge"].add(P.Sphere(radius=.02))
+
+
+def test_a_thing_is_no_figure(scene):  # noqa: F811
+    with pytest.raises(TypeError, match="a person or a creature"):
+        P.Figure(scene.thing("cup", "a cup", height=.1))
