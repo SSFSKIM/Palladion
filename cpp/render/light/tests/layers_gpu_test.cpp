@@ -251,78 +251,41 @@ TEST_F(LayersGpu, AGlossDrawnOutUnderALampIsTheSumOverIt) {
   }
 }
 
-// A plain gloss by the fitted lobe and by the outline of its half vectors, at panels whose highlight is near.
-TEST_F(LayersGpu, StudyOfPlainGloss) {
-  if (!std::getenv("PALLADION_STUDY")) GTEST_SKIP();
-  std::mt19937 dice(7);
-  std::uniform_real_distribution<double> one(0, 1);
-  for (const double metal : {1., 0.})
-    for (const double rough : {.1, .2, .35, .5, .7, .9})
-      for (const auto& [low, high] : {std::pair{.7, 1.}, {.35, .7}, {.08, .35}}) {
-        std::vector<Case> cases;
-        std::vector<double> want;
-        while (want.size() < 400) {
-          const double nv = low + (high - low) * one(dice), a = std::max(rough * rough, .002), size = .05 + .6 * one(dice);
-          const V v = eye(nv, 2.6), r = V{0, 0, 2 * nv} - v;
-          const double reach = size + 1.5 * a;
-          const V to = ref::unit(r + V{(2 * one(dice) - 1) * reach, (2 * one(dice) - 1) * reach, (2 * one(dice) - 1) * reach});
-          if (to.z < -.1) continue;
-          const Lamp lamp = panel(to * (1 + 2 * one(dice)), V{.3 * one(dice), .3 * one(dice), 0}, size * (.4 + one(dice)), size);
-          Drawn s = Drawn::of(v, rough, 0, 0);
-          if (metal == 0) s.f0 = .04;
-          Case c;
-          c.metal = float(metal), c.base = metal == 0 ? Vec3{} : Vec3{1, 1, 1}, c.eye = single(v), c.roughness = float(rough), c.lamp = lamp.record;
-          cases.push_back(c), c.anisotropy = 1e-3f, cases.push_back(c);
-          want.push_back(lamp.sum([&](V l) { return s.answer(l); }, rough < .3 ? 400 : 160) * s.bounces());
-        }
-        const auto got = run(cases);
-        double most = 0;
-        for (const double w : want) most = std::max(most, w);
-        Errors by[2];
-        for (std::size_t i = 0; i < got.size(); ++i) by[i & 1].add((got[i].own[0] - want[i / 2]) / most);
-        std::printf("[study] metal %.0f, roughness %.2f, cosine %.2f to %.2f: fit rms %.4f most %.4f; outline rms %.4f most %.4f; of %.3f\n", metal, rough, low, high, by[0].rms(), by[0].most, by[1].rms(), by[1].most, most);
-      }
-}
-
-TEST_F(LayersGpu, StudyOfDrawnGloss) {
-  if (!std::getenv("PALLADION_STUDY")) GTEST_SKIP();
+// Panels of every size wherever a highlight may find them, which a plain gloss has by the fitted lobe and one that is drawn out
+// by the outline of its half vectors. Of plastic too, whose far side mirrors several times what its near side does.
+TEST_F(LayersGpu, AGlossUnderAnyPanelIsTheSumOverIt) {
   std::mt19937 dice(11);
   std::uniform_real_distribution<double> one(0, 1);
-  for (const double much : {.3, .6, .9})
-    for (const double rough : {.1, .2, .35, .6}) {
-      std::string line;
-      for (const auto& [low, high] : {std::pair{.7, 1.}, {.35, .7}, {.08, .35}}) {
-        std::vector<Case> cases;
-        std::vector<double> want;
-        double most = 0;
-        while (want.size() < 300) {
-          const double nv = low + (high - low) * one(dice), size = .05 + .6 * one(dice), turn = 6.28 * one(dice);
-          const V v = eye(nv, 2.6), r = V{0, 0, 2 * nv} - v;
-          const Drawn s = Drawn::of(v, rough, much, turn);
-          const V h = ref::unit(V{0, 0, 1} + s.t() * (s.along * (3 * one(dice) - 1.5)) + s.b() * (s.across * (3 * one(dice) - 1.5)));
-          const double reach = size;
-          const V to = ref::unit(h * (2 * ref::dot(h, v)) - v + V{(2 * one(dice) - 1) * reach, (2 * one(dice) - 1) * reach, (2 * one(dice) - 1) * reach});
-          if (to.z < -.1) continue;
-          const Lamp lamp = panel(to * (1 + 2 * one(dice)), V{.3 * one(dice), .3 * one(dice), 0}, size * (.4 + one(dice)), size);
-          Case c;
-          c.eye = single(v), c.roughness = float(rough), c.anisotropy = float(much), c.along = single(s.t()), c.lamp = lamp.record;
-          cases.push_back(c), want.push_back(lamp.sum([&](V l) { return s.answer(l); }, rough < .3 ? 400 : 160) * s.bounces());
-          most = std::max(most, want.back());
-        }
-        const auto got = run(cases);
-        Errors e;
-        std::size_t worst = 0;
-        for (std::size_t i = 0; i < got.size(); ++i) {
-          const double off = (got[i].own[0] - want[i]) / most;
-          if (std::abs(off) > e.most) worst = i;
-          e.add(off);
-        }
-        char text[160];
-        std::snprintf(text, sizeof text, "  rms %.4f most %.4f (%.3f for %.3f)", e.rms(), e.most, got[worst].own[0], want[worst]);
-        line += text;
+  const auto side = [&] { return 2 * one(dice) - 1; };
+  Errors all[3];
+  for (const auto& [metal, much] : {std::pair{true, 0.}, {false, 0.}, {true, .3}, {true, .6}, {true, .9}})
+    for (const double rough : {.1, .2, .4, .7}) {
+      std::vector<Case> cases;
+      std::vector<double> want;
+      double most = 0;
+      while (want.size() < 90) {
+        const double nv = .08 + .9 * one(dice), size = .05 + .6 * one(dice);
+        const V v = eye(nv, 2.6);
+        Drawn s = Drawn::of(v, rough, much, 6.28 * one(dice));
+        if (!metal) s.f0 = .04;
+        const V h = ref::unit(V{0, 0, 1} + s.t() * (1.5 * s.along * side()) + s.b() * (1.5 * s.across * side()));
+        const V to = ref::unit(h * (2 * ref::dot(h, v)) - v + V{size * side(), size * side(), size * side()});
+        if (to.z < -.1) continue;
+        const Lamp lamp = panel(to * (1 + 2 * one(dice)), V{.3 * one(dice), .3 * one(dice), 0}, size * (.4 + one(dice)), size);
+        Case c;
+        c.metal = metal, c.base = metal ? Vec3{1, 1, 1} : Vec3{}, c.eye = single(v), c.roughness = float(rough), c.anisotropy = float(much), c.along = single(s.t()), c.lamp = lamp.record;
+        cases.push_back(c), want.push_back(lamp.sum([&](V l) { return s.answer(l); }, rough < .3 ? 400 : 160) * s.bounces());
+        most = std::max(most, want.back());
       }
-      std::printf("[study] drawn %.1f, roughness %.2f:%s\n", much, rough, line.c_str());
+      const auto got = run(cases);
+      for (std::size_t i = 0; i < got.size(); ++i) all[much > 0 ? 2 : metal ? 0 : 1].add((got[i].own[0] - want[i]) / most);
     }
+  const char* const names[] = {"metal", "plastic", "a gloss drawn out"};
+  const double rms[] = {.014, .02, .03};  // of the brightest; before the lamp's own way counted, plastic was .05 off
+  for (int k = 0; k < 3; ++k) {
+    std::printf("[layers] under any panel, %s: rms %.4f, most %.4f of the brightest\n", names[k], all[k].rms(), all[k].most);
+    EXPECT_LT(all[k].rms(), rms[k]) << names[k];
+  }
 }
 
 TEST_F(LayersGpu, ACoatIsOneMoreGlossAndTakesItsShareFromBelow) {

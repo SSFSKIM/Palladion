@@ -28,6 +28,7 @@ struct ArrivesAt : IArriving {
 static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
 #endif
 static const float kBentBelow = 0.4;
+static float sApart;  // of the Scattering that scatteringOf gave last: how much of the square of its width the turning normals are
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
@@ -80,22 +81,23 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
     // The highlight of what is polished and bent is as wide as the pixel's own normals lie apart too, or it would come and go as
     // the thing moves. A rough one's is wider than that but where the thing is a few pixels large.
-    float apart = 0.0, narrow = s.width;
+    sApart = 0.0;
+    float narrow = s.width;
 #ifdef VIEW_LAYERS
     if (sLayers.coat > 0.0) narrow = min(narrow, sLayers.coatRoughness * sLayers.coatRoughness);
 #endif
     if (narrow < kBentBelow) {
         const Placed place = placeOf(chunk);
-        apart = turnsInPixel(cornersOf(f.triangle, chunk, place), place, float2(p) + f.place, pictureSize()) * saturate(4.0 - 4.0 / kBentBelow * narrow);
+        sApart = turnsInPixel(cornersOf(f.triangle, chunk, place), place, float2(p) + f.place, pictureSize()) * saturate(4.0 - 4.0 / kBentBelow * narrow);
     }
 #ifdef VIEW_MATERIALS
-    s.width = widthInPixel(s.width, apart, spread);
+    s.width = widthInPixel(s.width, sApart, spread);
 #else
-    s.width = widthInPixel(s.width, apart, 0.0);
+    s.width = widthInPixel(s.width, sApart, 0.0);
 #endif
 #ifdef VIEW_LAYERS
     sHeld = layersHeld(normal, f.normal, turned);
-    sHeld.apart = apart;
+    sHeld.apart = sApart;
 #endif
     return s;
 }

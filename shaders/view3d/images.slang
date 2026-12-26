@@ -128,12 +128,13 @@ PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, o
     wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     return w;
 }
-// How far the smooth normal turns over a pixel, as widthInPixel asks it.
+// How far the smooth normal turns over a pixel, as widthInPixel asks it: the spread of an even square, 1/12 of its side's square
+// each way, which is what a picture's pixel holds. Twice as wide a highlight, as normalsApart has it, would be softer than that.
 PER_PIXEL float turnsInPixel(Corners t, Placed place, float2 at, float2 size) {
     float3 wx, wy, w = sharesAt(t, at, size, wx, wy);
     const float3 n = place.normal(t.normal(w)), x = place.normal(t.normal(wx)), y = place.normal(t.normal(wy));
     const float one = 1.0 / max(dot(n, n), 1e-30), xn = dot(x, n), yn = dot(y, n);
-    return 0.31830989 * one * max(dot(x, x) + dot(y, y) - (xn * xn + yn * yn) * one, 0.0);
+    return (1.0 / 12.0) * one * max(dot(x, x) + dot(y, y) - (xn * xn + yn * yn) * one, 0.0);
 }
 // The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
 // pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of

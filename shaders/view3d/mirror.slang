@@ -240,7 +240,10 @@ Asking askingOf(uint2 p, Surface f) {
 #else
     const Lobe lobe = lobeOf(s);
 #endif
-    o.weight = polished(s, lobe);
+    // Of what is bent within the pixel its own gloss counts: a thin wire mirrors its neighbours, however wide its lobe is taken.
+    Scattering bare = s;
+    bare.width = sqrt(max(s.width * s.width - sApart, 4e-6));
+    o.weight = polished(bare, lobe);
     if (o.weight <= 0.0) return o;
     if (leans) round.part = leantSky(round.part, f.normal.z, s.normal.z);
     const AroundLight c = *sky();
