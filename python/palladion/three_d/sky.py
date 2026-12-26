@@ -96,16 +96,18 @@ class Sky(Owner):
     `sky.animate.set(strength=.3)` too. `strength=1` gives an open floor as much light as a scene has that says nothing
     about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon.
 
-    `casts_shadows=True`: things keep its light from what is near them, and what is polished mirrors the things about it.
-    Where nothing is said it is so where things stand in water.
     `diffuse` and `specular` multiply what of its light the matte part of things gets, and what is mirrored of it, each by
     itself: with `diffuse=0` a sky is seen in polished things and lights nothing, with both at 0 it stands behind the scene
-    alone, and with `specular=0` it lights a thing without being mirrored in it."""
+    alone, and with `specular=0` it lights a thing without being mirrored in it.
+
+    Things keep its light off one another: it is darker under a table, in corners and between things, and what is polished
+    mirrors what stands about it before the sky. `casts_shadows=False` is faster, for the whole film: all of the sky's light
+    then arrives everywhere, inside a closed room too, and what is polished mirrors the sky and nothing else."""
 
     _unit = 1.0  # what strength 1 is as the node's Illuminance
 
     def __init__(self, color, *, strength=1.0, diffuse=1.0, specular=1.0, casts_shadows: bool | None = None, key: str | None = None):
-        node = Light(kind="sky", color=_color(color), casts_shadows=casts_shadows, key=key, type_name="Sky")
+        node = Light(kind="sky", color=_color(color), casts_shadows=casts_shadows is None or casts_shadows, key=key, type_name="Sky")
         self._says_casts = casts_shadows
         over, horizon = (np.array([float(v) for v in getattr(node, name)]) for name in ("color", "horizon"))
         on_a_floor = float(math.pi * (2 * over + horizon) / 3 @ sky_suns.LUMINANCE)
@@ -139,10 +141,24 @@ class Sky(Owner):
     def specular(self, value) -> None:
         self._set_number("specular", value)
 
+    @property
+    def casts_shadows(self) -> bool:
+        """Whether things keep its light off one another and are mirrored before it, over the whole film."""
+        return self.node.casts_shadows
+
+    @casts_shadows.setter
+    def casts_shadows(self, value) -> None:
+        if not isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"casts_shadows={value!r}: whether things keep the sky's light off one another, True or False")
+        if is_view(self):
+            raise ValueError("a sky's casts_shadows is for the whole film and doesn't animate: write `scene.sky.casts_shadows = False`")
+        _guard_edit(self)
+        self._says_casts = self.node.casts_shadows = bool(value)
+
     def _over_water(self, stands: bool) -> None:
-        """Half of what one sees of water is what it mirrors, and that hangs in the air without the things that stand in it."""
+        """Water alone, in which nothing `stands`, has nothing to be darkened by or to mirror."""
         if self._says_casts is None:
-            self.node.casts_shadows = stands  # what `stands` in it
+            self.node.casts_shadows = stands
 
     @property
     def strength(self):
@@ -174,7 +190,8 @@ class SkyPicture(Sky):
 
     `strength=1` gives an open floor as much light as a scene has that says nothing about light, whatever the file's own
     numbers are; with `measured=True` the file's numbers are the light's. `turn` turns the sky about the vertical, `color`
-    colours its light; `diffuse` and `specular` are as a `Sky`'s, for its suns too. `seen=False` leaves the scene's `background` behind it, and its light and its mirror image alone.
+    colours its light; `diffuse` and `specular` are as a `Sky`'s, for its suns too. `casts_shadows` is as a `Sky`'s, and its suns
+    throw shadows either way. `seen=False` leaves the scene's `background` behind it, and its light and its mirror image alone.
     `sky.animate.set(strength=.3, turn=90*P.DEGREES)` changes both over time, and `.rotate(...)` turns it about any axis.
 
     The sun of the picture, and other lamps so small and bright, are lamps that throw shadows: `sky.suns`, the strongest
@@ -208,7 +225,8 @@ class SkyPicture(Sky):
             suns = [s._replace(level=s.level * factor / self._unit, light=tuple(v * factor / self._unit for v in s.light)) for s in _suns]
         else:
             suns = sky_suns.find(light, int(most_suns)) if most_suns else []
-        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, casts_shadows=casts_shadows, key=key, type_name="SkyPicture",
+        node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen,
+                     casts_shadows=casts_shadows is None or casts_shadows, key=key, type_name="SkyPicture",
                      caps=[(s.direction, s.half_angle, s.level) for s in suns], color=(1.0, 1.0, 1.0))
         node.picture.flags.writeable = False
         lamps = []
