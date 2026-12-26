@@ -144,7 +144,7 @@ def test_a_head_that_stands_shows_one_view(changed) -> None:
 
 
 @pytest.mark.parametrize("fps", [24, 60])
-def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(fps, pld_ir, tmp_path) -> None:  # noqa: F811
+def test_the_one_goes_over_into_the_other_and_nothing_is_ever_seen_through(fps, pld_ir, tmp_path) -> None:  # noqa: F811
     """Slowly, at once, to and fro, and with a stop in the middle of a change."""
     h, s = head(hair=False), P.Scene(fps=fps)
     (at, i, j), = [m for m in h._met if .2 < m[0] < .5]
@@ -168,8 +168,9 @@ def test_the_one_comes_over_the_other_and_nothing_is_ever_seen_through(fps, pld_
     goes("at once", at + .2, 2 / fps)
     goes("stands there", None, .5)
     number = lambda v: float.fromhex(v) if isinstance(v, str) else float(v)  # noqa: E731
-    frames = [tuple(number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0])) for p in (f[f"view {k}"]["properties"] for k in (i, j))) for f in values(s, tmp_path, pld_ir)]
-    assert all(max(f) == 1 for f in frames)  # one of the two is always whole
+    much = lambda p: number(p.get("layer_opacity", [1])[0]) * bool(number(p.get("visible", [1])[0]))  # noqa: E731
+    frames = [tuple(much(f[f"view {k}"]["properties"]) for k in (i, j)) for f in values(s, tmp_path, pld_ir)]
+    assert all(sum(f) == pytest.approx(1) for f in frames)  # and they are added, in a layer of their own
     over = [n for n, f in enumerate(frames[told["slowly"]]) if min(f) > 0]
     assert LASTS * fps * .6 < len(over) <= LASTS * fps + 1 and np.ptp(over) == len(over) - 1
     assert frames[told["slowly"]][0] == (1, 0) and frames[told["slowly"]][-1] == (0, 1)
