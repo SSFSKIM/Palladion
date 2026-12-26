@@ -13,6 +13,7 @@ from palladion.core import Light
 from palladion.core import lighting, sky_suns
 from palladion.core.nodes import LightColor
 from palladion.expr import call_site
+from palladion.mobject.frame import is_live
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.owner import Owner
 from palladion.theme.colors import color as _color
@@ -93,11 +94,15 @@ class _Sun(Mobject):
 class Sky(Owner):
     """The sky of a scene, `scene.sky`: `strength` and `color` say how much light it gives and of which colour, in
     `sky.animate.set(strength=.3)` too. `strength=1` gives an open floor as much light as a scene has that says nothing
-    about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon."""
+    about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon.
+
+    `diffuse` and `specular` multiply what of its light the matte part of things gets, and what is mirrored of it, each by
+    itself: with `diffuse=0` a sky is seen in polished things and lights nothing, with both at 0 it stands behind the scene
+    alone, and with `specular=0` it lights a thing without being mirrored in it."""
 
     _unit = 1.0  # what strength 1 is as the node's Illuminance
 
-    def __init__(self, color, *, strength=1.0, key: str | None = None):
+    def __init__(self, color, *, strength=1.0, diffuse=1.0, specular=1.0, key: str | None = None):
         node = Light(kind="sky", color=_color(color), key=key, type_name="Sky")
         over, horizon = (np.array([float(v) for v in getattr(node, name)]) for name in ("color", "horizon"))
         on_a_floor = float(math.pi * (2 * over + horizon) / 3 @ sky_suns.LUMINANCE)
@@ -106,6 +111,30 @@ class Sky(Owner):
         self._unit, self._said = LEVEL / on_a_floor, _color(color)
         super().__init__(node)
         self.strength = strength
+        self._parts(diffuse, specular)
+
+    def _parts(self, diffuse, specular) -> None:
+        for name, value in (("diffuse", diffuse), ("specular", specular)):
+            if is_live(value) or value != 1:
+                setattr(self, name, value)
+
+    @property
+    def diffuse(self):
+        """What the matte part of things gets of its light, 1 all of it."""
+        return self._get_number("diffuse")
+
+    @diffuse.setter
+    def diffuse(self, value) -> None:
+        self._set_number("diffuse", value)
+
+    @property
+    def specular(self):
+        """How bright it is mirrored, 1 as it is."""
+        return self._get_number("specular")
+
+    @specular.setter
+    def specular(self, value) -> None:
+        self._set_number("specular", value)
 
     @property
     def strength(self):
@@ -137,15 +166,15 @@ class SkyPicture(Sky):
 
     `strength=1` gives an open floor as much light as a scene has that says nothing about light, whatever the file's own
     numbers are; with `measured=True` the file's numbers are the light's. `turn` turns the sky about the vertical, `color`
-    colours its light. `seen=False` leaves the scene's `background` behind it, and its light and its mirror image alone.
+    colours its light; `diffuse` and `specular` are as a `Sky`'s, for its suns too. `seen=False` leaves the scene's `background` behind it, and its light and its mirror image alone.
     `sky.animate.set(strength=.3, turn=90*P.DEGREES)` changes both over time, and `.rotate(...)` turns it about any axis.
 
     The sun of the picture, and other lamps so small and bright, are lamps that throw shadows: `sky.suns`, the strongest
     first, at most `most_suns`. `sky.remove(sky.suns[0])` takes one out of the light; it stays in the picture. `resolution=`
     is how many pixels wide the picture is kept, else what the file has up to 8192, and 2048 where it is not seen."""
 
-    def __init__(self, picture, *, strength=1.0, turn=0.0, color=None, seen: bool = True, measured: bool = False, most_suns: int = 4,
-                 resolution: int | None = None, key: str | None = None):
+    def __init__(self, picture, *, strength=1.0, turn=0.0, color=None, diffuse=1.0, specular=1.0, seen: bool = True, measured: bool = False,
+                 most_suns: int = 4, resolution: int | None = None, key: str | None = None):
         named = isinstance(picture, (str, bytes, os.PathLike))
         what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
         if resolution is not None and not 2 <= int(resolution) <= SEEN:
@@ -170,11 +199,13 @@ class SkyPicture(Sky):
             sun = Light(kind="directional", angular_size=s.angular_size, casts_shadows=True, type_name="Sun")
             sun.rotation = lighting._facing(np.array(s.direction))
             sun.illuminance = node.read("illuminance") * bright
+            sun.diffuse, sun.specular = node.read("diffuse"), node.read("specular")
             sun.color = tuple(node.read("color", k) * (c / bright) for k, c in enumerate(s.light))
             lamps.append(_Sun(sun))
         self._said = _color("#ffffff")
         Owner.__init__(self, node, *lamps)
         self.strength, self.turn = strength, turn
+        self._parts(diffuse, specular)
         if color is not None:
             self.set_color(color)
 
