@@ -71,13 +71,14 @@ struct Body {
     uint rank, draw, pad;
 };
 struct SeenAt {        // a pixel's first surface: how much arrives, over what a white matte one would send of it
+    half3 lamps;
+    half share;        // how much of the lamps' light arrives, for what a thing mirrors of them
+    half3 round;
+    half pad;
     float z;           // 0: there is none that is lit
     uint draw, normal; // the triangle's own, octahedral, 16 bits an axis
-    half3 lamps, round;
-    half share;        // how much of the lamps' light arrives, for what a thing mirrors of them
-    half pad;
 };
-struct Missed { uint to; half3 through; uint16_t body; float3 from; float far; float3 way; };
+struct Missed { float3 from; float far; float3 way; uint to; half3 through; uint16_t body; };  // an end that the view doesn't show, and where its light goes
 struct ClearTable {
     uint4* frontRest;  // the solids' nearest surfaces, Surfaces
     uint4* seenRest;   // the opaque things'
@@ -95,9 +96,9 @@ struct ClearTable {
     LampShares shares;
     uint64_t* rows;
 };
-// The counts before the lists: 0 to 2 a dispatch of the first, 3 how many it has; 4 to 7 the second's; 8 to 11 the missed ends'; how many of
-// `rest` there are; and of all four how many are held, the first list's first.
-static const uint kHead = 20u, kRestCount = 12u, kRooms = 13u;
+// The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
+// how many of each are held.
+static const uint kHead = 8u, kMissedCount = 2u, kRestCount = 3u, kRooms = 4u;
 struct Clear {
     ClearFrame* frame;
     Shaded* shaded;
@@ -110,6 +111,7 @@ struct Clear {
     uint* sums;        // Slots, in kUnits of light
     Missed* missed;
     uint* ends;        // two words a pixel: what its first place ended on, 0: it shows nothing clear; and its place in the first list
+    uint* groups;      // three words for each of the lists, and one between: its dispatch
     uint pass;         // csSofter's level, csFollow's and csGroups' list
     uint pad;
 };
@@ -547,7 +549,7 @@ uint listed(uint entry, bool want) {  // its place there; past the list's end it
     const uint n = WaveActiveCountBits(want), before = WavePrefixCountBits(want);
     uint from = 0u;
     if (n == 0u) return ~0u;
-    if (WaveIsFirstLane()) InterlockedAdd(g.lists[4u * g.pass + 3u], n, from);
+    if (WaveIsFirstLane()) InterlockedAdd(g.lists[g.pass], n, from);
     from = WaveReadLaneFirst(from) + before;
     const bool fits = want && from < (g.pass == 0u ? g.frame->pixels : g.frame->listed);
     if (fits) g.lists[kHead + (g.pass == 0u ? 0u : g.frame->pixels) + from] = entry;
@@ -604,8 +606,8 @@ static const uint kThreads = 32u, kRow = 32768u;
 [numthreads(1, 1, 1)]
 void csGroups() {
     const uint most = g.pass == 0u ? g.frame->pixels : g.pass == 1u ? g.frame->listed : g.frame->missed;
-    const uint n = (min(g.lists[4u * g.pass + 3u], most) + kThreads - 1u) / kThreads;
-    g.lists[4u * g.pass] = min(n, kRow), g.lists[4u * g.pass + 1u] = (n + kRow - 1u) / kRow, g.lists[4u * g.pass + 2u] = 1u;
+    const uint n = (min(g.lists[g.pass], most) + kThreads - 1u) / kThreads;
+    g.groups[4u * g.pass] = min(n, kRow), g.groups[4u * g.pass + 1u] = (n + kRow - 1u) / kRow, g.groups[4u * g.pass + 2u] = 1u;
     if (g.pass == 2u) g.lists[kRooms] = g.frame->pixels, g.lists[kRooms + 1u] = g.frame->listed, g.lists[kRooms + 2u] = g.frame->missed, g.lists[kRooms + 3u] = g.frame->room;
 }
 
@@ -842,7 +844,7 @@ struct Walk {
             }
         }
         uint at;
-        InterlockedAdd(g.lists[11], 1u, at);
+        InterlockedAdd(g.lists[kMissedCount], 1u, at);
         if (at < g.frame->missed) {
             Missed o;
             o.to = mine ? to : toShared, o.through = half3(min(b.through, 6e4)), o.body = uint16_t(body), o.from = b.from, o.far = x.far, o.way = b.way;
@@ -861,7 +863,7 @@ float3 reflectFrom(float3 way, float3 normal, float3 flat) {
 [numthreads(kThreads, 1, 1)]
 void csFollow(uint3 t : SV_DispatchThreadID) {
     const uint at = t.y * kRow * kThreads + t.x, most = g.pass == 0u ? g.frame->pixels : g.frame->listed;
-    if (at >= min(g.lists[4u * g.pass + 3u], most)) return;
+    if (at >= min(g.lists[g.pass], most)) return;
     const uint entry = g.lists[kHead + (g.pass == 0u ? 0u : g.frame->pixels) + at], pixel = entry & 0xffffffu;
     Walk w;
     w.begins(entry, g.pass == 0u ? at : g.ends[2u * pixel + 1u]);
@@ -874,7 +876,7 @@ void csFollow(uint3 t : SV_DispatchThreadID) {
 [numthreads(kThreads, 1, 1)]
 void csMissed(uint3 t : SV_DispatchThreadID) {
     const uint at = t.y * kRow * kThreads + t.x;
-    if (at >= min(g.lists[11], g.frame->missed)) return;
+    if (at >= min(g.lists[kMissedCount], g.frame->missed)) return;
     const Missed o = g.missed[at];
     const Hit h = firstOn(o.from, o.way, o.far * 0.999, 1e6, g.frame->moment);  // again: what it is of takes more room than another short ray takes time
     if (h.far >= 1e9) return;
