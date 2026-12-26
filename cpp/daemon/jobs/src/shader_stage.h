@@ -38,7 +38,7 @@ class ShaderStage {
     ir::Hash hash;             // and in the package
     std::string file;          // the one that holds the type
     std::string type;
-    bool texel = false, full = false, material = false;
+    bool texel = false, full = false, material = false, space = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;

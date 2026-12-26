@@ -601,7 +601,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.shaded = from.shaded, run.copied = from.copied;
       std::vector<Hash> of{from.hash};
       for (std::size_t k = before; k < copied; ++k) of.push_back(rows[k]->copied->places->hash);
@@ -611,6 +611,10 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
     hold_light(*scene);
     for (Card& c : scene->cards)
       if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Cutter& c : scene->cutters) {
+      if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
+      c.exact.clear();  // so that a body's are not asked for either: they have no middle
+    }
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);

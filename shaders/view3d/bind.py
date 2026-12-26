@@ -13,9 +13,9 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see",
+          *LIT, "lit_see", "lit_materials_see",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
-          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
@@ -72,7 +72,9 @@ def generate(old, out):
         emit("tier1_" + name, read(name))
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
-    emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
+    listed = replace(read("list"), "    float alpha = ba.y;\n", "    float alpha = abs(ba.y);\n")  # its sign: seen.slang
+    listed = replace(listed, "    if (displayReferred(draw)) {", "    if (displayReferred(draw) || f.ba >> 31 != 0u) {")
+    emit("tier1_list", replace(listed, "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
     if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.layer->range)) << 16 | (draw + 0x400u);
 #else
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
@@ -163,13 +165,18 @@ PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
     if (wearImages(d, place, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
-// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+// Which of a pixel's samples see this triangle, of a draw that an image or a cutter cuts holes into.
 PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     const Chunk chunk = chunkAt(triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    const Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
+    const uint2 pixel = uint2(pos.xy);
+    const float2 size = float2(gScene.step.size.xy);
+    uint cover = isOpened(chunk.looks) ? openCover(d, gScene.draws, t, pixel, size) : 15u;
+    if (cover != 0u && isHoled(chunk.looks)) cover &= cutCover(d, gScene.draws, t, pixel, size, chunk.place, own);
+    return cover;
 }
 
 // A fragment's premultiplied colour:""")
@@ -191,9 +198,16 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     emit("view_ids_behind", "#define VIEW_IDS\n#define VIEW_UNDER\n#define VIEW_BEHIND\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "painted_points"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "painted_points", "painted_asks", "through_surface"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
+    emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
+    emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())
+    emit("merge_places", (here / "merge_places.slang").read_text())
+    emit("merge_through", "#define VIEW_THROUGH\n" + (here / "merge_places.slang").read_text())
+    emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())
+    emit("worn_through", (here / "worn_through.slang").read_text())
+    emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
     opaque += """
@@ -272,6 +286,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
+    emit("view_lit_materials_see", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_MATERIALS\n" + see)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -309,6 +324,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #include "place_build.slang"
 #ifdef VIEW_AIR
 #include "air.slang"
+BodyAt* viewBodies() { return (BodyAt*)((uint64_t*)gScene.meshes + ((AirHead*)(gScene.step + 1))->bodies); }
 #endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     uint alpha = f2h(c.a);
@@ -368,6 +384,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
+    emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)
@@ -377,7 +394,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
     emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
-    for name in ("see", "cards", "lit_see", "lit_cards"):
+    for name in ("see", "cards", "lit_see", "lit_materials_see", "lit_cards"):
         emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     turning = "../../cpp/render/view3d/include/palladion/render/view3d/turning.h"
     emit("turning", (here / turning).read_text())

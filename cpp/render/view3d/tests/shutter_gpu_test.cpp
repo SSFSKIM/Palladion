@@ -746,8 +746,9 @@ TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
   const U described = draw.two_moments ? 2 : 8;
   struct Case { float way; double full, resting, none; };  // the bounds, codes
-  constexpr Case kCases[] = {{.5f, 12, 12, 12}, {1, 8.5, 8.5, 24}, {2, 12.5, 24, 24}, {6, 27, 36.5, 36.5}, {20, 14, 19, 19}};
-  for (const auto& [way, full, resting, none] : kCases) {
+  constexpr Case kViews[] = {{.5f, 12, 12, 12}, {1, 8.5, 8.5, 24}, {2, 12.5, 24, 24}, {6, 27, 36.5, 36.5}, {20, 14, 19, 19}};
+  constexpr Case kMoments[] = {{.5f, 12, 12, 12}, {1, 8.5, 13.5, 21}, {2, 16.5, 30.5, 30.5}, {6, 14, 20.5, 20.5}, {20, 18.5, 21.5, 21.5}};
+  for (const auto& [way, full, resting, none] : draw.two_moments ? kMoments : kViews) {
     const Crossing c{.5f, way, Crossing::Black};
     for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {
       draw.places = places;
