@@ -89,6 +89,22 @@ bool has_3d(const scene::FrameDescription&);
 // Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
 // is, is named by what those show as well: where one is outside the scene, by itself in its place.
 bool reads_beside(const scene::FrameDescription&, const Blur&);
+// The set of rays of each frame's record (graph/neighbours.h): the frame's place, modulo graph::kRecordSets, in the item of the
+// timeline that it lies in, so that an edit which lengthens a pause or a play changes the pictures of no other item. What lies
+// between two items counts on from the end of the one before, and so do items shorter than kCounted: each beginning anew, a row
+// of them would show every frame under the same few sets. An edit in such a row reaches the next long one. At thirty frames
+// the four at a border, two of which may have one set, are an eighth of an item at most.
+class RecordSets final {
+ public:
+  static constexpr std::int64_t kCounted = 30;  // frames
+  explicit RecordSets(const scene::OpenedScene&);
+  std::uint32_t at(std::int64_t frame) const;
+  // Of a frame and of those at graph::kRecordOffsets from it, in their order.
+  std::array<std::uint32_t, 5> around(std::int64_t frame) const;
+
+ private:
+  std::vector<std::int64_t> from_;  // the frames that a count begins at, in order
+};
 // Whether a preset's frames read kept pictures of what stands still on the overlay, wherever a scene has it; and whether it
 // has the nodes for any kept picture, a card's or a layer's in the world.
 bool keeps_layers(const graph::ResolvedPreset&);
@@ -134,6 +150,7 @@ class SceneWorkers final {
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
+  const RecordSets sets;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
@@ -196,8 +213,10 @@ class FrameMaker final {
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
       regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
-  // `own`, the scene's frame `frame` as it made it, which has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
-  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames, std::int64_t frame) const;
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the
+  // scene. `sets`: RecordSets::around the frame.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames,
+                                          const std::array<std::uint32_t, 5>& sets) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }

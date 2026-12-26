@@ -51,11 +51,14 @@ struct Records : World {
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(shown)}}));
     return built(b.build());
   }
-  /// Frame `at` of a scene of these, with those beside it.
-  Graph among(const std::vector<Graph>& scene, std::int64_t at) const {
+  /// Frame `at` of a scene of these, with those beside it. `from`: where a second count of the sets begins.
+  Graph among(const std::vector<Graph>& scene, std::int64_t at, std::int64_t from = 0) const {
+    const auto set = [&](std::int64_t f) { return std::uint32_t((f < from ? f : f - from) % kRecordSets); };
     std::vector<Neighbour> near;
-    for (const std::int32_t o : kRecordOffsets) near.push_back({o, at + o >= 0 && at + o < std::int64_t(scene.size()) ? &scene[std::size_t(at + o)] : nullptr});
-    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, at);
+    for (const std::int32_t o : kRecordOffsets)
+      if (at + o >= 0 && at + o < std::int64_t(scene.size())) near.push_back({o, &scene[std::size_t(at + o)], set(at + o)});
+      else near.push_back({o, nullptr});
+    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, set(at));
     EXPECT_TRUE(out.graph) << all(out);
     return std::move(*out.graph);
   }
@@ -77,7 +80,7 @@ std::vector<Read> read_by(const Graph& g) {
   return out;
 }
 
-// The set by the frame's own number, modulo five: so that what rests in five frames is seen under five, whatever else moves.
+// Counted along the frames, any five that are read together have five.
 TEST(Neighbours, EachBringsItsOwnContentUnderTheSetOfItsPlace) {
   const Records w;
   std::vector<Graph> moving, still, turns;
@@ -97,9 +100,26 @@ TEST(Neighbours, OneOutsideTheSceneOrWithoutARecordCountsAsThisFrame) {
   const Records w;
   std::vector<Graph> scene;
   for (int k = 0; k < 3; ++k) scene.push_back(w.frame(.1f * float(k + 1), 0));
-  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}, {1, .2f, 1}}));
+  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {1, .2f, 1}}));
   scene[1] = w.frame(std::nullopt, 0);
   EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}}));
+}
+
+// The count begins again at frame 6, where frames 3 to 5 have sets 3, 4 and 0.
+TEST(Neighbours, WhereTheCountBeginsAgainNothingIsReadTwice) {
+  const Records w;
+  std::vector<Graph> still, moving, turns;
+  for (int k = 0; k < 12; ++k) {
+    still.push_back(w.frame(.5f, float(k)));
+    moving.push_back(w.frame(.05f * float(k), 0));
+    turns.push_back(w.frame(k == 6 ? .2f : .4f, 0));
+  }
+  const std::vector<Read> five{{0, .5f, 0}, {0, .5f, 1}, {0, .5f, 2}, {0, .5f, 3}, {0, .5f, 4}};
+  for (std::int64_t k = 3; k < 9; ++k) EXPECT_EQ(read_by(w.among(still, k, 6)), five) << k;
+  // Its own is what it is without those beside it, and so is that of a frame of other content.
+  EXPECT_EQ(read_by(w.among(moving, 6, 6)), (std::vector<Read>{{0, .05f * 6, 0}, {-3, .05f * 3, 3}, {-1, .05f * 5, 0}, {1, .05f * 7, 1}, {3, .05f * 9, 3}}));
+  // Of the frames beside frame 6, two of one content have set 3: the record is one, and is read once.
+  EXPECT_EQ(read_by(w.among(turns, 6, 6)), (std::vector<Read>{{0, .2f, 0}, {-3, .4f, 3}, {-1, .4f, 0}, {1, .4f, 1}}));
 }
 
 TEST(Neighbours, AStillSceneIsOnePictureAtEveryFrame) {

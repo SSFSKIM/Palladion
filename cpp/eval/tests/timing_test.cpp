@@ -135,6 +135,30 @@ std::vector<std::pair<std::int64_t, std::int64_t>> spans(const SolvedTiming& s) 
 }
 using Spans = std::vector<std::pair<std::int64_t, std::int64_t>>;
 
+// The items of the sequence, those of a sequence in it too; a Parallel is one, whatever plays in it.
+TEST(TimelineItems, AreWhatPlaysOneAfterAnother) {
+  Timeline tl;
+  const auto frame = kFlicksPerSecond / 60;
+  const auto a = tl.fixed(10 * frame), none = tl.fixed(0), b = tl.fixed(4 * frame), c = tl.fixed(7 * frame), d = tl.fixed(20 * frame),
+             e = tl.fixed(5 * frame), f = tl.fixed(3 * frame);
+  const auto inner = tl.seq({b, none, c}), both = tl.par({d, tl.seq({e, f})}), last = tl.fixed(6 * frame);
+  tl.t().root = tl.seq({a, inner, both, last});
+  tl.constrain(end(both), start(last), 2 * frame, 2 * frame);  // a gap
+  ir::Diagnostics diagnostics;
+  const auto solved = tl.solve(diagnostics);
+  ASSERT_TRUE(solved);
+  EXPECT_TRUE(timeline_items(*S::GetScenePackage(tl.bytes.data())).empty()) << "of a package that is not built";
+  tl.pkg->baked = std::make_unique<S::BakedT>();
+  tl.pkg->baked->solved = solved->intervals;
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, tl.pkg.get()));
+  Spans items;
+  for (const auto& i : timeline_items(*S::GetScenePackage(fbb.GetBufferPointer()))) items.emplace_back(i.start(), i.end());
+  const std::int64_t gap = solved->intervals[last].start() - solved->intervals[both].end();
+  EXPECT_EQ(items, (Spans{{0, 10}, {10, 14}, {14, 21}, {21, 41}, {41 + gap, 47 + gap}}));
+  EXPECT_EQ(gap, 2);
+}
+
 TEST(TimingSolve, SequenceOfFixedBeats) {
   Timeline tl;
   const auto a = tl.fixed(kFlicksPerSecond), b = tl.fixed(kFlicksPerSecond / 2);

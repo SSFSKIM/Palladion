@@ -131,7 +131,7 @@ void PlannedFrames::name(std::size_t frame) {
     }
   std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = named(shown_[frame], near, std::int64_t(frame));
+  keys_[frame] = named(shown_[frame], near, sets_.around(std::int64_t(frame)));
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -148,9 +148,9 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
+ir::Hash named(const Shown& own, const Near& near, const std::array<std::uint32_t, 5>& sets) {
   if (!own.beside) return own.key;
-  constexpr std::string_view kDomain = "palladion.beside.v2";
+  constexpr std::string_view kDomain = "palladion.beside.v3";
   std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
   const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
   add(own.key);
@@ -159,8 +159,10 @@ ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
     const ir::Hash& key = n && n->beside ? n->key : own.key;
     add(key), still = still && key == own.key;
   }
-  // Which of the sets is whose, where they aren't all of one content.
-  if (!still) all.push_back(std::uint8_t(frame % graph::kRecordSets));
+  if (!still) {
+    all.push_back(std::uint8_t(sets[0]));
+    for (std::size_t k = 0; k < near.size(); ++k) all.push_back(near[k] && near[k]->beside ? std::uint8_t(sets[k + 1]) : 0xff);
+  }
   return ir::blake3(all);
 }
 
@@ -249,11 +251,12 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     if (!there) return std::nullopt;
     for (std::size_t i = 0; i < more.size(); ++i) shown.emplace(more[i], (*there)[i]);
   }
+  const render::source::RecordSets sets(*scene);
   for (std::size_t i = 0; i < frames.size(); ++i) {
     Near near{};
     for (std::size_t k = 0; k < near.size(); ++k)
       if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
-    (*out)[i].key = named(shown.at(frames[i]), near, frames[i]);
+    (*out)[i].key = named(shown.at(frames[i]), near, sets.around(frames[i]));
   }
   return out;
 }
@@ -321,7 +324,7 @@ std::shared_ptr<PlannedFrames> begun(const ir::Hash& package, const Opener& open
     if (auto plan = p.find(package, blur)) return plan;
   }
   const std::shared_ptr<const scene::OpenedScene> scene = open();
-  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::brought_by(scene));
+  auto plan = std::make_shared<PlannedFrames>(scene);
   std::lock_guard lock(p.m);
   if (auto other = p.find(package, blur)) return other;
   p.kept.insert(p.kept.begin(), {package, blur, std::move(plan)});
