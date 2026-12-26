@@ -294,12 +294,14 @@ class Way:
         if by:
             limbs = G.Limbs(self.side)
             gaits = acting.by_step(how, limbs.leg, sole, abs(by))
+            short = 0.0 if n0 else ASIDE * abs(math.sin(begins))  # a first step to the side is a short one, or it stands astride
             if len(gaits) == 1:
                 strides = abs(by) / (gaits[0].stride * limbs.leg)
-                gaits = gaits * max(1, round(strides), math.ceil(strides / G.LONGEST - 1e-9))
+                many = max(1, round(strides), math.ceil(strides / G.LONGEST - 1e-9))
+                gaits = gaits * (many if many == 1 else max(many, math.ceil(strides / G.LONGEST + short - 1e-9)))  # the others are no longer than a leg steps for it
             strides = np.array([g.stride for g in gaits], float)
-            if len(strides) > 1 and not n0:  # a first step to the side is a short one, or it stands astride
-                strides[0] *= 1 - ASIDE * abs(math.sin(begins))
+            if len(strides) > 1:
+                strides[0] *= 1 - short
             share = np.cumsum(strides)
             falls = by * share / share[-1]
         else:

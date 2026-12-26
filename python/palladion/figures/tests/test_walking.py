@@ -226,3 +226,12 @@ def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
     s.play(walk)
     A, b = girl._stands_at()
     assert abs(turn).max() < .3 and .2 < b[1] < .6 and walk.steps <= 3
+
+
+@pytest.mark.parametrize("far", [.7, 1.1, 1.5, 1.9, 2.4])
+def test_no_step_after_a_short_first_one_is_longer_than_steps_are(file, far):  # noqa: F811
+    F = Figure(file)
+    for aside in (math.pi / 2, -1.0, .4):
+        way = W.Way(F, W.Path([(0, 0), (far * math.sin(aside), -far * math.cos(aside))]), far, [G.NATURAL])
+        steps = np.diff(np.r_[0.0, np.unique(np.round(way.walk.parts[-1].falls, 9))])
+        assert steps[steps > 1e-6].max() <= G.LONGEST * G.NATURAL.stride * G.Limbs(way.side).leg * 1.001, (aside, steps)

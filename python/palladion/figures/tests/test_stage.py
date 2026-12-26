@@ -160,6 +160,87 @@ def test_a_hand_closes_as_far_as_what_it_takes_is_thick(file):
     assert not any(fingers())
 
 
+def _closed(girl, hand="right hand"):
+    return now([current_value(girl._value((hand, ("curl", f)))) for f in ("index", "middle", "ring", "pinky")], "a curl")
+
+
+@pytest.mark.parametrize("who", ["its other hand", "another in the same play", "another, first in it", "another in a later play"])
+def test_a_hand_opens_when_another_has_taken_the_thing(file, who):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1)).shift((0, -.7, 0))
+    cup = P.Cylinder(radius=.03, height=.12).move_to((0, -.35, 1.2))
+    s.add(girl, boy, cup)
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}}))
+    assert min(_closed(girl)) > .1
+    s.play(P.Act(girl, {.5: {"right hand": {"at": (0, -.35, 1.25), "holds": cup}}}))
+    assert min(_closed(girl)) > .1
+    takes = {.8: {"left hand": {"at": cup, "holds": cup}}}
+    if who == "its other hand":
+        s.play(P.Act(girl, {**takes, 1.6: {"jawOpen": .2}}))
+    elif who == "another in a later play":
+        s.play(P.Act(boy, takes))
+        s.play(P.Act(girl, {.6: {"jawOpen": .2}}))
+    else:
+        acts = [P.Act(boy, {**takes, 1.6: {}}), P.Act(girl, {.3: {"jawOpen": .2}, 1.6: {"jawOpen": .1}})]
+        s.play(*(acts if who.endswith("in it") else acts[::-1]))
+    assert not any(_closed(girl)) and min(_closed(girl if who == "its other hand" else boy, "left hand")) > .1
+
+
+def test_a_hand_said_again_to_hold_stays_closed_and_lets_go_when_that_is_said(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))
+    s.add(girl, cup)
+    girl["rightMiddleDistal"], girl["rightHand"]
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}, 1.6: {"right hand": {"at": (-.2, -.3, 1.3), "holds": cup}}, 2.4: {"right hand": None}, 3.2: {"right hand": {"holds": None}}}))
+    s.wait(.5)
+    assert np.allclose(_closed(girl), 0)
+    rows = values(s, tmp_path, pld_ir)
+    far = np.linalg.norm(spots(rows, girl, "rightMiddleDistal") - spots(rows, girl, "rightHand"), axis=1)
+    held = far[int(1.3 * FPS):int(2.5 * FPS)]
+    assert np.ptp(held) < 1e-6 and far[-1] == pytest.approx(far[0], abs=1e-6) and far[0] - held[0] > .002
+
+
+def test_a_hand_closes_on_what_comes_to_it(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    ball = P.Sphere(radius=.03).move_to((-3, -3, 1.2))
+    s.add(girl, ball)
+    s.play(P.Act(girl, {.9: {"right hand": {"at": (-.2, -.35, 1.2), "palm": "up", "holds": ball}}}), ball.animate.move_to((-.2, -.35, 1.2)))
+    assert min(_closed(girl)) > .1
+
+
+def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-1, 2.5, 1.5))
+    s.add(girl, ball)
+    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}):
+        s.play(P.Act(girl, {.5: {"gaze": at}}))
+        s.wait(.4)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    ball.move_to((1, 2.5, 1.5))
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(1)
+    side = now([current_value(v) for (n, w), v in girl._said.items() if n == "gaze" and w[0] == "round"], "a side")
+    assert sorted(side) == [1, 1]
+    girl.set_pose({"gaze": {"at": (-.1, 3, 1.5), "head": 1}})
+    s.wait(.2)
+    girl["head"], girl["chest"]
+    rows = values(s, tmp_path, pld_ir)
+    q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in rows])[:-15]
+    yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
+    assert np.abs(np.diff(yaw)).max() < .12 and yaw.max() > .5 and yaw.min() < -.5
+
+
+def test_who_looks_at_one_that_squats_and_looks_back_looks_down_with_it(file):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1)).shift((0, -2, 0))
+    s.add(girl, boy)
+    s.play(P.Act(girl, {.5: {"gaze": boy["head"]}}), P.Act(boy, {.5: {"gaze": girl["head"]}}))
+    s.play(P.Act(girl, {1.2: {"right hand": {"at": (-.15, -.4, .1)}}}), run_time=1.5)
+    goal = next(g for g in stage._goals(boy._said) if isinstance(g.at, stage.Follows))
+    assert np.linalg.norm(np.asarray(boy._goal_now(goal, {})) - girl["head"].get_center()) < .12
+    s.play(P.Act(girl, {1: {"right hand": {"at": boy["left hand"]}}}))  # her hand goes by where he is turned, and he looks at where she is without
+    assert np.isfinite(np.asarray(boy._goal_now(goal, {}))).all()
+
+
 def test_what_is_held_is_a_thing_of_the_scene(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file)
     a, b = P.Sphere(radius=.03).move_to((-.2, -.3, 1)), P.Sphere(radius=.03)

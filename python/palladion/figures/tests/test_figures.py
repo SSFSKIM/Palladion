@@ -592,3 +592,54 @@ def test_a_limb_that_is_let_go_is_where_it_was(figure):
     for part, side in (("hand", "right"), ("foot", "left")):
         p = S.matrix(figure.card.side(figure.card.body[part], side))[:, :3, 3]
         assert np.linalg.norm(p[1] - p[0]) > .05 and np.allclose(p[2], p[0], atol=2e-3)
+
+
+@pytest.mark.parametrize("behind, then", [((0.05, 3, 1.5), (0, -3, 1.5)), ((-.3, 3, 1.5), (0, -3, 1.5)), ((1.5, 3, 1.5), (-1.5, 3, 1.5)), ((-1.5, 3, 1.5), (1.5, 3, 1.5)), ((0, 3, 1.5), None)])
+def test_a_look_behind_goes_there_and_back_by_one_way(figure, behind, then):
+    """Until nothing of it is left, however the trunk comes after the head; also to one who sits down or walks off meanwhile."""
+    t = np.arange(0, 7, 1 / 60)
+    for more in ({}, {3.4: {"hips": {"at": (0, .1, .42)}}, 5: {"hips": {"at": None}}}):
+        poses = {0: {"gaze": (0, -3, 1.5)}, .6: {"gaze": {"at": behind, "head": .9}}, 2.6: {"gaze": None if then is None else {"at": then, "head": .9}}, 4.4: {"gaze": {"at": behind, "head": .9}}}
+        S = figure.act({k: {**poses.get(k, {}), **more.get(k, {})} for k in sorted({*poses, *more})}, alive=0, seconds=7).state(t)
+        for b in ("head", "chest", "hips"):
+            v = np.unwrap(_yaw(figure, S, b))
+            fast, jerks = (float(np.abs(np.diff(v, k)).max()) for k in (1, 2))
+            assert fast < .36 and jerks < .16, (b, more, np.abs(np.diff(v)).argmax() / 60)
+        assert np.linalg.norm(np.diff(S.matrix("leftHand")[:, :3, 3], axis=0), axis=1).max() < .12
+
+
+def test_what_goes_all_the_way_round_it_is_given_up_behind_and_met_on_the_other_side(figure):
+    round_ = lambda t: np.stack([2 * np.sin(1.5 * t), -2 * np.cos(1.5 * t), 1.4 + 0 * t], -1)  # noqa: E731
+    t = np.arange(0, 6, 1 / 60)
+    S = figure.act({0: {"gaze": {"at": round_, "head": 1}}}, alive=0, seconds=6).state(t)
+    for b, most in (("head", .5), ("chest", .3), ("hips", .2)):
+        assert np.abs(np.diff(np.unwrap(_yaw(figure, S, b)))).max() < most, b
+    assert _yaw(figure, S, "head")[int(60 * 1.2)] > 1.2 and _yaw(figure, S, "head")[int(60 * 3.0)] < -.8
+
+
+@pytest.mark.parametrize("bows", [60, 85, 90, 95, 120])
+def test_hands_hang_from_one_who_bows_as_deep_as_it_goes(figure, bows):
+    a, b = (figure.state({"hips": {"nod": -np.radians(x)}}) for x in (bows - .5, bows + .5))
+    for s in ("left", "right"):
+        p, q, top = a.matrix(f"{s}Hand")[0, :3, 3], b.matrix(f"{s}Hand")[0, :3, 3], a.matrix(f"{s}UpperArm")[0, :3, 3]
+        assert np.linalg.norm(p - q) < .02 and p[2] < top[2] - .4 and (p[0] > 0) == (s == "left")
+
+
+def test_a_limb_that_is_let_go_is_also_held_as_it_was(figure):
+    told = {"right hand": {"at": (-.1, -.3, 1.2), "fingers": "up", "palm": "forward", "with": "pinch", "pinch": 1, "index": .4}}
+    S = figure.act({0: {}, .8: told, 2: {"right hand": None}}, alive=0).state([0.0, 1.0, 2.5])
+    for b in ("rightHand", "rightIndexProximal", "rightIndexIntermediate"):
+        R = S.matrix(b)[:, :3, :3]
+        assert np.abs(R[1] - R[0]).max() > .1 and np.allclose(R[2], R[0], atol=5e-3), b
+
+
+def test_a_foot_on_a_step_stays_flat_as_the_body_goes_for_a_hand(figure):
+    how = {"right foot": {"at": (-.12, -.25, .2)}}
+    a, b = figure.state(how), figure.state({**how, "left hand": {"at": (.2, -.3, 2.1)}})
+    assert np.allclose(a.matrix("rightFoot")[0, :3], b.matrix("rightFoot")[0, :3], atol=2e-3)
+    assert b.matrix("leftFoot")[0, 2, 3] > a.matrix("leftFoot")[0, 2, 3] + .005
+
+
+def test_a_palm_may_be_said_where_fingers_are_usual(figure):
+    at = [figure.state({"right hand": {"at": "chin", **how}}).matrix("rightHand")[0, :3, 3] for how in ({}, {"with": "fingers"}, {"with": "palm"})]
+    assert np.allclose(at[0], at[1], atol=1e-6) and np.linalg.norm(at[2] - at[0]) > .03

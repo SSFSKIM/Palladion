@@ -361,7 +361,7 @@ class SolidControls(Controls):
         if (part := v.pop("with", None)) is not None:
             if part not in GRIPS:
                 raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
-            out |= {(name, ("with", k)): float(k == part) for k in GRIPS if k != "palm"}
+            out |= {(name, ("with", k)): float(k == part) for k in GRIPS}
         if "at" in v:
             out |= self._put(name, v.pop("at"), by, number)
         if "holds" in v:
