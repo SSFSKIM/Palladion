@@ -37,7 +37,7 @@ static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
 constexpr uint32_t kPaintPipelines = 4;  // of the others: they write the ids or not as `base` says
-constexpr uint32_t kLevelPipelines = 6;  // more of the others'
+constexpr uint32_t kLevelPipelines = 5;  // more of the others'
 constexpr char kPrefillPass[] = "coverage2d.prefill";
 static_assert(sizeof(Y5) == 16 && regions::kOverlayTile == kTile);
 
@@ -205,33 +205,34 @@ uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, 
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
   p.points = point_samples();
-  p.base = l.base | (l.above ? COMPOSE_ABOVE : 0) | uint32_t(ids) << 31;
+  p.base = l.base | (l.above ? COMPOSE_ABOVE : 0) | (o.exact ? COMPOSE_EXACT : 0) | uint32_t(ids) << 31;
   p.ends = l.ends;
   // The chunk's part of [at, at + all): tiles `first` on of a list. No place
   // is written twice, so nothing waits between the dispatches.
   const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
-  const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
+  const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1, uint32_t deep = 1) {
     const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
     if (begin >= end) return;
     p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin), p.list = list;
     const uint32_t groups = (p.count - 1) / each + 1;
     const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
     p.columns = (groups - 1) / rows + 1;
-    if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
-    e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
+    if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows, deep});
+    e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows, deep);
   };
   const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.edged.count + l.few.count + l.many.count + l.drawn.count;
   uint64_t at = base + records;
   dispatch("records", half, l.flat.first, base, records, 64);
   if (ids) dispatch("flat ids", half + 1, l.flat.first, base, flat);
-  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list) {
-    dispatch(name, pipeline, list.first, at, list.count);
+  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list, uint32_t deep = 1) {
+    dispatch(name, pipeline, list.first, at, list.count, 1, deep);
     at += list.count;
   };
   drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
-  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many), drawn_list("drawn", levels + 4, l.drawn);
-  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex);
-  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex), drawn_list("drawn complex", levels + 5, l.drawn_complex);
+  drawn_list("few", levels, l.few), drawn_list("many", levels + 1, l.many), drawn_list("drawn", levels + 3, l.drawn);
+  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex, l.complex_work.worst.batches);
+  drawn_list("few complex", levels + 2, l.few_complex, l.complex_work.worst.batches), drawn_list("many complex", levels + 2, l.many_complex, l.complex_work.worst.batches),
+      drawn_list("drawn complex", levels + 4, l.drawn_complex, l.complex_work.worst.batches);
   return at;
 }
 
@@ -499,7 +500,7 @@ static void add_records(Implementation& i, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "coverage2d." + std::string(e)});
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged_ids", "coverage_complex_ids"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e) + ".paint"});
-  for (const char* e : {"coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
+  for (const char* e : {"coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
 }

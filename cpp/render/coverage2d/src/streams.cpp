@@ -77,11 +77,14 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   std::array<std::vector<uint32_t>, 4> with_edges, with_complex;  // without levels, a few, many, drawn
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
-  const auto kind_of = [&](uint32_t entry) -> size_t {
+  const auto kind_of = [&](uint32_t entry, size_t tile) -> size_t {
     if (entry >= kBorder)
       return ((entry & ~kBorder) >> kBorderShift) == 2 && BLEND_FURTHER(paints.groups->ends[entry & kEndMask].blend) ? 3 : 0;
-    const uint32_t what = paints[entry & kIndexMask].what;
-    return PAINT_DRAWN(what) ? 3 : what & PAINT_RARE ? 2 : 0;
+    const Paint& p = paints[entry & kIndexMask];
+    if (PAINT_DRAWN(p.what)) return 3;
+    if (!(p.what & PAINT_RARE)) return 0;
+    const bool gradient = p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL;
+    return PAINT_LEAN(p.what) || (gradient && even_gradient(p.what, paints.gradients[p.gradient], uint32_t(tile) % out.tiles_x, uint32_t(tile) / out.tiles_x)) ? 1 : 2;
   };
   const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE || PAINT_DRAWN(p.what); }) ||
                     (paints.groups && std::ranges::any_of(paints.groups->ends, [](const LevelEnd& e) { return BLEND_FURTHER(e.blend); }));
@@ -106,9 +109,9 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
       throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
-    size_t kind = paints.above ? 3 : c.levels > kFewLevels ? 2 : c.levels - 1;
+    size_t kind = paints.above ? 3 : c.levels > 1;
     if (some)
-      for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry));
+      for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry, t));
     with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {

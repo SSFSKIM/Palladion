@@ -104,6 +104,9 @@ struct Options {
   // Test-only: in place of the row's; 0: whatever they can prove. A Front
   // alone has no other to leave a step to.
   std::optional<uint64_t> front_from;
+  // Each paint is asked for at each pixel, so that the kernels' pictures are the CPU's to the bit. Else one that is even in a
+  // tile is asked for at 25 of its points, and quadratics between them say the rest, to about 2^-11 (coverage2d_lean.slang).
+  bool exact = false;
   uint32_t front_fault = 0;  // test-only: P6's bounded faults (coverage2d_fine_common.slang)
   std::vector<CostRow> costs;  // test-only: in place of cost_rows(), and of every front pass's price
 
@@ -122,7 +125,7 @@ struct Options {
     uint32_t index = 0;     // of the pass in the graph
     graph::Chunk chunk;
     ComposePush push;
-    uint32_t x = 0, y = 0;
+    uint32_t x = 0, y = 0, z = 1;
   };
   std::function<void(const Dispatched&)> observe;
 };

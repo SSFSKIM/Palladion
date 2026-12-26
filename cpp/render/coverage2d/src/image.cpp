@@ -325,6 +325,18 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& imag
                                             [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
 }
 
+namespace {
+bool by_rows(const auto& w) {  // IMAGE_ROWS
+  const uint32_t flags = w[IMAGE_FLAGS];
+  if (w[IMAGE_TURN + 1] || w[IMAGE_TURN + 2] || w[IMAGE_READS] != 1 || w[IMAGE_SHARE]) return false;
+  const auto apart = [&](size_t i, uint32_t wrap) {
+    const int64_t by = std::abs(int64_t(int32_t(w[IMAGE_TURN + 3 * i]))), end = int64_t(uint64_t(w[IMAGE_END + 2 * i + 1]) << 32 | w[IMAGE_END + 2 * i]);
+    return by <= int64_t(1) << IMAGE_BITS(flags) && (!wrap || 16 * by <= end);
+  };
+  return apart(0, IMAGE_WRAP_U(flags)) && apart(1, IMAGE_WRAP_V(flags));
+}
+}  // namespace
+
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
@@ -350,7 +362,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
   at.reach = {0, 0, width, height};
   if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
-  p.what |= PAINT_RARE;
+  p.what |= PAINT_RARE | (!net && by_rows(at.place) ? IMAGE_ROWS : 0);
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
