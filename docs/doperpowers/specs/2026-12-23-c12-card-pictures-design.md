@@ -189,6 +189,15 @@ That pass asked every card anew for each of the lookup's instants, up to sixteen
 
 The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% of `echoed`'s tiles are such, among cards. No shot is slower than from its paths any more. Next largest are the light of the cards that lie over everything (`shutter.cards.light`, 0.19 to 0.58) and the views' motion (0.13 to 0.29).
 
+**Sharp on AppleTile** (2026-12-27, M2 Pro with other builds and reference renders running). `CardsGpu` at 1080p, GPU ms, minimum / median over 18 warm samples alternating order, one timestamp pair per node. The view and the making of the pictures, without the common output. The warm column sums the view and the changing pictures; the last includes making the kept ones too.
+
+| | paths in tile memory | pictures, warm | pictures, all made |
+|---|---|---|---|
+| twelve changing cards beside two solids | 8.89 / 11.23 | 7.70 / 10.61 | same |
+| fourteen overlapping panels and four letter cards in one plane | 6.42 / 11.57 | 4.87 / 6.12 | 11.52 / 15.06 |
+
+In a separate measurement by pass, the twelve cards took 6.57 ms in the resolve out of 11.90 median. This is not lighting: all surfaces here have their own display colour. In a control keeping the opaque runs but leaving the bins empty, the same resolve went from 6.16 to 4.21 ms median. So the walk through partly covered tiles accounts for about a third of it; the work even without them is worth looking at first. These are shared-machine figures, not a clock-held comparison.
+
 ## Risks, and what settles each
 
 - *Many small quads.* A card over the whole picture has 32,000 tiles at 2 cells a pixel. Joined along rows they are a few hundred to a few thousand. Settled by the trial: 0.02 ms to sort them, 0.16 for the whole opaque raster.
