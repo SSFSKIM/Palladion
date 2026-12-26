@@ -1042,6 +1042,8 @@ def test_the_finish(tmp_path):
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
     assert record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
+    assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"

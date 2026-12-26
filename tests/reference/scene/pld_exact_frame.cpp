@@ -5,7 +5,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -44,6 +46,8 @@ const char* kUsage =
     "of a frame is finished so:\n"
     "       pld-exact-frame --finish-of DIR --out DIR2, where DIR/unfinished is the whole frame's, its parts' files one after another\n"
     "\n"
+    "  --finish WORD=N[,...] a finish in place of the scene's, in the package's own numbers, and what isn't named at rest: exposure\n"
+    "                        (a factor), bloom, bloom_from, halation, glare, corners, contrast, contrast_around, saturation, grain\n"
     "  --look NAME[,NAME...] film, film-2, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
     "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
     "                        in DIR/NAME\n"
@@ -174,6 +178,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
 
 int run(int argc, char** argv) {
   std::string file, out, look, only, parts;
+  std::optional<scene::Finish> finish_given;
   bool pq = false;
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
@@ -197,6 +202,21 @@ int run(int argc, char** argv) {
       if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
     } else if (a == "--out") out = next();
     else if (a == "--finish-of") parts = next();
+    else if (a == "--finish") {
+      using scene::Finish;
+      static const std::map<std::string, double Finish::*> words{{"exposure", &Finish::exposure}, {"bloom", &Finish::bloom}, {"bloom_from", &Finish::bloom_from}, {"halation", &Finish::halation}, {"glare", &Finish::glare},
+                                                                 {"corners", &Finish::corners}, {"contrast", &Finish::contrast}, {"contrast_around", &Finish::contrast_around}, {"saturation", &Finish::saturation}, {"grain", &Finish::grain}};
+      finish_given.emplace();
+      std::stringstream all(next());
+      for (std::string word; std::getline(all, word, ',');) {
+        const std::size_t is = word.find('=');
+        const auto of = words.find(word.substr(0, is));
+        std::size_t read = 0;
+        const double value = is == std::string::npos || of == words.end() ? -1 : std::stod(word.substr(is + 1), &read);
+        if (!(value >= 0) || !std::isfinite(value) || is + 1 + read != word.size()) throw std::invalid_argument("--finish does not take " + word);
+        (*finish_given).*of->second = value;
+      }
+    }
     else if (a == "--output") {
       const std::string of = next();
       if (of != "srgb" && of != "pq") throw std::invalid_argument("--output takes srgb or pq");
@@ -426,7 +446,7 @@ int run(int argc, char** argv) {
   if (flat && !ask.places.empty()) throw Refused("--places, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   std::optional<scene::Finish> finish;
-  if (!flat && !choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
+  if (!flat && !choices.leave_out.contains("finish")) finish = finish_given ? finish_given : scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
   if (flat && pq) throw Refused("--output pq, of a frame without 3D");
   const bool says_finish = finish.has_value();
   const scene::Output output = pq ? scene::Output::pq(says_finish) : scene::Output{};
@@ -614,6 +634,7 @@ int run(int argc, char** argv) {
     if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
     if (!flat) {
       j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
+      if (finish_given) j.kv("given", "--finish");
       if (says_finish) {
         const auto of = [&](const char* name, const scene::Vec& v) { j.key(name).arr().val(v.x).val(v.y).val(v.z).end(); };
         j.kv("exposure", finish->exposure).kv("bloom", finish->bloom).kv("bloom_from", finish->bloom_from).kv("halation", finish->halation).kv("glare", finish->glare).kv("corners", finish->corners);
