@@ -20,6 +20,12 @@ struct ArrivesAt : IArriving {
 #endif
 };
 
+#ifdef VIEW_MATERIALS
+// Where a pixel's record is that of two materials of the surface (packedPair), what it says, else 0; and which of the two is asked for.
+static uint sPair;
+static uint sTurn;
+#endif
+
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
@@ -50,7 +56,8 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
     float spread = 0.0;
     if (wearsShader(d)) {
         // Past the room for the others the frame is drawn again.
-        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        if (isPair(words)) sPair = words.x, words = words.y + sTurn < lit->materialRoom ? lit->materialRest[words.y + sTurn] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
         if (r.alone) {
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
@@ -82,6 +89,18 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 
+#ifdef VIEW_MATERIALS
+// What a sample that two lights fall in is to have, so that it looks about as their mean does after a picture's curve. Of light and of a
+// colour that no look touches there is no middle.
+float4 mixedLight(float4 a, float4 b, float share) {
+    if (share <= 0.0) return a;
+    if (a.w != b.w) return share < 0.5 ? a : b;
+    if (a.w == 0.0) return lerp(a, b, share);
+    const float3 x = max(a.rgb, 0.0), y = max(b.rgb, 0.0), m = lerp(x / (1.0 + x), y / (1.0 + y), share);
+    return float4(roundHalf3(m / max(1.0 - m, 1e-6)), a.w);
+}
+#endif
+
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
 bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw) {
     Lit* lit = litOf(shaded);
@@ -96,7 +115,13 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
     f.depth = asfloat(k.x), f.flat = fromOctahedral(k.y, 14), f.normal = fromOctahedral(s.x, 11);
     f.samples = f.seen = 15u, f.place = 0.5;
     f.lit = (s.x >> 29 & 1u) != 0u, f.triangle = s.y, f.index = kFirstSurface;
+#ifdef VIEW_MATERIALS
+    sPair = 0u, sTurn = 0u;
+#endif
     colour = surfaceLight(lit, f, p);
+#ifdef VIEW_MATERIALS
+    if (sPair != 0u) return false;
+#endif
     draw = drawOf(shaded, f.triangle) + 1u;
     return true;
 }
@@ -115,12 +140,31 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
     draw = 0u;
     const Surfaces surfaces = lit->surfaces;
     const uint count = surfaceCount(surfaces, p);
+#ifdef VIEW_MATERIALS
+    sPair = 0u, sTurn = 0u;
+    float4 other = 0.0;
+#endif
     for (uint k = 0; k < count; ++k) {
         const Surface f = surfaceAt(surfaces, p, k);
         const float4 c = surfaceLight(lit, f, p);
+#ifdef VIEW_MATERIALS
+        // Two materials share the samples that see their surface out among them, and at most one sample has both: so the picture's curve
+        // goes over the light of each.
+        if (sPair != 0u && sTurn == 0u) {
+            other = c, sTurn = 1u, --k;
+            continue;
+        }
+        float second = sPair != 0u ? float(sPair & 15u) / 16.0 * float(countbits(f.samples)) : 8.0;
+        sPair = 0u, sTurn = 0u;
+#endif
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if ((f.samples >> s & 1u) != 0u) {
+#ifdef VIEW_MATERIALS
+                colour[s] = second >= 1.0 ? c : mixedLight(other, c, max(second, 0.0));
+                second -= 1.0;
+#else
                 colour[s] = c;
+#endif
 #ifdef VIEW_AIR
                 litAlong[s] = f.depth;
 #endif

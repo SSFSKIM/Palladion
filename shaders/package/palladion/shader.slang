@@ -629,13 +629,7 @@ public struct Material {
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
         const float3 light = toLight(radiance) * exposure;
-        if (alone) return packedLight(light, share);
-        const uint3 b = uint3(sqrt(saturate(toLight(base))) * 1023.0 + 0.5);
-        const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
-        const uint flags = bends ? kBends : 0u;
-        uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
-        if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
-        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
+        return alone ? packedLight(light, share) : packedLit(toLight(base), metal, roughness, open, light, bends, bent, share);
     }
 }
 
@@ -802,68 +796,47 @@ public Answer mixedAnswers(Answer a, Answer b, float w) {
     return a;
 }
 
-// For the engine: the mean of what one surface answers at several places of a pixel. Of a drawing's colour and of light there is no
-// middle: that of which there is more stands, for all.
-public struct AnswersMean {
-    public float3 shown, light;
-    public float2 covers;
-    public float places;
-    public __init() { shown = light = 0.0, covers = 0.0, places = 0.0; }
-    [mutating] public void add(Answer a, float exposure) {
-        if (a.light) light += a.colour * a.share * exposure, covers.y += a.share;
-        else shown += a.colour * a.share, covers.x += a.share;
-        places += 1.0;
-    }
-    public Answer mean() {
-        Answer a;
-        a.light = covers.y > covers.x;
-        const float most = a.light ? covers.y : covers.x;
-        a.colour = (a.light ? light : shown) / max(most, 1e-30);
-        a.share = saturate((covers.x + covers.y) / max(places, 1.0));
-        return a;
-    }
-}
-
 // What light a surface sends back straight on, unscattered (light/lamps.slang's mirroredStraight).
 static const float kMirrored = 0.04;
 float3 mirroredOf(float3 base, float metal) { return kMirrored * (1.0 - metal) + base * metal; }
-// For the engine: the mean of the materials that one surface has at several places of a pixel, as a material. What it scatters and what
-// it mirrors are the means of theirs, so that a gold line on black has the light of both in its pixels. Its highlight is as wide as
-// theirs together, and wider by how far their normals lie apart: what is finer than a pixel is a rougher surface.
-public struct MaterialsMean {
-    public float3 scattered, mirrored, light, normal;
-    public float4 more;  // the square of the highlight's width, `open`, 1 - metal; and how many of them lamps light, and 32 more for each normal of the author's
-    public float places;
-    public __init() { scattered = mirrored = light = normal = 0.0, more = 0.0, places = 0.0; }
-    // `normal`: the point's own.
-    [mutating] public void add(Material m, float exposure, float3 pointNormal) {
-        light += min(max(m.radiance, 0.0) * exposure, 4000.0);  // sixteen of them are a half's
-        places += 1.0;
-        if (m.alone) return;
-        const float width = max(m.roughness * m.roughness, 0.002);
-        scattered += m.base * (1.0 - m.metal), mirrored += mirroredOf(m.base, m.metal);
-        normal += m.bends ? normalize(m.bent.direction) : pointNormal;
-        more += float4(min(width * width + (m.bends ? max(m.bent.spread, 0.0) : 0.0), 1.0), m.open, 1.0 - m.metal, m.bends ? 33.0 : 1.0);
+// For the engine: the mean of what a surface is at several places of a pixel, as one record. What it scatters and what it mirrors are the
+// means of theirs. Its highlight is as wide as theirs together, and wider by how far the authors' normals lie apart: what is finer than
+// a pixel is a rougher surface. Of a drawing's colour and of light there is no middle: that of which there is more stands, for all.
+public struct RecordsMean {
+    float3 scattered, mirrored, light, shown, normal;
+    float3 more;  // the square of the highlight's width, `open`, 1 - metal
+    float all, drawn, lit, bent;
+    public __init() { scattered = mirrored = light = shown = normal = 0.0, more = 0.0, all = drawn = lit = bent = 0.0; }
+    [mutating] public void add(MaterialRecord r) {
+        all += 1.0;
+        if (r.shown) {
+            shown += r.emitted, drawn += 1.0;
+            return;
+        }
+        light += r.emitted;
+        if (r.alone) return;
+        const float width = max(r.roughness * r.roughness, 0.002);
+        scattered += r.base * (1.0 - r.metal), mirrored += mirroredOf(r.base, r.metal);
+        if (r.bent) normal += r.normal, bent += 1.0;
+        more += float3(min(width * width + r.spread, 1.0), r.open, 1.0 - r.metal), lit += 1.0;
     }
-    public Material mean() {
-        Material m = metalRough(0.0, 0.0, 1.0);
-        m.radiance = light / max(places, 1.0);
-        const uint counts = uint(more.w + 0.5), of = counts & 31u;
-        m.alone = of == 0u;
-        if (m.alone) return m;
+    public uint4 packed() {
+        if (2.0 * drawn > all) return packedShown(shown / drawn, 1.0);
+        const float of = max(all - drawn, 1.0);
+        const float3 own = light / of;
+        if (lit == 0.0) return packedLight(own, 1.0);
         // The base and the metal that send back as much of both. Of the two there may be, the one like theirs.
-        const float3 s = scattered / places, f = mirrored / places, eye = float3(0.2126, 0.7152, 0.0722);
-        const float part = dot(s, eye), all = part + dot(f, eye), root = sqrt(max(all * all - 4.0 * kMirrored * part, 0.0));
-        const float theirs = more.z / float(of), other = (all + root) / (2.0 * kMirrored);
-        float dull = saturate(2.0 * part / max(all + root, 1e-6));
+        const float3 s = scattered / of, f = mirrored / of, eye = float3(0.2126, 0.7152, 0.0722);
+        const float part = dot(s, eye), both = part + dot(f, eye), root = sqrt(max(both * both - 4.0 * kMirrored * part, 0.0));
+        const float theirs = more.z / lit, other = (both + root) / (2.0 * kMirrored);
+        float dull = saturate(2.0 * part / max(both + root, 1e-6));
         if (other <= 1.0 && abs(other - theirs) < abs(dull - theirs)) dull = other;
-        m.metal = 1.0 - dull, m.base = max(s + f - kMirrored * dull, 0.0);
-        m.open = more.y / float(of);
-        float width = more.x / float(of);
-        const float size = length(normal) / float(of);
-        if (counts >= 32u && size > 1e-3) m.bends = true, m.bent.direction = normal, width += 2.0 * saturate(1.0 - size);
-        m.roughness = sqrt(sqrt(min(width, 1.0)));
-        return m;
+        SpreadNormal n;
+        n.direction = normal, n.spread = 0.0;
+        const float size = length(normal) / max(bent, 1.0);
+        const bool bends = 2.0 * bent >= lit && size > 1e-3;
+        const float width = more.x / lit + (bends ? 2.0 * saturate(1.0 - size) : 0.0);
+        return packedLit(max(s + f - kMirrored * dull, 0.0), 1.0 - dull, sqrt(sqrt(min(width, 1.0))), more.y / lit, own, bends, n, 1.0);
     }
 }
 
@@ -889,10 +862,11 @@ public float4 seenAnswer(Material m, float exposure) {
 public float4 seenAnswer(MaterialRecord r) {
     return r.alone ? seenAnswer(r.emitted, !r.shown, r.opacity) : seenSurface(r.base, r.metal, r.roughness, r.bent, r.normal, r.emitted);
 }
-public bool answersPart(float4 seen, float4 other) {
+public float answersApart(float4 seen, float4 other) {
     const float4 off = abs(seen - other);
-    return max(max(off.x, off.y), max(off.z, off.w)) > 8.0 / 255.0;
+    return max(max(off.x, off.y), max(off.z, off.w));
 }
+public bool answersPart(float4 seen, float4 other) { return answersApart(seen, other) > 8.0 / 255.0; }
 
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
@@ -1038,9 +1012,21 @@ uint4 packedAlone(uint kind, float3 v, float share) {
     if (share < 1.0) first |= 1u << 29 | uint(share * 65535.0 + 0.5);
     return uint4(first, asuint(held.r), asuint(held.g), asuint(held.b));
 }
+uint4 packedLit(float3 base, float metal, float roughness, float open, float3 light, bool bends, SpreadNormal bent, float share) {
+    const uint3 b = uint3(sqrt(saturate(base)) * 1023.0 + 0.5);
+    const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
+    const uint flags = bends ? kBends : 0u;
+    uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
+    if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
+    return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
+}
 uint4 packedLight(float3 light, float share) { return packedAlone(kAlone, light, share); }
 // And of a display-linear colour that no look touches.
 uint4 packedShown(float3 colour, float share) { return packedAlone(kShown, colour, share); }
+// Of a pixel that shows two materials of one surface, or light of its own beside another's: where the record of the first lies among
+// the view's others, the second's after it, and how many sixteenths of what the surface covers there are the second's.
+public uint4 packedPair(uint at, uint second) { return uint4(kAlone << 30 | 1u << 28 | second, at, 0u, 0u); }
+public bool isPair(uint4 record) { return record.x >> 28 == (kAlone << 2 | 1u); }
 public struct MaterialRecord {
     public float3 base;
     public float metal, roughness;

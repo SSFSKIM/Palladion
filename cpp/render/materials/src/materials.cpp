@@ -104,9 +104,9 @@ struct View {
   float scene[3];
   U again_room = 0;
   U heads = 0, copies = 0, through = 0, none = 0;
-  U lists = 0, room = 0, listed = 0, again_listed = 0;
+  U lists = 0, room = 0, listed = 0, again_listed = 0, pairs = 0;
 };
-static_assert(sizeof(View) == 112);
+static_assert(sizeof(View) == 116);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
   U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
@@ -172,7 +172,7 @@ struct BendPush {
   Bytes k, s, more, first;
 };
 static_assert(sizeof(BendPush) == view3d::shaders::push::bends::g::size && sizeof(BendPush) <= gpu::kPushBytes);
-constexpr U kAgainPlaces = 16, kAgainWords = 3;  // material_points.slang's
+constexpr U kAgainPlaces = 16, kAgainWords = 3, kAgainRun = 16;  // material_points.slang's
 // cpp/shaderc/src/wrapper.cpp's, for painted_kernel() and surface_kernel().
 struct ShadePush {
   Bytes points, runs, looks, view, rest, slab, asked = 0;
@@ -407,10 +407,10 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
     l.codes.push_back({told(row_of(d, k)), shift, k * l.run_room, l.slab_count});
     l.slab_count += U((runs + (Bytes(1) << shift) - 1) >> shift);
   }
-  l.again_room = U(again), l.again_run_room = U((again + kRunPoints - 1) / kRunPoints);
+  l.again_room = U(again), l.again_run_room = U((again + kAgainRun - 1) / kAgainRun);
   for (U k = 0; k < codes && again; ++k) {
     U shift = least_shift(l.again_run_room, codes);
-    const Bytes run_ps = kAgainPlaces * kRunPoints * point_ps(d, k, cls);
+    const Bytes run_ps = kAgainPlaces * kAgainRun * point_ps(d, k, cls);
     while ((Bytes(1) << shift) < l.again_run_room && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
     const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << shift) <= bound_ps);
     l.twice.push_back({shift, l.again_slab_count, k * l.again_run_room, asks ? U((l.again_run_room + (Bytes(1) << shift) - 1) >> shift) : 0});
@@ -463,6 +463,16 @@ constexpr Bytes kMostStated = shadows::placed::kMostPlaces - 64;
 Bytes stated_room(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
   return std::min<Bytes>((std::max<Bytes>(c.learned[4].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, kMostStated);
+}
+
+// Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
+Bytes again_points(const SizeContext& c, const FrameData& d) {
+  const Node& node = *c.nodes.front();
+  if (!asks_again(node) || edge_mode(1)) return 0;
+  bool any = false;
+  for (U k = 0; k < d.codes().size(); ++k) any = any || !(row_of(d, k).reads() & kAskedOnce);
+  const Bytes pixels = Bytes(c.width) * c.height;
+  return any ? std::max<Bytes>(std::min(4 * pixels, c.learned[4 + (places_of(node) != 0) + changes_in(node)].value_or(std::max<Bytes>(pixels / 16, 1024))), 1) : 0;
 }
 
 // Of each list.
@@ -518,10 +528,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   // Points of one shader that are listed, of any: those along edges, at a guess at first. One may need far more than the others, whose
   // room is as large, so there is a bound on them all: what is past it lies in the pool, in runs of the group that found it.
   const Bytes list_room = listed ? 1 : std::max<Bytes>(std::min(most_listed(pixels, d.codes().size()), c.learned[3].value_or(pixels <= 1u << 20 ? pixels : pixels / 8)), 1);
-  // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first.
-  bool any_asks = false;
-  for (U k = 0; k < d.codes().size(); ++k) any_asks = any_asks || (asks_again(node) && !(row_of(d, k).reads() & kAskedOnce));
-  const Bytes again = any_asks && !edge_mode(1) ? std::max<Bytes>(std::min(4 * pixels, c.learned[4 + (places_of(node) != 0) + changes_in(node)].value_or(std::max<Bytes>(pixels / 16, 1024))), 1) : 0;
+  const Bytes again = again_points(c, d);
   if (blocks * kBlockWords + d.codes().size() * (list_room + kAgainWords * again) + further * kFurtherStride > UINT32_MAX) {
     s.error = "the points of a view's surfaces that wear shaders exceed what is numbered";
     return s;
@@ -567,7 +574,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   }
   Bytes twice_operations = 0, twice_reads = 0, twice_most_operations = 0, twice_most_reads = 0;
   for (U k = 0; k < l.twice.size(); ++k) {
-    const Bytes slabs = l.twice[k].count, a_slab = std::min<Bytes>(l.again_run_room, Bytes(1) << l.twice[k].shift) * kRunPoints * kAgainPlaces;
+    const Bytes slabs = l.twice[k].count, a_slab = std::min<Bytes>(l.again_run_room, Bytes(1) << l.twice[k].shift) * kAgainRun * kAgainPlaces;
     if (!slabs) continue;
     const Bytes most = (Bytes(1) << 56) / a_slab / slabs;
     const Bytes o = std::min<Bytes>(row_of(d, k).operations() + kPointOperations, most) * a_slab, t = std::min<Bytes>(row_of(d, k).texture_reads(), most) * a_slab;
@@ -881,7 +888,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   for (std::size_t a = 0; a < 3; ++a) v.scene[a] = float(origin[a]);
   v.heads = l.heads_at - U(kTables + 4 * l.codes.size()), v.copies = l.copy_first(), v.through = through(*c.nodes.front());
   v.lists = U((l.lists - l.points) / sizeof(U)), v.room = l.list_room, v.listed = U((kHead - l.view) / sizeof(U) + l.codes.size() + kTold);
-  v.again = U((l.again - l.points) / sizeof(U)), v.again_room = l.again_room, v.again_listed = v.listed + U(l.codes.size());
+  v.again = U((l.again - l.points) / sizeof(U)), v.again_room = l.again_room, v.pairs = l.rest_room, v.again_listed = v.listed + U(l.codes.size());
   put(l.view, v);
   const auto word = [&](U at, U value) { put(l.tables + at * sizeof(U), value); };
   word(0, U(l.codes.size())), word(1, l.codes_at), word(2, l.heads_at), word(3, l.run_room), word(4, l.copy_first()), word(5, l.list_room), word(6, U((l.lists - l.points) / sizeof(U)));
@@ -1432,10 +1439,11 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     x.outputs = [listed, tiles](const SizeContext& c) {
       if (tiles) return std::vector<std::vector<Bytes>>{{rest_room(c) * 16}};
       const bool publish = shared(*c.nodes.front());
+      const Bytes codes = data_of(c.frame).codes().size();
       const Bytes marks = publish ? places_bytes(stated_room(c)) : 8;
       const Bytes light = publish ? shadows::placed::groups(*data_of(c.frame).view().source->scene3) * shadows::placed::shares_bytes(stated_room(c)) : 8;
       return std::vector<std::vector<Bytes>>{listed ? std::vector<Bytes>{Bytes(c.width) * c.height * sizeof(U), rest_room(c) * 16, rest_room(c) * 16, marks, light}
-                                                     : std::vector<Bytes>{0, rest_room(c) * 16, marks, light}};
+                                                     : std::vector<Bytes>{0, (rest_room(c) + 2 * codes * again_points(c, data_of(c.frame))) * 16, marks, light}};  // and two for each point asked again (packedPair)
     };
     x.sizes = [](const SizeContext& c) { return sizes(c, cls); };
     x.fits = [](const FitContext& c) { return fits(c, cls); };

@@ -134,8 +134,8 @@ void list(uint asked, int2 p, uint k, Surface s, bool all, float4 here) {
     if (place >= room) return;  // the frame is drawn again
     uint* entry = g.points + (g.view->again + kAgainWords * (room * code + place));
     entry[0] = byLook ? materialPlace(p, k) : word, entry[2] = seenWord(here), entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen), all);
-    if (place % kRunPoints != 0u) return;
-    const uint next = place / kRunPoints;
+    if (place % kAgainRun != 0u) return;
+    const uint next = place / kAgainRun;
     const MaterialRun one = { next, kAgain | code };
     g.runs[twice.runs + next] = one;
     Slab* slab = g.slabs + (twice.slabs + (next >> twice.shift));

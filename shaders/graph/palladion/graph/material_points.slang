@@ -29,9 +29,12 @@ public struct MaterialView {
     public uint room;     // of each, in points
     public uint listed;   // how many words from here on each one's number of points
     public uint againListed;  // how many words from here on each one's number of points that are asked again
+    public uint pairs;        // the first of the view's other records that pixels with two have, two for each entry of those lists
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
+    // And of a run of those that are asked again.
+    public uint inAgain(uint* counts, uint n) { return min(max(min(counts[0], againRoom), kAgainRun * n) - kAgainRun * n, kAgainRun); }
 };
 // Of a surface.
 public struct MaterialLook {
@@ -159,8 +162,13 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
 // each, where the point is, which is its materialPlace where nobody wrote it, what againWord has, and the pixel's own answer (seenWord).
 //
 // First come the four places that lie farthest out. Where they answer as the pixel's middle did, no edge goes through it, and that is all:
-// so it is beside every edge. The other twelve of those pixels where they don't are shared out among the group's threads.
-public static const uint kAgainWords = 3u, kOuterPlaces = 4u, kInnerPlaces = 12u;
+// so it is beside every edge. The other twelve of those pixels where they don't come after. Each thread of a group asks at one place at a time
+// and leaves the answer for all, so that the author's code has a kernel's registers for itself.
+//
+// Then the answers fall in two groups, those nearer to the middle's and those nearer to the one farthest from that, and each has a record of
+// its own (RecordsMean), which are lit apart: the picture's curve makes something else of the mean of two lights than their mean
+// (packedPair, lit.slang).
+public static const uint kAgainWords = 3u, kAgainRun = 16u, kOuterPlaces = 4u, kInnerPlaces = 12u;
 
 // The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether all
 // places are asked whatever the first four say.
@@ -185,33 +193,10 @@ public float2 againWay(uint word, uint place) {
     return (cell + float2(cell.y + 0.5, 3.5 - cell.x) / 4.0) / 4.0 - pointOfWord(word);
 }
 // The bit `n` of those that are set, from the lowest.
-public uint bitAt(uint2 bits, uint n) {
-    const uint low = countbits(bits.x);
-    uint word = n < low ? bits.x : bits.y, at = n < low ? 0u : 32u, left = n < low ? n : n - low;
-    [ForceUnroll] for (uint half = 16u; half != 0u; half >>= 1) {
-        const uint below = countbits(word & ((1u << half) - 1u));
-        if (left >= below) left -= below, word >>= half, at += half;
-        else word &= (1u << half) - 1u;
-    }
-    return at;
-}
-public uint bitsBelow(uint2 bits, uint at) { return at < 32u ? countbits(bits.x & ((1u << at) - 1u)) : countbits(bits.x) + countbits(bits.y & ((1u << (at - 32u)) - 1u)); }
-// A mean on its way from one thread to another.
-public uint4 packedMean(AnswersMean m) { return uint4(halves(m.shown.x, m.shown.y), halves(m.shown.z, m.light.x), halves(m.light.y, m.light.z), halves(m.covers.x, m.covers.y)); }
-public void addPacked(inout AnswersMean m, uint4 v) {
-    const float2 a = fromHalves(v.x), b = fromHalves(v.y), c = fromHalves(v.z);
-    m.shown += float3(a, b.x), m.light += float3(b.y, c), m.covers += fromHalves(v.w);
-}
-public struct PackedMaterials { public uint4 a, b; };
-public PackedMaterials packedMean(MaterialsMean m) {
-    const PackedMaterials o = { uint4(halves(m.scattered.x, m.scattered.y), halves(m.scattered.z, m.mirrored.x), halves(m.mirrored.y, m.mirrored.z), halves(m.light.x, m.light.y)),
-                                uint4(halves(m.light.z, m.normal.x), halves(m.normal.y, m.normal.z), halves(m.more.x, m.more.y), halves(m.more.z, m.more.w)) };
-    return o;
-}
-public void addPacked(inout MaterialsMean m, PackedMaterials v) {
-    const float2 a = fromHalves(v.a.x), b = fromHalves(v.a.y), c = fromHalves(v.a.z), d = fromHalves(v.a.w), e = fromHalves(v.b.x);
-    m.scattered += float3(a, b.x), m.mirrored += float3(b.y, c), m.light += float3(d, e.x), m.normal += float3(e.y, fromHalves(v.b.y));
-    m.more += float4(fromHalves(v.b.z), fromHalves(v.b.w));
+public uint bitAt(uint bits, uint n) {
+    [ForceUnroll] for (uint k = 0u; k < kAgainRun - 1u; ++k)
+        if (k < n) bits &= bits - 1u;
+    return firstbitlow(bits);
 }
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
