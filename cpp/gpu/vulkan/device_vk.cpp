@@ -434,7 +434,12 @@ struct VkBuf {
     uint64_t size = 0, address = 0;
     uint64_t allocated = 0;  // an exportable buffer's allocation (its requirement's size); 0: not exportable
     MemKind kind = MemKind::Scratch;
-    bool images = false;  // an arena of MemKind::Textures: memory only
+    bool images = false;  // an arena of MemKind::Textures: memory only, in `pieces`
+    // Such an arena's memories, each of `pieceBytes` but the last: one, or with a border no texture may lie across
+    // (DeviceLimits::textureBorder) one for each stretch between two of its multiples. The image at offset o of the arena
+    // is bound to pieces[o / pieceBytes], at o % pieceBytes.
+    std::vector<VkDeviceMemory> pieces;
+    uint64_t pieceBytes = 0;
 };
 
 struct VkTex {
@@ -747,8 +752,11 @@ private:
     // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
     // is freed (the arena it is bound to among them).
     void undoMade(VkTex& t);
-    void undoKept();  // without `m`: what undoMade kept
+    void undoKept();  // without `m`: what undoMade and undoPieces kept
     std::vector<VkTex> undoLater;  // under m
+    // A refused arena's pieces that were made: freed, or under the core's lock kept until the next free or make outside it.
+    void undoPieces(std::vector<VkDeviceMemory>& pieces);
+    std::vector<VkDeviceMemory> piecesLater;  // under m
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
@@ -1245,6 +1253,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
     F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
+    F.limits.textureBorder = opt.textureBorder.value_or(props.vendorID == 0x10DE ? uint64_t(1) << 32 : 0);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
@@ -1291,7 +1300,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
         o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
           << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
-          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"textureBorder\":" << F.limits.textureBorder
+          << ",\"maxDrawIndexValue\":" << F.limits.maxDrawIndexValue
           << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
           << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
@@ -1657,11 +1667,20 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     if (kind == MemKind::Textures) {
         out.images = true;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
-        countDriver(DriverOp::Made, DriverClass::Memory);
-        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+        out.pieceBytes = facts_.limits.textureBorder ? facts_.limits.textureBorder : size;
+        for (uint64_t at = 0; at < size; at += out.pieceBytes) {
+            mai.allocationSize = std::min(out.pieceBytes, size - at);
+            VkDeviceMemory piece = VK_NULL_HANDLE;
+            countDriver(DriverOp::Made, DriverClass::Memory);
+            if (vkAllocateMemory(dev, &mai, nullptr, &piece) != VK_SUCCESS) {  // the arena refused whole
+                undoPieces(out.pieces);
+                return false;
+            }
+            out.pieces.push_back(piece);
+        }
+        return true;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
@@ -1729,10 +1748,12 @@ void VkBackend::destroyBuffer(VkBuf& b) {
     }
     countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
     // Unmapped and freed: both the memory's.
-    countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Memory,
+                uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE) + b.pieces.size());
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
+    for (VkDeviceMemory piece : b.pieces) vkFreeMemory(dev, piece, nullptr);
     b = {};
 }
 
@@ -1753,6 +1774,7 @@ ExportedPlane VkBackend::exportMemory(const Allocation& a) {
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
+    if (!layerLocksHeld()) undoKept();  // memory a refused arena still has is not held against this one
     VkBuf b;
     if (!makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
@@ -1792,11 +1814,13 @@ Serial VkBackend::free(const Allocation& a) {
         auto it = buffers.find(a.id);
         if (it == buffers.end()) return 0;
         if (it->second.images) {  // an arena: no image in it may be one a submission's head still initialises
-            if (const Serial s = pinnedMemory(it->second.memory)) return s;
+            const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+            Serial s = 0;
+            for (VkDeviceMemory piece : pieces) s = std::max(s, pinnedMemory(piece));
+            if (s) return s;
             // Nor will one: an image still waiting to be initialised (one the core has not unplaced yet, a kept image
             // evicted past its chunk's cap among them) loses its entry with its memory, in this same hold.
-            const VkDeviceMemory mem = it->second.memory;
-            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.memory == mem; });
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
         }
         b = it->second;
         buffers.erase(it);
@@ -1971,14 +1995,27 @@ void VkBackend::undoMade(VkTex& t) {
     t.bound = VK_NULL_HANDLE;
 }
 
+void VkBackend::undoPieces(std::vector<VkDeviceMemory>& pieces) {
+    if (layerLocksHeld()) {  // as undoMade's
+        std::lock_guard<std::mutex> l(m);
+        piecesLater.insert(piecesLater.end(), pieces.begin(), pieces.end());
+    } else {
+        countDriver(DriverOp::Released, DriverClass::Memory, pieces.size());
+        for (VkDeviceMemory piece : pieces) vkFreeMemory(dev, piece, nullptr);
+    }
+    pieces.clear();
+}
+
 void VkBackend::undoKept() {
     std::vector<VkTex> kept;
+    std::vector<VkDeviceMemory> pieces;
     {
         std::lock_guard<std::mutex> l(m);
-        if (undoLater.empty()) return;
-        kept.swap(undoLater);
+        if (undoLater.empty() && piecesLater.empty()) return;
+        kept.swap(undoLater), pieces.swap(piecesLater);
     }
     for (VkTex& t : kept) undoMade(t);  // named by nothing: no submission can hold it
+    undoPieces(pieces);
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -2021,7 +2058,9 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
         if (it == buffers.end() || !it->second.images) return 0;
-        mem = it->second.memory;
+        const VkBuf& b = it->second;
+        if (offset / b.pieceBytes >= b.pieces.size()) return 0;
+        mem = b.pieces[offset / b.pieceBytes], offset %= b.pieceBytes;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
