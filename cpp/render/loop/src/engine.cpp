@@ -1061,7 +1061,7 @@ std::uint64_t Engine::chargeOf(const gpu::Frame& f) {
   return f.reserved() + share[0].bytes + share[1].bytes;
 }
 
-bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
+bool Engine::fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times) const {
   std::uint64_t room = 0;
   {
     std::lock_guard cl(coreM_);
@@ -1081,7 +1081,7 @@ bool Engine::fitsAFrame(const graph::Instance& frame, JobId job) const {
     for (const std::uint64_t part : {r.scratch, r.stream, r.readback, r.textures, r.queueScratch, r.queueTextures})
       if (most && dev_.frameCharge({.scratch = part, .surfaces = {}}) > most) return false;
   }
-  return whole <= room;
+  return whole <= room / times;
 }
 
 bool Engine::fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const {
@@ -1538,6 +1538,28 @@ void Engine::learnFits(const Event& e) {
     if (const graph::ProductAnswer& p = inst.answers[q]; p.asked && p.answer == graph::Answer::Keep && !p.elided) learn(q);
 }
 
+void Engine::learnSettled(const Event& e) {
+  const bool again = e.kind == Event::Kind::SegmentDone && e.retry;
+  if (!again && !(e.kind == Event::Kind::RecordingDone && e.outcome == Outcome::Completed && !e.retry && e.round == 0)) return;
+  std::shared_ptr<const graph::Plan> plan;
+  {
+    std::lock_guard l(eM_);
+    const auto at = atts_.find(e.att);
+    if (at == atts_.end() || e.round >= at->second->rounds.size()) return;
+    if (at->second->rounds[e.round]->units.at(e.unit).kind != graph::Unit::Kind::Frame) return;
+    plan = at->second->described->plan;
+  }
+  const std::uint64_t shape = shapeOf(plan);
+  std::lock_guard l(eM_);
+  if (settled_.size() >= kShapes && !settled_.count(shape)) settled_.clear();
+  settled_[shape] = !again;
+}
+
+std::uint64_t Engine::shapeOf(const std::shared_ptr<const graph::Plan>& plan) {
+  std::lock_guard l(estM_);
+  return planHash(plan);
+}
+
 bool Engine::mayHost(const AttRt& a, Key key) const {
   if (!options_.hostProducts) return false;
   // A retry keeps what its unit hosted: it is all to be made again, the sizes are known now, and units of their own would
@@ -1610,6 +1632,7 @@ void Engine::schedulerLoop() {
     learnTiming(e);
     if (e.fault) fault(e.job);
     learnFits(e);
+    learnSettled(e);
     std::vector<Effect> out;
     bool editDone = false, guard = false, held = false;
     {
@@ -2837,6 +2860,7 @@ graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) con
   c.pipelines = j.job.pipelines;
   c.device = &dev_;
   c.submitted_whole = true;
+  c.placed_by_lifetime = dev_.options().shareMemory;
   return c;
 }
 
@@ -3024,6 +3048,12 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
+  if (!retry) {
+    const std::uint64_t shape = shapeOf(desc->plan);
+    std::lock_guard l(eM_);
+    const auto was = settled_.find(shape);
+    ctx.keep_roots_only = was != settled_.end() && was->second;
+  }  // a retry goes as its attempt does
   if (!wants.empty()) resolver->readAhead(std::move(wants));
   struct HandBack {  // whatever way this ends
     Resolver& of;
@@ -3044,6 +3074,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     Chosen chosen;
     const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *desc, estimate, chosen); };
     make();
+    // What it keeps for a retry leaves no room for another of its kind beside it: it keeps its roots alone.
+    if (!retry && !ctx.keep_roots_only && made.instance && !resolver->walk.error && !fitsAFrame(*made.instance, e.job, 2)) {
+      made = {};  // its handles go before the next walk asks
+      ctx.keep_roots_only = true;
+      if (chosen.undo) {
+        std::lock_guard l(eM_);
+        chosen.undo();
+      }
+      resolver->restart(e.req);
+      make();
+    }
     // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier job's what
     // cost it views a pass. Not when a product was refused: that answer stands.
     while (!resolver->walk.error) {
@@ -3127,6 +3168,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.ctx.keep_roots_only = ctx.keep_roots_only;
         a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();

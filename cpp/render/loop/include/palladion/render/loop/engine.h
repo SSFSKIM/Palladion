@@ -374,6 +374,8 @@ class Engine {
   void readCharge(Event& e);
   void learnTiming(const Event& e);
   void learnFits(const Event& e);
+  void learnSettled(const Event& e);
+  std::uint64_t shapeOf(const std::shared_ptr<const graph::Plan>& plan);  // planHash, under its lock
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -416,8 +418,8 @@ class Engine {
   graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, const Described& desc,
                                     std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
-  // chunks it is made of.
-  bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // chunks it is made of; `times`: that many such frames at once.
+  bool fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times = 1) const;
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
   bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
@@ -597,6 +599,11 @@ class Engine {
   };
   static constexpr std::uint32_t kFitsAfterOverflow = 16;
   std::map<std::string, Fits, std::less<>> fits_;  // under eM_
+  // By a plan's hash, whether its last frame was good as first drawn. The next then keeps nothing for a retry but its roots
+  // (graph::InstanceContext::keep_roots_only), so that the rest shares memory. The first frame of a plan, and the first
+  // after one that was drawn again, keep it all, unless no second would then fit beside it.
+  static constexpr std::size_t kShapes = 4096;
+  std::unordered_map<std::uint64_t, bool> settled_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

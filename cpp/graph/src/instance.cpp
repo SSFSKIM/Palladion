@@ -3950,7 +3950,7 @@ class Build {
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
     static const bool noReuse = std::getenv("PLD_NO_REUSE") != nullptr;  // PROBE
-    if (ctx_.reuse_scratch && !noReuse) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
+    if (ctx_.reuse_scratch && !ctx_.placed_by_lifetime && !noReuse) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
     // The recycled groups hold, component by component, no more storage than one batch of each group, its largest: reuse
     // and the recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next batch may
     // take storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
