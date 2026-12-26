@@ -62,6 +62,8 @@ _V = fb.PathVerb
 #: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned, to
 #: positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
 ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "look x": 0.0, "look y": 0.0}
+#: How far behind the head, in radians, what hangs on it comes at the most.
+LAGS = .45
 #: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
 NARROWS = 2.4
 #: How far an eye turns, aside and up, when `look` is 1.
@@ -274,7 +276,7 @@ class Acting(Sees):
             v = fold(v)
             if isinstance(v, X.Expr):
                 write(late[name].node, "value", (more * v, 0.0))
-                v = after(late[name].node, more * v)
+                v = more * v + LAGS * X.tanh((after(late[name].node, more * v) - more * v) / LAGS)  # its roots hold it, however fast the head spins
             out.append(v)
         return Turn(out[0], out[1], out[2] + roll, turn.x + dx * k, turn.y + dy * k)
 
@@ -380,7 +382,7 @@ class Acting(Sees):
 
     def _stuff(self, path) -> str | None:
         """Of what it stands on, what has a colour of the head itself is skin: the neck, and not the coat."""
-        heads = [h for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[1][2] != "body"]
+        heads = [h for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[0] == "art" and h._bent.how[1][2] != "body"]
         if any(alike(path, h) for h in heads):
             return "skin"
         has = tuple((id(h.node), id(h.node.fill_paint), *(id(v) if isinstance(v, X.Expr) else v for v in h.node.base("fill_color"))) for h in (*heads, *self._below()))
@@ -1270,7 +1272,7 @@ class Face(Acting):
         det = X.where(abs(det) > 1e-12, det, 1.0)
         if lamp.far:
             u, v, w = (lamp.read("translation", k) for k in range(3))
-            la, lb, lc, ld = (lamp.read_world(i) for i in (0, 1, 4, 5))
+            la, lb, lc, ld = (lamp.parent.read_world(i) for i in (0, 1, 4, 5))
             u, v, middle = la * u + lc * v, lb * u + ld * v, (0.0, 0.0)
         else:
             u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)

@@ -528,20 +528,22 @@ def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_
 
 @pytest.mark.parametrize("size", [1.0, .4])
 def test_a_head_turns_in_the_light_whichever_of_its_drawings_shows(size) -> None:
+    from types import SimpleNamespace
+
     from palladion.rig.form import rotation
 
     from .test_turnaround import view
 
-    way = np.array([.6, .3, .742])
-    h = P.Head(*(view(a) for a in (0, .8))).set_light(P.Lamp(direction=way), shadow=0).scale(size)
+    way = np.array([.6, .3, .742]) / np.linalg.norm([.6, .3, .742])
+    still = SimpleNamespace(read_world=lambda i: float(i in (0, 5)))
+    lamp = SimpleNamespace(far=True, parent=still, read=lambda _, k: float(way[k]))
+    h = P.Head(*(view(a) for a in (0, .8))).scale(size)
+    frame = lambda yaw, pitch: (lambda r: np.vstack([r, np.cross(*r)]))(np.array(rotation(yaw, pitch)))  # noqa: E731
+    level = lambda v, a: np.array([np.cos(a) * v[0] + np.sin(a) * v[1], np.cos(a) * v[1] - np.sin(a) * v[0], v[2]])  # noqa: E731
     for turn, nod, tilt in ((.4, 0, 0), (.7, -.2, .3), (-.3, .1, 0)):
-        h.set(turn=turn, nod=nod, tilt=tilt)
-        lamps = as_written(lambda: [next(now([c.lamp.read("translation", k) for k in range(3)], "a lamp") for m in v._skin.get_family() if m.node is not None
-                                         for p in m.node.children if isinstance(p, N.FormPaint) for c in p.children if isinstance(c, N.FormLight)) for v in h.views], h)
-        c, s = np.cos(tilt), np.sin(tilt)
-        level = lambda v: np.array([c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]])  # noqa: E731
-        frame = lambda yaw, pitch: (lambda r: np.vstack([r, np.cross(*r)]))(np.array(rotation(yaw, pitch)))  # noqa: E731
-        want = frame(turn, nod).T @ level(way / np.linalg.norm(way))  # as the head itself has it
-        for v, s_, lamp in zip(h.views, h._sides, lamps):
-            own = frame(*v.form.view).T @ level(lamp * (s_.way, 1, 1) if s_.way > 0 else lamp)
-            assert s_.way < 0 or np.allclose(own / np.linalg.norm(own), want, atol=1e-6), (turn, v.form.view)
+        h.set(turn=turn, nod=nod, tilt=tilt)._settle()
+        want = frame(turn, nod).T @ level(way, tilt)  # as the head itself has it
+        for s in h._sides:
+            own = np.array(now([1.0 * v for v in s.view._lamp(("art", s.view._on_skin), lamp)], "a lamp"), float)
+            own = frame(*s.view.form.view).T @ level(own, s.way * tilt)
+            assert np.allclose(own / np.linalg.norm(own) * (s.way, 1, 1), want, atol=1e-6), (turn, s.at)
