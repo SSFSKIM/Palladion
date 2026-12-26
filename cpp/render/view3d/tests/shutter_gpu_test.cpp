@@ -378,14 +378,15 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
   for (Shutter s : {Shutter{.overlay = true, .edges = true}, {.moving_overlay = true, .edges = true}}) {
     const auto two = draw(s, true), like = s.overlay ? [&] { s.only = 2; return draw(s); }() : draw(s);
     std::size_t differ = 0;
+    int most = 0;
     std::set<std::uint8_t> values;
     for (U y = 80; y < 112; ++y)
       for (U x = 0; x < kWidth / 2 * 4; ++x) {
         const std::size_t i = std::size_t(y) * kWidth * 4 + x;
-        differ += std::abs(int(two[i]) - like[i]) > 1;
+        differ += std::abs(int(two[i]) - like[i]) > 1, most = std::max(most, std::abs(int(two[i]) - like[i]));
         values.insert(like[i]);
       }
-    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
+    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, by %d at most, of %zu kinds\n", differ, most, values.size());
     EXPECT_EQ(differ, 0u);
     EXPECT_GT(values.size(), 8u);
   }
