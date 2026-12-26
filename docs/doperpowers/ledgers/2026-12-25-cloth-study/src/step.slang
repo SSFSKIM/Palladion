@@ -50,6 +50,7 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         float3 a = w * (f + c) + G.push[v]; const float3 n = G.face1[v]; a -= n * dot(n, a);      // a sheet can't move across its face without the air on both sides
         s.v += G.dt * a;
     }
+    { const float a = length(s.v); s.v *= a > 0 ? max(0, 1 - G.still * G.dt / a) : 0; }
     if (G.calm > 0) { const float a = length(s.v); if (a > G.calm && w > 0) s.v *= G.calm / a; }
     // no point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet
     const uint r = G.room[v]; if (r != ~0u && w > 0) { const float far = .45 * (r * (G.gap * 1e-6)), go = G.dt * length(s.v); if (go > far) s.v *= far / go; }
@@ -58,6 +59,6 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     // Pairs were looked for as if everything went straight on, and `loose` to its side. Two things that were not found lie
     // further apart than the gap and both their loosenesses, so while each stays within its own and half the gap they can't
     // have met. A point that doesn't has the frame done again with shorter periods.
-    { const float off = distance(s.u, G.way[v] * (G.dt * (P.sub + 1))); if (off > G.loose[v].y) G.loose[v].y = off; if (w > 0 && off > .5 * G.gap + G.loose[v].x) G.count[3] = 1; }
-    if (P.sub + 1 == G.subs) G.way[v] = s.u / (G.dt * G.subs);
+    { const float off = distance(s.u - G.from[v], G.way[v] * (G.dt * (P.sub + 1))); if (off > G.loose[v].y) G.loose[v].y = off; if (w > 0 && off > .5 * G.gap + G.loose[v].x) G.count[3] = 1; }
+    if (P.sub + 1 == G.subs) G.way[v] = (s.u - G.from[v]) / (G.dt * G.subs);
 }
