@@ -22,6 +22,7 @@
 #define MET_WORDS ((uint*)g.frame)
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
+#define MET_ROWS g.rows
 #include "view3d/met.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
@@ -67,6 +68,7 @@ struct Traced {
     Told* beforeTold;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
+    uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
 };
 [[vk::push_constant]] ConstantBuffer<Traced> g;
 
@@ -111,7 +113,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     q.Proceed();
 #endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
-    o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
+    o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4(), o.instance = q.CommittedInstanceIndex();
     o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
     return o;
 }

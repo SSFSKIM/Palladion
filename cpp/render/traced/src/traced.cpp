@@ -15,6 +15,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -32,8 +33,8 @@ using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
 enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kFirst, kCount };  // the first three are engine.view3d's, which id_step reads
-enum Port : U { Formulas, Seen, Casters, Veils, Before };
-enum Slot : U { StepRecord, Records, Addresses, Meshes, Values };
+enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
+enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt };
 enum Part : U { Light, Shown, Told };
 
 // traced.slang's.
@@ -52,7 +53,7 @@ struct Frame {
 static_assert(sizeof(Frame) == 64 + 8 * 128);
 constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
 struct Push {
-  A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils;
+  A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils, rows;
 };
 static_assert(sizeof(Push) == shaders::push::traced::g::size && sizeof(Push) <= gpu::kPushBytes);
 struct ShowPush {
@@ -65,6 +66,18 @@ static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(
 view3d::Takes taken_by(const scene::Scene3& s) {
   return view3d::takes_of(s, [](const scene::Draw3&) { return true; });
 }
+// Which work's values some copies have of their own look, each once, in the order of the draws.
+std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& s) {
+  std::vector<std::shared_ptr<const eval::RowWork>> out;
+  for (const auto& placed : s.runs)
+    for (const scene::Draw3& draw : placed.run->draws)
+      if (draw.copied && draw.copied->looks && std::ranges::find(out, draw.copied->looks->hash, [](const auto& w) { return w->hash; }) == out.end()) out.push_back(draw.copied->looks);
+  return out;
+}
+// met.slang's, after a copied draw's Chunk.
+struct OwnLook {
+  U first = 0, rows = 1, work = ~0u, own[4] = {~0u, ~0u, ~0u, ~0u};
+};
 bool shows_some(const scene::Scene3& s) {
   return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->display; });
 }
@@ -118,7 +131,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U));
-  p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + sizeof(view3d::abi::Chunk) * view.view3d.list->copied.size();  // no draw is after two others
+  p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + (sizeof(view3d::abi::Chunk) + sizeof(OwnLook)) * view.view3d.list->copied.size();  // no draw is after two others
   return p;
 }
 
@@ -128,7 +141,7 @@ Fragment plan(std::span<const NodeShape> nodes) {
   Fragment f;
   f.cpu = true;
   const auto view = id_step::slots();
-  f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"rows", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   PassTemplate sum{"light.sum", gpu::PassKind::Compute};
   auto uses = id_step::uses(n);
   uses.front().slot = SlotRef::own(Addresses);
@@ -136,6 +149,8 @@ Fragment plan(std::span<const NodeShape> nodes) {
   sum.uses.push_back({SlotRef::own(Values), Read, cs});
   for (const U port : {U(Seen), U(Casters), U(Veils)})
     if (!n.inputs[port].empty()) sum.uses.push_back({SlotRef::input(port, 0), Read, cs});
+  sum.uses.push_back({SlotRef::own(RowsAt), Read, cs}), sum.table = RowsAt;
+  for (U k = 0; k < n.inputs[Rows].size(); ++k) sum.uses.push_back({SlotRef::input(Rows, std::int32_t(k)), Read, cs});
   for (const U part : {Light, Shown, Told}) {
     if (!n.inputs[Before].empty()) sum.uses.push_back({SlotRef::input(Before, 0, part), Read, cs});
     sum.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
@@ -152,7 +167,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   s.error = view.error;
   if (!s.error.empty()) return s;
-  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes};
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes, sizeof(A) * std::max<std::size_t>(c.nodes[0]->inputs[Rows].size(), 1)};
   if (c.dispatch_limit && (std::max(c.width, c.height) + 7) / 8 > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
   else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
   return s;
@@ -216,15 +231,30 @@ void put(const CpuContext& c) {
     if (!follows[i])
       for (U k = next.at(i); k < s.draw_count; k = next[k]) things.push_back(k);
   }
+  const auto looks = looks_of(s);
   if (!view.view3d.list->copied.empty())
     for (const auto& copied : view3d::Copies::of_frame(c.frame, view).draws) {
-      // One with a look of each copy's own has the draw's here, whichever copy a ray meets.
       auto chunk = copied.draw.chunk;
       const auto& list = *view.view3d.list;
       chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
       things.at(3 * std::size_t(chunk.draw) + 1) = U(things.size());
-      things.resize(things.size() + sizeof chunk / sizeof(U));
-      std::memcpy(things.data() + things.size() - sizeof chunk / sizeof(U), &chunk, sizeof chunk);
+      const auto put_words = [&](const auto& of) {
+        const std::size_t from = things.size();
+        things.resize(from + sizeof of / sizeof(U));
+        std::memcpy(things.data() + from, &of, sizeof of);
+      };
+      put_words(chunk);
+      OwnLook own;
+      const scene::Copied& as = *s.draw(chunk.draw).copied;
+      const auto& instances = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->copies;
+      if (const auto first = std::ranges::find(instances, chunk.draw, [](const rays::CopiesOf& o) { return o.index & 0xffffff; }); as.looks && first != instances.end()) {
+        own.first = first->first, own.rows = first->rows;
+        own.work = U(std::ranges::find(looks, as.looks->hash, [](const auto& w) { return w->hash; }) - looks.begin());
+        const rows::Layout of = rows::layout_of(*as.looks);
+        for (std::size_t k = 0; k < as.own.size(); ++k)
+          if (as.own[k] != ~0u) own.own[k] = U(of.kept.at(as.own[k]));
+      }
+      put_words(own);
     }
   if (things.size() * sizeof(U) > at.bytes - at.things) throw std::logic_error("all the light: more draws than it has room for");
   std::memcpy(to + at.things, things.data(), things.size() * 4);
@@ -247,7 +277,12 @@ void record(RecordContext& c) {
   const auto sum = [&](U part) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part)); };
   const auto before = [&](U part) { return address_of(c, *e, SlotRef::input(Before, 0, part)); };
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : address_of(c, *e, SlotRef::input(port, 0), true); };
-  const Push p{address_of(c, *e, SlotRef::own(Values)), address_of(c, *e, SlotRef::own(Addresses)), sum(Light), before(Light), sum(Shown), before(Shown), sum(Told), before(Told), scene(Seen), scene(Casters), scene(Veils)};
+  const TableRow table = c.table(*e);
+  for (std::size_t k = 0; k < n.inputs[Rows].size() && !table.bytes.empty(); ++k) {
+    const A at = address_of(c, *e, SlotRef::input(Rows, std::int32_t(k)));
+    std::memcpy(table.bytes.data() + k * sizeof at, &at, sizeof at);
+  }
+  const Push p{address_of(c, *e, SlotRef::own(Values)), address_of(c, *e, SlotRef::own(Addresses)), sum(Light), before(Light), sum(Shown), before(Shown), sum(Told), before(Told), scene(Seen), scene(Casters), scene(Veils), table.address};
   e->dispatch(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
@@ -280,7 +315,8 @@ std::uint32_t units_each(U width, U height) {
   return U(std::bit_floor(std::clamp<A>(kSamples * kRows / std::max<A>(A(width) * height, 1), 1, 64 * kRows)));
 }
 std::vector<U> parts_of(U width, U height, U samples) {
-  constexpr U kSums = 8;
+  // 60 to 120 ms of an L4 for three scenes at 1080p, where one sum is 4 to 7 ms. With 8 a frame took 2 to 16 % longer, with 32 up to 2 % less.
+  constexpr U kSums = 16;
   const U each = units_each(width, height), all = (std::max(samples, 4u) * kRows + each - 1) / each;
   std::vector<U> out;
   for (U n = kSums; n < all; n += kSums) out.push_back(n);
@@ -296,18 +332,21 @@ U at_once(U width, U height, A limit) {
 std::string refusal(const scene::FrameDescription& d) {
   const scene::Scene3& s = *d.scene3;
   const auto some = [&](auto&& of) { return std::ranges::any_of(s.runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, of); }); };
-  std::string what;
-  if (!s.fill.dark()) what = "a frame that is described with a fill (it has to be described with all the light)";
-  else if (!s.cards.empty()) what = "drawings or text on cards in the world";
-  else if (!s.densities.empty()) what = "light or mist in the air";
-  else if (!d.world.empty()) what = "layers in the world";
-  else if (s.picture) what = "a sky that is a picture";
-  else if (s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }))
-    what = "a lamp that stands in a thing beside more than 64 lamps";
-  else if (some([](const scene::Draw3& w) { return w.shader != nullptr; })) what = "a surface with a shader of the package";
-  else if (some([](const scene::Draw3& w) { return w.lines.has_value(); })) what = "lines on a surface";
-  else if (some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; })) what = "a surface that changes its shape while the shutter is open";
-  return what.empty() ? "" : "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with " + what;
+  std::vector<const char*> what;
+  const auto has = [&](bool is, const char* name) { if (is) what.push_back(name); };
+  has(!s.fill.dark(), "a fill light (it has to be described with all the light)");
+  has(!s.cards.empty(), "drawings or text on cards in the world");
+  has(!s.densities.empty(), "light or mist in the air");
+  has(!d.world.empty(), "layers in the world");
+  has(s.picture.has_value(), "a sky that is a picture");
+  has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
+  has(some([](const scene::Draw3& w) { return w.shader != nullptr; }), "a surface with a shader of the package");
+  has(some([](const scene::Draw3& w) { return w.lines.has_value(); }), "lines on a surface");
+  has(some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; }), "a surface that changes its shape while the shutter is open");
+  if (what.empty()) return "";
+  std::string all = "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with ";
+  for (std::size_t k = 0; k < what.size(); ++k) all += (k == 0 ? "" : k + 1 < what.size() ? ", " : " and ") + std::string(what[k]);
+  return all;
 }
 
 Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::function<std::size_t(const ir::Hash&)> mesh_bytes) {
@@ -333,11 +372,12 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U all = std::max(samples, 4u) * kRows, each = units_each(width, height), steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  std::vector<Input> before;
+  std::vector<Input> rows, before;
+  for (const auto& w : looks_of(*d.scene3)) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   for (U first = 0, k = 0; first < all && k < std::max(sums, 1u); first += each, ++k)
     before = {Input::of(b.add(kLightSum,
                               {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(first), Value::u32(std::min(each, all - first))},
-                              {formulas, seen, casters, veils, before}))};
+                              {formulas, seen, casters, veils, rows, before}))};
   return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown)}, {before});
 }
 
@@ -362,9 +402,9 @@ void register_traced(Registry& r) {
   sum.id = kLightSum, sum.stage = Stage::Data;
   PortDecl scene, before;
   scene.structure = Structure::Records, scene.list = true, before.name = "before", before.list = true;
-  PortDecl casters = scene, veils = scene;
-  scene.name = "seen", casters.name = "casters", veils.name = "veils";
-  sum.inputs = {view->inputs.at(0), scene, casters, veils, before};
+  PortDecl casters = scene, veils = scene, rows = scene;
+  scene.name = "seen", casters.name = "casters", veils.name = "veils", rows.name = "rows";
+  sum.inputs = {view->inputs.at(0), scene, casters, veils, rows, before};
   sum.params = view->params;
   sum.params.push_back(param("through", ParamType::Hash)), sum.params.push_back(param("shown", ParamType::Bool)), sum.params.push_back(param("first", ParamType::U32)), sum.params.push_back(param("count", ParamType::U32));
   sum.output = fixed(sum_type), sum.reuse = Reuse::Shared;
@@ -386,7 +426,7 @@ void register_traced(Registry& r) {
     i.kind = kLightSum, i.id = "traced.paths";
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {kSumForm}}};
+    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rows::kForm}, {kSumForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::traced(), shaders::traced_glass()};
     x.pipelines = {addresses};

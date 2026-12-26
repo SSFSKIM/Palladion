@@ -20,16 +20,24 @@
 - *What a ray meets* is `metAt`'s (`shaders/view3d/met.slang`, cut from the mirrored rays by 3d-light): the raster's own looks, places, images and holes, made into `lamps.slang`'s `Scattering`. That record is `B14`'s description of scattering; the mirrored rays, the measured fill and the path tracer read the one function. A package's shader at a hit is added there.
 - *Transport:* at each surface one lamp by what it brings and one way along matte or mirrored light, each weighed against the other; what is see-through is passed by chance; a path ends by chance once it carries little. So the mean is right and only noise is left. No fill, no share of a sky sent on; a stated fill is left out and said, as `C9` does.
 - *The numbers* are Sobol's first two dimensions scrambled in Owen's way, a pair for each choice of a path (`shaders/common/palladion/even_numbers.slang`): right in the mean after every sample, and nearer than chance.
-- *Bounds:* a node's samples are counted in units, one for each pixel of a sixteenth of the rows, so one node of a 4K picture may add a part of a sample. Each node adds about a million samples in one dispatch, whatever the picture's size. That is the bound: Vulkan has none by default.
+- *Bounds:* a node's samples are counted in units, one for each pixel of a sixteenth of the rows, so one node of a 4K picture may add a part of a sample. Each node adds about a million samples in one dispatch, whatever the picture's size. That is the bound: Vulkan has none by default. How many sums a part has is measured below.
 
-**What the core doesn't do yet** (read from the code, 2026-12-25; this is what the step was meant to find)
-- *One frame's units are one submission.* A chain of sums in one graph would go out as one submission of seconds. No edit gets in between, nothing in it can be kept before its end, so a stop loses all, and past 20 s the watchdog ends the daemon.
+**What the core didn't do** (read from the code, 2026-12-25; this is what the step was meant to find)
+- *One frame's units are one submission.* A chain of sums in one graph goes out as one submission of seconds. No edit gets in between, nothing in it can be kept before its end, so a stop loses all, and past 20 s the watchdog ends the daemon.
 - *All products of an attempt are held together*, 5 to 8 GB for a long chain.
 - The daemon runs one device job at a time beside a video, and no client can stop a running one.
 
-**How it is cured.** Each sum is made by an attempt of its own, which holds two sums and nothing else. That is the loop's own next row, "What many frames read is made ahead of them, by work of its own", with `InstanceContext::only` (`c12/n3-only`); that row takes in a maker that reads a product made the same way (palladion-e4, 2026-12-25). Until it stands, a source gives each sum a position of its own in the job's stream, and only the last of a frame has a picture to keep; the loop needs one change for it, a form whose products are always kept (agreed; its word and place with the loop's lead, and a sum is let go once the next of its chain is trusted). Graphs, keys and bytes are the same under both, so the second replaces the first without a trace. The form with several graphs a frame (`M4`) is then not needed for this.
+**How it is cured: a part of a frame is a position of its own.** A frame's sum is made in parts of a few sums each. A source (`source::SumsSource`) gives each part a position in the job's stream; it goes on from the sum that the part before left in the store and leaves its own. Only the last part of a frame has a picture to give. The loop has four rules for it, none of which names light:
+- a product whose form is `for_later` is stored though nobody in its own graph's end wants it (`graph::Form`);
+- within a chain of them, the older ones make room first once a later one is stored and trusted, and the newest is let go last, when nothing else gives room;
+- reading ahead pins no sum that a described position already goes on from;
+- a source may ask which sum of a chain already stands (`Engine::standing`), so that a picture asked for again, or with more samples, begins there.
 
-**Refused by name at first:** cards and text in the world, light and mist in the air, glass, a package's shader on a surface, ids. Then taken up by how many authors' scenes have them (Palladion-advisor, 2026-12-25: of twelve in the wide set most have cards or text in the world, a third mist or glass): cards and text first, then mist, glass last by the clear solids' form (`scratch/clear-solids`).
+The loop's own next row, "What many frames read is made ahead of them, by work of its own", replaces the source's positions without a trace: graphs, keys and bytes are the same under both. The form with several graphs a frame (`M4`) is not needed for this.
+
+**From the command line** as `palladion frame|sheet|render|storyboard|keys … --light all [--light-samples N]` (1,024 where nothing is said). It is the frame loop's alone and has no stand-in: what can't be followed fails the job with `ALL_LIGHT_UNSUPPORTED` and names everything in the frame that stands in the way. Fills are left out. The sample count is in the picture's key and in no product's, so more samples go on from where fewer ended.
+
+**What is refused** (2026-12-26), with how many of the wide set's twelve films have it at all in the frames tried: **REFUSED_TABLE**
 
 **How many samples** an author never states. The frame ends where the error it states, seen through the look and at the size of the picture, is under what an eye finds; that error is itself a function of package and time, so the bytes stay the same. Step one takes a count; the rule comes with slice 2's sums, each of which reads the one before.
 

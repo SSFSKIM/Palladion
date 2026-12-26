@@ -7,18 +7,19 @@
 
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
-#include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::traced::test {
 namespace {
 namespace tk = gpu::testkit;
 namespace S = schema;
 using eval::test::constant;
+S::ValueUnion scene_expr(std::vector<std::uint32_t> of) { return eval::test::expr(std::move(of)); }
 using P = schema::PropertyId;
 using U = std::uint32_t;
 
-struct Film : eval::test::Package {
-  U block(std::array<double, 3> at, std::array<double, 3> half, std::array<double, 3> color, double opacity = 1) {
+struct Film : eval::test::Rows {
+  U block(std::array<double, 3> at, std::array<double, 3> half, std::array<double, 3> color, double opacity = 1, U parent = 0) {
     std::vector<double> p;
     for (int k = 0; k < 8; ++k)
       for (int a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? 1 : -1);
@@ -30,7 +31,7 @@ struct Film : eval::test::Package {
     s.double_sided = true;
     S::NodeKindUnion k;
     k.Set(std::move(s));
-    const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    const auto n = add(std::move(k), parent, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
     base(n, P::Translation, constant({at[0], at[1], at[2]}));
     base(n, P::Scale, constant({half[0], half[1], half[2]}));
     base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
@@ -103,6 +104,42 @@ struct Film : eval::test::Package {
     t().root = par({frames(2)});
     return done();
   }
+  /// Three blocks over a floor, each with a colour, a metalness, a roughness and a glow of its own: as three things, or as copies of one.
+  std::shared_ptr<const scene::OpenedScene> three(bool copies) {
+    using eval::test::Kind;
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({2})), base(sun, P::Rotation, constant({std::sin(.3), 0, 0, std::cos(.3)}));
+    block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
+    const std::vector<double> places{-2.5, 0, .75, 0, .5, .75, 2.5, -.5, .75};
+    const std::vector<float> colours{.8f, .1f, .1f, .2f, .7f, .2f, .3f, .3f, .9f}, metal{0, .5f, 1}, rough{1, .6f, .3f}, glow{0, 0, 0, .6f, .2f, 0, 0, 0, .1f};
+    const std::array<double, 3> half{.6, .8, .3};
+    if (!copies) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        const U n = block({places[3 * k], places[3 * k + 1], places[3 * k + 2]}, half, {colours[3 * k], colours[3 * k + 1], colours[3 * k + 2]});
+        base(n, P::Metalness, constant({metal[k]})), base(n, P::Roughness, constant({rough[k]}));
+        base(n, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+      }
+    } else {
+      const U rows = table(3);
+      column(rows, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+      constants(rows, "tint", Kind::Color, 3, colours), constants(rows, "metal", Kind::Number, 1, metal);
+      constants(rows, "rough", Kind::Number, 1, rough), constants(rows, "glow", Kind::Color, 3, glow);
+      for (int k = 0; k < 4; ++k) samples(rows, {places});
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const U n = block({0, 0, 0}, half, {1, 1, 1}, 1, add(std::move(k), 0, "Copies"));
+      const auto read = [&](U of, U part = 0) { return b.column(reads(rows, of, part)).id; };
+      auto& has = pkg->composition->nodes[n]->properties;
+      std::erase_if(has, [](const auto& p) { return p->id == P::BaseColor; });
+      base(n, P::BaseColor, scene_expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Metalness, scene_expr({read(2)})), base(n, P::Roughness, scene_expr({read(3)}));
+      base(n, P::Emission, scene_expr({read(4, 0), read(4, 1), read(4, 2)}));
+    }
+    t().root = par({frames(2)});
+    return done();
+  }
 
  private:
   void eye_above() {  // a metre of the floor is a ninth of the picture's height
@@ -126,7 +163,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   const std::vector<std::int64_t> two{3, 9};
   FramesAsk ask;
-  ask.samples = 256, ask.steps = 2;
+  ask.samples = 512, ask.steps = 2;
   const auto parts = parts_of(ask.width, ask.height, ask.samples);
   const U each = parts.back(), twice = parts[0];  // two positions that begin at once may both make the first of theirs
   ASSERT_GE(parts.size(), 4u);
@@ -296,6 +333,41 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The copies of a thing that have a look of their own are met with it, as so many things would be.
+TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
+  const std::array scenes{Film().three(false), Film().three(true)};
+  ASSERT_TRUE(scenes[0] && scenes[1]);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.samples = 256;
+  Pixels seen;
+  seen.keep(ask);
+  std::array<std::vector<std::uint8_t>, 2> pictures;
+  for (const bool copies : {false, true}) {
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scenes[copies]), {0}, ask);
+    ASSERT_EQ(made.failure, "");
+    pictures[copies] = seen.bytes;
+  }
+  ASSERT_EQ(pictures[0].size(), std::size_t(ask.width) * ask.height * 4);
+  ASSERT_EQ(pictures[1].size(), pictures[0].size());
+  // The numbers of a path are its pixel's, so it goes the same way in both but where a rounding turns it: noise, and a small one.
+  std::size_t off = 0;
+  double apart = 0, more = 0;
+  for (std::size_t at = 0; at < pictures[0].size(); ++at) {
+    const int by = int(pictures[1][at]) - int(pictures[0][at]);
+    apart += std::abs(by), more += by, off += std::abs(by) > 8;
+  }
+  const double codes = double(pictures[0].size());
+  std::printf("[traced] copies beside things: %.4f codes apart, %.4f in the mean, %zu of %.0f by more than 8\n", apart / codes, more / codes, off, codes);
+  EXPECT_LT(apart / codes, .4);
+  EXPECT_LT(std::abs(more / codes), .05);
+  EXPECT_LT(off, pictures[0].size() / 300);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

@@ -3,6 +3,7 @@
 //   pld-traced-frames PACKAGE OUT WIDTH HEIGHT SAMPLES FRAMES [STEPS [ANGLE]]
 //       SAMPLES a pixel; FRAMES: first-last or a,b,c; STEPS of the shutter, over ANGLE degrees.
 //       Writes the frames one after another to OUT, and a line of JSON on standard output for each, with the hash of its bytes, and for all.
+//       PLD_TRACED_WHOLE: each frame's light as one work; PLD_TRACED_PART: so many sums a part; PLD_TRACED_ATTEMPTS: tells each position's works
 #include <cstdio>
 #include <iostream>
 #include <sstream>
@@ -42,6 +43,7 @@ int main(int argc, char** argv) try {
   if (argc > 7) ask.steps = U(std::stoul(argv[7]));
   if (argc > 8) ask.angle = std::stof(argv[8]);
   ask.in_parts = !std::getenv("PLD_TRACED_WHOLE");
+  if (const char* part = std::getenv("PLD_TRACED_PART")) ask.part = std::uint32_t(std::stoul(part));
 
   std::string why;
   gpu::DeviceOptions options;

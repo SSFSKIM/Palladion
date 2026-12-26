@@ -23,6 +23,7 @@ namespace palladion::render::traced::test {
 struct FramesAsk {
   std::uint32_t width = 480, height = 270, samples = 64, steps = 1;  // samples: 0: drawn as every other frame is, without this light
   float angle = 180;  // of the shutter, where it has steps
+  std::uint32_t part = 0;  // sums a part; 0: as many as the engine takes
   bool in_parts = true;  // each frame's sum part by part (source/sums.h), or as one work
   loop::Class cls = loop::Class::Master;
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
@@ -32,6 +33,17 @@ struct FramesMade {
   double seconds = 0;
   std::vector<ir::Hash> bytes;  // of each frame
 };
+
+inline std::vector<std::uint32_t> ends_of(const FramesAsk& ask) {
+  if (!ask.in_parts) return {~0u};
+  std::vector<std::uint32_t> out = parts_of(ask.width, ask.height, ask.samples);
+  if (!ask.part) return out;
+  const std::uint32_t all = out.back();
+  out.clear();
+  for (std::uint32_t n = ask.part; n < all; n += ask.part) out.push_back(n);
+  out.push_back(all);
+  return out;
+}
 
 /// An engine and what its jobs share.
 class Frames {
@@ -93,7 +105,7 @@ class Frames {
     if (ask.samples) {
       const auto standing = [this, preset = job.preset, registry = job.registry, epoch = job.renderEpoch](const loop::Described& d) { return engine_->standing(d, *preset, *registry, epoch); };
       const auto source = std::make_shared<source::SumsSource>(source::SumsSource::With{
-          .of = of, .ends = ask.in_parts ? parts_of(ask.width, ask.height, ask.samples) : std::vector{~0u}, .has = std::vector<bool>(frames.size(), true), .standing = standing});
+          .of = of, .ends = ends_of(ask), .has = std::vector<bool>(frames.size(), true), .standing = standing});
       job.spec.streams.push_back({source->positions(), 0});
       job.spec.window = at_once(ask.width, ask.height, device_.derivedBudget().limit());
       if (ask.in_parts && !job.spec.window) {
