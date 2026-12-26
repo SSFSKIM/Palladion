@@ -77,8 +77,7 @@ requirements and never relaxes a plan.
     only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
     `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
-    are the loop's too, while `encode` is refused there: these three are the present renderer's
-    where the variable isn't `loop`. So the
+    are the loop's too: these two are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and

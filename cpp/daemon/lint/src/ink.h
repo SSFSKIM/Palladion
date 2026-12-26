@@ -53,7 +53,9 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
   return eval::stroke_shows(width, n[schema::PropertyId::StrokeOpacity][0]) ? width / 2 : 0;
 }
 
-/// The scene at an instant as a viewer has it: each node's opacity with all that fades the groups it shows in.
+/// What is left of each node's opacity in a scene under all that fades the groups it shows in.
+std::vector<double> faded(const eval::SceneEvaluator& evaluator, const schema::Composition& c, const eval::EvaluatedScene& s);
+/// The scene at an instant as a viewer has it: each node's opacity with that.
 eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const schema::Composition& c, std::int64_t flicks);
 
 /// Flattens resources once each. One per thread.
@@ -62,7 +64,9 @@ class Ink {
   Ink(const eval::SceneEvaluator& evaluator, const schema::Composition& c);
   /// Node `i`'s outline in frame units, a trail's the part drawn by then (snapshot's range). Empty
   /// for a node with no 2D outline at hand (a mesh, a surface, an empty path).
-  Outline outline(const eval::EvaluatedScene& s, std::uint32_t i);
+  Outline outline(const eval::EvaluatedScene& s, std::uint32_t i) { return outline(s, i, s.nodes[i].world); }
+  /// The same where `place` has it: in its own units by a unit matrix.
+  Outline outline(const eval::EvaluatedScene& s, std::uint32_t i, const eval::Mat4& place);
   /// The box of what is drawn of a flat node, its stroke's width left out: its bounds, which for a
   /// trail are its whole history's, so there the box of its outline.
   Box box(const eval::EvaluatedScene& s, std::uint32_t i);

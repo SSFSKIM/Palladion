@@ -112,6 +112,8 @@ def of_frame(core, at) -> Reached | None:
     if core.background_of is not None:
         reached.need(core.background_of, ALL)
     reached.run()
+    if any(id(t) in reached.nodes for n in core._names for t in n.trackers()):
+        return None  # what hides a name's place, and where the others go, is planned over every frame that shows them
     return reached
 
 

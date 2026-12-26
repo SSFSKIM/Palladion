@@ -700,7 +700,7 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
-    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, samples);
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples);
   };
   const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
@@ -729,9 +729,6 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
-  flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), (daemon.dir / "video.mkv").c_str(), "readback"));
-  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "ALL_LIGHT_UNSUPPORTED");
 }
 
 TEST(JobsGpu, FramesThatLookTheSameHaveIdsOfTheirOwn) {

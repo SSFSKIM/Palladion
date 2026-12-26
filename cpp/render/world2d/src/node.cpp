@@ -130,7 +130,7 @@ Implementation over_member() {
   Implementation i;
   i.kind = kOver2d, i.id = i.group = "world2d.over";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPicture, "", {{regions::kPackagePicture}, {regions::kOverlayTiled}}};
+  i.forms = {regions::kPicture, "", {{regions::kWorldPicture}, {regions::kOverlayTiled}}};
   const auto module = shaders::over2d();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "over", "world2d.over"}};
@@ -206,8 +206,11 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
                       const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths,
                       std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
   std::vector<ir::Hash> afresh;
+  // The copies' share, in fifths: what the pictures leave them, and two whatever those take. Whole fifths, because the
+  // pictures' bytes jump as a pan brings a part of one into view, and copies of other cells would be made each time.
+  std::uint64_t fifths = 4;
   for (;;) {
-    auto world = frame_world(frame, width, height, resources, store->cells(), afresh);
+    auto world = frame_world(frame, width, height, resources, store->cells(), afresh, most / 5 * fifths);
     if (!world) return {};
     std::vector<LayerName> names;  // once each
     const auto add = [&](const std::vector<LayerName>& more) {
@@ -225,14 +228,21 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
     for (const auto& some : unknown) store->share(some.size(), [&](std::size_t i) { data->facts(*some[i], resources); });
     std::map<ir::Hash, std::uint64_t> bytes;
     std::uint64_t all = 0;
+    for (const Copy& c : world->copies)
+      if (!c.drawn) bytes[c.name.content] += 4 * c.words(), all += 4 * c.words();
     for (const LayerName& n : names) {
       const auto facts = data->facts(n, resources);
       if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
       const std::uint64_t part = 4 * (std::uint64_t(facts->place.first()) + facts->words);
       bytes[n.content] += part, all += part;
     }
-    if (all <= most) return {world, data};
+    if (all <= most || bytes.empty()) return {world, data, all};
+    if (fifths > 2) {
+      --fifths;
+      continue;
+    }
     afresh.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
+    fifths = 4;
   }
 }
 
@@ -245,7 +255,9 @@ void register_world2d(Registry& r, const Options& options) {
   regions::add_package_picture(r);
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
-  require(r.add_form({kCopyForm, {words}, ""}, &error));
+  graph::Form form{kCopyForm, {words}, ""};
+  form.together = true;  // a blurred frame makes hundreds, each in less time than a unit of its own takes
+  require(r.add_form(std::move(form), &error));
 
   const PortDecl layers = port("layers", Domain::Data, Structure::Records, graph::Coverage::None, true);
   NodeKind lens;
@@ -282,7 +294,7 @@ void register_world2d(Registry& r, const Options& options) {
   Implementation i;
   i.kind = kWorld2d, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
+  i.forms = {regions::kWorldPicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
   for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
