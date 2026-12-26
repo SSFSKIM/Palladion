@@ -37,6 +37,14 @@ std::shared_ptr<const OverlayStep> overlay_middle(const std::shared_ptr<const Ov
 /// and it has an inverse.
 std::array<double, 16> thickened(const std::array<double, 16>&);
 
+/// The largest side that a unit cube has once a matrix has placed it: something shows nowhere where that is 0.
+double largest_side(const std::array<double, 16>&);
+/// So small beside the side that something has at another step it has none: what is hidden by its scale, as many do it.
+inline constexpr double kNoSide = 1e-6;
+/// Whether something in 3D, or a card in it, shows nowhere at one step and somewhere at another. It comes or goes inside the
+/// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while.
+bool comes_or_goes(const Scene3&);
+
 /// Where something is that two of its places tell, `a` a quarter into the shutter and `b` three quarters.
 class Between {
  public:

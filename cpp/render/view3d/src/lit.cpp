@@ -252,6 +252,12 @@ void register_lit_kind(Registry& r) {
   k.inputs.push_back(materials);  // none of kLit's own
   const std::vector<PortDecl> lit_ports = k.inputs;
   k.inputs.push_back(view->inputs.at(1));  // the cards' pictures
+  if (const NodeKind* of = r.kind(kClean))
+    for (const char* id : {kLitClean, kMaterialLitClean}) {
+      NodeKind clean = k;
+      clean.id = id, clean.params = of->params;
+      require(r.add_kind(std::move(clean), &error));
+    }
   NodeKind shaded = k;
   shaded.id = kMaterialLit;
   require(r.add_kind(std::move(k), &error));

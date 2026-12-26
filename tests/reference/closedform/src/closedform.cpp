@@ -157,6 +157,30 @@ bool same_state(const Overlay& x, const Overlay& y) {
 }
 }  // namespace
 
+void Exposure::add(const Sample& s, double share) {
+  const double w = 1.0 - s.a, y = 0.2126 * s.L[0] + 0.7152 * s.L[1] + 0.0722 * s.L[2];
+  W += share * w;
+  C += share * w * w * y;
+  for (int c = 0; c < 3; ++c) O[c] += share * s.o[c], S[c] += share * w * s.L[c];
+}
+
+Rgb place_picture(const Exposure& e, const ToneMap& tm) {
+  const auto view = [&](double cover) {
+    Rgb L{};
+    for (int c = 0; c < 3; ++c) L[c] = cover > 0 ? e.S[c] / cover : 0.0;
+    return cover > 0 ? tm(L) : Rgb{};
+  };
+  const double y = 0.2126 * e.S[0] + 0.7152 * e.S[1] + 0.0722 * e.S[2];
+  const double o = y > 0 ? std::clamp(e.C / y, 0.0, 1.0) : e.W;
+  const Rgb alone = view(o), covering = view(e.W);
+  Rgb r;
+  for (int c = 0; c < 3; ++c) {
+    const double k = e.W < 1 ? std::clamp(e.O[c] / (1 - e.W), 0.0, 1.0) : 1.0;
+    r[c] = e.O[c] + (1 - k) * o * alone[c] + k * e.W * covering[c];
+  }
+  return r;
+}
+
 Rgb resolve(const std::vector<Step>& steps, const ToneMap& tm) {
   if (steps.empty()) throw std::invalid_argument("resolve: no steps");
   const double n = double(steps.size());
@@ -166,37 +190,32 @@ Rgb resolve(const std::vector<Step>& steps, const ToneMap& tm) {
     size_t end = g + 1;
     while (end < steps.size() && same_state(steps[end].overlay, steps[g].overlay)) ++end;  // one run
     const Overlay& ov = steps[g].overlay;
-    Rgb O{}, S{};
-    double W = 0;
-    for (size_t k = g; k < end; ++k) {
-      const std::vector<Sample>& s = steps[k].samples;
-      if (s.empty()) throw std::invalid_argument("resolve: a step without samples");
-      if (!ov.b.empty() && ov.b.size() != s.size()) throw std::invalid_argument("resolve: b_s count differs from samples");
-      double den = 0;
-      for (size_t i = 0; i < s.size(); ++i) den += 1.0 - (ov.b.empty() ? 0.0 : ov.b[i]);
-      for (size_t i = 0; i < s.size(); ++i) {
-        const double q = den > 0 ? (1.0 - (ov.b.empty() ? 0.0 : ov.b[i])) / den : 1.0 / double(s.size());
-        W += q * (1.0 - s[i].a);
-        for (int c = 0; c < 3; ++c) {
-          O[c] += q * s[i].o[c];
-          S[c] += q * (1.0 - s[i].a) * s[i].L[c];
-        }
-      }
-    }
     const double steps_in_run = double(end - g);
-    Rgb Lg{};
-    if (W > 0)
-      for (int c = 0; c < 3; ++c) Lg[c] = S[c] / W;
-    const Rgb t = tm(Lg);
+    const size_t places = steps[g].samples.size();
+    if (!places) throw std::invalid_argument("resolve: a step without samples");
+    if (!ov.b.empty() && ov.b.size() != places) throw std::invalid_argument("resolve: b_s count differs from samples");
+    double den = 0;
+    for (size_t i = 0; i < places; ++i) den += 1.0 - (ov.b.empty() ? 0.0 : ov.b[i]);
+    // The backdrop: each place's own means over the run, its picture, and the mean of the places that the overlay lets through.
+    Rgb B{};
+    for (size_t i = 0; i < places; ++i) {
+      Exposure e;
+      for (size_t k = g; k < end; ++k) {
+        if (steps[k].samples.size() != places) throw std::invalid_argument("resolve: steps with different numbers of samples");
+        e.add(steps[k].samples[i], 1 / steps_in_run);
+      }
+      const Rgb r = place_picture(e, tm);
+      const double q = den > 0 ? (1.0 - (ov.b.empty() ? 0.0 : ov.b[i])) / den : 1.0 / double(places);
+      for (int c = 0; c < 3; ++c) B[c] += q * r[c];
+    }
     for (int c = 0; c < 3; ++c) {
-      const double B = O[c] / steps_in_run + (W / steps_in_run) * t[c];
       double v;
       if (ov.a == 0)
-        v = B;
+        v = B[c];
       else if (ov.a == 1)
         v = srgb_decode(ov.o_hat[c]);
       else
-        v = srgb_decode(ov.o_hat[c] + (1.0 - ov.a) * srgb_encode(B));
+        v = srgb_decode(ov.o_hat[c] + (1.0 - ov.a) * srgb_encode(B[c]));
       out[c] += steps_in_run / n * v;
     }
     g = end;
