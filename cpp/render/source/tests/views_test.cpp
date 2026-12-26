@@ -446,6 +446,96 @@ TEST_P(Views, AnotherScenesPackageIsShownAsItsOwnFilmShowsIt) {
   EXPECT_EQ(apart(half.at(0), middle, 1), "");
 }
 
+// The frame's drawing as a layer in the world, which `seen` takes to the frame, one map or three over the shutter.
+Frame standing(const Frame& flat, std::vector<scene::Affine2d> seen, float blur) {
+  auto out = std::make_shared<scene::FrameDescription>(*flat);
+  scene::SeenLayer l;
+  l.content = scene::own_overlay_step([&] {
+    std::vector<scene::Draw2> draws;
+    for (const scene::Draw2* d : flat->overlay.at(0)->draws) {
+      EXPECT_EQ(d->place, scene::Place::Direct);
+      draws.push_back(*d);
+    }
+    return draws;
+  }(), flat->overlay[0]->groups);
+  for (const auto& m : seen) l.seen.push_back({m, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]))});
+  l.z = 20, l.blur = blur;
+  out->world = {scene::make_seen_layer(std::move(l))};
+  out->overlay = {scene::own_overlay_step({})};
+  scene::seal(*out);
+  return out;
+}
+
+// In a layer that stands in the world it is what would stand there: far off and turned, as the camera moves on in the shutter, and
+// through the lens.
+TEST_P(Views, InALayerInTheWorldItIsWhatWouldStandThere) {
+  const Workers inner = alone(), outer = with_inset({{1, .5}, .6}), reference = with_inset({{1, .5}, .6, false});
+  using Maps = std::vector<scene::Affine2d>;
+  const Maps still{{1, 0, 0, 1, 0, 0}}, far{{.7, .1, -.1, .7, .3, -.2}}, near{{2.4, 0, 0, 2.4, -2, -1}}, on{{1, 0, 0, 1, -.3, 0}, {1.03, 0, 0, 1.03, 0, 0}, {1.06, 0, 0, 1.06, .3, 0}};
+  for (const auto& [seen, blur, within] : {std::tuple<Maps, float, int>{still, 0.f, 1}, {far, 0.f, 24}, {near, 0.f, 1}, {on, 0.f, 24}, {still, .4f, 3}, {on, .4f, 3}}) {
+    std::vector<Picture> themselves, shown;
+    ASSERT_NO_FATAL_FAILURE(draw({reference}, {}, [&](const Blur& b) { return std::vector{standing(described(reference, 0, b), seen, blur)}; }, themselves));
+    ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{standing(shows(described(outer, 0, b), described(inner, 0, b)), seen, blur)}; }, shown));
+    const std::string where = std::to_string(seen[0][0]) + ", " + std::to_string(seen.size()) + ", " + std::to_string(blur);
+    // Where it is read between its pixels a thin line is a little softer.
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), within), "") << where;
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, themselves[0].size() / 50), "") << where;
+  }
+}
+
+// On a surface that shines with it, seen straight on: across the whole frame its scene's own picture, and smaller what that is as
+// a picture of the size.
+TEST_P(Views, OnASurfaceItIsItsPicture) {
+  const Workers own = alone();
+  const auto bytes = own->scene->container().file;
+  const auto wall = [&](double scale) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.pkg->composition->background = std::make_unique<schema::Vec3>(0, 0, 0);
+    const U camera = p.camera();
+    constexpr double kAway = 7, kFov = .8;
+    p.base(camera, P::Translation, constant({0, 0, kAway}));
+    p.base(camera, P::VerticalFov, constant({kFov}));
+    schema::ViewT v;
+    v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+    v.size = std::make_unique<schema::Vec2>(kW, kH);
+    const U view = p.view(std::move(v));
+    p.base(view, P::SampleTime, constant({0}));
+    const double y = scale * kAway * std::tan(kFov / 2), x = y * kW / kH;
+    flatbuffers::FlatBufferBuilder fb;
+    const std::vector<double> places{-x, -y, 0, x, -y, 0, x, y, 0, -x, y, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 1, 1, 1, 1, 0, 0, 0};
+    const std::vector<std::uint32_t> at{0, 1, 2, 0, 2, 3};
+    fb.Finish(schema::CreateMeshDataDirect(fb, &places, &normals, &uvs, &at));
+    schema::MeshResourceT m;
+    m.data = std::make_unique<schema::ResourceRef>(p.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    const U n = p.mesh(0);
+    schema::SurfaceT& surface = *p.pkg->composition->nodes[n]->kind.AsSurface();
+    surface.source.Set(std::move(m));
+    p.base(n, P::BaseColor, constant({0, 0, 0}));
+    p.base(n, P::Emission, constant({1, 1, 1}));
+    auto map = std::make_unique<schema::SurfaceMapT>();
+    map->kind = schema::SurfaceMapKind::Emission;
+    map->paint = std::make_unique<schema::PaintUseT>();
+    map->paint->node = p.video_paint(view);
+    surface.maps.push_back(std::move(map));
+    return opened(p);
+  };
+  const Workers full = wall(1), part = wall(.5);
+  ASSERT_TRUE(full && part);
+  std::vector<Picture> itself, shown, half, small;
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
+  ASSERT_NO_FATAL_FAILURE(draw({full}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 2), "");
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
+  ASSERT_NO_FATAL_FAILURE(draw({part}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
+  Picture middle;
+  for (U y = kHigh / 4; y < 3 * kHigh / 4; ++y) {
+    const auto row = small.at(0).begin() + std::ptrdiff_t(y * kWide + kWide / 4) * 4;
+    middle.insert(middle.end(), row, row + kWide / 2 * 4);
+  }
+  EXPECT_EQ(apart(half.at(0), middle, 3), "");
+}
+
 TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
   constexpr std::array<double, 2> kAt{4, -2}, kHalf{2.4, 1.35};
   const auto scene = [&](bool view) {

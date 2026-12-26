@@ -25,10 +25,11 @@ using Affine = scene::Affine2d;
 constexpr double kNear = 1. / 512;
 double snapped(double v) { return std::fabs(v - std::round(v)) < kNear ? std::round(v) : v; }
 
-// Where one draw shows a view: by step, from the view's units (y down from its first corner) to pixels.
+// Where one draw shows a view: by step, from the view's units (y down from its first corner) to the frame's pixels.
 struct Seen {
   const scene::ViewUse* use = nullptr;
   std::map<std::size_t, Affine> at;
+  double wide = -1;  // Drawing::wide
 };
 
 }  // namespace
@@ -158,27 +159,52 @@ void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, con
 }
 }  // namespace
 
+// A drawing among which views may be shown, and by step of the shutter how it lies on the frame's pixels.
+struct Drawing {
+  std::shared_ptr<const scene::OverlayStep> step;
+  std::uint32_t of = 0;  // 0: the overlay, whose steps are one drawing that moves; else its own
+  std::vector<std::pair<std::size_t, std::optional<Affine>>> seen;  // nullopt: as the step itself says
+  double wide = -1;      // px: what the lens spreads a layer in the world by; else -1
+};
+std::vector<Drawing> drawings_of(const scene::FrameDescription& d, float unit, std::uint32_t width, std::uint32_t height) {
+  std::vector<Drawing> all;
+  for (std::size_t k = 0; k < d.overlay.size(); ++k) all.push_back({d.overlay[k], 0, {{k, std::nullopt}}});
+  all.push_back({d.finish ? d.finish->fixed : nullptr, 1, {{0, std::nullopt}}});  // what lies over the finish, one for the whole shutter
+  const auto aside = coverage2d::aside_of(*d.view, unit);
+  for (std::size_t l = 0; l < d.world.size(); ++l) {
+    const scene::SeenLayer& layer = d.world[l];
+    Drawing& own = all.emplace_back(Drawing{layer.content, std::uint32_t(2 + l), {}, double(layer.blur) * unit});
+    for (std::size_t k = 0; k < layer.seen.size(); ++k)
+      own.seen.emplace_back(k, scene::composed_affine({unit, 0, 0, -unit, .5 * width + aside[0], .5 * height + aside[1]}, layer.seen[k].transform));
+  }
+  return all;
+}
+
 static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription> frame, std::uint32_t width, std::uint32_t height) {
   PlacedViews out{std::move(frame), {}, {}};
   const scene::FrameDescription& d = *out.frame;
-  std::vector<std::shared_ptr<const scene::OverlayStep>> steps = d.overlay;
-  const std::size_t in_frame = steps.size();
-  if (d.finish && d.finish->fixed) steps.push_back(d.finish->fixed);  // what lies over the finish, one for the whole shutter
-  if (std::ranges::none_of(steps, [](const auto& s) { return graph::shows_views(*s); })) return out;
   const float unit = float(width) / d.view->frame_size[0];
-  // One and the same showing at every step: the nth of the step that shows that view; of what lies over the finish, another.
-  using Name = std::tuple<ir::Hash, std::size_t, bool>;
+  std::vector<Drawing> drawings = drawings_of(d, unit, width, height);
+  for (Drawing& g : drawings)
+    if (g.step && !graph::shows_views(*g.step)) g.step = nullptr;
+  if (std::ranges::none_of(drawings, [](const Drawing& g) { return g.step != nullptr; })) return out;
+  // One and the same showing at every step: the nth of the drawing that shows that view.
+  using Name = std::tuple<ir::Hash, std::size_t, std::uint32_t>;
   std::map<Name, Seen> all;
-  const auto each = [&](std::size_t step, const auto& f) {
+  const auto each = [&](const Drawing& g, const auto& f) {
     std::map<ir::Hash, std::size_t> nth;
-    for (const scene::Draw2* draw : steps[step]->draws)
-      if (draw->picture && draw->picture->view) f(*draw, Name{draw->picture->image, nth[draw->picture->image]++, step == in_frame});
+    for (const scene::Draw2* draw : g.step->draws)
+      if (draw->picture && draw->picture->view) f(*draw, Name{draw->picture->image, nth[draw->picture->image]++, g.of});
   };
-  for (std::size_t k = 0; k < steps.size(); ++k)
-    each(k, [&](const scene::Draw2& draw, const auto& name) {
+  for (const Drawing& g : drawings)
+    if (g.step) each(g, [&](const scene::Draw2& draw, const auto& name) {
       Seen& s = all[name];
-      s.use = draw.picture->view.get();
-      s.at[k] = scene::composed_affine(coverage2d::to_pixels(draw, steps[k]->header, unit, int(width), int(height), coverage2d::aside_of(*d.view, unit)), draw.picture->place);
+      s.use = draw.picture->view.get(), s.wide = g.wide;
+      for (const auto& [k, map] : g.seen) {
+        const Affine to = map ? scene::composed_affine(*map, {draw.transform[0], draw.transform[1], draw.transform[2], draw.transform[3], draw.transform[4], draw.transform[5]})
+                              : coverage2d::to_pixels(draw, g.step->header, unit, int(width), int(height), coverage2d::aside_of(*d.view, unit));
+        s.at[k] = scene::composed_affine(to, draw.picture->place);
+      }
     });
   std::map<Name, std::array<double, 4>> drawn;  // scale, then where the drawn part's corner lies in the view, in its pixels; its index
   for (const auto& [name, s] : all) {
@@ -189,15 +215,22 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     // On the frame's grid, where it stands so.
     const double x0 = snapped(middle[4]), y0 = snapped(middle[5]);
     double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;  // of the frame, in the view's pixels
+    double least = INFINITY;  // the area of a unit where it is seen smallest
     for (const auto& [step, m] : s.at) {
       const double det = m[0] * m[3] - m[1] * m[2];
       if (!(std::fabs(det) > 0)) continue;
+      least = std::min(least, std::fabs(det));
       for (const double px : {0., double(width)})
         for (const double py : {0., double(height)}) {
           const double x = px - m[4], y = py - m[5];
           const double u = scale * (m[3] * x - m[2] * y) / det, v = scale * (m[0] * y - m[1] * x) / det;
           left = std::min(left, u), right = std::max(right, u), top = std::min(top, v), bottom = std::max(bottom, v);
         }
+    }
+    if (s.wide >= 0) {  // the lens spreads it, and between its three places it goes a little past them
+      const double per = scale / std::sqrt(least), more = per * (.5 * s.wide + 3);
+      const double x = more + .25 * std::max(0., right - left - per * width), y = more + .25 * std::max(0., bottom - top - per * height);
+      left -= x, right += x, top -= y, bottom += y;
     }
     // Another scene's glow comes from beyond the part that is seen, and its effects go by their place in the picture: so all of it
     // is drawn, unless it is shown so large that it would be many frames' work.
@@ -222,33 +255,23 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     out.shown.push_back({whole ? s.use->frame : part_of(*s.use->frame, {own.middle[0] + at[0], own.middle[1] + at[1]}, size), std::uint32_t(c - a), std::uint32_t(e - b)});
   }
   auto placed = std::make_shared<scene::FrameDescription>(d);
-  for (std::size_t k = 0; k < steps.size(); ++k) {
-    if (!graph::shows_views(*steps[k])) continue;
+  for (const Drawing& g : drawings) {
+    if (!g.step) continue;
     struct Own {
       std::vector<const scene::Draw2*> list;
       std::vector<std::unique_ptr<scene::Draw2>> made;
       std::shared_ptr<const scene::OverlayStep> of;
     };
     auto own = std::make_shared<Own>();
-    own->of = steps[k], own->list.assign(steps[k]->draws.begin(), steps[k]->draws.end());
+    own->of = g.step, own->list.assign(g.step->draws.begin(), g.step->draws.end());
     std::map<const scene::Draw2*, const scene::Draw2*> now;
-    each(k, [&](const scene::Draw2& draw, const auto& name) {
+    each(g, [&](const scene::Draw2& draw, const auto& name) {
       auto view = std::make_shared<scene::ViewUse>(*draw.picture->view);
       if (const auto it = drawn.find(name); it != drawn.end()) {
         const auto [scale, a, b, index] = it->second;
         const auto& shown = out.shown[std::size_t(index)];
-        const Affine m = all.at(name).at.at(k);
-        const double det = m[0] * m[3] - m[1] * m[2];
-        view->index = std::uint32_t(index);
-        if (std::fabs(det) > 0) {
-          view->width = shown.width, view->height = shown.height;
-          std::array<double, 4> turn{scale * m[3] / det, -scale * m[1] / det, -scale * m[2] / det, scale * m[0] / det};
-          for (double& t : turn) t = std::fabs(t - std::round(t)) < 1e-6 ? std::round(t) : t;
-          for (std::size_t i = 0; i < 4; ++i) view->turn[i] = float(turn[i]);
-          // The middle of pixel 0, to where the picture's pixels have theirs at whole numbers.
-          const double x = .5 - m[4], y = .5 - m[5];
-          view->from = {float(snapped(turn[0] * x + turn[2] * y - a - .5)), float(snapped(turn[1] * x + turn[3] * y - b - .5))};
-        }
+        view->index = std::uint32_t(index), view->width = shown.width, view->height = shown.height;
+        view->scale = scale, view->corner = {a, b};
       }
       auto use = std::make_shared<scene::PictureUse>(*draw.picture);
       use->view = std::move(view);
@@ -258,12 +281,12 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     });
     for (const scene::Draw2*& p : own->list)
       if (const auto it = now.find(p); it != now.end()) p = it->second;
-    auto step = std::make_shared<scene::OverlayStep>(*steps[k]);
+    auto step = std::make_shared<scene::OverlayStep>(*g.step);
     step->draws = own->list;
     step->blocks.push_back(std::move(own));
-    if (k < in_frame) {
-      placed->overlay[k] = std::move(step);
-    } else {
+    if (g.of == 0) placed->overlay[g.seen[0].first] = std::move(step);
+    else if (g.of > 1) placed->world[g.of - 2].content = std::move(step);
+    else {
       auto finish = std::make_shared<scene::Finish>(*d.finish);
       finish->fixed = std::move(step);
       placed->finish = std::move(finish);
