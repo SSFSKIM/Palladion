@@ -116,7 +116,9 @@ def test_a_ground_without_a_drawing_and_a_ceiling() -> None:
     ground, boy, lamp = P.Ground(below=1.6), card(.5, 1.4), card(.4, .4)
     boy.stand_on(ground, at=(3, 12))
     lamp.lay_flat(above=3, near=5)
-    r = Record(scene(boy, lamp))
+    s = scene(boy, lamp)
+    s.play(boy.animate.stand_on(ground, at=(1, 15)))
+    r = Record(s)
     assert r.place(boy, (0, -.7)) == pytest.approx((3, -1.6, 12))
     assert r.place(lamp, (.1, .2)) == pytest.approx((.1, 3, 5.4))
 
