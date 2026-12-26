@@ -372,7 +372,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   r.shadows[3] = v[kExposure];
   std::copy_n(v + kLights, 3, r.lights);
   r.lights[3] = v[kHalation];
-  if (const U look = n.params[kLook].u; s.spreads && look) {
+  if (const U look = n.params[kLook].u; s.glows() && look) {
     r.flags |= kShoulder;
     r.shows = v[kPeak];
     std::memcpy(r.shoulder_at, design_shoulder(look, r.shows).data(), sizeof r.shoulder_at);
@@ -656,7 +656,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
       v[kExposure] = f.exposure;
       v[kBloom] = f.bloom, v[kLevel] = f.bloom_from, v[kHalation] = f.halation;
       v[kContrast] = f.contrast, v[kPivot] = f.pivot, v[kSaturation] = f.saturation;
-      if ((f.contrast > 1 || (spreads && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
+      if ((f.contrast > 1 || ((spreads || veils) && frame.look)) && frame.output != ir::OutputTransform::Srgb) v[kPeak] = output_block(frame.output)[9];
       std::ranges::copy(f.shadows, v.begin() + kShadows);
       std::ranges::copy(f.lights, v.begin() + kLights);
     }
