@@ -159,3 +159,26 @@ def _walked(s: Scene) -> list:
         out.append(node := stack.pop())
         stack.extend(reversed(node.children))
     return out
+
+
+def test_a_sheet_and_its_blurs_belong_to_the_copy_not_the_original() -> None:
+    s = Scene(fps=10)
+    boards = N.Form([N.FormPiece("plane", (0, 1))], [(0, 0, 1, 3), (0, 0, .1, 0)])
+    pane = N.Form([N.FormPiece("plane", (0, 1))], [(0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1), (1, .1, .2, 0)])
+    bulb, body, form = N.FormLamp(), _box(), N.Form([N.FormPiece("capsule", (0, 0))], [(0., 0., 0., 1.)])
+    blurs = [N.SoftPicture(body, tinted=True) for _ in range(3)]
+    for i, b in enumerate(blurs):
+        b.blur_sigma = (.1 * 2**i,) * 2
+    paint = N.FormPaint(form, N.FormLight(bulb, N.StopList(N.GradientStop(), N.GradientStop())), stands=boards,
+                        casters=[N.FormCaster(body, picture=blurs[0], lamp=bulb, stands=pane, softer=tuple(blurs[1:]), shadow=True)])
+    room = N.Group(boards, pane, bulb, body, form, *blurs, paint)
+    s.add(room, copy := room.copy())
+    got = nodes_of(s)
+    names = {id(n): i for i, n in enumerate(_walked(s))}
+    for a, b, _, _, _, _, second, third, p in (room.children, copy.children):
+        written = kind_of(got[names[id(p)]], fb.FormPaint)
+        c = written.Casters(0)
+        assert written.Stands() == names[id(a)]
+        assert c.Stands() == names[id(b)] and c.Shadow()
+        assert [c.Softer(i) for i in range(c.SofterLength())] == [names[id(second)], names[id(third)]]
+        assert all(n in p.named() for n in (a, b, second, third))
