@@ -103,6 +103,7 @@ ir::OutputTransform output_name(const W::RenderSettings* s);  // JobError for a 
 bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 std::uint32_t light_samples(const W::RenderSettings* s);  // 0: without all the light
+bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {

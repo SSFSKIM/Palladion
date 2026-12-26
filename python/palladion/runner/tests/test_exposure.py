@@ -104,7 +104,7 @@ def answered(capsys, thing: str = "", **reply) -> tuple[bool, str, dict]:
         return bytes(b.Output()), .01
 
     r = SimpleNamespace(report={"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}]}, package_hash="ab", _job=job,
-                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", moving_places="", shutter=(180, 0)), *a, **k),
+                        _settings=lambda *a, **k: runner.Runner._settings(SimpleNamespace(look="", moving_places="", light="", shutter=(180, 0)), *a, **k),
                         _record=lambda job, dt, oc, extra: asked.update(extra))
     ok = exposure.measure(r, "x.pldn", "preview", (0, 0), Fraction(3, 2), thing, [4, 9] if thing else [])
     return ok, capsys.readouterr().err, asked
