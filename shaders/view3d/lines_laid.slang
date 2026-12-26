@@ -16,16 +16,22 @@ struct LineSpot {
     float away;    // its distance along the view
     float z;       // the raster's depth
 };
-// `more` as fsLine leaves it, each times the area; nothing where that is 0.
+// `l` and `m` as fsLine leaves them, `m` each times the area.
+LineSpot lineSpot(float4 l, float4 m) {
+    LineSpot o;
+    o.z = 0.0;
+    o.light = min(l.rgb, 65504.0), o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
+    o.high = clamp(m.x / m.a, 1.0, 2.0), o.much = max(m.y / m.a, 1e-3);
+    o.away = max(m.z / m.a, 1e-6);
+    return o;
+}
+// Of a view's; false where there is nothing.
 bool lineSpot(LinesSeen* seen, uint which, int2 p, out LineSpot o) {
     o = (LineSpot)0;
     if ((seen->pictures >> which & 1u) == 0u) return false;
     const float4 m = seen->more[which].Load(int3(p, 0));
     if (m.a <= 0.0) return false;
-    const float4 l = seen->light[which].Load(int3(p, 0));
-    o.light = min(l.rgb, 65504.0), o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
-    o.high = clamp(m.x / m.a, 1.0, 2.0), o.much = max(m.y / m.a, 1e-3);
-    o.away = max(m.z / m.a, 1e-6);
+    o = lineSpot(seen->light[which].Load(int3(p, 0)), m);
     return true;
 }
 // A place's light s with its C: how much of it the picture lacks, by x / (1 + x) for the look, which is not known here.

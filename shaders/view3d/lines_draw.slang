@@ -215,6 +215,9 @@ void inAll(Box b, float d, float v, float a, float va, float len, float r, uint 
 }
 struct Cover {
     float c;          // how much of the pixel and of the time of its step
+#ifdef THREADS
+    float4 parts;     // the same of each of LINE_PARTS parts of that time
+#endif
     float area, high; // inAll()'s
     float much;       // how much of it is in this step, of what each would have if all had the same
     float s;          // where along the piece
@@ -255,7 +258,13 @@ Cover covers(Piece i, float2 x) {
     if (e0 + R < 0.0) t0 = max(t0, (-R - e0) / (e1 - e0));
     else if (e1 + R < 0.0) t1 = min(t1, (-R - e0) / (e1 - e0));
     if (t1 <= t0) return o;
-    const float tm = 0.5 * (t0 + t1), am = lerp(a0, a1, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (t1 - t0));
+    // From when to when it is about the pixel: it may come from far off.
+    float p0 = t0, p1 = t1;
+    if (abs(d1 - d0) > 1e-3) {
+        const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
+        p0 = clamp(min(q0, q1), t0, t1), p1 = clamp(max(q0, q1), t0, t1);
+    }
+    const float tm = 0.5 * (p0 + p1), am = lerp(a0, a1, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (p1 - p0));
     const uint kind = len < 1.0 ? 1u : i.flags >> LINE_CAP & 3u;  // a point is round
     float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
     float past = am < 0.0 ? am : max(am - len, 0.0), left = 1.0, round = 1.0;  // which way, too
@@ -274,7 +283,7 @@ Cover covers(Piece i, float2 x) {
     // Of a thin round end the line is thinner there and the pixel has less along it, both together as much (a third and two
     // thirds are nearest to a round end); a wide one that hardly moves is a disc past the line's end.
     if (left < 1.0) {
-        wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (t1 - t0)));
+        wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (p1 - p0)));
         const float third = pow(max(left, 0.0), 1.0 / 3.0), full = past != 0.0 ? 0.0 : wide;
         w *= lerp(1.0, lerp(third, 1.0, full), round), share *= lerp(1.0, lerp(third * third, 1.0, full), round);
         wide *= round;
@@ -285,6 +294,19 @@ Cover covers(Piece i, float2 x) {
             disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
         }
     }
+#ifdef THREADS
+    if (t0 <= 0.0 && t1 >= 1.0 && max(abs(d1 - d0), abs(dm - 0.5 * (d0 + d1))) < 0.25) o.parts = float4(swept(b, d0, d1, 0.5 * w));
+    else
+        [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) {  // each on one side of the middle
+            const float from = max(t0, 0.25 * float(q)), to = min(t1, 0.25 * float(q + 1u));
+            if (to <= from) continue;
+            const float da = q < 2u ? lerp(d0, dm, 2.0 * from) : lerp(dm, d1, 2.0 * from - 1.0), db = q < 2u ? lerp(d0, dm, 2.0 * to) : lerp(dm, d1, 2.0 * to - 1.0);
+            o.parts[q] = swept(b, da, db, 0.5 * w) * 4.0 * (to - from);
+        }
+    if (disc >= 0.0) o.parts = lerp(share * o.parts, disc * saturate(4.0 * (min(float4(t1), float4(0.25, 0.5, 0.75, 1.0)) - max(float4(t0), float4(0.0, 0.25, 0.5, 0.75)))), wide);
+    else o.parts *= share;
+    o.c = dot(o.parts, float4(0.25));
+#else
     if (abs(dm - 0.5 * (d0 + d1)) <= 0.06) {
         const float da = lerp(d0, d1, t0), db = lerp(d0, d1, t1);
         o.c = swept(b, da, db, 0.5 * w) * (t1 - t0);
@@ -295,9 +317,13 @@ Cover covers(Piece i, float2 x) {
     }
     o.c *= share;
     if (disc >= 0.0) o.c = lerp(o.c, disc * (t1 - t0), wide);
+#endif
     o.thin = hw / r;
     const float thin = o.thin * (len < 1.0 ? lerp(o.thin, 1.0, len) : 1.0);  // a point is small both ways
     o.c *= thin;
+#ifdef THREADS
+    o.parts *= thin;
+#endif
     o.much = o.high = 1.0;
     if (thin > 0.0) {
         float both;
@@ -306,11 +332,6 @@ Cover covers(Piece i, float2 x) {
     }
     // What a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places.
     if (g.shown != 0u) o.area *= thin;
-    float p0 = t0, p1 = t1;
-    if (abs(d1 - d0) > 1e-3) {
-        const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
-        p0 = clamp(min(q0, q1), t0, t1), p1 = clamp(max(q0, q1), t0, t1);
-    }
     o.during = float2(p0, p1), o.when = 0.5 * (p0 + p1), o.off = lerp(d0, d1, o.when);
     o.s = saturate(lerp(s0, s1, o.when) / max(i.more.x, 1e-3));
     o.goes = abs(d1 - d0), o.slides = (s1 - s0) / max(i.more.x, 1e-3);
@@ -349,8 +370,13 @@ Sight sight(Piece i, Cover k, float2 x, float z);
 #endif
 float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
 struct Out {
+#ifdef THREADS
+    float4 light0 : SV_Target0, light1 : SV_Target1, light2 : SV_Target2, light3 : SV_Target3;  // in each part of the time what it sends, and how much it covers
+    float4 more : SV_Target4;
+#else
     float4 light : SV_Target0;  // what it sends, and how much it covers
     float4 more : SV_Target1;   // Cover's `high` and `much`, or Sight's `part`, and the distance, each times the last, the area
+#endif
 };
 [shader("fragment")]
 Out fsLine(Piece i) {
@@ -382,7 +408,13 @@ Out fsLine(Piece i) {
     }
 #endif
     Out o;
+#ifdef THREADS
+    const float4 each = saturate(k.parts) * c.a * seen;
+    o.light0 = float4(min(c.rgb * each.x, 65024.0), hides ? each.x : 0.0), o.light1 = float4(min(c.rgb * each.y, 65024.0), hides ? each.y : 0.0);
+    o.light2 = float4(min(c.rgb * each.z, 65024.0), hides ? each.z : 0.0), o.light3 = float4(min(c.rgb * each.w, 65024.0), hides ? each.w : 0.0);
+#else
     o.light = float4(min(c.rgb * a, 65024.0), hides ? a : 0.0);
+#endif
     // The opacity of one that covers is a share of the picture, as a surface's is; of one that only adds it is a share of its light.
     const float area = saturate(k.area) * seen * (hides ? c.a : 1.0);
     // Before what it touches, by half of its width and what a half can't tell.

@@ -102,8 +102,8 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> sharpS;
 };
 #endif
-#ifdef THREADS
 #include "../view3d/lines.h.slang"
+#ifdef THREADS
 #include "../view3d/moves.slang"
 struct LookupPush {  // cpp's lines_step.h
     float* tables;
@@ -183,11 +183,20 @@ void csOverlays() {
 // laid last. Only a frame that has some asks (LINED).
 static const uint LINED = 128u;
 struct LinedRef {
-    LinesSeen of;  // first; its `pad`: not 0 where lines of sight are parallel
-    uint2 pad;
+    DescriptorHandle<Texture2D<float4>> light[2 * LINE_PARTS], more[2];  // lines_draw.slang's, with THREADS: of the lines that are light, and of those that are shown as they are
+    uint pictures, parallel;  // a bit for each that there is; and whether lines of sight are parallel
     DescriptorHandle<Texture2DMS<float>> depth;  // of the first view's samples, while the picture is made
-    uint2 pad2;
 };
+bool lineSpot(LinedRef* seen, uint which, int2 p, out LineSpot o) {
+    o = (LineSpot)0;
+    if ((seen->pictures >> which & 1u) == 0u) return false;
+    const float4 m = seen->more[which].Load(int3(p, 0));
+    if (m.a <= 0.0) return false;
+    float4 l = float4(0);
+    [ForceUnroll] for (uint q = 0; q < LINE_PARTS; ++q) l += seen->light[LINE_PARTS * which + q].Load(int3(p, 0)) / float(LINE_PARTS);
+    o = lineSpot(l, m);
+    return true;
+}
 
 // The frame's cards that are read as pictures; only a frame that has some asks (kOverCards, and the kernels for them).
 struct CardsRef {
@@ -1016,7 +1025,7 @@ float linesOver(inout Parts p, float m, uint2 xy, uint place) {
     LinedRef* ref = linedRef();
     const int2 on = int2(xy - g.p->margin);
     LineSpot light, drawn;
-    const bool any = lineSpot((LinesSeen*)ref, 0u, on, light), other = lineSpot((LinesSeen*)ref, 1u, on, drawn);
+    const bool any = lineSpot(ref, 0u, on, light), other = lineSpot(ref, 1u, on, drawn);
     if (!any && !other) return 1.0;
     const uint far = any && (!other || light.away >= drawn.away) ? 0u : 1u;
     float3 O = p.ow.xyz / m, S = p.s.xyz / m;
@@ -1028,7 +1037,7 @@ float linesOver(inout Parts p, float m, uint2 xy, uint place) {
         if (l.area <= 0.0) continue;
         if (place < kAllPlaces) {
             // Those that see it have between them all that the pixel has (view3d/lines_over.slang's lineSamples).
-            const float z = ref->of.pad == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
+            const float z = ref->parallel == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
             uint those = 0u;
 #ifndef GIVEN
             [ForceUnroll] for (uint s = 0; s < 4u; ++s) those |= loadMS(ref->depth, int2(xy), int(s)) <= z ? 1u << s : 0u;

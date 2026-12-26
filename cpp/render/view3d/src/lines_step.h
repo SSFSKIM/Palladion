@@ -20,9 +20,10 @@ namespace palladion::render::view3d::lines_step {
 using shutter_step::Address;
 using shutter_step::U;
 
-/// The pictures of the lines that are light and of those that are shown as they are, two targets each; and in a node whose views are given,
-/// how the draws move in them.
-enum Slot : U { Light, LightMore, Shown, ShownMore, kSlots, Motions = kSlots, kGivenSlots = Motions + shutter_step::kViews };
+/// The pictures of the lines that are light and of those that are shown as they are: one for each quarter of the shutter, and one for all of
+/// it (lines.h.slang's LINE_PARTS); and in a node whose views are given, how the draws move in them.
+inline constexpr U kParts = 4;
+enum Slot : U { Light, LightMore = Light + kParts, Shown, ShownMore = Shown + kParts, kSlots, Motions = kSlots, kGivenSlots = Motions + shutter_step::kViews };
 enum Which : U { DrawLight, DrawShown, Refs, kPasses };
 constexpr const char* kNames[] = {"lines.light", "lines.shown", "lines.refs"};
 /// Which of the surfaces' products is the lines'; none where the frame has none.
@@ -48,7 +49,7 @@ void upload(const graph::CpuContext&, U first);
 /// `pipeline`: for a drawing pass one of pipelines(), for the other csOverlays.
 void record(graph::RecordContext&, Which, const Where&, gpu::Pipeline* pipeline, U flags);
 
-inline constexpr Address kRefBytes = 64;  // shutter.slang's LinedRef, after its CardsRef
+inline constexpr Address kRefBytes = 96;  // shutter.slang's LinedRef, after its CardsRef
 inline constexpr U kLined = 128, kCarded = 256;  // flags
 /// One for each of `modules`, by the lights of the views.
 std::vector<gpu::RenderPipelineDesc> pipelines(std::span<const std::shared_ptr<const gpu::ShaderModule>> modules);

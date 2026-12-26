@@ -35,8 +35,8 @@ std::optional<U> product_of(const NodeShape& n, U port) {
 }
 
 void add_slots(Fragment& f, bool given) {
-  for (const char* role : {"lines.light", "lines.light.shares", "lines.shown", "lines.shown.shares"})
-    f.slots.push_back({role, gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled});
+  for (U s = 0; s < kSlots; ++s)
+    f.slots.push_back({s < LightMore ? "lines.light" : s == LightMore ? "lines.light.shares" : s < ShownMore ? "lines.shown" : "lines.shown.shares", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled});
   for (U v = 0; given && v < kViews; ++v) f.slots.push_back({"lines.motions", gpu::SlotKind::Bytes, gpu::Memory::Stream});
 }
 
@@ -47,12 +47,13 @@ PassTemplate pass(Which which, const Where& at, std::vector<UseTemplate> reads) 
     PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {{at.refs, ReadWrite, gpu::kStageCompute}}, {}, {}};
     for (U s = 0; s < kSlots; ++s) p.uses.push_back({own(s), Read, gpu::kStageCompute});
     if (at.depths) p.uses.push_back({(*at.depths)[0], Read, gpu::kStageCompute});
-    p.cost = Cost{fixed, {}, {}, 4};
+    p.cost = Cost{fixed, {}, {}, kRefBytes / kOverlayRef};
     return p;
   }
   PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None, {}, {}, {}};
   const U first = which == DrawShown ? Shown : Light;
-  p.uses = {{own(first), Write, gpu::kStageColorTarget}, {own(first + 1), Write, gpu::kStageColorTarget}, {at.lines, Read, gpu::kStageVertex | gpu::kStageFragment}};
+  for (U k = 0; k <= kParts; ++k) p.uses.push_back({own(first + k), Write, gpu::kStageColorTarget});
+  p.uses.push_back({at.lines, Read, gpu::kStageVertex | gpu::kStageFragment});
   const auto read = [&](SlotRef s) {
     if (std::ranges::none_of(p.uses, [&](const UseTemplate& u) { return u.slot == s; })) p.uses.push_back({s, Read, gpu::kStageFragment});
   };
@@ -97,18 +98,22 @@ void record(RecordContext& c, Which which, const Where& at, gpu::Pipeline* pipel
     auto* e = c.open();
     if (!e) return;
     const Address to = c.address(*e, at.refs) + (kViews + 1) * (at.depths ? 112 : kGivenRef) + kRefsEnd + (1 + 2 * (kViews + 1)) * kOverlayRef;
+    std::vector<Address> words;
+    for (const U first : {U(Light), U(Shown)})
+      for (U k = 0; k < kParts; ++k) words.push_back(c.handle(*e, own(first + k)));
     const Address parallel = all.head.perspective ? 0 : 1;
-    const Address words[4][2] = {{c.handle(*e, own(Light)), c.handle(*e, own(Shown))}, {c.handle(*e, own(LightMore)), c.handle(*e, own(ShownMore))},
-                                 {Address(all.light) | Address(all.shown) << 1 | parallel << 32, 0}, {at.depths ? c.handle(*e, (*at.depths)[0]) : 0, 0}};
-    for (U k = 0; k < 4; ++k) {
-      const OverlayPush p{to + k * kOverlayRef, words[k][0], words[k][1]};
+    words.insert(words.end(), {c.handle(*e, own(LightMore)), c.handle(*e, own(ShownMore)), Address(all.light) | Address(all.shown) << 1 | parallel << 32,
+                               at.depths ? c.handle(*e, (*at.depths)[0]) : 0});
+    for (U k = 0; 2 * k < words.size(); ++k) {
+      const OverlayPush p{to + k * kOverlayRef, words[2 * k], words[2 * k + 1]};
       e->dispatch(pipeline, &p, sizeof p, 1);
     }
     e->end();
     return;
   }
   const bool shown = which == DrawShown;
-  const gpu::Attachment targets[] = {{.use = 0}, {.use = 1}};
+  const gpu::Attachment targets[] = {{.use = 0}, {.use = 1}, {.use = 2}, {.use = 3}, {.use = 4}};
+  static_assert(std::size(targets) == kParts + 1);
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
   if (there(all, shown)) {
@@ -131,7 +136,7 @@ std::vector<gpu::RenderPipelineDesc> pipelines(std::span<const std::shared_ptr<c
   for (const auto& module : modules) {
     auto line = raster_step::pipeline("shutter.lines");
     line.module = module, line.vertex = "vsLine", line.fragment = "fsLine", line.samples = 1, line.depth = gpu::Format::Undefined;
-    line.colors = {2, {gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
+    line.colors = {kParts + 1, {gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
     out.push_back(line);
   }
   return out;

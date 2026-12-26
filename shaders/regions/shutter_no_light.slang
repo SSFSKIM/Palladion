@@ -207,7 +207,7 @@ bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, 
 // What lines lie over (shutter.slang), of which none is light.
 float3 linesOver(float3 shown, uint2 xy) {
     LineSpot l;
-    if (!lined() || !lineSpot((LinesSeen*)linedRef(), 1u, int2(xy - g.p->margin), l)) return shown;
+    if (!lined() || !lineSpot(linedRef(), 1u, int2(xy - g.p->margin), l)) return shown;
     return l.light + (1.0 - saturate(l.light - l.cover)) * (1.0 - min(l.cover * l.much, 1.0)) * shown;
 }
 float3 closeShown(float3 shown, OverlayRec ov) { return ov.a == 1.0 ? srgbDecode(ov.o) : underOverlay(shown, ov); }

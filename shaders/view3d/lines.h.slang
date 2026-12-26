@@ -60,6 +60,9 @@ struct LineSlid {
 };
 static const uint LINE_ROUND = 1u << 31;
 static const float kEndless = 65536.0;
+// Where one picture has the whole shutter, so many targets have the light and the cover of a part of it each: two lines that pass a pixel one
+// after the other do not hide one another, and those that lie there together do.
+static const uint LINE_PARTS = 4u;
 
 LineCamera* lineCameras(LinesHead* h) { return (LineCamera*)((uint*)h + h->camerasAt); }
 LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }

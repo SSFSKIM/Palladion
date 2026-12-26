@@ -100,11 +100,18 @@ U shutter_steps() {
   return steps ? number(steps) : 1;
 }
 
+// As a film draws its 3D: where that moves, looked up in two views of it. Else each step is drawn.
+bool views() {
+  const char* two = std::getenv("PLD_TWO_VIEWS");
+  return two && number(two);
+}
+
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
                         bool passes, bool finish, const source::SceneWorkers& workers) {
   source::Parts parts;
   parts.overlay = overlay;
   parts.rows = workers.brought.rows;
+  if (views()) parts.two_views = parts.lit = parts.cards = true;
   if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r), view3d::register_glow_light(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
@@ -160,7 +167,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
+        graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views()}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n));
     job.spec.streams.push_back({packaged->positions(), 0});
     if (measured) drawn = packaged->positions();
@@ -293,7 +300,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
           workers, std::move(frames), base.registry, base.preset, engine.residents(),
-          graph::TodayRoots{{surface}, false, false}, source::ViewBounds::Whole, positions,
+          graph::TodayRoots{{surface}, false, false, views()}, source::ViewBounds::Whole, positions,
           keys.empty() ? keys : keys.subspan(first, n));
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
