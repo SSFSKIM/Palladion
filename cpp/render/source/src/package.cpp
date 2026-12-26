@@ -151,9 +151,16 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards);
   if (!two || later.has_errors()) return nullptr;
+  const bool pictures = (keeps(blur) || blur.cards) && two->scene3 && !two->scene3->cards.empty();  // among which the views are still two
+  if (two->scene3 && scene::light_steps(*two->scene3) != 1) {  // two views are lit as at one step, and one view by the light's mean
+    if (!blur.middle || pictures) return nullptr;
+    if (scene::moving_steps(*two) == 1) {
+      if (!blur.still_too || !has_3d(*two)) return nullptr;  // engine.view3d has it at every step, or the mean of all
+      two = scene::under_mean_light(*two);
+    }
+  }
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
-  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
@@ -186,7 +193,6 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  const bool pictures = (keeps(blur) || blur.cards) && !two->scene3->cards.empty();  // among which the views are still two
   if (copied) {
     if (pictures) return nullptr;
     const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);

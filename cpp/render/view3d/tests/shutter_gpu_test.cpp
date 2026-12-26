@@ -35,7 +35,7 @@ struct Drawer {
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
-    const bool one = two_views && middle && s.steps == 8 && !s.dims;
+    const bool one = two_views && middle && s.steps == 8 && !(s.dims && s.way == 0);
     if (one && wide && behind) ask.behind = 0.f;
     if (two_views && two_moments && s.steps == 8) {
       Shutter two = s;
@@ -47,10 +47,10 @@ struct Drawer {
       if (one) described = scene::with_middle(*described);
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, described, meshes, store, ask, f));
       if (wide) {
-        ASSERT_EQ(f.ran().contains(std::string("shutter.given") + (one ? ".middle" : "") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(std::string("shutter.given") + (one ? ".middle" : "") + (s.shapes || s.covered_shape ? "" : ".rigid")), two_views && !(s.dims && s.way == 0));
       } else {
         const std::string member = one ? kShutterMiddle : "shutter.lookup";
-        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !s.dims);
+        ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? member : member + ".opaque"), two_views && !(s.dims && s.way == 0));
       }
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
@@ -193,6 +193,25 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
     EXPECT_LT(ours, allowed(s, one()) * steps);
     EXPECT_GT(steps, .25);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One view is lit by the mean of the light that changes meanwhile, and what moves under it is as near a long exposure as before.
+TEST_P(ShutterGpu, OneViewHasTheMeanOfALightThatDims) {
+  if (!one()) GTEST_SKIP() << "two views are lit as at one step";
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const Shutter s{.dims = true};
+  Shutter many = s;
+  many.steps = 64;
+  const auto exposure = draw(many);
+  const double ours = rms(draw(s, true), exposure), steps = rms(draw(s), exposure);
+  std::printf("[shutter] a light that dims: rms from 64 steps: one view %.3f, eight steps %.3f\n", ours, steps);
+  EXPECT_LT(ours, allowed(s, true) * steps);
+  EXPECT_GT(steps, .25);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

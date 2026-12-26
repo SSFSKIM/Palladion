@@ -90,12 +90,16 @@ class EyeBetween {
 
 /// The frame with a third 3D step between its two, in the middle of the shutter, for one view there: each draw's and each
 /// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
-/// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
+/// overlay is as it was. Light that changes is its mean at all three, right for all that a surface sends while a lamp dims evenly, and
+/// a lamp that moves is at each where it is then.
 /// Where the rows of a table say what is copied in it, `three` is the same frame at all three (eval::Shutter::middle), whose
 /// rows it takes; null where they aren't of the same draws.
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two, const FrameDescription* three = nullptr);
 /// The same record of a frame that holds still, for who draws one from such a view as well: its camera at three steps that are
 /// all alike, and its things at one.
 std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& one);
+/// A frame of two moments in which nothing but the light changes, as one that holds still under their mean light, each lamp where it is
+/// in the middle.
+std::shared_ptr<const FrameDescription> under_mean_light(const FrameDescription& two);
 
 }  // namespace palladion::scene

@@ -307,5 +307,46 @@ TEST(Between, AMiddleOfWhatHoldsStillMovesNothing) {
   EXPECT_THROW(middle_of_still(*three), std::invalid_argument);
 }
 
+TEST(Between, AMiddleIsUnderTheMeanLight) {
+  const auto under = [](bool moves) {
+    DescriptionBuilder b;
+    View v;
+    v.steps = {CameraStep{.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, .vertical_fov = .5f, .near = 1, .far = 100}};
+    b.view(v);
+    const Mat4 here{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Mat4 there = here;
+    there[12] = 2;
+    Draw3 d;
+    d.mesh.bytes[0] = 1, d.model = {here};
+    if (moves) d.model.push_back(there);
+    b.draw3(d);
+    Lamp sun, panel, late;
+    sun.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 6}, {{0, 0, 1}, {}, {1, .5f, 0}, 2}}, {0, 1}};
+    panel.kind = late.kind = schema::LightKind::Rectangle;
+    panel.value = {{{{}, here, {1, 1, 1}, 4}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};
+    late.value = {{{}, {{}, there, {1, 1, 1}, 4}}, {0, 1}};  // it comes on meanwhile
+    b.lamp(sun), b.lamp(panel), b.lamp(late);
+    b.fill({{{{1, 1, 1}, {0, 0, 1}}, {{3, 3, 3}, {}}}, {0, 1}});
+    return b.finish();
+  };
+  const auto two = under(true), middle = with_middle(*two);
+  const Scene3& s = *middle->scene3;
+  EXPECT_EQ(scene3_steps(*middle), 3u);
+  ASSERT_EQ(s.lamps[0].value.values.size(), 1u) << "a lamp that dims holds still under its mean";
+  EXPECT_EQ(s.lamps[0].value.at(1).strength, 4);
+  EXPECT_EQ(s.lamps[0].value.at(1).color, (Vec3{1, .875f, .75f}));
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(s.lamps[1].value.at(k).place[12], float(k)) << "one that moves is where it is at each";
+  EXPECT_EQ(s.lamps[1].value.at(1).strength, 4);
+  ASSERT_EQ(s.lamps[2].value.values.size(), 1u);
+  EXPECT_EQ(s.lamps[2].value.at(1).strength, 2);
+  EXPECT_EQ(s.lamps[2].value.at(1).place[12], 2);
+  EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
+  EXPECT_EQ(s.fill.at(0).lean, (Vec3{0, 0, .25f}));
+  const auto still = under_mean_light(*under(false));
+  EXPECT_EQ(scene3_steps(*still), 1u);
+  EXPECT_EQ(still->scene3->lamps[1].value.at(0).place[12], 1);
+  EXPECT_THROW(under_mean_light(*two), std::invalid_argument);
+}
+
 }  // namespace
 }  // namespace palladion::scene

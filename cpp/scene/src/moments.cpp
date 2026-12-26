@@ -468,6 +468,77 @@ Between::Place EyeBetween::world_from_view(double sixteenths) const { return way
 // What lies between two follows from them, and so does its name.
 static Hash named(const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); }
 
+// ---- light that changes while the shutter is open ----
+namespace {
+template <class A>
+A mean_of(const A& a, const A& b, double of_a = .5) {
+  A out = a;
+  for (std::size_t k = 0; k < out.size(); ++k) out[k] = float(of_a * a[k] + (1 - of_a) * b[k]);
+  return out;
+}
+double sum_of(const Vec3& a) { return double(a[0]) + a[1] + a[2]; }
+SkyValue mean_of(const SkyValue& a, const SkyValue& b) {
+  return {mean_of(a.overhead, b.overhead), mean_of(a.horizon, b.horizon), mean_of(a.ground, b.ground)};
+}
+FillValue mean_of(const FillValue& a, const FillValue& b) {
+  const double of_a = sum_of(a.color), all = of_a + sum_of(b.color);  // each leans by as much as it gives
+  return {mean_of(a.color, b.color), all > 0 ? mean_of(a.lean, b.lean, of_a / all) : a.lean};
+}
+PictureValue mean_of(const PictureValue& a, const PictureValue& b) {
+  const auto there = [](const PictureValue& v) { return std::ranges::any_of(v.turn, [](float x) { return x != 0; }); };
+  PictureValue out{mean_of(a.color, b.color), there(a) ? a.turn : b.turn};
+  if (!there(a) || !there(b) || a.turn == b.turn) return out;
+  const auto whole = [](const PictureValue& v) {
+    Between::Place m{};
+    for (std::size_t k = 0; k < 9; ++k) m[k / 3 * 4 + k % 3] = v.turn[k];
+    m[15] = 1;
+    return m;
+  };
+  const Between::Place at = Between(whole(a), whole(b)).at(8);
+  for (std::size_t k = 0; k < 9; ++k) out.turn[k] = float(at[k / 3 * 4 + k % 3]);
+  return out;
+}
+template <class V>
+void hold(Within<V>& of) {
+  if (!of.steps.empty()) of = {{mean_of(of.at(0), of.at(1))}, {}};
+}
+// What a lamp gives is its mean at all three steps, and it stands where it does at each: for the rays that ask how much of it arrives. One
+// that is out at one of the two is where it was, or will be.
+void hold(Within<LampValue>& of) {
+  if (of.steps.empty()) return;
+  const LampValue &a = of.at(0), &b = of.at(1);
+  const auto dark = [](const LampValue& v) { return ir::same_light(v, LampValue{}); };
+  const double all = double(a.strength) + b.strength;
+  std::array<LampValue, 3> at;
+  for (LampValue& v : at) v.color = all > 0 ? mean_of(a.color, b.color, a.strength / all) : a.color, v.strength = float(all / 2);
+  at[0].direction = dark(a) ? b.direction : a.direction, at[2].direction = dark(b) ? a.direction : b.direction;
+  at[0].place = dark(a) ? b.place : a.place, at[2].place = dark(b) ? a.place : b.place;
+  Vec3 way = mean_of(at[0].direction, at[2].direction);
+  const double length = std::hypot(way[0], way[1], way[2]);
+  for (float& x : way) x = length > 0 ? float(x / length) : 0.f;
+  at[1].direction = at[0].direction == at[2].direction ? at[0].direction : way;
+  at[1].place = at[0].place == at[2].place ? at[0].place : narrow(Between(wide(at[0].place), wide(at[2].place)).at(8));
+  of = Within<LampValue>::of(at);
+}
+void hold_light(Scene3& s) {
+  hold(s.sky), hold(s.fill);
+  if (s.picture) hold(s.picture->value);
+  for (Lamp& l : s.lamps) hold(l.value);
+}
+}  // namespace
+
+std::shared_ptr<const FrameDescription> under_mean_light(const FrameDescription& two) {
+  if (moving_steps(two) != 1 || !two.scene3 || light_steps(*two.scene3).value_or(0) != 2) throw std::invalid_argument("scene: a mean light is that of two moments, of what else holds still");
+  auto out = std::make_shared<FrameDescription>(two);
+  auto scene = std::make_shared<Scene3>(*two.scene3);
+  hold_light(*scene);
+  for (Lamp& l : scene->lamps) l.value = {{l.value.at(l.value.steps.empty() ? 0 : 1)}, {}};
+  scene->hash = named(two.scene3->hash);
+  out->scene3 = std::move(scene);
+  seal(*out);
+  return out;
+}
+
 std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& one) {
   if (scene3_steps(one) != 1 || !one.view) throw std::invalid_argument("scene: a frame that moves has its middle between two steps");
   auto out = std::make_shared<FrameDescription>(one);
@@ -537,6 +608,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
       run.hash = list_root("palladion.scene.middle.v1", std::uint32_t(of.size()), of);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
+    hold_light(*scene);
     for (Card& c : scene->cards)
       if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
     scene->middle = true;

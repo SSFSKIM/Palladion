@@ -223,7 +223,14 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, bool own, i
             way = (x - f.at) / (abs(by) > 1e-3 ? by : 1e-3);
         }
     }
-    if (best.any) { last = { bestM, best.z, way, best.set }; hider = 0.0; }
+    if (best.any) {
+        // Things that hold still together are one, and yet are listed by their depths: the next moment looks for this one from here and
+        // for a nearer one, that may come before it, from that one's own depth.
+        for (uint m = 0u; m < n && !bends(best.set); ++m)
+            if (list->set[m] == best.set && abs(list->z[m] - best.z) < abs(list->z[bestM] - best.z)) bestM = m;
+        last = { bestM, best.z, way, best.set };
+        hider = 0.0;
+    }
     // Nothing of the list is there, and all of it could be told: the empty background, where the tile has any.
     else if (layer == 0u && hider == 0.0 && n != 0u && (more || list->set[n - 1u] != kNothing)) hider = 1.0;
     return best;
