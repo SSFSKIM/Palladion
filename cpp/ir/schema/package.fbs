@@ -700,10 +700,15 @@ enum FormShape : ubyte {
   Capsule = 0,  // a ball drawn from one mark to another, its radius and height going from the one's to the other's
   Swell = 1,    // z (1 - d^2 / r^2)^3 added to what is there, d the distance from its mark: a cheek, or a hollow where z < 0
   Picture = 2,  // heights from a picture of numbers, added to its mark's z
+  Plane = 3,    // alone in its Form: a plane in the space the drawing shows
 }
 
 /// A piece of a Form. `from` and `to` are places in the form's list of marks; a ball has one mark twice, a Swell and a
 /// Picture have `from` alone (a Picture only its z). One whose mark has a radius below 0 isn't there.
+/// A Plane has no radii. Its `from` is (n, r), n of length 1 towards the eye, and n . P + r = 0. As a paint's form,
+/// `to` is (e, k, 0), e the place that the eye stands 1/k before (k = 0: infinitely far). At q in the drawing,
+///   z = -(n.xy . q + r) / (n.z - k n.xy . (q - e)),   P = (q - z k (q - e), z).
+/// The divisor is held above 0: past the horizon the plane is as far away as can be. Strokes move P along the plane.
 table FormPiece {
   shape:FormShape (id: 0);
   from:uint (id: 1);
@@ -804,6 +809,9 @@ table FormPaint {
   shadow_spread:double (id: 10);
   torn:double (id: 11);  // 0 to 1
   ground:uint = 4294967295 (id: 12);  // a Form as `form` is, over the same places: what a caster that `lies` lies on; none: `form`
+  /// For a form other than a Plane: a Form of one Plane facing us, n = (0, 0, 1), in the space that holds it, its
+  /// parent's. With s = 1 + k r a place (q, height) stands at (e + s (q - e), -r + s height) in that space.
+  stands:uint = 4294967295 (id: 13);
 }
 
 /// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
@@ -843,6 +851,20 @@ table FormCaster {
   lamp:uint = 4294967295 (id: 7);  // with `picture`: a FormLamp; none: all of them
   inverse:bool (id: 8);            // with `picture`
   far:double (id: 9);
+  /// A Form of one Plane in its parent's space. Its `to` begins four marks: three rows m0, m1, m2, and
+  /// (much, crisp, gains, clear). A place H in the sheet is drawn at
+  ///   (m0 . (H, 1), m1 . (H, 1)) / d,   d = m2 . (H, 1).
+  /// A capsule's marks stand where they are drawn, z along n from there, z and radius both times d. A picture
+  /// is read where the way from P to the lamp meets the sheet, only between the two (with a lamp and height above
+  /// 0, at P itself where P is past the sheet). Either takes much of what it would. With a lamp and its own
+  /// colours, without inverse, a picture of alpha a and straight colour g takes much a (1 - clear g) by channel.
+  stands:uint = 4294967295 (id: 10);
+  /// Of a sheet's picture: further SoftPictures of the same node, each more blurred than the last. At H read
+  /// between them by a blur of max(crisp, gains |H - P|) / d, and over the pixel where it covers more.
+  softer:[uint] (id: 11);
+  /// A tinted picture on a sheet, with a lamp and no inverse: it takes that lamp alone but with the shadows
+  /// that name none, so that LightShadowed counts once for all of them together.
+  shadow:bool (id: 12);
 }
 
 /// A light of the FormPaint it lies under.

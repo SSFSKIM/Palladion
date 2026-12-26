@@ -67,5 +67,6 @@
 # 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
 # 70: what is flat shades a form by its picture: FormCaster.picture and height.
-version = 70
+# 71: FormShape.Plane, FormPaint.stands and FormCaster.stands, softer and shadow: light and shadow over floors and walls.
+version = 71
 fingerprint = "ad839f6ec8c38ed92b8dd7a197a51f3b0506bee315ccafc157879915e45c0b55"
