@@ -362,7 +362,7 @@ TEST(SceneLayers, AMaskInAMaskKeepsItsLight) {
   s.base(lamp, P::FillOpacity, constant({1}));
   const auto got = frames_of(told(s, span, 30), "a mask in a mask");
   ASSERT_EQ(got.size(), 30u);
-  for (const Sizes& f : got) EXPECT_EQ(f, Sizes{6});
+  for (const Sizes& f : got) EXPECT_EQ(f, Sizes{7}) << "four sheets, the mask, and the lamp with its line";
 }
 
 // A shot of several planes, each with its own speed, that an iris opens on and that fades: its planes are kept, and are
