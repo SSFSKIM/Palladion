@@ -73,6 +73,16 @@ struct Paper {
   }
 };
 
+/// What a surface sends towards v of a stated fill of which `gives` arrives along a direction. What is matte gets more of it than
+/// arrives: what stands near has its colour too, and sends light on.
+Vec of_fill(const Paper& p, const Vec& v, const Vec& fill, const std::function<double(const Vec&)>& gives) {
+  double open = 0;
+  p.around([&](const Vec& l, double solid) { open += gives(l) * l.z / kPi * solid; });
+  const auto more = [&](double c) { return open / (1 - 0.9 * c * (1 - open)) - open; };
+  const double m = 1 - p.metalness;
+  return p.under(v, [&](const Vec& l) { return fill * gives(l); }) + p.answer(v).matte * fill * Vec{more(p.color.x * m), more(p.color.y * m), more(p.color.z * m)};
+}
+
 Body quad(const std::string& name, const Vec& middle, const Vec& right, const Vec& up) {
   auto s = std::make_shared<Shape>();
   s->points = {middle - right - up, middle + right - up, middle + right + up, middle - right + up};
@@ -442,11 +452,9 @@ TEST(ExactScene, TheFillBesideAWall) {
   w.fill = {.radiance = {0.5, 0.5, 0.6}, .reach = 1.2};
   w.sky = {{0.1, 0.2, 0.3}, {0.1, 0.2, 0.3}, {}};
   w.camera = looking(v, 1e-6);
-  const Vec want = p.under(v, [&](const Vec& l) {
-    const double s = l.x > 0 ? 0.5 / l.x : 1e300;
-    return (s < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}) + w.fill.radiance * (s < 1.2 ? s / 2.4 : 1);
-  });
-  expect_everywhere(w, want, "beside a wall", 0.05);
+  const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
+  const Vec sky = p.under(v, [&](const Vec& l) { return off(l) < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}; });
+  expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return off(l) < 1.2 ? off(l) / 2.4 : 1; }), "beside a wall", 0.05);
 }
 
 TEST(ExactScene, ALitSphere) {
@@ -816,7 +824,7 @@ TEST(ExactScene, LightThroughGlass) {
     w.bodies = std::move(bodies);
     if (light == 0) w.lamps = {{.to = unit({0.1, 0.2, 1}), .lux = 2}};
     if (light == 1) w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {}};
-    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}};  // `low` is as good as at no distance
+    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}}, w.surfaces = Surfaces::Matte;  // `low` is as good as at no distance
     w.camera = looking({0, 0, 1}, 1e-6);
     w.camera.place.at.z = 5e-5;  // under both panes
     w.look = "none";
@@ -828,15 +836,16 @@ TEST(ExactScene, LightThroughGlass) {
   for (const int light : {0, 1, 2}) {
     const double bare = of({floor}, light);
     ASSERT_GT(bare, 0.1);
-    EXPECT_NEAR(of({floor, low}, light) / bare, 0.6, 1e-3) << light;
+    const double through = light == 2 ? 0.6 / (1 - 0.9 * 0.6 * 0.4) : 0.6;  // a fill's is lifted by what stands near
+    EXPECT_NEAR(of({floor, low}, light) / bare, through, 1e-3) << light;
     EXPECT_NEAR(of({floor, high}, light) / bare, light == 2 ? 1 : 0.7, 1e-3) << light;
-    EXPECT_NEAR(of({floor, high, low}, light) / bare, light == 2 ? 0.6 : 0.42, 1e-3) << light;
+    EXPECT_NEAR(of({floor, high, low}, light) / bare, light == 2 ? through : 0.42, 1e-3) << light;
     Body still = low;
     still.casts_shadows = false;
     EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
-    // An opaque one bars the sky whatever it casts, a lamp only where it casts.
+    // An opaque one neither.
     still.opacity = 1;
-    EXPECT_NEAR(of({floor, still}, light) / bare, light == 0 ? 1 : 0, 1e-3) << light;
+    EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
     still.display_referred = true;
     EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
   }
@@ -867,19 +876,19 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
     w.bodies = {floor_of(p), wall};
     w.fill = {.radiance = {0.5, 0.5, 0.5}, .reach = 1.2};
     w.camera = looking(v, 1e-6);
-    const Vec want = p.under(v, [&](const Vec& l) {
+    const Vec want = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300;
-      return Vec{0.5, 0.5, 0.5} * (t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1);
+      return t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1;
     });
     expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
     // A second one behind it, given first, takes of what the first lets through.
     Body second = quad("second", {0.8, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
     second.opacity = 0.6;
     w.bodies = {floor_of(p), second, wall};
-    const Vec both = p.under(v, [&](const Vec& l) {
+    const Vec both = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300, u = l.x > 0 ? 0.8 / l.x : 1e300;
       const auto gives = [](double at) { return at < 1.2 ? at / 2.4 : 1; };
-      return Vec{0.5, 0.5, 0.5} * (gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4));
+      return gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4);
     });
     expect_everywhere(w, both, "two, opacity " + std::to_string(opacity), 0.05);
   }
@@ -913,42 +922,6 @@ TEST(ExactScene, AColourPastTheRange) {
   }
 }
 
-TEST(ExactScene, AnAutomaticFill) {
-  // By hand: a sun gives a quarter of its lux, a panel its lumens over the area where it stands among the surfaces, and
-  // from twice their reach what its cosine and distance leave.
-  const Surroundings scene{{0.5, 0.4, 0.3}, 50, {1, 0, 0}, 2};
-  const Vec warm{1, 0.8, 0.5};
-  const auto check = [&](Lamp lamp, double falls, const Vec& way, const std::string& what) {
-    lamp.color = warm;
-    const Fill got = automatic_fill({lamp}, scene, 1.5, 0.5);
-    const Vec sent = warm * scene.sends * falls;
-    const double y = luminance(sent);
-    const Vec want = (Vec{y, y, y} * 0.75 + sent * 0.25) * (1.5 / kPi);
-    EXPECT_LT(largest(got.radiance - want), 1e-12) << what;
-    EXPECT_LT(largest(got.lean - way * 0.5), 1e-12) << what;
-  };
-  check({.to = unit({1, 1, 2}), .lux = 8}, 2, unit({-1, -1, -2}), "a sun");
-  Lamp panel{.kind = Lamp::Kind::Panel, .middle = {1, 0, 1.9}, .way = {0, 0, 1}, .lumens = 100};
-  check(panel, 2, {0, 0, 1}, "among them, turned away");
-  panel.middle = {1, 0, 5}, panel.way = {0, 0.6, -0.8};
-  check(panel, 100 * 0.8 / (4 * kPi * 25), {0, 0.6, -0.8}, "far off");
-  panel.middle = {1, 0, 3};
-  check(panel, 100 * (0.02 + (0.8 / (4 * kPi * 9) - 0.02) * 0.5), {0, 0.6, -0.8}, "between");
-  panel.way = {0, 0.6, 0.8}, panel.two_sided = true, panel.middle = {1, 0, 5};
-  check(panel, 100 * 0.4 / (4 * kPi * 25), {}, "of two sides");
-  panel.two_sided = false;
-  EXPECT_EQ(automatic_fill({panel}, scene, 1, 0.5).radiance, Vec{}) << "far off, from behind";
-  panel.way = {0, 0.6, -0.8}, panel.diffuse = 0.25, panel.specular = 7;
-  check(panel, 100 * 0.8 / (4 * kPi * 25) * 0.25, {0, 0.6, -0.8}, "a quarter of it for what is matte");
-  Lamp ball{.kind = Lamp::Kind::Ball, .middle = {1, 1, 1}, .way = {0, 0, -1}, .lumens = 100};
-  check(ball, 2, {}, "a ball among them");
-  ball.angle = 2, ball.softness = 0.5;
-  check(ball, 2 * (2 - std::cos(1) - std::cos(0.5)) / 4, {}, "its cone");
-  ball.middle = {1, 3, 4};  // the middle of the scene lies three quarters of a right angle's half off its way
-  const double off = (0.8 - std::cos(1)) / (std::cos(0.5) - std::cos(1));
-  check(ball, 100 * off * off * (3 - 2 * off) / (16 * kPi * 25), {}, "far off, by its cone");
-}
-
 TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
   // They multiply the body's, and the opacity only that of a body that is not opaque by itself.
   World w;
@@ -965,37 +938,69 @@ TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
   expect_code(one_code(w), shown * 0.6 + w.background * 0.4, "see-through");
 }
 
-TEST(ExactScene, WhatASkySendsOn) {
-  const Vec even{0.4, 0.5, 0.3}, up{0.6, 0.5, 0.4}, low{0.2, 0.4, 0.3}, ground{0.02, 0.1, 0.5}, white{1, 1, 1};
-  const auto same = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b) + largest(b - a), 1e-12) << a.x << " " << a.y << " " << a.z; };
-  Sky sky{up, low, ground};
-  Fill fill{.radiance = {0.1, 0.1, 0.1}, .lean = {0, 0, 0.5}};
-  send_on(sky, fill, 0);
-  same(sky.overhead, up), same(fill.radiance, {0.1, 0.1, 0.1}), same(fill.lean, {0, 0, 0.5});
-  send_on(sky, fill, 0.5);
-  const Vec sent{0.105, 0.1375, 0.2125};  // by hand: half of ((overhead + horizon) / 2 + ground) / 2
-  same(sky.overhead, up - sent), same(sky.horizon, low - sent), same(sky.ground, {0, 0, 0.2875});
-  same(fill.radiance, Vec{0.1, 0.1, 0.1} + sent);
-  same(fill.lean, {0, 0, 0.05 / (0.1 + luminance(sent))});
-  // Of what is mirrored it takes and gives the same, for the matte part's light is what is sent on.
-  Sky dim{up * 0.5, low * 0.5, ground * 0.5}, bright{up * 3, low * 3, ground * 3};
-  Fill none;
-  Vec mirrored{0.2, 0, 0};
-  send_on(dim, none, 0.5, Primaries::Srgb, &bright, &mirrored);
-  same(none.radiance, sent * 0.5), same(mirrored, Vec{0.2, 0, 0} + sent * 0.5);
-  same(dim.overhead, (up - sent) * 0.5), same(bright.horizon, low * 3 - sent * 0.5), same(bright.ground, {0.0075, 0.23125, 1.39375});
-  // An even sky in the open is what it was; in a closed white box it is the half that it sends on, less what stands near.
+TEST(ExactScene, WhatSurfacesSendOn) {
+  // The definition's sum, written out: two places reach the point, from 1 and 2 metres off, and one does not.
   World w;
-  w.sky = {even, even, even};
-  send_on(w.sky, w.fill, 0.5);
-  w.bodies = {floor_of({white, 1, 0.4})};
-  w.camera = looking(slanted(20), 1e-6);
-  expect_everywhere(w, even, "in the open", 0.03);
-  w.bodies.push_back(quad("lid", {0, 0, 3}, {1e5, 0, 0}, {0, 1e5, 0}));  // so wide that no sky comes in past its edge
-  expect_everywhere(w, even * 0.5, "under a lid past the reach", 0.03);
-  w.bodies[1] = pane(0.6, {}, 1);
-  w.bodies[0].roughness = 0, w.camera = looking({0, 0, 1}, 1e-6);
-  expect_code(one_code(w), even * 0.5 * (0.6 / 2.4), "under a lid at half the reach", 0.2);
+  w.surfaces = Surfaces::Matte, w.camera = looking(slanted(20), 1e-6);
+  const Vec color{0.6, 0.4, 0.8};
+  w.bodies = {floor_of({color, 0, 1})};
+  const Fill::Sent near{{{0.5, 0.2, 0.05, 0.1, 0.3}, {0.4, 0, 0, 0.2, 0.1}, {0.3, 0, 0.1, -0.1, 0}}}, off{{{0.1, -0.2, 0, 0.1, 0.1}, {0.2, 0, 0, 0, 0.1}, {0.3, 0, 0.1, 0.1, 0}}}, none{{{9, 9, 9, 9, 9}, {9, 0, 0, 0, 0}, {9, 0, 0, 0, 0}}};
+  w.fill.places = {{{1, 0, 0}, 1, near}, {{0, -2, 0}, 2, off}, {{0, 0, 50}, 1, none}};
+  const double pn = 1 / 20.25, po = 1 / 81.0, vn = pn * std::pow(1 - pn, 3), vo = po * std::pow(1 - 4 * po, 3);
+  const auto number = [&](std::size_t c, std::size_t k) { return (vn * near[c][k] + vo * off[c][k]) / (vn + vo); };
+  const std::array<double, 3> of{color.x, color.y, color.z};
+  // On a floor under something wide only what is kept off along z counts: `open` of even light, and its way `up`.
+  const auto even = [&](double open, double up) {
+    std::array<double, 3> out{};
+    for (std::size_t c = 0; c < 3; ++c) {
+      const double keeps = open / (1 - 0.9 * of[c] * (1 - open));
+      const double sum = number(c, 0) + keeps / open * number(c, 3) * up - (1 - keeps) * number(c, 4);
+      out[c] = std::min(open / 0.1, 1.0) * std::max(sum, 0.1 * keeps * number(c, 0));
+    }
+    return Vec{out[0], out[1], out[2]};
+  };
+  expect_code(one_code(w), color * even(1, 1), "in the open", 0.05);
+  // What stands `t` off keeps all but t / 2R of it off, within the reach R.
+  const auto kept = [&](double high) {
+    double open = 0, shut = 0;
+    constexpr int n = 200000;
+    for (int k = 0; k < n; ++k) {
+      const double z = std::sqrt((k + 0.5) / n), t = high / z, gives = t < 1.2 ? t / 2.4 : 1;
+      open += gives / n, shut += (1 - gives) * z / n;
+    }
+    return std::pair{open, 1 - 1.5 * shut};
+  };
+  for (const double high : {0.6, 0.05}) {  // half the reach; and so near that the least share holds
+    const auto [open, up] = kept(high);
+    w.bodies.resize(1), w.bodies.push_back(pane(high, {}, 1));
+    expect_everywhere(w, color * even(open, up), high > 0.1 ? "under a lid" : "under a near one", 0.03);
+    // A stated fill beside it gets the same lift.
+    w.fill.radiance = {0.2, 0.3, 0.1};
+    Vec stated;
+    for (const auto c : {&Vec::x, &Vec::y, &Vec::z}) stated.*c = w.fill.radiance.*c * open / (1 - 0.9 * color.*c * (1 - open));
+    expect_everywhere(w, color * (even(open, up) + stated), "with a stated fill", 0.03);
+    w.fill.radiance = {};
+  }
+  // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even.
+  w.surfaces = Surfaces::Mirror, w.bodies.resize(1), w.bodies[0].roughness = 0;
+  const Vec v = slanted(20), to{-v.x, -v.y, v.z};
+  const auto seen = [&](std::size_t c) { return std::max(number(c, 0) + number(c, 1) * to.x + number(c, 2) * to.y + number(c, 3) * to.z, 0.3 * number(c, 0)); };
+  expect_code(one_code(w), {seen(0), seen(1), seen(2)}, "in a mirror", 0.05);
+  w.bodies.push_back(pane(0.6, {}, 1));
+  expect_code(one_code(w), Vec{seen(0), seen(1), seen(2)} * (0.6 / v.z / 2.4), "under the lid", 0.05);
+  // Where no place reaches all of them count, by another fall.
+  Fill far;
+  far.places = {{{100, 0, 0}, 1, near}, {{0, 0, 300}, 2, off}};
+  const double fn = pn * std::pow(1 + 1e4 * pn, -4), fo = po * std::pow(1 + 9e4 * po, -4);
+  EXPECT_NEAR(far.sent({})[0][1], (fn * 0.2 - fo * 0.2) / (fn + fo), 1e-12);
+}
+
+TEST(ExactScene, ASkyThatNothingKeepsOff) {
+  // Under a lid, and in a mirror under it, the sky is whole where it is told not to cast.
+  World w;
+  w.sky = {{0.3, 0.4, 0.5}, {0.3, 0.4, 0.5}, {}}, w.sky_kept_off = false;
+  w.bodies = {floor_of({{1, 1, 1}, 0, 1}), pane(0.5, {}, 1)}, w.camera = looking(slanted(10), 1e-6);
+  for (const Surfaces s : {Surfaces::Matte, Surfaces::Mirror}) w.surfaces = s, w.bodies[0].roughness = s == Surfaces::Matte, expect_everywhere(w, w.sky.overhead, "a sky that casts nothing", 0.05);
 }
 
 TEST(ExactScene, WhiteGlossByItsShare) {
@@ -1196,7 +1201,7 @@ TEST(ExactScene, ALitWallInAPolishedFloor) {
   w.lamps = {{.to = unit({-1, 0.5, 0.8}), .lux = 1.5, .across = 0.2},
              {.kind = Lamp::Kind::Panel, .middle = {-1, 1, 2}, .right = {0, 1, 0}, .up = {1, 0, 0}, .way = {0, 0, -1}, .lumens = 4}};
   w.sky = {{0.2, 0.3, 0.4}, {0.3, 0.3, 0.3}, {0.1, 0.1, 0.1}};
-  w.fill = {.radiance = {0.1, 0.1, 0.1}, .lean = {0.2, 0.1, -0.3}};
+  w.fill = {.radiance = {0.1, 0.1, 0.1}};
   for (const double y : {-0.2, 0.06, 0.12}) {  // in the light, by the post's edge, behind it
     const Vec v = unit({-1, 0, 0.45});
     World seen = w, in_floor = w;
@@ -2413,7 +2418,7 @@ TEST(ExactScene, APictureAsTheSky) {
   EXPECT_LT(largest(capped.lights(to(41.5 / 64, 8.5 / 32)) - Vec{1, 1, 1}), 1e-6);
   EXPECT_LT(largest(capped.lights({0, 0, -1}) - Vec{0.5, 0.5, 0.5}), 1e-6);
 
-  // One that is the same all round is the environment of its colour; half of it goes to the fill.
+  // One that is the same all round is the environment of its colour.
   const auto plain = std::make_shared<const SkyPicture>(8, 4, std::vector<float>(96, 0.5F));
   World w;
   w.bodies = {floor_of(kGloss)};
@@ -2421,9 +2426,29 @@ TEST(ExactScene, APictureAsTheSky) {
   World by_picture = w;
   w.sky = {{0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}};
   by_picture.sky.pictures = {{plain, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.8, 0.4, 0.2}}};
-  for (World* at : {&w, &by_picture}) send_on(at->sky, at->fill, 0.5);
-  EXPECT_LT(largest(by_picture.fill.radiance - Vec{0.2, 0.1, 0.05}), 1e-7);
-  EXPECT_LT(largest(by_picture.sky.from({0.6, 0, 0.8}) - Vec{0.2, 0.1, 0.05}), 1e-7);
+  EXPECT_LT(largest(by_picture.sky.from({0.6, 0, 0.8}) - Vec{0.4, 0.2, 0.1}), 1e-7);
+  for (const Vec& c : by_picture.sky.as_three()) EXPECT_LT(largest(c - Vec{0.4, 0.2, 0.1}), 1e-6);
+  // One that goes over evenly by the height's sine is the sky of its three colours.
+  std::vector<float> rising;
+  for (int row = 0; row < 512; ++row)
+    for (int k = 0; k < 8 * 3; ++k) {
+      const double z = std::cos((row + 0.5) / 512 * kPi);
+      rising.push_back(float(z > 0 ? 0.2 + 0.5 * z : 0.1));
+    }
+  Sky as;
+  as.pictures = {{std::make_shared<const SkyPicture>(8, 512, rising), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}};
+  const auto [over, level, under] = as.as_three();
+  EXPECT_LT(largest(Vec{over.x, level.y, under.z} - Vec{0.7, 0.2, 0.1}), 2e-3);
+  // A bright row of texels from pole to pole in a wide picture, however its node is turned: with as much light in both halves.
+  std::vector<float> narrow(std::size_t(4096) * 64 * 3);
+  for (std::size_t row = 0; row < 64; ++row) std::fill_n(narrow.begin() + std::ptrdiff_t(row * 4096 * 3), 3, 4096.0F);
+  const auto strip = std::make_shared<const SkyPicture>(4096, 64, narrow);
+  EXPECT_LT(largest(strip->mean() - Vec{1, 1, 1}), 1e-5);
+  for (const double turn : {0.0, 0.3, 1.0}) {
+    const auto [upper, by_sine, lower] = strip->halves({0, -std::sin(turn), std::cos(turn)});  // about the axis that the row lies across
+    EXPECT_NEAR((upper.x + lower.x) / 2, 1, 1e-3) << turn;
+    EXPECT_NEAR(upper.x, 1 + std::sin(turn), 0.02) << turn;
+  }
   const auto brought = [](const World& at) {
     const Stage stage(at);
     Vec sum;
