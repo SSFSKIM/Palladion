@@ -1184,15 +1184,18 @@ enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physica
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
-// offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
-bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
+// offset aligned as the backend places it (what lies before that offset stays free), a texture across no multiple of
+// `border` (DeviceLimits::textureBorder, clearOfBorder; no other kind has one); the range is taken from `arenas`.
+bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, uint64_t border, int& arena,
+             uint64_t& offset) {
+    if (kind != MemKind::Textures) border = 0;
     for (size_t a = 0; a < arenas.size(); ++a) {
         if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
         std::map<uint64_t, uint64_t>& free = arenas[a].free;
         for (auto it = free.begin(); it != free.end(); ++it) {
             const uint64_t start = it->first, len = it->second;
-            const uint64_t at0 = (start + align - 1) / align * align;
-            if (at0 + size > start + len) continue;
+            const uint64_t at0 = clearOfBorder((start + align - 1) / align * align, size, border);
+            if (satAdd(at0, size) > start + len) continue;
             const uint64_t rest = start + len - (at0 + size), at = at0 + size;
             free.erase(it);
             if (at0 > start) free[start] = at0 - start;
@@ -2220,13 +2223,26 @@ public:
     // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
     // carried one (the frame keeps it).
     static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
-    // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
+    // Why no texture of `bytes` is placed or made here: it is larger than the border no texture lies across
+    // (DeviceLimits::textureBorder), so it would lie across one wherever it went. Empty: none.
+    std::string borderRefusal(uint64_t bytes) const {
+        const uint64_t border = facts_.limits.textureBorder;
+        if (!border || bytes <= border) return {};
+        return "a texture of " + std::to_string(bytes) + " bytes is larger than " + std::to_string(border) +
+               ", a border no texture may lie across on this device (DeviceLimits::textureBorder)";
+    }
+    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does.
+    std::string textureRefusal(const TextureDesc& d) const {
+        std::string why = msaaRefusal(facts_, d);
+        return why.empty() ? borderRefusal(textureBytes(d)) : why;
+    }
+    // The first frame-local texture of the graph that this device does not make (textureRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
     uint32_t deniedSlot(const PassGraph& g, std::string& why) const {
         for (uint32_t s = 0; s < g.slots.size(); ++s)
             if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
-                if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
+                if (why = textureRefusal(g.slots[s].texture); !why.empty()) return s;
         return 0;
     }
     // Such a slot as record places it; and what a graph has placed on its frame (Frame::shortfall's dry run): its stream
@@ -2241,15 +2257,13 @@ public:
     bool queueOn_ = false;  // DeviceOptions::queueMemory, as this device takes it
     uint32_t queueTurns_ = 1;  // DeviceOptions::queueChunks
     // Per slot of a graph, whether it can be placed there; empty: none can.
-    std::vector<uint8_t> queueSlots(const PassGraph& g) const;
+    std::vector<uint8_t> queueSlots(const PassGraph& g);
     // Of them, those that frame `f` places there: a kind's all or none (`offsets`: each one's place). Empty: none.
     std::vector<uint8_t> queuePlaces(const PassGraph& g, const FrameImpl& f, std::vector<uint64_t>* offsets = nullptr);
-    // One more slot of kind `p` behind `top` bytes: its place, `top` moved past it.
-    static uint64_t queueNext(uint64_t& top, const Place& p) {
-        const uint64_t align = std::max<uint64_t>(p.align, kAlign), at = (top + align - 1) / align * align;
-        top = satAdd(at, alignUpSat(p.bytes));
-        return at;
-    }
+    // Where the slots `in` names lie from the chunks' start, one behind another in the graph's order, no texture across a
+    // border (DeviceLimits::textureBorder): each one's offset, and how much of a chunk each kind takes. So the share that
+    // need asks for is what record places.
+    std::array<uint64_t, 2> layInQueue(const PassGraph& g, const std::vector<uint8_t>& in, std::vector<uint64_t>* offsets = nullptr);
     // The chunk's image of this place and description, bound by one more recording; 0 when the device refuses it.
     uint64_t queueImage(QueueChunk& c, uint64_t offset, const TextureDesc& d);
     void queueImageDone(QueueChunk& c, uint64_t offset, uint64_t texture);
@@ -4221,6 +4235,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         return nullptr;
     };
     reqChunk_ = {};  // none, until the request reaches a new chunk
+    const uint64_t border = dev_->facts_.limits.textureBorder;
+    if (kind == MemKind::Textures && !(why = dev_->borderRefusal(size)).empty()) return failed(AllocFail::Never, TA::never());
     if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
@@ -4241,7 +4257,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         // First fit in an arena of the kind (takeFit); else a new arena of the kind, inside the reservation (newChunk).
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(arenas, kind, size, align, arena, offset)) b->arena = arena, b->offset = offset;
+        if (takeFit(arenas, kind, size, align, border, arena, offset)) b->arena = arena, b->offset = offset;
         if (b->arena < 0) {
             // Where the frame's arenas already hold the whole reservation (its room is in an arena of another kind, or
             // in free ranges none of which holds the block), the budget is charged what the new chunk adds, so that a
@@ -4582,6 +4598,11 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
         if (!released_ && denied.empty()) {
             const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph, *this);
+            // As the backend places it, a texture can be larger than its bytes: record's to name too (allocBlock).
+            if (std::ranges::any_of(places, [&](const Place& p) {
+                    return p.kind == MemKind::Textures && !dev_->borderRefusal(alignUpSat(p.bytes)).empty();
+                }))
+                return Grow::Refused;
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
             // taken from it) and the frame's own waiting growth left as it is. Else refused while the frame's growth
@@ -4639,6 +4660,7 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
+    const uint64_t border = dev_->facts_.limits.textureBorder;
     uint64_t physical = physical_, used = used_, most = used_;
     PlaceTrial t;
     for (const Place& p : places) {
@@ -4659,7 +4681,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         };
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) {
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset)) {
             returned();
             continue;
         }
@@ -7491,23 +7513,42 @@ Reservation DeviceImpl::need(const PassGraph& g) {
     Reservation r = needOf(g, class_);
     r.textures = 0;
     const std::vector<uint8_t> shared = queueSlots(g);
-    for (size_t s = 0; s < shared.size(); ++s)
-        if (shared[s] && g.slots[s].kind == SlotKind::Bytes) r.scratch -= alignUp(g.slots[s].bytes), r.queueScratch += alignUp(g.slots[s].bytes);
+    const auto own = [&](const SlotDecl& sd) { return shared.empty() || !shared[size_t(&sd - g.slots.data())]; };
+    const std::array<uint64_t, 2> share = layInQueue(g, shared);
+    r.queueScratch = share[0], r.queueTextures = share[1];
     for (const SlotDecl& sd : g.slots) {
-        if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture) continue;
+        if (sd.kind == SlotKind::Bytes && !own(sd)) r.scratch -= alignUp(sd.bytes);
+        if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture || !own(sd)) continue;
         if ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile) continue;
         const TextureFootprint fp = backend_->footprint(sd.texture);
         // At least its bytes, so need >= needOf part by part (no API promises a driver's size is at least the texels').
         // Placed at its alignment: at most align - 1 bytes before it stay free in the arena.
-        (!shared.empty() && shared[size_t(&sd - g.slots.data())] ? r.queueTextures : r.textures) +=
-            alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+        r.textures += alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+    }
+    // Within the border no texture is moved for it. Past it, record places them in this order in the frame's one chunk of
+    // them (takeFit), so what it needs is the end of the last of them there: a chunk that holds it places each where one
+    // without end does.
+    const uint64_t border = facts_.limits.textureBorder;
+    if (border && r.textures > border) {
+        std::vector<Arena> chunk(1);
+        chunk[0].alloc.kind = MemKind::Textures, chunk[0].free[0] = UINT64_MAX;
+        for (const SlotDecl& sd : g.slots) {
+            if (!placed(sd) || sd.kind != SlotKind::Texture || !own(sd)) continue;
+            const Place p = placeOf(sd);
+            const uint64_t size = alignUpSat(p.bytes);
+            int arena = -1;
+            uint64_t offset = 0;
+            if (!size) continue;
+            const bool fits = takeFit(chunk, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset);
+            r.textures = fits ? std::max(r.textures, offset + size) : UINT64_MAX;
+        }
     }
     return r;
 }
 
 // ---- The queue's memory ---------------------------------------------------------------------------------------------
 
-std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
+std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) {
     std::vector<uint8_t> in;
     if (!queueOn_) return in;
     for (size_t s = 0; s < g.slots.size(); ++s) {
@@ -7516,6 +7557,8 @@ std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
         if (sd.kind == SlotKind::Texture ? (sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile
                                          : sd.kind != SlotKind::Bytes || sd.memory != Memory::Scratch || !sd.bytes)
             continue;
+        // One that no border would let through goes to the frame's own memory, where it is refused by name.
+        if (sd.kind == SlotKind::Texture && facts_.limits.textureBorder && !borderRefusal(alignUpSat(placeOf(sd).bytes)).empty()) continue;
         if (in.empty()) in.resize(g.slots.size());
         in[s] = 1;
     }
@@ -7532,18 +7575,26 @@ std::vector<uint8_t> DeviceImpl::queueSlots(const PassGraph& g) const {
     return in;
 }
 
+std::array<uint64_t, 2> DeviceImpl::layInQueue(const PassGraph& g, const std::vector<uint8_t>& in, std::vector<uint64_t>* offsets) {
+    std::array<uint64_t, 2> top{};
+    if (offsets) offsets->assign(in.size(), 0);
+    for (size_t s = 0; s < in.size(); ++s) {
+        if (!in[s]) continue;
+        const Place p = placeOf(g.slots[s]);
+        const bool texture = p.kind == MemKind::Textures;
+        const uint64_t size = alignUpSat(texture ? std::max(p.bytes, textureBytes(g.slots[s].texture)) : p.bytes), align = std::max<uint64_t>(p.align, kAlign);
+        const uint64_t at = clearOfBorder((top[texture] + align - 1) / align * align, size, texture ? facts_.limits.textureBorder : 0);
+        if (offsets) (*offsets)[s] = at;
+        top[texture] = satAdd(at, size);
+    }
+    return top;
+}
+
 std::vector<uint8_t> DeviceImpl::queuePlaces(const PassGraph& g, const FrameImpl& f, std::vector<uint64_t>* offsets) {
     std::vector<uint8_t> in;
     if (!f.queue_[0].chunk && !f.queue_[1].chunk) return in;
     in = queueSlots(g);
-    if (offsets) offsets->assign(in.size(), 0);
-    uint64_t top[QueueChunk::kKinds] = {};
-    for (size_t s = 0; s < in.size(); ++s)
-        if (in[s]) {
-            const Place p = placeOf(g.slots[s]);
-            const uint64_t at = queueNext(top[p.kind == MemKind::Textures], p);
-            if (offsets) (*offsets)[s] = at;
-        }
+    const std::array<uint64_t, 2> top = layInQueue(g, in, offsets);
     bool any = false;
     for (size_t s = 0; s < in.size(); ++s)
         if (in[s]) {
@@ -8362,8 +8413,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (g.passes[p].kind == PassKind::BuildStructures)
                         why = "pass " + r->passName(p) + " builds acceleration structures, and " + rayRefusal(facts_);
             }
-            // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
-            // DeviceFacts::msaa states, before any is made.
+            // The textures this recording makes (its frame-local ones), before any is made: each multisampled one's
+            // format, use and count one DeviceFacts::msaa states, and none larger than the device's border.
             if (why.empty()) {
                 std::string denied;
                 if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
@@ -9497,7 +9548,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
-        if (std::string m = msaaRefusal(facts_, t); !m.empty())  // a multisampled texture no fact states
+        if (std::string m = textureRefusal(t); !m.empty())  // a texture this device makes none of
             return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
@@ -9764,8 +9815,8 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     for (const ComponentDesc& c : p->comps_)
         if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
             return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
-    for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
-        if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty())
+    for (const ComponentDesc& c : p->comps_)  // a texture this device makes none of
+        if (std::string m = c.kind == SlotKind::Texture ? textureRefusal(c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
@@ -9806,10 +9857,10 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
 detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
     detail::SurfaceAnswer out;
-    // A multisampled plane no fact states: refused by name to the caller, for good (nothing to wait for). Nothing is
+    // A plane this device makes no texture of: refused by name to the caller, for good (nothing to wait for). Nothing is
     // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
     for (size_t i = 0; i < planes.size(); ++i)
-        if (std::string m = planes[i].kind == SlotKind::Texture ? msaaRefusal(facts_, planes[i].texture) : std::string();
+        if (std::string m = planes[i].kind == SlotKind::Texture ? textureRefusal(planes[i].texture) : std::string();
             !m.empty()) {
             out.refused = TA::never();
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
@@ -10157,6 +10208,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     DeviceFacts facts = backend->facts();
     if (options.guard && !backend->guards()) {
         if (error) *error = "DeviceOptions::guard: '" + facts.adapter + "' reports no access past the end of a kernel's memory";
+        return nullptr;
+    }
+    if (const uint64_t b = facts.limits.textureBorder; b && (!std::has_single_bit(b) || b < (uint64_t(64) << 10))) {
+        if (error) *error = "DeviceOptions::textureBorder: " + std::to_string(b) + " is no power of two of at least 64 KiB";
         return nullptr;
     }
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);

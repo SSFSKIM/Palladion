@@ -36,7 +36,8 @@ DeviceFacts factsFor(DeviceClass);
 // On the trace device a texture's footprint is its bytes (textureBytes, alignment 1), so need(g).textures ==
 // needOf(g, cls).textures, and need(g) == needOf(g, cls). On any device need(g) >= needOf(g, cls), part by part:
 // need counts each texture at the larger of what the backend places and its bytes, since no API promises a driver's
-// size is at least the texels' bytes.
+// size is at least the texels' bytes. A device given a texture border (DeviceOptions::textureBorder, or the facts') has
+// need count what its borders leave free too.
 // Default budgets (DeviceOptions::budgets unset) are fractions of the facts' memory budget, which are tuning. What a
 // test may rely on, with factsFor's facts: a frame budget of at least 256 MiB, and resident, derived and surface
 // budgets of at least 64 MiB each.
@@ -152,6 +153,12 @@ public:
     std::optional<ResidentUsage> usageOf(const ResidentRange&) const;
     // Testing: every texture's footprint as this device places it is `bytes` (0: its bytes), as a driver's may be.
     void scriptFootprint(uint64_t bytes);
+    // Every texture the core had the device make in an arena (BackendImpl::placeTexture), in order: the arena's
+    // allocation, the offset in it and the footprint. One the core kept and bound again is not made again.
+    struct TexturePlace {
+        uint64_t arena = 0, offset = 0, bytes = 0;
+    };
+    std::vector<TexturePlace> texturePlaces() const;
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
     // an owner's creating calls outside the device's lock).
     uint64_t allocationsUnderLock(detail::MemKind kind) const;
