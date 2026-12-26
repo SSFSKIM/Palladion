@@ -455,11 +455,11 @@ TEST_F(Materials, NothingArrivesOfAPanelSeenFromBehind) {
 
 TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
   if (!device->facts().rays.enabled) GTEST_SKIP() << "nothing hides a sky without rays";
-  // Under a sky and a fill the painted hills are open, but where a card lies close over them.
+  // Under a sky and a fill the painted hills are open, but at the foot of a card that stands on them, seen from above.
   for (const bool moves : {false, true}) {
     std::array<std::size_t, 2> hidden{}, open{};
     for (const bool over : {false, true}) {
-      SCOPED_TRACE((moves ? "moving" : "still") + std::string(over ? ", under a card" : ""));
+      SCOPED_TRACE((moves ? "moving" : "still") + std::string(over ? ", with a card" : ""));
       Ask ask{.moves = moves, .steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
       ask.more = [&](eval::test::Package& s, U hills, U) {
         const U sky = s.light(0, schema::LightKind::Sky), fill = s.light(0, schema::LightKind::Fill);
@@ -472,17 +472,19 @@ TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
         const U card = s.mesh(0);
         s.resources.back() = card_mesh();
         s.pkg->composition->nodes[card]->kind.AsSurface()->double_sided = true;
-        s.base(card, P::Translation, constant({-1.7, -0.6, 0.25})), s.base(card, P::Scale, constant({0.2, 0.2, 0.2}));
+        s.base(card, P::Translation, constant({-1.7, -0.6, 0.6})), s.base(card, P::Scale, constant({0.3, 0.3, 0.3}));
+        s.base(card, P::Rotation, constant({std::sin(0.785), 0, 0, std::cos(0.785)}));
       };
       Pictures out;
       ASSERT_NO_FATAL_FAILURE(draw(ask, out));
       for (std::size_t k = 0, each = out.at(0).size() / (kWide * kHigh); k + 2 < out[0].size(); k += each) {
         const std::uint8_t* c = out[0].data() + k;
         if (c[1] > 8 || c[2] > 8) continue;
-        hidden[over] += c[0] > 40 && c[0] < 200, open[over] += c[0] > 235;
+        hidden[over] += c[0] > 60 && c[0] < 225, open[over] += c[0] > 240;
       }
     }
     EXPECT_GT(open[0], 1000u);
+    EXPECT_GT(open[1], open[0] / 4);
     EXPECT_GT(hidden[1], hidden[0] + 100);
   }
 }
