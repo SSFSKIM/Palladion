@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import math
 import os
 import struct
 import re
@@ -103,12 +104,22 @@ def scenes() -> list:
     return [s for s in (r() for r in _made) if s is not None]
 
 
+def _gravity(given) -> tuple[float, float, float]:
+    try:
+        out = (0.0, 0.0, -float(given)) if isinstance(given, (int, float)) and not isinstance(given, bool) else tuple(float(v) for v in given)
+    except (TypeError, ValueError):
+        out = ()
+    if len(out) != 3 or not all(map(math.isfinite, out)):
+        raise ValueError(f"Scene(gravity={given!r}): metres a second squared, a number downward (9.81 on the earth, 1.62 on the moon, 0 far from both) or three, x, y, z")
+    return out
+
+
 class Scene:
     """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, gravity=9.81, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -118,6 +129,7 @@ class Scene:
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
+        self.gravity = _gravity(gravity)  # metres a second squared: what pulls at all that is simulated
         self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"

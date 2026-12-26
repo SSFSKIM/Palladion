@@ -187,14 +187,8 @@ struct Blocks : Changing {
     base(node, S::PropertyId::Translation, constant({at[0], at[1], at[2]})), base(node, S::PropertyId::Scale, constant({size[0], size[1], size[2]}));
     return node;
   }
-  explicit Blocks(std::uint32_t count = 2, std::int64_t length = 30, std::int64_t until = 0) : Changing(30) {
-    camera();
-    light();
-    floor = cube({0, 0, -.05}, {4, 4, .1});
-    S::NodeKindUnion k;
-    k.Set(S::PinT{});
-    pin = add(std::move(k), 0, "Hold");
-    base(pin, S::PropertyId::Strength, constant({until ? 1. : 0.}));
+  /// A table of where `count` things are, how they are turned and how fast both go.
+  std::uint32_t rows(std::uint32_t count) {
     S::TableT t;
     t.rows = count, t.sample_step = frame;
     const char* const names[4]{"place", "turn", "speed", "spin"};
@@ -209,9 +203,38 @@ struct Blocks : Changing {
       t.columns.push_back(std::move(x));
       t.samples[0]->values.push_back(ref(column_data(c == 1 ? whole : zero)));
     }
-    k = {};
+    S::NodeKindUnion k;
     k.Set(std::move(t));
-    table = add(std::move(k), 0, "Loose");
+    return add(std::move(k), 0, "Loose");
+  }
+  /// More of them, as copies of one block of .1 across, each so many times as large, beside each other along x; and their table.
+  std::pair<std::uint32_t, std::uint32_t> more(std::vector<float> sizes, float high) {
+    const std::uint32_t its = rows(std::uint32_t(sizes.size()));
+    S::CopiesT c;
+    c.table = its, c.place = 0, c.turn = 1;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const std::uint32_t copies = add(std::move(k), 0, "Copies"), block = cube({0, 0, 0}, {.1, .1, .1});
+    pkg->composition->nodes[block]->parent = std::int32_t(copies);
+    auto many = std::make_unique<S::StiffThingT>();
+    many->of = {block}, many->within = copies, many->to = std::uint32_t(run().gives.size()), many->density = 500;
+    std::vector<float> starts;
+    for (std::uint32_t i = 0; i < sizes.size(); ++i) many->rows.push_back(i), starts.insert(starts.end(), {.5f + .5f * float(i), 1, high, 0, 0, 0, 1});
+    many->starts = std::make_unique<S::ResourceRef>(ref(column_data(starts))), many->sizes = std::make_unique<S::ResourceRef>(ref(column_data(sizes)));
+    run().gives.push_back(its);
+    run().solver.AsStiffSolver()->things.push_back(std::move(many));
+    return {copies, its};
+  }
+  explicit Blocks(std::uint32_t count = 2, std::int64_t length = 30, std::int64_t until = 0) : Changing(30) {
+    camera();
+    light();
+    floor = cube({0, 0, -.05}, {4, 4, .1});
+    S::NodeKindUnion k;
+    k.Set(S::PinT{});
+    pin = add(std::move(k), 0, "Hold");
+    base(pin, S::PropertyId::Strength, constant({until ? 1. : 0.}));
+    table = rows(count);
+
     S::BakeT run;
     S::StiffSolverT solver;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -234,25 +257,30 @@ struct Blocks : Changing {
     }
     run.solver.Set(std::move(solver));
     run.gives = {table}, run.space = 0, run.gravity = std::make_unique<S::Vec3>(0, 0, -9.81), run.step = frame;
-    for (int i = 0; i < 2; ++i) run.reads.push_back(std::make_unique<S::BakeReadT>()), run.reads.back()->to = 0;
+    run.reads.push_back(std::make_unique<S::BakeReadT>()), run.reads[0]->to = 0;
     S::BakeBodyT on;
     on.node = floor;
     run.reads[0]->what.Set(std::move(on));
-    S::BakePinT holds;
-    holds.node = pin;
-    std::vector<std::uint32_t> held;
-    for (std::uint32_t i = 1; i < count; ++i) held.push_back(i);
-    flatbuffers::FlatBufferBuilder fbb;
-    holds.points = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateRowListDirect(fbb, &held))));
-    run.reads[1]->what.Set(std::move(holds));
     k = {};
     k.Set(std::move(run));
     bake = add(std::move(k), 0, "Loose");
+    std::vector<std::uint32_t> held;
+    for (std::uint32_t i = 1; i < count; ++i) held.push_back(i);
+    hold(0, std::move(held));
     this->t().root = frames(length);
     if (until) turns(pin, S::PropertyId::Strength, {1}, {0}, until, until);
   }
   S::BakeT& run() { return *pkg->composition->nodes[bake]->kind.AsBake(); }
   S::StiffThingT& thing(std::size_t i) { return *run().solver.AsStiffSolver()->things[i]; }
+  /// Has the pin hold the things of table `to` of those that the run gives: these rows.
+  void hold(std::uint32_t to, std::vector<std::uint32_t> held) {
+    S::BakePinT holds;
+    holds.node = pin;
+    flatbuffers::FlatBufferBuilder fbb;
+    holds.points = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateRowListDirect(fbb, &held))));
+    run().reads.push_back(std::make_unique<S::BakeReadT>());
+    run().reads.back()->to = to, run().reads.back()->what.Set(std::move(holds));
+  }
   S::BakePinT& held() { return *run().reads[1]->what.AsBakePin(); }
   S::BakeBodyT& on() { return *run().reads[0]->what.AsBakeBody(); }
 };

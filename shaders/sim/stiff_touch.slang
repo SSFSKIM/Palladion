@@ -48,7 +48,7 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const uint n = gid.x + kAcross * gid.y;
     if (n >= 2 * min(G.count[0], G.maxPairs) || halted()) return;
     const uint ia = G.pairs[n / 2 * 2 + (n & 1)], ib = G.pairs[n / 2 * 2 + (n & 1 ^ 1)];
-    const Shape a = G.shapes[G.body[ia].shape], b = G.shapes[G.body[ib].shape];
+    const Shape a = shapeOf(G.body[ia]), b = shapeOf(G.body[ib]);
     if ((n & 1) != 0 && a.kind == 0 && b.kind == 0) return;  // two balls: once
     const Pose pa = G.poses[ia], pb = G.poses[ib];
     const float3 o = of(G.bodies[ia].X) - of(G.bodies[ib].X);
@@ -167,7 +167,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     Body ba = G.body[t.a], bb = G.body[t.b];
     if (!fa) ba.im = 0, ba.ii = to(0);
     if (!fb) bb.im = 0, bb.ii = to(0);
-    const Shape sa = G.shapes[ba.shape], sb = G.shapes[bb.shape];
+    const Shape sa = shapeOf(ba), sb = shapeOf(bb);
     const Pose pa = G.poses[t.a], pb = G.poses[t.b];
     const Part p = partOf(sa, t.part);
     const float3 X = of(a.X) - of(b.X), u = of(a.u) - of(b.u), da = of(a.d), db = of(b.d);

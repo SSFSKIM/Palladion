@@ -752,6 +752,8 @@ TEST(Loose, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Blocks& f) { f.thing(0).lead = 0xFFFFFFFFu; }, "has no place where it begins"},
       {[](Blocks& f) { f.thing(0).bounce = 2; }, "is of no stuff there is"},
       {[](Blocks& f) { f.on().node = f.blocks[0]; }, "which goes where the run itself goes"},
+      {[](Blocks& f) { f.thing(2).sizes = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{1, 0}))); }, "of which copy 1 has no size"},
+      {[](Blocks& f) { f.hold(1, {0}), f.set(f.pin, P::Strength, {1}); }, "some are held longer than others"},
       {[](Blocks& f) { f.held().with = f.floor; }, "it goes with its lead"},
       {[](Blocks& f) { f.run().space = f.leads[0]; }, "does not lie in the run's space itself"},
       {[](Blocks& f) { f.set(f.leads[0], P::Scale, {1, 2, 1}); }, "stretched, skewed or mirrored by what it lies in"},
@@ -762,6 +764,7 @@ TEST(Loose, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
   };
   for (const auto& [change, why] : cases) {
     Blocks f;
+    f.more({1, 2}, 1);
     change(f);
     const std::string said = refused(f);
     EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;

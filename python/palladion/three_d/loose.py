@@ -19,7 +19,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.values import is_expr
 
 from .cloth import Cloth, _nodes
-from .copies import Copies
+from .copies import Copies, _One
 from .solids import _refuse
 
 # Kilograms a cubic metre; how it grips, 0 to 1 and more; how much of its speed a knock gives back; and by how many metres a push
@@ -72,6 +72,9 @@ class Loose(Group):
     kind. `velocity=(3, 0, 1)`, metres a second, and `spin=(0, 0, 6)`, radians a second about that direction, are how it goes as it is let go. Each of these
     may be a dict by thing.
 
+    `P.Copies` are loose one by one: a heap of thousands is `P.Loose(P.Copies(P.Sphere(radius=.01), P.Rows(place=places)), touches=bowl)`. Columns of
+    their rows named `velocity`, `spin` and `mass` say each one's own, `size` how large it is, and `kind={coin: "gold"}` may name what is copied.
+
     While a thing is loose nothing else moves it, but it is coloured, lit and faded as before, and what follows it follows: `scene.camera.look_at=ball`."""
 
     def __init__(self, *things, touches=None, held=None, together=None, kind="wood", mass=None, bounce=None, friction=None, velocity=None, spin=None):
@@ -87,11 +90,16 @@ class Loose(Group):
         around = _nodes(touches) or []
         if not all(isinstance(t, Node) for t in around):
             _refuse(f"P.Loose(touches={touches!r}): solids and meshes of the scene, one or a list")
+        for m in members:  # and one that is copied, by the group that it was
+            named.update({id(c.submobjects[0]): c for c in m.submobjects if isinstance(c, _One)} if isinstance(m, Copies) else {})
         stuffs = {}
         if isinstance(kind, dict):
             for thing, stuff in kind.items():
-                for t in _members([thing], whole):
-                    stuffs[id(named.get(id(t), t).node)] = _stuff(stuff)
+                for t in [thing] if id(thing) in named else _members([thing], whole):
+                    t = named.get(id(t), t)
+                    if not any(t.node is n for n in (*around, *(m.node for m in members), *(c.node for m in members if isinstance(m, Copies) for c in m.submobjects))):
+                        _refuse(f"P.Loose(kind={{{thing!r}: {stuff!r}}}): that is none of its things, and none of what they touch")
+                    stuffs[id(t.node)] = _stuff(stuff)
             kind = "wood"
         plain = _stuff(kind)
         self._run = bakes.Loose(tuple(around), {k: (s[1], s[2]) for k, s in stuffs.items()}, named=self)
@@ -113,6 +121,11 @@ class Loose(Group):
             said, back = of(friction, "friction", m, _number), of(bounce, "bounce", m, _share)
             fast, turns = of(velocity, "velocity", m, _way), of(spin, "spin", m, _way)
             goes = None if fast is None and turns is None else (*(fast or (0., 0., 0.)), *(turns or (0., 0., 0.)))
+            if isinstance(m, Copies):
+                looks = {id(c.node): s for c in m.submobjects if (s := stuffs.get(id(c.node))) is not None}
+                said = tuple(given if v is None else v for given, v in zip((density, grips, springs, rolls), (None, said, back, None), strict=True))
+                m.node.loose = bakes.Thing(self._run, *said, copied=_copied(m, said, looks, goes, of(mass, "mass", m, _weight)))
+                continue
             m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of(mass, "mass", m, _weight), goes, _middle(m))
         state = at_line.script()
         later = state is not None and any(state.holds(m) is not None for m in members)
@@ -172,8 +185,6 @@ def _made_whole(group: Mobject) -> _Whole:
 def _may_be_loose(m: Mobject) -> None:
     if isinstance(m, Cloth):
         _refuse(f"P.Loose({m!r}): a cloth moves by itself already; give what it lies on as its touches=")
-    if isinstance(m, Copies):
-        raise NotImplementedError("P.Loose of P.Copies is not done yet: make the things one by one, P.Group(*[P.Box(...) for ...])")
     if m.node.__dict__.get("loose") is not None:
         _refuse(f"P.Loose({m!r}): it is loose already, in another P.Loose; things that meet each other are in one")
     stack = [m.node]
@@ -183,6 +194,81 @@ def _may_be_loose(m: Mobject) -> None:
             return
         stack.extend(n.children)
     _refuse(f"P.Loose({m!r}): it is no solid. What is drawn flat falls as a P.Extrusion of it; drawings themselves are not done yet")
+
+
+def _copied(m: Copies, stuff: tuple, stuffs: dict, goes: tuple | None, mass: float | None) -> bakes.Copied:
+    """Where the copies begin, what they look like and how they go; from here on their rows say where they are."""
+    node, table, count = m.node, m.rows.table, len(m.rows)
+    columns = {c.name: c for c in table.columns}
+
+    def told(name: str, by: str | None = None) -> np.ndarray | None:
+        c = columns.get(by or name)
+        if c is not None and c.values is None:
+            _refuse(f"P.Loose({m!r}): its rows' {name} is a function or samples, and what is loose begins somewhere: give {name}= an array of numbers")
+        return None if c is None else c.values.astype(float)
+
+    if table.samples:
+        _refuse(f"P.Loose({m!r}): its rows are moved by samples, or loose already in other copies of them")
+    if node.by["shown"] is not None:
+        _refuse(f"P.Loose({m!r}): its rows have a column shown. Leave out the rows that aren't there")
+    if (place := told("place", node.by["place"])) is None:
+        _refuse(f"P.Loose({m!r}): its rows have no place=, so all lie in each other")
+    for name in ("translation", "rotation", "angle", "scale", "skew"):
+        if node.clips(name) or np.asarray(node.base(name)).dtype == object:
+            raise NotImplementedError(f"P.Loose({m!r}): these copies are moved as a whole by a play or follow a value, which is not done yet: make them loose where they stand")
+    turn = told("turn", node.by["turn"])
+    turn = np.tile([0., 0., 0., 1.], (count, 1)) if turn is None else turn / np.linalg.norm(turn, axis=1, keepdims=True)
+    size = told("size", node.by["size"])
+    size = np.ones((count, 3)) if size is None else np.broadcast_to(size, (count, 3))
+    # What the whole is moved, turned and sized by becomes each one's own.
+    scale = np.broadcast_to(np.asarray(node.base("scale"), float), 3)
+    if np.any(np.asarray(node.base("skew"), float)) or np.ptp(scale) > 1e-9 * abs(scale[0]) or not scale[0] > 0:
+        raise NotImplementedError(f"P.Loose({m!r}): copies that are stretched, skewed or mirrored as a whole are not done yet; give their rows a size")
+    half = .5 * float(np.ravel(node.base("angle"))[0])
+    whole = _after(np.asarray(node.base("rotation"), float), np.array([0, 0, math.sin(half), math.cos(half)]))
+    place = np.asarray(node.base("translation"), float) + (scale[0] * place) @ quaternion_matrix(list(whole)).T
+    turn, size = _after(whole, turn), size * scale[0]
+    if scale[0] != 1:
+        table.constant("loose size", size.astype(np.float32))
+        node.by["size"] = "loose size"
+    node.translation, node.rotation, node.angle, node.scale = (0, 0, 0), (0, 0, 0, 1), 0, (1, 1, 1)
+    names = ("loose place", "loose turn", "loose speed", "loose spin")
+    table.sampled(names[0], 3, "place", rate=names[2]), table.sampled(names[1], 4, "turn", rate=names[3]), table.sampled(names[2], 3), table.sampled(names[3], 3)
+    node.by["place"], node.by["turn"] = names[:2]
+
+    which = told("which", node.by["which"])
+    which = np.zeros(count, int) if which is None else np.floor(which[:, 0] + .5).astype(int)
+    large = size.max(1)
+    if not (size > 0).all():
+        _refuse(f"P.Loose({m!r}): copy {int(np.argmin(size.min(1)))} has no size, or one below 0")
+    if odd := [k for k in which if not 0 <= k < len(m.submobjects)]:
+        _refuse(f"P.Loose({m!r}): its rows' which= names thing {odd[0]}, and there are {len(m.submobjects)}")
+    alike, of = np.unique(np.column_stack([which, np.round(size / large[:, None], 6)]), axis=0, return_inverse=True)
+    of, looks = of.reshape(-1), []
+    for k, (thing, *shape) in enumerate(alike):
+        rows, thing = np.flatnonzero(of == k), m.submobjects[int(thing)]
+        _may_be_loose(thing)
+        looks.append(bakes.Look(thing.node, stuffs.get(id(thing.node), stuff), tuple(float(v) for v in shape), rows, large[rows]))
+
+    fast, spin, masses = told("velocity"), told("spin"), told("mass")
+    for name, given, width in (("velocity", fast, 3), ("spin", spin, 3), ("mass", masses, 1)):
+        if given is not None and (given.shape[1] != width or not np.isfinite(given).all()):
+            _refuse(f"P.Loose({m!r}): its rows' {name} is {'three numbers' if width == 3 else 'a number'} a row")
+    if masses is not None and not (masses > 0).all():
+        _refuse(f"P.Loose({m!r}): its rows' mass is kilograms, above 0")
+    given = np.tile(np.zeros(6) if goes is None else np.array(goes, float), (count, 1))
+    if fast is not None:
+        given[:, :3] = fast
+    if spin is not None:
+        given[:, 3:] = spin
+    return bakes.Copied(names, np.column_stack([place, turn]).astype(np.float32), looks, given if fast is not None or spin is not None or goes is not None else None,
+                        masses[:, 0] if masses is not None else None if mass is None else np.full(count, mass))
+
+
+def _after(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The turns `b` and then `a`, x y z w."""
+    (ax, ay, az, aw), (bx, by, bz, bw) = a, np.moveaxis(b, -1, 0)
+    return np.stack([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], -1)
 
 
 def _middle(m: Mobject) -> tuple | None:

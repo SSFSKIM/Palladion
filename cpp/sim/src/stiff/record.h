@@ -11,10 +11,11 @@ struct Body {
   V3 i, ii;
   float m, im;
   std::uint32_t shape;
-  float mu, bounce, roll;
+  float mu, bounce, roll, size;
 };
 struct Shape {
-  std::uint32_t kind, none;
+  std::uint32_t kind;
+  float by;
   V3 size;
   float cell;
   V3 low;
@@ -43,7 +44,7 @@ struct Led {
   std::array<float, 4> q0{}, r0{}, q1{}, r1{};
   V3 push{}, twist{};
 };
-static_assert(sizeof(Body) == 48 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 40 && sizeof(Led) == 140);
+static_assert(sizeof(Body) == 52 && sizeof(Shape) == 100 && sizeof(Motion) == 84 && sizeof(Pose) == 68 && sizeof(Touch) == 40 && sizeof(Led) == 140);
 
 struct Scene {
   std::uint64_t bodies, hits0, hits1, count, before, poses, sums, stirred, near, among, strayed, pairs, table, placed;

@@ -505,6 +505,35 @@ P.run(scene)
 - **When it begins:** a pinned cloth in a wind has been flying for two seconds already, anything else starts from where you put it. `settle=3` lets it move three seconds before the scene does, so that a tablecloth lies there from the first frame.
 - **What it costs:** it is worked out once, and kept. A colour, a camera or a lamp costs nothing again, and a wind that turns at second 4 works out what follows second 4. `--draft` works it out coarsely in a fraction of the time, for trying out winds, pins and timing: what a wind, a pin and a pull do is right, but what falls and folds by chance falls otherwise in the final, so look at the final before you time anything to a fold. No finished video is made of a draft. Left to itself a cloth has 3,000 to 50,000 points, as close as its fabric folds: 11 mm for cotton, 8 for silk where the piece is small enough. `spacing=` says it, in metres; half of it costs six times as much. For a close shot of a napkin say `spacing=.005`.
 
+### Things that fall, stack and roll
+
+`P.Loose` lets solids go: they fall, slide, stack, roll and knock each other over by themselves. Say which are loose, what they are made of and what stands in their way. A steel ball into a tower of blocks:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+floor = P.Box(6, 6, .1, color="#8d8377").shift(.05 * P.IN)
+blocks = P.Group(*[P.Box(.08, .04, .04, color="#c89b6a").shift((0, 0, .02 + .04 * k)) for k in range(12)])
+ball = P.Sphere(radius=.03, color=P.GREY_B, metalness=1, roughness=.2).shift((-.7, 0, .25))
+loose = P.Loose(blocks, ball, touches=floor, held=ball, kind={blocks: "oak", ball: "steel"}, velocity={ball: (4, 0, .5)})
+scene.add(floor, loose)
+scene.camera.set(look_at=(0, 0, .2), distance=1.6)
+scene.wait(1)
+loose.release(ball)
+scene.wait(3)
+P.run(scene)
+```
+
+- **What is loose:** solids, meshes and models, in their real size, for a coin turns faster than a millstone. A group is its members, each by itself; `together=hammer` names a group that holds together as one. They keep their true shape, so a cup holds what falls into it and a ring stays on its peg. What is flat or open, a sheet, has no weight: give it a thickness, or make it cloth.
+- **`touches`** names what else they meet, which only the scene moves: a floor, a tray that tips, a hand that pushes. What isn't named they fall through. They meet each other in any case.
+- **`kind`** says how heavy a thing is, how it grips and how it bounces: wood, oak, cardboard, paper, stone, brick, concrete, clay, glass, porcelain, ice, steel, brass, gold, aluminium, plastic, rubber, cork, foam; a dict gives each its own, and may name what is touched. `mass=` (kilograms), `friction=` and `bounce=` (0 to 1) say it otherwise, and may be dicts too.
+- **From which line on:** they are loose from the line that says so, and stand as the plays before it left them. What is stacked with care stands until something hits it. What is `held` stays in your hands: animate it, then `loose.release(ball)`, and it goes on as fast as you moved it, which is a throw. Or say how it goes: `velocity=(4, 0, .5)`, metres a second, `spin=(0, 0, 6)`, radians a second about that direction.
+- **Many** are copies: `P.Loose(P.Copies(P.Sphere(radius=.01), P.Rows(place=places)), touches=bowl)`, each by itself. Columns `size`, `velocity`, `spin` and `mass` say each one's own, and `kind=` may name what is copied. Begin them apart from each other: two that begin in each other are parted slowly, and the build says which they are.
+- **What follows them** follows: `scene.camera.set(look_at=ball)`, a label at `ball.get_top()`, `field[17].get_center()` of copies. Colour, light and fading stay yours. How they stand and turn is the engine's from then on.
+- **`P.Scene(gravity=1.62)`** is the moon, for cloth and smoke too; three numbers pull another way.
+- **What it costs:** worked out once and kept, as cloth is. A tower takes seconds, 600 coins that spill take a quarter of a minute.
+
 ### Smoke, steam and dust
 
 `P.Smoke` is worked out by the engine too: say where it comes out, how large that is and of which kind it is, and it rises, rolls and drifts apart by itself. A chimney in the wind:

@@ -3207,6 +3207,19 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 namespace {
+/// A value of a named row changes by itself as the time goes, where its table has samples: no Read tells of it.
+void rows_that_move(const schema::Composition& comp, const Graph& graph, std::vector<NodeFacts>& facts) {
+  if (!comp.column_reads() || !comp.column_reads()->size()) return;
+  for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op == ExprOp::Column && n.a != kNone) {
+      const schema::Table* t = comp.nodes()->Get(comp.column_reads()->Get(n.index)->table())->kind_as_Table();
+      facts[i].has_time = facts[i].has_time || (t->samples() && t->samples()->size());
+    }
+    for (const std::uint32_t o : n.operands()) facts[i].has_time = facts[i].has_time || facts[o].has_time;
+  }
+}
+
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
                           CheckedExpressions* made, const PackageResources* resources,
                           std::vector<std::uint32_t>* deferred) {
@@ -3261,6 +3274,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  rows_that_move(*comp, graph, to.facts);
   std::vector<std::int32_t> copied;  // by node: the Copies above it
   if (!check_copies(pkg, graph, diagnostics, copied)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of

@@ -41,8 +41,12 @@ class Copy:
     def get_center(self) -> np.ndarray:
         """Where its row puts the thing's origin, at each moment."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row = copies.rows[self._number]
-        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
+        if (loose := copies.node.__dict__.get("loose")) is not None:  # it is where the engine finds that it went
+            place, at = loose.copied.columns[0], copies.rows._row(self._number)
+            place = [copies.rows.table.read(place, k, row=at) for k in range(3)]
+        else:
+            place = list(copies.rows[self._number].place) if "place" in copies.rows.columns() else [0.0] * 3
+        at = np.array([place], dtype=object)
         (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
         return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 

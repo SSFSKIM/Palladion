@@ -1282,6 +1282,9 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   // The things that are loose, or will be.
   struct Lead { std::uint32_t body, node, within; Pose at; const float* goes; V3 middle; bool moves = false; };
   std::vector<Lead> leads;
+  // Copies: no node leads one of them, and those that are held stay where they begin.
+  struct Many { std::vector<std::uint32_t> bodies; std::uint32_t within; bool goes; std::uint32_t until = 0; std::vector<char> there{}; };
+  std::vector<Many> many;
   std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
   for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
     const S::StiffThing& t = *solver.things()->Get(k);
@@ -1323,10 +1326,13 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     }
     const std::uint32_t count = t.rows()->size();
     const auto numbers = [&](const S::ResourceRef* r, std::size_t each, const char* what) { return r ? singles(u.container, r, each * count, what).data() : nullptr; };
-    const float *starts = numbers(t.starts(), 7, "where its things begin"), *goes = numbers(t.goes(), 6, "how fast its things go"), *masses = numbers(t.masses(), 1, "what its things weigh");
+    const float *starts = numbers(t.starts(), 7, "where its things begin"), *goes = numbers(t.goes(), 6, "how fast its things go"), *masses = numbers(t.masses(), 1, "what its things weigh"), *sizes = numbers(t.sizes(), 1, "how large its things are");
+    if (starts) many.push_back({.bodies = {}, .within = t.within(), .goes = goes != nullptr});
     for (std::uint32_t j = 0; j < count; ++j) {
       sim::StiffBody one;
-      one.shape = looks, one.mass = masses ? masses[j] : t.density() * weighs.at(looks);
+      if (sizes) one.size = sizes[j];
+      if (!(one.size > 0) || !std::isfinite(one.size)) refuse("has " + name + " among its things, of which copy " + std::to_string(t.rows()->Get(j)) + " has no size");
+      one.shape = looks, one.mass = masses ? masses[j] : t.density() * weighs.at(looks) * std::pow(double(one.size), 3);
       if (!(one.mass > 0)) refuse("has " + name + " among its things, which weighs nothing");
       one.friction = float(t.friction()), one.bounce = float(t.bounce()), one.roll = float(t.roll());
       if (goes) one.going = {{goes[6 * j], goes[6 * j + 1], goes[6 * j + 2]}, {goes[6 * j + 3], goes[6 * j + 4], goes[6 * j + 5]}};
@@ -1335,6 +1341,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         const float* s = starts + 7 * j;
         for (std::size_t a = 0; a < 3; ++a) one.start.place[a] = float(s[a] * told.unit);
         one.start.turn = {s[6], s[3], s[4], s[5]};
+        many.back().bodies.push_back(body);
       } else {
         const auto p = placed(in_metres(begins.nodes[t.lead()].world));
         if (!p) not_yet("has " + name + " among its things, which is stretched, skewed or mirrored by what it lies in");
@@ -1382,6 +1389,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     std::vector<std::uint32_t> withins;
     const std::size_t sizes = strengths.size();
     for (const Lead& l : leads) withins.push_back(l.within), strengths.push_back({l.within, S::PropertyId::Scale});
+    for (const Many& m : many) withins.push_back(m.within);
     Times when(u.evaluator, {}, strengths, {}, withins, {}, b);
     when.want(first);
     for (std::uint32_t n = 1; n <= u.last(); ++n) when.want(u.moment(n) - little);
@@ -1393,6 +1401,10 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         there[k].push_back(s.shown[k]);
         if (s.values[sizes + k] != when[first].values[sizes + k]) not_yet("has " + called(u.comp, leads[k].within) + " among its things, which grows or shrinks at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, and what is stiff keeps its size");
       }
+    }
+    for (std::size_t k = 0; k < many.size(); ++k) {
+      many[k].there.push_back(1);
+      for (std::uint32_t n = 1; n <= u.last(); ++n) many[k].there.push_back(when[u.moment(n) - little].shown[leads.size() + k]);
     }
     for (std::size_t p = 0; p < pins.size(); ++p) {
       std::uint32_t to = 0;
@@ -1409,13 +1421,14 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   std::vector<std::uint32_t> nodes;
   std::vector<const Lead*> led;
   std::uint32_t most = 0;
-  std::size_t held_ones = 0;
   for (Lead& l : leads) {
     l.moves = !u.evaluator.stands_still(l.node);
-    held_ones += until[l.body] > 0;
     if (until[l.body] || l.moves) led.push_back(&l), nodes.push_back(l.node), most = l.moves ? u.last() : std::max(most, until[l.body]);
   }
-  if (std::size_t(std::ranges::count_if(until, [](std::uint32_t n) { return n > 0; })) != held_ones) not_yet("has copies that are held; what is held is a thing of its own");
+  for (Many& m : many) {
+    m.until = until[m.bodies.front()];
+    if (std::ranges::any_of(m.bodies, [&](std::uint32_t i) { return until[i] != m.until; })) not_yet("has copies of which some are held longer than others; make those a P.Copies of their own");
+  }
   if (b.space() != kNone) nodes.push_back(b.space());
   std::vector<std::size_t> asked(touched.size(), kNone);
   std::vector<std::uint32_t> formulas;
@@ -1523,6 +1536,18 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     });
     std::ranges::sort(now.led, {}, &sim::StiffLed::body);
   }
+  std::erase_if(many, [&](const Many& m) { return m.until == 0 && std::ranges::count(m.there, 1) == std::ptrdiff_t(m.there.size()); });
+  struct Copied { sim::StiffLed stands, thrown; };  // what each of those is told, whichever step it is
+  std::vector<std::vector<Copied>> of_many;
+  for (const Many& m : many) {
+    std::vector<Copied>& to = of_many.emplace_back();
+    for (const std::uint32_t i : m.bodies) {
+      Copied& c = to.emplace_back();
+      c.stands.body = c.thrown.body = i, c.stands.how = sim::StiffLed::How::Led, c.thrown.how = sim::StiffLed::How::Thrown;
+      c.stands.at0 = c.stands.at1 = c.thrown.at0 = c.thrown.at1 = run.bodies[i].start, c.thrown.going0 = run.bodies[i].going;
+    }
+    if (m.until) for (const std::uint32_t i : m.bodies) run.bodies[i].going = {};
+  }
   for (const Lead& l : leads)
     if (until[l.body]) run.bodies[l.body].going = {};  // it goes as it is led
   std::vector<sim::StiffOverlap> into_each_other;
@@ -1531,7 +1556,21 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   for (const S::StiffThing* t : *solver.things())
     for (const std::uint32_t row : *t->rows()) names[told.body[t->to()][row]] = called(u.comp, t->within()) + " at line " + std::to_string(line_of(u.comp, t->within())) + (t->rows()->size() > 1 ? ", copy " + std::to_string(row) : "");
   for (std::size_t q = 0; q < touched.size(); ++q) names[loose + q] = called(u.comp, touched[q]->node()) + " at line " + std::to_string(line_of(u.comp, touched[q]->node()));
-  auto plan = sim::stiff_plan(std::move(run), [given = std::move(given)](std::uint32_t n) { return given.at(n); }, &into_each_other);
+  const auto told_at = [given = std::move(given), many = std::move(many), of_many = std::move(of_many)](std::uint32_t n) {
+    sim::StiffGiven now = given.at(n);
+    for (std::size_t k = 0; k < many.size(); ++k) {
+      const Many& m = many[k];
+      const bool away = !m.there[n], held = n <= m.until;
+      if (!away && !held && m.there[n - 1] && !(n == m.until + 1 && n > 1 && m.goes)) continue;
+      for (const Copied& c : of_many[k]) {
+        sim::StiffLed& l = now.led.emplace_back(!away && !held ? c.thrown : c.stands);
+        if (away) l = {.body = l.body, .how = sim::StiffLed::How::Away};
+      }
+    }
+    std::ranges::sort(now.led, {}, &sim::StiffLed::body);
+    return now;
+  };
+  auto plan = sim::stiff_plan(std::move(run), told_at, &into_each_other);
   for (std::size_t k = 0; k < into_each_other.size() && k < 4; ++k) {
     char deep[32];
     std::snprintf(deep, sizeof deep, "%.3g mm", 1000 * into_each_other[k].deep);

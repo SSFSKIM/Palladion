@@ -88,6 +88,34 @@ TEST(SceneCopies, AFrameHoldsThePrototypesOnceAndWhatDecidesTheRows) {
   EXPECT_TRUE(d->scene3->runs[0].run->copied);
 }
 
+// What a run of loose things gives: a node that is no copy goes by one row of the table, while nothing else about it changes.
+TEST(SceneCopies, WhatGoesByARowMovesAsItsRowDoes) {
+  Field s;
+  const auto one = s.group(0);
+  s.mesh(one);
+  s.base(one, P::Translation, expr({s.b.column(s.reads(s.rocks, 0, 0), s.b.constant(1)).id, s.b.column(s.reads(s.rocks, 0, 1), s.b.constant(1)).id, s.b.constant(0).id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  for (const double sample : {0., 1., 2.5, .5}) {
+    const std::int64_t frame = at_sample(*o, sample);
+    const auto d = described(w, frame);
+    ASSERT_TRUE(d);
+    const double at = o->impl().e->evaluate(o->impl().e->grid.frame_start(frame)).nodes[one].world[13];
+    EXPECT_NEAR(at, sample, .1);
+    bool there = false;
+    for (std::uint32_t k = 0; k < d->scene3->draw_count; ++k)
+      if (!d->scene3->draw(k).copied) {
+        there = true;
+        EXPECT_EQ(d->scene3->draw(k).model.at(0).at, (Vec3d{1001, at, 0})) << sample;
+      }
+    EXPECT_TRUE(there);
+  }
+  expect_same("what goes by a row", *built);
+}
+
 // A lamp for one of the two: its draw says so for all the copies of it, and the other draw for none.
 TEST(SceneCopies, ALampIsForTheCopiesOfAPrototype) {
   for (const bool whole : {false, true}) {

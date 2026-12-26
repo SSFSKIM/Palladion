@@ -62,7 +62,7 @@ Q4 turn_of(const std::array<std::array<double, 3>, 3>& r) {
 
 struct Fixed {
   Stiff stiff;
-  std::vector<Solid> solids;
+  std::vector<Solid> solids;       // of each shape
   std::vector<Q4> axes;            // of each shape, what takes its main axes to its own space
   std::vector<Motion> start;       // of each body
   Bytes constant;
@@ -71,6 +71,13 @@ struct Fixed {
   } at{};
   std::uint32_t periods = 1;       // of a step
   std::uint32_t tries = 0;
+  const Solid& solid(std::uint32_t body) const { return solids[stiff.bodies[body].shape]; }
+  V middle(std::uint32_t body) const {
+    const V& m = solid(body).middle;
+    const double by = stiff.bodies[body].size;
+    return {m[0] * by, m[1] * by, m[2] * by};
+  }
+  double reach(std::uint32_t body) const { return double(solid(body).reach) * stiff.bodies[body].size; }
 };
 
 template <class T>
@@ -90,7 +97,7 @@ struct State {  // of a body, by its main axes
 State state_of(const Fixed& f, std::uint32_t body, const StiffPose& p, const StiffSpeed& s) {
   const std::uint32_t shape = f.stiff.bodies[body].shape;
   const Q4 turn = whole({p.turn[0], p.turn[1], p.turn[2], p.turn[3]});
-  const V arm = turned(turn, f.solids[shape].middle), spin{s.spin[0], s.spin[1], s.spin[2]}, c = cross(spin, arm);
+  const V arm = turned(turn, f.middle(body)), spin{s.spin[0], s.spin[1], s.spin[2]}, c = cross(spin, arm);
   return {{p.place[0] + arm[0], p.place[1] + arm[1], p.place[2] + arm[2]}, {s.speed[0] + c[0], s.speed[1] + c[1], s.speed[2] + c[2]}, spin, times(turn, f.axes[shape])};
 }
 V3 f3(const V& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
@@ -106,7 +113,7 @@ bool behind(const Stiff& s, std::uint32_t shape) {
     const Q4 turn = whole({b.start.turn[0], b.start.turn[1], b.start.turn[2], b.start.turn[3]});
     for (const StiffBody& o : s.bodies) {
       if (!(o.mass > 0)) continue;
-      const V d{double(o.start.place[0]) - b.start.place[0], double(o.start.place[1]) - b.start.place[1], double(o.start.place[2]) - b.start.place[2]};
+      const V d{(double(o.start.place[0]) - b.start.place[0]) / b.size, (double(o.start.place[1]) - b.start.place[1]) / b.size, (double(o.start.place[2]) - b.start.place[2]) / b.size};
       all += side(turned(back(turn), d)) / (std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 1e-6);
     }
   }
@@ -130,7 +137,7 @@ Fixed fixed_of(Stiff s) {
     }
     if (q.parts.empty()) throw std::runtime_error("shape " + std::to_string(i) + ": it has no place on its skin that could touch anything: it is thinner than a fiftieth of a hundredth of its size everywhere");
     Shape r{};
-    r.kind = std::uint32_t(q.kind), r.size = q.size, r.soft = q.soft, r.reach = q.reach, r.from = q.low, r.till = q.high;
+    r.kind = std::uint32_t(q.kind), r.by = 1, r.size = q.size, r.soft = q.soft, r.reach = q.reach, r.from = q.low, r.till = q.high;
     r.parts = std::uint32_t(parts.size()), r.part_n = std::uint32_t(q.parts.size());
     parts.insert(parts.end(), q.parts.begin(), q.parts.end());
     if (q.kind == StiffShape::Kind::Mesh) {
@@ -151,14 +158,18 @@ Fixed fixed_of(Stiff s) {
   for (std::uint32_t i = 0; i < out.stiff.bodies.size(); ++i) {
     const StiffBody& b = out.stiff.bodies[i];
     if (b.shape >= shapes.size()) throw std::runtime_error("body " + std::to_string(i) + " has a shape that there is not");
+    if (!(b.size > 0) || !std::isfinite(b.size)) throw std::runtime_error("body " + std::to_string(i) + " has no size");
     if (!(b.mass >= 0) || !std::isfinite(b.mass) || !(b.friction >= 0) || !(b.bounce >= 0) || !(b.roll >= 0)) throw std::runtime_error("body " + std::to_string(i) + " has a mass, a friction, a bounce or a roll that is less than nothing");
     const Solid& q = out.solids[b.shape];
     if (b.mass > 0 && !(q.volume > 0)) throw std::runtime_error("body " + std::to_string(i) + " has no inside, and so no weight");
     Body r{};
-    r.shape = b.shape, r.mu = b.friction, r.bounce = b.bounce, r.roll = b.roll, r.m = float(b.mass);
+    r.shape = b.shape, r.mu = b.friction, r.bounce = b.bounce, r.roll = b.roll, r.size = b.size, r.m = float(b.mass);
     if (b.mass > 0) {
       r.im = float(1 / b.mass);
-      for (std::size_t k = 0; k < 3; ++k) r.i[k] = float(q.inertia[k] / q.volume * b.mass), r.ii[k] = float(1 / (q.inertia[k] / q.volume * b.mass));
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double turns = q.inertia[k] / q.volume * b.mass * b.size * b.size;
+        r.i[k] = float(turns), r.ii[k] = float(1 / turns);
+      }
     }
     bodies.push_back(r);
     const State at = state_of(out, i, b.start, b.going);
@@ -318,7 +329,7 @@ class StiffSolver final : public Solver {
       const Q4 q = whole(times({m.Q[0], m.Q[1], m.Q[2], m.Q[3]}, {std::sqrt(std::max(1 - dd, 0.)), m.d[0], m.d[1], m.d[2]}));
       const std::uint32_t shape = f_.stiff.bodies[i].shape;
       const Q4 turn = times(q, back(f_.axes[shape]));
-      const V arm = turned(turn, f_.solids[shape].middle), spin = turned(q, {m.w[0], m.w[1], m.w[2]}), c = cross(spin, arm);
+      const V arm = turned(turn, f_.middle(i)), spin = turned(q, {m.w[0], m.w[1], m.w[2]}), c = cross(spin, arm);
       for (std::size_t k = 0; k < 3; ++k) all.push_back(float(double(m.X[k]) + m.u[k] - arm[k]));
       for (const std::size_t k : {1, 2, 3, 0}) all.push_back(float(turn[k]));
       for (std::size_t k = 0; k < 3; ++k) all.push_back(float(m.v[k] - c[k]));
@@ -334,7 +345,7 @@ class StiffSolver final : public Solver {
     out.low.fill(1e30f), out.high.fill(-1e30f);
     for (std::uint32_t i = 0; i < n_; ++i)
       for (std::size_t k = 0; k < 3; ++k) {
-        const float reach = f_.solids[f_.stiff.bodies[i].shape].reach, at = now[i].X[k] + now[i].u[k];
+        const float reach = float(f_.reach(i)), at = now[i].X[k] + now[i].u[k];
         out.low[k] = std::min(out.low[k], at - reach), out.high[k] = std::max(out.high[k], at + reach);
         out.fastest[k] = std::max(out.fastest[k], std::abs(now[i].v[k]) + reach * std::sqrt(now[i].w[0] * now[i].w[0] + now[i].w[1] * now[i].w[1] + now[i].w[2] * now[i].w[2]));
       }
@@ -581,7 +592,7 @@ class StiffPlan final : public Plan {
       add(s.size.data(), 12), add(s.points.data(), s.points.size() * 12), add(s.faces.data(), s.faces.size() * 12);
     }
     for (const StiffBody& b : f_.stiff.bodies) {
-      number(b.shape), number(b.mass), number(b.friction), number(b.bounce), number(b.roll);
+      number(b.shape), number(b.size), number(b.mass), number(b.friction), number(b.bounce), number(b.roll);
       add(&b.start, sizeof b.start), add(&b.going, sizeof b.going);
     }
     return ir::blake3(all);
@@ -649,22 +660,24 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
   const std::size_t n = f.start.size();
   std::vector<std::uint32_t> order(n);
   std::iota(order.begin(), order.end(), 0u);
-  const auto reach = [&](std::uint32_t i) { return double(f.solids[f.stiff.bodies[i].shape].reach); };
+  const auto reach = [&](std::uint32_t i) { return f.reach(i); };
   const auto low = [&](std::uint32_t i) { return f.start[i].X[0] - reach(i); };
   std::ranges::sort(order, {}, low);
   std::vector<StiffOverlap> out;
   const auto deep_in = [&](std::uint32_t a, std::uint32_t b) {  // a's parts in b
     const Motion &m = f.start[a], &o = f.start[b];
-    const Solid &s = f.solids[f.stiff.bodies[a].shape], &t = f.solids[f.stiff.bodies[b].shape];
+    const Solid &s = f.solid(a), &t = f.solid(b);
+    const double large = f.stiff.bodies[a].size, wide = f.stiff.bodies[b].size;
     double deep = 0;
     for (const Part& p : s.parts)
       for (int k = 0; k <= 4; ++k) {
         const double w = k / 4.;
         V x;
-        for (std::size_t j = 0; j < 3; ++j) x[j] = p.bend > 0 ? p.c[j] + p.u[j] * std::cos(p.bend * w) + p.v[j] * std::sin(p.bend * w) : p.c[j] + p.u[j] * w;
+        for (std::size_t j = 0; j < 3; ++j) x[j] = p.bend > 0 ? p.c[j] + p.u[j] * std::cos(p.bend * w) + p.v[j] * std::sin(p.bend * w) : p.c[j] + p.u[j] * w, x[j] *= large;
         x = turned({m.Q[0], m.Q[1], m.Q[2], m.Q[3]}, x);
         for (std::size_t j = 0; j < 3; ++j) x[j] += double(m.X[j]) - o.X[j];
-        deep = std::max(deep, p.r - far_from(t, turned(back(Q4{o.Q[0], o.Q[1], o.Q[2], o.Q[3]}), x)));
+        x = turned(back(Q4{o.Q[0], o.Q[1], o.Q[2], o.Q[3]}), x);
+        deep = std::max(deep, p.r * large - wide * far_from(t, {x[0] / wide, x[1] / wide, x[2] / wide}));
       }
     return deep;
   };

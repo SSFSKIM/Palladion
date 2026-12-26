@@ -233,6 +233,32 @@ TEST(BakeJob, WhatIsLetGoFallsOnWhatStandsAndLiesThere) {
   EXPECT_EQ(high(1, 38), high(1, 40)) << "and rests";
 }
 
+// Copies are held where they begin, let go together, each as large as its row says.
+TEST(BakeJob, CopiesFallAsLargeAsEachIs) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(1, 45, 6);
+  blocks.more({1, 2, .5f}, .5f);
+  blocks.hold(1, {0, 1, 2});
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto& bake = *c->package()->composition()->nodes()->Get(blocks.bake)->kind_as_Bake();
+  ASSERT_EQ(bake.gives()->size(), 2u);
+  const auto& piece = *c->package()->composition()->nodes()->Get(bake.gives()->Get(1))->kind_as_Table()->samples()->Get(0);
+  const auto high = [&](std::uint32_t row, std::uint32_t frame) { return flatbuffers::GetRoot<S::ColumnData>(c->resource(piece.values()->Get(0)->index()).data())->singles()->Get(3 * (3 * frame + row) + 2); };
+  const float sizes[3]{1, 2, .5f};
+  for (std::uint32_t row = 0; row < 3; ++row) {
+    EXPECT_EQ(high(row, 5), .5f);
+    EXPECT_NEAR(high(row, 9), .5 - 9.81 * .01 / 2, 2e-3);
+    EXPECT_NEAR(high(row, 45), .05f * sizes[row], 4e-4f) << row;
+  }
+}
+
 TEST(BakeJob, AClothTornApartSaysWhenAndKeepsWhatWasSound) {
   Studio s;
   Flag flag(s.start(), 64, 12, 0);

@@ -7,9 +7,10 @@ struct V3 { float x, y, z; };  // twelve bytes on every backend, where a float3 
 float3 of(V3 v) { return float3(v.x, v.y, v.z); }
 V3 to(float3 v) { V3 o; o.x = v.x, o.y = v.y, o.z = v.z; return o; }
 
-struct Body { V3 i, ii; float m, im; uint shape; float mu, bounce, roll; };  // how it resists turning about its main axes, and 1 / that
+struct Body { V3 i, ii; float m, im; uint shape; float mu, bounce, roll, size; };  // how it resists turning about its main axes, and 1 / that; `size`: how many times as large as its shape says
 struct Shape {
-    uint kind, none;
+    uint kind;
+    float by;       // how large it is of what the grids and parts say: 1 as it is kept, a body's size by shapeOf
     V3 size;
     float cell;
     V3 low;
@@ -125,7 +126,7 @@ float told(Shape s, float3 x, out float3 way, out bool fine) {
     float v[8];
     for (int i = 0; i < 8; i++) {
         const uint3 e = c + uint3(i & 1, i >> 1 & 1, i >> 2 & 1);
-        v[i] = G.grids[from + e.x + wide.x * (e.y + wide.y * e.z)];
+        v[i] = s.by * G.grids[from + e.x + wide.x * (e.y + wide.y * e.z)];
     }
     const float2 x0 = lerp(float2(v[0], v[4]), float2(v[1], v[5]), f.x), x1 = lerp(float2(v[2], v[6]), float2(v[3], v[7]), f.x);
     const float y0 = lerp(x0.x, x1.x, f.y), y1 = lerp(x0.y, x1.y, f.y);
@@ -166,4 +167,16 @@ float farFrom(Shape s, float3 x, out float3 way) {
 }
 float3 placeOn(Part p, float s) { return p.bend > 0 ? of(p.c) + of(p.u) * cos(p.bend * s) + of(p.v) * sin(p.bend * s) : of(p.c) + of(p.u) * s; }
 bool drawn(Part p) { return p.u.x != 0 || p.u.y != 0 || p.u.z != 0; }
-Part partOf(Shape s, uint k) { return G.parts[s.parts + min(k, s.partN - 1)]; }
+Part partOf(Shape s, uint k) {
+    Part p = G.parts[s.parts + min(k, s.partN - 1)];
+    p.c = to(of(p.c) * s.by), p.u = to(of(p.u) * s.by), p.v = to(of(p.v) * s.by), p.r *= s.by;
+    return p;
+}
+/// What a body looks like, as large as it is.
+Shape shapeOf(Body b) {
+    Shape s = G.shapes[b.shape];
+    const float by = b.size;
+    s.by = by, s.size = to(of(s.size) * by), s.cell *= by, s.low = to(of(s.low) * by), s.soft *= by, s.reach *= by, s.from = to(of(s.from) * by), s.till = to(of(s.till) * by);
+    return s;
+}
+float reachOf(uint i) { const Body b = G.body[i]; return G.shapes[b.shape].reach * b.size; }

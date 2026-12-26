@@ -100,6 +100,67 @@ def test_what_cannot_be_loose_is_refused_by_name():
         P.Loose(P.Cloth(width=1, height=1, spacing=.3))
     with pytest.raises(DiagnosticError, match="no solid"):
         P.Loose(P.Circle())
+    with pytest.raises(DiagnosticError, match="none of what they touch"):
+        P.Loose(box, kind={P.Box(1, 1, 1): "steel"})
     P.Loose(box)
     with pytest.raises(DiagnosticError, match="loose already"):
         P.Loose(box)
+
+
+def heap(**columns):
+    columns = {"place": np.array([[0, 0, 1], [1, 0, 1], [2, 0, 1.5]]), **columns}
+    coin, ball = P.Cylinder(radius=.1, height=.02), P.Group(P.Sphere(radius=.05), P.Sphere(radius=.05).shift((.05, 0, 0)))
+    return coin, ball, P.Copies([coin, ball], P.Rows(which=[0, 1, 0], **columns))
+
+
+def test_copies_are_loose_one_by_one():
+    coin, ball, copies = heap(size=[1, 2, .5], velocity=[(1, 0, 0), (0, 0, 0), (0, 0, 0)], tint=["#ff0000", "#00ff00", "#0000ff"])
+    copies.rotate(P.PI / 2, about_point=P.ORIGIN).shift((0, 0, 1))
+    floor, box = P.Box(8, 8, .1).shift((0, 0, -.05)), P.Box(.1, .1, .1).shift((-1, 0, .05))
+    scene = P.Scene(fps=30, gravity=1.62)
+    loose = P.Loose(copies, box, touches=floor, kind={coin: "gold", ball: "rubber"})
+    follows = P.Sphere(radius=.01).move_to(copies[2].get_center())
+    scene.add(floor, loose, follows)
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    bake, (single, coins, balls) = things(p)
+    assert bake.GivesLength() == 2 and bake.Gravity().Z() == pytest.approx(-1.62)
+    assert single.To() == 0 and coins.To() == balls.To() == 1 and coins.Lead() == balls.Lead() == 0xFFFFFFFF
+    assert coins.RowsAsNumpy().tolist() == [0, 2] and balls.RowsAsNumpy().tolist() == [1] and balls.OfLength() == 2
+    assert np.allclose(p.numbers(coins.Sizes(), 1)[:, 0], [1, .5]) and np.allclose(p.numbers(balls.Sizes(), 1), 2)
+    starts = p.numbers(coins.Starts(), 7)
+    assert np.allclose(starts, [[0, 0, 2, 0, 0, .5 ** .5, .5 ** .5], [0, 2, 2.5, 0, 0, .5 ** .5, .5 ** .5]], atol=1e-6)
+    assert coins.Density() == 19300 and balls.Bounce() == .75 and np.allclose(p.numbers(coins.Goes(), 6)[0], [1, 0, 0, 0, 0, 0])
+    node = p.table(fb.Copies, p.nodes[coins.Within()].Kind())
+    table = p.table(fb.Table, p.nodes[node.Table()].Kind())
+    assert node.Table() == bake.Gives(1) and table.Columns(node.Place()).Name() == b"loose place" and table.Columns(node.Turn()).Source() == fb.ColumnSource.Sampled
+
+
+def test_copies_are_let_go_together():
+    scene = P.Scene(fps=30)
+    _, _, copies = heap()
+    scene.play(P.FadeIn(copies), run_time=1)
+    loose = P.Loose(copies, held=copies)
+    scene.play(P.Wait(1))
+    loose.release()
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    (pin,) = [r for r in p.reads(things(p)[0]) if isinstance(r, fb.BakePin)]
+    assert list(p.rows(pin.Points())) == [0, 1, 2]
+
+
+def test_copies_that_cannot_be_loose_are_refused_by_name():
+    for columns, why in (({"place": lambda r: (r.number, 0, 0)}, "is a function or samples"), ({"shown": [1, 0, 1]}, "Leave out the rows"), ({"size": [1, 0, 1]}, "copy 1 has no size"),
+                         ({"mass": [1, 0, 1]}, "above 0"), ({"velocity": [1, 2, 3]}, "three numbers")):
+        with pytest.raises(DiagnosticError, match=why):
+            P.Loose(heap(**columns)[2])
+    _, _, copies = heap()
+    P.Loose(copies)
+    with pytest.raises(DiagnosticError, match="loose already"):
+        P.Loose(copies)
+
+
+def test_gravity_is_the_scenes():
+    with pytest.raises(ValueError, match="1.62 on the moon"):
+        P.Scene(gravity="down")
+    assert P.Scene(gravity=(1, 0, -2)).core.gravity == (1, 0, -2)

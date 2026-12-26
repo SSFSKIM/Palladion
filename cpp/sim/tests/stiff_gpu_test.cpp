@@ -180,14 +180,25 @@ Stiff cup(std::uint32_t steps) {
 }
 TEST(Stiff, MarblesStayInACup) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  const auto plan = stiff_plan(cup(45), [](std::uint32_t) { return StiffGiven{}; });
-  const auto at = all_of(*plan, *d);
-  EXPECT_NEAR(at.back()[1].at[2], 0, 1e-3);
-  for (std::size_t i = 2; i < at.back().size(); ++i) {
-    const auto& p = at.back()[i].at;
-    EXPECT_GT(p[2], .005f + .0115f) << i;
-    EXPECT_LT(p[2], .06f) << i;
-    EXPECT_LT(std::hypot(p[0], p[1]), .043f) << i;
+  for (const float size : {1.f, 3.f}) {  // said as large as they are, and as shapes of a third of that
+    Stiff s = cup(45);
+    for (std::size_t k = 1; k < s.shapes.size(); ++k) {
+      for (float& v : s.shapes[k].size) v /= size;
+      for (auto& p : s.shapes[k].points)
+        for (float& v : p) v /= size;
+    }
+    for (std::size_t i = 1; i < s.bodies.size(); ++i) s.bodies[i].size = size;
+    std::vector<StiffOverlap> into;
+    const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }, &into);
+    EXPECT_TRUE(into.empty());
+    const auto at = all_of(*plan, *d);
+    EXPECT_NEAR(at.back()[1].at[2], 0, 1e-3);
+    for (std::size_t i = 2; i < at.back().size(); ++i) {
+      const auto& p = at.back()[i].at;
+      EXPECT_GT(p[2], .005f + .0115f) << i;
+      EXPECT_LT(p[2], .06f) << i;
+      EXPECT_LT(std::hypot(p[0], p[1]), .043f) << i;
+    }
   }
 }
 

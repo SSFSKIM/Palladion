@@ -30,7 +30,7 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN || halted()) return;
     Motion m = settled(G.bodies[i]);
     const Body b = G.body[i];
-    const Shape s = G.shapes[b.shape];
+    const Shape s = shapeOf(b);
     const uint role = G.roles[i];
     const bool away = howOf(i) == 2;
     if (role != 0 && howOf(i) == 1) {
@@ -99,7 +99,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
         if (all(of(m.v) == 0) && all(of(m.w) == 0)) return;
         m.u = to(of(m.u) + of(m.v) * h);
     } else {
-        const float reach = G.shapes[b.shape].reach;
+        const float reach = reachOf(i);
         if (m.quiet >= kRest) {
             if (!stirred) return;
             m.quiet = 0, m.S = 0, G.bodies[i] = m;  // it feels what is there from the next one on
@@ -129,7 +129,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
     m.d = to(d * (1 - a2 / 2 + a2 * a2 / 24) + e * sqrt(max(1 - dot(d, d), 0)) + cross(d, e));
     G.bodies[i] = m;
     // Whoever gets further than others were looked for round it: the period is done anew, with room for where it was going.
-    const float far = length(of(m.u)) + 2 * length(of(m.d)) * G.shapes[b.shape].reach;
+    const float far = length(of(m.u)) + 2 * length(of(m.d)) * reachOf(i);
     if (far > G.poses[i].go) {
         InterlockedMin(G.count[STRAY], P.at);
         G.strayed[i] = 1.5 * far * max(1, G.T / (float(P.which + 1) * h));  // `which`: the small step in its period
@@ -138,7 +138,7 @@ void stiffMove(uint i : SV_DispatchThreadID) {
 
 bool inPlace(uint i, Motion m) {  // whether it is still where it was put, as far as anybody sees
     const Motion p = G.placed[i];
-    const Shape s = G.shapes[G.body[i].shape];
+    const Shape s = shapeOf(G.body[i]);
     const float4 d = times(float4(p.Q[0], -p.Q[1], -p.Q[2], -p.Q[3]), times(turnOf(m), whole(of(m.d))));
     return all(of(p.v) == 0) && all(of(p.w) == 0) && length((of(m.X) - of(p.X)) + (of(m.u) - of(p.u))) + 2 * length(d.yzw) * s.reach < .75 * s.soft;
 }
@@ -153,7 +153,7 @@ void stiffEnd(uint i : SV_DispatchThreadID) {
     const Motion m = G.bodies[i];
     if (howOf(i) == 2) return;
     if (free(i) && (G.trying != 0 ? inPlace(i, m) : m.quiet < kRest)) InterlockedAdd(G.count[AWAKE], 1u);
-    InterlockedMax(G.count[FAST], asuint(length(of(m.v)) + length(of(m.w)) * G.shapes[G.body[i].shape].reach));
+    InterlockedMax(G.count[FAST], asuint(length(of(m.v)) + length(of(m.w)) * reachOf(i)));
 }
 
 // To the state that the period which was left off began with.
@@ -171,6 +171,6 @@ void stiffStay(uint i : SV_DispatchThreadID) {
     if (i >= G.bodyN) return;
     const Motion m = settled(G.bodies[i]);
     Motion p = G.placed[i];
-    if (free(i) && inPlace(i, m) && length(of(m.v)) + length(of(m.w)) * G.shapes[G.body[i].shape].reach < 60 * kSlow) p.quiet = 2 * kRest;
+    if (free(i) && inPlace(i, m) && length(of(m.v)) + length(of(m.w)) * reachOf(i) < 60 * kSlow) p.quiet = 2 * kRest;
     G.bodies[i] = p;
 }

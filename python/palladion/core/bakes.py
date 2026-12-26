@@ -11,11 +11,10 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 
 from .nodes import Density, Group, Node, Prop, Surface, Tracker
-from .tables import Table
+from .tables import Copies, Table
 from .timing import FLICKS_PER_SECOND
 
 P = fb.PropertyId
-GRAVITY = (0.0, 0.0, -9.81)
 made = False  # whether this process has made anything that a simulation moves: until then a scene has none to look for
 
 
@@ -167,35 +166,82 @@ class Thing:
     goes: tuple[float, ...] | None = None  # as it is let go: its speed and its spin
     middle: tuple[float, ...] | None = None
     pin: Pin | None = None
+    copied: Copied | None = None  # of a Copies: its rows, each of which is loose by itself
+
+
+@dataclass(frozen=True)
+class Look:
+    """Those rows of loose copies that look alike but for how large they are."""
+
+    of: Node  # what is copied
+    stuff: tuple[float, float, float, float]  # its density, its friction, its bounce and how it rolls
+    size: tuple[float, float, float]
+    rows: np.ndarray
+    sizes: np.ndarray  # and of each, how many times as large
+
+
+@dataclass(eq=False)
+class Copied:
+    columns: tuple[str, str, str, str]  # of their table, what a run gives: place, turn, speed and spin
+    starts: np.ndarray  # n x 7, a place and a turn
+    looks: list[Look]
+    goes: np.ndarray | None = None  # n x 6
+    masses: np.ndarray | None = None
 
 
 class Bake(Tracker):
-    """The run of one cloth, of one smoke, or of stiff bodies: then `gives` is their table, and `things` each with the node that leads it."""
+    """The run of one cloth, of one smoke, or of stiff bodies: then `gives` are their tables, and `things` each with the node that leads it, none of copies."""
 
     KIND = fb.NodeKind.Bake
 
-    def __init__(self, gives: Surface | Density | Table, winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node], ...] = (), **kw):
+    def __init__(self, gives: Surface | Density | tuple[Table, ...], winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node | None], ...] = (), **kw):
         super().__init__(**kw)
         self.gives, self.winds, self.step, self.settle, self.things = gives, winds, step, settle, things
 
 
 def _let_loose(core, run: Loose, things: list[Node]) -> None:
     """The run of stiff bodies: each goes by its row of a table, and until it is let go as another node does, which takes over how the scene moves it."""
-    from palladion import expr as X
-
     from .scene import SceneInvalid
 
     space = things[0].parent
     if odd := next((n for n in things if n.parent is not space), None):
         raise SceneInvalid(f"P.Loose: {things[0].type_name} and {odd.type_name} don't lie in the same group: what is loose together goes in one space. Add them all to the scene itself", odd.site)
     step = core.frame * max(1, math.ceil(FLICKS_PER_SECOND / core.frame / 60 - 1e-9))  # what is knocked turns at once: a sample a frame up to 60 a second
+    copied = [n for n in things if n.loose.copied is not None]
+    for n in copied:
+        _place_copies(n, step)
+    tables, leads = tuple(n.table for n in copied), []
+    if singles := [n for n in things if n.loose.copied is None]:
+        table, leads = _let_go_by_rows(core, space, singles, step)
+        tables = (table, *tables)
+    bake = Bake(tables, [], step=step, settle=0, things=(*zip(singles, leads, strict=True), *((n, None) for n in copied)), type_name="Loose")
+    bake.site = things[0].site
+    core.root.add(bake)
+
+
+def _place_copies(n: Copies, step: int) -> None:
+    from .scene import SceneInvalid
+
+    names = ("translation", "rotation", "angle", "scale")
+    if any(n.clips(k) for k in names) or any(tuple(np.ravel(n.base(k))) != v for k, v in zip(names, ((0, 0, 0), (0, 0, 0, 1), (0,), (1, 1, 1)), strict=True)):
+        raise SceneInvalid("P.Loose(copies): they are moved, turned or sized as a whole after they were made loose. Do that before", n.site)
+    c = n.loose.copied
+    n.table.step = step
+    still = np.zeros((len(c.starts), 3), np.float32)
+    n.table.sample(dict(zip(c.columns, (c.starts[:, :3], c.starts[:, 3:], still, still), strict=True)))
+
+
+def _let_go_by_rows(core, space: Node, things: list[Node], step: int) -> tuple[Table, list[Node]]:
+    """The table of things that are none's copies, and what leads each: they go by its rows."""
+    from palladion import expr as X
+
     table = Table(len(things), step=step, type_name="Loose")
     table.sampled("place", 3, "place", rate="speed"), table.sampled("turn", 4, "turn", rate="spin"), table.sampled("speed", 3), table.sampled("spin", 3)
     still = np.zeros((len(things), 3), np.float32)
     table.sample(dict(place=still, turn=np.tile(np.float32([0, 0, 0, 1]), (len(things), 1)), speed=still, spin=still))
     table.site = things[0].site
     space.add(table)
-    led = []
+    leads = []
     for row, n in enumerate(things):
         lead = Group(type_name="Lead")
         lead.site = n.site
@@ -219,10 +265,8 @@ def _let_loose(core, run: Loose, things: list[Node]) -> None:
                 q = [q[0] * r + q[1] * s, q[1] * r - q[0] * s, q[2] * r + q[3] * s, q[3] * r - q[2] * s]
             turn = [X.where(held, a, b) for a, b in zip(q, turn, strict=True)]
         n.translation, n.rotation = tuple(place), tuple(turn)
-        led.append((n, lead))
-    bake = Bake(table, [], step=step, settle=0, things=tuple(led), type_name="Loose")
-    bake.site = things[0].site
-    core.root.add(bake)
+        leads.append(lead)
+    return table, leads
 
 
 def settle(core) -> None:
@@ -343,7 +387,7 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.BakeAddCarry(b, said.inertia)
         if said.from_rest:
             fb.BakeAddFromRest(b, True)
-    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
+    fb.BakeAddGravity(b, fb.CreateVec3(b, *emitter.s.gravity))
     fb.BakeAddBegin(b, 0)
     fb.BakeAddStep(b, n.step)
     fb.BakeAddDraft(b, said.draft)
@@ -415,23 +459,22 @@ def _cloth(emitter, n: Bake, read) -> int:
 def _stiff(emitter, n: Bake) -> int:
     b, at, run, reads = emitter.b, emitter.node_index, n.things[0][0].loose.run, []
 
-    def read(kind: int, what: int) -> None:
+    def read(kind: int, what: int, to: int = 0) -> None:
         fb.BakeReadStart(b)
         fb.BakeReadAddWhatType(b, kind)
         fb.BakeReadAddWhat(b, what)
-        fb.BakeReadAddTo(b, 0)
+        fb.BakeReadAddTo(b, to)
         reads.append(fb.BakeReadEnd(b))
 
-    pins: dict[int, tuple[Pin, list[int]]] = {}
+    tables = {id(t): k for k, t in enumerate(n.gives)}
     for row, (thing, _) in enumerate(n.things):
         if (pin := thing.loose.pin) is not None:
-            pins.setdefault(id(pin), (pin, []))[1].append(row)
-    for pin, held in pins.values():
-        points = _rows(emitter, held)
-        fb.BakePinStart(b)
-        fb.BakePinAddNode(b, at[id(pin)])
-        fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
-        read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
+            copied = thing.loose.copied
+            points = _rows(emitter, [row] if copied is None else np.arange(len(copied.starts)))
+            fb.BakePinStart(b)
+            fb.BakePinAddNode(b, at[id(pin)])
+            fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
+            read(fb.BakeInput.BakePin, fb.BakePinEnd(b), 0 if copied is None else tables[id(thing.table)])
     own = frozenset(id(thing) for thing, _ in n.things)
     for touched in run.touches:
         friction, bounce = run.stuffs.get(id(touched), (.5, .2))
@@ -444,6 +487,9 @@ def _stiff(emitter, n: Bake) -> int:
     things = []
     for row, (thing, lead) in enumerate(n.things):
         said = thing.loose
+        if said.copied is not None:
+            things += _stiff_copies(emitter, n, thing, tables[id(thing.table)])
+            continue
         of = b.CreateNumpyVector(np.array([at[id(q)] for q in _skins(emitter, n, (thing,), "has")], np.uint32))
         rows = b.CreateNumpyVector(np.array([row], np.uint32))
         goes, masses = (None if v is None else _numbers(emitter, v) for v in (said.goes, said.mass and (said.mass,)))
@@ -466,20 +512,43 @@ def _stiff(emitter, n: Bake) -> int:
     fb.StiffSolverAddThings(b, things)
     solver = fb.StiffSolverEnd(b)
     reads = emitter.vector(fb.BakeStartReadsVector, reads)
-    gives = b.CreateNumpyVector(np.array([at[id(n.gives)]], np.uint32))
-    space = n.gives.parent
+    gives = b.CreateNumpyVector(np.array([at[id(t)] for t in n.gives], np.uint32))
+    space = n.things[0][0].parent
     fb.BakeStart(b)
     fb.BakeAddSolverType(b, fb.BakeSolver.StiffSolver)
     fb.BakeAddSolver(b, solver)
     fb.BakeAddReads(b, reads)
     if id(space) in at:
         fb.BakeAddSpace(b, at[id(space)])
-    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
+    fb.BakeAddGravity(b, fb.CreateVec3(b, *emitter.s.gravity))
     fb.BakeAddBegin(b, 0)
     fb.BakeAddStep(b, n.step)
     fb.BakeAddMoments(b, 1)
     fb.BakeAddGives(b, gives)
     return fb.BakeEnd(b)
+
+
+def _stiff_copies(emitter, n: Bake, thing: Copies, to: int) -> list[int]:
+    b, said, out = emitter.b, thing.loose.copied, []
+    for look in said.looks:
+        of = b.CreateNumpyVector(np.array([emitter.node_index[id(q)] for q in _skins(emitter, n, (look.of,), "has")], np.uint32))
+        rows = b.CreateNumpyVector(look.rows.astype(np.uint32))
+        starts, goes, masses = (None if v is None else _numbers(emitter, v[look.rows]) for v in (said.starts, said.goes, said.masses))
+        sizes = None if (look.sizes == 1).all() else _numbers(emitter, look.sizes)
+        fb.StiffThingStart(b)
+        fb.StiffThingAddOf(b, of)
+        fb.StiffThingAddWithin(b, emitter.node_index[id(thing)])
+        fb.StiffThingAddTo(b, to)
+        fb.StiffThingAddRows(b, rows)
+        for add, ref in ((fb.StiffThingAddStarts, starts), (fb.StiffThingAddGoes, goes), (fb.StiffThingAddMasses, masses), (fb.StiffThingAddSizes, sizes)):
+            if ref is not None:
+                add(b, fb.CreateResourceRef(b, ref))
+        for add, v in zip((fb.StiffThingAddDensity, fb.StiffThingAddFriction, fb.StiffThingAddBounce, fb.StiffThingAddRoll), look.stuff, strict=True):
+            add(b, v)
+        if look.size != (1, 1, 1):
+            fb.StiffThingAddSize(b, fb.CreateVec3(b, *look.size))
+        out.append(fb.StiffThingEnd(b))
+    return out
 
 
 def _smoke(emitter, n: Bake, read) -> int:

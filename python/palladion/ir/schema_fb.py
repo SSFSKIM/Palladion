@@ -11171,8 +11171,18 @@ class StiffThing(object):
             return obj
         return None
 
+    # StiffThing
+    def Sizes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def StiffThingStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def StiffThingAddOf(builder, of):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
@@ -11221,6 +11231,9 @@ def StiffThingAddSize(builder, size):
 
 def StiffThingAddMiddle(builder, middle):
     builder.PrependStructSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(middle), 0)
+
+def StiffThingAddSizes(builder, sizes):
+    builder.PrependStructSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(sizes), 0)
 
 def StiffThingEnd(builder):
     return builder.EndObject()

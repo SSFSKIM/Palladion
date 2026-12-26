@@ -1801,6 +1801,7 @@ table StiffThing {
   size:Vec3 (id: 12);             // of copies: how large these are; absent: 1
   middle:Vec3 (id: 13);           // the place of it whose place the row's is, from its own origin, as it is sized and skewed; absent: that origin.
                                   // Between two samples a place goes on a curve that is truest near a thing's middle
+  sizes:ResourceRef (id: 14);     // of copies: ColumnData, singles: how many times as large as `size` each row is; absent: 1. `middle` is none then
 }
 
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.

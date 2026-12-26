@@ -40,6 +40,7 @@ struct StiffBody {
   float roll = 0;        // metres: how far beside its middle a push has to be before it rolls or turns on the spot
   StiffPose start;
   StiffSpeed going;      // as it begins, where nothing leads it then
+  float size = 1;        // how many times as large as its shape it is
 };
 
 /// Of one body in one step, where that is more than falling and being pushed.
