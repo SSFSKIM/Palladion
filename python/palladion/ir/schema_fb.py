@@ -19147,7 +19147,7 @@ def WorldSectionEnd(builder):
 
 
 # What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
-# where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+# where it changes nothing, whose picture stays under white, and over which nothing lies. A number that does nothing beside the others holds its base
 # value.
 class FinishSection(object):
     __slots__ = ['_tab']
