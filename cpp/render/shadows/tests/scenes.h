@@ -100,7 +100,7 @@ double summed(const CastLamp& l, std::array<double, 2> at, F&& through, int side
       for (int k = 0; k < 3; ++k) d[k] = l.u[k] * a * l.half_u + l.v[k] * b * l.half_v;
       if (l.kind == 0) {
         for (int k = 0; k < 3; ++k) d[k] -= l.away[k];
-        weight = d[2] / std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        weight = std::max(d[2], 0.) / std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
       } else if (l.kind == 3) {  // the ways to what is seen of it, evenly by their angle
         const double to[3]{l.at[0] - at[0], l.at[1] - at[1], l.at[2]}, away = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
         const double mid[3]{to[0] / away, to[1] / away, to[2] / away}, sine = l.half_u / away, chord2 = 2 - 2 * std::sqrt(1 - sine * sine);

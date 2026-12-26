@@ -73,14 +73,15 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     if kind == "color":
         node.maps, node.cut = tuple(m for m in node.maps if m.kind != "cut"), 0.0
         if image.alpha_cutoff is not None:
-            node.maps, node.cut = (*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), image.alpha_cutoff
+            node.maps = tuple(sorted((*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), key=lambda m: SURFACE_MAPS[m.kind]))
+            node.cut = image.alpha_cutoff
     if alpha or image.alpha_cutoff is not None:
         node.double_sided = True
 
 
-def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, closes=(False, False)) -> None:
+def finish(node, what: str, *, metalness, roughness, specular=1.0, normal=None, occlusion=None, closes=(False, False)) -> None:
     """How `node` shines, faces and is shut in, each a number or an image."""
-    shine(node, what, closes, metalness=metalness, roughness=roughness)
+    shine(node, what, closes, metalness=metalness, roughness=roughness, specular=specular)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):
         if image is not None:
             lean(node, what, kind, image, closes)
@@ -119,7 +120,9 @@ def shines_by_image(node) -> bool:
 
 
 def shone(node, name: str):
-    """The image that says `node`'s roughness or metalness, or None where a number does."""
+    """The image that says `node`'s roughness, metalness or specular, or None where a number does."""
+    if name == "specular":
+        return worn(node, name) or _map(node, name)
     on = _map(node, "metal_rough")
     if on is None or (on.paint.node.pixels[..., _PART[name]] == 255).all():
         return None
@@ -127,7 +130,9 @@ def shone(node, name: str):
 
 
 def shine(node, what: str, closes=(False, False), **given) -> None:
-    """Gives `node` its roughness or its metalness or both, each a number or an image; the other stays as it is."""
+    """Gives `node` its roughness, its metalness and its specular, each a number or an image; what isn't given stays as it is."""
+    if "specular" in given:
+        _gloss(node, what, given.pop("specular"), closes)
     images = {k: v for k, v in given.items() if isinstance(v, ImagePaint)}
     kept = {k: shone(node, k) for k in _PART if k not in given}
     kept = {k: v for k, v in kept.items() if v is not None}
@@ -165,6 +170,21 @@ def shine(node, what: str, closes=(False, False), **given) -> None:
         paint.pixels = pixels
         node.add(paint)
         node.maps = tuple(replace(m, paint=replace(m.paint, node=paint)) if m.kind == "metal_rough" else m for m in node.maps)
+    tidy(node)
+
+
+def _gloss(node, what: str, value, closes) -> None:
+    """Its `specular`: a number, or an image whose alpha says it, as glTF has it, and one without an alpha by its grey."""
+    if isinstance(value, ImagePaint):
+        pixels = value.pixels
+        if (pixels[..., 3] == 255).all():
+            pixels = np.dstack([np.full_like(pixels[..., :3], 255), pixels[..., 1]])
+        lay(node, what, value, "specular", closes=closes, pixels=pixels)
+        value = 1.0
+    else:
+        node.maps = tuple(m for m in node.maps if m.kind != "specular")
+    if is_live(value) or value != 1.0 or "specular" in node.stated_properties():
+        node.specular = value
     tidy(node)
 
 
