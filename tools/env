@@ -87,6 +87,9 @@ for uv_dir in "$deps_root/$platform"/tools/uv-*; do [ -x "$uv_dir/uv" ] && PATH=
 export PATH
 # The source tree is the Python import root: the SDK and C6's materializer side by side.
 export PYTHONPATH="$root/python:$root/python/palladion_materializer/src${PYTHONPATH:+:$PYTHONPATH}"
+# numpy's threads, one for each processor, sleep after 2**20 cycles without work, not 2**26: otherwise every Python that
+# imports it spends a second of processor time on 64 processors, and a test run starts hundreds.
+export OPENBLAS_THREAD_TIMEOUT="${OPENBLAS_THREAD_TIMEOUT:-20}"
 machine_env="${PALLADION_MACHINE_ENV:-$HOME/.config/palladion/machine.env}"
 machine_vars=""
 if [ -f "$machine_env" ]; then
@@ -107,7 +110,7 @@ unset $include_vars
 
 if [ "${1:-}" = "--print" ]; then
   printf 'unset %s\n' "$include_vars"
-  for v in PALLADION_ROOT PALLADION_DEPS PALLADION_PLATFORM PALLADION_INSTALL PATH PYTHONPATH \
+  for v in PALLADION_ROOT PALLADION_DEPS PALLADION_PLATFORM PALLADION_INSTALL PATH PYTHONPATH OPENBLAS_THREAD_TIMEOUT \
            $( [ -f "$install_dir/env.sh" ] && sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$install_dir/env.sh" | sort -u ) \
            $machine_vars; do
     case " $include_vars " in *" $v "*) continue ;; esac  # an empty one would name the current directory
