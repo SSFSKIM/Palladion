@@ -229,7 +229,7 @@ def _fixed(spec, share: int = 0) -> tuple:
     return (spec.inner, spec.atop) if isinstance(spec, Shadow) else ("white",) if share == _WHITE else (spec.color is not None, spec.mix)
 
 
-def _enough(cast: Cast, count: int) -> Cast:
+def enough(cast: Cast, count: int) -> Cast:
     """The cast with as many draws."""
     first = cast.draws[0]
     more = [_node(first.fill_paint.node, fb.BlendMode.Plus) for _ in range(count - len(cast.draws))]
@@ -263,8 +263,9 @@ def _values(cast: Cast, spec, names=None) -> list:
 
 
 # -- how they follow from the numbers --------------------------------------------------------------------------------------
-def tie(h) -> None:
-    """Writes how the pictures of `h` follow from its numbers and from where it stands now."""
+def tie(h, apart: bool = True) -> None:
+    """Writes how the pictures of `h` follow from its numbers and from where it stands now. `apart`: one drawn in several
+    pieces is refused."""
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
@@ -274,7 +275,7 @@ def tie(h) -> None:
         return tie_glow(h, casts.get("glow", ()))
     src, blur = h.node, casts.get("blur")
     for kind in casts:
-        if casts[kind]:
+        if apart and casts[kind]:
             _refuse_apart(h, kind)
     if any(casts.values()) and _is_on_a_card(src):
         refuse_on_a_card(h, [kind for kind in casts if casts[kind]])
@@ -307,7 +308,6 @@ def tie(h) -> None:
 
 # -- an object that turns into another ------------------------------------------------------------------------------------
 _THROWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # an object's node -> the `CastShadow`s of it
-_STANDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # a drawn change's node -> (whose it was, what comes after it)
 
 
 def throws(h, shadow) -> None:
@@ -315,86 +315,69 @@ def throws(h, shadow) -> None:
     _THROWN.setdefault(h.node, weakref.WeakSet()).add(shadow)
 
 
-def stands(node, source, target) -> None:
-    """Notes that `node` is drawn in place of `source`, and `target`, where there is one, after it."""
-    if source is not None:
-        _STANDS[node] = (weakref.ref(source), None if target is None else weakref.ref(target))
-
-
-def settle_shadows(scene) -> None:
-    """Has each shadow of an object of the core `scene` be of what is drawn in the object's place too, while the object
-    turns into another and after, as the package is written."""
+def settle_shadows(scene, in_place) -> None:
+    """Has each shadow of an object of the core `scene` be of what is drawn in the object's place too, once the object has
+    turned into another, as the package is written. `in_place`: `(a node, the one it takes the place of)`."""
     nodes, stack = [], [scene.root]
     while stack:
         nodes.append(n := stack.pop())
         stack.extend(n.children)
-    thrown_by, drawn_for = ({id(n): v for n, v in d.items()} for d in (_THROWN, _STANDS))  # by identity: a node may have no hash
+    thrown_by = {id(n): v for n, v in _THROWN.items()}  # by identity: a node may have no hash
     on, after = {id(n) for n in nodes}, {}
-    for n in nodes:
-        if (of := drawn_for.get(id(n))) is not None and (source := of[0]()) is not None:
-            after.setdefault(id(source), []).append((n, None if of[1] is None else of[1]()))
+    for n, source in in_place:
+        if id(n) in on:
+            after.setdefault(id(source), []).append(n)
     for n in nodes:
         thrown = [s for s in thrown_by.get(id(n), ()) if id(s.node) in on]
         more, seen = [n], {id(n)}
         for x in more if thrown else ():
-            for stand, then in after.get(id(x), ()):
-                for y in (stand, then):
-                    if y is not None and id(y) not in seen and not (y is then and any(id(s.node) in on for s in thrown_by.get(id(y), ()))):
-                        seen.add(id(y))
-                        more.append(y)
+            for y in after.get(id(x), ()):
+                if id(y) not in seen and not any(id(s.node) in on for s in thrown_by.get(id(y), ())):  # which has its own
+                    seen.add(id(y))
+                    more.append(y)
         for s in thrown:
             s._settle(*more)
 
 
-def join(stand, source, target) -> None:
-    """Gives `stand`, the handle of what is drawn while `source` turns into `target`, what the two cast."""
-    ends = [{} if h is None else h.__dict__.get("_casts") or {} for h in (source, target)]
-    if not any(map(_all, ends)):
-        return
-    pairs = []
-    for kind in ("shadow", "glow", "blur"):
-        a, b = ([c for c in _all(e) if c.kind == kind] for e in ends)
-        for c in a:
-            like = next((d for d in b if (d.fixed, d.share) == (c.fixed, c.share)), None)
-            b = [d for d in b if d is not like]
-            pairs.append((c, like))
-        pairs += [(None, d) for d in b]
-    casts: dict = {}
-    made = []
-    for a, b in pairs:
-        like, count = a or b, max(len(c.draws) for c in (a, b) if c is not None)
-        of = like.draws[0].fill_paint.node
-        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner, _is_atop(like.draws[0]))._replace(fixed=like.fixed)
-        cast = _enough(cast, count) if count > 1 else cast
-        casts.setdefault(like.kind, []).append(cast)
-        made.append((cast, a, b))
-    stand.__dict__["_casts"] = {k: v[0] if k == "blur" else tuple(v) for k, v in casts.items()}
-    stand.__dict__["_joined"] = made
-    for name, inner in (("_laid_under", False), ("_laid_over", True)):
-        stand.__dict__[name] = [n for c in _all(stand.__dict__["_casts"]) if c.over is inner for n in c.draws]
+def cast_by(h) -> list:
+    """The pictures that the object `h` casts."""
+    return [] if h is None else _all(h.__dict__.get("_casts") or {})
 
 
-def joined(stand) -> list:
-    """For each number of what `stand` casts, (node, property, components at the source, at the target)."""
-    from palladion.paint.node import _at_start, now
-
-    out = []
-    for cast, a, b in stand.__dict__.get("_joined", ()):
-        for of, nodes, prop, none in _parts(cast):
-            ends = []
-            for c, value in ((a, _at_start), (b, now)):
-                if c is None:  # it comes or goes with the change: as the other has it, unseen
-                    v = list((now if value is _at_start else _at_start)(of(b or a), prop))
-                    if none is not None:
-                        v[none] = 0.0
-                    ends.append(tuple(v))
-                else:
-                    ends.append(value(of(c), prop))
-            out += [(n, prop, *ends) for n in nodes]
-    return out
+def matched(mine: list, others: list) -> list:
+    """`(one of mine, the one of the others that is like it)`: None on the side that has none."""
+    pairs, left = [], list(others)
+    for c in mine:
+        like = next((d for d in left if (d.kind, d.fixed, d.share) == (c.kind, c.fixed, c.share)), None)
+        left = [d for d in left if d is not like]
+        pairs.append((c, like))
+    return pairs + [(None, d) for d in left]
 
 
-def _parts(cast: Cast) -> list:
+def unseen(h, like: Cast) -> Cast:
+    """A picture of `h` as `like` is one of its object, with no number yet and so not seen."""
+    of = like.draws[0].fill_paint.node
+    cast = enough(_made(h.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner,
+                        _is_atop(like.draws[0]))._replace(fixed=like.fixed), len(like.draws))
+    if like.kind == "shadow":
+        cast.draws[0].fill_opacity = 0.0
+    return cast
+
+
+def give(h, casts: list) -> None:
+    """`h` casts `casts` from here on: `_list` has them placed."""
+    kinds: dict = {}
+    for c in sorted(casts, key=lambda c: (1, 0, 2)[c.share]):  # the wide light first
+        kinds.setdefault(c.kind, []).append(c)
+    h.__dict__["_casts"] = {**(h.__dict__.get("_casts") or {}), **{k: v[0] if k == "blur" else tuple(v) for k, v in kinds.items()}}
+    under, over = ([n for c in _all(h.__dict__["_casts"]) if c.over is inner for n in c.draws] for inner in (False, True))
+    mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
+    h.__dict__["_laid_under"], h.__dict__["_laid_over"] = (
+        [*its, *(n for n in h.__dict__.get(name, ()) if id(n) not in mine)] for name, its in (("_laid_under", under), ("_laid_over", over)))
+    h.__dict__["_cast_nodes"] = [*under, *over]
+
+
+def parts(cast: Cast) -> list:
     """What a picture has numbers in: which node of one like it, its own nodes, the property, and which component being
     0 hides it."""
     first = lambda c: c.draws[0]  # noqa: E731
@@ -575,11 +558,7 @@ def _list(h) -> None:
             n.parent = None
         return
     mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
-    beneath = [n for n in h.__dict__.get("_laid_under", ()) if id(n) not in mine]
-    over = [n for n in h.__dict__.get("_laid_over", ()) if id(n) not in mine]
-    under, inside = ([n for c in _all(casts) if c.over is inner for n in c.draws] for inner in (False, True))
-    h.__dict__["_laid_under"], h.__dict__["_laid_over"] = [*under, *beneath], [*inside, *over]
-    h.__dict__["_cast_nodes"] = [*under, *inside]
+    give(h, cast_by(h))
     kept = {id(n) for n in h.__dict__["_cast_nodes"]}
     up = h.node.parent
     for n in [n for n in (up.children if up is not None else ()) if id(n) in mine - kept]:
@@ -689,15 +668,16 @@ def _refuse(h, kind: str) -> None:
                                   f"of a copy of the part laid over it")
 
 
+_SOFT = "a thin wall that wears a picture which is soft itself, `P.Box(16, .1, 9, color=P.ImagePaint(\"soft.png\"))`"
+
+
 def _refuse_solid(h, kind: str, solid) -> None:
     """`h`, a solid or a group with `solid` in it."""
     if solid.node.KIND != fb.NodeKind.Surface:
         raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
     if kind == "blur":
         raise NotImplementedError(
-            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: a card there, "
-            "`P.InWorld(P.Rectangle(width=40, height=24, stroke_width=0, fill_opacity=1, fill_color=P.RadialGradient(\"#5b7894\", "
-            "\"#1a2430\")))`, or one that wears a picture which is soft itself, `fill_color=P.ImagePaint(\"soft.png\")`")
+            f"{h!r}: solids have no lens yet, so none is drawn out of focus. Paint what lies behind the others soft: {_SOFT}")
     if kind == "glow":
         raise ValueError(f"{h!r} is several solids, and each glows by itself: `for solid in group: solid.set_glow()`")
     raise NotImplementedError(f"{h!r}: a solid's shadow is thrown by the scene's lamps, unless it says `casts_shadows=False`; "
@@ -714,8 +694,7 @@ def _is_on_a_card(node) -> bool:
 def refuse_on_a_card(h, kinds) -> None:
     raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it away, or "
                               "lay the object flat on the screen" + (
-                                  "; what is to look soft there is painted so, `fill_color=P.RadialGradient(...)` or "
-                                  "`P.ImagePaint(\"soft.png\")`" if "blur" in kinds else ""))
+                                  f". What is to look soft in that world is painted so: {_SOFT}" if "blur" in kinds else ""))
 
 
 def _refuse_clip(h, kind: str) -> None:
@@ -873,12 +852,33 @@ def restate(h, kind: str, given, changes: dict, of) -> None:
     _put(say(h, kind, given, changes, later=False, whole=True))
 
 
+def _as_it_stands(h) -> dict:
+    """What was said of `h` at the script's line. An object that a play has turned into another casts what that one does: it
+    has pictures like those then, which nobody sees before."""
+    from .at_line import script
+
+    state = script()
+    if state is None or id(h) not in state.redrawn:
+        return h.__dict__.get("_said_casts") or {}
+    now = state.state(h)
+    if more := [like for mine, like in matched(cast_by(h), cast_by(now)) if mine is None]:
+        made = [unseen(h, like) for like in more]
+        for cast, like in zip(made, more, strict=True):
+            for of, nodes, prop, none in parts(cast):
+                v = of(like).base(prop)
+                v = tuple(0.0 if k == none else x for k, x in enumerate(v if isinstance(v, tuple) else (v,)))
+                _put([(n, prop, v) for n in nodes])
+        give(h, [*cast_by(h), *made])
+        _list(h)
+    return now.__dict__.get("_said_casts") or {}
+
+
 def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) -> list:
     """Makes the pictures `h` needs, and gives what their nodes hold then, as (node, property, components). `later`: an
     animation says it, so what comes with it is not seen before, and what goes with it stays. `whole`: all it has is said, not
     only what changes."""
+    said = _as_it_stands(h) if later else h.__dict__.get("_said_casts") or {}
     casts = h.__dict__.get("_casts") or {}
-    said = h.__dict__.get("_said_casts") or {}
     out = []
     if kind == "blur":
         value = changes["blur"]
@@ -903,16 +903,12 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
                 if share == _WHITE and like is None and not is_expr(spec.white) and spec.white == 0:
                     continue
                 fresh = like is None
-                if fresh and getattr(h, "transform", None) is not None:
-                    raise NotImplementedError(f"a {kind} for what a Transform left on screen: give the shape it turned into one "
-                                              f"when it is made, one that is not seen yet (`P.{type(spec).__name__}("
-                                              f"{'opacity' if kind == 'shadow' else 'strength'}=0)`)")
                 if fresh:
                     like = _made(h.node, kind, spec, share)
                 else:
                     have.remove(like)
                 if kind == "glow" and not solid:
-                    like = _enough(like, _draws(spec.strength, share))
+                    like = enough(like, _draws(spec.strength, share))
                     if not later:
                         like = like._replace(draws=like.draws[:_draws(spec.strength, share)])
                 new.append(like)

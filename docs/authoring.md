@@ -474,7 +474,7 @@ P.run(scene)
 ```
 
 - **`P.Lamp((-4, -5, 6), size=(2, 2), aim=ball)`** is an evenly bright panel that shines at the ball, wherever either goes; the larger, the softer its shadows and highlights. **`P.Lamp(direction=(.8, .5, .6))`** is far away on that side, a sun or a moon. A lamp isn't seen.
-- **`strength=1` is a well exposed picture** by that lamp alone, measured once as it comes on, so there is no number to find; a second lamp is usually weaker. `power=` in lumens (a panel) or `illuminance=` in lux says it in units instead.
+- **`strength=1` is a well exposed picture** by that lamp alone, measured once as it comes on, so there is no number to find; a second lamp is usually weaker. `power=` in lumens (a panel) or `illuminance=` in lux says in units how it is made. Whatever its unit, **`strength` is how strongly it burns: 1 as it was made, 0 off**: `lamp.strength = P.stops({0: 0, 1.2: 1})` lights it slowly, `lamp.animate.set(strength=0)` puts it out.
 - **Every number is its own**, in `.animate.set(...)` as in `lamp.set(strength=1 + .1*X.sin(9*P.time()))`, which flickers. It moves, fades and is copied as a dot is. A lamp is no shape: from one to another it is `P.FadeTransform(a, b)`.
 - **It casts shadows**, softer the larger it is; `casts_shadows=False` takes them away, for the whole film. `P.Scene(fill_light=0)` leaves out the little light from all round.
 - **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move. It throws no shadows then unless it says `casts_shadows=True`, for the place is often below the floor.

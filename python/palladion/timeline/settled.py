@@ -548,7 +548,7 @@ class Cut:
         for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
             self._settle(form)
         for change in changes:
-            if change.prop in TRANSFORM and not change.silent and (change := left_to(
+            if change.prop in TRANSFORM and not change.silent and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
                     change, (item,), base, outlines=self.state.outlines)) is None:
                 continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:

@@ -22,7 +22,6 @@
 #include <functional>
 
 #include "palladion/eval/captures.h"
-#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
@@ -103,20 +102,6 @@ std::vector<std::uint8_t> every_verb() {
                    {0, 0, 1, 0, 1.5, 0.5, 1, 1, 0.5, 1.5, -0.25, 1.25, 0, 1});
 }
 
-/// A Morph path from `source` to `target` over `interval` (C3 AD8).
-std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
-                    std::uint32_t interval) {
-  S::MorphT m;
-  m.source = source;
-  m.target = target;
-  m.interval = interval;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  return s.add(std::move(k), parent, "Morph");
-}
-
 struct Pose {
   std::uint32_t node;
   std::int64_t frame;
@@ -172,7 +157,7 @@ Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
 
 /// Builds without the bake stage: the package at layout, a Spring unbaked. With
 /// `so_far`, closed as the build hands it to layout (PackageBuild::closed_so_far), which
-/// does not ask finish()'s question of whether every Morph has its bake. Without
+/// does not ask finish()'s question of whether every captured outline has its bake. Without
 /// `validated`, the validation stage is skipped: for a stage copy of a refusal validation
 /// makes first.
 std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false, bool validated = true) {
@@ -1392,96 +1377,80 @@ TEST(RangeRefusals, AStepClipInTheChainIsNamedWithTheChain) {
   EXPECT_EQ(messages(d).find("a clip kind this file does not know"), std::string::npos) << messages(d);
 }
 
-TEST(RangeRefusals, AMorphIsALaterStagesOutput) {
-  // At layout no morph is baked: the bake stage runs after it (C3 AD8), and a morph's
-  // geometry is its bake. An obstacle that is or holds a morph is refused by name,
-  // BAKE_INPUT_UNAVAILABLE, one message with the chain that reached it: the morph's box
-  // and footprint, a group's and the scene's over it, a live read of its box or of its
-  // group's, and a value a clip takes once from its box. Its endpoints, its own
-  // properties and what reads nothing of it are answered.
+TEST(RangeEvaluator, AChangeOfShapeIsEnclosedBeforeItsBake) {
+  // At layout no outline is baked yet, and the evaluator makes each it needs: the boxes and footprint of an object that
+  // changes its shape, of its group, and of what reads its box, hold what the built package draws at every instant, and
+  // a value a clip takes once from its box is that one; and so does what reads the box of one of its drawings alone.
   Package s;
   const auto iv = s.frames(20), after = s.frames(5);
-  s.t().root = s.seq({s.frames(5), iv, after});
+  const auto now = s.frames(0);
+  s.t().root = s.seq({s.frames(5), now, iv, after});
   const auto g = s.group();
-  const auto a = s.path(0, unit_square()), z = s.path(0, every_verb());
-  const auto m = morph(s, g, a, z, iv);
-  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
-  const auto by_morph = s.path(0, unit_square()), by_group = s.path(0, unit_square());
-  s.base(by_morph, P::Translation,
-         expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
-  s.base(by_group, P::Translation,
-         expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
-  const auto by_style = s.path(0, unit_square());
-  s.base(by_style, P::Translation,
-         expr({read(s, m, C::Property, 0, P::FillOpacity).id, s.b.constant(0).id, s.b.constant(0).id}));
-  const auto taker = s.path(0, unit_square());  // takes the morph's box once, at its clip's start
+  s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({1, 2, 0}));
+  const auto z = s.path(0, every_verb());
+  const auto m = std::uint32_t(s.pkg->composition->nodes.size());
+  const E a = read(s, m, C::Property, 0, P::Value), rest = 1.0 - a, zero = s.b.constant(0);
+  std::vector<S::PathSourceUnion> k(1);
+  S::PathResourceT own;
+  own.data = std::make_unique<S::ResourceRef>(s.ref(unit_square()));
+  k[0].Set(std::move(own));
+  k.push_back(s.captured({m, 1}, {z}, iv, {rest, zero, zero, rest, a, zero, zero, a}));
+  s.path_switch(g, std::move(k));
+  s.base(m, P::Choice, constant({1}));
+  s.base(m, P::StrokeWidth, constant({0.1}));
+  s.tween(m, P::Choice, now, from_current(), constant({2}));
+  s.tween(m, P::Value, iv, constant({0, 0}), constant({1, 0}));
+  const auto by_box = s.path(0, unit_square());
+  s.base(by_box, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto taker = s.path(0, unit_square());
   progress(s, taker, P::Translation, after,
            {captured(s, m, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
-  const auto seer = s.path(0, unit_square());  // takes the morph's opacity once
-  progress(s, seer, P::Translation, after,
-           {captured(s, m, C::Property, 0, P::Opacity) + s.b.param(0), s.b.param(2), s.b.param(3)});
-  const auto free = s.path(0, unit_square());
-  s.tween(free, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
-  auto built = build_unbaked(s, {}, true);
-  ASSERT_TRUE(built);
-  ASSERT_FALSE(built->container->package()->baked() && built->container->package()->baked()->morphs() &&
-               built->container->package()->baked()->morphs()->size());
-  auto r = ranges(*built);
-  ASSERT_TRUE(r);
+  const auto by_one = s.path(0, unit_square());
+  s.base(by_one, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->drawing = 2;
+  auto unbaked = build_unbaked(s, {}, true);
+  auto built = build(s);
+  ASSERT_TRUE(unbaked && built);
+  auto r = ranges(*unbaked);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(r && e);
   const std::int64_t f = s.frame;
-  const std::string morph_node = "Morph (node " + std::to_string(m) + ")";
-  const std::string geometry = morph_node + ": a Morph's geometry is the morph stage's output";
-  auto once = [&](const ir::Diagnostics& d, std::initializer_list<std::string_view> parts) {
-    EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", parts)) << messages(d);
-    EXPECT_EQ(d.items().size(), 1u) << messages(d);
-  };
-  const auto box_of = [&](std::uint32_t n) {
-    return refusal([&](ir::Diagnostics& d) { return bool(r->box(n, 10 * f, 11 * f, d)); });
-  };
-  once(box_of(m), {geometry, "reached through the box of " + morph_node});
-  once(box_of(g), {geometry, "the box of Group (node " + std::to_string(g) + ")"});
-  once(box_of(0), {geometry, "the box of Scene (node 0)"});
-  for (const std::uint32_t n : {m, g})
-    once(refusal([&](ir::Diagnostics& d) { return bool(r->footprint(n, 10 * f, 11 * f, d)); }), {geometry});
-  // A live read of the morph's box, and of the group's that holds it.
-  const auto read_of = [&](std::uint32_t n) {
-    return refusal([&](ir::Diagnostics& d) { return bool(r->property(n, P::Translation, 0, 10 * f, 11 * f, d)); });
-  };
-  once(read_of(by_morph), {geometry, "Path (node " + std::to_string(by_morph) + ").translation",
-                           "(the points box of " + morph_node + ")"});
-  once(read_of(by_group), {geometry, "Path (node " + std::to_string(by_group) + ").translation",
-                           "(the points box of Group (node " + std::to_string(g) + "))"});
-  // Its fill and stroke are its bake's at its progress (scene.cpp's morph_style), not what
-  // the node sets: refused alike, asked directly or read.
-  once(refusal([&](ir::Diagnostics& d) { return bool(r->property(m, P::StrokeWidth, 0, 10 * f, 11 * f, d)); }),
-       {morph_node + ": its stroke_width is a Morph's style"});
-  once(read_of(by_style), {morph_node + ": its fill_opacity is a Morph's style",
-                           "(the property of " + morph_node + ")"});
-  // A capture of the morph's box, over the clip that takes it and after it (its end):
-  // this file's refusal, before the evaluator is asked for the value.
-  for (const auto& [t0, t1] : {std::pair{25 * f, 26 * f}, std::pair{30 * f, 31 * f}})
-    once(refusal([&](ir::Diagnostics& d) { return bool(r->property(taker, P::Translation, 0, t0, t1, d)); }),
-         {geometry, "Path (node " + std::to_string(taker) + ").translation", "the captures of",
-          "(the points box of " + morph_node + ")"});
-  // A capture of a value of the morph that is not its bake's (its opacity): this file
-  // encloses it, and the evaluator, which masks every value of a node without its bake,
-  // refuses it (clip_memo): its message, the one, with this answer's chain.
-  once(refusal([&](ir::Diagnostics& d) { return bool(r->property(seer, P::Translation, 0, 25 * f, 26 * f, d)); }),
-       {morph_node + " draws a Morph (its Path2D source) that is not baked yet",
-        "reached through Path (node " + std::to_string(seer) + ").translation"});
-  // Answered: the endpoints, the morph's own progress and presence, what reads nothing of it.
-  ir::Diagnostics d;
-  for (const std::uint32_t n : {a, z, free}) {
-    EXPECT_TRUE(r->box(n, 10 * f, 11 * f, d)) << n;
-    EXPECT_TRUE(r->footprint(n, 10 * f, 11 * f, d)) << n;
+  for (const auto& [t0, t1] : {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 25 * f},
+                               std::pair{10 * f, 11 * f}, std::pair{24 * f, 29 * f}, std::pair{0 * f, 29 * f}}) {
+    SCOPED_TRACE(std::to_string(t0 / f) + " to " + std::to_string(t1 / f));
+    ir::Diagnostics d;
+    for (const std::uint32_t n : {m, g, by_box, taker}) {
+      const auto box = r->box(n, t0, t1, d);
+      const auto foot = r->footprint(n, t0, t1, d);
+      ASSERT_TRUE(box && foot) << messages(d);
+      std::array<double, 2> low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
+      for (const FootprintBox& x : *foot)
+        for (int c = 0; c < 2; ++c) low[c] = std::min(low[c], x.min[c]), high[c] = std::max(high[c], x.max[c]);
+      for (int i = 0; i <= 16; ++i) {
+        const EvaluatedScene at = e->evaluate(std::min(t0 + (t1 - t0) * i / 16, t1 - 1));
+        const Bounds& b = at.nodes[n == g ? m : n].bounds;
+        const double half = n == m || n == g ? 0.05 : 0;
+        for (int c = 0; c < 2; ++c) {
+          EXPECT_LE(box->min()[c], b.min[c]);
+          EXPECT_GE(box->max()[c], b.max[c]);
+          EXPECT_LE(low[c], b.min[c] - half);
+          EXPECT_GE(high[c], b.max[c] + half);
+        }
+      }
+    }
+    const auto one = r->property(by_one, P::Translation, 0, t0, t1, d);
+    ASSERT_TRUE(one) << messages(d);
+    for (int i = 0; i <= 16; ++i) {
+      const double x = e->evaluate(std::min(t0 + (t1 - t0) * i / 16, t1 - 1)).nodes[by_one][P::Translation][0];
+      EXPECT_TRUE(one->lo <= x && x <= one->hi) << x;
+    }
   }
-  const auto progress_of = r->property(m, P::MorphProgress, 0, 5 * f, 25 * f, d);
-  ASSERT_TRUE(progress_of) << messages(d);
-  EXPECT_LE(progress_of->lo, 0);
-  EXPECT_GE(progress_of->hi, 1);
-  EXPECT_TRUE(r->visible(m, 10 * f, 11 * f, d));
-  EXPECT_TRUE(r->property(free, P::Translation, 0, 10 * f, 11 * f, d));
-  EXPECT_TRUE(d.items().empty()) << messages(d);
+  // Exactly the square before the change, and near the drawing over a frame of it.
+  ir::Diagnostics d;
+  const auto before = r->box(m, 0, 2 * f, d), during = r->box(m, 10 * f, 11 * f, d);
+  ASSERT_TRUE(before && during) << messages(d);
+  EXPECT_NEAR(before->max()[0], 1, 1e-9);
+  EXPECT_LT(during->max()[0], e->evaluate(11 * f).nodes[m].bounds.max[0] + 1);
 }
 
 TEST(RangeExprPath, ATrackerShearsAFillBetweenFramesAndItsBoxDrivesOtherPoints) {
@@ -1777,7 +1746,7 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
   // FromCurrent; both clip modes; every path verb; the node kinds Group, Path2D, Text,
   // FlexContainer and Tracker, and Camera, Light, GridContainer and Equation here; LatticeLines in
   // RangeLattice (its box enclosed, its footprint under a view refused). Refused, above: Spring,
-  // WarpClip, ParametricCurve, Morph, PlanarInWorld, Surface. The rest here, each
+  // WarpClip, ParametricCurve, PlanarInWorld, Surface. The rest here, each
   // written into a package at layout after validation, as a later stage's output or a
   // member the schema appends would arrive. (A value past an enum's members, such as a
   // clip mode of 7, is refused by parse_container before anything evaluates it.)
@@ -3677,37 +3646,6 @@ TEST(RangeEvaluator, CuttingARangeCostsWhatItHolds) {
   EXPECT_LE(t.r->work().boundaries - before, std::uint64_t(2 * kSteps));
 }
 
-TEST(RangeEvaluator, AMorphsStyleIsTheBakesList) {
-  // The properties this file refuses on a Morph as its style are exactly those the
-  // evaluator takes from the bake (morph_bake.h morph_style, on a baked morph).
-  Package s;
-  const auto a = s.path(0, unit_square()), z = s.path(0, every_verb());
-  const auto iv = s.frames(10);
-  s.t().root = s.seq({iv, s.frames(5)});
-  const auto m = morph(s, 0, a, z, iv);
-  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  auto r = ranges(*built);
-  ASSERT_TRUE(r);
-  const S::Node& node = *built->container->package()->composition()->nodes()->Get(m);
-  MorphPrep prep;
-  ir::Diagnostics d;
-  ASSERT_TRUE(prepare_morph(*built->container, m, *node.kind_as_Path2D()->source_as_Morph(), prep, "Morph", d))
-      << messages(d);
-  ASSERT_TRUE(prep.data);
-  std::size_t styles = 0;
-  for (const PropertyInfo& info : properties()) {
-    std::array<double, 4> out{};
-    const bool bake = morph_style(prep, info.id, 0.5, out);
-    ir::Diagnostics q;
-    (void)r->property(m, info.id, 0, 0, s.frame, q);
-    EXPECT_EQ(bake, says(q, "BAKE_INPUT_UNAVAILABLE", {"is a Morph's style"})) << info.name << "\n" << messages(q);
-    styles += bake;
-  }
-  EXPECT_GT(styles, 0u);
-}
-
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
   // 300 clips, each from the value the one before ends at: the values a clip takes
   // once are computed once each, and a warm query takes each held end from its cache.
@@ -4426,8 +4364,7 @@ TEST(RangeViewGroup, DISABLED_StrokeFootprintBytes) {
 // The differential test (contain) over view_group_scene.h's content under cameras: every answer for
 // a node below the group, in the group's coordinates, holds what the scene evaluator gives there
 // (its box read framed on the group; each drawn point with its stroke's half width on screen
-// divided by the group's magnification). The morph is in: its points and style are its bake's, made
-// after layout, so the range evaluator refuses them by name, and those refusals are counted too.
+// divided by the group's magnification).
 TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
   using Camera = std::function<void(Package&, std::uint32_t)>;
   const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
@@ -4556,7 +4493,7 @@ void framed_contained(bool view) {
   ASSERT_TRUE(t.ok());
   // The precondition of the differential: the package as played, its bakes in (Subject builds
   // through the build's own stages, bake_stage included). An evaluator that defers a missing bake
-  // finds none: no Spring or Morph of any node waits for one.
+  // finds none: no Spring or StepClip of any node waits for one.
   {
     ir::Diagnostics d;
     auto deferred = SceneEvaluator::create(*t.built->container, d, EvaluatorOptions{.defer_missing_bakes = true});

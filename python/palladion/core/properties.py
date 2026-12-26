@@ -14,7 +14,7 @@ P = fb.PropertyId
 # (Manim's VMobject), a mid-grey dielectric, a white light of unit strength, a
 # 45-degree perspective camera and an orthographic one 8 units high (Manim's frame),
 # clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no stroke scaling, a
-# path's whole visible range, no dash offset, a morph at its source. Geometry has no
+# path's whole visible range, no dash offset. Geometry has no
 # components: only a warp clip writes it (C3 AD8). A glyph draws its own item, choice 0
 # (C3 AD9). A paint rank of 0: node order decides. A stop at 0, and a gradient along the
 # first unit of x, its circles without radius. A lamp of one lumen, and a sky white at the
@@ -50,7 +50,6 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.TrimStart: (0.0,),
     P.TrimEnd: (1.0,),
     P.DashOffset: (0.0,),
-    P.MorphProgress: (0.0,),
     P.Geometry: (),
     P.Choice: (0.0,),
     P.PaintRank: (0.0,),

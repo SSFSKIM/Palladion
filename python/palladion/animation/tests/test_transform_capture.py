@@ -1,5 +1,5 @@
-"""What a chain or a wrapper keeps from the author across a Transform's replay: the values
-its calls were given when they were made, and the defaults its held animation counted."""
+"""What a chain of calls keeps from the author: the values its calls were given when they were made, whatever
+changes the object's shape before it."""
 
 from __future__ import annotations
 
@@ -8,14 +8,12 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
-from palladion.animation import ChangeSpeed
 from palladion.morph import Transform
 
 
 def _wire(vector, *, mutate=None, copied=False, replayed=True):
     """A circle that moves by `vector(...)` and is morphed into a square: the move first
-    (`replayed=False`, nothing changed its views) or after the morph (the chain is replayed
-    on the morph's result). `mutate` changes the author's vector in place once the chain is
+    (`replayed=False`) or after the morph. `mutate` changes the author's vector in place once the chain is
     built, as an author reusing a variable would."""
     a, b = P.Circle(), P.Square()
     v = vector()
@@ -60,42 +58,3 @@ def test_a_chain_keeps_its_handles_and_expressions_as_themselves():
     (_, (target, direction), _), (_, (factor,), _) = chain._calls
     assert target is a and factor is seconds
     assert direction is not P.RIGHT and np.array_equal(direction, P.RIGHT)  # a value, copied
-
-
-def _write_after_morph(n, held):
-    a = P.Circle()
-    b = P.VGroup(*(P.Square() for _ in range(n)))
-    scene = P.Scene(fps=30)
-    scene.add(a)
-    scene.timeline = P.Sequential(Transform(a, b, key="grow"), held(a))
-    return scene.to_wire()
-
-
-def test_a_held_write_keeps_its_defaults_as_defaults():
-    def held(a):
-        return ChangeSpeed(P.Write(a), {0: 1})
-
-    assert _write_after_morph(3, held)  # three members give the defaults the circle gave
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*ChangeSpeed holds.*run_time=2.*lag_ratio=0.2"):
-        _write_after_morph(15, held)
-
-
-def test_the_remedy_for_a_held_write_is_the_unscaled_settings():
-    def given(a):
-        return ChangeSpeed(P.Write(a, run_time=2, lag_ratio=0.2), {0: 1})
-
-    assert _write_after_morph(15, given)
-
-    def half_given(a):
-        return ChangeSpeed(P.Write(a, run_time=2), {0: 1})
-
-    # Manim 0.20.1 caps Write's lag at 0.2: 15 changes only the duration,
-    # whereas at 25 members the default lag falls to 4 / 25.
-    assert _write_after_morph(15, half_given)
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_DEFAULT.*run_time=2.*lag_ratio=0.16"):
-        _write_after_morph(25, half_given)
-
-    def both_given(a):
-        return ChangeSpeed(P.Write(a, run_time=2, lag_ratio=0.16), {0: 1})
-
-    assert _write_after_morph(25, both_given)

@@ -1215,15 +1215,15 @@ TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
       EvaluatedNode proxy;
       proxy.properties[std::size_t(P::StrokeWidth)][0] = n[P::StrokeWidth][0];
       proxy.stroke_scale = n.stroke_scale;
-      const double width = stroke_width(n), reach = stroke_reach(impl, n, i);
-      const std::array<double, 2> half = drawn_half_extents(impl, n, i);
+      const double width = stroke_width(n), reach = stroke_reach(n, impl.nodes[i]);
+      const std::array<double, 2> half = drawn_half_extents(impl, n, impl.nodes[i]);
       EXPECT_EQ(bits(width), bits(n[P::StrokeWidth][0] * n.stroke_scale));
       EXPECT_GT(reach, 0);
       for (const StrokeValues& v : {by_hand, StrokeValues(proxy)}) {
         EXPECT_EQ(bits(stroke_width(v)), bits(width));
-        EXPECT_EQ(bits(stroke_reach(impl, v, i)), bits(reach));
-        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[0]), bits(half[0]));
-        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[1]), bits(half[1]));
+        EXPECT_EQ(bits(stroke_reach(v, impl.nodes[i])), bits(reach));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, impl.nodes[i])[0]), bits(half[0]));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, impl.nodes[i])[1]), bits(half[1]));
       }
     }
   }

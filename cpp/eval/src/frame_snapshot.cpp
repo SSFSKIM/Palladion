@@ -607,12 +607,12 @@ class Realizer {
   std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map,
                                                   Bounds* bounds = nullptr,
                                                   const std::vector<CutSeam>** seams = nullptr) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) {
+    if (!prep(i).clipped(n) || !g_clip_reuse.load(std::memory_order_relaxed)) {
       if (seams) *seams = &seams_;
       return drawn_path(e_, n, i, map, bounds, seams ? &seams_ : nullptr);
     }
     Cut& c = cuts_[i];
-    const std::array<double, 2> half = drawn_half_extents(e_, n, i);
+    const std::array<double, 2> half = drawn_half_extents(e_, n, prep(i).drawn(n));
     if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
           same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
       c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}, {}};
@@ -703,10 +703,9 @@ class Realizer {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
-      d->stroke->join = prep(i).join;
-      d->stroke->cap = prep(i).cap;
-      if (prep(i).join == S::LineJoin::Miter)
-        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+      d->stroke->join = prep(i).drawn(n).join;
+      d->stroke->cap = prep(i).drawn(n).cap;
+      d->stroke->miter_limit = prep(i).drawn(n).written_miter();
       out.push_back(std::move(d));
     }
   }
@@ -723,7 +722,7 @@ class Realizer {
     in.to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));  // the view map, every call
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
-      if (prep(i).clipped_curve) {
+      if (prep(i).clipped(n)) {
         const std::vector<CutSeam>* seams = nullptr;  // the cut's, held with it
         cut = drawn_once(n, i, map, &in.bounds, &seams);
         if (!cut) return false;
@@ -757,7 +756,7 @@ class Realizer {
     in.world = affine2(transform);
     in.fill = fill.has_value();
     in.stroke = stroke.has_value();
-    in.reach = stroke ? stroke_reach(e_, n, i) : 0;
+    in.reach = stroke ? stroke_reach(n, prep(i).drawn(n)) : 0;
     in.frame_size = e_.frame_size;
     in.form = form_;
     RebaseDecision d = decide_rebase(in);
@@ -777,15 +776,14 @@ class Realizer {
       r->scene_map = affine2f(rebased_affine(to_scene, draw.q0));
       r->opacity = opacity;
       if (is_fill) {
-        r->fill_rule = prep(i).fill_rule;
+        r->fill_rule = prep(i).drawn(n).fill_rule;
       } else {
         r->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
         r->stroke = std::make_unique<S::StrokeT>();
         r->stroke->width = width;
-        r->stroke->join = prep(i).join;
-        r->stroke->cap = prep(i).cap;
-        if (prep(i).join == S::LineJoin::Miter)
-          r->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+        r->stroke->join = prep(i).drawn(n).join;
+        r->stroke->cap = prep(i).drawn(n).cap;
+        r->stroke->miter_limit = prep(i).drawn(n).written_miter();
       }
       out.push_back(std::move(r));
       ++rebased_;
@@ -802,7 +800,7 @@ class Realizer {
   bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const Mat4& t) const {
     switch (n.geometry.kind) {
       case NodeGeometry::Kind::Path:
-        if (prep(i).clipped_curve) return false;
+        if (prep(i).clipped(n)) return false;
         break;
       case NodeGeometry::Kind::PathResource:
       case NodeGeometry::Kind::Trail: break;
@@ -879,9 +877,9 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
+    if (fills) {  // the one fill test: a curve is not clipped where it holds (NodePrep::clipped)
       if (auto d = make(S::PropertyId::FillColor, fill)) {
-        d->fill_rule = prep(i).fill_rule;
+        d->fill_rule = prep(i).drawn(n).fill_rule;
         out.push_back(std::move(d));
       }
     }
@@ -889,13 +887,9 @@ class Realizer {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = width;
-      d->stroke->join = prep(i).join;
-      d->stroke->cap = prep(i).cap;
-      // The limit is read only by a Miter join, and holds its default otherwise
-      // (snapshot.fbs), so a limit no join reads changes no byte. A limit past float's
-      // range is written as float's largest, which bevels the same corners.
-      if (prep(i).join == S::LineJoin::Miter)
-        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+      d->stroke->join = prep(i).drawn(n).join;
+      d->stroke->cap = prep(i).drawn(n).cap;
+      d->stroke->miter_limit = prep(i).drawn(n).written_miter();
       out.push_back(std::move(d));
     }
   }
@@ -1589,21 +1583,21 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
                                                 std::vector<CutSeam>* seams) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
-  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
+  if (!e.nodes[i].clipped(n) || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
     if (bounds) *bounds = n.local_bounds;
     if (seams) seams->clear();
     return n.geometry.path;
   }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, i), nullptr,
-                    bounds, seams);
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, e.nodes[i].drawn(n)),
+                    nullptr, bounds, seams);
 }
 
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
-  return curve_clip_half_extents(e.frame_size, stroke_reach(e, s, i));
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, const SourcePrep& drawn) {
+  return curve_clip_half_extents(e.frame_size, stroke_reach(s, drawn));
 }
 
-double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
+double stroke_reach(const StrokeValues& s, const SourcePrep& drawn) {
   // The reach of the stroke as `draws` writes it: its width as float32 (in frame units after
   // the transform, snapshot.fbs Stroke, so in the box's units whatever the node's matrix)
   // and a Miter join's limit capped at float32's largest, both promoted to double. A Miter
@@ -1612,12 +1606,11 @@ double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::u
   // float32 writes as infinite is taken at float32's largest, so the reach stays under
   // about 2^255.
   constexpr double kFloatMax = std::numeric_limits<float>::max();
-  const NodePrep& p = e.nodes[i];
   const double written = std::abs(double(f32(stroke_width(s))));
   const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
-  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
-  if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
-  return width / 2 * factor * p.widest;
+  double factor = drawn.join == S::LineJoin::Miter ? std::max(1.0, double(drawn.written_miter())) : 1.0;
+  if (drawn.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
+  return width / 2 * factor * drawn.widest;
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
@@ -1779,7 +1772,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "a FrameSnapshot holds no shader; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
-  // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
+  // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;
   FrameLayers layers(*impl_, frame, shutter);
