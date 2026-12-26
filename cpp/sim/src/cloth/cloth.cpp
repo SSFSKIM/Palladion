@@ -256,10 +256,11 @@ Fixed fixed_of(Cloth c) {
 
 struct GivenHead {
   ClothSpace space;
+  float rub;
   std::uint32_t winds, holds, bends;
 };
 Bytes bytes_of(const ClothGiven& g) {
-  const GivenHead head{g.space, std::uint32_t(g.winds.size()), std::uint32_t(g.holds.size()), std::uint32_t(g.bends.size())};
+  const GivenHead head{g.space, g.rub, std::uint32_t(g.winds.size()), std::uint32_t(g.holds.size()), std::uint32_t(g.bends.size())};
   Bytes out(sizeof head);
   std::memcpy(out.data(), &head, sizeof head);
   const auto add = [&](const auto& v) {
@@ -273,7 +274,7 @@ ClothGiven given_of(std::span<const std::uint8_t> in) {
   GivenHead head{};
   if (in.size() < sizeof head) throw std::runtime_error("a cloth's step was given nothing");
   std::memcpy(&head, in.data(), sizeof head);
-  ClothGiven g{head.space, std::vector<ClothGust>(head.winds), std::vector<ClothHold>(head.holds), std::vector<std::array<ir::Hash, 2>>(head.bends)};
+  ClothGiven g{head.space, head.rub, std::vector<ClothGust>(head.winds), std::vector<ClothHold>(head.holds), std::vector<std::array<ir::Hash, 2>>(head.bends)};
   in = in.subspan(sizeof head);
   if (in.size() != head.winds * sizeof(ClothGust) + head.holds * sizeof(ClothHold) + head.bends * sizeof g.bends[0]) throw std::runtime_error("a cloth's step was given something else");
   const auto take = [&](auto& v) {
@@ -617,7 +618,7 @@ class ClothSolver final : public Solver {
     s.kWarp = float(kSoft * b.stretch_warp), s.kWeft = float(kSoft * b.stretch_weft), s.kShear = float(kSoft * b.shear), s.squeeze = float(kSqueeze), s.damp = float(kDamp * h_ / small_);
     s.foldDamp = f_.folding > 0 ? float(std::min(b.loss, .4 / (h_ / small_ * f_.folding * f_.folding))) : 0;
     s.dt = dt_, s.gap = float(f_.gap), s.slack = float(f_.ahead), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
-    s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * kLean), s.stand = float(.5 * kAir * kStand), s.crowded = float(f_.crowded), s.even = float(kEven), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.space = given_.space;
+    s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * kLean), s.stand = float(.5 * kAir * kStand), s.crowded = float(f_.crowded), s.even = float(kEven), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.rub = std::min(given_.rub, .5f / dt_), s.unused = 0, s.space = given_.space;
     std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
     std::memcpy(to.data(), &s, sizeof s);
     if (!given_.holds.empty()) std::memcpy(to.data() + sizeof s, given_.holds.data(), given_.holds.size() * sizeof(ClothHold));

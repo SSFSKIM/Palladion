@@ -69,6 +69,7 @@ struct ClothSpace {
 };
 struct ClothGiven {
   ClothSpace space;
+  float rub = 0;                  // the share of all its speed that it loses in a second, beside what fabric and air take
   std::vector<ClothGust> winds;   // 4 at most
   std::vector<ClothHold> holds;   // one for each pin, then one for each body
   std::vector<std::array<ir::Hash, 2>> bends;  // of each body that bends, and then of each pin that is led, the names of its points as the step begins and as it ends

@@ -125,6 +125,7 @@ bool alike(const Mat4& a, const Mat4& b) {
 // some 60 millionths of a millimetre, and a speed to as little a second.
 double held(double v, double grain) { return std::nearbyint(v / grain) * grain + 0.; }  // one zero, not two
 constexpr double kPlace = 1. / (1 << 24), kRate = 1. / (1 << 16);
+constexpr double kFollows = 8;  // a second: how a garment is held back while its figure comes from its rest
 
 // What a run asks of the scene at one instant.
 struct Seen {
@@ -884,6 +885,9 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     now.space.gravity = g ? three({g->x(), g->y(), g->z()}, kPlace) : std::array<float, 3>{};
     now.space.v0 = three(way.v0, kRate), now.space.v1 = three(way.v1, kRate), now.space.before = n > 1 ? three(felt[n - 1].v1, kRate) : now.space.v0;
     now.space.spin0 = three(way.spin0, kRate), now.space.spin1 = three(way.spin1, kRate), now.space.spun_before = n > 1 ? three(felt[n - 1].spin1, kRate) : now.space.spin0;
+    // While its figure is brought from its rest to where the story begins, in a second and in no way that anybody chose, a garment follows as through water:
+    // it hangs when the story begins, and isn't still in flight from that.
+    if (b.from_rest() && n <= b.settle()) now.rub = float(kFollows * std::min(1., 4 * double(b.settle() - n) / double(b.settle())));
     now.space.turn0 = nine(felt[n - 1].at.turn), now.space.turn1 = nine(way.at.turn);
     for (std::size_t w = 0; w < air.size(); ++w) now.winds.push_back(air.over<sim::ClothGust>(w, t0, t1, felt[n - 1].at.at, way.at.at));
     for (std::size_t p = 0; p < with.size(); ++p) {

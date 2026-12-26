@@ -93,6 +93,7 @@ struct Scene {
     float lean, stand;                 // half the air's density times how a wind presses on a sheet: by the angle, and by its square
     float crowded, even;               // metres: the side of a cube of `crowd`; how much of the wind goes by what the cloth is in the large
     float quantum, still, calm;        // contact's smallest push. still: what cloth loses by rubbing in itself, m/s2 against its way whatever its speed. calm: the fastest a point may go, 0 no limit
+    float rub, unused;                 // the share of all speed that goes in a second, while what it hangs from is brought to where a story begins
     Space space;
     Gust winds[4];
 };

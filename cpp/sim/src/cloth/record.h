@@ -50,10 +50,11 @@ struct Scene {
   float gap, slack, mu, hard, soak;
   float airN, airT, lean, stand, crowded, even;
   float quantum, still, calm;
+  float rub, unused;
   ClothSpace space;
   ClothGust winds[4];
 };
-static_assert(sizeof(Scene) == 52 * 8 + 16 * 4 + 21 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
+static_assert(sizeof(Scene) == 52 * 8 + 16 * 4 + 23 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
 
 struct Push {
   std::uint64_t scene = 0;

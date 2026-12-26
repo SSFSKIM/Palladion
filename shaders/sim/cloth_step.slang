@@ -65,6 +65,7 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         sv += G.dt * (w * (f + c) + of(G.push[v]));
         const float a = length(sv);
         sv *= a > 0 ? max(0, 1 - G.still * G.dt / a) : 0;
+        sv *= 1 - G.rub * G.dt;
         if (G.calm > 0 && a > G.calm) sv *= G.calm / a;
         if (G.ropes != 0) {  // a rope pulls once it is stretched out, and never pushes
             const Rope r = G.rope[v];

@@ -504,7 +504,7 @@ def _met(file, name: str, spacing: float, only: np.ndarray | None = None, but: t
         F = F[(W @ _under(m.meta["groups"], *but))[F].sum(1) < 1.5]
     if not len(F):
         return None
-    e = even(P, F, spacing)
+    e = even(P, F, spacing, rounds=2)
     T = F[e.on]
     W = (e.share[..., None] * W[T]).sum(1)
     W = np.where(W < .01, 0, W)
