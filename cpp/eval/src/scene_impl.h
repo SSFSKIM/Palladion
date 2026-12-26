@@ -737,6 +737,7 @@ struct NodePrep : SourcePrep {
   float lights_others = 1;     // a Surface
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  bool parted = false;          // a Light that states its LightSpecular or LightDiffuse; a track may move them as well
   std::int32_t stands_in = -1;  // a Ball's, a node; or -1
   bool houses = false;          // some Ball stands in the node
   bool automatic = false;  // a Fill's

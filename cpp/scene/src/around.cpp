@@ -51,6 +51,7 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
   const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
   per_frame_ = eval::FrameGrid::seconds(grid.frame_start(1)) * 60;
   sky_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return n.light == S::LightKind::Sky || n.light == S::LightKind::Environment; });
+  sky_casts_ = std::ranges::any_of(o.e->nodes, [](const eval::NodePrep& n) { return (n.light == S::LightKind::Sky || n.light == S::LightKind::Environment) && n.casts_shadows; });
   place_.assign(o.e->nodes.size(), -1);
   for (const std::uint32_t i : o.parts3.nodes) {
     place_[i] = std::int32_t(surfaces_.size());

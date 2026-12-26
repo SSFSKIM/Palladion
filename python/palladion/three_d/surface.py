@@ -69,7 +69,7 @@ def _lines(node, what: str, lines, by_value: bool) -> nodes.SurfaceLines | None:
 class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
-    `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `normal=` and
+    `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `specular=`, `normal=` and
     `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
     own z), "x" or "y", before the surface is moved, turned or stretched; or it is a function of u and v, which gives that number.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
@@ -82,7 +82,7 @@ class ParametricSurface(SurfaceHandle):
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
+                 color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, double_sided: bool = True,
                  casts_shadows: bool = True, lights_others: float = 1, material=None, key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
@@ -93,7 +93,7 @@ class ParametricSurface(SurfaceHandle):
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
                        casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
-                     palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,
+                     palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,
                      occlusion=occlusion)
         if material is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)

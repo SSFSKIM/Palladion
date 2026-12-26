@@ -26,12 +26,14 @@ from solid import facing, join, solid  # noqa: E402
 
 LENGTH = 10.0
 
-scene = Scene(fps=60, background=(0.91, 0.945, 0.965))  # a bright pale sky outside the windows
+scene = Scene(fps=60, background=(0.87, 0.883, 0.899))  # the horizon of `sky` below, as this exposure shows it
 
 # ---------------------------------------------------------------- lamps: all of them, in one place
 sun = Light(kind="directional", key="sun", casts_shadows=True)  # low, through the windows on the left
 sun.rotation = facing((-0.8127, -0.3894, 0.4334))
 sun.color, sun.illuminance = (1.0, 0.78, 0.55), 30.0
+sky = Light(kind="sky", key="sky", color=(0.70, 0.94, 1.30), horizon=(0.88, 0.98, 1.13), ground=(0.50, 0.48, 0.45), casts_shadows=True)  # bright and hazy
+sky.illuminance = 2.2
 fill = Light(kind="fill", key="fill")  # what the sunlit room sends back: its colour and strength follow from the sun and the walls
 
 # ---------------------------------------------------------------- the room, a mesh for each material
@@ -60,13 +62,13 @@ p = time() / LENGTH
 u = 0.36 * p * p * (3 - 2 * p)
 v = 1 - u
 eye = Camera(key="camera")
-eye.exposure = -0.29
+eye.exposure = -0.1
 eye.vertical_fov = 2 * math.atan(math.tan(math.radians(30)) * 9 / 16)
 eye.translation = (-0.18 - 1.02 * v**5, -4.8 + 9.65 * u, 0.77 + 0.40 * u + 3 * u * v**3)
 turn, tilt = math.radians(-5) / 2, (math.pi / 2 - math.radians(11) * u) / 2  # looks up the aisle, a little down
 eye.rotation = (math.cos(turn) * sin(tilt), math.sin(turn) * sin(tilt), math.sin(turn) * cos(tilt), math.cos(turn) * cos(tilt))
 
-scene.add(Mobject(sun), Mobject(fill), Mobject(eye))
+scene.add(Mobject(sun), Mobject(sky), Mobject(fill), Mobject(eye))
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

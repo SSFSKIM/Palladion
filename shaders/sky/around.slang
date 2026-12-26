@@ -1,4 +1,3 @@
-//! targets spirv
 // How much of the light from all round arrives at each surface of each pixel, by rays over the half sphere that neighbours
 // share (cpp/render/sky/sky.h says what goes in and comes out; perf/tools/shadows has the study and its numbers).
 //
@@ -23,8 +22,8 @@
 #include "../view3d/copied.slang"
 #include "parts.slang"
 #include "../rays/let_by.slang"
+#include "../rays/nearest.slang"
 
-typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
 struct SkyPoint {
     float3 way;     // about a normal along z
@@ -50,7 +49,7 @@ static const uint kMoved = 1u;  // something moves, and `now` holds what it take
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
-static const uint kNoSky = 16u;  // only a fill's light is asked for: what stands past its reach is not looked for, and Opens is told of what it leaves
+static const uint kNoSky = 32u;  // only a fill's light is asked for: what stands past its reach is not looked for, and Opens is told of what it leaves
 static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
@@ -75,6 +74,10 @@ struct SkyFrame {
                       // 0: nothing has moved since
     uint apart;       // csKnots looks light up at every so many pixels each way: 2 or 4
     uint pad0;
+    float3 glassLo;   // what everything translucent that is in the way lies within
+    float pad1;
+    float3 glassHi;
+    float pad2;
     KeyPlace key[2];
     KeyPlace now;     // the view that holds what moves
     MoverBox box[kBoxes];
@@ -114,24 +117,25 @@ Opens worked(uint4 w) {
 
 // What a frame takes from.
 struct From {
-    uint2 keyK[2];     // a key view's product: its surfaces' k and light; and their places in `rest` by pixel, then those,
-    uint2 keyLight[2]; // k, light and Opens together
-    uint2 keyA[2], keyB[2];
+    DescriptorHandle<Texture2D<uint2>> keyK0, keyK1;  // a key view's product: its surfaces' k and light; and their places in
+    DescriptorHandle<Texture2D<float4>> keyLight0, keyLight1;  // `rest` by pixel, then those, k, light and Opens together
+    DescriptorHandle<Texture2D<float4>> keyA0, keyA1, keyB0, keyB1;
     uint* keyRest[2];
-    uint2 nowK;        // the surfaces that `now` is of, each `nowBy`th pixel's: k, `more` and `rest`; and what it holds of them
-    uint2 nowMore;
-    uint2 nowLight, nowA, nowB;
+    DescriptorHandle<Texture2D<uint2>> nowK;  // the surfaces that `now` is of, each `nowBy`th pixel's: k, `more` and `rest`; and what it holds of them
+    DescriptorHandle<Texture2D<uint>> nowMore;
+    DescriptorHandle<Texture2D<float4>> nowLight, nowA, nowB;
     uint4* nowOthers;
     uint4* nowRest;
     uint nowRoom;      // records of the last
     uint nowBy;
     uint keyRoom[2];   // and of the key views' other surfaces
-    uint2 linear;      // a sampler, between texels and held at the edge
     uint* copies;      // the product of engine.copies, where copies have moved since the view that `now` is of
     CopiedPlaces places;  // `then`: that view's
     uint draws, pad;   // how many there are: the word of every copy's chunk (surfaces.slang, drawIn)
+    DescriptorHandle<SamplerState> linear;  // a sampler, between texels and held at the edge
 };
-struct Push {
+CopiedPlaces* placesOf(From* f) { return (CopiedPlaces*)(uint64_t(f) + 160u); }  // Metal takes no field's address
+struct Push<Light> {
     SkyFrame* frame;
     uint* lists;    // kHead words, then three lists of tiles
     uint* own;      // kOwnHead words, then the surfaces that ask for themselves, two words each
@@ -141,33 +145,60 @@ struct Push {
                     // 0 where the rays agree; 0 where nothing is in the way
     uint4* others;  // Surfaces::rest
     uint4* rest;    // the product's
-    DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
-    DescriptorHandle<Texture2D<uint2>> s;
-    DescriptorHandle<Texture2D<uint>> more;
-    uint2 light;    // the product's first surfaces: Round's three
-    uint2 openA, openB;
 #ifdef TAKE
     uint64_t from;  // From
 #elif defined(KEEP)
-    uint2 keptK;
     uint* keptRest;
-#else
+#endif
+#if defined(TAKE) || defined(KEEP)
+    uint2 part;     // see inList
+#endif
+    Light light;    // the product's first surfaces: Round's three
+    Light openA, openB;
+    DescriptorHandle<Texture2D<uint2>> k;  // and these three with `others`, the view's Surfaces
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+#ifdef KEEP
+    DescriptorHandle<RWTexture2D<uint2>> keptK;
+#elif !defined(TAKE)
     CastScene scene;   // all that casts
     CastScene moving;  // of that, what moves, and what stands still
     CastScene still;
 #endif
 };
-[[vk::push_constant]] ConstantBuffer<Push> g;
+[[vk::push_constant]] ConstantBuffer<Push<uint2>> g;
 
-float4 lightAt(int2 p) { return DescriptorHandle<Texture2D<float4>>(g.light).Load(int3(p, 0)); }
-float4 lightBack(int2 p) { return DescriptorHandle<RWTexture2D<float4>>(g.light).Load(p); }  // where the pass writes it too
-void setLight(int2 p, float4 v) { DescriptorHandle<RWTexture2D<float4>>(g.light).Store(p, v); }
-void setOpens(int2 p, Opens v) {
-    DescriptorHandle<RWTexture2D<float4>>(g.openA).Store(p, v.a);
-    DescriptorHandle<RWTexture2D<float4>>(g.openB).Store(p, v.b);
+// The words of a handle are a texture to read or to write, as the pass has it. In Metal no words are one: there the block
+// once more has it as what it is, and it may be read as one to write.
+[[vk::push_constant]] ConstantBuffer<Push<DescriptorHandle<RWTexture2D<float4>>>> gMetal;
+[ForceInline] float4 load(uint2 words, DescriptorHandle<RWTexture2D<float4>> texture, int2 p) {
+    __target_switch {
+    case metal: return texture.Load(p);
+    default: return DescriptorHandle<Texture2D<float4>>(words).Load(int3(p, 0));
+    }
 }
-Opens opensAt(uint2 a, uint2 b, int2 p) {
-    Opens o = { DescriptorHandle<Texture2D<float4>>(a).Load(int3(p, 0)), DescriptorHandle<Texture2D<float4>>(b).Load(int3(p, 0)) };
+[ForceInline] float4 loadBack(uint2 words, DescriptorHandle<RWTexture2D<float4>> texture, int2 p) {  // where the pass writes it too
+    __target_switch {
+    case metal: return texture.Load(p);
+    default: return DescriptorHandle<RWTexture2D<float4>>(words).Load(p);
+    }
+}
+[ForceInline] void store(uint2 words, DescriptorHandle<RWTexture2D<float4>> texture, int2 p, float4 v) {
+    __target_switch {
+    case metal: texture.Store(p, v); return;
+    default: DescriptorHandle<RWTexture2D<float4>>(words).Store(p, v); return;
+    }
+}
+float4 lightAt(int2 p) { return load(g.light, gMetal.light, p); }
+float4 lightBack(int2 p) { return loadBack(g.light, gMetal.light, p); }
+void setLight(int2 p, float4 v) { store(g.light, gMetal.light, p, v); }
+void setOpens(int2 p, Opens v) { store(g.openA, gMetal.openA, p, v.a), store(g.openB, gMetal.openB, p, v.b); }
+Opens opensAt(int2 p) {
+    Opens o = { load(g.openA, gMetal.openA, p), load(g.openB, gMetal.openB, p) };
+    return o;
+}
+Opens opensAt(DescriptorHandle<Texture2D<float4>> a, DescriptorHandle<Texture2D<float4>> b, int2 p) {
+    Opens o = { a.Load(int3(p, 0)), b.Load(int3(p, 0)) };
     return o;
 }
 Opens allOpen(float open) {
@@ -208,6 +239,15 @@ uint2 tileAt(uint which, uint group) {
     const uint t = g.lists[tileList(which) + group];
     return uint2(t & 0xffffu, t >> 16);
 }
+// Where a device holds one dispatch to some milliseconds (a Mac's), a pass is several, each of some rows of tiles or of some
+// groups of its list. Where such a part begins stands, in the modules with rays, in the first of `openB`, `own` and `work`
+// that the pass has none of; and beside it 1 where the groups are not the list's own number (rays/parts.h), so that some have
+// nothing to do.
+bool inList(inout uint group, uint which, uint2 part) {
+    group += part.x;
+    return part.y == 0u || group < g.lists[4u * which];
+}
+uint2 wordsOf(uint64_t v) { return uint2(uint(v), uint(v >> 32)); }
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
     return floats(w);
@@ -250,7 +290,7 @@ Found foundAt(uint at) {
 }
 #endif
 float4 productAt(int2 p, uint index) { return index == kFirstSurface ? lightAt(p) : roomFor(index) ? aroundOf(g.rest[index].xy) : 0.0; }
-Opens productOpens(int2 p, uint index) { return index == kFirstSurface ? opensAt(g.openA, g.openB, p) : opensOf(g.rest[index].zw); }
+Opens productOpens(int2 p, uint index) { return index == kFirstSurface ? opensAt(p) : opensOf(g.rest[index].zw); }
 void setProduct(int2 p, uint index, float4 v, Opens opens) {
     if (index == kFirstSurface) setLight(p, v), setOpens(p, opens);
     else if (roomFor(index)) g.rest[index] = uint4(packAround(v), packOpens(opens));
@@ -347,6 +387,8 @@ void clearEdges(uint2 group, uint at) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    const uint first = wordsOf(uint64_t(g.work)).x;
+    group.y += first, id.y += 8u * first;
     if (at == 0u) groupSome = 0u, groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) openLists();
@@ -436,22 +478,20 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
     FromKey o = {};
     const Corners all = cornersOf(v, s.at, s.flat);
     if (!all.some) return o;
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->keyK[j]);
-    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->keyLight[j]);
     // Its four are pixels of one flat thing nearly everywhere: then what they hold is one filtered read.
     uint2 keys[4];
     bool one = true;
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const int2 at = all.first + int2(c & 1u, c >> 1);
-        keys[c] = ks.Load(int3(clamp(at, 0, all.wide - 1), 0));
+        keys[c] = j == 0u ? of->keyK0.Load(int3(clamp(at, 0, all.wide - 1), 0)) : of->keyK1.Load(int3(clamp(at, 0, all.wide - 1), 0));
         const Corner q = cornerOf(v, all, c, s.flat);
         one = one && keys[c].y == keys[0].y && (q.share == 0.0 || abs(q.into * asfloat(keys[c].x) + q.from - all.plane) * tolerance < .8);
     }
     if (one && keys[0].y >> 28 != 0u && dot(fromOctahedral(keys[0].y, 14), s.flat) > .9) {
-        const DescriptorHandle<SamplerState> linear = DescriptorHandle<SamplerState>(of->linear);
         const float2 at = (float2(all.first) + all.part + .5) / float2(all.wide);
-        o.light = lights.SampleLevel(linear, at, 0.0), o.found = 1.0;
-        o.opens.a = DescriptorHandle<Texture2D<float4>>(of->keyA[j]).SampleLevel(linear, at, 0.0), o.opens.b = DescriptorHandle<Texture2D<float4>>(of->keyB[j]).SampleLevel(linear, at, 0.0);
+        o.found = 1.0;
+        if (j == 0u) o.light = of->keyLight0.SampleLevel(of->linear, at, 0.0), o.opens.a = of->keyA0.SampleLevel(of->linear, at, 0.0), o.opens.b = of->keyB0.SampleLevel(of->linear, at, 0.0);
+        else o.light = of->keyLight1.SampleLevel(of->linear, at, 0.0), o.opens.a = of->keyA1.SampleLevel(of->linear, at, 0.0), o.opens.b = of->keyB1.SampleLevel(of->linear, at, 0.0);
         return o;
     }
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
@@ -462,8 +502,10 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
         if (n == 0u) continue;
         float w = isIt(q, all, key, s.flat, tolerance);
         if (w > 0.0) {
-            const float4 light = lights.Load(int3(q.at, 0));
-            if (light.w >= 0.0) o.light += light * (q.share * w), o.found += q.share * w, o.opens = plus(o.opens, opensAt(of->keyA[j], of->keyB[j], q.at), q.share * w);
+            const float4 light = j == 0u ? of->keyLight0.Load(int3(q.at, 0)) : of->keyLight1.Load(int3(q.at, 0));
+            if (light.w < 0.0) continue;
+            const Opens opens = j == 0u ? opensAt(of->keyA0, of->keyB0, q.at) : opensAt(of->keyA1, of->keyB1, q.at);
+            o.light += light * (q.share * w), o.found += q.share * w, o.opens = plus(o.opens, opens, q.share * w);
             continue;
         }
         if (n == 1u) continue;
@@ -494,23 +536,20 @@ FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
     FromKey o = {};
     const Corners all = cornersOf(v, at, flat);
     if (!all.some) return o;
-    DescriptorHandle<Texture2D<uint2>> ks = DescriptorHandle<Texture2D<uint2>>(of->nowK);
-    DescriptorHandle<Texture2D<uint>> mores = DescriptorHandle<Texture2D<uint>>(of->nowMore);
-    DescriptorHandle<Texture2D<float4>> lights = DescriptorHandle<Texture2D<float4>>(of->nowLight);
     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
         const Corner q = cornerOf(v, all, c, flat);
         if (q.share == 0.0) continue;
         const int3 there = int3(q.at * int(of->nowBy), 0);
-        const uint2 key = ks.Load(there);
+        const uint2 key = of->nowK.Load(there);
         const uint n = key.y >> 28;
         if (n == 0u) continue;
         float w = isIt(q, all, key, flat, tolerance);
         if (w > 0.0) {
-            add(o, lights.Load(int3(q.at, 0)), opensAt(of->nowA, of->nowB, q.at), q.share * w, moving);
+            add(o, of->nowLight.Load(int3(q.at, 0)), opensAt(of->nowA, of->nowB, q.at), q.share * w, moving);
             continue;
         }
         if (n == 1u) continue;
-        const uint more = mores.Load(there);
+        const uint more = of->nowMore.Load(there);
         for (uint l = 0; l + 1u < n; ++l) {
             if (more + l >= of->nowRoom) break;
             w = isIt(q, all, of->nowOthers[more + l].xy, flat, tolerance);
@@ -529,7 +568,7 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (draw < of->draws) {
         float4* its = (float4*)(after(g.frame) + g.frame->carry) + 3u * draw;
         row[0] = its[0], row[1] = its[1], row[2] = its[2];
-    } else if (of->copies == nullptr || !copyCarried(of->copies, &of->places, copyOf(of->copies, &of->places, triangle), of->places.then[0], row)) {
+    } else if (of->copies == nullptr || !copyCarried(of->copies, placesOf(of), copyOf(of->copies, placesOf(of), triangle), of->places.then[0], row)) {
         return;
     }
     const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
@@ -603,6 +642,7 @@ uint knotOf(Surface s) { return kKnot | ((g.frame->flags & kMoved) != 0u && ofIt
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csKnots(uint3 id : SV_DispatchThreadID) {
+    id.y += 8u * g.part.x;
     const uint2 n = knots(), p = id.xy * g.frame->apart;
     if (any(id.xy >= n)) return;
     uint4* to = g.work + 2u * (id.y * n.x + id.x);
@@ -639,6 +679,7 @@ bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    group.y += g.part.x, id.y += 8u * g.part.x;
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
@@ -672,6 +713,7 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMissing(uint3 id : SV_DispatchThreadID) {
+    id.x += 64u * g.part.x;
     if (id.x >= g.own[kMissing + 3u]) return;
     const uint2 what = missing()[id.x], px = uint2(what.x & 0xffffu, what.x >> 16);
     const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what.y);
@@ -697,8 +739,26 @@ uint shareOf(uint2 p) {
 }
 
 #ifndef KEEP
+#ifdef GLASS
+// The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
+// does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
+struct Layers {
+    float at[4], restAt;
+    uint take[4], rest, count;  // `rest`: only of those within the reach
+    uint all;                   // what the sky loses: a sum of whole numbers
+};
+Layers noLayers() {
+    Layers l;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) l.at[k] = 1e9, l.take[k] = 0u;
+    l.restAt = 1e9, l.rest = l.count = l.all = 0u;
+    return l;
+}
+#endif
 // The nearest thing that blocks a way, and what the translucent ones before it let through. Nothing: `far` stays.
 struct Met {
+#ifdef GLASS
+    Layers layers;
+#endif
     float through, far;
     float fill;  // what comes of a fill: of each thing on the way what it leaves, as much as it is seen from the surface
     float near;  // the first thing of either sort: how sharp an edge it can cast
@@ -718,19 +778,6 @@ uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
     const uint word = after(g.frame)[g.frame->through + draw];
     return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
 }
-// The translucent layers on a way: the four nearest in their order, and those past them as one that stands where its first
-// does. Of layers in one place the lesser is first, so that all of it is the same in whichever order the structure gives them.
-struct Layers {
-    float at[4], restAt;
-    uint take[4], rest, count;  // `rest`: only of those within the reach
-    uint all;                   // what the sky loses: a sum of whole numbers
-};
-Layers noLayers() {
-    Layers l;
-    [ForceUnroll] for (uint k = 0; k < 4; ++k) l.at[k] = 1e9, l.take[k] = 0u;
-    l.restAt = 1e9, l.rest = l.count = l.all = 0u;
-    return l;
-}
 void add(inout Layers l, float t, uint take, float reach) {
     ++l.count, l.all = min(l.all + take, kTakesAll);
     [ForceUnroll] for (uint k = 0; k < 4; ++k)
@@ -740,6 +787,12 @@ void add(inout Layers l, float t, uint take, float reach) {
             l.at[k] = t, l.take[k] = take, t = u, take = other;
         }
     if (t < reach) l.restAt = min(l.restAt, t), l.rest = min(l.rest + take, kTakesAll);
+}
+// Whether a way comes by what is translucent at all, before `end`.
+bool nearGlass(float3 from, float3 way, float end) {
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (g.frame->glassLo - from) / slope, b = (g.frame->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
+    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(beyond.x, beyond.y), min(beyond.z, end));
 }
 // Those before `end`.
 Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach) {
@@ -755,10 +808,32 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     return l;
 }
 #endif
+#ifdef GLASS
+static const bool kSolid = true;  // the translucent are asked by themselves
+#else
+static const bool kSolid = false;
+#endif
 // What of a fill a thing that lets nothing through leaves where it stands `t` off.
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }
-Met meet(CastScene scene, float3 from, float3 way) {
-    const RayDesc r = rayOf(from, way, noSky() ? g.frame->reach : 1e6);
+#ifdef GLASS
+// What the layers before `far` let through of the sky and of a fill, of which what is behind them leaves so much.
+void letPast(Layers l, float reach, inout Met o) {
+    float seen = 1.0, fill = 0.0;
+    uint took = l.count > 4u ? l.all : 0u;
+    for (uint k = 0; k < 4u; ++k) {
+        if (l.at[k] >= o.far) break;
+        if (l.count <= 4u) took = min(took + l.take[k], kTakesAll);
+        fill += seen * (1.0 - lets(l.take[k])) * leaves(l.at[k], reach), seen *= lets(l.take[k]);
+    }
+    if (l.restAt < o.far) fill += seen * (1.0 - lets(l.rest)) * leaves(l.restAt, reach), seen *= lets(l.rest);
+    o.fill = fill + seen * o.fill, o.through = lets(took);
+}
+#endif
+// How far a way is asked: without a sky no further than a fill counts.
+float farthest() { return noSky() ? g.frame->reach : 1e6; }
+// All of it in one traversal.
+Met meetAtOnce(CastScene scene, float3 from, float3 way) {
+    const RayDesc r = rayOf(from, way, farthest());
     Met o;
     o.through = 1.0, o.far = 1e9, o.near = 1e9;
     const float reach = g.frame->reach;
@@ -789,18 +864,75 @@ Met meet(CastScene scene, float3 from, float3 way) {
     o.fill = leaves(o.far, reach);
 #ifdef GLASS
     if (l.count > 4u) l = layersTo(scene, from, way, o.far, reach);
-    float seen = 1.0, fill = 0.0;
-    uint took = l.count > 4u ? l.all : 0u;
-    for (uint k = 0; k < 4u; ++k) {
-        if (l.at[k] >= o.far) break;
-        if (l.count <= 4u) took = min(took + l.take[k], kTakesAll);
-        fill += seen * (1.0 - lets(l.take[k])) * leaves(l.at[k], reach), seen *= lets(l.take[k]);
-    }
-    if (l.restAt < o.far) fill += seen * (1.0 - lets(l.rest)) * leaves(l.restAt, reach), seen *= lets(l.rest);
-    o.fill = fill + seen * o.fill, o.through = lets(took);
+    letPast(l, reach, o);
+    o.layers = l;
 #endif
     return o;
 }
+// What is opaque first, by an intersector, which is a Mac's faster way (rays/nearest.slang); then the translucent before it,
+// one by one, where the way comes by any. An RTX card takes 3 to 11 % longer over a sky by this than by one traversal.
+Met meetInTwo(CastScene scene, float3 from, float3 way) {
+    const RayDesc r = rayOf(from, way, farthest());
+    Met o;
+    o.through = 1.0, o.far = 1e9, o.near = 1e9;
+    const float reach = g.frame->reach;
+    const float met = nearest<false, kSolid>(scene, r, g.frame->mask);
+    o.blocked = met >= 0.0;
+    if (o.blocked) o.far = met;
+#ifdef GLASS
+    Layers l = noLayers();
+    bool shut = false;
+    if (nearGlass(from, way, o.far)) {
+        RayQuery<RAY_FLAG_CULL_OPAQUE> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, o.blocked ? met : r.TMax));
+        while (q.Proceed()) {
+            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+            const float t = q.CandidateTriangleRayT();
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            if (take == 0u) continue;
+            if (take >= kTakesAll) {  // it blocks, as a wall does
+                q.CommitNonOpaqueTriangleHit();
+                continue;
+            }
+            add(l, t, take, reach);
+            o.near = min(o.near, t);
+        }
+        shut = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+        if (shut) o.blocked = true, o.far = q.CommittedRayT();
+    }
+#endif
+    if (o.blocked) o.near = min(o.near, o.far);
+    o.fill = leaves(o.far, reach);
+#ifdef GLASS
+    if (shut && l.count > 4u) l = layersTo(scene, from, way, o.far, reach);  // some may stand behind what is shut
+    letPast(l, reach, o);
+    o.layers = l;
+#endif
+    return o;
+}
+Met meet(CastScene scene, float3 from, float3 way) {
+    __target_switch {
+    case metal: return meetInTwo(scene, from, way);
+    default: return meetAtOnce(scene, from, way);
+    }
+}
+#ifdef GLASS
+// What stands in a way is what stands still there and what moves there: the layers of the one between those of the other.
+Met joinedOf(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+    if (still.layers.count + moving.layers.count > 4u) return meet(scene, from, way);
+    Met o = still.far <= moving.far ? still : moving;
+    o.near = min(still.near, moving.near), o.fill = leaves(o.far, g.frame->reach);
+    for (uint k = 0; k < moving.layers.count; ++k) add(still.layers, moving.layers.at[k], moving.layers.take[k], g.frame->reach);
+    letPast(still.layers, g.frame->reach, o);
+    return o;
+}
+Met joined(CastScene scene, Met still, Met moving, float3 from, float3 way) {
+    __target_switch {
+    case metal: return joinedOf(scene, still, moving, from, way);
+    default: return meet(scene, from, way);
+    }
+}
+#endif
 
 struct Rays {
     Found sum;
@@ -829,9 +961,12 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         if (!m.blocked && m.through >= 1.0) return;
         Met still;
         still.through = still.fill = 1.0, still.far = still.near = 1e9, still.blocked = false;
+#ifdef GLASS
+        still.layers = noLayers();
+#endif
         if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
 #ifdef GLASS
-        const Met both = meet(g.scene, from, way);  // the layers of the one stand between those of the other
+        const Met both = joined(g.scene, still, m, from, way);
 #else
         const Met both = still.far <= m.far ? still : m;
 #endif
@@ -926,13 +1061,17 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::All>(group.xy, lane.xy, at); }
+void csAskAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::All>(group.xy + uint2(0u, g.openB.x), lane.xy, at); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Moved>(tileAt(kAsk, group.x), lane.xy, at); }
+void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kAsk, g.openB)) askTile<Ask::Moved>(tileAt(kAsk, group.x), lane.xy, at);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at); }
+void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    if (inList(group.x, kAsk, g.openB)) askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1080,13 +1219,18 @@ void alone(bool all, uint2 id) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(true, tileAt(kEdge, group.x) * 8u + lane.xy); }
+void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kEdge, g.openB)) alone(true, tileAt(kEdge, group.x) * 8u + lane.xy);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { alone(false, tileAt(kEdge, group.x) * 8u + lane.xy); }
+void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kEdge, g.openB)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy);
+}
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
 void own<let W : Ask>(uint id) {
+    id += 64u * g.openB.x;
     if (id >= min(g.own[kOwnCount], g.frame->list)) return;
     const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
@@ -1109,6 +1253,7 @@ void csOwnMoved(uint3 id : SV_DispatchThreadID) { own<Ask::Moved>(id.x); }
 void csOwnFresh(uint3 id : SV_DispatchThreadID) { own<Ask::Fresh>(id.x); }
 
 void gather(bool all, bool down, uint group, uint2 lane) {
+    if (!inList(group, down ? kEdge : kNear, all ? g.openB : wordsOf(uint64_t(g.own)))) return;
     const uint2 id = tileAt(down ? kEdge : kNear, group) * 8u + lane;
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
@@ -1206,10 +1351,10 @@ void gatherFar(bool down, uint2 id) {
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAcrossFar(uint3 id : SV_DispatchThreadID) { gatherFar(false, id.xy); }
+void csAcrossFar(uint3 id : SV_DispatchThreadID) { gatherFar(false, id.xy + uint2(0u, 8u * g.openB.x)); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csDownFar(uint3 id : SV_DispatchThreadID) { gatherFar(true, id.xy); }
+void csDownFar(uint3 id : SV_DispatchThreadID) { gatherFar(true, id.xy + uint2(0u, 8u * g.openB.x)); }
 #endif  // KEEP
 
 // ---- the product --------------------------------------------------------------------------------------------------
@@ -1234,7 +1379,7 @@ void settle(bool all, uint2 id) {
     const Pixel x = pixelAt(p);
 #ifdef KEEP
     // Where no light falls on the first surface it is at no depth that a surface of a frame could have.
-    DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
+    g.keptK.Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
     // All of the product, also where nothing shows: a frame reads it filtered (fromKey), and the sampler, which rounds its place,
@@ -1267,10 +1412,12 @@ void settle(bool all, uint2 id) {
 #ifdef KEEP
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy); }
+void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy + uint2(0u, 8u * g.part.x)); }
 #else
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csSettle(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { settle(false, tileAt(kAsk, group.x) * 8u + lane.xy); }
+void csSettle(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    if (inList(group.x, kAsk, wordsOf(uint64_t(g.own)))) settle(false, tileAt(kAsk, group.x) * 8u + lane.xy);
+}
 #endif
 #endif  // TAKE

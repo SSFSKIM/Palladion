@@ -469,6 +469,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
       const schema::Light* l = n.kind_as_Light();
       return !l || l->kind() != schema::LightKind::Ball;
     }
+    case schema::PropertyId::LightSpecular:
+    case schema::PropertyId::LightDiffuse: return kind != schema::NodeKind::Light;
+    case schema::PropertyId::Specular: return kind != schema::NodeKind::Surface;
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
       const schema::Light* l = n.kind_as_Light();
@@ -557,6 +560,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::HorizonColor || id == P::GroundColor ? " is a Sky's"
                                                              : " is a Ball light's",
              "");
+      continue;
+    }
+    if (id == P::LightSpecular || id == P::LightDiffuse || id == P::Specular) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Specular ? " is a Surface's" : " is a Light's", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -1450,7 +1457,7 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
     ok = false;
   };
-  const auto later = [](P id) { return id >= P::LightSpecular && id <= P::SheenRoughness; };
+  const auto later = [](P id) { return id >= P::Coat && id <= P::SheenRoughness; };
   const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     if (const auto* props = nodes->Get(i)->properties())
@@ -1459,7 +1466,7 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
     if (!s) continue;
     for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k)
-      if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Cut && kind <= schema::SurfaceMapKind::MAX)
+      if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Specular && kind <= schema::SurfaceMapKind::MAX)
         refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
     if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
   }

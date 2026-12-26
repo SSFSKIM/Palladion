@@ -1123,6 +1123,8 @@ bool Preparer::node(std::uint32_t i) {
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       p.automatic = l.automatic();
+      if (n.properties())
+        for (const S::Property* v : *n.properties()) p.parted = p.parted || v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse;
       if (p.light == S::LightKind::Ball && l.stands_in() < e_.nodes.size()) p.stands_in = std::int32_t(l.stands_in());
       if (l.picture()) {
         auto made = std::make_shared<NodePrep::SkyImage>();

@@ -912,7 +912,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     if (!others || all) return arrives(l, density, pair, j, of, there);
     Vec met;
     const double through = neighbours(s, l, density, point.part(j, of), own(pair), steps - 1, met);
-    return (met + (world_.sky.from(s.frame.out(l)) + fill + there) * through) * s.shaded;
+    return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
   };
   Vec before, before_mirrored;
   for (std::uint32_t j = 0; j < std::max(search.ways, mirrored); ++j) {

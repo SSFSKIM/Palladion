@@ -17,6 +17,11 @@ namespace tk = gpu::testkit;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
+// 1,024 rays a surface to compare with are some billions in a submission: seconds on a Mac without hardware for rays and
+// on a processor, whose watchdogs end them. The shares beside them are the same kernels', which the other tests ask there.
+#define PLD_MANY_RAYS() \
+  if (tk::executor() != "vulkan") GTEST_SKIP() << "1,024 rays a surface outlast the watchdog of " << tk::executor()
+
 const Box kFloor{{0, 0, -.5f}, {8, 8, .5f}};
 
 struct Off {
@@ -114,6 +119,29 @@ TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {
       EXPECT_LT(o.mean, .01);
       EXPECT_LT(o.worst, j == 2 ? 1.01 : .25);  // a point's edge falls inside a pixel
       if (j != 2 || plates.size() > 1) EXPECT_GT(o.half, j == 0 && plates.size() == 1 ? 10u : 100u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp nearly all of which is under a surface's horizon still says of every pixel whether what shows of it is hidden: behind a
+// wall none of the floor is lit, and behind half a wall half of it.
+TEST(ShadowsGpu, OfALampUnderTheHorizonWhatIsAboveItIsAsked) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box floor{{0, 0, -.5f}, {1.2f, .9f, .5f}}, whole{{1.4f, 0, 0}, {.01f, 4, 2}}, half{{1.4f, 2, 0}, {.01f, 2, 2}};
+  const std::vector<scene::Lamp> lamps{ball({3, 0, -.11f}, .12f), ball({2.4f, .2f, -.35f}, .5f), sun({1, 0, -.045f}, .1f)};
+  for (const Box& wall : {whole, half}) {
+    const auto d = above({box(floor), box(wall)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return std::abs(at[1] + v[1] * (wall.at[0] - at[0]) / v[0] - wall.at[1]) < wall.half[1] ? 0. : 1.; }); }, j);
+      std::printf("[shadows] %s wall, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wall.at[1] == 0 ? "a whole" : "half a", j, o.mean, o.worst, o.pixels, o.half);
+      EXPECT_LT(o.mean, .01);
+      EXPECT_LT(o.worst, .25);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -508,6 +536,7 @@ TEST(ShadowsGpu, AShapeThatChangesDoesNotShadeItself) {
   const auto d = above({box(kFloor), sheet}, {sun({.1f, 0, 1}, .02f)});
   const auto packages = exprnodes::Package::open(from, exprnodes::surfaces_of({&d, 1}));
   for (const auto first : {std::optional<U>{}, std::optional<U>{6}}) {
+    if (first && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;  // a shutter of two views is Vulkan's alone
     w.ask->from = first;
     ASSERT_NO_FATAL_FAILURE(w.frame(d, from, packages));
     U on = 0, shaded = 0;
@@ -616,8 +645,10 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
 // shadows, where a surface that asked for itself wherever its window was closed at all had one in 5,600 for four times the rays.
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   World w(*dev);
-  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 1024;
+  w.ask->width = 960, w.ask->height = 540;
+  w.ask->exact = dev->deviceClass() == gpu::DeviceClass::AppleTile ? 256 : 1024;  // a Mac ends a frame that takes seconds
   ASSERT_NO_FATAL_FAILURE(w.open(4));
   for (const U step : {0u, 3u}) {
     w.ask->step = step;
@@ -644,6 +675,7 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
 // as if they were for all.
 TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile && std::getenv("MTL_SHADER_VALIDATION")) GTEST_SKIP() << "with checked shaders 256 rays a surface outlast the watchdog";
   const auto all = heap(11, 4, 5);
   const std::vector<ir::DrawLamps> rows{{0b10111, 0b10101}, {0b01101, 0b01111}, {0b11010, 0b11010}};
   std::vector<std::uint16_t> of(all->scene3->draw_count);
@@ -666,6 +698,7 @@ TEST(ShadowsGpu, LampsForSomeThingsAreNearWhatManyRaysFind) {
   EXPECT_GT(nodes.size(), 2u);
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 512, w.ask->whole = true;
+  if (dev->deviceClass() == gpu::DeviceClass::AppleTile) w.ask->width = 640, w.ask->height = 360, w.ask->exact = 256;  // a Mac ends a frame that takes a second
   ASSERT_NO_FATAL_FAILURE(w.open(4));
   for (U n = 0; n < nodes.size(); ++n) {
     w.ask->node = n;
@@ -698,6 +731,7 @@ scene::LampValue stands(std::array<float, 3> at, float lean, float turn) {
 // wide and low. At two moments of the shutter, and over the whole of it.
 TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
   auto upright = panel(0, 1.6f, 1), passing = panel(1.5f, .8f, .5f), low = panel(1.4f, 2, 1.2f, -.6f);
   upright.two_sided = true;
   upright.value.values = {stands({.2f, .1f, .3f}, float(M_PI / 2), .4f)};
@@ -739,6 +773,7 @@ TEST(ShadowsGpu, PanelsThatStandMoveAndCutAreNearWhatManyRaysFind) {
 // surfaces ask for themselves.
 TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   PLD_SHADOWS_OPEN(dev);
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "a frame has one view here";
   World w(*dev);
   w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
   ASSERT_NO_FATAL_FAILURE(w.open(4));
