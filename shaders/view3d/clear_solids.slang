@@ -41,6 +41,8 @@ struct ClearFrame {
     float straight;           // pixels: so much may the place that lies between be off,
     float large;              // and where it is enlarged by more than this, what is seen there has to be even,
     float even;               // to this share of it
+    uint filters;             // 1: the view is read as wide as neighbours' ways end apart
+    uint pad[3];
     uint cells, parts;        // rays of one: a square of cells over the solid's disc, and each from as many squared parts of the lamp
 };
 struct Solid {  // what the CPU knows of one

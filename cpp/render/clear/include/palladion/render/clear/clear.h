@@ -33,14 +33,15 @@ inline constexpr char kClear[] = "engine.clear";
 
 /// `faces`: rays for a pixel's first place at most; `places`: for each of its others. A pixel asks at `more` more of its places, 2 or 4, where its
 /// neighbours' ways end elsewhere than its own does, or everywhere with `all`. A way that brings less than `least` thousandths is left to the
-/// solid's fill, and one that brings less than `shared` hundredths is followed by one of four neighbours for all of them. With `between` one pixel of
-/// four is followed first, and of the others those alone whose neighbours' ways differ, or say by more than `straight` hundredths of a pixel where theirs ends.
+/// solid's fill, and one that brings less than `shared` hundredths is followed by one of four neighbours for all of them. With 1 of `between` one pixel of
+/// four is followed first, and of the others those alone whose neighbours' ways differ, or say by more than `straight` hundredths of a pixel where theirs ends;
+/// with 2 the view is read there as wide as neighbours' ways end apart.
 struct ClearQuality {
-  std::uint32_t faces, places, more, all, least = 20, shared = 20, between = 1, straight = 50;
+  std::uint32_t faces, places, more, all, least = 20, shared = 20, between = 3, straight = 50;
 };
 /// A film's; the quicker one, a little softer in what is seen in a gem; and a still picture's.
-inline constexpr ClearQuality kClearQualities[] = {{24, 12, 2, 0}, {12, 12, 2, 0}, {24, 24, 4, 1, 20, 20, 0}};
-std::string clear_group(const ClearQuality&);  // "24.12.2.0.20.20.1.50"
+inline constexpr ClearQuality kClearQualities[] = {{24, 12, 2, 0}, {12, 12, 2, 0}, {24, 24, 4, 1, 20, 20, 2}};
+std::string clear_group(const ClearQuality&);  // "24.12.2.0.20.20.3.50"
 
 inline constexpr char kThrown[] = "engine.thrown";
 /// `cells`: rays from a lamp, to a side of the square over what a solid fills of its light, each from `parts` squared places of the lamp; fewer
