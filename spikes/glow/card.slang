@@ -20,6 +20,7 @@ struct Args {
     uint cells, own, ways, kept, atlas, raysOfMap;
     float open, corners, sharp, astride, close, near;
     uint rays, ownRays;
+    float reach, widest, bend, sure, dense, least, few;
 };
 ConstantBuffer<Args> g;
 StructuredBuffer<Cell> cells;
@@ -33,11 +34,19 @@ Texture2D<float> hidden;   // that times how far off that part is
 SamplerState linear_;
 Texture2D<float4> tAt, tG, tN;  // place and whether anything is there, true and smooth normal
 RWTexture2D<float4> oWhole;     // matte light, all of it as one number
-RWTexture2D<float2> oNear;      // how much of it is close
-RWTexture2D<float4> oShare;     // asked, seen (as one number here), narrowness, count
-Texture2D<float4> tWhole;
-Texture2D<float2> tNear;
-Texture2D<float4> tShare;
+RWTexture2D<float4> oNear;      // how much of it is close; how wide its light is seen, by the pixel's step to the right and down, in steps
+RWTexture2D<float4> oAsked, oSeen;  // of the rays, by channel; with the first the sum of how narrow edges are and with the second how many rays were stopped
+RWTexture2D<float> oCount;
+RWTexture2D<float2> oWide;      // the filter's half widths
+Texture2D<float4> tWhole, tNear, tAsked, tSeen;
+Texture2D<float> tCount;
+Texture2D<float2> tWide;
+RWTexture2D<float4> oLit;
+struct Block { float3 at; float asked; float3 n; float seen; float count, is, narrow, stopped; };
+RWStructuredBuffer<Block> blocksOut;
+StructuredBuffer<Block> blocks;
+RWTexture2D<float2> oBend;
+Texture2D<float2> tBend;
 RWStructuredBuffer<float4> mapOut;
 RWStructuredBuffer<uint> counts;
 RWStructuredBuffer<uint> list;
@@ -70,8 +79,8 @@ float3 letsOut(uint map, float3 to, float far, float even) {
     return more > 0 ? (have > 0 ? o * (1 + more / have) : float3(more)) : o;
 }
 float facesOf(Cell q, float3 to) {
-    const float bend = q.cov1.z, even = q.cov1.w, all = bend * sqrt(max(form(q.nn0, q.nn1, to) * (1 - even), 0));
-    return even + max(.5 * (all - dot(q.n.xyz, to)), bend < .9999 ? .01 * all : 0);
+    const float even = q.cov1.w, two = max(form(q.nn0, q.nn1, to) * (1 - even), 0), all = q.cov1.z * sqrt(two), up = -dot(q.n.xyz, to);
+    return even + max(up, 0) + .5 * max(all - abs(up), 0) * exp(-.7 * up * up / max(two - up * up, 1e-9));
 }
 float cornersLight(Tri t, float3 at, float3 n) {
     float3 q[3] = {t.a - at, t.b - at, t.c - at}, p[4];
@@ -83,7 +92,7 @@ float cornersLight(Tri t, float3 at, float3 n) {
     for (uint i = 0; i < k; ++i) { const float3 a = normalize(p[i]), b = normalize(p[(i + 1) % k]), c = cross(a, b); const float s = length(c); if (s > 1e-9) sum += atan2(s, dot(a, b)) * dot(n, c) / s; }
     return max(-sum, 0) / (2 * PI);
 }
-struct Part { float3 m; float out, close; };
+struct Part { float3 m; float out, close; float3 to; float far; };
 // One cell's light at a place, as sumCells has it.
 bool part(uint i, Cell k, float3 at, float3 n, out Part o) {
     o = {};
@@ -92,9 +101,12 @@ bool part(uint i, Cell k, float3 at, float3 n, out Part o) {
     const float3 to = d / dist;
     const bool mapped = (k.map >> 30 & 1) != 0, leaf = (k.map >> 31) != 0;
     const float faces = facesOf(k, to);
+    if (faces <= 1e-6) return false;
+    o.close = (k.map & 0x3fffffff) < g.own ? saturate(2 - 2 * dist / g.close) : 0;
     float3 light = letsOut(k.map & 0x3fffffff, -to, dist, k.cov1.w);
     float by = 1;
-    if (mapped) { const float most = k.light.w * faces, has = grey(light); if (has > most) light *= most / has; }
+    if (mapped) { const float most = k.light.w * faces, has = grey(light); if (has > most) light *= most / has;
+        if (o.close > 0) { const float have = max(grey(light), 1e-20); by = saturate(have / max(most, 1e-20)); light = lerp(light * (most / have), k.light.rgb * faces, o.close); } }
     else { const Cell u = cells[k.mapOf]; by = saturate(grey(light) / max(u.light.w * facesOf(u, to), 1e-20)); light = k.light.rgb * faces; }
     const float h = dot(d, n), sg = sqrt(max(form(k.cov0, k.cov1.xy, n), 0)) * 1.7320508 + 1e-9;
     const Box b = boxes[i];
@@ -113,7 +125,7 @@ bool part(uint i, Cell k, float3 at, float3 n, out Part o) {
         for (uint t = k.first; t < k.first + k.count; ++t) sum += tris[t].e * cornersLight(tris[t], at, n);
         o.m = lerp(o.m, sum, min((size / dist / g.corners - 1) * 2, 1));
     }
-    o.close = leaf && !mapped ? saturate(2 - 2 * dist / g.close) : 0, o.out = by;
+    o.out = by, o.to = to, o.far = dist;
     o.m *= by + (1 - by) * o.close;
     return grey(o.m) > 0;
 }
@@ -126,22 +138,37 @@ bool finer(uint i, Cell k, float3 at, float3 n) {
     return abs(dot((b.high + b.low) * .5 - at, n)) < dot(abs(n), (b.high - b.low) * .5);
 }
 
+float3 side(int2 p, int2 by, float3 at, float3 n) {
+    for (int k = 1; k >= -1; k -= 2) { const int2 q = p + by * k; if (any(q < 0) || any(q >= int2(g.size))) continue; const float4 x = tAt[q]; if (x.w == 0) continue; const float3 d = x.xyz - at; if (abs(dot(d, n)) < .35 * length(d) + 1e-5) return d * k; }
+    return 0;
+}
+
 // The light with nothing else in the way.
 [shader("compute")] [numthreads(8, 8, 1)]
 void csSum(uint3 id : SV_DispatchThreadID) {
     const float4 at = tAt[id.xy];
     if (at.w == 0) { oWhole[id.xy] = 0, oNear[id.xy] = 0; return; }
     const float3 n = tN[id.xy].xyz;
-    float3 m = 0;
-    float close = 0;
+    float3 m = 0, way = 0, w0 = 0, w1 = 0;
+    float close = 0, sum = 0;
     for (uint i = 0; i < g.cells;) {
         const Cell k = cells[i];
         if (finer(i, k, at.xyz, n)) { ++i; continue; }
         Part p;
-        if (part(i, k, at.xyz, n, p)) m += p.m, close += p.close * grey(p.m);
+        if (part(i, k, at.xyz, n, p)) {
+            const float c = grey(p.m), f = c / max(p.far * p.far, 1e-9);
+            m += p.m, sum += c, close += p.close * c, way += p.to * c;
+            w0 += p.to * p.to * c + k.cov0.xyz * f, w1 += p.to.xxy * p.to.yzz * c + float3(k.cov0.w, k.cov1.xy) * f;
+        }
         i = k.skip;
     }
-    oWhole[id.xy] = float4(m, grey(m)), oNear[id.xy] = float2(close, 0);
+    oWhole[id.xy] = float4(m, sum);
+    const float by = 1 / max(sum, 1e-20);
+    way *= by, w0 = w0 * by - way * way, w1 = w1 * by - way.xxy * way.yzz;
+    const float3 g_ = tG[id.xy].xyz;
+    const float3 ax = side(int2(id.xy), int2(1, 0), at.xyz, g_), ay = side(int2(id.xy), int2(0, 1), at.xyz, g_);
+    const float lx = length(ax), ly = length(ay);
+    oNear[id.xy] = float4(close * by, lx > 0 ? 3.46 * sqrt(max(form(float4(w0, w1.x), w1.yz, ax / lx), 1e-10)) / lx : 0, ly > 0 ? 3.46 * sqrt(max(form(float4(w0, w1.x), w1.yz, ay / ly), 1e-10)) / ly : 0, 1.5 * max(lx, ly) + 1e-4);
 }
 
 float brings(uint i, float3 x, float3 n) {
@@ -152,6 +179,7 @@ float brings(uint i, float3 x, float3 n) {
     const float s = (k.map >> 30 & 1) != 0 ? grey(letsOut(k.map & 0x3fffffff, -to, far, 0)) : k.light.w * facesOf(k, to);
     return s * (max(dot(to, n), 0) + .3 * k.mid.w / far) / d2;
 }
+float sendsTo(Tri t, float3 x, float3 n, float size) { const float3 d = t.a - x; const float d2 = max(dot(d, d), 1e-8); return grey(t.e) * max(-dot(cross(t.b - t.a, t.c - t.a), d), 0) * (max(dot(d, n), 0) + .1 * size) / (d2 * d2); }
 float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
     if ((cells[i].map & 0x3fffffff) < g.own && !close) i = cells[i].mapOf;
     [loop] for (;;) {
@@ -160,7 +188,12 @@ float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
         if (!close && (k.map >> 30 & 1) != 0 && (k.map & 0x3fffffff) < g.own) {
             const uint2 q = min(uint2(octaOf(normalize(x - k.mid.xyz)) * g.ways), g.ways - 1);
             const uint at = ((k.map & 0x3fffffff) * g.ways + q.y) * g.ways + q.x, many = npoints[at];
-            return many == 0 ? k.mid.xyz : points[at * g.kept + min(uint(u * many), many - 1)];
+            if (many == 0) return k.mid.xyz;
+            float by[8], sum = 0;
+            for (uint j = 0; j < many; ++j) { const float3 d = points[at * g.kept + j] - x; const float d2 = max(dot(d, d), 1e-8); by[j] = max(dot(d, n), 0) / (d2 * sqrt(d2)), sum += by[j]; }
+            uint j = min(uint(u * many), many - 1);
+            if (sum > 0) { u *= sum; for (j = 0; j + 1 < many && u >= by[j]; ++j) u -= by[j]; }
+            return points[at * g.kept + j];
         }
         const uint l = i + 1, r = cells[l].skip;
         const float a = brings(l, x, n), e = brings(r, x, n), f = a + e > 0 ? a / (a + e) : .5;
@@ -169,9 +202,9 @@ float3 placeIn(uint i, float u, float3 x, float3 n, bool close) {
     }
     const Cell k = cells[i];
     float all = 0;
-    for (uint t = k.first; t < k.first + k.count; ++t) all += grey(tris[t].e) * max(-dot(cross(tris[t].b - tris[t].a, tris[t].c - tris[t].a), tris[t].a - x), 0);
+    for (uint t = k.first; t < k.first + k.count; ++t) all += sendsTo(tris[t], x, n, k.mid.w);
     u *= all;
-    for (uint t = k.first; t < k.first + k.count; ++t) { const float p = grey(tris[t].e) * max(-dot(cross(tris[t].b - tris[t].a, tris[t].c - tris[t].a), tris[t].a - x), 0); if (u < p || t + 1 == k.first + k.count) return (tris[t].a + tris[t].b + tris[t].c) / 3; u -= p; }
+    for (uint t = k.first; t < k.first + k.count; ++t) { const float p = sendsTo(tris[t], x, n, k.mid.w); if (u < p || t + 1 == k.first + k.count) return (tris[t].a + tris[t].b + tris[t].c) / 3; u -= p; }
     return k.mid.xyz;
 }
 float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, float far) {
@@ -181,46 +214,48 @@ float meets(RaytracingAccelerationStructure s, float3 o, float3 d, float near, f
     q.Proceed();
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
-// About `many` cells of a place asked; as ask in glow.cpp, the share as one number.
-float4 ask(uint2 px, float many, uint salt) {
+// About `many` cells of a place asked; as ask in glow.cpp.
+struct Heard { float3 asked, seen; float narrow, stopped, count; };
+Heard ask(uint2 px, float many, uint salt) {
     const float3 at = tAt[px].xyz, n = tN[px].xyz, gn = tG[px].xyz, from = at + gn * 1e-4;
     const float all = tWhole[px].w;
     const uint sh = share(px);
     const float r0 = radical(sh), r1 = second(sh);
-    float4 o = 0;
-    float count = 0;
+    Heard o = {};
     for (uint i = 0; i < g.cells;) {
         const Cell k = cells[i];
         if (finer(i, k, at, n)) { ++i; continue; }
         Part p;
         if (part(i, k, at, n, p)) {
             const float c = grey(p.m) / all, want = many * c, t = frac(r0 + turned(k.id ^ salt));
+            const float3 tint = p.m / max(grey(p.m), 1e-20);
             for (uint r = 0; r < 64 && float(r) + t < want; ++r) {
                 const float3 to = placeIn(i, frac(r1 + turned((k.id ^ salt) + 7) + r * .618034), at, n, p.close > 0) - from;
                 const float far = length(to), weight = c / min(want, 1) / (want > 1 ? ceil(want - t) : 1);
                 const float3 d = to / far;
+                if (dot(d, n) <= 0) continue;
                 const float gl = dot(gn, d);
                 const float3 e = gl > 0 ? d : normalize(d - gn * (gl - 1e-4));
-                float hit = dot(d, n) <= 0 ? 1e30 : meets(rest, from, e, 1e-4, max(far - (p.close > 0 ? .0002 * far : g.near), 2e-4)), open = hit < 1e29 ? 0 : 1;
+                float hit = meets(rest, from, e, 1e-4, max(far - (p.close > 0 ? .0002 * far : g.near), 2e-4)), open = hit < 1e29 ? 0 : 1;
                 if (open > 0 && p.close > 0) { const float self = meets(body, from, e, 0, far * .9998 - 1e-5); if (self < 1e29) hit = self, open = p.out * (1 - p.close) / (p.out + (1 - p.out) * p.close); }
-                o.x += weight, o.y += weight * open, count += 1;
-                if (hit < 1e29) o.z += 1 / max(hit, 1e-4) - 1 / far;
+                o.asked += tint * weight, o.seen += tint * (weight * open), o.count += 1;
+                if (hit < 1e29) o.narrow += 1 / max(hit, 1e-4) - 1 / far, o.stopped += 1;
             }
         }
         i = k.skip;
     }
-    o.w = count;
     return o;
 }
+void write(uint2 p, Heard o) { oAsked[p] = float4(o.asked, o.narrow), oSeen[p] = float4(o.seen, o.stopped), oCount[p] = o.count; }
 [shader("compute")] [numthreads(8, 8, 1)]
-void csFirst(uint3 id : SV_DispatchThreadID) { oShare[id.xy] = tAt[id.xy].w > 0 && tWhole[id.xy].w > 0 ? ask(id.xy, 1, 0) : 0; }
+void csFirst(uint3 id : SV_DispatchThreadID) { Heard o = {}; if (tAt[id.xy].w > 0 && tWhole[id.xy].w > 0) o = ask(id.xy, 1, 0); write(id.xy, o); }
 
 // The tiles of 8 x 8 about which first rays disagree.
 [shader("compute")] [numthreads(1, 1, 1)]
 void csNeed(uint3 id : SV_DispatchThreadID) {
     const int2 size = int2(g.size);
     bool open = false, stopped = false;
-    for (int y = -6; y < 14; ++y) for (int x = -6; x < 14; ++x) { const int2 p = int2(id.xy) * 8 + int2(x, y); if (any(p < 0) || any(p >= size)) continue; const float4 s = tShare[p]; if (s.w > 0) open |= s.y > 0, stopped |= s.y < s.x; }
+    for (int y = -6; y < 14; ++y) for (int x = -6; x < 14; ++x) { const int2 p = int2(id.xy) * 8 + int2(x, y); if (any(p < 0) || any(p >= size)) continue; if (tCount[p] > 0) open |= tSeen[p].y > 0, stopped |= tSeen[p].w > 0; }
     if (open && stopped) { uint i; InterlockedAdd(counts[0], 1, i); list[i] = id.x | id.y << 16; }
 }
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -228,15 +263,134 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint t = listed[group.x];
     const uint2 p = uint2(t & 0xffff, t >> 16) * 8 + lane.xy;
     if (any(p >= g.size) || tAt[p].w == 0 || tWhole[p].w <= 0) return;
-    oShare[p] = ask(p, float(g.rays), 0);
+    write(p, ask(p, float(g.rays), 0));
 }
-// Rays of a pixel's own, here for the pixels that the processor's run would list: too near, or an edge narrower than three pixels.
+// How far a share may be told, as the rays themselves say. By blocks of 4 x 4 pixels: what was asked and seen on the block's own surface.
+static const uint2 kFrom[4] = {uint2(1, 1), uint2(2, 2), uint2(3, 0), uint2(0, 3)};
+[shader("compute")] [numthreads(8, 8, 1)]
+void csBlocks(uint3 id : SV_DispatchThreadID) {
+    Block o = {};
+    float step = 0;
+    for (uint k = 0; k < 4 && o.is == 0; ++k) {
+        const uint2 p = id.xy * 4 + kFrom[k];
+        if (any(p >= g.size) || tAt[p].w == 0 || tWhole[p].w <= 0) continue;
+        o.is = 1, o.at = tAt[p].xyz, o.n = tN[p].xyz, step = tNear[p].w;
+    }
+    for (uint k = 0; k < 16; ++k) {
+        const uint2 p = id.xy * 4 + uint2(k & 3, k >> 2);
+        if (any(p >= g.size)) continue;
+        const float4 a = tAsked[p], s = tSeen[p];
+        o.narrow += a.w, o.stopped += s.w;
+        if (o.is == 0 || tAt[p].w == 0 || abs(dot(tAt[p].xyz - o.at, o.n)) > step || dot(tN[p].xyz, o.n) < .9) continue;
+        o.asked += grey(a.rgb), o.seen += grey(s.rgb), o.count += tCount[p];
+    }
+    blocksOut[id.y * ((g.size.x + 3) / 4) + id.x] = o;
+}
+// asked, seen, count over blocks lo to hi away along an axis and `across` to its sides
+float3 band(int2 at, Block o, int2 along, int lo, int hi, int across) {
+    const int2 size = (int2(g.size) + 3) / 4;
+    float3 t = 0;
+    for (int a = lo; a <= hi; ++a) for (int c = -across; c <= across; ++c) {
+        const int2 p = at + along * a + along.yx * c;
+        if (any(p < 0) || any(p >= size)) continue;
+        const Block q = blocks[p.y * size.x + p.x];
+        if (q.is == 0 || dot(q.n, o.n) < .9) continue;
+        const float3 d = q.at - o.at;
+        if (abs(dot(d, o.n)) > .12 * length(d) + 1e-3) continue;
+        t += float3(q.asked, q.seen, q.count);
+    }
+    return t;
+}
+float wideAlong(int2 at, Block o, int2 along) {
+    static const int in_[3] = {1, 0, 0}, lo[3] = {3, 2, 1}, hi[3] = {5, 3, 1};
+    static const float size[4] = {24, 12, 6, 2};
+    float wide = 24;
+    for (int r = 0; r < 3; ++r) {
+        const float3 c = band(at, o, along, -in_[r], in_[r], 3 - r), a = band(at, o, along, -hi[r], -lo[r], 3 - r), b = band(at, o, along, lo[r], hi[r], 3 - r);
+        if (c.x <= 0) break;
+        const float C = c.y / c.x, A = a.x > 0 ? a.y / a.x : C, B = b.x > 0 ? b.y / b.x : C, m = (a.y + b.y + c.y) / (a.x + b.x + c.x);
+        const bool two = a.z >= .3 * b.z && b.z >= .3 * a.z;
+        const float D = two ? abs(.5 * (A + B) - C) : a.z > b.z ? abs(A - C) : abs(B - C);
+        const float most = g.bend * m + .002 + g.sure * sqrt(max(m * (1 - m), .003) * (1 / max(a.z + b.z, 1) + 1 / max(c.z, 1)));
+        if (D <= most) break;
+        const float next = size[r + 1] / size[r], t = max(sqrt(most / D), next);
+        wide = size[r] * t;
+        if (t > next) break;
+    }
+    return wide;
+}
+[shader("compute")] [numthreads(8, 8, 1)]
+void csBend(uint3 id : SV_DispatchThreadID) {
+    const Block o = blocks[id.y * ((g.size.x + 3) / 4) + id.x];
+    // where all rays about agree there is nothing to hold
+    oBend[id.xy] = o.is == 0 ? 0 : 1 / float2(wideAlong(int2(id.xy), o, int2(1, 0)), wideAlong(int2(id.xy), o, int2(0, 1)));
+}
+// Each pixel's widths, and the pixels that ask for themselves.
+[shader("compute")] [numthreads(8, 8, 1)]
+void csWide(uint3 id : SV_DispatchThreadID) {
+    const int2 b = int2(id.xy / 4), size = (int2(g.size) + 3) / 4;
+    const float4 near = tNear[id.xy];
+    float2 sum = 0, narrow = 0;
+    float by = 0, count = 0, n = 0;
+    for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        const int2 p = b + int2(x, y);
+        if (any(p < 0) || any(p >= size)) continue;
+        const Block q = blocks[p.y * size.x + p.x];
+        const float2 w = tBend[p];
+        narrow += float2(q.narrow, q.stopped);
+        if (w.x <= 0) continue;
+        const float t = (2 - abs(x)) * (2 - abs(y));
+        sum += t * w, by += t, count += q.count, n += 1;
+    }
+    const float2 bends = by > 0 ? by / sum : 1e9;
+    const float fast = narrow.y > 0 ? narrow.x / narrow.y : 0;
+    const float2 wide = select(near.yz <= 0, 0, fast > 0 ? near.yz / fast : float2(1e9));
+    const bool dense = min(bends.x, bends.y) < g.dense;
+    const float2 win = max(min(clamp(g.reach * wide, 1, g.widest), bends * (dense ? .5 : 1)), 1);
+    oWide[id.xy] = win;
+    if (tAt[id.xy].w == 0 || tWhole[id.xy].w <= 0 || tCount[id.xy] == 0 || narrow.y == 0) return;
+    const float have = count / max(n * 16, 1) * (win.x + 1) * (win.y + 1);
+    if (!dense && min(wide.x, wide.y) >= g.least && have >= g.few && near.x < .15) return;
+    uint i;
+    InterlockedAdd(counts[0], 1, i);
+    list[i] = id.x | id.y << 16;
+}
+// The filter: rows, then columns.
+struct Sum { float3 asked, seen; };
+Sum along(uint2 px, int2 by, float width) {
+    Sum o = {};
+    const float3 at = tAt[px].xyz, n = tN[px].xyz, gn = tG[px].xyz;
+    const float tol = tNear[px].w;
+    const int R = int(ceil(width));
+    for (int u = -R; u <= R; ++u) {
+        const int2 p = int2(px) + by * u;
+        if (any(p < 0) || any(p >= int2(g.size))) continue;
+        const float k = 1 - abs(u) / (width + 1);
+        const float4 q = tAt[p];
+        if (k <= 0 || q.w == 0 || abs(dot(q.xyz - at, gn)) > tol || dot(tN[p].xyz, n) < .9) continue;
+        o.asked += tAsked[p].rgb * k, o.seen += tSeen[p].rgb * k;
+    }
+    return o;
+}
+[shader("compute")] [numthreads(8, 8, 1)]
+void csRows(uint3 id : SV_DispatchThreadID) {
+    Sum o = {};
+    if (tAt[id.xy].w > 0 && tWhole[id.xy].w > 0) o = along(id.xy, int2(1, 0), tWide[id.xy].x);
+    oAsked[id.xy] = float4(o.asked, 0), oSeen[id.xy] = float4(o.seen, 0);
+}
+[shader("compute")] [numthreads(8, 8, 1)]
+void csColumns(uint3 id : SV_DispatchThreadID) {
+    if (tAt[id.xy].w == 0 || tWhole[id.xy].w <= 0) { oLit[id.xy] = 0; return; }
+    const Sum o = along(id.xy, int2(0, 1), tWide[id.xy].y);
+    oLit[id.xy] = float4(tWhole[id.xy].rgb * select(o.asked > 1e-20, o.seen / max(o.asked, 1e-20), 0), 1);
+}
+// Rays of a pixel's own.
 [shader("compute")] [numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
     const uint t = listed[id.x];
     const uint2 p = uint2(t & 0xffff, t >> 16);
     if (t == ~0u) return;
-    oShare[p] = ask(p, float(g.ownRays), 0x9e37u);
+    write(p, ask(p, float(g.ownRays), 0x9e37u));
 }
 
 // The maps: for each cell of 8 cm and each of 64 directions, what is sent there and what of it gets out.
