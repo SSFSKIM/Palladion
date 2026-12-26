@@ -17,8 +17,9 @@ struct ImageHead {
 static const uint kHeadLines = 1u;  // SurfaceLines come after the images
 static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
 static const uint kHeadCuts = 2u, kHeadStride = 8u, kHeadLater = 16u;
+static const uint kHeadLayers = 1u << 31;  // SurfaceLayers (images.slang) come after the lines
 // 1 << the kind of each of its images whose kind comes after Cut (ImageKind), for which a look's flags have no room.
-PER_PIXEL uint furtherKinds(ImageHead h) { return h.bits >> kHeadLater << 6; }
+PER_PIXEL uint furtherKinds(ImageHead h) { return (h.bits & ~kHeadLayers) >> kHeadLater << 6; }
 
 PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);

@@ -830,7 +830,7 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"diffuse", [](Scene3& s) { s.lamps[1].value.values[0].diffuse = 0; }},
       {"the sky's mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1; }},
       {"another mirrored part", [](Scene3& s) { s.sky.values[0].apart = 1, s.sky.values[0].mirrored[2] = {1, 0, 0}; }},
-      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {}, {0, 1, 0}, 1}}; }},
+      {"the fill's mirrored part", [](Scene3& s) { s.fill.values = {{{1, 1, 1}, {0, 1, 0}, 1}}; }},
       {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
@@ -924,6 +924,22 @@ TEST(SceneHashes, ASurfacesGlossIsInItsHash) {
   d.material.specular = 1;
   EXPECT_EQ(draw3_hash(d, &without), draw3_hash(w.m));
   EXPECT_EQ(without, usual);
+}
+
+/// What lies over a surface is in its draw's hash, each number of it, and without any the draw has the bytes from before.
+TEST(SceneHashes, WhatLiesOverASurfaceIsInItsHash) {
+  World w;
+  Draw3 d = w.m;
+  Bytes bytes;
+  std::set<Hash> seen = {draw3_hash(d)};
+  using L = SurfaceLayers;
+  for (const L& over : {L{}, L{.coat = 1}, L{.coat = 1, .coat_roughness = .5f}, L{.sheen = {0, 1, 0}}, L{.sheen = {0, 0, 1}}, L{.sheen_roughness = .7f}, L{.anisotropy = .5f}, L{.turn = .5f}}) {
+    d.layers = std::make_shared<const L>(over);
+    EXPECT_TRUE(seen.insert(draw3_hash(d, &bytes)).second);
+    EXPECT_EQ(bytes.size(), draw3_length(d));
+  }
+  d.layers = nullptr;
+  EXPECT_EQ(draw3_hash(d), draw3_hash(w.m));
 }
 
 /// A surface that throws no shadow is another draw.

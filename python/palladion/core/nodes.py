@@ -628,6 +628,10 @@ class Node:
             c.copied(made)
         return out
 
+    def written(self, stated: dict) -> dict:
+        """What a package holds of the properties that are `stated` of it."""
+        return stated
+
     def named(self) -> list[Node]:
         """The nodes this one names in `NAMES`."""
         held = [getattr(self, name) for name in self.NAMES]
@@ -1180,7 +1184,10 @@ class PaintUse:
 
 SURFACE_MAPS = {"color": fb.SurfaceMapKind.Color, "metal_rough": fb.SurfaceMapKind.MetalRoughness,
                 "normal": fb.SurfaceMapKind.Normal, "occlusion": fb.SurfaceMapKind.Occlusion,
-                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular}
+                "emission": fb.SurfaceMapKind.Emission, "cut": fb.SurfaceMapKind.Cut, "specular": fb.SurfaceMapKind.Specular,
+                "coat": fb.SurfaceMapKind.Coat, "coat_normal": fb.SurfaceMapKind.CoatNormal,
+                "anisotropy": fb.SurfaceMapKind.Anisotropy, "sheen": fb.SurfaceMapKind.Sheen}
+LEANING = ("normal", "coat_normal", "anisotropy")  # those that lie by the tangents of a mesh
 
 
 @dataclass(frozen=True)
@@ -2214,6 +2221,7 @@ class Surface(Node):
     something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
 
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
+    `lights_others`: how much its emission lights other things, over what is seen of it. 0 (or False): it is only seen.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
@@ -2239,6 +2247,7 @@ class Surface(Node):
     sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
+    mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
     # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
     # `mesh` and the rest then are its first moment's.
     shape = shape_value = None
@@ -2257,13 +2266,18 @@ class Surface(Node):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     specular = Prop(P.Specular, 1)  # how much white gloss it has: 1 that of paint, glass or skin; a metal has its own
-    coat, coat_roughness, anisotropy, anisotropy_turn = _Later(), _Later(), _Later(), _Later()
-    sheen, sheen_roughness, strand, scale_tilt, lights_others = _Later(), _Later(), _Later(), _Later(), _Later()
+    coat = Prop(P.Coat, 1)  # how much of it lies under a clear coat
+    coat_roughness = Prop(P.CoatRoughness, 1)
+    anisotropy = Prop(P.Anisotropy, 1)  # how far its gloss is drawn out one way: along the way u grows, or
+    anisotropy_turn = Prop(P.AnisotropyTurn, 1)  # turned by so much from there towards v
+    sheen = Prop(P.Sheen, 3)  # the soft rim of fibres that stand off it, linear
+    sheen_roughness = Prop(P.SheenRoughness, 1)
+    strand, scale_tilt = _Later(), _Later()
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
                  mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
-                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, lights_others: float = 1, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
             if samples is not None:
@@ -2276,6 +2290,7 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
+        self.lights_others = thrown(lights_others)
         if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
             self.mesh, self.uvs, self.uvs2, self.tangents = mesh, uvs, uvs2, tangents
         elif fn is not None:
@@ -2286,7 +2301,7 @@ class Surface(Node):
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
-            self.components = trace(fn, 2)
+            self.components, self.mathematics = trace(fn, 2), "formula"
             if len(self.components) != (4 if color_by is not None and color_by.value == "formula" else 3):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))
@@ -2466,6 +2481,14 @@ LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightK
 SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
 
+def thrown(value) -> float:
+    """How much of what is seen of its glow a thing throws."""
+    out = float(value)
+    if not 0 <= out < float("inf"):
+        raise ValueError(f"lights_others={value!r}: how much a glow lights other things is 0 or more")
+    return out
+
+
 def _things(what: str, things) -> tuple[Node, ...] | None:
     """The nodes that a lamp's `what` lists: one, or several."""
     if things is None:
@@ -2509,13 +2532,20 @@ class Light(Node):
       alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
       its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
       mean of the two. Both follow `color`.
-    - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
-      the scene's surfaces send on of its lamps' light.
+    - "fill": without a `color`, what the scene's surfaces throw back of its lamps' light, as the build measures it, and
+      `strength` how many times as much: 1 is what the lamps really give, more a painter's choice. With a `color`, an
+      artist's light, the same from every side, which only what is near darkens; nothing is measured beside it unless that
+      is stated too. For an evening's blue from outside that still lets a red wall colour the floor, state a sky or an
+      environment, `P.Scene(sky="#7fa6e6")`.
 
     A sun, a rectangle and a ball can be lamps for some things alone, as a stage's or a film's are: with `only`, a node or
     several, it lights those and all that is below them; with `exclude`, everything but those. Its light and its glints
     alike. A thing that the lamp doesn't light stands in nobody's way either: it throws no shadow of this lamp.
     `casts_shadows="all"` has everything throw one, whether or not the lamp lights it, and a list of nodes has those.
+
+    `strength` is of every kind how many times as strong it is as its numbers say: a value of its own, 1 unless set and 0 for
+    off, which may change over the film, `lamp.strength = P.stops({0: 0, 2: 1, 6: .3})` or
+    `scene.play(lamp.strength.animate.set_value(0))`. One that gives nothing at a frame costs that frame nothing.
 
     `specular` and `diffuse` multiply, each by itself, what of the light glints and what of it lights the matte part of
     things: 0 takes it away, 1 is the light there is. A lamp with `diffuse=0` only sets glints; one with `specular=0` lights
@@ -2590,6 +2620,7 @@ class Light(Node):
         # The nodes that its shadows are of; none: everything; None: what it lights.
         self.casters: tuple[Node, ...] | None = () if isinstance(casts_shadows, str) else _things("casts_shadows", casts_shadows) if listed else None
         self.casts_shadows = True if listed else bool(casts_shadows)
+        self.casts_not: tuple[Node, ...] = ()  # nodes that throw none of its shadow (`default_light`)
         self.stands_in = stands_in
         if radius is not None:
             self.radius = radius
@@ -2603,6 +2634,55 @@ class Light(Node):
             self.horizon = horizon
         if ground is not None:
             self.ground = ground
+
+    @property
+    def strength(self):
+        """How many times as strong it is as its numbers say, a `ValueTracker`."""
+        from palladion.mobject.tracker import ValueTracker
+
+        node = self._strength()
+        if node is None:
+            self.add(node := Tracker(type_name="Strength"))
+            node.value = 1.0, 0.0
+        if (held := node.__dict__.get("_held")) is None or held.node is not node:  # none yet, or that of the one this is a copy of
+            node._held = held = ValueTracker.__new__(ValueTracker)
+            super(ValueTracker, held).__init__(node)
+        return held
+
+    @strength.setter
+    def strength(self, value) -> None:
+        held = self.strength
+        if value is held:  # `lamp.strength *= 2`, which has changed it
+            return
+        value = value.value if isinstance(value, type(held)) else value
+        if not isinstance(value, Expr) and not (isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool)
+                                                and math.isfinite(value) and value >= 0):
+            raise ValueError(f"Light.strength = {value!r}: how many times as strong as its numbers say, 0 or more, or a value that changes")
+        held.set_value(value)
+
+    def _strength(self) -> Tracker | None:
+        """The node that holds it, once it is asked for."""
+        return next((c for c in self.children if isinstance(c, Tracker) and c.type_name == "Strength"), None)
+
+    def written(self, stated: dict) -> dict:
+        node = self._strength()
+        if node is None:
+            return stated
+        much = node.base("value")[0]
+        if node._clips or isinstance(much, Expr):
+            much = node.read("value")
+        elif much == 1:
+            return stated
+        moved = {c.prop.pid for c in self._clips}
+        unit = Light.power.pid if self.light_kind in (fb.LightKind.Rectangle, fb.LightKind.Ball) else Light.illuminance.pid
+        colors = (Light.color.pid, *((Light.horizon.pid, Light.ground.pid) if self.light_kind == fb.LightKind.Sky else ()))
+        # Its clips say what the one is, so the other takes it.
+        for pids in ((unit,), () if self.automatic else colors):
+            if pids and not moved.intersection(pids):
+                return stated | {pid: tuple(v * much for v in stated.get(pid, UNSET[pid])) for pid in pids}
+        from palladion.ir.diagnostics import DiagnosticError
+        raise DiagnosticError("LIGHT_INVALID", "Light.strength: its own numbers and its colour both change, and strength multiplies one that "
+                              "stays: say how it comes and goes by strength alone", *self.site)
 
     @property
     def automatic(self) -> bool:
@@ -2623,7 +2703,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "point": fb.DensityKind.Point, "shader": fb.DensityKind.Shader}
 
 
 class Density(Node):
@@ -2638,6 +2718,7 @@ class Density(Node):
     - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
       softly; a beam where `core` is 1.
     - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
+    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
     - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
       and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
 

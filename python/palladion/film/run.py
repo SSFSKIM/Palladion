@@ -52,7 +52,7 @@ INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is r
 
 def _environment(film: Film) -> dict[str, str]:
     """Of a scene's own process."""
-    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish}
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish, R.FILM_LIGHT: film.light or ""}
 
 
 def _say(text: str) -> None:
@@ -98,6 +98,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     if core.look is None:
         core.look = film.look
     say_film(core, film.finish)
+    core.film_light = film.light
     return scene
 
 
@@ -406,7 +407,7 @@ def _shot_flags(flags: argparse.Namespace) -> list[str]:
                                                         "rehearse", "no_cache")
              if name in every or name != "sheet" and getattr(flags, name)]
     given += ["--preset", flags.preset]
-    for name in ("size", "every", "look", "shutter_angle", "shutter_steps", "moving_places", "blob_root"):
+    for name in ("size", "every", "look", "shutter_angle", "shutter_steps", "moving_places", "light", "blob_root"):
         if value := getattr(flags, name):
             given += [f"--{name.replace('_', '-')}", str(value)]
     return given
@@ -531,7 +532,7 @@ class _Ahead:
     def __init__(self, film: Film, flags: argparse.Namespace, script: Path, out: Path, runner: Runner):
         self.film, self.flags, self.script, self.out = film, flags, script, out
         self.runner = Runner(out=out, stem=runner.stem, project=runner.project, shutter=runner.shutter, look=runner.look,
-                             moving_places=runner.moving_places)
+                             moving_places=runner.moving_places, light=runner.light)
         self.file = out / f".{runner.stem}.{os.getpid()}.film.json"
         self.held: R.Held | None = None
         self.plan: _Plan | None = None
@@ -621,9 +622,9 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     size = R._size(flags.size)
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "",
-                    moving_places=flags.moving_places or "")
+                    moving_places=flags.moving_places or "", light=flags.light or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
-                          "film_look": film.look or "", "film_finish": film.finish,
+                          "film_look": film.look or "", "film_finish": film.finish, "film_light": film.light or "",
                           "shots": []})
     ahead = None
     try:
@@ -811,7 +812,7 @@ def _frame(film: Film, flags, runner: Runner, built: list[Built], reel: Reel, si
     _say(seconds + scene(i, frame))
     runner.report["at"] = {"seconds": float(flags.at), "name": film.places[i], "scene": film.shots[i].name, "frame": frame}
     alone = Runner(out=runner.out, stem=runner.stem, project=runner.project, shutter=runner.shutter,
-                   look=runner.look, moving_places=runner.moving_places, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
+                   look=runner.look, moving_places=runner.moving_places, light=runner.light, package_hash=b.package_hash, blob_root=Path(b.blobs) if b.blobs else None)
     alone.report["jobs"].append(b.job)
     try:
         return alone.frame(b.package, out, flags.preset, size, frame / rate, cache=not flags.no_cache)

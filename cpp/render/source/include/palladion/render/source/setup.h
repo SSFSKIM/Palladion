@@ -36,6 +36,9 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  // And whether polished surfaces mirror what stands about them (sky::kSkyMirror, Vulkan alone). Without, they show the
+  // sky, the lamps and the mean of the measured light at their place, as on a Mac.
+  bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
   // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
@@ -73,6 +76,10 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot&, std::shared_ptr<const rows::Package> tables);
 // The registry with the finish (render/loop/finish.h), for frames of scenes that have one (Brought::finish).
 std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot&);
+
+// The registry whose lit surfaces may have a coat, a sheen or a gloss drawn out (render/view3d/layers.h), for a scene that states
+// one (Brought::layers). As it was on a machine whose surfaces are not lit from their pixels.
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot&);
 
 // The registry with engine.meter (render/view3d/meter.h), for a job that measures frames (TodayRoots::measured).
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot&);

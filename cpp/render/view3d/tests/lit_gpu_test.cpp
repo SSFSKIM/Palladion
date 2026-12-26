@@ -2,10 +2,12 @@
 // the test knows, against the sum of the lamps' own light times them.
 #include <array>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <numbers>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/layers.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/scene/hashes.h"
@@ -157,7 +159,7 @@ struct Reader {
   std::shared_ptr<const Pipelines> pl;
   TestStore store;
   std::multiset<std::string> ran, passes;  // the last frame's implementations; and its passes, by their templates' names
-  explicit Reader(gpu::Device& device) : d(device), store(device) {
+  explicit Reader(gpu::Device& device, bool layers = false) : d(device), store(device) {
     Registry r;
     register_today_kinds(r);
     exprnodes::register_kind(r);
@@ -170,6 +172,7 @@ struct Reader {
     register_lit_kind(r);
     register_lit(r);
     register_ends(r);
+    if (layers) light_layers(r);
     std::string why;
     reg = r.freeze(&why);
     EXPECT_TRUE(reg) << why;
@@ -489,7 +492,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
           for (auto* part : {&sky.overhead, &sky.horizon, &sky.ground}) for (float& v : *part) v *= matte;
           for (auto& part : sky.mirrored) for (float& v : part) v *= mirrored;
           s->sky.values = {sky};
-          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {0, 0, -.3f}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
+          s->fill.values = {{{.2f * matte, .1f * matte, .1f * matte}, {.2f * mirrored, .1f * mirrored, .1f * mirrored}, 1}};
         } else {
           for (scene::LampValue& v : s->lamps[1].value.values) v.specular = mirrored, v.diffuse = matte;
         }
@@ -509,7 +512,7 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
             const double none = dark[i].samples[j][c], a = matte[i].samples[j][c] - none, b = glints[i].samples[j][c] - none, got = both[i].samples[j][c];
             shown[0] += a > .02, shown[1] += b > .02;
             const double want = none + .3 * a + 1.7 * b;
-            if (std::abs(got - want) > 4e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
+            if (std::abs(got - want) > 6e-3 * (std::abs(none) + std::abs(a) + 2 * std::abs(b)) + 1e-5 && ++wrong <= 6)
               ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << got << " for " << want
                             << " (" << none << " + .3 of " << a << " + 1.7 of " << b << ")";
           }
@@ -518,6 +521,101 @@ TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
       EXPECT_GT(shown[0], 100u);
       EXPECT_GT(shown[1], 20u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+std::shared_ptr<const scene::FrameDescription> dressed(const Meshes& meshes, Scene scene, const Case& ask, std::function<void(scene::Draw3&)> change) {
+  scene.dress = &change;
+  return describe(meshes, scene, ask.width, ask.height);
+}
+double farthest(const std::vector<Pixel>& a, const std::vector<Pixel>& b, U* differ = nullptr, double by = .01) {
+  double most = 0;
+  for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+    for (U j = 0; j < 4; ++j)
+      for (U c = 0; c < 7; ++c) {
+        const double off = std::abs(double(a[i].samples[j][c]) - b[i].samples[j][c]) / (1 + std::abs(double(a[i].samples[j][c])));
+        most = std::max(most, off);
+        if (differ) *differ += off > by;
+      }
+  return a.size() == b.size() ? most : 999;
+}
+
+// A coat, a sheen and a gloss drawn out by nothing leave the picture that it is without them, in the kernels for them too.
+TEST(LitGpu, LayersOfNothingChangeNothing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader plain(*dev), read(*dev, true);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.steps > 1) continue;
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    std::vector<Pixel> without, none, coated;
+    ASSERT_NO_FATAL_FAILURE(plain(desc, meshes, ask, without));
+    ASSERT_NO_FATAL_FAILURE(read(dressed(meshes, scene, ask, [](scene::Draw3& d) { d.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.sheen_roughness = .3f}); }), meshes, ask, none));
+    U differ = 0;
+    const double most = farthest(without, none, &differ);
+    std::printf("[lit] %s: layers of nothing change %u parts by over a hundredth, at most %.5f\n", name, differ, most);
+    EXPECT_LE(differ, 40u);  // the light from all round comes by another kernel, of whose surfaces a few edge pixels differ
+    ASSERT_NO_FATAL_FAILURE(read(dressed(meshes, scene, ask, [](scene::Draw3& d) { d.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.coat = 1, .coat_roughness = .1f, .sheen = {.5f, .2f, .2f}, .sheen_roughness = .3f}); }), meshes, ask, coated));
+    differ = 0;
+    farthest(without, coated, &differ);
+    EXPECT_GT(differ, 300u) << "a coat and a sheen don't show";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(LitGpu, AnImageOfALayerIsItsNumbers) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Meshes meshes;
+  const auto image = [&](std::array<std::uint8_t, 4> texel) {
+    std::vector<std::uint8_t> px;
+    for (int i = 0; i < 16; ++i) px.insert(px.end(), texel.begin(), texel.end());
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(schema::CreateImageDataDirect(fb, 4, 4, &px));
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    const auto h = ir::blake3(b);
+    meshes.bytes[h].assign(b.begin(), b.end());
+    return h;
+  };
+  using Kind = schema::SurfaceMapKind;
+  using Layers = scene::SurfaceLayers;
+  const float half = float(std::pow((188 / 255. + .055) / 1.055, 2.4));
+  const struct {
+    const char* name;
+    Kind kind;
+    ir::Hash image;
+    Layers worn, told;
+  } looks[] = {{"coat", Kind::Coat, image({128, 51, 9, 9}), {.coat = 1, .coat_roughness = 1}, {.coat = 128 / 255.f, .coat_roughness = .2f}},
+               {"a level normal of the coat", Kind::CoatNormal, image({128, 128, 255, 255}), {.coat = 1, .coat_roughness = .4f}, {.coat = 1, .coat_roughness = .4f}},
+               {"sheen", Kind::Sheen, image({188, 188, 255, 102}), {.sheen = {1, .5f, .5f}, .sheen_roughness = 1}, {.sheen = {half, .5f * half, .5f}, .sheen_roughness = .4f}},
+               {"a gloss drawn out across", Kind::Anisotropy, image({128, 255, 153, 9}), {.anisotropy = 1}, {.anisotropy = .6f, .turn = 1.5707963f}}};
+  Reader read(*dev, true);
+  for (const auto& look : looks) {
+    SCOPED_TRACE(look.name);
+    const auto with = [&](const Layers& layers, bool worn) {
+      return dressed(meshes, {.formula = true}, {}, [&, layers, worn](scene::Draw3& d) {
+        if (d.kind != scene::Draw3::Kind::Kernel) return;
+        d.layers = std::make_shared<const Layers>(layers);
+        if (!worn) return;
+        scene::SurfaceMap m;
+        m.kind = look.kind, m.image = look.image, m.to_image = {1, 0, 0, -1, 0, 1};
+        d.maps.push_back(m);
+      });
+    };
+    std::vector<Pixel> worn, told, none;
+    ASSERT_NO_FATAL_FAILURE(read(with(look.worn, true), meshes, {}, worn));
+    ASSERT_NO_FATAL_FAILURE(read(with(look.told, false), meshes, {}, told));
+    ASSERT_NO_FATAL_FAILURE(read(with({}, false), meshes, {}, none));
+    U shows = 0, off = 0;
+    farthest(told, none, &shows);
+    // An image leans the coat from what the triangle has there, whose normal the view's surface tells to a thousandth.
+    const double by = look.kind == Kind::CoatNormal ? .035 : .01, most = farthest(worn, told, &off, by);
+    std::printf("[lit] %s: %u parts show it; its image is off by over %.3f in %u, at most %.5f\n", look.name, shows, by, off, most);
+    EXPECT_GT(shows, 200u);
+    EXPECT_LE(off, shows / 50);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -35,6 +35,7 @@
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/layers.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -100,7 +101,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
-    if (parts.rays && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
@@ -155,6 +156,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   graph::Registry r(base);
   loop::register_finish(r);
   view3d::register_glow_light(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::light_layers(r);
   return r.freeze();
 }
 

@@ -149,10 +149,16 @@ struct ImageHead {
 // numbers are apart; and from kHeadLater on, 1 for the first kind of image after Cut, those of its images whose kind a look's flags
 // have no room for.
 inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadStride = 8, kHeadLater = 16;
+inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
   std::uint64_t image, sampler;  // handles
+};
+struct SurfaceLayers {  // scene::SurfaceLayers, the sheen's colour as it is stated
+  float coat, coat_roughness, anisotropy, turn;
+  float sheen[3], sheen_roughness;
+  std::uint32_t pad[4];
 };
 struct SurfaceLines {  // after the images'
   float color[3], opacity;  // in linear light

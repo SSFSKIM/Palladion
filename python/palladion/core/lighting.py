@@ -16,24 +16,20 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
-# The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
-# round the vertical from the camera (to its right), degrees above the ground, or for the fill above the camera, and how
-# many times as far off as that is large (from its middle to its rim); its width and height in the same measure; its colour,
-# in linear light; the lux it gives there; and whether it casts shadows. The fill shines from beside the camera, so it
-# reaches every side the camera sees, and the shadows that it does not throw would lie behind things; the rim, from behind,
-# takes the edge alone.
-#
-# None of the three reaches what faces away from them all: the underside of a thing, seen as a camera goes round it, which
-# a floor would light. For it there is ROUND, a colour and the lux of a fill from all round, darker where things are close.
-# Less than about .15 leaves a black that is read as a hole; at .3 the shaded side of a surface loses its shape.
-LAMPS = (("key", -141.0, 57.0, 2.5, (1.4, 1.4), (1.0, 0.94, 0.86), 4.0, True),
-         ("rim", 110.0, 20.0, 2.5, (1.5, 0.6), (0.50, 0.70, 1.0), 1.7, False),
-         ("fill", 15.0, -8.0, 3.9, (2.1, 1.25), (0.70, 0.78, 1.0), 1.0, False))
-ROUND = (0.92, 0.95, 1.0), 0.2
 KEY = "palladion.default_light."
 
 # The looks of a scene: how its light becomes colour (cpp/ir's look.h).
 LOOKS = {"film": fb.Look.Film, "vivid": fb.Look.Vivid, "soft": fb.Look.Soft}
+
+
+def light(name) -> str | None:
+    """`name` where it names a scene's light, or None."""
+    from palladion.core.default_light import SAID
+
+    if name is not None and name not in SAID:
+        raise ValueError(f"light={name!r}: a scene's light is one of " + "; ".join(f"{k!r}, {v}" for k, v in SAID.items())
+                         + "; or None, for none but the lamps you add")
+    return name
 
 
 def look(name) -> str | None:
@@ -85,64 +81,246 @@ def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
     return None
 
 
-def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
-    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
-    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL, and where every
-    lamp is one of `P.Lamp`), or holds nothing that light falls on (`first_lit`). They
-    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
-    a camera that goes round a thing sees its lit and its shaded side."""
-    lit = first_lit(order)
-    if lit is None:
+def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
+                  film: str | None = None, clean: bool = False) -> list[N.Node]:
+    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root; none where
+    it holds nothing that light falls on. Those of the set `named` (`default_light.SETS`), whatever lamps are stated beside
+    them, but nothing from all round where that is stated. With none named, and no lamp of any kind stated, shown or not,
+    those of `film`, else `default_light.DEFAULT`'s, or where the scene is `clean`, the "clean" ones; beside a stated one an automatic fill at the
+    most (DEFAULT_FILL, or where every one is a `P.Lamp`, or where `fill` asks for it). `fill` is how many times as strong what comes from all round is, None as it is. `frames()`: where the intervals of the timeline lie and how long it is, in seconds."""
+    from palladion.core import default_light
+
+    stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
+    lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
+    if named is not None or not stated:
+        name = named or film or ("clean" if clean else default_light.DEFAULT)
+        out = default_light.lamps(order, default_light.SETS[name], frames, around=not stated - lamps)
+        if fill is None:
+            return out
+        for n in out:
+            if n.light_kind == fb.LightKind.Fill:
+                n.illuminance = n.illuminance * fill
+        return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
+    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - lamps or (lit := first_lit(order)) is None:
         return []
-    if stated := [n for n, _ in order if isinstance(n, N.Light)]:
-        if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
-                fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
-            return []
-        automatic = N.Light(kind="fill", key=KEY + "fill")
-        automatic.site = lit.site
-        return [automatic]
-    turn, height = _camera_stands(order)
-    middle, size = _seen(order)
-    out = []
-    for name, azimuth, elevation, away, (width, tall), color, lux, casts in LAMPS:
-        lamp = N.Light(kind="rectangle", size=(width * size, tall * size), casts_shadows=casts, key=KEY + name)
-        around, above = math.radians(azimuth) + turn, math.radians(elevation) + (height if name == "fill" else 0.0)
-        above = min(above, math.pi / 2)
-        side = away * size * math.cos(above)
-        lamp.translation = tuple(float(v) for v in middle + (side * math.cos(around), side * math.sin(around), away * size * math.sin(above)))
-        lamp.color = color
-        out.append(lamp.aim(middle, illuminance=lux))
-    if fill != 0:
-        lamp = N.Light(kind="fill", key=KEY + "round")
-        lamp.color, lamp.illuminance = ROUND
-        out.append(lamp)
-    for lamp in out:
-        lamp.site = lit.site  # a report on one names the surface it is there for
+    automatic = N.Light(kind="fill", key=KEY + "fill")
+    if fill is not None:
+        automatic.illuminance = fill
+    automatic.site = lit.site
+    return [automatic]
+
+
+def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
+    """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
+    film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
+    `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
+    once, of the whole scene, before any of it is drawn."""
+    if not any(_lit_solids(order)) or clean_mathematics(order):
+        return False
+    return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
+
+
+def on_a_pale_page(order: list[tuple[N.Node, int]], background: tuple[float, float, float], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether what is lit stands before a bare page that is nearly white, and not in a place: no ground, wall or sky is in any of the
+    frame's corners as the scene starts."""
+    r, g, b = background
+    if .2126 * r + .7152 * g + .0722 * b <= .5 or any(isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
+        return False
+    if (seen := _through(order, camera, frame)) is None:
+        return True
+    for _, points in _placed(order, [n if isinstance(n, N.Surface) else None for n, _ in order]):
+        x, y, ahead = seen(points)
+        if not (ahead > 0).any():
+            continue
+        if not (ahead > 0).all():  # it goes past the camera
+            return False
+        if any((x * i).max() >= 1 and (y * j).max() >= 1 and (x * i).min() <= 1 and (y * j).min() <= 1 for i in (1, -1) for j in (1, -1)):
+            return False
+    return True
+
+
+def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether the scene's own camera, as the scene starts, has something lit before it, and no page over that: a filled rectangle as
+    large as the frame, under a view. Where the authored values don't tell, it hasn't."""
+    start, page = _Start(), False
+    for (n, _), place in zip(order, _places(order), strict=True):
+        if "seeing" in vars(n) and page:
+            return False
+        if isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
+            points = n.points.reshape(-1, 2) @ place[:2, :2].T + place[:2, 3]
+            page = page or all((points * corner >= np.array(frame) * (.5 - 1e-6)).all(axis=1).any() for corner in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+    if (seen := _through(order, camera, frame)) is None:
+        return False
+    for _, points in _placed(order, _lit_solids(order)):
+        x, y, ahead = seen(points)
+        if (ahead > 0).any() and not ((ahead > 0).all() and any((v > 1).all() for v in (x, -x, y, -y))):  # no side of the frame has all of it beyond
+            return True
+    return False
+
+
+def _places(order: list[tuple[N.Node, int]]) -> list[np.ndarray | None]:
+    """Where each node stands in the world as the scene starts, or None."""
+    start, places = _Start(), []
+    for n, parent in order:
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+    return places
+
+
+def _through(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]):
+    """How the scene's own camera sees points as the scene starts: x and y, 1 at the edges of its `frame`, and how far ahead. None where
+    the authored values don't tell."""
+    eye, at = next(((n, p) for (n, _), p in zip(order, _places(order), strict=True) if isinstance(n, N.Camera) and camera in (None, n)), (None, None))
+    if at is None or not abs(np.linalg.det(at)) > 1e-12:
+        return None
+    start, flat, into = _Start(), eye.projection == fb.Projection.Orthographic, np.linalg.inv(at)
+    try:
+        tall = start.component(eye, N.P.OrthoHeight, 0) / 2 if flat else math.tan(start.component(eye, N.P.VerticalFov, 0) / 2)
+    except _Unknown:
+        return None
+
+    def seen(points):
+        x, y, z = (points @ into[:3, :3].T + into[:3, 3]).T
+        high = tall if flat else np.maximum(np.abs(z), 1e-9) * tall
+        return x / (high * frame[0] / frame[1]), y / high, -z
+    return seen
+
+
+def _filled(start: _Start, n: N.Path) -> bool:
+    try:
+        return n.fill_paint is None and start.component(n, N.P.FillOpacity, 0) * start.component(n, N.P.Opacity, 0) > .99
+    except _Unknown:
+        return False
+
+
+def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
+    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: something in it is
+    drawn from a formula or coloured by its values, and all else is there to read that by: axes, lines, a plain floor, and plain bodies
+    as markers, a ball on a surface, an arrow. What is made to be looked at makes a picture of it: a model, a mesh that is no marker,
+    an image, a shader, colours of its own, metal, a shine, a sky, mist or anything else with an inside. So does a scene of bodies
+    alone. A stated roughness doesn't."""
+    lit = _lit_solids(order)
+    solids = [n for n in lit if n is not None]
+    if not any(n.mathematics == "formula" or n.color_by is not None for n in solids) or not all(map(_bare, solids)) or any(
+            isinstance(n, N.Density) or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
+        return False
+    meshes = [n for n in solids if not n.mathematics and n.color_by is None]
+    if not meshes:
+        return True
+    placed = _placed(order, lit)
+    floor = _floor(placed)
+    # How far each goes in its longest direction and across that: an axis is long and thin.
+    far = {id(n): np.sort(np.ptp(at @ np.linalg.eigh(np.cov(at.T))[1], axis=0))[::-1] for n, at in placed if len(at) > 1}
+    widest = max((far[id(n)][0] for n in solids if (n.mathematics == "formula" or n.color_by is not None) and id(n) in far), default=0.0)
+    return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
+
+
+def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
+    """Each node of `order` that is a surface on which light falls, None for any other."""
+    out, domains = [], []
+    for n, parent in order:
+        domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
+        out.append(n if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
     return out
 
 
-def _camera_stands(order: list[tuple[N.Node, int]]) -> tuple[float, float]:
-    """Where the first camera stands, seen from what it looks at: the angle round the vertical, from +X towards +Y, and
-    the one above the ground, as its groups turn, stretch and mirror it. A camera that looks straight down, as one with
-    no rotation does, stands where the bottom of its picture is; so does, for want of better, one whose rotation the
-    authored values do not give (it reads another node's place in the world)."""
-    at = next((i for i, (n, _) in enumerate(order) if isinstance(n, N.Camera)), -1)
-    start, turn = _Start(), np.eye(3)
-    try:
-        while at >= 0:
-            node, at = order[at]
-            turn = start.linear(node) @ turn
+def _bare(n: N.Surface) -> bool:
+    """Whether nothing is said of what `n` is made of but its colour and how rough it is."""
+    def said(prop, *rest) -> bool:
+        return any(isinstance(v, Expr) or v != at_rest for v, at_rest in zip(n._props.get(prop, rest), rest, strict=True))
+
+    return n.shader is None and not n.maps and n.colors is None and not (said(N.P.Metalness, 0.0) or said(N.P.Emission, 0.0, 0.0, 0.0))
+
+
+def _placed(order: list[tuple[N.Node, int]], lit: list[N.Surface | None]) -> list[tuple[N.Surface, np.ndarray]]:
+    """Of each lit solid some of its points in the world as the scene starts. What the authored values do not place is left out."""
+    out = []
+    for (n, _), solid, place in zip(order, lit, _places(order), strict=True):
+        if solid is None or place is None:
+            continue
+        try:
+            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
+        except (_Unknown, RecursionError):
+            continue
         with np.errstate(all="ignore"):
-            up, back = (turn[:, k] / np.sqrt(turn[:, k] @ turn[:, k]) for k in (1, 2))  # its +Y and +Z in the world
-    except (_Unknown, RecursionError):
-        up = back = np.full(3, np.nan)
-    if not np.isfinite([up, back]).all():
-        up, back = np.eye(3)[1:]
-    x, y, z = back
-    height = math.atan2(z, math.hypot(x, y))
-    if math.hypot(x, y) < 0.2:
-        x, y = -up[:2]
-    return math.atan2(y, x), height
+            at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]
+        if len(at := at[np.isfinite(at).all(axis=1)]):
+            out.append((n, at))
+    return out
+
+
+def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
+    """The flat solid that lies under all the others and reaches past them on every side, if there is one. A function's surface is none:
+    it may be a plane that is spoken of."""
+    if len(placed) < 2:
+        return None
+    low, high = np.array([at.min(axis=0) for _, at in placed]), np.array([at.max(axis=0) for _, at in placed])
+    for k in np.flatnonzero([n.mesh is not None for n, _ in placed]):
+        wide, tall = (high[k] - low[k])[:2], high[k][2] - low[k][2]
+        rest = np.arange(len(placed)) != k
+        first, last = low[rest].min(axis=0), high[rest].max(axis=0)
+        if tall <= 0.25 * wide.min() and high[k][2] <= first[2] + 0.05 * (last[2] - first[2]) and (
+                low[k][:2] < first[:2]).all() and (high[k][:2] > last[:2]).all():
+            return placed[k][0]
+    return None
+
+
+def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
+    """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
+    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
+    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
+    large as half the camera's picture is at their distance."""
+    start, places, inherited, points, drawn, copied, camera = _Start(), [], [], [], [], [], None
+    for n, parent in order:
+        above = inherited[parent] if parent >= 0 else (0, 0)
+        inherited.append((n.embedding or above[0], n.domain or above[1]))
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+        copied.append(_rows_of(order, n, parent, copied, places))
+        if camera is None and isinstance(n, N.Camera):
+            camera = n, place
+        if place is not None and _drawing_in_light(n, *inherited[-1]):
+            drawn.append(place[:3, 3])
+        if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
+            continue
+        try:
+            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
+        except (_Unknown, RecursionError):
+            continue
+        with np.errstate(all="ignore"):
+            at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]  # enough of a large mesh to tell its size
+        points.append(at if copied[-1] is None else copied[-1].points(at))
+    inside = None
+    try:
+        node, place = camera
+        back = np.linalg.inv(place)
+        wide = node.projection == fb.Projection.Orthographic
+        half = float(start.component(node, N.P.OrthoHeight, 0)) / 2 if wide else math.tan(float(start.component(node, N.P.VerticalFov, 0)) / 2)
+        inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
+    except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
+        place = None
+    at = np.concatenate(points) if points else np.zeros((0, 3))
+    at = at[np.isfinite(at).all(axis=1)]
+    if inside is not None and (seen := inside(at)).any():
+        at = at[seen]
+    if len(at):
+        middle = (at.min(axis=0) + at.max(axis=0)) / 2
+        size = float(np.sqrt(((at - middle) ** 2).sum(axis=1).max()))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    else:
+        middle = (np.min(drawn, axis=0) + np.max(drawn, axis=0)) / 2 if drawn else np.zeros(3)
+    if place is not None and np.isfinite(place).all():
+        size = half * (1.0 if wide else float(np.linalg.norm(place[:3, 3] - middle)))
+        if size > 0 and math.isfinite(size):
+            return middle, size
+    return middle, 1.0
 
 
 class _Unknown(Exception):
@@ -489,61 +667,6 @@ def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
     if above is None:  # nobody can say yet where it stands
         raise _Unknown
     return above @ place
-
-
-def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
-    """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
-    scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
-    place is left out. With none at all, the middle of the drawings that light falls on, whose sizes are not known here: as
-    large as half the camera's picture is at their distance."""
-    start, places, inherited, points, drawn, copied, camera = _Start(), [], [], [], [], [], None
-    for n, parent in order:
-        above = inherited[parent] if parent >= 0 else (0, 0)
-        inherited.append((n.embedding or above[0], n.domain or above[1]))
-        try:
-            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
-        except (_Unknown, RecursionError, TypeError):
-            place = None
-        places.append(place)
-        copied.append(_rows_of(order, n, parent, copied, places))
-        if camera is None and isinstance(n, N.Camera):
-            camera = n, place
-        if place is not None and _drawing_in_light(n, *inherited[-1]):
-            drawn.append(place[:3, 3])
-        if place is None or not isinstance(n, N.Surface) or inherited[-1][1] == fb.RadiometricDomain.DisplayReferred:
-            continue
-        try:
-            own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
-        except (_Unknown, RecursionError):
-            continue
-        with np.errstate(all="ignore"):
-            at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]  # enough of a large mesh to tell its size
-        points.append(at if copied[-1] is None else copied[-1].points(at))
-    inside = None
-    try:
-        node, place = camera
-        back = np.linalg.inv(place)
-        wide = node.projection == fb.Projection.Orthographic
-        half = float(start.component(node, N.P.OrthoHeight, 0)) / 2 if wide else math.tan(float(start.component(node, N.P.VerticalFov, 0)) / 2)
-        inside = lambda at: _in_picture(at @ back[:3, :3].T + back[:3, 3], half, wide)  # noqa: E731
-    except (TypeError, _Unknown, RecursionError, np.linalg.LinAlgError):
-        place = None
-    at = np.concatenate(points) if points else np.zeros((0, 3))
-    at = at[np.isfinite(at).all(axis=1)]
-    if inside is not None and (seen := inside(at)).any():
-        at = at[seen]
-    if len(at):
-        middle = (at.min(axis=0) + at.max(axis=0)) / 2
-        size = float(np.sqrt(((at - middle) ** 2).sum(axis=1).max()))
-        if size > 0 and math.isfinite(size):
-            return middle, size
-    else:
-        middle = (np.min(drawn, axis=0) + np.max(drawn, axis=0)) / 2 if drawn else np.zeros(3)
-    if place is not None and np.isfinite(place).all():
-        size = half * (1.0 if wide else float(np.linalg.norm(place[:3, 3] - middle)))
-        if size > 0 and math.isfinite(size):
-            return middle, size
-    return middle, 1.0
 
 
 def _in_picture(at: np.ndarray, half: float, wide: bool) -> np.ndarray:

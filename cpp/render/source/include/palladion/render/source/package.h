@@ -56,6 +56,7 @@ struct Brought {
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
   bool finish = false;                                 // whether a frame may have a finish: the engine's own (add_finish)
   bool glows = false;                                  // whether the scene states one, whatever it holds
+  bool layers = false;                                 // whether a surface has something over it or its gloss drawn out (add_layers)
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
   std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
 };

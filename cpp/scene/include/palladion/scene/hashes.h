@@ -66,7 +66,7 @@ inline constexpr std::string_view kShaderProgramDomain = "palladion.scene.shader
 inline constexpr std::string_view kShaderSeedDomain = "palladion.scene.shader-seed.v1";
 inline constexpr std::string_view kFieldSampleDomain = "palladion.scene.field-sample.v1";
 inline constexpr std::string_view kShaderCallDomain = "palladion.scene.shader-call.v1";
-inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v1";
+inline constexpr std::string_view kFinishDomain = "palladion.scene.finish.v2";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
 
@@ -163,7 +163,7 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   hash, f32 share and, by a formula or a shape's value, the u32 output that it is; of images, their u64 count, f32 cut and, of each, u8
 ///   kind, the image's hash, u8 wrap_u, u8 wrap_v, u8 uv_set, u8 pixelated, u8 alpha, f32 strength, f32x6 to_image; of
 ///   lines, u32 u, u32 v, f32x4 color, f32 width, f32x2 part; of a shader, its hash (u8 domain has then 2 added); where it isn't 1,
-///   f32 specular (u8 domain has then 4 added); of copies, their places' hash (eval RowWork), u32 child,
+///   f32 specular (u8 domain has then 4 added), and f32 throws (8); of layers, the f32x8 of SurfaceLayers (16); of copies, their places' hash (eval RowWork), u32 child,
 ///   vec(f32x16 below), u8 whether they have looks and, if so, those' hash and u32x4 own; then zeros until the domain and
 ///   all of this fill whole 64-byte blocks, which lets many be hashed
 ///   side by side). A mesh contributes its hash alone; the kernel's fields follow only a kernel's hash.
@@ -210,11 +210,11 @@ Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* prei
 /// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength, where they aren't both 1 the letters "parts", f32 specular and f32
 ///   diffuse, and of a Ball f32x3 at, f32 radius, f32 angle, f32 softness,
-///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, and f32x3 its lean where it has one, where what is
-///   mirrored of them is another light the letters "sky apart" and f32x9, "fill apart" and f32x3, and of a sky's picture where it has
-///   one its 7 letters "picture", its hash, u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step,
-///   by the values it has there and not by their places among the frame's, so that two steps' are equal exactly when
-///   their light is.
+///   vec(u32 stands_in)), f32x9 sky, f32x3 fill, where what is mirrored of them is another light the letters "sky apart" and f32x9,
+///   "fill apart" and f32x3, and where the surfaces send light on the places' count, f32 near and of each
+///   f32x3 place, f32 reach and f32x15 what it has, and of a sky's picture where it has one its 7 letters "picture", its hash,
+///   u8 seen, vec(f32x5 cap) and f32x12 its value): the light at one shutter step, by the values it has there and not by their
+///   places among the frame's, so that two steps' are equal exactly when their light is.
 Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
 
 /// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint
@@ -247,8 +247,8 @@ std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes*
 ///   reach. The seed follows from the program's own parts, and is not in it.
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.finish.v1", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
-///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, u64 time, u8 0, or u8 1 and the step of what lies over it).
+/// H("palladion.scene.finish.v2", f32 bloom, f32 bloom_from, f32 halation, f32 contrast, f32 contrast_around, f32 saturation,
+///   f32x3 tint_darks, f32x3 tint_lights, f32 grain, f32 exposure, f32 glare, f32 vignette, u64 time, u8 0, or u8 1 and the step of what lies over it).
 Hash finish_hash(const Finish& f, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film or anything follows;

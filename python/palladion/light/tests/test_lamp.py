@@ -16,16 +16,16 @@ import palladion as P
 from palladion import core
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.golden import Evaluated
-from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.light.lamp import ONE, WARM
 from palladion.rate import linear
 
 RECTANGLE, SUN, FILL = fb.LightKind.Rectangle, fb.LightKind.Directional, fb.LightKind.Fill
-WHITE = lighting.LAMPS[0][5]
+WHITE = WARM
 
 
 def here() -> int:
@@ -572,7 +572,7 @@ def test_a_lamp_fades_into_another(film) -> None:
     s.wait(.5)
     f = film(s)
     lux = [sum(lamp.lux((0, 0, 0)) for lamp in f.lights(k)) for k in range(10)]
-    one = lighting.LAMPS[0][6]
+    one = ONE
     close((lux[0], lux[4], lux[8]), (one, 2 * one, one), 2e-2)
     assert min(lux) > .9 * one, lux
 
@@ -797,6 +797,6 @@ def test_the_guides_scene_is_lit_as_it_says(film) -> None:
     f = film(said["scene"])
     lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
     assert [len(x) for x in lit] == [2, 2] and [lamp.casts for x in lit for lamp in x] == [True, True, True, False]
-    close(lit[0][0].lux((0, 0, 1)), lighting.LAMPS[0][6], 2e-2)
+    close(lit[0][0].lux((0, 0, 1)), ONE, 2e-2)
     for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
         eval(words, said)

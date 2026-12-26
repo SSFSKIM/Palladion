@@ -30,8 +30,16 @@ foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
+set(_layered "")
+foreach(name lit_around opaque_lit_around lit_left_around lit_materials_around opaque_lit_materials_around lit_left_materials_around lit_see
+             lit_around_air opaque_lit_around_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air)  # bind.py's LAYERED
+  list(APPEND _layered "${_gen}/view_${name}_layers.slang")
+endforeach()
 list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "${_gen}/card_moments.slang" "${_gen}/find_materials.slang" "${_gen}/find_painted.slang" "${_gen}/find_through.slang" "${_gen}/gather_painted.slang" "${_gen}/gather_through.slang" "${_gen}/merge_places.slang" "${_gen}/merge_through.slang" "${_gen}/worn_through.slang")
 set(_mirror "")
+foreach(name mirror_layers mirror_glass_layers mirror_materials_layers mirror_materials_glass_layers)
+  list(APPEND _layered_mirror "${_gen}/${name}.slang")
+endforeach()
 foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images)
   list(APPEND _mirror "${_gen}/${name}.slang")
 endforeach()
@@ -57,7 +65,7 @@ endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
 set(_formula "${_gen}/formula_tiles.slang" "${_gen}/formula_hits.slang" "${_gen}/formula_hits_tape.slang")
 set(_place_check "${_gen}/place_check.slang" "${_gen}/place_check_tape.slang")
-add_custom_command(OUTPUT ${_modules} ${_edges} ${_mirror} ${_traced} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
+add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layered_mirror} ${_traced} ${_exact} ${_formula} ${_place_check} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
@@ -74,10 +82,15 @@ pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::s
   bodies.slang cloud_shape.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_formula_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_formula}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
+pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+add_dependencies(pld_view3d_layers_shaders pld_view3d_shaders)
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # What surfaces mirror of the light from all round (cpp/render/sky/mirror.h): rays along their lobes, which their own shading says.
 pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_shaders pld_view3d_shaders)
+pld_gpu_shader_library(pld_mirror_layers_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_layered_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
+add_dependencies(pld_mirror_layers_shaders pld_view3d_shaders)
 # And all the light there is, by paths (cpp/render/traced/traced.h).
 pld_gpu_shader_library(pld_traced_shaders NAMESPACE palladion::render::traced::shaders SOURCES ${_traced} INCLUDES "${CMAKE_SOURCE_DIR}/shaders")
 add_dependencies(pld_traced_shaders pld_view3d_shaders)

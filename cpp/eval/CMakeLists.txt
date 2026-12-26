@@ -25,7 +25,7 @@ pld_library(pld_eval
           src/trail.cpp
           src/path_place.cpp
           src/color_range.cpp
-          src/lights.cpp
+          src/lights.cpp src/sent_light.cpp
           src/inside.cpp
           src/paint_order.cpp
           src/shaders.cpp

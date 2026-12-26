@@ -58,6 +58,8 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
 # the same.
+# What the scene's surfaces send on (SentAround): written by cpp/eval/src/frame_light.h for both writers, of the light as the frame
+# opens and at each step; a fill leans no more.
 # C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
 # static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).

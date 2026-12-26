@@ -11,6 +11,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import ColorBy, meshes
 from palladion.core.bodies import Skin
+from palladion.core.nodes import thrown
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
@@ -214,6 +215,74 @@ class SurfaceHandle(Deep, SpaceHandle):
         self._set_shine("specular", value)
 
     @property
+    def coat(self):
+        """How much of it lies under a clear coat, a layer of varnish, lacquer or water: 0, none, to 1. A number, or an `ImagePaint`
+        whose red says it. The coat has a gloss of its own over whatever the surface is, and takes a little light from that."""
+        return self._shine("coat")
+
+    @coat.setter
+    def coat(self, value) -> None:
+        self._set_shine("coat", value)
+
+    @property
+    def coat_roughness(self):
+        """How rough that coat is, from 0, polished, to 1: a number, or an `ImagePaint` whose green says it."""
+        return self._shine("coat_roughness")
+
+    @coat_roughness.setter
+    def coat_roughness(self, value) -> None:
+        self._set_shine("coat_roughness", value)
+
+    @property
+    def coat_normal(self):
+        """The `ImagePaint` that says which way the coat faces at each place, or None: it lies level over what `normal` leans."""
+        return worn(self.node, "coat_normal")
+
+    @coat_normal.setter
+    def coat_normal(self, value) -> None:
+        self._free("coat_normal")
+        lean(self.node, type(self).__name__, "coat_normal", value, getattr(self, "_closes", (False, False)))
+
+    @property
+    def anisotropy(self):
+        """How far its gloss is drawn out one way, from 0 to 1, as on brushed or turned metal, hair cloth and satin: along the
+        way in which its `u` grows (round a ball, a cylinder or a cone), or `anisotropy_turn` from there. Scratches run across that way.
+        A number, or an `ImagePaint`: how much in its blue, and which way in its red and green."""
+        return self._shine("anisotropy")
+
+    @anisotropy.setter
+    def anisotropy(self, value) -> None:
+        self._set_shine("anisotropy", value)
+
+    @property
+    def anisotropy_turn(self):
+        """The angle, in radians, from the way in which its `u` grows towards that of its `v`, along which its gloss is drawn out."""
+        return self._shine("anisotropy_turn")
+
+    @anisotropy_turn.setter
+    def anisotropy_turn(self, value) -> None:
+        self._set_shine("anisotropy_turn", value)
+
+    @property
+    def sheen(self):
+        """The soft bright rim of fibres that stand off it, as on velvet, wool, felt, a peach or dust: a colour, a number from 0
+        to 1 for a white one, or an `ImagePaint` in colours."""
+        return self._shine("sheen")
+
+    @sheen.setter
+    def sheen(self, value) -> None:
+        self._set_shine("sheen", value)
+
+    @property
+    def sheen_roughness(self):
+        """How wide that rim is, from 0 to 1, 0.3 unless stated: a number, or an `ImagePaint` whose green says it."""
+        return self._shine("sheen_roughness")
+
+    @sheen_roughness.setter
+    def sheen_roughness(self, value) -> None:
+        self._set_shine("sheen_roughness", value)
+
+    @property
     def normal(self):
         """The `ImagePaint` that says which way it faces at each place, or None."""
         return worn(self.node, "normal")
@@ -265,16 +334,29 @@ class SurfaceHandle(Deep, SpaceHandle):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
+        self._for_the_film("casts_shadows", bool(value), "whether it throws a shadow")
+
+    @property
+    def lights_others(self) -> float:
+        """How much its emission lights other things, over what is seen of it: 1 as it is, 0 not at all, more than 1 as film crews
+        hide a lamp behind what glows."""
+        return self.node.lights_others
+
+    @lights_others.setter
+    def lights_others(self, value) -> None:
+        self._for_the_film("lights_others", thrown(value), "how much it lights others")
+
+    def _for_the_film(self, name: str, value, what: str) -> None:
         from palladion.mobject.at_line import FilmHolds
         from palladion.mobject.handle import _guard_edit, is_view
 
         if is_view(self):
-            raise FilmHolds(f"{self._real!r}: whether it throws a shadow holds for the whole film: say casts_shadows= where it "
+            raise FilmHolds(f"{self._real!r}: {what} holds for the whole film: say {name}= where it "
                             "is made, or show a copy that says otherwise in its place")
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "whether it throws a shadow")
+            call.refuse_edit(self, what)
         _guard_edit(self)
-        self.node.casts_shadows = bool(value)
+        setattr(self.node, name, value)
 
 
 def grid_points(node, components=None) -> np.ndarray:
@@ -431,18 +513,19 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
                  roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
-                 closes=(False, False)) -> None:
-    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
+                 closes=(False, False), **over) -> None:
+    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image, and what lies over
+    it (`images.OVER`)."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
-               emission_strength=emission_strength, unlit=unlit, closes=closes)
+               emission_strength=emission_strength, unlit=unlit, closes=closes, **over)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
               "specular": isinstance(specular, ImagePaint) or specular != 1.0,
-              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
+              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit, **dict.fromkeys(over, True)}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
