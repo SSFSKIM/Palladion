@@ -208,7 +208,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
-  const std::size_t steps3 = lamps_alone || roots.ids_alone ? 1 : all;
+  const std::size_t steps3 = lamps_alone || roots.traced || roots.ids_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces = formula_surfaces(b, s3);
   if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
@@ -218,7 +218,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
-  const bool pair = has3d && views_of(d, roots) == Views::Two;
+  const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
@@ -287,7 +287,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto view_params = [&](std::size_t k) {
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
-  if (has3d && !pair)
+  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces);
+  else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
       if (!roots.lit) {

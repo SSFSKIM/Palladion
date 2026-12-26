@@ -44,18 +44,19 @@ namespace palladion::render::package { class FrameData; }
 namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
-///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
-///   light, open, open 2  what arrives there, as view3d::kAroundForm's
-///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest`
+///                  (around.slang, KeyPixel)
+///   rest    words  by pixel, where its other surfaces begin; then those, k and all of that, six words each
+///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";
-inline constexpr char kKeyForm[] = "key_light.v3";
-enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
+inline constexpr char kKeyForm[] = "key_light.v4";
+enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 /// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
 /// and the structures of all that is in the light's way (rays::Casters), of what moves of it and of what
 /// does not.
 inline constexpr char kSkyNow[] = "engine.sky_now";
-/// A frame's, in view3d::kAroundForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
+/// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
 inline constexpr char kSkyLight[] = "engine.sky_light";
 

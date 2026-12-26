@@ -43,6 +43,14 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 ///   rest          16 bytes     the other surfaces', all three, by Surface::index
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
+/// The same where a pixel's first surface is told at a knot in 4 x 4 pixels (Knots, there), which makes a frame's: the
+/// textures have it only where the last component says that the pixel is not between four of its own surface.
+///   knots         16 bytes     by 8 x 8 pixels two words, a bit a pixel, and then the knots
+inline constexpr char kKnottedForm[] = "around.knots.v1";
+inline constexpr std::uint32_t AroundKnots = AroundRest + 1, kKnotsApart = 4;
+constexpr std::uint64_t knots_bytes(std::uint64_t width, std::uint64_t height) {
+  return 16 * ((((width + 7) / 8) * ((height + 7) / 8) + 1) / 2 + ((width - 1) / kKnotsApart + 1) * ((height - 1) / kKnotsApart + 1));
+}
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 /// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
 /// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
