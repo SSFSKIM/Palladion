@@ -98,7 +98,7 @@ def _read(files) -> list[np.ndarray]:
 
     out, places = [None] * len(files), list(who.values())
     for at, pixels in results.each_by_content("images", [f"{provider.build_id}-{name}" for name in who], read,
-                                              [4 * math.prod(_size(f) or (0, 0)) for f in each]):
+                                              [4 * math.prod(_size(f) or (0, 0)) for f in each], keeps=bool(provider.build_id)):
         for k in places[at]:
             out[k] = _part(pixels, files[k])
     return out
@@ -114,7 +114,8 @@ def _whole(f: _File, picture) -> np.ndarray:
 def _part(pixels: np.ndarray, f: _File) -> np.ndarray:
     if f.crop is not None:
         left, top, wide, high = f.crop
-        pixels = np.ascontiguousarray(pixels[top:top + high, left:left + wide]) if (high, wide) != pixels.shape[:2] else pixels
+        pixels = pixels[top:top + high, left:left + wide]
+        pixels = pixels if f.inverted else pixels.copy()  # and not a look into the whole sheet, which would stay
     return _turned_over(pixels) if f.inverted else pixels
 
 

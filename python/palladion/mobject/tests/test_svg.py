@@ -192,8 +192,10 @@ def test_the_pixels_of_a_file_are_read_when_they_are_asked_for_and_once(tmp_path
     for a, m in zip(many, whole):
         assert np.array_equal(m.get_pixel_array(), a) and not m.get_pixel_array().flags.writeable and a.tobytes() in wire
     assert np.array_equal(part.get_pixel_array(), many[0][1:4, 2:6])
+    strip = P.ImageMobject(tmp_path / "0.png", crop=(0, 1, 9, 2)).get_pixel_array()  # it doesn't hold the whole sheet
+    assert np.array_equal(strip, many[0][1:3]) and strip.flags.owndata and len(asked) == 5
     assert np.array_equal(other.get_pixel_array(), np.dstack([255 - many[0][:, :, :3], many[0][:, :, 3]]))
-    assert len(asked) == 4 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 5
+    assert len(asked) == 5 and np.array_equal(unseen.get_pixel_array(), many[4]) and len(asked) == 6
 
 
 def test_several_threads_may_ask_for_the_same_pixels(tmp_path) -> None:

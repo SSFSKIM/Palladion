@@ -223,54 +223,64 @@ def by_content(kind: str, key: str, make):
     return result
 
 
-def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = None):
+def each_by_content(kind: str, keys: list[str], make, sizes: list[int] | None = None, *, keeps: bool = True):
     """`by_content` for several keys, all different: yields each one's place in the list and its result, those that are kept first.
     `make(places)` gives at once what isn't, of `sizes` that together are at most _AT_ONCE. What doesn't fit into the store beside
-    the others of the list isn't kept: written, it would push those out, and be pushed out itself, at every run."""
+    the others of the list isn't kept: written, it would push those out, and be pushed out itself, at every run. Without `keeps`
+    none is."""
     from .store import Packed, holds
 
-    checks, kept, missing, there = os.environ.get("PALLADION_CACHED") == "check", None, [], {}
+    checks, kept, missing, room, wrote = os.environ.get("PALLADION_CACHED") == "check", None, [], 0.0, False
     with _hushed():
-        if beside := _store():
-            kept, most = beside.beside(kind, .25), .25 * holds()
-            room = most
-    for k, key in enumerate(keys):
-        result = None
-        with _hushed():
-            if kept and (found := kept.load(kept.path(kind, key))):
-                with contextlib.suppress(Exception):  # a class it needs is gone: as good as none
-                    result = found[1].result()
-                    room -= found[1].size()
-        if result is None or checks:
+        if keeps and (beside := _store()):
+            kept, room = beside.beside(kind, .25), .25 * holds()
+
+    def there(k: int):
+        """What is kept of it and the result it makes; None where there is none, or a class it needs is gone."""
+        with _hushed(), contextlib.suppress(Exception):
+            if kept and (found := kept.load(kept.path(kind, keys[k]))):
+                return found[1], found[1].result()
+        return None
+
+    def packed(k: int, result, seconds: float):
+        """`result` as later runs have it, kept where it fits."""
+        nonlocal room, wrote
+        known = there(k) if checks else None
+        if kept is None or not known and getattr(result, "nbytes", 0) > room:
+            return result
+        with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
+            pack = Packed.of(result, None)
+            if known and pack.arrays != known[0].arrays:
+                raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, "
+                                    f"{kept.path(kind, keys[k])}")
+            if not known and pack.size() <= room:
+                kept.save(kept.path(kind, keys[k]), pack, {}, seconds, [])
+                room, wrote = room - pack.size(), True
+            return pack.result()
+        return result
+
+    for k in range(len(keys)):
+        if checks or (found := there(k)) is None:
             missing.append(k)
-            if result is not None:
-                there[k] = found[1].arrays
         else:
-            yield k, result
-    wrote = False
-    while missing:
-        some, size = [], 0
-        while missing and (not some or size + (sizes[missing[0]] if sizes else 0) <= _AT_ONCE):
-            size += sizes[missing[0]] if sizes else 0
-            some.append(missing.pop(0))
-        began = time.perf_counter()
-        made = make(some)
-        seconds = (time.perf_counter() - began) / len(some)
-        for k, result in zip(some, made, strict=True):
-            if kept and (k in there or getattr(result, "nbytes", 0) <= room):
-                with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
-                    packed = Packed.of(result, None)
-                    if k in there and packed.arrays != there[k]:
-                        raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, "
-                                            f"{kept.path(kind, keys[k])}")
-                    if k not in there and packed.size() <= room:
-                        kept.save(kept.path(kind, keys[k]), packed, {}, seconds, [])
-                        room, wrote = room - packed.size(), True
-                    result = packed.result()
-            yield k, result
-    if wrote and len(keys) > 1:
-        with _hushed():
-            kept.settle(most)
+            room -= found[0].size()
+            yield k, found[1]
+    try:
+        while missing:
+            some, size = [], 0
+            while missing and (not some or size + (sizes[missing[0]] if sizes else 0) <= _AT_ONCE):
+                size += sizes[missing[0]] if sizes else 0
+                some.append(missing.pop(0))
+            began = time.perf_counter()
+            made = list(make(some))
+            seconds = (time.perf_counter() - began) / len(some)
+            while some:  # each is let go before the next ones are made
+                k = some.pop()
+                yield k, packed(k, made.pop(), seconds)
+    finally:
+        if wrote:
+            with _hushed():
+                kept.settle(.25 * holds())
 
 
 _AT_ONCE = 1 << 29  # bytes

@@ -754,7 +754,7 @@ def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_pa
         return asked[:]
 
     store = Store(tmp_path / "cache" / "results")
-    assert [run("abcd") for _ in range(3)] == [[[0, 1, 2, 3]], [[2, 3]], [[2, 3]]] and run("a") == []
+    assert [run("abcd") for _ in range(3)] == [[[0, 1, 2, 3]], [[0, 1]], [[0, 1]]]
     monkeypatch.setattr(results, "_AT_ONCE", 20)
     assert run("vwxyz", sizes=[9, 9, 9, 30, 1]) == [[0, 1], [2], [3], [4]]
     held = [Store(tmp_path / "cache" / "results") for _ in range(3)]  # of three scripts
