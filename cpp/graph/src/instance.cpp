@@ -407,7 +407,7 @@ std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
 /// it was, the physical slot it became; `first_use`: each one's first use, by the uses' order, which reuse keeps. The
 /// lists keep their passes and gain the fills before them. A texture is cleared by a Render pass rather than copied into:
 /// a staging slot would be read by a copy and filled again, the write after a copy read that #343 keeps off vulkan_core.
-/// The lowering makes no texture of several levels or layers, so one clear is the whole slot.
+/// One clear is the whole slot but of a texture with levels (Component::levels), which copies write and nothing fills here.
 void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
                     const std::vector<std::uint8_t>& always, std::uint32_t fill) {
   gpu::PassGraph& g = u.graph;
@@ -435,6 +435,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
     gpu::SlotDecl& d = g.slots[s];
     if (lifetimes[s].size() < (always[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
     if (d.kind == gpu::SlotKind::Structure || (d.kind == gpu::SlotKind::Bytes && d.bytes < 4)) continue;
+    if (d.kind == gpu::SlotKind::Texture && d.texture.levels > 1) continue;
     if (d.kind == gpu::SlotKind::Texture)
       d.texture.usage |= d.texture.format == gpu::Format::Depth32Float ? gpu::kTexDepthTarget : gpu::kTexColorTarget;
     std::sort(lifetimes[s].begin(), lifetimes[s].end());
@@ -505,6 +506,13 @@ bool native_render(const PassTemplate& pt) {
                     gpu::kStageTile))
       return true;
   return false;
+}
+
+/// Whether late CPU work writes own slot `s` (Fragment::late): a Stream slot that neither the layer nor a record callback does.
+bool written_late(const Fragment& f, std::uint32_t s) {
+  const SlotTemplate& t = f.slots[s];
+  return t.kind == gpu::SlotKind::Bytes && t.memory == gpu::Memory::Stream && !t.recorded &&
+         std::ranges::none_of(f.passes, [&](const PassTemplate& p) { return p.table == s; });
 }
 
 /// Whether a slot reference names one of the own slots `absent` (exec.h, Sizes::absent).
@@ -1465,7 +1473,7 @@ class Build {
         Piece pc;
         pc.component = c;
         pc.desc.kind = gpu::SlotKind::Texture;
-        pc.desc.texture = {comp.format, rw, rh, 1, 1, comp.samples, comp.usage};
+        pc.desc.texture = {comp.format, rw, rh, 1, comp.levels ? std::uint32_t(std::bit_width(std::max(rw, rh))) : 1, comp.samples, comp.usage};
         pc.desc.label = label;
         layout_[q].push_back(pc);
         continue;
@@ -2533,7 +2541,7 @@ class Build {
     if (st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream) {
       s.reserve = work.sizes.reserve[t] ? work.sizes.reserve[t] : d.bytes;
       // A table: one row so far; lay_tables gives it its rows, once every pass is emitted.
-      d.recorded = st.recorded || std::ranges::any_of(work.fragment->passes, [&](const PassTemplate& p) { return p.table == t; });
+      d.recorded = st.recorded || work.fragment->late || std::ranges::any_of(work.fragment->passes, [&](const PassTemplate& p) { return p.table == t; });
     }
     const std::uint32_t slot = add_slot(a, d, s, {}, ctx_.plan->nodes[work.node].shape.kind + "#" +
                                                          std::to_string(work.node) + (work.shadow ? ".shadow." : ".") + st.role);
@@ -2888,6 +2896,7 @@ class Build {
     a.id = unit_id;
     std::vector<Pending> prog;
     std::vector<std::uint32_t> work_of_pass;
+    std::set<std::uint32_t> late_at;  // works whose late CPU work has its pass
     Recycle rc;  // the recycled groups (recycle_groups), decided once the runs are settled
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
@@ -2945,7 +2954,16 @@ class Build {
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
                  (pt.cut && chunk.count > 1 ? "<" + std::to_string(chunk.index) + ">" : "") +
                  (run >= 0 ? "{" + std::to_string(region.y) + "+" + std::to_string(region.height) + "}" : "");
-      for (const UseTemplate& ut : pt.uses) {
+      // The pass whose recording late CPU work runs at (Fragment::late) reads all of it that is written, and what it names.
+      std::vector<UseTemplate> late;
+      if (work.fragment->late && has_dispatch(pt) && pt.kind != gpu::PassKind::BuildStructures && late_at.insert(w).second) {
+        const std::uint32_t at = pt.kind == gpu::PassKind::Render || (pt.kind == gpu::PassKind::Native && native_render(pt)) ? gpu::kStageFragment : gpu::kStageCompute;
+        for (std::uint32_t s = 0; s < work.fragment->slots.size(); ++s)
+          if (written_late(*work.fragment, s)) late.push_back({SlotRef::own(s), gpu::Access::Read, at});
+        for (const SlotRef& r : *work.fragment->late) late.push_back({r, gpu::Access::Read, at});
+      }
+      for (std::size_t ui = 0; ui < pt.uses.size() + late.size(); ++ui) {
+        const UseTemplate& ut = ui < pt.uses.size() ? pt.uses[ui] : late[ui - pt.uses.size()];
         std::vector<std::uint32_t> at_uses;
         gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
         if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
@@ -3012,7 +3030,7 @@ class Build {
           }
           at_uses.push_back(at);
         }
-        pd.site.uses.push_back(std::move(at_uses));
+        (ui < pt.uses.size() ? pd.site.uses : pd.site.late).push_back(std::move(at_uses));
       }
       prog.push_back(std::move(pd));
       work_of_pass.push_back(w);
@@ -4825,7 +4843,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   }
   for (std::uint32_t w : u.works) {
     const Work& work = inst.works[w];
-    if (!work.fragment->cpu || !work.exec->cpu) continue;
+    if (!work.fragment->cpu || work.fragment->late || !work.exec->cpu) continue;
     if (u.continues && !fresh.contains(w)) continue;  // every region it fills is already written on the frame
     std::vector<std::span<std::byte>> stream(work.fragment->slots.size());
     for (std::uint32_t t = 0; t < stream.size(); ++t)
@@ -5106,6 +5124,24 @@ RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::
           site.region,    site.chunk,     site.needed,     site.row,    work.fragment};
 }
 
+/// The CPU work of a work that asked for it as this pass opens (Fragment::late): `site.late` holds the pass's uses of its
+/// Stream slots, in their order, then of the textures it names. Of a stopped recording nothing.
+void run_late(const Work& work, const PassSite& site, const gpu::PassEncoder& encoder) {
+  const Fragment& f = *work.fragment;
+  std::vector<std::span<std::byte>> stream(f.slots.size());
+  std::vector<std::uint64_t> handles;
+  std::size_t at = 0;
+  for (std::uint32_t s = 0; s < f.slots.size(); ++s) {
+    if (!written_late(f, s)) continue;
+    const std::vector<std::uint32_t>& uses = site.late[at++];
+    if (uses.empty()) continue;
+    stream[s] = encoder.stream(uses[0]);
+    if (stream[s].size() < work.sizes.slots[s]) return;
+  }
+  for (; at < site.late.size(); ++at) handles.push_back(site.late[at].empty() ? 0 : encoder.handle(site.late[at][0]));
+  if (work.exec->cpu) work.exec->cpu({work.nodes, work.sizes, stream, work.frame, work.width, work.height, handles});
+}
+
 /// Adds the stand-ins among `pipelines` that the pass uses to `seen`. Returns what its callback was refused, or that it threw.
 std::string see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
                      const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
@@ -5225,7 +5261,14 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       }
       RecordContext rc = context_of(u, p, work, pipelines, counting ? static_cast<gpu::List&>(*counting) : handed, device, &rec);
       if (checked) checked->reach = &rc.recording, checked->context = &rc;
+      const LateWork late{[&](const gpu::PassEncoder& encoder) { run_late(work, site, encoder); }};
+      if (!site.late.empty()) rc.late = &late;
       work.exec->record(rc);
+      if (rc.late && !late.opened && rc.refusal().empty()) {
+        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return fail(pass_name(u, p) + ": the work's CPU work waits for this pass to be opened (Fragment::late), and its record "
+                                      "callback opens it by another call than RecordContext::open");
+      }
       if (!rc.refusal().empty()) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": " + rc.refusal());

@@ -574,6 +574,7 @@ struct PassSite {
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+  std::vector<std::vector<std::uint32_t>> late;  // likewise what the lowering added for late CPU work (Fragment::late)
   std::uint32_t row = 0;  // a pass with a table (PassTemplate::table): its row of the slot, in program order
   /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
   /// of rows.

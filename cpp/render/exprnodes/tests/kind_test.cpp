@@ -48,7 +48,7 @@ TEST(ExprKind, TheFormIsOneByteComponentOfFourByteRecordsRegisteredOnce) {
   ASSERT_EQ(f->components.size(), 1u);
   EXPECT_EQ(f->components[0].kind, gpu::SlotKind::Bytes);
   EXPECT_EQ(f->components[0].record_bytes, 4u);
-  EXPECT_TRUE(bytes_only(*f));
+  EXPECT_TRUE(read_whole(*f));
   EXPECT_NO_THROW(ensure_streams_form(r));
   Registry other;
   Component c = f->components[0];
