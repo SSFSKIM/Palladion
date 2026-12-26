@@ -470,6 +470,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   };
+  // The world's layers come first: what they leave, the flat ones may take.
+  const std::uint64_t most = coverage2d::most_layer_bytes(store_->shared_limit());
   coverage2d::FrameReads kept;  // null: no step reads any
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
@@ -486,11 +488,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::optional<graph::Params> drawn;
   try {
     if (layers_only || !description->world.empty()) {
-      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
+      world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_, most);
       in_world = world2d::world_inputs(*world.world);
     }
     if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
-                                                 coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
+                                                 most - std::min(most, world.bytes), alone && !preset.group(coverage2d::kPartsKind).empty());
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.
     const graph::Views views = graph::views_of(*description, roots);

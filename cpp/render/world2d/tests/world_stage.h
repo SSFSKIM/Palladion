@@ -63,7 +63,7 @@ inline void register_capture(graph::Registry& r) {
   Implementation i;
   i.kind = output_kind_id(OutputKind::Rgba8), i.id = "check.world2d.capture";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.world2d.picture", "", {{regions::kPicture, regions::kPackagePicture}}};
+  i.forms = {"check.world2d.picture", "", {regions::picture_forms()}};
   i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
     Fragment f;
     PassTemplate p;
@@ -174,14 +174,14 @@ class Stage {
       const auto in = graph::instantiate(ic);
       must(in.instance.has_value(), in.error);
       std::uint64_t room = 0;
-      Picture out = run(*in.instance, ic, width, height, room, apart);
+      Picture out;
+      times.clear(), whole = 0;
+      for (std::uint32_t u = 0; u < in.instance->units.size() && !room; ++u) run(*in.instance, u, ic, width, height, room, apart, out);
       if (!room) return out;
       must(turn < 4, "a kept picture finds no room");
       static_cast<graph::LocalResolver*>(ic.resolver)->forget();
-      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) {
-        auto& has = demands[{coverage2d::kLayerKind, member, "words", preset->key}];
-        has = std::max(has, room);
-      }
+      for (const graph::CapacityId& c : in.instance->capacities)
+        if (c.kind == coverage2d::kLayerKind) demands[c] = std::max(demands[c], room);
     }
   }
 
@@ -221,18 +221,17 @@ class Stage {
     return out;
   }
 
-  Picture run(const graph::Instance& in, const graph::InstanceContext& ic, int width, int height, std::uint64_t& room, bool apart) {
-    if (in.units.size() != 1) throw std::runtime_error("a frame in " + std::to_string(in.units.size()) + " units");
-    const graph::Unit& u = in.units[0];
+  /// One of the frame's units, in their order: where it makes more parts than a verdict has room for, each has its own.
+  void run(const graph::Instance& in, std::uint32_t unit, const graph::InstanceContext& ic, int width, int height, std::uint64_t& room, bool apart, Picture& out) {
+    const graph::Unit& u = in.units[unit];
     std::string error;
     auto a = device->admit(device->frameBudget(), u.reservation);
     if (!a.frame) throw std::runtime_error("not admitted: " + a.what);
     const std::shared_ptr<gpu::Frame> frame = a.frame;
-    if (!graph::prepare(in, 0, *frame, ic, &error)) throw std::runtime_error(error);
+    if (!graph::prepare(in, unit, *frame, ic, &error)) throw std::runtime_error(error);
     auto recording = device->record(frame, u.graph, u.bindings, u.labels);
     if (recording->state() != gpu::RecordingState::Recording) throw std::runtime_error("refused: " + recording->refusal());
-    if (!graph::record(in, 0, *recording, *device, ic, &error)) throw std::runtime_error(error);
-    Picture out;
+    if (!graph::record(in, unit, *recording, *device, ic, &error)) throw std::runtime_error(error);
     out.width = width, out.height = height;
     std::vector<std::uint8_t> taken(u.graph.slots.size(), 0);
     recording->onSegment([&, raw = recording.get()](gpu::SegmentEvent&) {
@@ -259,10 +258,9 @@ class Stage {
       if (!last) throw std::runtime_error("submit refused: " + recording->refusal());
     }
     const gpu::Completion done = device->wait(last);
-    whole = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count();
+    whole += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count();
     if (done.outcome != gpu::Outcome::Completed) throw std::runtime_error("not completed: " + done.what);
     if (apart) {
-      times.clear();
       for (std::uint32_t q = 0, open = UINT32_MAX; q < u.passes.size(); ++q) {
         if (u.passes[q].kind != graph::PassSite::Kind::Timestamp) continue;
         if (open == UINT32_MAX) {
@@ -274,6 +272,8 @@ class Stage {
         open = UINT32_MAX;
       }
     }
+    frame->release();
+    if (out.raw.empty()) return;
     bool floats = false;
     for (const auto& name : u.labels.passes) floats = floats || name.find("capture.floats") != std::string::npos;
     const std::size_t n = std::size_t(width) * std::size_t(height) * 4;
@@ -284,10 +284,8 @@ class Stage {
       std::memcpy(halves.data(), out.raw.data(), 2 * n), out.raw.resize(2 * n);
       for (std::size_t i = 0; i < n; ++i) out.at[i] = half_float(halves[i]);
     }
-    frame->release();
     recording.reset();
     device->wait(device->mark());
-    return out;
   }
 };
 

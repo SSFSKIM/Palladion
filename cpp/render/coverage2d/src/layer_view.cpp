@@ -74,8 +74,9 @@ CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::ar
 }
 
 namespace {
-// What the values at 0, 1 and 2 count at x.
-std::array<float, 3> parabola(float x) { return {(.5f * (x - 1.f)) * (x - 2.f), x * (2.f - x), (.5f * x) * (x - 1.f)}; }
+constexpr int32_t kFit[3][LAYER_PITCH] = {{LAYER_FIT_0}, {LAYER_FIT_8}, {LAYER_FIT_16}};
+// What the values at 0, 8 and 16 count at cell x, of 128.
+constexpr std::array<int32_t, 3> parabola(int32_t x) { return {(x - 8) * (x - 16), 2 * x * (16 - x), x * (x - 8)}; }
 }  // namespace
 
 // As the front passes leave them, whose overlay holds halves: a cell is 65535 times a half.
@@ -116,32 +117,57 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
     if (most == std::array<uint16_t, 4>{}) continue;
     std::array<uint16_t, 4> span;
     for (size_t i = 0; i < 4; ++i) span[i] = uint16_t(most[i] - least[i]);
+    // In whole numbers, as the pack pass: from the least, a row's three, then the nine; and back, to an eighth, then all.
+    std::array<std::array<int32_t, 4>, 9> nine;
     const auto smooth = [&] {
-      for (int y = -B; y < T + B; ++y)
+      constexpr int32_t kHalf = 1 << (LAYER_FIT_BITS - 1);
+      for (size_t i = 0; i < 4; ++i) {
+        int32_t rows[P][3], of[3][3];
+        for (int y = 0; y < P; ++y)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int x = 0; x < P; ++x) sum += kFit[a][x] * int32_t(own[size_t(y) * P + size_t(x)][i] - least[i]);
+            rows[y][a] = (sum + kHalf) >> LAYER_FIT_BITS;
+          }
+        for (int b = 0; b < 3; ++b)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int y = 0; y < P; ++y) sum += kFit[b][y] * rows[y][a];
+            nine[size_t(3 * b + a)][i] = std::clamp((sum + kHalf) >> LAYER_FIT_BITS, -int32_t(least[i]), 0xffff - int32_t(least[i]));
+            of[b][a] = nine[size_t(3 * b + a)][i];
+          }
         for (int x = -B; x < T + B; ++x) {
-          const auto wx = parabola(float(x) / 8.f), wy = parabola(float(y) / 8.f);
-          for (size_t i = 0; i < 4; ++i) {
-            float v = 0;
-            for (size_t b = 0; b < 3; ++b)
-              for (size_t a = 0; a < 3; ++a) v += (wx[a] * wy[b]) * float(inside(8 * int(a), 8 * int(b))[i]);
-            if (std::fabs(v - float(inside(x, y)[i])) > float(LAYER_CURVE)) return false;
+          const auto wx = parabola(x);
+          int32_t at_x[3];
+          for (int b = 0; b < 3; ++b) at_x[b] = (wx[0] * of[b][0] + wx[1] * of[b][1] + wx[2] * of[b][2] + 4) >> 3;
+          for (int y = -B; y < T + B; ++y) {
+            const auto wy = parabola(y);
+            const int32_t v = wy[0] * at_x[0] + wy[1] * at_x[1] + wy[2] * at_x[2] - (int32_t(inside(x, y)[i] - least[i]) << 11);
+            if (std::abs(v) > LAYER_CURVE << 11) return false;
           }
         }
+      }
       return true;
     };
     const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_FULL;
     out[t] = kind | (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
     if (kind == LAYER_ONE) put(inside(8, 8));
     else if (kind == LAYER_EIGHTH) {
-      for (int k = 0; k < 9; ++k) put(inside(8 * (k % 3), 8 * (k / 3)));
+      for (const auto& n : nine) {
+        std::array<uint16_t, 4> c;
+        for (size_t i = 0; i < 4; ++i) c[i] = uint16_t(n[i] + least[i]);
+        put(c);
+      }
     } else {
+      for (size_t i = 0; i < 4; ++i) {  // from a whole 255th on, and a whole number of steps to each, so that 8-bit colours stay themselves
+        least[i] = uint16_t(least[i] - least[i] % 257u);
+        const uint32_t steps = 65535u / std::max(uint32_t(most[i]) - least[i], 1u);
+        span[i] = uint16_t((65535u + steps / 2) / steps);
+      }
       put(least), put(span);
       for (const auto& c : own) {
         uint32_t w = 0;
-        for (size_t i = 0; i < 4; ++i) {
-          const uint32_t of = std::max<uint16_t>(span[i], 1);
-          w |= (uint32_t(c[i] - least[i]) * 510 + of) / (2 * of) << (8 * i);
-        }
+        for (size_t i = 0; i < 4; ++i) w |= (uint32_t(c[i] - least[i]) * 510 + span[i]) / (2u * span[i]) << (8 * i);
         out.push_back(w);
       }
     }

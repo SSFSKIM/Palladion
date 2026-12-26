@@ -20,7 +20,6 @@ using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
-constexpr std::uint64_t kMostCopyBytes = std::uint64_t{1} << 30;
 /// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
 /// at whose dark side a little light is many codes.
 double cell_of(double disc) { return std::min(std::sqrt((.25 * disc * disc + 4. / 3) / (20. / 3)), std::max(1., disc / 18)); }
@@ -579,7 +578,7 @@ std::vector<double> coarser(std::span<const Blurred> layers, std::uint64_t most)
 
 std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh,
-                                              coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft) {
+                                              coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft, std::uint64_t most_copies) {
   const bool leans = has_planes(frame);
   if (frame.world.empty() && !leans) return nullptr;
   if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
@@ -608,23 +607,24 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     seen.emplace_back().layer = &l;
     seen.back().plane = std::uint32_t(at - all.begin());
   }
-  // A frame's copies take about a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures:
-  // counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
-  std::vector<Blurred> blurred;
+  // The copies are counted by what the frame sees of them and not by whole parts, so that a pan alone doesn't change their
+  // cells. It can change their share, by a fifth (read_world).
+  std::array<std::vector<Blurred>, 2> blurred;  // of pictures drawn for the frame (and an empty one for each plane), and of kept ones
   for (const Sight& at : seen) {
     if (at.plane) {
-      blurred.push_back({});
+      blurred[at.own != nullptr].push_back({});
       continue;
     }
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
     const auto side = [&](std::size_t i) { return std::max(0., std::min(own[i + 2], at.looks[i + 2]) - std::max(own[i], at.looks[i])); };
-    blurred.push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
+    blurred[at.own != nullptr].push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
   }
-  const std::vector<double> coarse = coarser(blurred, kMostCopyBytes);
+  const std::array coarse{coarser(blurred[0], std::uint64_t{1} << 30), coarser(blurred[1], most_copies)};
+  std::array<std::size_t, 2> next{};
   std::vector<std::uint32_t> of;  // by record, its place in the frame's world
-  for (std::size_t i = 0; i < seen.size(); ++i) {
-    make.layer(seen[i], coarse[i]);
-    if (make.records.size() > of.size()) of.push_back(std::uint32_t(seen[i].layer - frame.world.data()));
+  for (const Sight& at : seen) {
+    make.layer(at, coarse[at.own != nullptr][next[at.own != nullptr]++]);
+    if (make.records.size() > of.size()) of.push_back(std::uint32_t(at.layer - frame.world.data()));
   }
   out->layers = std::uint32_t(make.records.size());
   if (!make.pictures.empty()) {
