@@ -129,12 +129,12 @@ class Scene:
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. A scene with surfaces and no `Light` gets a set
+        Manim's fixed lines for every plane. A scene with surfaces and no lamp gets a set
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own.
+        round that is part of that set, and that a scene lit by `P.Lamp`s alone gets beside them. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
         `scene.sky`, there throughout and no part of `scene.mobjects`."""
         _refuse_words(gone)
@@ -936,7 +936,7 @@ class Scene:
         `P.Source`, or a list of them. `model`: what computed it, `valid_for` the range in which that is good and `outside`
         where this film leaves that range. `value` and its `unit`; `checked`, the check that was made and its figure.
         `changed`: what the film alters on purpose, and by how much, one or a list. `about` is what shows it: something of
-        the scene, a list, or `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
+        the scene, a list, or a column of rows or of a field, `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
         two claims about it.
 
         The storyboard lists the claims, a measured or a computed one without a source or a model first. Nothing drawn

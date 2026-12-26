@@ -126,7 +126,7 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
@@ -1362,7 +1362,7 @@ table TableSamples {
 /// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 /// Several users may name one, and each says what the columns are to it.
 ///
-/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 /// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 /// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 table Table {
@@ -1371,7 +1371,6 @@ table Table {
   columns:[Column] (id: 2);
   samples:[TableSamples] (id: 3); // with a Sampled column one at least
   sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
-  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
 }
 
 /// One axis of a SampledField's grid: sample i lies at first + i * step, i from 0 to count - 1. Past its ends Pad keeps the

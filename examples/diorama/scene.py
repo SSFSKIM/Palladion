@@ -19,10 +19,10 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "python"), str(Path(__
 
 import island as I  # noqa: E402
 import palladion  # noqa: E402
-from palladion import Dot, Mobject, Scene, Text, Wait  # noqa: E402
-from palladion.core import Group, Light, ParametricCurve  # noqa: E402
+from palladion import Dot, Lamp, Mobject, Scene, Text, Wait  # noqa: E402
+from palladion.core import Group, ParametricCurve  # noqa: E402
 from palladion.expr import cos, mod, sin, time  # noqa: E402
-from solid import (TAU, Orbit, ball, box, facing, join, lathe, lattice, linear, moved, polygons, rounded_union, solid, stretched,  # noqa: E402
+from solid import (TAU, Orbit, ball, box, join, lathe, lattice, linear, moved, polygons, rounded_union, solid, stretched,  # noqa: E402
                    tube, turn_z)
 
 LENGTH = 10.0
@@ -32,11 +32,8 @@ rng = np.random.default_rng(7)
 scene = Scene(fps=60, background="#f3b79a")
 view = Orbit(eye=(10.6, -13.6, 8.6), look=(0.46, -0.02, 0.22), fov_degrees=34.5, azimuth=0.022 * t)
 
-# ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun", casts_shadows=True)  # low and warm, with long shadows
-sun.rotation = facing((-0.80, 0.22, 0.52))
-sun.color, sun.illuminance = (1.0, 0.76, 0.50), 7.8
-fill = Light(kind="fill", key="fill")  # what the island and the table send back: its colour and strength follow from theirs and the sun's
+# ---------------------------------------------------------------- the one lamp: what the island and the table send back follows from it
+sun = Lamp(direction=(-0.80, 0.22, 0.52), illuminance=7.8, color="#ffe2bc", key="sun")  # low and warm, with long shadows
 eye = view.camera()
 eye.exposure = -0.643
 
@@ -327,7 +324,7 @@ for text, at, start, to in (("rain and snow", (-5.35, 1.55, 0), (-4.25, 1.55), (
 
 still = [solid(join(*shapes), key=paint, **PAINT[paint]) for paint, shapes in parts.items()]
 still += [solid(shape, key=key, **PAINT[paint]) for key, paint, shape in (("sea", "water", sea), ("lake", "water", lake), ("river", "river", river), ("fall", "fall", fall))]
-scene.add(*(Mobject(n) for n in (*still, *rotors, boat, *sky, rain, eye, sun, fill)), *words)
+scene.add(*(Mobject(n) for n in (*still, *rotors, boat, *sky, rain, eye)), sun, *words)
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

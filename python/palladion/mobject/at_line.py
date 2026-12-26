@@ -248,6 +248,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     kwargs = kwargs or {}
     if (own := getattr(handle, "_line_item", None)) is not None:
         return own(name, args, kwargs)
+    if name in getattr(handle, "_LIVE_WORDS", ()):  # an object given to it is followed, as before the first play
+        args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
             return _followed(handle, name, args, kwargs, setter)
@@ -425,6 +427,12 @@ def _follow_something(args) -> bool:
     from .animate import _LiveView
 
     return any(isinstance(a, _LiveView) for a in args) or _reads_live(expressions(list(args), []))
+
+
+def _live(v):
+    from .handle import Mobject
+
+    return v.live if isinstance(v, Mobject) and not v._VALUE else v
 
 
 def _as_it_is(h, given):

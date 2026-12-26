@@ -7754,7 +7754,7 @@ def TableSamplesEnd(builder):
 # draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
 # Several users may name one, and each says what the columns are to it.
 #
-# At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+# At s seconds along the samples, the node's SampleTime, to the nearest flick, k is the last at or before s; before the first it is the first and
 # after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
 # column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
 class Table(object):
@@ -7851,18 +7851,8 @@ class Table(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Table
-    def SampleTime(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
-        if o != 0:
-            x = self._tab.Indirect(o + self._tab.Pos)
-            obj = ExprRef()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
 def TableStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(5)
 
 def TableAddRows(builder, rows):
     builder.PrependUint32Slot(0, rows, 0)
@@ -7884,9 +7874,6 @@ def TableStartSamplesVector(builder, numElems):
 
 def TableAddSampleStep(builder, sampleStep):
     builder.PrependInt64Slot(4, sampleStep, 0)
-
-def TableAddSampleTime(builder, sampleTime):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(sampleTime), 0)
 
 def TableEnd(builder):
     return builder.EndObject()

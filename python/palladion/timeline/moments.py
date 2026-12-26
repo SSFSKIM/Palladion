@@ -1,6 +1,6 @@
 """A value a moment ago (`expr.ago`), the time since a point of the timeline
-(`expr.time(since=...)`) and the time at which a layer is drawn that keeps its own
-(`expr.DRAWN`), written out in the engine's own operations.
+(`expr.time(since=...)`), the time at which a layer is drawn that keeps its own
+(`expr.DRAWN`) and a value through stops at moments of the script (`through_stops`), written out in the engine's own operations.
 
 An engine expression reads the state of its own instant alone. What a property was at
 another instant is known all the same once the timeline is solved: each of its clips says
@@ -31,6 +31,7 @@ from dataclasses import dataclass, replace
 from palladion import expr as X
 from palladion.core import LINEAR, PLACING
 from palladion.core import nodes as N
+from palladion.core.tables import Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir.diagnostics import DiagnosticError
@@ -87,7 +88,7 @@ class _When:
 
 
 def settle(compiler) -> None:
-    """Writes out every `ago`, `time(since=...)` and time of a layer's own that the scene's nodes and clips hold."""
+    """Writes out every `ago`, `time(since=...)`, time of a layer's own and list of stops that the scene's nodes and clips hold."""
     if not X.moments_made:
         return
     moments = _Moments(compiler)
@@ -104,6 +105,9 @@ def settle(compiler) -> None:
             if (w := moments.settled(v)) is not v:
                 setattr(node, name, w)
         moments.reader = node
+        if isinstance(node, Table):  # an `ago` in a formula of a row stays, and the writer refuses it: what a row was is not known here
+            node.columns = tuple(c if not c.formula else replace(c, formula=tuple(
+                e if X.holds(e, X.AT, X.DRAWN) else moments.settled(e) for e in c.formula)) for c in node.columns)
         for clip in node.clips():
             fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
             new = moments.settled(fields, clip)
@@ -142,7 +146,7 @@ class _Moments:
         new = {}
         for e in expressions(v, []):
             if id(e) not in self.plain and id(e) not in new:
-                if X.holds(e, X.DRAWN, X.AT, X.SINCE):
+                if X.holds(e, *X.MOMENTS):
                     new[id(e)] = self.at(e, None, clip=clip)
                 else:
                     self.plain[id(e)] = e
@@ -172,6 +176,9 @@ class _Moments:
                 done[id(x)] = X.lift(self._drawn(x, self.at(x.args[0], when, params, clip)))
             elif x.op == X.SINCE:
                 done[id(x)] = X.lift(self.at(x.args[0], when, params, clip) - self._seconds_of(x.owner))
+            elif x.op == X.STOPS:
+                clock, *values = (self.at(a, when, params, clip) for a in x.args)
+                done[id(x)] = X.lift(x.owner.written(clock, values, self._seconds_of))
             elif not x.args:
                 done[id(x)] = X.lift(self._leaf(x, when, params, clip))
             elif not ready:

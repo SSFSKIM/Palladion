@@ -13,7 +13,7 @@ from palladion import expr as X
 from palladion.expr import Expr, Op, Type, lift
 from palladion.ir import schema_fb as fb
 
-from .nodes import Node
+from .nodes import Node, Prop, Tracker
 
 KINDS = {"number": fb.ColumnKind.Number, "place": fb.ColumnKind.Place, "turn": fb.ColumnKind.Turn, "color": fb.ColumnKind.Color,
          "light": fb.ColumnKind.Light, "whole": fb.ColumnKind.Whole}
@@ -88,22 +88,25 @@ def _rows(values, what: str) -> np.ndarray:
     return a
 
 
-class Table(Node):
+class Table(Tracker):
     """`rows` rows, all that there ever are. `numbers`: the author's own number of each. `step`: flicks from one sample to the
-    next. `along`: seconds along the samples, an expression; None, the scene's time."""
+    next. `time`: seconds along the samples, a number or an expression; None, the scene's time. It is the node's `value`, as a
+    tracker's, which may be animated and read."""
 
     KIND = fb.NodeKind.Table
     READS = True
+    value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
 
-    def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
+    def __init__(self, rows: int, *, numbers=None, step: int = 0, time=None, **kw):
         global made
         made = True
         super().__init__(**kw)
         self.rows, self.step = int(rows), int(step)
         self.numbers = None if numbers is None else _rows(numbers, "a table's numbers")
-        self.along: Expr | None = None if along is None else lift(along)
         self.columns: tuple[Column, ...] = ()
         self.samples: tuple[Samples, ...] = ()
+        if step:
+            self.value = X.time() if time is None else time
 
     def constant(self, name: str, values, kind: str = "number") -> Column:
         """A column that never changes: an array with a row each."""
@@ -118,7 +121,7 @@ class Table(Node):
 
     def formula(self, name: str, value, kind: str = "number") -> Column:
         """A column worked out at each instant: an expression, or one a component, of `row()`, `number()`, time, what other
-        nodes are, and columns (`read`)."""
+        nodes are, and columns (`cell`)."""
         exprs = tuple(lift(v) for v in (value if isinstance(value, (tuple, list, np.ndarray)) else (value,)))
         return self._with(Column(name, kind, len(exprs), formula=exprs))
 
@@ -157,7 +160,7 @@ class Table(Node):
         """In a formula: the author's number of the row."""
         return X.param(1)
 
-    def read(self, name: str | int, component: int = 0, *, row=None) -> Expr:
+    def cell(self, name: str | int, component: int = 0, *, row=None) -> Expr:
         """A value of the table: of the row that is worked out, in a formula of this table, or of the row nearest to `row`. In
         place of a column's name, ROW is the row itself and NUMBER the author's number of it."""
         if isinstance(name, int):
@@ -170,45 +173,40 @@ class Table(Node):
         return Expr(Op.Column, Type.F64, () if row is None else (X.lift(row),), 0.0, 0, target)
 
     def expressions(self) -> list[Expr]:
-        """Every expression of the table."""
-        return [*([] if self.along is None else [self.along]), *(e for c in self.columns if c.formula for e in c.formula)]
+        """Every expression of its columns."""
+        return [e for c in self.columns if c.formula for e in c.formula]
+
+    def with_formulas(self, formulas) -> tuple[Column, ...]:
+        """Its columns with these formulas, one a column, None where it has none."""
+        return tuple(c if f is c.formula else replace(c, formula=f) for c, f in zip(self.columns, formulas, strict=True))
+
+    def taken_over(self, first: Table, column: int) -> int:
+        """Where this copy of `first` has that column of it. One that came to `first` since (`SampledField.sums`: a play keeps a
+        table as it was then, and a copy is made of that) it takes over, with its numbers."""
+        if column >= len(first.columns):  # of a table without any: the row itself
+            return column
+        c = first.columns[column]
+        if all(x.name != c.name for x in self.columns):
+            self.columns = (*self.columns, c)
+            self.samples = tuple(replace(x, values={**x.values, c.name: y.values[c.name]}) if c.name in y.values else x
+                                 for x, y in zip(self.samples, first.samples, strict=True))
+        return next(i for i, x in enumerate(self.columns) if x.name == c.name)
 
     def copied(self, made: Mapping[int, Node]) -> None:
         """Of a copy: what its formulas read of a table that was copied with it (`made`, by the id of what it is a copy of) is
         of that table's copy."""
-        done: dict[int, Expr] = {}
+        def moved(f):
+            new = f and of_copies(f, made)
+            return f if not f or all(a is b for a, b in zip(new, f, strict=True)) else new
 
-        def told(root: Expr) -> Expr:
-            stack = [(root, False)]
-            while stack:
-                e, ready = stack.pop()
-                if id(e) in done:
-                    continue
-                if not ready:
-                    stack.append((e, True))
-                    stack.extend((a, False) for a in e.args)
-                    continue
-                args, owner = tuple(done[id(a)] for a in e.args), e.owner
-                if e.op == Op.Column and (new := made.get(id(owner.table))) is not None:
-                    owner = replace(owner, table=new)
-                same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
-                done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
-            return done[id(root)]
-
-        self.along = None if self.along is None else told(self.along)
-
-        def moved(c: Column) -> Column:
-            formula = c.formula and tuple(told(e) for e in c.formula)
-            return replace(c, formula=formula) if formula and any(a is not b for a, b in zip(formula, c.formula, strict=True)) else c
-
-        self.columns = tuple(moved(c) for c in self.columns)
+        self.columns = self.with_formulas([moved(c.formula) for c in self.columns])
 
 
 class Copies(Node):
     """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,
     `shown` and `which`: the names of the table's columns that say where a copy stands, how it is turned, how large it is,
     whether it is there and which child it is; None, no column does. A surface below it may have a base_color, metalness,
-    roughness and emission of the copy's row (`table.read(name)`)."""
+    roughness and emission of the copy's row (`table.cell(name)`)."""
 
     KIND = fb.NodeKind.Copies
     NAMES = ("table",)
@@ -221,17 +219,58 @@ class Copies(Node):
         self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
 
 
+def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
+    """`exprs` with every read of a table, a field or a scale that was copied (`made`, by the id of what each is a copy of) of its copy."""
+    done: dict[int, Expr] = {}
+    stack = [(e, False) for e in exprs]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in e.args)
+            continue
+        args, owner = tuple(done[id(a)] for a in e.args), e.owner
+        if e.op in (Op.Column, Op.Field, Op.ScaleColor) and (new := made.get(id(owner.table))) is not None:
+            owner = replace(owner, table=new, column=owner.column if e.op == Op.ScaleColor else new.taken_over(owner.table, owner.column))
+        same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
+        done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
+    return tuple(done[id(e)] for e in exprs)
+
+
+def may_read(e: Expr) -> bool:
+    """Whether a table's or a field's leaf may stand at `e` or under it. A read of a field that stands still has no time in it,
+    and where a loop goes through its places, nothing that tells."""
+    return e.has_time or made and bool(e.args)
+
+
 def tables_in(exprs) -> list[Table]:
-    """The tables of the distinct Column leaves under `exprs`, and the scales whose colours are read there."""
+    """The tables and the fields that the distinct leaves under `exprs` read, and the scales whose colours are read there."""
     seen, stack, out = set(), list(exprs), []
     while stack:
         e = stack.pop()
-        if id(e) not in seen and e.has_time:
+        if id(e) not in seen and may_read(e):
             seen.add(id(e))
-            if e.op in (Op.Column, Op.ScaleColor):
+            if e.op in (Op.Column, Op.Field, Op.ScaleColor):
                 out.append(e.owner.table)
             stack.extend(e.args)
     return out
+
+
+def worked_out(exprs, tables=()) -> tuple[list[Table], list[Expr]]:
+    """What `exprs`, or copies by `tables`, have rows of: the tables, and the formulas of their columns, which are worked out
+    where they are read, at the reader's time."""
+    met: dict[int, Table] = {}
+    formulas: list[Expr] = []
+    todo = [*tables, *tables_in(exprs)]
+    while todo:
+        t = todo.pop()
+        if id(t) not in met:
+            met[id(t)] = t
+            formulas += (own := t.expressions())
+            todo += tables_in(own)
+    return list(met.values()), formulas
 
 
 def _write_copies(emitter, n: Copies) -> tuple[int, int]:
@@ -298,16 +337,28 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
     return columns, samples
 
 
+def refuse_drawn(n: Table, what: str) -> None:
+    """Refuses a table or a field (`what` it is, and what to move in its place) that is moved, turned or faded as an object that
+    draws: nothing of it would be seen, without a word."""
+    from palladion.core.scene import SceneInvalid
+
+    clip = next((c for c in n._clips if c.prop is not Table.value), None)
+    stated = next((name for name in n.stated_properties() if name not in ("value", "visible")), None)
+    if clip is not None or stated is not None:
+        raise SceneInvalid(f"{n.type_name} has no {clip.prop.name if clip is not None else stated}: {what}",
+                           clip.site if clip is not None else n.site)
+
+
 def write(emitter, n: Table | Copies) -> tuple[int, int]:
     """The kind of a Table or of a Copies, by the scene's emitter."""
     if isinstance(n, Copies):
         return _write_copies(emitter, n)
+    refuse_drawn(n, "rows draw nothing by themselves. What stands by them, `P.Copies(thing, rows)`, is what moves and fades as one")
     b = emitter.b
     columns, samples = columns_and_samples(emitter, n)
     columns = emitter.vector(fb.TableStartColumnsVector, columns)
     samples = emitter.vector(fb.TableStartSamplesVector, samples)
     numbers = None if n.numbers is None else _row_list(emitter, n.numbers)
-    along = None if n.along is None else emitter.expr_ref((n.along,))
     fb.TableStart(b)
     fb.TableAddRows(b, n.rows)
     if numbers is not None:
@@ -315,6 +366,4 @@ def write(emitter, n: Table | Copies) -> tuple[int, int]:
     fb.TableAddColumns(b, columns)
     fb.TableAddSamples(b, samples)
     fb.TableAddSampleStep(b, n.step)
-    if along is not None:
-        fb.TableAddSampleTime(b, along)
     return n.KIND, fb.TableEnd(b)

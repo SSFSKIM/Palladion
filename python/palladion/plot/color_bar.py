@@ -103,7 +103,6 @@ class _ByRatio:
                 if low * (1 - 1e-9) <= v <= high * (1 + 1e-9):
                     k = next(k for k, of in enumerate(_BY_RATIO) if m in of)
                     self.of[self.sign * v] = (next((n for n in every if e % n == 0), 1) if m == 1 else 1, k)
-
         self.gaps = {(1, k): min(self._gaps(of, low, high), default=1.) for k, of in enumerate(_BY_RATIO)}
 
     @staticmethod

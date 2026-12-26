@@ -115,7 +115,7 @@ def _distance(value, what: str):
 def _drawing(h, method: str) -> None:
     from .style import drawn, is_solid
 
-    solid = next((m for m in drawn(h) if is_solid(m) or m.node.embedding in (
+    solid = next((m for m in drawn(h) if is_solid(m) or m.node.in_space or m.node.embedding in (
         Node.EMBEDDINGS["planar_in_world"], Node.EMBEDDINGS["curve_3d"])), None)
     if solid is not None:
         raise NotImplementedError(f"{method}(...): {solid!r} is a thing of the 3D world and stands there by its place: move it, "
