@@ -350,9 +350,8 @@ Light glow_gridded(U width, U height, const std::vector<U>& records, double bloo
     for (int gx = 0; gx < glow.width; ++gx) {
       const double x = gx - kPad + 0.5, y = gy - kPad + 0.5;
       std::array<double, 5> in;
-      const double sigma[5] = {kBloomWidths[0].width, kBloomWidths[1].width, kBloomWidths[2].width, kHalationWidths[0].width, kHalationWidths[1].width};
       for (std::size_t i = 0; i < 5; ++i) {
-        const double s = std::sqrt(std::max(sigma[i] * sigma[i] * tall * tall / (cell * cell) - 5.0 / 12, 0.05));
+        const double s = 1 / (design.across[i][0] * std::sqrt(2.0));
         in[i] = std::max(inside(x, extent[0], s) * inside(y, extent[1], s), 1e-3);
       }
       const Glowing a = n.read(gx, gy), b = up(m, x / 4, y / 4), c = up(w, x / 16, y / 16);
