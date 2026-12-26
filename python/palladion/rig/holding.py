@@ -173,7 +173,8 @@ class Held:
         self.meant: dict = {}
         self.asked: set = set()  # by which twins of the hand that has it its place is being asked
         self.bare = False  # while its own place is asked, whatever hand has it
-        self.size = _half(thing)
+        self.box = _box(thing)
+        self.size = .5 * math.hypot(*self.box) if self.box else 0.0
         self.values: dict = {}  # (a hand's number, which, i): a tracker
         self.kept = {(k, i): ValueTracker(v) for k, vs in ((WHO, (0.0,)), (HAD, (0.0,)), (IN, _LIES), (AT, _LIES), (SEEN, _LIES), (OFF, (0.0,) * 3)) for i, v in enumerate(vs)}
         self._stepped = Stepped(self._kept, hold=True)
@@ -609,12 +610,12 @@ class Hands:
         return {c: Steps(rows) for c, rows in steps.items()}
 
 
-def _half(thing) -> float:
-    """Half of a thing from corner to corner in the picture, as large as it is at this line of the script; 0 where that isn't known."""
+def _box(thing) -> tuple | None:
+    """How wide and how high a thing is in the picture, as it is at this line of the script; None where that isn't known."""
     try:
-        return .5 * math.hypot(*(float(v) for v in now([thing.get_width(), thing.get_height()], "a size")))
+        return tuple(float(v) for v in now([thing.get_width(), thing.get_height()], "a size"))
     except (TypeError, ValueError, NotImplementedError):
-        return 0.0
+        return None
 
 
 def held(thing) -> Held | None:

@@ -66,7 +66,7 @@ def _kept(what: str, by: tuple, make):
 def _text() -> str:
     """The text that this package, the words' tables and the schema are."""
     here = Path(__file__).parent
-    files = [*sorted(here.glob("*.py")), here.parent / "rig" / "face.py", *sorted((here.parent / "ir").glob("schema_fb*"))]
+    files = [*sorted(here.glob("*.py")), *(here.parent / "rig" / f"{n}.py" for n in ("face", "grips")), *sorted((here.parent / "ir").glob("schema_fb*"))]
     return hashlib.sha256(b"".join(f.read_bytes() for f in files if f.is_file())).hexdigest()
 
 

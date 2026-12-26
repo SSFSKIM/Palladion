@@ -211,3 +211,67 @@ def test_a_hand_that_shows_its_palm_and_then_closes(film) -> None:
     assert painted(draws, 29, *of) == "g r palm cup g r thumb"
     assert painted(draws, 46, *of) == "cup g r palm g r thumb"
     assert painted(draws, 60, *of) == "g r palm g r thumb cup"
+
+
+def with_fingers(**hand) -> P.Rig:
+    """An arm whose hand has a thumb and two fingers, drawn straight and seen from its side, the palm below."""
+    a = P.Rig(joints={"shoulder": (0, 0), "elbow": (1, -.3), "hand": (2, 0), "i1": (2.3, .02), "i2": (2.5, .02), "i3": (2.65, .02), "i4": (2.75, .02), "m1": (2.3, -.02), "m2": (2.55, -.02), "m3": (2.75, -.02),
+                      "t1": (2.1, -.12), "t2": (2.25, -.22), "t3": (2.35, -.28)},
+              chains={"arm": "shoulder elbow hand", "index": "hand i1 i2 i3 i4", "middle": "hand m1 m2 m3", "thumb": "hand t1 t2 t3"})
+    return a.hand("hand", palm=(2.25, -.1), drawn="flat", **hand)
+
+
+def test_fingers_curl_by_the_words_of_solid_hands() -> None:
+    from palladion.rig.grips import HANDS
+
+    a = with_fingers()
+    turned = lambda j: float(a[j].get_angle())  # noqa: E731
+    a.set_pose({"hand": "fist"})
+    assert np.allclose([turned("i1"), turned("i2"), turned("i3")], -np.cumsum(HANDS["fist"]["index"]), atol=.02)  # to where the palm is
+    assert np.isclose(turned("m2"), -sum(HANDS["fist"]["middle"]), atol=.02) and turned("t1") > 0  # a finger of fewer joints bends as much; the thumb comes up to them
+    a.set_pose({"hand": {"flat": 1}})
+    assert np.allclose([turned(j) for j in ("i1", "i2", "m1", "t2")], 0, atol=1e-9)
+    a.set_pose({"hand": {"index": .5}})
+    assert np.allclose([turned("i1"), turned("i3")], [-.5 * 1.35, -.5 * sum(HANDS["fist"]["index"])], atol=1e-9) and turned("m1") == pytest.approx(0)
+    b = a.pose({"hand": {"hold": .5, "fist": .5, "at": (1.5, .2)}})
+    assert b["hand", ("drawing", "hold")] == .5 and b["hand", "reach"] == 1
+    with pytest.raises(ValueError, match="fingers of its own"):
+        a.add(P.Drawings({"open": P.Dot(), "fist": P.Dot()}), on="hand")
+
+
+def test_a_hand_closes_on_what_it_takes_and_opens_again(pld_ir, tmp_path) -> None:  # noqa: F811
+    for wide, shape in ((.35, "hold"), (.02, "fist")):
+        a, s = with_fingers(), P.Scene(fps=FPS)
+        thing = P.Rectangle(width=wide, height=.7, key="thing").move_to((1.6, .3, 0))
+        s.add(a, thing)
+        s.play(P.Act(a, {.8: {"hand": {"at": thing, "holds": thing}}, 1.5: {"hand": {"at": (1.4, .6)}}, 2.2: {"hand": {"at": (1.7, .3), "holds": None}}, 3: {"hand": {"at": None}}}))
+        p = a._itself._said["hand", ("drawing", shape)]
+        act = s.timeline
+        assert p is not None and act is not None
+        assert a.get_pose()["hand", ("drawing", shape)] == pytest.approx(0)
+        i1, = watched(s, a["i4"])
+        rows = frames(s, tmp_path, pld_ir, i1, "thing")
+        assert np.linalg.norm(np.diff(rows[:, 1, :2], axis=0), axis=1).max() < .1 and np.isfinite(rows).all()
+
+
+def test_an_author_says_how_it_is_held(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g", drawings=True)
+    cup = P.Square(.3, key="cup", fill_opacity=1).move_to((-1.3, 2.6, 0))
+    s.add(cup, g)
+    s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"at": (-1, 2.9)}}, 2.2: {R: {"at": (-1, 2.7), "holds": None}}, 3: {R: {"at": None}}}))
+    s.play(P.Act(g, {.5: {R: {"at": cup, "holds": cup, "hold": 0}}}))
+    draws = film(s)
+    of = "cup", "g r flat", "g r palm", "g r thumb"
+    assert painted(draws, 10, *of) == "cup g r flat" and painted(draws, 20, *of) == painted(draws, 50, *of) == "g r palm cup g r thumb"
+    assert painted(draws, 60, *of) == "g r flat cup" and painted(draws, 86, *of) == "g r flat cup"
+
+
+def test_a_second_hand_closes_on_the_tray_too(film) -> None:
+    s, g = P.Scene(fps=FPS), with_thumbs("g", drawings=True)
+    tray = P.Rectangle(width=1.2, height=.2, key="tray", fill_opacity=1).move_to((0, 2.4, 0))
+    s.add(tray, g)
+    s.play(P.Act(g, {.8: {R: {"at": tray, "by": (-.5, 0), "holds": tray}, L: {"at": tray, "by": (.5, 0)}}, 1.4: {R: {"at": (.1, 2.7)}}, 2.2: {L: {"at": None}}}))
+    draws = film(s)
+    of = "tray", "g r palm", "g r thumb", "g l palm", "g l thumb", "g r flat", "g l flat"
+    assert painted(draws, 34, *of) == "g r palm g l palm tray g r thumb g l thumb"
+    assert painted(draws, 52, *of) == "g r palm tray g r thumb g l flat"

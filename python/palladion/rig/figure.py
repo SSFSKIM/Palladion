@@ -114,6 +114,7 @@ class Rig(DrawnHands, Sees):
                        for i, j in enumerate(j for j in self.skeleton.find(name) if self.skeleton.parent[j]) if self._springs(c, how)}
         self._swings = {j: tuple(self._own(ValueTracker(0.0)) for _ in range(3)) for j in self._loose}
         self._bind()
+        self._finds_fingers()
         holding._FIGURES.add(self)
         self._members_changed()
         if art is not None:
@@ -267,6 +268,8 @@ class Rig(DrawnHands, Sees):
         c, row = self._controls, part._row
         if name is None:
             return
+        if name in c.curls:
+            raise ValueError(f"{name!r} has fingers of its own, which poses curl: drawings of the hand besides would be said by the same words; give these a name of their own, `add(..., name=...)`")
         if name in self._sets:
             raise ValueError(f"{name!r} has drawings already: give these a name of their own, `add(..., name=...)`")
         if row is not None and row[0] in ("turn", "stretch") and name in self.skeleton.rest:
@@ -587,7 +590,7 @@ class Rig(DrawnHands, Sees):
             x, y = out.shift.get(s.root, (0.0, 0.0))
             out.shift[s.root] = x, y + down
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
-        self._turns = out.turn
+        self._turns = self._curled(out.turn)
 
         def hold(end: str, to, much) -> None:
             mine = Reach(end, to, weight=much, bend=None if end in held and end in flat else self._side_said(end), turn=0.0 if end in flat else None, **self._reaching(end))

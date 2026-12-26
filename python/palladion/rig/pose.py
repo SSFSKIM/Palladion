@@ -46,7 +46,8 @@ class Controls:
         self.sees = sees
         #: The parts that a whole is of.
         self.parts = {n: tuple(self.drawings) for n in self.whole}
-        self.parts_of: dict[str, tuple] = {}  # what of a hand can be put on a place (`hands.PARTS`)
+        self.parts_of: dict[str, tuple] = {}  # what of a hand can be put on a place (`grips.GRIPS`)
+        self.curls: dict[str, tuple] = {}  # of a hand with fingers of its own what a pose says of one alone (`grips.CURLS`)
         self.marks: tuple[str, ...] = ()  # places a drawing bends by: a pose says how far each is out of its own
         if both := {*self.drawings, *self.pairs, *self.whole} & {*self.skeleton.rest, *self.skeleton.chains}:
             raise ValueError(f"{sorted(both)[0]!r} is a joint or a chain and a part with drawings: a pose would not say which it means")
@@ -109,6 +110,11 @@ class Controls:
                 v = {k: x for k, x in v.items() if k not in HELD}
                 if not v:
                     continue
+            if name in self.curls and isinstance(v, _Mapping):
+                out.update({(name, ("curl", k)): number(name, x) for k, x in v.items() if k in self.curls[name]})
+                v = {k: x for k, x in v.items() if k not in self.curls[name]}
+                if not v:
+                    continue
             if name in self.drawings:
                 if name not in self.skeleton.rest:
                     out.update(self._drawing(name, v, number))
@@ -157,7 +163,8 @@ class Controls:
 
     def _held(self, name: str, says: Mapping) -> dict:
         """What a pose says of how a hand is held and of what it holds."""
-        from .hands import LIES, PARTS
+        from .grips import GRIPS as PARTS
+        from .hands import LIES
         from .holding import Thing
 
         out = {}
@@ -311,7 +318,7 @@ class Controls:
 
     def value_at_rest(self, control) -> float:
         name, what = control
-        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] == "holds":
+        if is_place(what) or name in (gaze.GAZE, "holds") or what[0] in ("holds", "curl"):
             return 0.0
         if isinstance(what, str):
             return _REST[what]
@@ -365,7 +372,7 @@ class Pose(_Mapping):
         """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
         the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str, what) -> str:
-            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] == "holds" else (self.of.drawings,)
+            among = (self.of.skeleton.rest, self.of.marks) if isinstance(what, str) or is_place(what) or what[0] in ("holds", "curl") else (self.of.drawings,)
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " ") and any(b + name[len(a):] in names for names in among):
                     return b + name[len(a):]
@@ -498,8 +505,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
     for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
-    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `stops`: `(moment, hand)` where a hand takes or puts down something: there
-    it stands a little, and neither goes past the place nor back from it."""
+    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `stops`: `(moment, hand)` where a hand takes or puts down something, or a
+    moment and one control: all of it is there on the moment, stands a little, and neither goes past the place nor back from it."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -537,7 +544,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
-                    stop = (t, c[0]) in stops and (is_place(c[1]) or c[1] == "turn")
+                    stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
                     if said == t:  # it is held until then

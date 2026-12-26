@@ -7,6 +7,9 @@ there: what the forearm was turned by then (`KEEP`) is what the hand's own turn 
 **While a hand has a thing, `at` says where the thing goes.** The hand is beside it by as much as when it took it. Both are measured in the film, at the
 frame in which it takes it, so nothing jumps whatever moved the two of them until then; an act works them out before for the lines of the script.
 
+**A hand closes on what it takes.** Its drawings are named as `grips.HANDS` has them, `{"hold": ..., "fist": ...}`, or its fingers are chains of their
+own, "right index" beside the hand "right hand", which curl by those words; one that takes something is held as its size asks unless a pose says how.
+
 **A thing in a hand is painted where that is**, over the palm and under the fingers that close on it (`between`)."""
 
 from __future__ import annotations
@@ -22,39 +25,49 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point
 
 from . import holding
+from .grips import CURLS, HANDS
+from .grips import GRIPS as PARTS
 from .holding import GRIP, KEEP, Hands, Steps, moved, turned
 from .places import AT_ONCE, Follow, is_place
 from .pose import Pose, depth
 from .reads import Pair, now, write
+from .skeleton import SIDES
 
-#: What of a hand is put on a place, in a pose's `with`.
-PARTS = ("palm", "fingers", "pinch", "wrist")
 #: Where what a hand is on is painted, in a pose's `lies`, as a number: in the hand, before all of it, behind all of it (`between`).
 LIES = {"in": 0.0, "before": 1.0, "behind": -1.0}
 #: How long a hand that has taken something takes to be turned by that alone, in seconds.
 LEVEL = .18
 #: How long a hand stays with what another has just taken from it, in seconds.
 PARTS_WITH = .08
+#: How long one takes to close on a thing, and to open.
+CLOSES = .16
+#: How the hand of each kind of thing is held, the best word first: a stick, something small, a cup.
+HOLDS = {"stick": ("fist", "hold"), "small": ("pinch", "hold", "fist"), "thing": ("hold", "fist")}
 
 
 class Grip(NamedTuple):
     """What a hand of a figure is, for what it takes: where its parts are drawn against the joint, which way it goes on from there, and what of its
-    drawings lies over what it holds."""
+    drawings lies over what it holds; which drawing it has things in; and as what its fingers were drawn, and to which side they curl."""
 
     parts: Mapping[str, tuple] = {}
     way: tuple | None = None
     over: tuple = ()
+    holds: str | None = None
+    drawn: str = "relaxed"
+    curls: int | None = None
 
 
 class DrawnHands(Hands):
     """The part of `Rig` that its hands are."""
 
     # -- what a script says of them ------------------------------------------------------
-    def hand(self, name: str, *, palm=None, fingers=None, pinch=None, over=()) -> "DrawnHands":
+    def hand(self, name: str, *, palm=None, fingers=None, pinch=None, over=(), holds: str | None = None, drawn: str = "relaxed", curls: int | None = None) -> "DrawnHands":
         """Says what a hand is that takes things: `girl.hand("right hand", palm=(.1, 1.6), over=thumb)`. `palm`, `fingers`, `pinch`: where in the
         picture what it holds lies in it, what it touches with its fingers' tips, and what it holds between two of them, on the figure as it was drawn;
         `{"at": cup}` puts its palm on the cup then. `over`: the parts of its drawings that lie over what it holds, a thumb, the fingers that close on it;
-        for several drawings each its own."""
+        for several drawings each its own. `holds`: which of its drawings it has things in, unless a pose says one; else "hold", "fist" or "pinch", by the thing.
+        Fingers that are chains of the figure curl by the same words: `drawn` is as which of them they were drawn, and `curls` 1 where they
+        curl to the left of the way they point, -1 to the right; to where the palm is unless it is given."""
         it = self._itself
         if name not in it.skeleton.rest or name not in it.skeleton.ends:
             raise ValueError(f"hand: {name!r} is no hand of the figure; one of {', '.join(map(repr, it.skeleton.ends))}")
@@ -62,10 +75,14 @@ class DrawnHands(Hands):
         parts = {k: (float(p[0]) - x, float(p[1]) - y) for k, v in (("palm", palm), ("fingers", fingers), ("pinch", pinch)) if v is not None for p in [as_point(v, k)]}
         if parts and "palm" not in parts:
             parts = {"palm": next(iter(parts.values()))} | parts
+        if holds is not None and holds not in it._controls.drawings.get(name, ()):
+            raise ValueError(f"hand: {name!r} has no drawing {holds!r}")
+        if drawn not in HANDS or curls not in (None, 1, -1):
+            raise ValueError(f"hand: drawn= is one of {', '.join(map(repr, HANDS))}, and curls= 1 or -1, not {drawn!r} and {curls!r}")
         over = tuple(over.values()) if isinstance(over, Mapping) else (over,) if isinstance(over, Mobject) else tuple(over)
         if odd := next((h for h in over if not isinstance(h, Mobject)), None):
             raise TypeError(f"hand: over= names the parts of its drawings that lie over what it holds, not {odd!r}")
-        it._grips[name] = Grip(parts, parts.get("palm"), over)
+        it._grips[name] = Grip(parts, parts.get("palm"), over, holds, drawn, curls)
         it._controls.parts_of[name] = tuple(parts)
         it._unsettled = True
         return self
@@ -82,6 +99,57 @@ class DrawnHands(Hands):
         self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
         self._on_held, self._aims = {}, {}
         holding._FIGURES.add(self)
+
+    def _fingers(self, hand: str) -> dict[str, tuple]:
+        """The fingers of a hand that are chains, each with the joints that curl."""
+        s, side, out = self.skeleton, next((w + " " for w in SIDES if hand.startswith(w + " ")), ""), {}
+        for f in CURLS[:-1]:
+            if (js := s.own.get(side + f)) and hand in _above(s, js[0]) and len(js) > 1:
+                out[f] = tuple(j for j in js if j != hand)[:-1]
+        return {f: js for f, js in out.items() if js}
+
+    def _finds_fingers(self) -> None:
+        """Has poses speak of how the fingers of its hands are held."""
+        c = self._controls
+        for hand in self.skeleton.ends:
+            if hand not in c.drawings and (mine := self._fingers(hand)):
+                c.drawings[hand] = ("relaxed", *(h for h in HANDS if h != "relaxed"))
+                c.curls[hand] = (*mine, *(["spread"] if len(mine) > 2 else []))
+
+    def _curled(self, turn: dict) -> dict:
+        """The turns of the joints with those by which its fingers are held, over what they were drawn as."""
+        for hand, among in self._controls.curls.items():
+            shapes = {n: self._says(hand, "drawing", n) for n in HANDS if (hand, ("drawing", n)) in self._said and n != "relaxed"}
+            alone = {f: self._says(hand, "curl", f) for f in among if (hand, ("curl", f)) in self._said}
+            if not shapes and not alone:
+                continue
+            drawn, order = HANDS[self._grips.get(hand, Grip()).drawn], [f for f in among if f not in ("thumb", "spread")]
+            rest = 1.0 - sum(shapes.values())
+            held = lambda f, i: rest * _of(HANDS["relaxed"], f, i) + sum(w * _of(HANDS[n], f, i) for n, w in shapes.items()) - _of(drawn, f, i)  # noqa: B023, E731
+            for f, js in self._fingers(hand).items():
+                way = self._curls_to(hand, js) * self.skeleton.side[js[0]]
+                for i, j in enumerate(js):
+                    share = range(i, 3) if i == len(js) - 1 else (i,)  # one with fewer joints bends as much in all
+                    by = sum(held(f, k) + (alone[f] * _of(HANDS["fist"], f, k) if f in alone else 0.0) for k in share)
+                    turn[j] = turn.get(j, 0.0) + way * by
+                if f in order and len(order) > 1:
+                    apart = sum(w * (HANDS[n]["spread"] - drawn["spread"]) for n, w in (*shapes.items(), ("relaxed", rest))) + .16 * alone.get("spread", 0.0)
+                    turn[js[0]] = turn[js[0]] + way * apart * (.5 * (len(order) - 1) - order.index(f))  # the forefinger to the thumb's side
+        return turn
+
+    def _curls_to(self, hand: str, js: Sequence[str]) -> int:
+        """The side of the way it points to which a finger curls, 1 left: where the palm is, or where the others are of a hand of which nobody said."""
+        s, grip = self.skeleton, self._grips.get(hand, Grip())
+        if grip.curls is not None:
+            return grip.curls if js != self._fingers(hand).get("thumb") else -grip.curls
+        (x, y), on = s.rest[js[0]], next(n for n, p in s.parent.items() if p == js[-1])
+        dx, dy = s.rest[on][0] - x, s.rest[on][1] - y
+        if grip.parts:
+            px, py = (a + b for a, b in zip(s.rest[hand], grip.parts["palm"]))
+        else:
+            others = [s.rest[k[-1]] for f, k in self._fingers(hand).items() if k != js] or [s.rest[hand]]
+            px, py = np.mean(others, axis=0)
+        return 1 if dx * (py - y) - dy * (px - x) >= 0 else -1
 
     # -- in expressions --------------------------------------------------------------------
     def _has_of(self, name: str) -> list:
@@ -243,11 +311,74 @@ class DrawnHands(Hands):
         fresh = self._says_all(plain, start, takes, has)
         if not takes and not has:
             return base({t: Pose(says, of, figure) for t, says in plain.items()} if fresh else keys, start, overlap=overlap, begins=begins, **how)
-        begins = self._stays_until(plain, self._given_away(takes, has, when), begins or {})
-        stops = {(t, hand) for t, hand, _ in takes}
+        given = self._given_away(takes, has, when)
+        closes = self._closes(plain, takes, given, start, has)
+        begins = self._stays_until(plain, given, begins or {}) | closes
+        stops = {(t, hand) for t, hand, _ in takes} | {*closes}
         through = lambda plain: base({t: Pose(says, of, figure) for t, says in plain.items()}, start, overlap=overlap, begins=begins, stops=stops, **how)  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, self._lateness(plain, start, overlap), when)
         return through(plain) | steps
+
+    def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping) -> dict:
+        """Has a hand whose drawings or fingers can close on what it takes, or helps another hold, just before it is there, and open as it lets go, unless a
+        pose of the act says how it is held then. When these begin."""
+        out = {}
+        for hand, of, t, lets in sorted(self._on_things(plain, takes, given, has), key=lambda e: e[2]):
+            if hand not in self._controls.drawings or (how := self._grip_for(hand, of)) is None:
+                continue
+            said = sorted(u for u, says in plain.items() if any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along") for c in says))
+            before = max((u for u in said if u <= t), default=None)
+            if before is not None and before > max((u for u, h, _ in takes if h == hand and u < t), default=-1.0):
+                continue  # it comes as a pose has it held
+            was = {c: plain[before][c] if before is not None else start.get(c, self._at_rest(c)) for c in how}
+            plain.setdefault(t, {}).update(how)
+            out |= {(t, c): t - CLOSES for c in how}
+            if lets < math.inf and not any(t < u <= lets + CLOSES for u in said):
+                plain.setdefault(lets + CLOSES, {}).update(was)
+                out |= {(lets + CLOSES, c): lets for c in how}
+        return out
+
+    def _on_things(self, plain: Mapping, takes: list, given: list, has: Mapping) -> list:
+        """What each hand has or helps another to hold: `[(hand, the thing, when it is there, when it leaves it)]`."""
+        out = []
+        for t, hand, what in takes:
+            if what is not None:
+                ends = [u for u, h, _ in takes if h == hand and u > t] + [u for h, u in given if h == hand and u > t]
+                out.append((hand, holding.held(what.of), t, min(ends, default=math.inf)))
+        for hand in dict.fromkeys(c[0] for says in plain.values() for c in says if c[1] == "reach"):
+            helps, last = None, 0.0
+            for t in sorted(u for u, says in plain.items() if (hand, "reach") in says):
+                says = plain[t]
+                on = {holding.of_point(c[1][1].point) for c in says if says[hand, "reach"] and c[0] == hand and c[1][0] == "on" and isinstance(c[1][1], Follow) and says[c]}
+                of = next((o for o in on if o is not None and (o.hands or any(what is not None and holding.held(what.of) is o for *_, what in takes))), None)
+                if of is not None and (has.get(hand) is of or any(h == hand and what is not None and holding.held(what.of) is of for _, h, what in takes)):
+                    of = None  # it has it itself
+                if helps is not None and of is not helps[0]:
+                    out.append((hand, *helps, last))
+                    helps = None
+                if of is not None and helps is None:
+                    helps = of, t
+                last = t
+            if helps is not None:
+                out.append((hand, *helps, math.inf))
+        return out
+
+    def _grip_for(self, hand: str, of) -> dict | None:
+        """How a hand is held that has a thing, as controls, by how large that is beside the hand."""
+        names, grip = self._controls.drawings[hand], self._grips.get(hand, Grip())
+        name, much = grip.holds, 1.0
+        if hand in self._controls.rows and name is None:
+            return None
+        if name is None:
+            long = self._hand_long(hand) * self._size()
+            thin, wide = (min(of.box), max(of.box)) if of.box else (.5 * long, .5 * long)
+            kind = "small" if wide < .4 * long else "stick" if thin < .3 * long and wide > 3 * thin else "thing"
+            name = next((n for n in HOLDS[kind] if n in names), None)
+            if name is None:
+                return None
+            if hand in self._controls.curls and name == "hold":  # fingers go as far as it is thick
+                much = min(max(1.25 - .8 * thin / long, .3), 1.3)
+        return self._controls._drawing(hand, {name: much} if much != 1.0 else name, lambda _, v: v)
 
     @staticmethod
     def _stays_until(plain: Mapping, given: list, begins: Mapping) -> dict:
@@ -361,6 +492,7 @@ class DrawnHands(Hands):
         if start is None:
             return super()._placed_whole(pose)
         self._says_all(plain, start, takes, has)
+        self._closes(plain, takes, [], start, has)
         steps = self._through_hands(plain, takes, start, lambda plain: self._at_once_through(plain, start), lambda hand, t: 0.0) if takes or has else {}
         return {**super()._placed_whole(Pose(plain[0.0], pose.of, pose.figure)), **{c: float(w.values[-1]) for c, w in steps.items()}}
 
@@ -425,6 +557,17 @@ class _Ahead:
         p, q = self.figure._limb_at(hand)
         got = now([*p, *q], "where a hand is", instead=stands.instead).tolist()
         return tuple(got[:3]), tuple(got[3:])
+
+
+def _above(skeleton, joint: str) -> list[str]:
+    out = []
+    while (joint := skeleton.parent[joint]) is not None:
+        out.append(joint)
+    return out
+
+
+def _of(shape: Mapping, finger: str, i: int) -> float:
+    return shape[finger][i]
 
 
 def _takes(c) -> bool:
