@@ -302,10 +302,16 @@ class ClearSky(SkyPicture):
         self._stood = self.node.angle
 
 
+# The clear skies that go by a name: what is said to `ClearSky` for each.
+NAMED = {"clear": {}, "sunset": {"elevation": 3 * math.pi / 180}}
+
+
 def sky_of(said) -> Sky | None:
-    """What `P.Scene(sky=)` is given: a sky, the name of its picture, or a colour."""
+    """What `P.Scene(sky=)` is given: a sky, a clear one's name, the name of its picture, or a colour."""
     if said is None or isinstance(said, Sky):
         return said
+    if isinstance(said, str) and said in NAMED:
+        return ClearSky(**NAMED[said])
     if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
         return SkyPicture(said)
     return Sky(said)

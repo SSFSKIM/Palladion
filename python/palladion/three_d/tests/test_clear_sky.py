@@ -64,6 +64,12 @@ def test_its_parts_are_said_as_a_skys():
     assert said == [.5, 0, .5, 0]
 
 
+def test_a_day_outside_and_a_sunset_go_by_a_word():
+    for word, stated in (("clear", pl.ClearSky()), ("sunset", pl.ClearSky(elevation=3 * D))):
+        sky = pl.Scene(sky=word).sky
+        assert isinstance(sky, pl.ClearSky) and (np.asarray(sky.node.picture) == np.asarray(stated.node.picture)).all(), word
+
+
 @pytest.mark.parametrize("said, says", [(dict(elevation=30), "in radians"), (dict(clouds=2), "clouds"), (dict(azimuth=0, from_camera=0), "not both")])
 def test_what_is_refused(said, says):
     with pytest.raises(ValueError, match=says):
