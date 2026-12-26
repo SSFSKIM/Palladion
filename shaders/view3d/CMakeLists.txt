@@ -86,7 +86,7 @@ pld_gpu_shader_library(pld_view3d_formula_shaders NAMESPACE palladion::render::v
 pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_view3d_layers_shaders pld_view3d_shaders)
-pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
+pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact} INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
 # What surfaces mirror of the light from all round (cpp/render/sky/mirror.h): rays along their lobes, which their own shading says.
 pld_gpu_shader_library(pld_mirror_shaders NAMESPACE palladion::render::sky::shaders NO_CONTRACT SOURCES ${_mirror} INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_mirror_shaders pld_view3d_shaders)
@@ -107,6 +107,6 @@ add_dependencies(pld_view3d_edge_shaders pld_motion_shaders)
 pld_gpu_shader_library(pld_view3d_place_check_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT SOURCES ${_place_check}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES control.slang way_of_check.slang "${_poison}" INCLUDES "${_old}")
+  SOURCES control.slang way_of_check.slang "${_poison}" INCLUDES "${_old}" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_control_exact_shaders NAMESPACE palladion::render::view3d::check NO_CONTRACT
-  SOURCES "${_poison_shade}")
+  SOURCES "${_poison_shade}" INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
