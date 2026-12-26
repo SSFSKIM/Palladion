@@ -956,7 +956,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
       if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
       file.seekg(0);
       if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
-      beside[k] = std::make_shared<const ShapeAt>(read_shape(data, mesh.points(), by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
+      beside[k] = std::make_shared<const ShapeAt>(read_shape(data, mesh.points(), of.values() ? of.values()->size() : 0, by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
     }
     kept.samples = std::move(beside);
     posed = between(*kept.samples.at(first), *kept.samples.at(last), now.along - first, eval::FrameGrid::seconds(of.sample_step()), of.between() == schema::ShapeBetween::Carried);
@@ -1321,12 +1321,13 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.rest = at_rest(surface, m);
         bool asks_depth = false;
+        std::uint32_t reads = 0;
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         if (surface.shader() != UINT32_MAX) {
           try {
             Shaders shaders{*package.package(), then, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
             const schema::Shader& shader = shaders.shader(surface.shader());
-            body.looks_at_base = shaders.built(shader).reads() & eval::kUsesBase;
+            reads = shaders.built(shader).reads(), body.looks_at_base = reads & eval::kUsesBase;
             if (shader.point() == schema::ShaderPoint::Matter) {
               const bool on_faces = !cut_by[i].empty() && leader != 0xFFFFFFFFu && (body.looks_at_base || !(states(i, PropertyId::CutColor) || surface.inside() != 0xFFFFFFFFu));
               body.written = shaders.made_of(surface.shader(), {.rest = body.rest, .light = body.emission, .metalness = body.metalness, .roughness = body.roughness});
@@ -1395,6 +1396,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         else if (moving) {
           body.shape = kept_->moved(package, evaluator, i, e.geometry, choices);
           if (by && !body.shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
+          if (reads & eval::kReadsValue && body.shape->values.empty()) not_drawn("material that reads a number at each point, on a mesh that has none");
+          if (reads & eval::kReadsColor && body.shape->colors.empty()) not_drawn("material that reads a colour at each corner, on a mesh that has none");
+          if (!drawn) break;
         } else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
           std::shared_ptr<const Shape>& kept = kept_->meshes[{e.geometry.resource, by ? i : ~0u}];
