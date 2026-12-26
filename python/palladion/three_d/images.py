@@ -11,7 +11,6 @@ from palladion.core import ImagePaint as ImageNode
 from palladion.core import PaintUse
 from palladion.core.nodes import SURFACE_MAPS, SurfaceMap
 from palladion.expr import call_site
-from palladion.ir.schema_fb import PropertyId
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import is_live
 from palladion.mobject.values import fold
@@ -184,7 +183,7 @@ def _gloss(node, what: str, value, closes) -> None:
         value = 1.0
     else:
         node.maps = tuple(m for m in node.maps if m.kind != "specular")
-    if is_live(value) or value != 1.0 or PropertyId.Specular in node._props:
+    if is_live(value) or value != 1.0 or "specular" in node.stated_properties():
         node.specular = value
     tidy(node)
 
