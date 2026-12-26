@@ -307,11 +307,9 @@ class Way:
         return float(np.linalg.norm(np.diff([self._at(b) for b in [*chain, None][:-1]], axis=0), axis=1).sum()) + self._tip(chain)[1]
 
     def _tip(self, chain):
-        """Where the last bone of a chain ends, and how long that is."""
-        B, last = self.F.rig.bones, chain[-1]
-        on = [b["rest"][:3, 3] for b in B.values() if b["parent"] == last]
-        at = self._at(last)
-        way = on[0] - at if on else (at - self._at(chain[-2]) if len(chain) > 1 else np.array([0, B[last]["length"], 0.0]))
+        """Where the last bone of a chain ends, and how long that is: as far again as the one before it (what hangs from it may be its wheels)."""
+        at = self._at(chain[-1])
+        way = at - self._at(chain[-2]) if len(chain) > 1 else np.array([0, self.F.rig.bones[chain[-1]]["length"], 0.0])
         return at + way, float(np.linalg.norm(way))
 
     def _follow(self, chain, high):

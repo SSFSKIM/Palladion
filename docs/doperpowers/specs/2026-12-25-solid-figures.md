@@ -249,6 +249,7 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.
 - Weight: a creature that rears, charges or lands has only what its author says of hips and feet. A walk that ends on a hillside stands as on level ground, one that broke off can't be gone on from, a group that is moved while its member walks is refused by the build, and who is to sit where no walk has put it slides its feet there.
 - Colours by a model's points are left out, with a word about it.
+- An open mouth in a dim scene is black: no lamp reaches in, and what light the lips and cheeks send on inside isn't there. The figure darkens teeth and tongue to the back already (`stage._shut_in`); light in there is the renderer's.
 
 - Where figure files are kept (Rain's `.blend` is 67 MB, what we need of it some 10): with the other example models, by hash.
 - Whether small drawn rigs ever become the same record. Not needed: 40 joints as formulas cost .29 ms a frame.
