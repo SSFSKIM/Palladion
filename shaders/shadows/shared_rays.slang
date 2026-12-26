@@ -910,7 +910,7 @@ static const float kEven = 8.0;  // of a row about which there is no edge
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (!inList(group.x, kEdge, g.part)) return;
     const uint2 id = tileAt(kEdge, group.x) * 8u + lane.xy;
-    if (group.x == 0u && all(lane.xy == 0u)) [ForceUnroll] for (uint t = 0; t < 5; ++t) g.own[kOwnSaid + t] = g.tiles[4u * t];
+    if (group.x == 0u && all(lane.xy == 0u)) [ForceUnroll] for (uint t = 0; t < 8; ++t) g.own[kOwnSaid + t] = g.tiles[4u * t];
     if (any(id >= size())) return;
     ShadowFrame* f = g.frame;
     const int2 p = int2(id);
