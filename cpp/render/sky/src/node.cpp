@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -702,6 +704,17 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
         copied.push_back(Input::of(*copies));
       }
     }
+  }
+  // Trial: PLD_SOME="every,side[,key]", the rest of a light that check.light_kept says a part of.
+  if (const char* some = std::getenv("PLD_SOME"); some && !goes && !nearest) {
+    const NodeRef whole_light = b.add(kSkyLight,
+               {Value::of(through), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
+                Value::u32(by_), Value::u32(from), Value::of(places)},
+               {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, {}});
+    U every = 0, side = 1, as_key = 0;
+    std::sscanf(some, "%u,%u,%u", &every, &side, &as_key);
+    const NodeRef most = b.add("check.light_kept", {Value::u32(every), Value::u32(side)}, {{Input::of(surfaces)}, {Input::of(whole_light)}});
+    return add(b, surfaces, step, whole, opacity, false, nullptr, {}, Goes{most, U(view3d::share_nodes(*d_->scene3).size()), as_key != 0});
   }
   std::vector<Input> kept;
   if (goes) kept.push_back(Input::of(goes->kept));

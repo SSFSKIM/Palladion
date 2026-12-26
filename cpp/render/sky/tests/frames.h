@@ -13,6 +13,7 @@
 
 #include "choose.h"
 #include "exact.h"
+#include "some.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
@@ -50,6 +51,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
+  if (std::getenv("PLD_SOME"))
+    parts.outputs = [&](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), register_some_kept(r); };
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
