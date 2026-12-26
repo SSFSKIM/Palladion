@@ -2,7 +2,7 @@
 
 Automated AI-studio animation engine for cinematic 2D/3D/math/science/generative-media: agents write declarative Python, and the engine renders narrated video mixing 3Blue1Brown-class mathematics, scientific visualization, cinematic, feature-film-class 2D animation and illustration, animation-studio and cinematic class 3D directed and revised through code, and conditioned AI video/image cuts. Standing root specification: `docs/doperpowers/specs/2026-12-05-palladion-design.md`.
 
-**The goal is the absolute state of the art: the best 2D and 3D animation engine there is** (the owner, 2026-12-26). The tools and studios named here and in the specs (Nuke, Presto, Houdini, RenderMan, Blender, Manim and others) are examples of the benchmarks we aim to surpass.
+**The goal is the absolute state of the art: the best 2D and 3D animation engine there is.** The tools and studios named here and in the specs (Nuke, Presto, Houdini, RenderMan, Blender, Manim and others) are examples of the benchmarks we aim to surpass.
 
 Three priorities are pushed together, and the ceiling of each keeps rising: **visual expression** (the range and richness of what a video can show; examples, not a limit: drawn form, light and shadow, reflections, indirect light, refraction, shafts of light, materials, depth and camera, timing), **picture quality** (how good it looks, in motion), and **rendering speed**.
 - The highest level comes first, and every level is made fast. The engine always offers the highest expression and quality we can build, and speed means the fastest rendering at each level, the highest included. Quality is never what fits into the time left over. Speed-priority options are provided beside it, stated with what they give up.
