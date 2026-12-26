@@ -478,7 +478,7 @@ class Hands:
         out, has = [], dict(has)
         rows = [(t, 1, hand, None if what is None else holding(what.of)) for t, hand, what in takes]
         if when is not None and when.play is not None:
-            for of in {*has.values(), *(of for *_, of in rows if of is not None)}:
+            for of in dict.fromkeys([*has.values(), *(of for *_, of in rows if of is not None)]):
                 rows += [(when.own(w.seconds(t)), 0, None, of) for w, said in of.meant.items() if w is not when and w.play == when.play for f, _, t in said if f() is not self._itself]
         for t, _, hand, of in sorted(rows, key=lambda e: e[:2]):
             out += [(h, t) for h, o in has.items() if o is of and h != hand and of is not None]

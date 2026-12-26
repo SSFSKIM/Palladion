@@ -179,7 +179,7 @@ class Posable(Mobject):
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
         hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
-        return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
+        return self._pose_of(dict.fromkeys([*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1]))]))  # in one order in every run
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""

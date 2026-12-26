@@ -65,7 +65,7 @@ class _Number:
         return {self._IT: self.value}
 
     def _starts(self, poses) -> Pose:
-        return self._pose_of({c for p in poses for c in p})
+        return self._pose_of(dict.fromkeys(c for p in poses for c in p))
 
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
@@ -261,7 +261,7 @@ class Act(Animation):
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
         # that this one's poses don't name, and they come from those.
         hands = {c[0] for c in self._start if c[1] == "reach"}
-        if places := {c for c in said if is_place(c[1]) and c[0] in hands}:
+        if places := [c for c in said if is_place(c[1]) and c[0] in hands]:
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
                 self._goes_from(Pose({**self._start, **stand}, self._start.of, self._start.figure), state)
