@@ -36,6 +36,8 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D10. A walk closes the hands of those who have a fist** (2026-12-25). `Gait.fist` is 1 in a run, a jog, a hurry, a march and a stomp. A `P.Drawings` on the arm's last joint with a drawing called `"fist"` gives it what the first drawing has, so any other that a pose says stays.
 
+**D11. A head throws its own outline, from as high as its parts lie** (2026-12-26). The capsules that stood for a head were too round to be a lock or a chin. What is laid over another layer (`over=`) throws that layer's blurred outline on it, .4 as high as the layer is said to lie farther out; the head throws the outline of all its layers, without the features, on the neck, the coat and what else lies behind it, from .45 of half its width. The heights are what looked right on the portrait and the turnaround, and stand as names at the top of `rig/head.py` and `light/__init__.py`. A head that is one drawing with its neck has no such outline, and three marks along the jaw throw for it. A nose throws nothing: its capsule showed nothing or left a fleck on the cheek, and the border of the light runs down it. The lining, what is laid `behind=True` and the features throw nothing either, nor does anything for a lamp that is only a direction. A painted head throws the same outlines.
+
 ## What is there
 
 On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.
@@ -80,6 +82,17 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 | His face over half the frame, 202 draws | 0.59 ms | 1.55 ms |
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
+
+What a head's own shadows (D11) cost, 2026-12-26, one thread of `palladion-eng5` under load, and an L4's least of 12 beside other jobs:
+
+| | Without | With |
+|---|---|---|
+| The portrait, its hair moving in every frame: describing a frame | 3.5 to 4.7 ms | 4.8 to 5.9 ms |
+| Its pictures, of which two are new in every frame (1.2 MB) | 6 ms | 13 ms |
+| The whole 2D node at 1080p | 1.64 to 1.83 ms | 1.85 to 2.10 ms |
+| The turnaround's painted head while it turns: its pictures, six new in every frame, four without | 274 ms | 360 ms |
+
+A lamp that moves over a head at rest makes no new picture: 4 ms a frame for the painted one. Before that day's repairs both heads' pictures cost far more, with these shadows or without: 171 ms for the portrait, whose net was placed again for each of its 130 lit shapes, and 1.5 s for the painted head, whose painted shadows were drawn with the light on them that no shadow shows. What is left are the painted shadows' cells, 2 million at each pose, drawn on the processor; drawing them on the card is the next gain there.
 
 A shadow that a whole figure throws on a wall is one outline for each limb (`joined`, 2026-12-25), so that the picture that is blurred for it has 5 shapes and not the scholar's 189. The frame is the same to 1/255. On a busy build machine, software Vulkan, 960x540, processor time a frame of the daemon, all its threads:
 
