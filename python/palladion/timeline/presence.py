@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node, Surface, object_of
+from palladion.core import Morph, Node, Shader, Surface, object_of
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
@@ -1506,7 +1506,7 @@ class PresenceMixin:
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
             n = seq[0].node
-            if rerank:
+            if rerank and not isinstance(n, Shader):  # which is done to the picture, or worn, and lies nowhere in it
                 steps = [(p.edge, float(rank[p])) for p in seq if p.edge is not None]
                 self.write_ranks(n, float(rank[seq[0]]), steps)
             if id(n) in lent:

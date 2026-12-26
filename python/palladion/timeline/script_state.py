@@ -319,6 +319,17 @@ def _only_shifts(item) -> bool:
     return type(item) is AnimationBuilder and all(name == "shift" for name, _, _ in item._calls)
 
 
+def _own_values(h, item=None) -> list:
+    """The trackers that `h` has beside its members, whose values others read by themselves: the fields of a shader. Of `item`,
+    an `.animate` of it, those that it changes."""
+    from palladion.core.shaders import Shader
+
+    if not isinstance(h.node, Shader):
+        return []
+    asked = None if (views := getattr(item, "_views", None)) is None else {id(v._real) for v in views.views.values() if v._values}
+    return [x for of in vars(h).get("fields", {}).values() for x in of if asked is None or id(x) in asked]
+
+
 def _touched(item) -> list:
     """The objects a leaf writes: the one Manim animates where that is not its first
     argument (a TransformFromCopy's target, `_grouped_mobjects`), else its subjects."""
@@ -702,6 +713,7 @@ class ScriptState:
     def _include(self, subjects):
         """A later introduction can bring a control or a foreign updater. Returns what
         `subjects` reach where that holds a part of an equation with no page yet, else None."""
+        from palladion.core.shaders import Shader
         from palladion.mobject.tracker import ValueTracker
 
         from .presence import _stated_exprs, _subtree
@@ -711,8 +723,9 @@ class ScriptState:
             if h.node is not None and id(h.node) not in self._sources:
                 self._sources[id(h.node)] = h.node
                 self._reads([e for n in _subtree(h.node) for e in _stated_exprs(n)])
-            if isinstance(h, ValueTracker):
-                self.controls[id(h.node)] = h
+            for x in (h, *_own_values(h)):
+                if isinstance(x, ValueTracker) or x is h and isinstance(h.node, Shader):  # an effect's own is its reach
+                    self.controls[id(x.node)] = x
             if (follow := vars(h).get("_follow")) is not None:
                 self.shows[id(follow.value.node)] = h
             if "_updaters" in vars(h):
@@ -790,7 +803,8 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")[target.component]
+            v = self.state(h).node.base("value")
+            v = v[target.component] if isinstance(v, tuple) else v  # an effect's reach is one number
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])
                 if isinstance(v, X.Expr):
@@ -808,7 +822,8 @@ class ScriptState:
 
         mark = _Unknown(item, why, reads, remedy)
         for real in reachable([h]):
-            self._mark(real, mark)
+            for x in (real, *_own_values(real)):
+                self._mark(x, mark)
         self._mark_above(h, mark)
         self._mark_worn(h, _Unknown(item, why, _PAINT, remedy) if _paints_only(item) else mark)
 
@@ -976,7 +991,7 @@ class ScriptState:
         # entire play leaves it alone (irrespective of argument order).
         writing = set()
         if (self.controls or self.shows) and len(acting) > 1:
-            writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+            writing = {id(x.node) for leaf in acting for h in reachable(_touched(leaf.item)) for x in (h, *_own_values(h, leaf.item))}
             writing.update(id(t.node) for leaf in acting if (t := vars(leaf.item).get("tracker")) is not None)
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
