@@ -20,7 +20,7 @@
 // all that it shows holds still in its own space, the blurred drawings in it and what they are made of too,
 // whenever it is blurred, smeared, or worth kLeastSeen reads; and
 // a layer in the frame where the frame takes less with it (LayerRule::choose): one alone among draws where it is worth
-// WorkerOptions::layer_least, and a lighter one where no draw is left beside it.
+// WorkerOptions::layer_least, and a lighter one where no draw is left beside it. All that are kept are worth that much too.
 #pragma once
 #include <algorithm>
 #include <array>

@@ -715,6 +715,9 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
   }
   std::size_t at = 0, next = 0;
   choose(at, next, sc, frame);
+  double worth = 0;
+  for (std::size_t k = 0; k < runs.size(); ++k) worth += keep_[k] ? runs[k].worth : 0;
+  if (worth < least_) return nullptr;  // a frame that takes little is drawn as exactly as it can be
   for (std::size_t k = 0; k < runs.size(); ++k) {
     if (!keep_[k]) continue;
     Found& r = runs[k];
