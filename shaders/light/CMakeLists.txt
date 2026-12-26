@@ -6,3 +6,5 @@ pld_gpu_shader_library(pld_light_check_exact_shaders NAMESPACE palladion::render
   SOURCES lamps_check.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_light_layers_check_shaders NAMESPACE palladion::render::light::layers_check SOURCES layers_check.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
+pld_gpu_shader_library(pld_light_strand_check_shaders NAMESPACE palladion::render::light::strand_check SOURCES strand_check.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")
