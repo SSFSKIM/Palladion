@@ -17,7 +17,7 @@ from typing import Any, Mapping
 
 from ..durable import write_atomic
 
-MADE_BY = {"thing": "thing"}  # recipe: the module here that makes it
+MADE_BY = {"thing": "thing", "figure": "figure"}  # recipe: the module here that makes it
 
 
 class NotMade(Exception):

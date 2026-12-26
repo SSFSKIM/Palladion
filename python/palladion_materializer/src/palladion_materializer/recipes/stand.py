@@ -85,7 +85,7 @@ def aside(points: np.ndarray, faces: np.ndarray, near: float) -> float | None:
         q = p @ about_up(-degrees).T
         tree, best = cKDTree(q), np.inf
         for shift in np.linspace(-0.08, 0.08, 9) * size:  # the plane need not go through the middle of its box
-            far = np.sort(tree.query(q * (-1, 1, 1) + (2 * shift, 0, 0), workers=-1)[0])[: int(0.8 * len(q))]  # a head that is turned may differ
+            far = np.sort(tree.query(q * (-1, 1, 1) + (2 * shift, 0, 0))[0])[: int(0.8 * len(q))]  # a head that is turned may differ
             best = min(best, float(far.mean()))
         return best
 

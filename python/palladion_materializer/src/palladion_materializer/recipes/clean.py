@@ -148,12 +148,12 @@ def _filled(m: Mesh, place: np.ndarray, most: float, found: Counter) -> Mesh:
     rim = np.flatnonzero(count[back.ravel()] == 1)
     if not len(rim):
         return m
-    n = int(place.max()) + 1
-    body = groups(n, t[:, [0, 1]].ravel(), t[:, [1, 2]].ravel())
+    one, other, _ = _pairs(t)
+    body = groups(len(t), one, other)  # what hangs together by its edges: a leaf that touches its twig at a point is a sheet of its own
     low, high = np.full((int(body.max()) + 1, 3), np.inf), np.full((int(body.max()) + 1, 3), -np.inf)
     corner = m.points[m.faces.ravel()]
-    np.minimum.at(low, body[t.ravel()], corner)
-    np.maximum.at(high, body[t.ravel()], corner)
+    np.minimum.at(low, np.repeat(body, 3), corner)
+    np.maximum.at(high, np.repeat(body, 3), corner)
     wide = np.linalg.norm(high - low, axis=1)
     # A hole is walked round the other way than the triangles about it.
     after = np.roll(m.faces, -1, 1).ravel()[rim]
@@ -173,7 +173,7 @@ def _filled(m: Mesh, place: np.ndarray, most: float, found: Counter) -> Mesh:
                 its = [v for v, _ in loop]
                 pieces = {int(m.piece[f]) for _, f in loop}
                 span = float(np.linalg.norm(np.ptp(m.points[its], axis=0)))
-                if len(its) > 2 and len(pieces) == 1 and span <= min(most, wide[body[place[its[0]]]] / 2):
+                if len(its) > 2 and len(pieces) == 1 and span <= min(most, wide[body[loop[0][1]]] / 2):
                     cap = _cap(m.points[its])
                     new += [(its[i], its[j], its[k]) for i, j, k in cap]
                     of += [pieces.pop()] * len(cap)

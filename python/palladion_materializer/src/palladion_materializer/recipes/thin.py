@@ -174,7 +174,8 @@ def _corners(g: Glb, p: Piece, faces: np.ndarray, turned: np.ndarray, patch: np.
     if "COLOR_0" in at:
         c = g.table(at["COLOR_0"]).astype(float)
         colours = (np.concatenate([c, np.ones((len(c), 1))], 1) if c.shape[1] == 3 else c)[faces]
-    return Rich(p.local[faces], normals, tangents, uvs, colours, patch)
+    f4 = lambda v: None if v is None else v.astype("f4")  # noqa: E731
+    return Rich(p.local[faces], f4(normals), f4(tangents), {n: f4(v) for n, v in uvs.items()}, f4(colours), patch)
 
 
 def _smooth(p: Piece, faces: np.ndarray, crease: float) -> np.ndarray:
@@ -219,7 +220,7 @@ def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray,
     base = next((k for k, (n, _) in zip(keys, uses) if n == "baseColorTexture"), None)
     if coloured and base is None:
         base = "colours"
-        worn[base] = Worn(np.full((1, 1, 4), 255, "u1"), 0, np.eye(2, 3), (10497, 10497), "paint")
+        worn[base] = Worn(np.full((1, 1, 3), 255, "u1"), 0, np.eye(2, 3), (10497, 10497), "paint")
         paints.append(base)
     if coloured:
         paints.sort(key=lambda k: k != base)
@@ -271,20 +272,44 @@ def _density(w: Worn, r: Rich) -> float:
 
 
 def _layout(its, made, most: int):
-    """Cuts the surface open and lays it flat, all pieces in one picture."""
+    """Cuts the surface open and lays it flat, all pieces in one picture. The work grows with the square of a piece, so a large one
+    is told in blocks, which also go side by side: 3 seconds for what took 70, with a few cuts more."""
     import xatlas
 
-    atlas = xatlas.Atlas()
-    for (p, *_), (source, normal, faces) in zip(its, made):
-        atlas.add_mesh(p.drawn.points[source].astype("f4"), faces.astype("u4"), normal.astype("f4"))
-    pack = xatlas.PackOptions()
+    atlas, told = xatlas.Atlas(), []
+    for i, ((p, *_), (source, normal, faces)) in enumerate(zip(its, made)):
+        points = p.drawn.points[source]
+        for block in _blocks(points[faces].mean(1), np.arange(len(faces))):
+            used, f = np.unique(faces[block], return_inverse=True)
+            atlas.add_mesh(points[used].astype("f4"), f.reshape(-1, 3).astype("u4"), normal[used].astype("f4"))
+            told.append((i, used, block))
+    chart, pack = xatlas.ChartOptions(), xatlas.PackOptions()
+    chart.max_cost = 8.0
     pack.resolution, pack.padding, pack.bilinear = most, BESIDE, True
-    atlas.generate(pack_options=pack)
+    atlas.generate(chart_options=chart, pack_options=pack)
     out = []
-    for i, (source, normal, _) in enumerate(made):
-        old, faces, uv = atlas[i]
-        out.append((source[old], normal[old], faces.astype(np.int64), uv.astype(float)))
+    for i, (source, normal, faces) in enumerate(made):
+        olds, new, uvs, shift = [], np.zeros_like(faces), [], 0
+        for k, (of, used, block) in enumerate(told):
+            if of == i:
+                old, f, uv = atlas[k]
+                olds.append(used[old])
+                uvs.append(uv.astype(float))
+                new[block] = f.astype(np.int64) + shift
+                shift += len(old)
+        old = np.concatenate(olds)
+        out.append((source[old], normal[old], new, np.concatenate(uvs)))
     return out, (atlas.width, atlas.height)
+
+
+def _blocks(middle: np.ndarray, which: np.ndarray, most: int = 8000) -> list[np.ndarray]:
+    """Halves of halves, each across its longer way, of no more than ``most`` triangles."""
+    if len(which) <= most:
+        return [which]
+    m = middle[which]
+    order = which[np.argsort(m[:, int(np.argmax(np.ptp(m, axis=0)))], kind="stable")]
+    half = len(order) // 2
+    return _blocks(middle, order[:half], most) + _blocks(middle, order[half:], most)
 
 
 def _fitting(g, its, made, rich, worn: list[Worn], size: tuple[int, int], most: int, relief: bool) -> tuple[int, int, float]:

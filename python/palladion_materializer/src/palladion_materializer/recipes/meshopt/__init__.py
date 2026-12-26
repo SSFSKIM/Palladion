@@ -68,8 +68,9 @@ def normals(points: np.ndarray, faces: np.ndarray, crease: float) -> np.ndarray:
 
 
 def tangents(points: np.ndarray, normal: np.ndarray, uv: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """MikkTSpace's tangent for each corner (m, 3, 4), glTF's hand in the last."""
+    """MikkTSpace's tangent for each corner (m, 3, 4), glTF's hand in the last. Its rule is told of a v that rises; a file's
+    falls, so the hand is the other one."""
     p, n, t = (np.ascontiguousarray(a, "<f4") for a in (points, normal, uv))
     f = np.ascontiguousarray(faces, "<u4").ravel()
     _, back = _call("tangents", "meshopt_generateTangents", [np.zeros((len(faces), 3, 4), "<f4"), f, len(f), p, len(p), 12, n, 12, t, 8, 1])
-    return back[0]
+    return back[0] * np.array([1, 1, 1, -1], "<f4")

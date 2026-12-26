@@ -25,7 +25,7 @@ def meaning(name: str) -> str:
 
 
 def opened(data: bytes) -> np.ndarray:
-    """A picture's points, (height, width, 4) of 8 bits."""
+    """A picture's points, (height, width, 3 or 4) of 8 bits: 4 where something shows through it."""
     from PIL import Image
 
     try:
@@ -34,7 +34,8 @@ def opened(data: bytes) -> np.ndarray:
                 raise ValueError(f"{im.width} x {im.height} is too large")
             if im.mode.startswith("I"):  # 16 bits
                 im = Image.fromarray((np.asarray(im) >> 8).astype("u1"))
-            return np.asarray(im.convert("RGBA"))
+            pixels = np.asarray(im.convert("RGBA" if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info else "RGB"))
+            return pixels[..., :3] if pixels.shape[2] == 4 and pixels[..., 3].min() == 255 else pixels
     except Exception as e:  # noqa: BLE001 - whatever a broken picture raises
         raise Unread(f"has a picture that can't be read: {e}") from None
 
@@ -42,8 +43,6 @@ def opened(data: bytes) -> np.ndarray:
 def written(points: np.ndarray) -> bytes:
     from PIL import Image
 
-    if points.shape[2] == 4 and (points[..., 3] == 255).all():
-        points = points[..., :3]
     out = io.BytesIO()
     Image.fromarray(points).save(out, "PNG", compress_level=4)
     return out.getvalue()
@@ -68,19 +67,30 @@ class Worn(NamedTuple):
     means: str
     strength: float = 1.0
 
+    @property
+    def channels(self) -> int:
+        """4, or 3 for one that lets nothing through."""
+        return 4 if self.pixels.shape[2] == 4 and self.means != "normal" else 3
+
     def at(self, uv: np.ndarray) -> np.ndarray:
-        """Its values there, linear, (n, 4), each between the four points about the place."""
+        """Its values there, linear, a column a channel, each between the four points about the place."""
         h, w = self.pixels.shape[:2]
         uv = uv @ self.move[:, :2].T + self.move[:, 2]
-        table = _LINEAR if self.means == "paint" else _PLAIN
         x, y = uv[:, 0] * w - 0.5, uv[:, 1] * h - 0.5
         i, j = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
         fx, fy = (x - i).astype(np.float32)[:, None], (y - j).astype(np.float32)[:, None]
         i0, i1, j0, j1 = _round(i, w, self.wrap[0]), _round(i + 1, w, self.wrap[0]), _round(j, h, self.wrap[1]), _round(j + 1, h, self.wrap[1])
-        flat, out = self.pixels.reshape(-1, 4), 0
+        flat, many = self.pixels.reshape(-1, self.pixels.shape[2]), self.channels
+        out = np.zeros((len(uv), many), "f4")
         for a, b, share in ((i0, j0, (1 - fx) * (1 - fy)), (i1, j0, fx * (1 - fy)), (i0, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
-            four = flat[b * w + a]
-            out = out + np.concatenate([table[four[:, :3]], _PLAIN[four[:, 3:]]], 1) * share
+            v = flat[b * w + a, :many]
+            if self.means == "paint":
+                if many == 4:
+                    out[:, 3:] += _PLAIN[v[:, 3:]] * share
+                out[:, :3] += _LINEAR[v[:, :3]] * share
+            else:
+                share /= 255
+                out += v * share
         return out
 
 
@@ -149,7 +159,7 @@ def covered(uv: np.ndarray, faces: np.ndarray, width: int, height: int, part: in
 
 
 def _mixed(corners: np.ndarray, second: np.ndarray, third: np.ndarray) -> np.ndarray:
-    s, t = second[:, None], third[:, None]
+    s, t = second[:, None].astype(corners.dtype), third[:, None].astype(corners.dtype)
     return corners[:, 0] * (1 - s - t) + corners[:, 1] * s + corners[:, 2] * t
 
 
@@ -234,11 +244,12 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
     ``bumps``, the one there was; ``times`` places a side of each point of the picture are looked at. ``colours``: the points' own go
     into the first picture (a white one where the material has none). ``pairs`` say how far apart the two surfaces may be."""
     count = width * height
-    sums = [np.zeros((count, 4), "f4") for _ in worn]
-    paint, normal, lay = np.zeros(count, "f4"), np.zeros((count, 3), "f4"), np.zeros(count, "f4")
+    sums = [np.zeros((4 if colours and i == 0 else w.channels, count), "f4") for i, w in enumerate(worn)]
+    paint, normal, lay = np.zeros(count, "f4"), np.zeros((3, count), "f4"), np.zeros(count, "f4")
     lock = Lock()
     for rich, thin, reach in pairs:
         beside = Beside(rich, reach)
+        thin = thin._replace(faces=thin.faces[np.argsort(thin.uv[thin.faces, 1].min(1), kind="stable")])  # so a part is a band of the picture
 
         def some(part: Callable[[], tuple]) -> None:
             x, y, t, second, third = part = part()
@@ -254,11 +265,12 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
             texel = texel - low
             span = int(texel.max()) + 1
             told = []
-            wears = np.where(rich.patch[f], 0.0, 1.0)
+            wears = np.where(rich.patch[f], np.float32(0), np.float32(1))
             for i, w in enumerate(worn):
-                v = w.at(_mixed(rich.uvs[w.uv_set][f], s, r)) if w.uv_set in rich.uvs else np.ones((len(f), 4))
-                if colours and i == 0 and rich.colours is not None:
-                    v = v * _mixed(rich.colours[f], s, r)
+                v = w.at(_mixed(rich.uvs[w.uv_set][f], s, r)) if w.uv_set in rich.uvs else np.ones((len(f), w.channels), "f4")
+                if colours and i == 0:
+                    v = np.concatenate([v, np.ones((len(v), 4 - v.shape[1]), "f4")], 1)
+                    v = v if rich.colours is None else v * _mixed(rich.colours[f], s, r)
                 told.append((sums[i], v * wears[:, None]))
             if relief:
                 at = looks(rich, bumps, f, s, r)
@@ -272,7 +284,8 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
             a, b_ = np.bincount(texel, wears, span), np.bincount(texel, minlength=span)
             with lock:
                 for to, v in told:
-                    to[low:low + span] += np.stack(v, 1)
+                    for k, its in enumerate(v):
+                        to[k, low:low + span] += its
                 paint[low:low + span] += a
                 lay[low:low + span] += b_
 
@@ -281,13 +294,13 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
     fill, everywhere = _spread(paint.reshape(height, width) > 0), _spread(lay.reshape(height, width) > 0)
     out = []
     for w, s in zip(worn, sums):
-        v = fill(s / np.maximum(paint, 1)[:, None])
+        v = fill(s.T / np.maximum(paint, 1)[:, None])
         if w.means == "paint":
             v[..., :3] = encoded(v[..., :3])
         out.append(whole(v))
     if not relief:
         return out, None
-    v = everywhere(unit(normal))
+    v = everywhere(unit(normal.T))
     v[~v.any(2)] = (0, 0, 1)
     return out, whole(unit(v) * 0.5 + 0.5)
 
@@ -302,7 +315,7 @@ def _spread(there: np.ndarray, reach: int = 16):
         source = (at[0] * there.shape[1] + at[1])[near]
 
     def fill(flat: np.ndarray) -> np.ndarray:
-        out = np.zeros((*there.shape, flat.shape[1]))
+        out = np.zeros((*there.shape, flat.shape[1]), "f4")
         if there.any():
             out[:] = flat[there.ravel()].mean(0)
             out[near] = flat[source]
@@ -324,14 +337,15 @@ def smaller(pixels: np.ndarray, means: str, most: int, uses: list[tuple[np.ndarr
             there[y % h, x % w] = True
     if not there.any():
         there[:] = True
+    many = pixels.shape[2]
     v = (_LINEAR if means == "paint" else _PLAIN)[pixels]
-    v[..., 3] = _PLAIN[pixels[..., 3]]
+    v[..., 3:] = _PLAIN[pixels[..., 3:]]
     if means == "normal":
         v[..., :3] = v[..., :3] * 2 - 1
     down, along = _shares(h, height), _shares(w, width)
     share = (down @ there.astype(np.float32)) @ along.T
-    v = np.stack([(down @ (v[..., k] * there)) @ along.T for k in range(4)], 2) / np.maximum(share, 1e-6)[..., None]
-    v = _spread(share > 1e-3)(v.reshape(-1, 4))
+    v = np.stack([(down @ (v[..., k] * there)) @ along.T for k in range(many)], 2) / np.maximum(share, 1e-6)[..., None]
+    v = _spread(share > 1e-3)(v.reshape(-1, many))
     if means == "normal":
         v[..., :3] = unit(v[..., :3]) * 0.5 + 0.5
     elif means == "paint":
