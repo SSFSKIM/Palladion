@@ -655,7 +655,8 @@ void register_shadows(Registry& r) {
     y.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
     y.cpu = [asked](const CpuContext& c) {
       const Node& n = *c.nodes[0];
-      const A after = upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      upload(c, asked, n.inputs.at(second::Scenes).size(), second::Own, second::Copied);
+      const A after = values_room(n, c.frame);  // where record() says it is, whether all of that is used or not
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
