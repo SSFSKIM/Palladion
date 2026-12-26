@@ -1195,6 +1195,7 @@ bool display_glass(const void* frame) {
 }
 bool changes(const scene::Draw3& d) {
   if (d.copied) return scene::rows_move(d);
+  if (d.kind == scene::Draw3::Kind::Shape) return !shapes::holds_still(*d.shape);
   if (d.kind != scene::Draw3::Kind::Kernel) return false;
   const auto& k = d.kernel;
   for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
@@ -1204,7 +1205,7 @@ bool changes(const scene::Draw3& d) {
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
   for (const auto& placed : s.runs)
-    if ((placed.run->formula || placed.run->copied) && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
+    if ((placed.run->formula || placed.run->sampled || placed.run->copied) && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
   return n;
 }
 const scene::CameraStep& camera_of(const void* frame, U step) {
@@ -1288,10 +1289,16 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
     while (list[same].node != list[surface->group].node) ++same;
     const Address streams = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
     const auto& models = f.description->scene3->draw(draw).model;
+    Address corners = streams + surface->triangles(p.step);
+    if (surface->is_mesh()) {
+      const gpu::Pin faces = data.residents()->pin(c, data.residence->faces.at(surface->faces));
+      if (!faces.ok()) return;  // the recording is refused
+      corners = faces.address;
+    }
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
     const ShapePush push{e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
-                         streams + surface->triangles(p.step), p.scale, draw_code(draw),
+                         corners, p.scale, draw_code(draw),
                          data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
@@ -1413,7 +1420,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
         for (auto& row : e) row[3] = float(double(row[3]) - double(margin) * (double(row[0]) + row[1]));
       }
   for (const auto& surface : v.list->surfaces)
-    if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
+    if (surface.steps() > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
   for (const auto& c : v.list->copied)
     if (changes(f.source->scene3->draw(c.draw))) changing.push_back(c.draw);
   std::ranges::sort(changing);

@@ -5,7 +5,8 @@ end may follow a value (`Sphere(radius=r.value)`, `Line3D(a.live.get_center(), b
 like solids share one mesh in the package, and each frame stands alone. Where a size changes the shape and not only
 its scale (a rounded edge, a torus's tube beside its ring) it is a number.
 
-They are lit, opaque and closed, with exact normals. The number of sides follows the size, so that an outline is within
+They are lit, opaque and closed, with exact normals. The outside alone is drawn, but for one that the camera is in, or that
+lets light through, which are drawn from both sides; `double_sided=` states it. The number of sides follows the size, so that an outline is within
 a tenth of a pixel of round in a 4K picture eight units high; `resolution=` states it, as faces round (Manim's pair is
 taken by its first number)."""
 
@@ -79,12 +80,23 @@ def _direction(direction, what: str):
 def _see_through(node, opacity) -> None:
     """Where a closed thing lets light through, its far side shows, so that side is drawn too."""
     v = fold(opacity)
-    if is_expr(v) or 0 < v < 1:
+    if (is_expr(v) or 0 < v < 1) and not node.sides_stated:
         node.double_sided = True
 
 
+def _state_sides(node, double_sided) -> None:
+    """What the author says of the sides that are drawn, whatever else asks for both; None: nothing."""
+    if double_sided is not None:
+        node.double_sided, node.shuts, node.sides_stated = bool(double_sided), False, True
+
+
 class _Closed(SurfaceHandle):
-    """A closed thing, or a side of one, of which only the outside is drawn while it is opaque."""
+    """A closed thing, or a side of one, of which only the outside is drawn while it is opaque and the camera isn't in it."""
+
+    def _show_both_sides(self) -> None:
+        """Of one that is open, unless the author said how many sides are drawn."""
+        if not self.node.sides_stated:
+            self.node.double_sided = True
 
     def set_fill(self, color=None, opacity=None, family: bool = True):
         super().set_fill(color, opacity, family)
@@ -97,7 +109,8 @@ class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
     `ShaderMaterial` in place of them all. `inside` is its colour inside, seen where it is cut open
-    (`cut_by`), the same as outside unless given.
+    (`cut_by`), the same as outside unless given. `double_sided`: whether its inside is drawn too; None draws it where it can be
+    seen, which is while the camera is in it, or where it is see-through.
 
     `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
     how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
@@ -113,10 +126,11 @@ class Solid(_Closed):
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
-                 unlit: bool = False, material=None, casts_shadows: bool = True, glow=None, inside=None, key: str | None = None):
+                 unlit: bool = False, material=None, casts_shadows: bool = True, double_sided: bool | None = None, glow=None, inside=None, key: str | None = None):
         what = type(self).__name__
-        node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        node = Surface(mesh=shape.mesh, uvs=shape.uvs, shuts=True, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         node.closed = shape.body
+        _state_sides(node, double_sided)
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
                      normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
                      closes=shape.closes)
@@ -230,7 +244,7 @@ class Cone(Solid):
         super().__init__(shapes.cone(_sides(resolution, r, what), bool(show_base)), turn=_direction(direction, what),
                          size=(r, r, h), **kwargs)
         if not show_base:
-            self.node.double_sided = True
+            self._show_both_sides()
 
     def _deep(self, x, y, z):
         r, _, h = self._made[2]
@@ -490,7 +504,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, key, **surface):
+    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, double_sided, key, **surface):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -499,7 +513,8 @@ class _Sweep(_Closed):
 
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
-                       key=key, type_name="Sweep")
+                       key=key, type_name="Sweep", shuts=True)
+        _state_sides(node, double_sided)
         surface_look(node, "SolidOfRevolution", color=color, default=BLUE, **surface)
         if opacity is not None:
             node.opacity = opacity
@@ -519,7 +534,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
-                 material=None, casts_shadows: bool = True, inside=None, key: str | None = None):
+                 material=None, casts_shadows: bool = True, double_sided: bool | None = None, inside=None, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -551,7 +566,7 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
-                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
+                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows, double_sided=double_sided)
         try:
             if inside is not None and is_expr(turn):
                 _refuse(f"{what}(inside=...): with an angle that follows a value it is made of sheets, whose cut has no face: give "
@@ -606,6 +621,10 @@ class SolidOfRevolution(Solids):
             for name, facing, spin in (("start", -1.0, (0., 0., 0., 1.)), ("end", 1.0, (0., 0., X.sin(half), X.cos(half)))):
                 face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing), body=False)
                 parts.append(_Turned(face, turn=spin, key=f"{name}{len(parts)}", **look))
+        p = np.vstack([line.points for piece in pieces for line in piece])
+        far, low, high = float(p[:, 0].max()), float(p[:, 1].min()), float(p[:, 1].max())
+        for part in parts:  # whichever way a part is turned about the axis
+            part.node.closed_box = (-far, -far, low, far, far, high)
         return parts
 
 

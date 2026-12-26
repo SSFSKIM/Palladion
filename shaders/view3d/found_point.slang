@@ -4,7 +4,7 @@
 #pragma once
 #include "corner_values.slang"
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
-// (scene::Draw3::inside_of), in `after`, how many words past it three rows lie, the way into its body's own space; else 0.
+// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0.
 MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
@@ -21,8 +21,8 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    if (of->after != 0u) {  // its triangles are too thin to tell a place by
-        let rows = (uint*)of + of->after;
+    if (of->bits != 0u) {  // its triangles are too thin to tell a place by
+        let rows = (uint*)of + of->bits;
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
             at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
         at.color = 1.0;
@@ -32,22 +32,26 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     const ImageHead head = *of;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
-        const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;
+        const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
     }
     if ((reads & kReadsColor) != 0u) {
-        uint* colours = t.vertices + head.color;
+        uint* colours = head.skin + head.color;
         at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
     }
     if ((reads & kReadsValue) != 0u) {
         uint* values = t.vertices + head.value;
         at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
     }
-    if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
-        const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
-        const float3 on = a.xyz * w.x + b.xyz * w.y + c.xyz * w.z;
+    if ((reads & kReadsUv) != 0u) {
+        float4 a;
+        float3 on;
+        if (hasTangents(head)) {
+            a = cornerTangent(head, t.vertices, t.at.x);
+            on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+        } else a = triangleTangent(head, t, 0u), on = a.xyz;
         const float3 along = place.way(on);
         if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }
