@@ -2,10 +2,14 @@
 names a patch with its word for each.
 
 **A range that moves.** The numbers of a bar are typeset as the script runs, so it has to know the ranges its scale comes to:
-the scale tells its bars each range it is given (`ColorScale.range`), `ranges=` says those that nothing gives (a range that
-follows a value). From the second on a bar has every round number of the way between them, each at the place its value has at
+the scale keeps each range it is given (`ColorScale.range`) and tells its bars, `ranges=` says those that nothing gives (a range
+that follows a value). From the second on a bar has every round number of the way between them, each at the place its value has at
 every moment and as strong as there is room for its step: the steps hand over to each other as those of a `LiveRange` do,
-whose rules these are. All of it is a function of the scale's range as it is at the moment, and of nothing else.
+whose rules these are. All of it is a function of the scale's range as it is at the moment, and of nothing else: a bar made
+after its scale has moved is as one made before, and what stands does so however long the range stays there.
+
+A range that is turned round, from (0, 10) to (10, 0), has no width for a moment. Every value then has the middle of the scale,
+as `ColorScale` says, and of the numbers only the one that is the whole range stands, if it is a round one.
 
 **Its box** is then a room (`layout.rooms.Room`), as a `Readout`'s is: the strip, what stands over it, and its numbers where the
 ranges it comes to rest at have them. No number that comes or goes on the way changes it."""
@@ -53,7 +57,7 @@ class _Even:
 
     def __init__(self, stops):
         ways = [tuple(sorted(s)) for s in stops]
-        self.of = {v: (step, k) for v, (_, step, k) in _graduations((*ways, ways[-1])).items()}
+        self.of = {v: (step, k) for v, (_, step, k) in _graduations((*ways, ways[-1])).items()}  # of a turned one, as of one that stays
         self.levels = sorted({step for step, _ in self.of.values()}, key=lambda s: -s[0] * 10. ** s[1])
 
     def level(self, v):
@@ -68,8 +72,8 @@ class _Even:
         return _size(M, high - low)
 
     @staticmethod
-    def share(M, v, low, high):
-        return (v - low) / (high - low)
+    def far(M, v, low):
+        return v - low
 
     def strength(self, M, v, on):
         if v not in self.of:  # of an earlier route
@@ -123,8 +127,8 @@ class _ByRatio:
         return _size(M, M.log(high / low) / math.log(10))
 
     @staticmethod
-    def share(M, v, low, high):
-        return M.log(v / low) / M.log(high / low)
+    def far(M, v, low):
+        return M.log(v / low)
 
     def strength(self, M, v, on):
         return on.get(self.of.get(v), 0.)
@@ -231,7 +235,7 @@ class ColorBar(Owner):
             _refuse(f"P.ColorBar: the numbers of {'an upright' if up else 'a lying'} bar stand on its "
                     f"{'right or left: side=P.RIGHT or P.LEFT' if up else 'lower or upper side: side=P.DOWN or P.UP'}")
         self._along, self._out = (np.array([0., 1.]) if up else np.array([1., 0.])), np.array(out, float)
-        self._stops = self._told(scale, ranges)
+        self._route = self._told(scale, ranges)
         self._thick = float(.2 if thickness is None else thickness)
         self._listed = None if isinstance(numbers, bool) else dict(numbers) if hasattr(numbers, "items") else {float(v): None for v in numbers}
         self._numbered = numbers is not False
@@ -265,26 +269,28 @@ class ColorBar(Owner):
         self.strip = Rectangle(width=size[0], height=size[1], stroke_width=0, fill_opacity=1, fill_color=way)
         self.outline = Rectangle(width=size[0], height=size[1], stroke_width=1.5, stroke_opacity=.4, fill_opacity=0, **ink)
         self._hang()
-        self._stand(live=len(self._stops) > 1 or self._follows(scale))
+        self._stand(live=len(self._stops) > 1 or None in scale._given)
         # As many parts whatever it shows, so that one bar turns into another part by part.
         return [self.strip, self.outline, self.ticks, self.numbers, *(VGroup(*([] if p is None else [p])) for p in (self.title, none))]
 
-    @staticmethod
-    def _follows(scale) -> bool:
-        return any(isinstance(v, Expr) for v in scale.base)
-
     def _told(self, scale, ranges) -> list:
-        """The ranges it has to be ready for: the scale's own first, where that is numbers, and those the author says."""
+        """The ranges it has to be ready for: those the scale was given, where they are numbers, and those the author says."""
         ranges = [tuple(map(float, r)) if np.ndim(r) == 1 and len(r) == 2 else _refuse(
             f"P.ColorBar: ranges={ranges!r} is a list of ranges, `[(0, 40), (0, 60)]`") for r in ranges]
-        if self._follows(scale):
-            if not ranges:
-                _refuse("P.ColorBar: the range of its scale follows a value, and its numbers are chosen before that is known: say "
-                        "the ranges it comes to, `P.ColorBar(scale, ranges=[(0, 40), (0, 90)])`")
-            self._said = True
-            return ranges
         self._said = bool(ranges)
-        return [scale.base, *(r for r in ranges if r != scale.base)]
+        if None in scale._given and not ranges:
+            _refuse("P.ColorBar: the range of its scale follows a value, and its numbers are chosen before that is known: say "
+                    "the ranges it comes to, `P.ColorBar(scale, ranges=[(0, 40), (0, 90)])`")
+        route = []
+        for r in (*(r for r in scale._given if r is not None), *ranges):
+            if not route or r != route[-1]:
+                route.append(r)
+        return route
+
+    @property
+    def _stops(self) -> list:
+        """The ranges of its route, each once."""
+        return list(dict.fromkeys(self._route))
 
     def _words(self, label, unit):
         if label is None and unit is None:
@@ -357,7 +363,7 @@ class ColorBar(Owner):
                             "the range")
         try:
             ratio = self.color_scale.log and max(max(map(abs, s)) / min(map(abs, s)) for s in stops) > 2  # else as good as even
-            self._ways = ways = _Ways(self, stops, None if self._listed is not None else (_ByRatio if ratio else _Even)(stops))
+            self._ways = ways = _Ways(self, stops, None if self._listed is not None else _ByRatio(stops) if ratio else _Even(self._route))
         except ValueError:
             _refuse(f"P.ColorBar: the ranges {stops} lie so far apart that a bar would draw over 256 numbers on the way: go "
                     "there in two moves, or cut to it with run_time=0")
@@ -387,19 +393,19 @@ class ColorBar(Owner):
                     p.node.opacity = much
 
     def _comes_to(self, ends, fresh: bool) -> None:
-        """Its scale is given another range (`ColorScale.range`): `fresh`, before any play has taken it, in place of the one it had."""
+        """Its scale is given another range (`ColorScale.range`), None one that follows a value: `fresh`, before any play has
+        taken it, in place of the one it had."""
         if self.color_scale.names:
             return
-        if any(isinstance(v, Expr) for v in ends):
+        if ends is None:
             if self._said:
                 return
             _refuse(f"{self.color_scale!r} is shown by a P.ColorBar, whose numbers are chosen before a value is known, and this range "
                     "follows one: say what it comes to where the bar is made, `P.ColorBar(scale, ranges=[(0, 40), (0, 90)])`")
-        ends = tuple(map(float, ends))
-        if ends in self._stops:
-            return
         first = fresh and not is_taken(self)
-        self._stops = [ends, *self._stops[1:]] if first else [*self._stops, ends]
+        if ends == self._route[0 if first else -1]:
+            return
+        self._route = [ends, *self._route[1:]] if first else [*self._route, ends]
         with settling():
             if first:
                 self._writes()
@@ -424,7 +430,7 @@ class ColorBar(Owner):
         if self.color_scale.names:
             _refuse(f"{self!r} shows names, which have no place on a strip: `key[\"{self.color_scale.names[0]}\"]` is one's patch")
         low, high = self.color_scale.range
-        at = self._ways.place(X, value, low, high) - self._length / 2
+        at = self._ways.at(X, low, high).place(value) - self._length / 2
         on = [self._along[k] * at + self._out[k] * self._thick / 2 for k in (0, 1)]
         still = np.array([[0. if isinstance(v, Expr) else float(v) for v in (*on, 0.)]])
         (points, moved), = self._member_groups(self.strip, [(still, tuple(v if isinstance(v, Expr) else None for v in (*on, 0.)))])
@@ -566,6 +572,7 @@ class _Ways:
         self._probe = None
         self.powers = bar._powers
         self.pitch, self.rests = {}, {}
+        self.resting = [self.at(np, *s) for s in stops]  # for how far past an end each has a number
         if rungs is None or not bar._numbered:
             return
         room = 0.
@@ -627,27 +634,31 @@ class _Ways:
         return _Mark.made(v, form, tick, mob, low)
 
     # -- where they stand ----------------------------------------------------------------------------------------------------------
-    def place(self, M, v, low, high):
-        """How far along the strip `v` stands, from its low end; what the range does not hold, at the end it is beyond."""
-        return self.length * M.minimum(1., M.maximum(0., self.scale.share(M, v, low, high)))
-
     def at(self, M, low, high) -> _Moment:
         return _Moment(self, M, low, high)
 
     def wanted(self) -> list:
-        """Each value with each form it is written in, where it stands so at a rest or for a twentieth of a way."""
-        a = np.array(self.stops, float)
-        t = np.linspace(0, 1, 97)[:, None]
-        route = np.concatenate([a[:1], *(p + (q - p) * t for p, q in zip(a, a[1:]))])  # as `.animate` takes the scale
-        rests = np.ones(len(route), bool)
-        rests[1:] = np.tile(np.isin(np.arange(97), (0, 96)), len(a) - 1)
-        out = []
+        """Each value with each form it is written in, where it stands so in some range of the route. A range is asked by how
+        much it shows, and not by when it does: how long it stays there is the easing's to say, or a value's that it follows."""
+        if self.rungs is None:
+            return list(self._might())
+        route = np.array(self._passed(), float)
         with np.errstate(all="ignore"):
             moment = self.at(np, route[:, 0], route[:, 1])
-            for v, form in self._might():
-                strong = np.broadcast_to(moment.of(_Mark(v, form))[1], rests.shape) > .5
-                if strong[rests].any() or strong.sum() >= 5:
-                    out.append((v, form))
+            return [(v, form) for v, form in self._might() if np.any(moment.of(_Mark(v, form))[1] > .5)]
+
+    def _passed(self) -> list:
+        """Ranges of the route so close that none shows a sixteenth of its length that those beside it don't."""
+        route, ratio = self.bar._route, self.scale is _ByRatio
+        out = [route[0]]
+        for (a, b), (c, d) in zip(route, route[1:]):
+            wide = lambda low, high: abs(math.log(high / low) if ratio else high - low)
+            least, t = min(wide(a, b), wide(c, d)) / 50, 0.
+            while t < 1:
+                low, high = out[-1]
+                fast = max(abs((c - a) / low), abs((d - b) / high)) if ratio else max(abs(c - a), abs(d - b))
+                t += max(wide(low, high), least) / (16 * fast)
+                out.append((a + (c - a) * t, b + (d - b) * t) if t < 1 else (c, d))
         return out
 
     def _might(self):
@@ -671,22 +682,34 @@ class _Moment:
     """The marks of a bar where its scale's range is from `low` to `high`: expressions to draw with (`M` is `expr`), or numbers."""
 
     def __init__(self, ways: _Ways, M, low, high):
-        self.ways, self.M, self.low, self.high = ways, M, low, high
+        self.ways, self.M, self.low = ways, M, low
+        self.flat = _size(M, high - low) <= 1e-300  # every value has the middle then, as in the scale itself
+        self.wide = M.where(self.flat, 1., ways.scale.far(M, high, low))
         self.span = None if ways.rungs is None else ways.rungs.span(M, low, high)
         self.on = {level: _rise(M, ways.rungs.gap(level) * ways.length / self.span - pitch, ways.rests[level])
                    for level, pitch in ways.pitch.items() if max(ways.rests[level]) > 1e-8}
 
+    def share(self, v):
+        return self.M.where(self.flat, .5, self.ways.scale.far(self.M, v, self.low) / self.wide)
+
+    def place(self, v):
+        """How far along the strip `v` stands, from its low end; what the range does not hold, at the end it is beyond."""
+        return self.ways.length * self.M.minimum(1., self.M.maximum(0., self.share(v)))
+
+    def beyond(self, v):
+        """How far past an end of the strip the range has `v`, below 0 where it holds it. One without a width holds one number."""
+        M, share = self.M, self.share(v)
+        return self.ways.length * M.where(self.flat, M.where(_size(M, v - self.low) <= 1e-300, -1., 1.), M.maximum(-share, share - 1.))
+
     def of(self, mark) -> tuple:
         """Where a mark stands along the strip, and how strong."""
         w, M, v = self.ways, self.M, mark.value
-        beyond = lambda share: M.maximum(-share, share - 1.) * w.length
-        rests = [float(np.maximum(-e, e - 1.)) * w.length for e in (w.scale.share(np, v, *s) for s in w.stops)]
-        much = 1 - _rise(M, beyond(w.scale.share(M, v, self.low, self.high)), rests, .08)
+        much = 1 - _rise(M, self.beyond(v), [float(rest.beyond(v)) for rest in w.resting], .08)
         if mark.form is None:
             much = much * self._between(v)
         elif w.rungs is not None:
             much = much * w.rungs.strength(M, v, self.on) * self._written(mark.form)
-        return w.place(M, v, self.low, self.high), much
+        return self.place(v), much
 
     def _between(self, v):
         """How strong the marks between numbers are: every power of ten, and what lies between two of them where there is room."""
