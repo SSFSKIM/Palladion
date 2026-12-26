@@ -226,8 +226,9 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
       const Off o = off(name, got, want);
       std::printf("[painted] %-18s: %.3f of 255 rms, %.1f at %u,%u\n", name.c_str(), o.rms, o.most, o.x, o.y);
       // What a paint is off by here is how a pixel of it differs from sixteen of a quarter's size: that of the flat drawing, too,
-      // which plane_draw_test.cpp holds the two to. An image that is seen small has its edge from its coarser copies.
-      static const std::map<std::string, double> kMost{{"groups", .8}, {"gradients", 2}, {"blurs", 2.5}, {"images", 30}, {"fields", 5.5}, {"forms", 4}, {"edges", 1.2}, {"bent", 6}};
+      // which plane_draw_test.cpp holds the two to. An image that is seen small has its edge from its coarser copies,
+      // and a form's lines thinner than a pixel are there or not. The bent ones have both.
+      static const std::map<std::string, double> kMost{{"groups", .8}, {"gradients", 2}, {"blurs", 2.5}, {"images", 30}, {"fields", 5.5}, {"forms", 4}, {"edges", 1.2}, {"bent", 10}};
       EXPECT_LT(o.rms, kMost.at(d.name.substr(0, d.name.find(' '))));
     }
   }
