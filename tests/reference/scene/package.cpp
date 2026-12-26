@@ -447,6 +447,7 @@ struct Shaders {
   /// A column of `node`, a SampledField, at the moment that its SampleTime says.
   std::shared_ptr<const Grid> grid(std::uint32_t node, std::uint32_t column) {
     const schema::SampledField& field = *package.composition()->nodes()->Get(node)->kind_as_SampledField();
+    if (field.columns()->Get(column)->source() == schema::ColumnSource::Made) throw Refused("a shader that reads numbers on a grid that a shader makes");
     std::shared_ptr<const eval::RowTable>& table = kept.grids[node];
     if (!table) table = std::make_shared<const eval::RowTable>(field, resources_of(container));
     const schema::Column& c = *field.columns()->Get(column);
@@ -860,6 +861,7 @@ struct Reader::Kept {
     std::string error;
     facts = eval::validate(*graph, error);
     if (!error.empty()) throw std::runtime_error(error);
+    eval::find_made(*graph, facts);
   }
   std::optional<eval::RowTables> rows;
   std::map<std::pair<ir::Hash, std::uint32_t>, std::shared_ptr<const Shape>> meshes;  // the node where a colour reads its numbers, else ~0
@@ -1191,6 +1193,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (surface.color_by() && by_scale(*surface.color_by())) not_drawn("surface coloured by a scale");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        if (const schema::ParametricSurface* p = surface.source_as_ParametricSurface(); formula && p) {
+          if (!kept_->graph) kept_->open(package);
+          const auto made = [&](std::uint32_t k) { return k < kept_->facts.size() && kept_->facts[k].made; };
+          if (made(p->x()) || made(p->y()) || made(p->z()) || (surface.color_by() && surface.color_by()->value() == schema::SurfaceValue::Formula && made(surface.color_by()->formula())))
+            not_drawn("surface whose formula reads numbers that a shader makes");
+        }
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
         if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
         if (surface.inside() != 0xFFFFFFFFu && !gone) {  // by its skin already, cut or not

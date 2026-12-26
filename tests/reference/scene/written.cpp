@@ -94,9 +94,24 @@ constexpr const char* kGrid = R"(public struct FieldGrid {
     internal Tex2D places, samples;
     internal int3 count;
     internal float3 first, step;
-    public __init(Tex2D places, Tex2D samples, int3 count, float3 first, float3 step) { this.places = places; this.samples = samples; this.count = count; this.first = first; this.step = step; }
+    internal bool open;  // its fourth number is an alpha, by which the others count
+    public __init(Tex2D places, Tex2D samples, int3 count, float3 first, float3 step, bool open) { this.places = places; this.samples = samples; this.count = count; this.first = first; this.step = step; this.open = open; }
     float4 at<let D : int>(float3 place) { return places.Load(int3(asint(place.x), asint(place.y), asint(place.z))); }
     float4 sample<let D : int>(int3 index) { return samples.Load(index); }
+    // Over the whole cell, by places two to a sample, up to 128 along a side.
+    float4 mean<let D : int>(float2 place, float2 right, float2 down) {
+        const float2 grain = abs(step.xy);
+        const int across = clamp(int(ceil(2.0 * length(right / grain))), 1, 128), below = clamp(int(ceil(2.0 * length(down / grain))), 1, 128);
+        float4 all = 0.0;
+        for (int j = 0; j < below; ++j)
+            for (int i = 0; i < across; ++i) {
+                const float4 v = at<D>(float3(place + right * ((float(i) + 0.5) / float(across) - 0.5) + down * ((float(j) + 0.5) / float(below) - 0.5), 0.0));
+                all += open ? float4(v.rgb * v.a, v.a) : v;
+            }
+        all /= float(across * below);
+        if (open) all.rgb /= all.a > 0.0 ? all.a : 1.0;
+        return all;
+    }
 })";
 constexpr const char* kTexelCaller = R"(
 struct Told { uint2 xy, extent, before; uint index, count, seed, asks; };
@@ -497,7 +512,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
       };
       const std::string count = three("int3", "int"), first = three("float3", "asfloat"), step = three("float3", "asfloat");
       caller += "    p." + f.name + " = Field" + std::to_string(f.axes) + "<float" + (f.size > 1 ? std::to_string(f.size) : "") + ">(FieldGrid(g.textures[" + std::to_string(textures) + "], g.textures[" +
-                std::to_string(textures + 1) + "], " + count + ", " + first + ", " + step + "));\n";
+                std::to_string(textures + 1) + "], " + count + ", " + first + ", " + step + ", g.words[" + std::to_string(word++) + "] != 0u));\n";
       textures += 2;
       continue;
     }
@@ -604,6 +619,7 @@ void Code::hold(Held& out, Values values) const {
       for (std::size_t k = 0; k < 3; ++k) out.words.push_back(std::uint32_t(axis(k).count));
       for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).first));
       for (std::size_t k = 0; k < 3; ++k) word(float(axis(k).step));
+      out.words.push_back(grid->weighed);
       out.reads_by(std::make_unique<const Gridded>(grid, true)), out.reads_by(std::make_unique<const Gridded>(grid, false));
     } else if (f.type == Field::Type::Sampler) samplers += f.elements;
     else
