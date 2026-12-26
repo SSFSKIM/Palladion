@@ -197,6 +197,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
     emit("gather_painted", "#define VIEW_PAINTED\n" + (here / "gather_painted.slang").read_text())
+    emit("bends", (here / "bends.slang").read_text())
     emit("merge_places", (here / "merge_places.slang").read_text())
     emit("merge_through", "#define VIEW_THROUGH\n" + (here / "merge_places.slang").read_text())
     emit("gather_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "gather_painted.slang").read_text())

@@ -758,6 +758,28 @@ public Answer mixedAnswers(Answer a, Answer b, float w) {
     return a;
 }
 
+// For the engine: the mean of what one surface answers at several places of a pixel. Of a drawing's colour and of light there is no
+// middle: that of which there is more stands, for all.
+public struct AnswersMean {
+    internal float3 shown, light;
+    internal float2 covers;
+    internal float places;
+    public __init() { shown = light = 0.0, covers = 0.0, places = 0.0; }
+    [mutating] public void add(Answer a) {
+        if (a.light) light += a.colour * a.share, covers.y += a.share;
+        else shown += a.colour * a.share, covers.x += a.share;
+        places += 1.0;
+    }
+    public Answer mean() {
+        Answer a;
+        a.light = covers.y > covers.x;
+        const float most = a.light ? covers.y : covers.x;
+        a.colour = (a.light ? light : shown) / max(most, 1e-30);
+        a.share = saturate((covers.x + covers.y) / max(places, 1.0));
+        return a;
+    }
+}
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for

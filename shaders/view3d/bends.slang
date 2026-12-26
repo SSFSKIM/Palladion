@@ -1,0 +1,116 @@
+// Which points of painted surfaces are asked again. An author writes a hard edge, step() or frac() or a drawn line, and the surface's
+// shader is asked once a pixel, so that a pixel through which the edge goes shows one side of it alone. Here each answer is compared
+// with those of the pixels beside it on the same surface: where it bends, which an even slope doesn't, the point is listed, and is
+// worked out at up to 16 places of the pixel (material_points.slang). Over the runs that find_materials.slang lists, after the
+// authors' kernels have answered for them.
+import palladion.shader;
+import palladion.graph.material_points;
+#include "palladion/msaa.slang"
+#include "scene_types.slang"
+#include "half16.slang"
+#define SHADED g.shaded
+#include "shade.slang"
+#include "surfaces.slang"
+
+struct Slab { uint x; Atomic<uint> y; uint z; Atomic<uint> runs; };  // find_materials.slang's
+struct Bends {
+    Shaded* shaded;
+    uint* points;
+    MaterialRun* runs;      // the slab's first
+    Slab* slab;             // its own dispatch
+    MaterialView* view;
+    uint4* rest;            // the view's Surfaces
+    uint4* others;          // the answers of a pixel's further surfaces
+    Slab* slabs;            // of what is asked again: the material's first
+    MaterialRun* again;     // likewise its first run
+    uint code, shift;       // whose slabs they are, and 1 << shift runs to one of what is asked again
+    uint told;              // the material's Code::reads
+    uint size;              // px: the width, and the height from bit 16 on
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+    DescriptorHandle<Texture2D<uint4>> first;  // the answers of the first
+};
+[[vk::push_constant]] ConstantBuffer<Bends> g;
+
+int2 sizeOf() { return int2(g.size & 0xffffu, g.size >> 16); }
+Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
+
+// An answer as an eye takes it, near enough to compare two: 1/255 is a code. Light is brought within what a picture shows.
+float4 seen(uint4 record) {
+    const MaterialRecord r = unpackMaterial(record, float3(0.0, 0.0, 1.0));
+    const float3 c = max(r.emitted, 0.0), shown = r.shown ? min(c, 1.0) : c / (1.0 + max(c.x, max(c.y, c.z)));
+    return float4(sqrt(shown) * r.opacity, r.opacity);
+}
+// Whose surface it is: the draw, and which copy.
+uint2 whose(uint triangle) {
+    const Chunk chunk = chunkOf(SHADED, triangle);
+    return uint2(chunk.draw, isCopy(SHADED, triangle) ? chunk.place : 0u);
+}
+// The answer of the same surface at the pixel `p`.
+bool beside(Surfaces surfaces, int2 p, uint2 mine, out float4 answer) {
+    answer = 0.0;
+    if (any(p < 0) || any(p >= sizeOf())) return false;
+    const uint count = surfaceCount(surfaces, p);
+    for (uint k = 0u; k < count; ++k) {
+        const uint index = k == 0u ? 0u : surfaces.more.Load(int3(p, 0)) + k - 1u;
+        const uint triangle = k == 0u ? surfaces.s.Load(int3(p, 0)).y : surfaces.rest[index].w;
+        if (any(whose(triangle) != mine)) continue;
+        answer = seen(k == 0u ? g.first.Load(int3(p, 0)) : g.others[index]);
+        return true;
+    }
+    return false;
+}
+float most(float4 v) { return max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); }
+static const float kBend = 2.5 / 255.0;
+// Whether `here` is off the straight line between its two neighbours. One alone tells no slope from an edge: only what is small is let be.
+bool bends(float4 here, bool hasA, float4 a, bool hasB, float4 b) {
+    if (hasA && hasB) return most(a + b - 2.0 * here) > 2.0 * kBend || most(a - here) > 24.0 * kBend;
+    return (hasA && most(a - here) > 2.0 * kBend) || (hasB && most(b - here) > 2.0 * kBend);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBends(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
+    const uint n = group.x + 64u * group.y;
+    if (n >= g.slab->runs.load()) return;
+    const MaterialRun run = g.runs[n];
+    if (i >= run.count) return;
+    const uint at = run.first + i * (materialPointWords(g.told & 255u) + arrivingWords(g.told));
+    uint* from = g.points + at;
+    // Its pixel, from where it is.
+    const float3 to = asfloat(uint3(from[2], from[3], from[4])) - g.view->origin;
+    const float3 across = g.view->across, down = g.view->down, axis = cross(down, across);
+    const float depth = dot(to, axis) / dot(g.view->ahead, axis);
+    const float3 aside = (to - g.view->ahead * depth) / (g.view->perspective != 0.0 ? depth : 1.0);
+    const float3 u = cross(down, axis), v = cross(axis, across);
+    const int2 p = int2(floor(float2(dot(aside, u) / dot(across, u), dot(aside, v) / dot(down, v))));
+    if (any(p < 0) || any(p >= sizeOf())) return;
+    const Surfaces surfaces = surfacesOf();
+    const uint count = surfaceCount(surfaces, p), target = from[0];
+    Surface s = {};
+    uint k = 0u;
+    for (; k < count; ++k) {
+        s = surfaceAt(surfaces, p, k);
+        if (target == (k == 0u ? materialTarget(p) : kOfRest | s.index)) break;
+    }
+    if (k >= count) return;
+    const float4 here = seen(k == 0u ? g.first.Load(int3(p, 0)) : g.others[s.index]);
+    const uint2 mine = whose(s.triangle);
+    float4 a, b, c, d;
+    const bool hasA = beside(surfaces, p - int2(1, 0), mine, a), hasB = beside(surfaces, p + int2(1, 0), mine, b);
+    const bool hasC = beside(surfaces, p - int2(0, 1), mine, c), hasD = beside(surfaces, p + int2(0, 1), mine, d);
+    if (!bends(here, hasA, a, hasB, b) && !bends(here, hasC, c, hasD, d) && (hasA || hasB || hasC || hasD)) return;
+    uint* counts = (uint*)g.view + (g.view->againListed + g.code);
+    const uint place = ((Atomic<uint>*)counts)->add(1u), room = g.view->againRoom;
+    if (place >= room) return;  // the frame is drawn again
+    uint* entry = g.points + (g.view->again + 2u * (room * g.code + place));
+    entry[0] = at, entry[1] = againWord(s.samples, countbits(s.seen) == countbits(s.samples) ? 0u : 1u + firstbitlow(s.seen));
+    if (place % kRunPoints != 0u) return;
+    const uint next = place / kRunPoints;
+    const MaterialRun one = { next, kAgain | g.code };
+    g.again[next] = one;
+    Slab* slab = g.slabs + (next >> g.shift);
+    slab->runs.add(1u);
+    if ((next & 63u) == 0u) slab->y.add(1u);
+}

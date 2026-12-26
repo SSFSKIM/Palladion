@@ -17,9 +17,9 @@ public struct MaterialView {
     public float3 across;
     public float high;  // the picture, in pixels
     public float3 down;
-    public uint pad1;
+    public uint again;        // where the lists of what is asked again begin (below), in words of the pool, one after another
     public float3 scene;
-    public uint pad2;
+    public uint againRoom;    // of each, in points
     // For found_points.slang.
     public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
     public uint copies;   // the first of the looks that places of copies have
@@ -28,9 +28,10 @@ public struct MaterialView {
     public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
     public uint room;     // of each, in points
     public uint listed;   // how many words from here on each one's number of points
-    public uint pad3;
+    public uint againListed;  // how many words from here on each one's number of points that are asked again
     // Of the points that are listed for a material, how many run `n` of them has.
-    public uint packed(uint* counts, uint n) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
+    public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
+    public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
 };
 // Of a surface.
 public struct MaterialLook {
@@ -49,7 +50,7 @@ public struct MaterialRun {
     public uint first;
     public uint count;
 };
-public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30;
+public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30, kAgain = 1u << 28;
 // The surface `k` of a pixel.
 public uint materialPlace(int2 pixel, uint k) { return uint(pixel.x) | uint(pixel.y) << 15 | k << 30; }
 // A see-through fragment: its pixel, the triangle and the samples that see it, the plane it lies on, and its place among them all.
@@ -130,6 +131,58 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
     }
     if ((reads & kReadsUv2) != 0u) at.uv2X = heldHalves(at.uv2X.x, at.uv2X.y, none), at.uv2Y = heldHalves(at.uv2Y.x, at.uv2Y.y, none);
     if ((reads & kReadsColor) != 0u) at.color = float4(heldHalves(at.color.x, at.color.y, none), heldHalves(at.color.z, at.color.w, none));
+    return at;
+}
+
+// ---- Where a pixel is asked again -----------------------------------------------------------------------------------------
+// A surface's answer at one place of a pixel is not the pixel's where an edge that the author drew goes through it. bends.slang
+// finds those pixels, and their points are worked out again at up to 16 places within what the surface covers of the pixel; the
+// mean is their answer. The run of such points is marked kAgain, with whose material it is, and says which of its list; two
+// words each: where the point is, and what againWord has.
+
+// The four samples that see the surface, and where the place of its point is, as packS has it (surfaces.slang).
+public uint againWord(uint samples, uint at) { return samples | at << 4; }
+static const float2 kFourSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
+float2 pointOfWord(uint word) {
+    const uint at = word >> 4 & 7u;
+    float2 sum = 0.0;
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+        if (at != 0u ? k == at - 1u : (word >> k & 1u) != 0u) sum += kFourSamples[k];
+    return sum / float(at != 0u ? 1u : max(countbits(word & 15u), 1u));
+}
+// Which of the 16 are asked: a sample stands for its quarter of the pixel.
+public uint againPlaces(uint word) {
+    uint places = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
+        if ((word >> k & 1u) != 0u) places |= 15u << 4u * k;
+    return places;
+}
+// The way to place `k` from the surface's point, in pixels. No two are in one sixteenth of the pixel's width or height.
+public float2 againWay(uint word, uint k) {
+    const float2 cell = float2(uint2(k >> 2 & 1u, k >> 3) * 2u + uint2(k & 1u, k >> 1 & 1u));
+    return (cell + float2(cell.y + 0.5, 3.5 - cell.x) / 4.0) / 4.0 - pointOfWord(word);
+}
+// How much finer than the pixel one of them is.
+public static const float kAgainFiner = 0.25;
+// The point a part of a pixel aside, on the surface's plane. What an author reads of the pixel's size stays the pixel's.
+public MaterialPoint pointAside(MaterialPoint at, float2 way) {
+    at.position += at.positionX * way.x + at.positionY * way.y;
+    at.own += at.ownX * way.x + at.ownY * way.y;
+    at.normal = normalize(at.normal + at.normalX * way.x + at.normalY * way.y);
+    at.uv += at.uvX * way.x + at.uvY * way.y, at.uv2 += at.uv2X * way.x + at.uv2Y * way.y;
+    at.positionX *= kAgainFiner, at.positionY *= kAgainFiner, at.ownX *= kAgainFiner, at.ownY *= kAgainFiner;
+    at.normalX *= kAgainFiner, at.normalY *= kAgainFiner;
+    at.uvX *= kAgainFiner, at.uvY *= kAgainFiner, at.uv2X *= kAgainFiner, at.uv2Y *= kAgainFiner;
+    at.steps /= kAgainFiner;
+    return at;
+}
+Amount amountAside(Amount a, float2 way, float least) { return Amount(max(a.value + dot(a.slope, way), least), a.slope * kAgainFiner); }
+public Arriving arrivingAside(Arriving at, float2 way) {
+    at.together = amountAside(at.together, way, 0.0), at.open = amountAside(at.open, way, 0.0), at.shine = amountAside(at.shine, way, 0.0);
+    [ForceUnroll] for (uint k = 0u; k < kMostLamps; ++k) {
+        at.lamps[k].arrives = amountAside(at.lamps[k].arrives, way, 0.0);
+        at.lamps[k].facing = amountAside(at.lamps[k].facing, way, -1.0);
+    }
     return at;
 }
 

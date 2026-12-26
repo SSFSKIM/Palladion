@@ -57,7 +57,7 @@ Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return 
 Code codeOf(uint k) { return ((Code*)(g.tables + kTables))[k]; }
 
 static const uint kNone = 0xffffffffu;
-static const uint kTold = 8u;  // cpp/render/materials/src/materials.cpp's
+static const uint kTold = 9u;  // cpp/render/materials/src/materials.cpp's
 #ifdef VIEW_PAINTED
 static const uint kBlockWords = 64u;     // cpp/render/materials/src/materials.cpp's
 #else
