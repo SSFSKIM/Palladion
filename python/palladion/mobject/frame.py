@@ -24,6 +24,7 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.nodes import Node
 from palladion.core.properties import LINEAR, UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 from palladion.ir.schema_fb import ExprOp
@@ -315,7 +316,7 @@ def linear_of(node) -> np.ndarray:
     (whatever clips the compile has written on them: those are the engine's); in a baked
     call, from the frame's (`Node.current`). Numbers, or an object matrix where its turn or
     its size follows a value."""
-    if not _IN_CALL and node.is_unturned():
+    if not _IN_CALL and isinstance(node, Node) and node.is_unturned():  # some ask with a stand-in that has values alone
         return _EYE.copy()
     q, a, skew, size = [node.current(name) for name in LINEAR]
     if is_live(*q, a, *skew, *size):
