@@ -300,7 +300,7 @@ def test_the_sky_in_a_mirror_is_the_whole_sky(tmp_path):
         s = sheet("floor")
         s.base_color, s.metalness, s.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
         sky = Light(kind="sky", key="sky")
-        sky.color, sky.horizon_color, sky.ground_color, sky.illuminance = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 1.0
+        sky.color, sky.horizon, sky.ground, sky.illuminance = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 1.0
         return s, sky, camera()
 
     exact = ("--surface", "defined", "--tolerance", "0.5")
