@@ -55,10 +55,11 @@ def _hung(carrier, tilt, weight: float, i: int):
 
 
 def bone(nodes: Sequence[Tracker], i: int, way: tuple[float, float], root: tuple, carrier, how: Spring, stage: Stage = HERE,
-         lies=0.0, put=setattr) -> tuple:
+         lies=0.0, put=setattr, within: Callable | None = None) -> tuple:
     """The bone `i` of a loose chain, `way` at rest, from the place `root` on what has turned by `carrier`; `lies`: how far from
     there the pose has it. `nodes`: its three trackers, where its root was, how fast that went, and its own turn. Gives its turn
-    and what a frame of so many seconds does, for a `Stepped`. `put(node, name, value)` says where they begin: at rest, as it hangs."""
+    and what a frame of so many seconds does, for a `Stepped`. `put(node, name, value)` says where they begin: at rest, as it hangs. `within(turn)`: the turn
+    nearest to one that what it lies on leaves it; the bone is never beyond that, and goes along with what pushes it."""
     was, went, swung = nodes
     bx, by = float(way[0]), float(way[1])
     size = math.hypot(bx, by)
@@ -67,6 +68,8 @@ def bone(nodes: Sequence[Tracker], i: int, way: tuple[float, float], root: tuple
     f = how.frequency * how.slower ** i
     w, limit = 2 * math.pi * f, 1.2 if how.limit is None else how.limit
     way, base, last = _hung(carrier, stage.tilt, how.weight, i) + lies, stage.out(*root), Tracker()
+    if within is not None:
+        way = within(way)
     put(was, "value", base), put(went, "value", (0.0, 0.0)), put(swung, "value", (way, 0.0)), put(last, "value", (way, 0.0))
 
     def writes(dt: float) -> list:
@@ -106,6 +109,9 @@ def bone(nodes: Sequence[Tracker], i: int, way: tuple[float, float], root: tuple
                 held = X.exp(-stiff * past)
                 t = X.where(past > 0, before + X.sign(t - before) * how.bend * (1 + X.minimum((1 - held) / stiff, 1.0)), t)
                 speed = speed * held
+            if within is not None:
+                free, t = t, within(t)
+                speed = X.where(abs(t - free) > STILL, turning, speed)
             return t, X.where(still, 0.0, speed)
 
         return [(swung, swing), (went, lambda s: tuple(s.value[k] + new * faster[k] for k in (0, 1))),

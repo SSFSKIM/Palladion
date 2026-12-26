@@ -12,8 +12,9 @@ from .head import Face
 from .paces import Paces
 from .parts import Limb
 from .pose import mix
+from .hang import Hang
 from .spring import Spring
 from .turnaround import Head
 from .walk import Gait
 
-__all__ = ["Rig", "Limb", "Drawings", "Face", "Head", "Act", "Walk", "Gait", "Paces", "Spring", "mix"]
+__all__ = ["Rig", "Limb", "Drawings", "Face", "Head", "Act", "Walk", "Gait", "Paces", "Spring", "Hang", "mix"]
