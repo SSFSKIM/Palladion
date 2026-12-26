@@ -26,9 +26,9 @@ face.set_light(street)
 scene.play(*(g.animate.stretch(.05, 1) for g in gaps))
 
 # 3. Sun behind leaves in the wind.
-sun = P.Lamp(direction=(-.4, .8, .6), color="#ffe2a8", behind=leaves)   # an SVG of a branch, a group, anything drawn
-for k, leaf in enumerate(leaves):
-    leaf.rotation = .12 * X.sin(1.7 * P.time() + k)
+sun = P.Lamp(direction=(-.4, .8, .6), color="#ffe2a8", behind=leaves.copy())   # an SVG of a branch, a group, anything drawn; the leaves are seen too
+for k, leaf in enumerate([*leaves, *sun.behind]):
+    leaf.always.rotate(.12 * X.sin(1.7 * P.time() + k % len(leaves)))
 girl.set_light(sun)
 
 # 4. A lantern that swings: its bars go over the walls.
@@ -43,10 +43,10 @@ pot.set_light(flame, form={"#3a2418": P.Hollow(1.2)})       # the dark ellipse i
 ## The words
 
 - **`through=` and `behind=` belong to the lamp.** Its light comes only where `through` covers, and doesn't come where `behind` covers. Both may be given: a window with a tree before it. A window is said by its panes, leaves by themselves, so nobody has to draw the opposite of what they mean.
-- **What is given is drawn where its light falls**: on the picture's own plane, as the lamp stands when the film begins. So an author places the patch of light, which is what a shot is about, and not a window somewhere outside of the frame. The rest follows. On a form it bends over what is nearer or farther, on a wall behind it lies farther along, and as the lamp moves it wanders.
-- **How far away it stands** (`away=`) decides only how fast it wanders as the lamp moves: half of the way to a near lamp, as far as the drawing is wide for a far one.
-- **How soft its edge is** (`soft=`) comes from the drawing: a share of its thickest part. Leaves are crisper than a window in units, and alike beside their size.
-- It is the lamp's from then on, as a mask is its layer's: `lamp.through` and `lamp.behind` move, grow and fade by the ordinary means, and it isn't seen. What should be seen too is given as a copy. Fading it takes its effect away.
+- **What is given stands at its own place, and light goes through it there** (said so with C3, that it holds for solids too). In a picture that place is the picture's plane: it is drawn where its light falls, as the lamp stands when the film begins. So an author places the patch of light, which is what a shot is about, and not a window somewhere outside of the frame. The rest follows. On a form it bends over what is nearer or farther, on a wall behind it lies farther along, and as the lamp moves it wanders.
+- **How far away it stands** (`away=`) decides only how fast it wanders as the lamp moves: half of the way to a near lamp, as far as the drawing is wide for a far one. It is for pictures, where a thing has no depth of its own; a lamp for solids refuses it and names the drawing's place.
+- **How soft its edge is** (`soft=`) is a share of how thick its shapes are, .12 by itself; the edge of a cone's light can be said by the same word. Leaves are crisper than a window in units, and alike beside their size.
+- It is the lamp's from then on, as a mask is its layer's: `lamp.through` and `lamp.behind` move, grow and fade by the ordinary means, and it isn't seen. What should be seen too is given as a copy. Panes that fade out let no more light through, and leaves that fade out let it by.
 - What is left of a lamp's light in the dark part is nothing: the shade's own light and the other lamps are what one sees there. A shadow of `set_light(shadow=.9)` is another thing, and unchanged.
 - `P.Lamp` for solids will have the same two words with the same meaning (3d-light's lamps cast a real one's shadow already, and what is given here is the one that isn't in the scene).
 

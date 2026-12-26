@@ -83,7 +83,7 @@ class Lamp(Dot):
     `through=panes`: it lights only where the panes are, as through a window, and `behind=leaves`: only where they aren't. Either
     is drawn where that light or shade is to fall on the picture as the film begins, isn't seen itself, and moves and turns as any
     object does; the lamp's own moves carry the light over what it falls on. It stands `away` before the picture: half of the way to a
-    near lamp, and for a far one as far as it is wide. `soft` is how wide its edge is blurred."""
+    near lamp, and for a far one as far as it is wide. `soft` is how wide its edge is, in how thick its shapes are."""
 
     def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, through=None, behind=None, away=None, soft=None, key: str | None = None):
         if (at is None) == (direction is None):
@@ -140,7 +140,7 @@ class _Screen(Layer):
         self.node.group_part = fb.Part.Source
         self.word = word
         self.away = None if away is None else _number("how far away it stands", away)
-        self.soft = None if soft is None else _number("how soft its edge is", soft)
+        self.soft = SCREEN_SOFT if soft is None else _number("how soft its edge is", soft)
 
 
 @dataclass(frozen=True)
@@ -1267,7 +1267,7 @@ def _stood(lamp, screen: _Screen) -> FormCaster:
         small = 1 - away / z
         hold.translation, hold.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small)
     hold.add(picture := SoftPicture(screen.node, tinted=True))
-    soft = SCREEN_SOFT * _thick(points, screen) if screen.soft is None else screen.soft
+    soft = screen.soft * _thick(points, screen)
     picture.blur_sigma = (soft / 2, soft / 2)
     return FormCaster(screen.node, picture=picture, height=away / small, lamp=lamp._lamp, inverse=screen.word == "through")
 
