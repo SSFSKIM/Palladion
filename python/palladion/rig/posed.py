@@ -274,9 +274,13 @@ class Posed(Posable, Layer):
         that lies. None for what takes none and throws none."""
         return None
 
-    def _ridges(self) -> list:
-        """What stands out of the lowest of these layers by itself and shades the rest of it, in light: each by places along it in the drawing, (x, y) and how
-        thick it is there."""
+    def _overhang(self) -> float:
+        """How high these layers lie over what they stand before, a head's chin over its neck, where they throw their outline."""
+        return 0.0
+
+    def _ridges(self, holds: Callable) -> list:
+        """What stands out of the lowest of these layers by itself and shades the rest of it, in light: each by places along it in the drawing, (x, y), how
+        thick it is there, and how much higher than what the light has there. `holds`: whether that layer covers a place."""
         return []
 
     def _stuff(self, path) -> str | None:

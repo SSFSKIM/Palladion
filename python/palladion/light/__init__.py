@@ -1030,14 +1030,14 @@ def _cast(core, nodes: list) -> None:
                 over = {name: high - layer[1] for name, (high, _) in layers.get(of, {}).items() if name != layer[0] and high > layer[1]} if id(node) in lit else {}
                 if layer[1] > 0:
                     layers.setdefault(of, {}).setdefault(layer[0], (layer[1], node))
-            flats = [FormCaster(picture.source, picture=picture, height=LAYER_LIES * high, lies=True, far=LAYER_FAR * LAYER_LIES * high) for name, high in over.items()
-                     if (picture := _outline_of(*layers[of][name], name, made))]
+            flats = [flat for name, high in over.items() if (flat := _flat(layers[of][name][1], name, LAYER_LIES * high, made))]
             ridges = _ridges(core, *lowest[of][1:], made) if layer is not None and not layer[1] and id(node) in lit and of in lowest else ()
             if others or flats or ridges:
                 paint = node.fill_paint.node
-                reach = max([SHADOW_REACH * t.thick / body.scale for t in others] + [LAYER_REACH * c.height for c in flats] + [c.reach for c in ridges]) * size
+                round_ = [SHADOW_REACH * t.thick / body.scale for t in others] + [c.reach for c in ridges]
+                reach = max(round_ + [LAYER_REACH * c.height for c in flats]) * size
                 paint.casters = (*(t.caster(lies=body.thing is not None or t.of[0] != id(body)) for t in others), *flats, *(c.caster for c in ridges))
-                paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
+                paint.shadow = reach, reach * SHADOW_SOFT, min(round_, default=0) * size * SHADOW_LIFT, SHADOW_SPREAD
                 if on.form is None and any(c.lies and c.picture is None for c in paint.casters):
                     node.add(ground := _swelled(body.ground, inner))
                     paint.ground = ground
@@ -1049,8 +1049,10 @@ def _cast(core, nodes: list) -> None:
             ways = [] if not body.drawn else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
             if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
                 all_of = body.lines[k] if body.thing is None else [line for lines, _ in body.outlines for line in lines]
-                thrown.append(_Thrown(of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick,
-                                      goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
+                over = node.__dict__["bent"].by()._overhang() if of in lowest else 0
+                flat = _flat(node, None, over, made) if over else None
+                cast = functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {}))
+                thrown.append(_Thrown(of, cast if flat is None else lambda lies, flat=flat: flat, thick, goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
 
 
 class _Thrown(NamedTuple):
@@ -1066,19 +1068,20 @@ class _Thrown(NamedTuple):
     turns: tuple = ()
 
 
-def _outline_of(high: float, node, name, made: dict) -> SoftPicture | None:
-    """The blurred outline of a layer of a figure, of which `node` is one path: as wide a blur as the way from it to what it lies on makes."""
+def _flat(node, name, high: float, made: dict) -> FormCaster | None:
+    """What throws the outline of a layer of a figure, of which `node` is one path, or of all its layers (None), from so `high` over what it
+    shades: blurred as that way makes it."""
     from palladion.rig import joined
 
     by = node.__dict__["bent"].by()
     if (key := (id(by), name)) not in made:
-        layer = [h.node for h in by.get_family() if getattr(h, "_bent", None) is not None and h._bent.by() is by and (on := by._layer(h)) is not None and on[0] == name]
-        outline = joined.flat(by.node, layer)
+        layers = [(h.node, on[0]) for h in by.get_family() if getattr(h, "_bent", None) is not None and h._bent.by() is by and (on := by._layer(h)) is not None]
+        outline = joined.flat(by.node, [n for n, of in layers if name is None or of == name])
         if outline is not None:
             by.node.add(picture := SoftPicture(outline, tinted=True))
-            picture.blur_sigma = (LAYER_BLUR * LAYER_LIES * high,) * 2
+            picture.blur_sigma = (LAYER_BLUR * high,) * 2
         made[key] = outline and picture
-    return made[key]
+    return made[key] and FormCaster(made[key].source, picture=made[key], height=high, lies=True, far=LAYER_FAR * high)
 
 
 class _Ridge(NamedTuple):
@@ -1087,14 +1090,14 @@ class _Ridge(NamedTuple):
 
 
 def _ridges(core, node, on: Lit, made: dict) -> list[_Ridge]:
-    """What stands out of a figure's drawing by itself, its nose, of which `node` is the largest shape: capsules that lie just under the form which
-    that is lit by, and how far each shades it."""
+    """What stands out of a figure's drawing by itself, a jaw over its neck, of which `node` is the largest shape: capsules, by how high the form lies
+    there that it is lit by, and how far each shades it."""
     if (key := (id(on.body), "ridges")) not in made:
         by, (grid, z, low, high), out = node.__dict__["bent"].by(), on.body.own(on.k), []
         z = low + z * ((high - low) / 65535)
-        for way in by._ridges():
+        for way in by._ridges(lambda at: bool(on.body.grid.seen(on.body.inside, *at) > .5)):
             at, thick = np.array([p[:2] for p in way], float), [float(p[2]) for p in way]
-            tops = [float(grid.seen(z, np.array(x), np.array(y))) for x, y in at]
+            tops = [float(grid.seen(z, np.array(x), np.array(y))) + up for x, y, _, up in way]
             by.node.add(form := FormNode([FormPiece("capsule", (k, k + 1), flat=F.DEPTH) for k in range(len(way) - 1)],
                                          [(x, y, F.DEPTH * (top - r), r) for (x, y), top, r in zip(ride(node, at, own=False), tops, thick)]))
             bring(core.root, node, form)
