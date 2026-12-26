@@ -32,7 +32,7 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
-from palladion.rate import smootherstep
+from palladion.rate import smooth, smootherstep
 from palladion.turns import as_turn
 
 from . import finish
@@ -1296,8 +1296,11 @@ class CameraMove(Animation):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends, self._by = view, {}, None
         self._pace = None if picture_speed is None else float(speed)
-        self._unsaid = "run_time" not in timing and picture_speed is None  # how long it takes: then by how far it goes (`pace.natural`)
-        self._own_ease = "rate_func" not in timing
+        # What nobody stated, nor made every animation's (`Animation.set_default`): how long it takes, then by how far it goes
+        # (`pace.natural`), and its ease.
+        said = {*timing, *getattr(Animation.__dict__["__init__"], "keywords", ())}
+        self._unsaid = "run_time" not in said and picture_speed is None and self._length == ("fixed", 1.0)
+        self._own_ease = "rate_func" not in said and self._rate_func is smooth
         self._way = self._evened = None  # what it goes along, in place of straight to `_to_place`; and that evenly for the eye
         # The place it goes to, the turn, and the azimuth that says which way is up straight above (`Camera._placing`).
         self._to_place = self._to_turn = self._to_home = None

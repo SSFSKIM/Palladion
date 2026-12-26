@@ -1639,14 +1639,14 @@ def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: 
         return True
     from palladion.core.invocation import building
 
-    from .exposure import hold
+    from .exposure import hold, kept
 
     def again() -> bool:
         with building(scene, script, flags.blob_root), _builder_diagnostics(runner):
             wire = to_wire()
         return runner.build(wire, package)
 
-    return hold(runner, scene, script, package, places, again)
+    return hold(runner, scene, kept(script, flags), package, places, again)
 
 
 _run: tuple | None = None  # what is run, or will be: the scene, its flags, script and output, and its runner

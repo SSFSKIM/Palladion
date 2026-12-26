@@ -3,6 +3,7 @@ daemon's (cpp/daemon/jobs/tests/exposure_test.cpp, jobs_gpu_test.cpp)."""
 
 from __future__ import annotations
 
+import json
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -228,7 +229,7 @@ class Meter:
         b.Finish(J.MeterReplyEnd(b))
         return bytes(b.Output()), .01
 
-    def run(self, make, tmp_path) -> tuple[P.Scene, bool | None, bytes]:
+    def run(self, make, tmp_path, flags=SimpleNamespace(theme=None, rehearse=False)) -> tuple[P.Scene, bool | None, bytes]:
         """One run of the script that `make` is."""
         from palladion.three_d import metered
 
@@ -245,7 +246,7 @@ class Meter:
 
         with metered.placing(scene) as places:
             build()
-            ok = exposure.hold(self, scene, tmp_path / "scene.py", tmp_path / "scene.pldn", places, build) if metered.wanted(places) else True
+            ok = exposure.hold(self, scene, exposure.kept(tmp_path / "scene.py", flags), tmp_path / "scene.pldn", places, build) if metered.wanted(places) else True
         assert [j["package_hash"] for j in self.report["jobs"] if j["job"] == "build"] == [self.package_hash], "one build is the package's"
         return scene, ok, self.built[-1]
 
@@ -318,8 +319,8 @@ def test_a_machine_that_cannot_draw_takes_the_number_from_beside_the_script(scri
     _, ok, there = blind.run(lit(), script)
     assert ok and there == wire and not blind.asked
     capsys.readouterr()
-    _, ok, changed = blind.run(lit(lambda ball: P.measured_exposure(ball.set_color("#222222"))), script)
-    assert ok and 2.5 in numbers(changed) and "not measured again" in capsys.readouterr().err
+    _, ok, changed = blind.run(lit(lambda ball: (ball.set_color("#222222"), P.measured_exposure(ball))[1]), script)
+    assert ok and 2.5 in numbers(changed) and "as it was before" in capsys.readouterr().err
     assert (script / "scene.exposure.json").read_bytes() == file, "what is measured is what is kept"
 
 
@@ -365,3 +366,40 @@ def test_a_thing_seen_for_a_moment_is_looked_for_and_one_never_seen_ends_the_run
 def test_a_measured_exposure_of_what_is_no_thing_or_no_moment_is_refused(script, given, at) -> None:
     with pytest.raises((TypeError, ValueError), match="P.measured_exposure"):
         P.measured_exposure(given, at=at)
+
+
+def test_a_number_is_known_again_by_the_words_that_ask_for_it(script, capsys) -> None:
+    """Not by its place in the script: with two asks changed about, or one of another thing, each has its own or none."""
+    def two(turned: bool, other=False):
+        def make():
+            s = P.Scene()
+            near, far = P.Sphere(), P.Sphere().shift(3 * P.RIGHT)
+            s.add(near, far)
+            first = None if turned or other else P.measured_exposure(near)
+            goes = P.measured_exposure(far)
+            first = P.measured_exposure(near, at=2) if other else P.measured_exposure(near) if turned else first
+            s.camera.exposure = first
+            s.play(s.camera.animate.set(exposure=goes - 1), run_time=1)
+            return s
+        return make
+
+    first = []
+    Meter(lambda frame, nodes: 1.0 if nodes == (first or first.append(nodes) or [nodes])[0] else 3.0).run(two(False), script)
+    kept = json.loads((script / "scene.exposure.json").read_text())["scene"]["exposures"]
+    assert {k: v["exposure"] for k, v in kept.items()} == {"measured_exposure(near) of a Sphere": 1.0, "measured_exposure(far) of a Sphere": 3.0}
+    blind = Meter(lambda *_: JobFailed("meter", 0, "no device on this host"))
+    assert blind.run(two(True), script)[1]
+    from palladion.three_d import metered
+
+    assert {a.words: a.number for a in metered.ASKED} == {"measured_exposure(far) of a Sphere": 3.0, "measured_exposure(near) of a Sphere": 1.0}
+    assert blind.run(two(True, other=True), script)[1] is False and "needs a machine that can draw" in capsys.readouterr().err
+
+
+def test_a_theme_and_a_rehearsal_have_numbers_of_their_own(script) -> None:
+    night, plain = SimpleNamespace(theme="NIGHT", rehearse=False), SimpleNamespace(theme=None, rehearse=False)
+    Meter(lambda *_: 3.0).run(lit(), script, night)
+    Meter(lambda *_: 1.0).run(lit(), script, plain)
+    blind = Meter(lambda *_: JobFailed("meter", 0, "no device on this host"))
+    assert 3.0 in numbers(blind.run(lit(), script, night)[2])
+    assert 1.0 in numbers(blind.run(lit(), script, plain)[2])
+    assert blind.run(lit(), script, SimpleNamespace(theme=None, rehearse=True))[1] is False

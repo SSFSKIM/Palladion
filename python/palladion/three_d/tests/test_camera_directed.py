@@ -221,7 +221,7 @@ def test_a_pace_said_wrongly_is_refused(wrong, says) -> None:
 # -- a move that nobody gave a time ------------------------------------------------------------------------
 @pytest.mark.parametrize("move, want", [
     (lambda c: c.set(distance=10 * np.e), 2), (lambda c: c.set(distance=70), 3.9), (lambda c: c.set(distance=1e6), 6), (lambda c: c.set(distance=11), 1),
-    (lambda c: c.orbit(60 * D), 3), (lambda c: c.orbit(300 * D), 6), (lambda c: c.set(roll=40 * D), 2), (lambda c: c.travel(0, 10 * np.tan(40 * D)), 2.4),
+    (lambda c: c.orbit(60 * D), 3), (lambda c: c.orbit(300 * D), 6), (lambda c: c.set(roll=40 * D), 2), (lambda c: c.travel(0, 10 * np.tan(40 * D)), 2.4), (lambda c: c.travel(20), 4), (lambda c: c.travel(500), 6),
     (lambda c: c.set(fov=2 * np.arctan(.2 / np.e**1.5)), 3), (lambda c: c.set(exposure=-3), 1)])
 def test_a_move_takes_as_long_as_it_goes_far(move, want) -> None:
     s = scene(fps=30, at=(0, -10, 0))
@@ -303,3 +303,12 @@ def test_what_the_camera_goes_through_and_what_is_far_leave_the_near_end() -> No
     told.add(P.Sphere(radius=.01).shift((.04, 0, 1)))
     told.play(told.camera.animate.set(at=(0, 10, 1)))
     assert near_end(told) == .05
+def test_what_is_every_animations_is_the_cameras_too(monkeypatch) -> None:
+    from palladion.timeline.animation import Animation
+
+    monkeypatch.setattr(Animation, "__init__", Animation.__init__)
+    Animation.set_default(run_time=4, rate_func=P.linear)
+    s = scene(fps=30, at=(0, -10, 0))
+    turn = s.camera.animate.orbit(60 * D)
+    s.play(turn)
+    assert turn.run_time == 4 and turn.rate_func is P.linear

@@ -117,7 +117,8 @@ def natural(eye, target, fov, turn=None) -> float:
     by how far it turns, or goes past what the camera looks at (docs/doperpowers/ledgers/2026-12-25-c5-wide-set-read-by-a-director.md)."""
     n = len(eye)
     grows = np.abs(np.diff(np.log(np.maximum(np.linalg.norm(eye - target, axis=1), 1e-300) * np.tan(0.5 * np.broadcast_to(fov, n))))).sum()
-    passes, _, rolls = _seen(np.arange(float(n)), eye, target, fov, turn)
+    passes, comes, rolls = _seen(np.arange(float(n)), eye, target, fov, turn)  # one that goes on ahead takes what it looks at along
+    grows = max(grows, np.abs(comes).sum())
     return float(np.clip(max(2.0 * grows, max(passes.sum(), rolls.sum()) / math.radians(20)), 1.0, 6.0))
 
 
