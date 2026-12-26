@@ -689,6 +689,12 @@ std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneE
   std::string fault;
   const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
   if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
+  if (!said) {
+    // On PQ a scene has the bend that has a finish at some time: whose words, at rest now, may move.
+    const schema::Node& words = *scene.nodes()->Get(scene.finish());
+    pq = pq && ((words.properties() && std::any_of(words.properties()->begin(), words.properties()->end(), [](const auto* p) { return !p->value_as_Constant(); })) ||
+                (scene.tracks() && std::any_of(scene.tracks()->begin(), scene.tracks()->end(), [&](const auto* t) { return t->node() == scene.finish(); })));
+  }
   if (!said) return pq || eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
   const auto of = [](const auto& n) {
     const auto vec = [](const auto& v) { return Vec{v[0], v[1], v[2]}; };
