@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import copy
 import heapq
 import weakref
 
@@ -1228,8 +1229,8 @@ class ScriptState:
         """`leaf` on what now stands in its groups' slots."""
         if leaf.written is None:
             return leaf
-        now = self._leaf(leaf.written, leaf.end, leaf.place)
-        now.clip, now.groups, now.group_holds, now.tangle = leaf.clip, leaf.groups, leaf.group_holds, leaf.tangle
+        new, now = self._leaf(leaf.written, leaf.end, leaf.place), copy.copy(leaf)
+        now.item, now.decision = new.item, new.decision
         return now
 
     @staticmethod
@@ -1311,7 +1312,7 @@ class ScriptState:
             return self._beside_a_shape(swap, [leaf for leaf in edits if leaf is not swap], writing)
         if any(self._marked(leaf.decision.subject, whole=False) for leaf in edits):
             return False
-        made, *others = [Together(self, edits, x, writing).cuts for x in zip(*(leaf.spans for leaf in edits))] or [()]
+        made, *others = [Together(self, edits, x, writing).cuts for x in zip(*(leaf.spans for leaf in edits))] or [None if edits else ()]
         if made is None or not all(got is not None and _leave_the_same(made, got) for got in others):
             return False
         for leaf in leaves:
