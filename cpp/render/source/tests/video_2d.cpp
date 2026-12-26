@@ -105,12 +105,12 @@ U shutter_steps() {
 }
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
-                        bool passes, bool finish) {
+                        bool passes, const std::shared_ptr<const scene::OpenedScene>& scene) {
   source::Parts parts;
   parts.overlay = overlay;
-  if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
+  if (scene->may_finish()) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
-  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+  const auto change = [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
@@ -118,7 +118,18 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (passes) rate::time_nodes(preset);
-  }, parts);
+  };
+  if (!scene->has_world()) return source::make_job(d, build, "preview", change, parts);
+  // Layers in a world, and on planes there, bring nodes of their own, and with them the package's shaders come too.
+  loop::EngineJob job;
+  parts.rays = d.facts().rays.enabled, parts.layers = true;
+  job.registry = source::add_world(*source::make_registry(d.deviceClass(), parts));
+  if (scene->has_planes()) job.registry = source::add_planes(*job.registry);
+  if (auto shaders = source::brought_by(scene).shaders) job.registry = source::add_shaders(*job.registry, std::move(shaders));
+  job.preset = source::make_preset("preview", *job.registry, d, change);
+  job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d);
+  job.renderEpoch = source::render_epoch(build, *job.registry, d);
+  return job;
 }
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
@@ -127,7 +138,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
-  const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene->may_finish());
+  const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;
@@ -246,7 +257,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 #ifdef PLD_LOOP_ENCODER
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
-  const loop::EngineJob base = prepare(device, format, build, overlay, false, scene->may_finish());
+  const loop::EngineJob base = prepare(device, format, build, overlay, false, scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;
