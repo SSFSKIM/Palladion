@@ -32,7 +32,7 @@ struct SheetRead {
   float x, y;      // the meeting point in the drawing
   float blur;      // the blur to use there
   float dx, dy;    // how far apart to read along the wider axis
-  int taps;        // zero when the ray missed
+  int taps;        // zero when the ray missed, -1 for a hit beyond the drawing
 };
 
 // What the projection on a sheet gains along each pixel axis. First differentiate the meeting
@@ -54,7 +54,10 @@ SheetRead onSheet(GroundPoint g, float3 v, bool far, bool overAll, float4 plane,
   const float t = distance * per;
   const float3 h = {g.p.x + t * v.x, g.p.y + t * v.y, g.p.z + t * v.z};
   const float den = planeRow(m2, h) + m2.w;
-  if (!(den > 1.e-9f)) return missed;
+  if (!(den > 1.e-9f)) {
+    const SheetRead outside = {0, 0, 0, 0, 0, -1};
+    return outside;
+  }
   const float by = inverse(den), x = (planeRow(m0, h) + m0.w) * by, y = (planeRow(m1, h) + m1.w) * by;
   const float square = planeDot(v, v), blur = max(edge.y, edge.z * (t * (square * inverseRoot(square + 1.e-18f)))) * by;
 

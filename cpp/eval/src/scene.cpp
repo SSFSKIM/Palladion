@@ -1279,7 +1279,7 @@ bool Preparer::paints(std::uint32_t i) {
         if (c.form() == kNone) continue;
         auto own = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>();
         for (const S::FormPiece* q : *comp_->nodes()->Get(c.form())->kind_as_Form()->pieces())
-          if (q->shape() == S::FormShape::Capsule) own->push_back({.from = q->from(), .to = q->to(), .flat = q->flat()});
+          if (q->shape() == S::FormShape::Capsule) own->push_back({.from = q->from(), .to = q->to(), .flat = one.stands ? 1 : q->flat()});
         one.pieces = std::move(own);
       }
       if (std::ranges::any_of(out->casters, [](const auto& c) { return c.lies && !c.picture; })) {
@@ -3220,9 +3220,15 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   }
   out.rise = in.height * shrink + c.raise;
   double area = std::fabs(out.place[0] * out.place[3] - out.place[1] * out.place[2]);
+  if (c.stands && c.picture) {
+    const auto& m = out.picture->place;
+    if (m[0] * m[3] == m[1] * m[2]) area = 0;
+  }
   if (area == 0 && c.inverse) {  // an opening that is shut
     EvaluatedPaint none = *out.picture;
     none.source = kNone;
+    none.place = {1, 0, 0, 1, 0, 0};
+    out.softer.clear();
     out.picture = std::make_shared<const EvaluatedPaint>(std::move(none)), out.place = {1, 0, 0, 1, 0, 0}, area = 1;
   }
   if (!(area > 0) || !std::isfinite(area) || !std::isfinite(out.rise)) return std::nullopt;
@@ -3232,13 +3238,19 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     const auto space = sheet_space(e, use, *c.stands, user, scene);
     if (!space) return std::nullopt;
     const auto a = in_room(*space, body);
-    if (!a) return std::nullopt;
+    if (!a || !((*a)[16] > 0)) return std::nullopt;
     if (c.picture) {
       out.stands = std::make_shared<const SheetMarks>(*a);
       out.rise = 0;
     } else {
       stand_up(out, *a, std::sqrt(area), c.raise);
       out.alpha *= (*a)[16];
+      if (!(out.alpha > 0)) return std::nullopt;
+      if (!c.pieces) {  // borrowed from a fill, whose height profile does not flatten a limb in a sheet
+        auto round = std::make_shared<std::vector<EvaluatedPaint::FormPiece>>(*out.pieces);
+        for (auto& q : *round) q.flat = 1;
+        out.pieces = std::move(round);
+      }
     }
     return out;
   }

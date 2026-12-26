@@ -17,9 +17,10 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
 struct PlacedCoverage {
   PlacedPicture picture;
   scene::Affine2d to{};
+  bool more = false;  // the drawing spans more than one cell
   double sigma = 0;  // effective width of the blur before `into`, including the least width of a cell
 };
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store);
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, double coarser = 1);
 float coverage_at(const PlacedPicture& picture, float u, float v);  // 0 to 1
 std::array<float, 4> colours_at(const PlacedPicture& picture, float u, float v);  // the same of one with its colours, premultiplied
 

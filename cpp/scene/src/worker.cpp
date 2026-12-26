@@ -261,7 +261,11 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
     if (x.shadow != y.shadow || !x.stands != !y.stands || (x.stands && !bits(*x.stands, *y.stands))) return false;
     if (!std::ranges::equal(x.softer, y.softer, [](const auto& l, const auto& r) { return same_paint(*l, *r); })) return false;
     if (!x.picture != !y.picture || (x.picture && (x.lies != y.lies || x.far != y.far || x.inverse != y.inverse || x.lamp != y.lamp || x.over_all != y.over_all || !same_paint(*x.picture, *y.picture)))) return false;
-    return x.pieces == y.pieces && (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
+    // A limb borrowed from a fill is made round when stood in a sheet. Its pieces may then be a fresh list.
+    if (x.pieces != y.pieces && (!x.pieces || !y.pieces || !std::ranges::equal(*x.pieces, *y.pieces, [](const auto& a, const auto& b) {
+          return a.shape == b.shape && a.from == b.from && a.to == b.to && a.flat == b.flat;
+        }))) return false;
+    return (x.picture || bits(x.marks->points, y.marks->points)) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };
   return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share, a->torn}, std::array{b->melt, b->stroke_reach, b->stroke_share, b->torn}) &&
          bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&

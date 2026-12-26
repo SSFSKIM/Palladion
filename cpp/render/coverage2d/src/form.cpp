@@ -233,10 +233,14 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         if (c.stands) {
           one.sheet = &c;
           one.picture |= FLAT_SHEET | (c.shadow ? FLAT_SHADOW : 0);
-          const auto add = [&](PlacedCoverage& placed) {
+          const scene::PictureUse* last = nullptr;
+          bool more = false;
+          const auto add = [&](const scene::PictureUse& pic, PlacedCoverage& placed) {
             const auto& m = placed.to;
             const double width_in_form = placed.sigma / std::sqrt(std::fabs((*q)[0] * (*q)[3] - (*q)[1] * (*q)[2]));
             if (!std::ranges::all_of(m, [](double v) { return fits(word(v)); }) || !fits(word(width_in_form))) return;
+            if (!one.levels.empty() && width_in_form <= one.levels.back()[LEVEL_WIDTH]) return;
+            more = placed.more, last = &pic;
             auto& next = one.levels.emplace_back();
             std::ranges::copy(m, next.begin());
             next[LEVEL_WIDTH] = width_in_form;
@@ -244,9 +248,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             placed.picture.reach = {0, 0, width, height};
             to.pictures.push_back(std::move(placed.picture));
           };
-          add(*of);
+          add(*c.picture, *of);
           for (const auto& pic : c.softer)
-            if (auto more = place_coverage(*pic, *q, c.inverse, resources, store)) add(*more);
+            if (auto next = place_coverage(*pic, *q, c.inverse, resources, store)) add(*pic, *next);
+          // The author supplies blurs for a light, not for a camera. Continue the last
+          // until its drawing fits in one cell: even a hard-edged window can be minified.
+          for (double factor = 2; last && more; factor *= 2) {
+            auto next = place_coverage(*last, *q, c.inverse, resources, store, factor);
+            if (!next) break;
+            more = false;
+            add(*last, *next);
+          }
           if (one.levels.empty()) continue;
         } else {
           of->picture.reach = {0, 0, width, height};

@@ -739,7 +739,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   return p;
 }
 
-std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store) {
+std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store, double coarser) {
   const scene::SoftPicture& soft = *use.soft;
   auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
@@ -748,12 +748,13 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   constexpr double kMost = 1024;  // cells a side: one with less of a blur is as sharp as these are
   const double least = std::max((*box)[2] - (*box)[0], (*box)[3] - (*box)[1]) / kMost;
   if (!(least > 0) || !std::isfinite(least)) return std::nullopt;
-  const double u = std::max(soft.sigma[0] / ir::kSoftCells, least), v = std::max(soft.sigma[1] / ir::kSoftCells, least);
+  const double u = coarser * std::max(soft.sigma[0] / ir::kSoftCells, least), v = coarser * std::max(soft.sigma[1] / ir::kSoftCells, least);
   constexpr double kAround = ir::kSoftTaps + kEmptyAround;
   const Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround, std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
   const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
   CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
   PlacedCoverage out;
+  out.more = (*box)[2] - (*box)[0] > u || (*box)[3] - (*box)[1] > v;
   out.sigma = ir::kSoftCells * std::sqrt(u * v * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);

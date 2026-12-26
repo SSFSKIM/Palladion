@@ -167,7 +167,12 @@ struct FormReader {
         float4* m = (float4*)(w + s);
         const float4 edge = m[4];
         const SheetRead read = onSheet(p, v, far, (which & FLAT_OVER_ALL) != 0u, m[0], m[1], m[2], m[3], edge, asfloat(((uint4*)w)[FORM_TURN / 4]));
-        if (read.taps == 0) return;
+        const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
+        const bool back = more[FLAT_INVERSE % 4] != 0u;
+        if (read.taps <= 0) {
+            if (read.taps < 0 && back) to.take(a, a);
+            return;
+        }
         uint level = s + SHEET_WORDS;
         const uint end = level + (c[0].y - 1u) * LEVEL_WORDS;
         [loop] while (level < end) {
@@ -185,8 +190,6 @@ struct FormReader {
                 has += mix * (next - has);
             }
         }
-        const float a = asfloat(more[FLAT_ALPHA % 4]) * edge.x;
-        const bool back = more[FLAT_INVERSE % 4] != 0u;
         if (colour && !back) {
             to.through *= 1.0f - a * (has.w - edge.w * min(has.xyz, float3(has.w)));
             return;

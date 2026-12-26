@@ -928,6 +928,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             bad(by + " standing in " + named(c.stands()) + ", which needs four marks starting at `to` for its map and edge");
         }
         const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
+        if (c.lies() && (c.stands() != kNone || (c.picture() == kNone && plane(p->ground() == kNone ? p->form() : p->ground()))))
+          bad(by + " lying on and standing in a plane; use a sheet (`stands`) instead of `lies`");
         if (c.shadow() && (!soft || !soft->tinted() || c.inverse() || c.lamp() == kNone || c.stands() == kNone))
           bad(by + " as a shadow of one lamp, which needs a tinted picture on a sheet, that lamp and no inverse");
         if (c.softer() && c.softer()->size()) {

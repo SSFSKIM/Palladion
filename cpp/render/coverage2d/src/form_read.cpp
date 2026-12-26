@@ -123,7 +123,12 @@ struct Reader {
     const size_t s = c[0];
     const float4 edge = four(s + 16);
     const SheetRead at = onSheet(p, v, far, which & FLAT_OVER_ALL, four(s), four(s + 4), four(s + 8), four(s + 12), edge, four(FORM_TURN));
-    if (!at.taps) return;
+    const float a = std::bit_cast<float>(c[FLAT_ALPHA]) * edge.x;
+    const bool back = c[FLAT_INVERSE] != 0;
+    if (at.taps <= 0) {
+      if (at.taps < 0 && back) to.take(a, a);
+      return;
+    }
     size_t level = s + SHEET_WORDS, end = level + (c[1] - 1) * LEVEL_WORDS;
     while (level < end && at.blur >= real(level + LEVEL_WORDS + LEVEL_WIDTH)) level += LEVEL_WORDS;
     F4 has = sheet_colour(at, level, colour);
@@ -133,8 +138,6 @@ struct Reader {
       const F4 next = sheet_colour(at, level + LEVEL_WORDS, colour);
       for (size_t i = 0; i < 4; ++i) has[i] += mix * (next[i] - has[i]);
     }
-    const float a = std::bit_cast<float>(c[FLAT_ALPHA]) * edge.x;
-    const bool back = c[FLAT_INVERSE] != 0;
     if (colour && !back) {
       for (size_t i = 0; i < 3; ++i) to.through[i] *= 1.f - a * (has[3] - edge.w * std::min(has[i], has[3]));
       return;
