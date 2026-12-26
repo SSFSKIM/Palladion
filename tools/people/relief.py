@@ -44,7 +44,7 @@ def upright(m, size=2048):
     """The normal of a mesh's surface at each pixel of its picture, with the generator's own relief (`normal` beside its colours) where it has one."""
     T, uv = S.triangles(m)
     t, at, share = _drawn(T, uv, size)
-    n, along, over = _frame(m.P, T, uv, t, share, S.normals(m.P, T))
+    n, along, over = _frame(m.P, T, uv, t, share, _normals(m, T))
     if "relief" in m.pictures:
         lean = S.looked_up(m.pictures["relief"], (uv[t] * share[..., None]).sum(1)) / 127.5 - 1
         n = unit(along * lean[:, :1] + over * lean[:, 1:2] + n * np.maximum(lean[:, 2:], .15))

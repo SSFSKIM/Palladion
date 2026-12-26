@@ -290,10 +290,16 @@ class Collar:
         self.bare = np.median(W._lab(face.colours[face.skin > .9]), 0)
         self.heads, self.trees = {}, {}
         over = lambda X, t: (self.below(X) < -.2 * (L[14][2] - L[152][2])) & (t > 0)  # noqa: E731
+        t = top(M.P)
+        self._cut("M", M, over(M.P, t), t < 0, hair)
+        # One line for both: where a collar begins on the figure, whose collar shows, there ends what the head brings.
+        T = S.triangles(M)[0]
+        c, s = W.nearest(M.P, T, HM.P)
+        a, b = (q.query((M.P[c] * s[..., None]).sum(1))[0] for q in self.trees["M"])
         t = top(HM.P)
-        self._cut("HM", HM, over(HM.P, t), t < 0, hair)
-        d, t = self.far(M.P, "HM"), top(M.P)
-        self._cut("M", M, over(M.P, t) | (d > .006 * height) & (t > 0), (t < 0) | (d < -.006 * height), hair)
+        self.line = np.where(over(HM.P, t), np.maximum(b - a, .002 * height), np.where(t < 0, np.minimum(b - a, -.002 * height), b - a))
+        self.heads["HM"] = self.line > 0
+        self.moved("HM", HM.P)
 
     def below(self, X):
         """How far places are under the line from the chin up to the nape, where collars stand higher."""
@@ -460,11 +466,15 @@ def smooth(m, g, rounds):
     return g
 
 
-def pieces(m, least, normals=None, lock=None):
-    """Takes out what hangs together with fewer faces than this. `normals` it is lit by and the points to `lock` go with it to `relief.light`."""
+def pieces(m, gone, least, normals=None, lock=None):
+    """A mesh without the faces that are `gone`, and without what hangs together with fewer faces than `least`, or than twelve times that where a cut left it. `normals` it is lit by and the points to `lock` go with it to `relief.light`."""
+    torn = np.zeros(len(m.P), bool)
+    torn[m.F[gone]] = True
+    m, normals, lock, torn = without_too(m, gone, normals, np.zeros(len(m.P), bool) if lock is None else lock, torn)
     T, n = S.triangles(m)[0], len(m.P)
     _, of = connected_components(coo_matrix((np.ones(2 * len(T)), (np.r_[T[:, 0], T[:, 1]], np.r_[T[:, 1], T[:, 2]])), (n, n)), directed=False)
-    m, normals, lock = without_too(m, np.bincount(of[T[:, 0]], minlength=n)[of[m.F[:, 0]]] < least, normals, np.zeros(n, bool) if lock is None else lock)
+    least = np.where(np.bincount(of, torn, n) > 0, 12, 1) * least
+    m, normals, lock = without_too(m, (np.bincount(of[T[:, 0]], minlength=n) < least)[of[m.F[:, 0]]], normals, lock)
     m.normals, m.lock = normals, lock
     return m
 
@@ -670,7 +680,8 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     worn = Collar(M, HM, face, lambda X: of_top(X, of_head(X)), lambda m: 0 * m.P[:, 0] if likes_ is None else np.clip(1.8 - np.linalg.norm((W._lab(face_colours(m)) - likes_) / (30, 14, 14), axis=1), 0, 1), height, long_)
     unit = .3 * half
     # The line between head and body is drawn smooth over the triangles, and the head's are cut along it.
-    HM, line = sliced(HM, smooth(HM, worn.far(HM.P, "HM"), 12))
+    HM, line = sliced(HM, smooth(HM, worn.line, 12))
+    worn.heads["HM"] = line > 0
     fH = line / unit
     t = np.clip(1.1 - 1.1 * fH, 0, 1)
     t = t * t * (3 - 2 * t)
@@ -689,6 +700,7 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     w = (np.clip(1.2 - np.maximum(fH, 0) / .5, 0, 1) * (fH > -.4) * np.clip((np.einsum("ni,ni->n", NH, NT) - .3) / .3, 0, 1) * (np.linalg.norm(there - HM.P, axis=1) < .006 * height) * kinds)[:, None]
     NH = NH * (1 - w) + NT * w
     lit = NH / np.maximum(np.linalg.norm(NH, axis=1, keepdims=True), 1e-9)
+    worn.moved("HM", HM.P)
     alike = W._lab(face_colours(HM)) - (W._lab(face_colours(M))[c] * s[..., None]).sum(1)
     t = t * kinds * np.clip(2 - np.linalg.norm(alike / (30, 14, 14), axis=1), 0, 1)
     paint.led_into(HM, t * ok, M, TM)
@@ -725,11 +737,12 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
         HM, *a = bound.cut_loose(HM, HM.W["#on"] == j, b, HM.W["#hair"], j, top)
         M, *c = bound.cut_loose(M, M.W["#on"] == j, b, M.W["#hair"], j, top)
         log(f"the {b.side} braid taken off along {a[0] + c[0]} faces, {a[1] + c[1]} holes closed")
-    ours, off = {}, np.zeros(len(M.P), bool)
+    ours, off, sunk = {}, np.zeros(len(M.P), bool), np.zeros(len(M.P))
     old = {0: "young", 1: "middleage", 2: "old"}[int(numbers.get("age", 30) > 42) + int(numbers.get("age", 30) > 62)] + "_caucasian_" + ("male" if numbers.get("gender", .5) >= .5 else "female")
     for s, tone_ in sk.bare.items():
         one = ours[f"hand.{s}"] = hands.Ours(Q, DA, names, s, joints, sk.hands[s], M0, lab, paint.rgb(.6 * tone_ + .4 * flesh), old)
         off[:len(M0.P)] |= one.gone
+        sunk[:len(M0.P)] += one.under
         log(f"{'left' if s == 'L' else 'right'} hand: ours, {'out of a sleeve' if one.sleeve else 'on a bare arm'}, for {one.gone.sum()} points")
     # Along the line the head lies on the body's skin; beyond it its edge goes under that, and before it the body's goes under the head's.
     d, i = line_at.query(HM.P)  # where a braid was cut off there are more points
@@ -751,16 +764,14 @@ def whole(figure, head, numbers, height, turn=0, picture=None, whole_picture=Non
     led = past & (np.linalg.norm(HM.P - q, axis=1) < .02 * height) & (np.einsum("ni,ni->n", NH, n) > .3)
     HM.P = np.where(led[:, None], q - n * (.1 * mm + .35 * np.clip(-line, 0, 10 * mm))[:, None], HM.P + NH * (.15 * mm * (np.abs(line) < 3 * mm))[:, None])
     shows = past & ~led & (out > -.3 * mm)
-    M.P = MP
+    M.P = MP - NM * sunk[:, None]
     lock = np.abs(line) < 1e-9
-    HM, *kept = without_too(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1), lit, lock)
-    HM = pieces(HM, 60, *kept)
+    HM = pieces(HM, (line[HM.F[:, :3]].max(1) < -.2 * unit) | shows[HM.F].any(1), 60, lit, lock)
     # What is worn ends where it was cut, the skin a little further in, under the head's.
     ends = smooth(M, fM - .06 - .18 * np.clip(M.W["#skin"] * 1.5 - .25, 0, 1), 8)
     ends = np.where((of_line < .24 * unit) & (M.W["#skin"] > .5), np.minimum(ends, -.01), ends)
     M, ends, off, NM = sliced(M, ends, off, NM)
-    body, NM = without_too(M, (ends[M.F[:, :3]].max(1) > 1e-9) & (ends[M.F[:, :3]].min(1) >= 0) | off[M.F].any(1), NM)
-    body = pieces(body, 60, NM / np.maximum(np.linalg.norm(NM, axis=1, keepdims=True), 1e-9))
+    body = pieces(M, (ends[M.F[:, :3]].max(1) > 1e-9) & (ends[M.F[:, :3]].min(1) >= 0) | off[M.F].any(1), 60, NM / np.maximum(np.linalg.norm(NM, axis=1, keepdims=True), 1e-9))
     keys, likes = {k: OURS(d) for k, d in p.shapes.items() if ".mid" not in k}, []
     for m, kk in ((HM, keys), (body, {})):
         on, bones = m.W["#on"], m.W["#bones"] * (m.W["#on"] < 0)[:, None]

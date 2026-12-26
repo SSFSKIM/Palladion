@@ -402,7 +402,17 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
         by = np.maximum(by, (mean @ by > 0) * 1.0)
     clean = ~on & (by == 0) & (hair < .15) & (m.W["#skin"] < .4)
     cloth = _stamp(m.P, F, uv, clean) if clean.sum() > 200 else None
+    plain = []
     for own, sign in ((on, 1), (~on, -1)):
+        if braid is None:  # an arm's sheet is coloured as its sleeve is a little way off the seam, a flank's as the flank there
+            by = (~own).astype(float)
+            for _ in range(5):
+                by = np.maximum(by, (mean @ by > 0) * 1.0)
+            good = np.nonzero(own & (by == 0) & (m.W["#skin"] < .5))[0]
+            one = np.full(len(m.P), -1)
+            one[F.ravel()] = np.arange(F.size)
+            good = good[one[good] >= 0]
+            plain.append((cKDTree(m.P[good]), uv.reshape(-1, 2)[one[good]]) if len(good) > 50 else None)
         # This side's faces up to the last that has a point of it; the points beyond are its own again, drawn in half way and coloured as it is.
         f, u = F[mixed], uv[mixed]
         kk = own[f]
@@ -446,7 +456,10 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
             P.append(q[len(p):]), W["#bones"].append((w @ bones)[len(p):])
             new = len(q) - len(p)
             W["#hair"].append(np.full(new, float(sign > 0 and braid is not None))), W["#on"].append(np.full(new, number if sign > 0 else -1)), W["#skin"].append(np.zeros(new))
-            look = np.repeat(tone[cKDTree(X[p]).query(q[t].mean(1))[1]][:, None], 3, 1) if (sign > 0 and braid is not None) or cloth is None else cloth(q, t)
+            if braid is None and plain[-1] is not None:
+                look = np.repeat(plain[-1][1][plain[-1][0].query(q[t].mean(1))[1]][:, None], 3, 1)
+            else:
+                look = np.repeat(tone[cKDTree(X[p]).query(q[t].mean(1))[1]][:, None], 3, 1) if sign > 0 or cloth is None else cloth(q, t)
             faces.append(np.r_[p, n + np.arange(new)][t]), uvs.append(look)
             n += new
             holes += 1
@@ -459,7 +472,8 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
             if len(r) < 60:
                 p = g[r[:, 0], r[:, 1]]
                 t = _sheet(X[p])[:, ::-1]
-                faces.append(p[t]), uvs.append(c[r[:, 0], r[:, 1]][t] if cloth is None else cloth(X[p], t))
+                tone = c[r[:, 0], r[:, 1]] if plain[-1] is None else plain[-1][1][plain[-1][0].query(X[p])[1]]
+                faces.append(p[t]), uvs.append(np.repeat(tone[t[:, :1]], 3, 1))
     F, uv = np.concatenate(faces), np.concatenate(uvs)
     out = Mesh(np.concatenate(P), np.c_[F, F[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), {k: np.concatenate(v) for k, v in W.items()}, {}, m.look, m.pictures, m.divide)
     return out, int(mixed.sum()), holes
