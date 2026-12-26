@@ -28,6 +28,7 @@
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -82,7 +83,8 @@ struct MirrorFrame {
     uint sets;         // of a frame of many lamps: a byte a lamp, 1 + whose of `casters` is in its way, or 0; and `stands` has two words a draw
     uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
     uint grid;         // one place in so many pixels, along and down, has rays, a record and a part in the filter: `pixelOf`
-    uint none[3];
+    uint begins;       // a float a draw: view3d::draw_starts; 0: a pixel says it everywhere
+    uint none[2];
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -122,6 +124,7 @@ struct Mirror {
     Ray* more;           // of the list, `own` each
     uint64_t table;      // MirrorTable
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
+    [MayBeNullIn("csJoin")]  // of a record: `records` is 0
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
     uint pass;           // csOver's
@@ -229,8 +232,7 @@ struct Asking {
     Lobe lobe;
     float3 flat;
     Round round;      // what the sky's node says there
-    float3 at, across, down;  // where the rays begin: on the surface, off itself; the pixel's two sides there
-    Within within;    // and how much of them is the surface's own
+    Start begins;     // where the rays do
     bool moves;       // in the shutter
     bool lone;        // a mirror's own: `alone`
     float bare;       // the width of its lobe, which `s` has as wide as what is bent within the pixel is
@@ -289,13 +291,7 @@ Asking askingOf(uint2 p, Surface f) {
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;
     const uint thing = drawOf(SHADED, f.triangle);
     o.moves = g.frame->moves != 0u && (words()[g.frame->moves + (thing >> 5)] >> (thing & 31u) & 1u) != 0u;
-    // A ray begins where the sky's and the lamps' do (surfaces.slang): at a place that the pixel's samples see, and from there a little
-    // towards the eye, on which way nothing stands. Off that, beside a joint, it could begin inside of another body.
-    const SurfaceCamera v = *camera();
-    const float3 way = sight(v, float2(p) + f.place), large = max(abs(s.position), abs(v.origin));
-    sides(v, way, f.depth, f.flat, o.across, o.down);
-    o.within = within(f);
-    o.at = s.position + lifted(way, f.flat, max(8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, f.depth)), .1 * sqrt(min(dot(o.across, o.across), dot(o.down, o.down)))));
+    o.begins = startOf(*camera(), float2(p) + f.place, f, f.normal, g.frame->begins == 0u ? 0.0 : asfloat(words()[g.frame->begins + thing]));
     return o;
 }
 
@@ -859,8 +855,7 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
         o.density = 0.0;
         return o;
     }
-    const float2 on = v.within.at(place);
-    const float3 from = v.at + v.across * on.x + v.down * on.y;
+    const float3 from = v.begins.start(place);
     const Hit hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, v.lone, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
