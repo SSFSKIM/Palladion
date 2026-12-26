@@ -19,7 +19,7 @@ from palladion.theme import constants as C
 
 from . import outline
 from . import projection as pr
-from .atlas import ball
+from .areas import ball
 
 
 class MapPoint(Vector):

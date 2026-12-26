@@ -497,6 +497,22 @@ P.run(scene)
 ```
 
   y is the latitude of the first and the last row and x the longitude of the columns, in degrees; under `wrap="x"` its second number is where the columns begin again. [The same paint](#numbers-on-a-grid-in-colours) goes on any shape. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
+- **Lands of your own**, provinces, districts, the states of another century or invented ones, are `P.Lands`: a file of GeoJSON or TopoJSON, or outlines by name, in degrees with the longitude first:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+states = P.Lands({"North": [(97, 38), (107, 41), (118, 39), (112, 31), (101, 32)], "South": [(101, 32), (112, 31), (118, 27), (109, 22), (100, 25)]})
+world = P.WorldMap("equal earth", look_at="China")
+scene.add(world)
+parts = world.lay(states)                                                      # over the countries; each is a drawing, without a colour until it has one
+scene.play(P.FadeIn(parts), parts["North"].animate.set_fill("#c26e5a"), P.FadeIn(world.label(parts["North"])))
+scene.play(parts.animate.set(color_by={"North": 3, "South": 8}, palette="viridis"))
+P.run(scene)
+```
+
+  `P.Lands("districts.geojson", name="province")` names them by a property of the file, and areas of one name are one land. `only=lambda p: p["from"] <= 1392 <= p["to"]` chooses among them, and `fit_coast=True` brings the coarse outlines of a historical atlas out to our coast. `P.WorldMap(region=states)` is a map of these alone, `P.WorldMap(lands=states)` an Earth that has no others. Another year is laid as this one goes: `scene.play(P.FadeOut(parts), P.FadeIn(world.lay(later)))`.
 - **Disputed borders** are dashed, and a land belongs to whom most states recognise. `borders_by="France"` draws them as France does, `borders_by="control"` by who holds them.
 
 ## Numbers on a grid in colours

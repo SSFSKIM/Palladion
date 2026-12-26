@@ -12,7 +12,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import projection as pr
-from .atlas import Atlas, ball
+from .areas import Areas, ball
 
 PI = math.pi
 #: How far the eye is from the picture, in the frame's units: the scene camera's own.
@@ -156,7 +156,7 @@ def numbers(aim: Aim) -> dict[str, float]:
     return out | dict(lon=float(pr.turned(lon)), lat=float(lat), size=float(size * zoom))
 
 
-def places_of(atlas: Atlas, codes, frame: str | None = None) -> np.ndarray:
+def places_of(atlas: Areas, codes, frame: str | None = None) -> np.ndarray:
     """What is looked at of countries: each one's main land with what lies about it, so that a far island doesn't make it small."""
     if frame in FRAMES:
         w, e, s, n = np.radians(FRAMES[frame])

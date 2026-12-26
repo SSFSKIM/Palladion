@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.maps import atlas, looking
+from palladion.maps import areas, atlas, looking
 from palladion.maps import projection as pr
 from palladion.maps.marks import Way
 from palladion.mobject import RecordedBoxes, using_measure_provider
@@ -98,7 +98,7 @@ def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
     crimea = np.radians([[34.1, 45.0]])
     for by, owner in (("control", "RUS"), ("Ukraine", "UKR"), (None, "UKR")):
         world = P.WorldMap(borders_by=by)
-        inside = [c for c in ("RUS", "UKR") if atlas._inside(np.degrees(crimea) / atlas.UNIT, [world.atlas.rings(c)])[0]]
+        inside = [c for c in ("RUS", "UKR") if areas.inside(np.degrees(crimea), [world.atlas.rings(c)])[0]]
         assert inside == [owner], by
         dashes = np.degrees(world.atlas.lines("disputed").at)
         assert ((abs(dashes[:, 0] - 33.8) < .8) & (abs(dashes[:, 1] - 46.1) < .3)).any(), by  # across the neck of the Crimea
@@ -107,7 +107,7 @@ def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
 def test_a_route_is_the_shortest_way() -> None:
     way = Way([P.Place("Seoul").radians, P.Place("Los Angeles").radians], 0)
     lon, lat, _ = way.at(np.linspace(0, 1, 101))
-    n = atlas.ball(np.stack([lon, lat], axis=1))
+    n = areas.ball(np.stack([lon, lat], axis=1))
     steps = np.arccos((n[1:] * n[:-1]).sum(1))
     assert np.allclose(steps, steps[0], rtol=1e-6)
     assert steps.sum() * 6371 == pytest.approx(9600, abs=60)
@@ -115,7 +115,7 @@ def test_a_route_is_the_shortest_way() -> None:
     assert np.abs(np.diff(lon)).max() < .1  # and over 180 degrees without a jump
     many = Way([P.Place(n).radians for n in ("Shanghai", "Singapore", "Mumbai", "Suez", "Athens", "Rotterdam", "Oslo")], 0)
     lon, lat, _ = many.at(np.linspace(0, 1, 400))
-    n = atlas.ball(np.stack([lon, lat], axis=1))
+    n = areas.ball(np.stack([lon, lat], axis=1))
     assert np.arccos((n[1:] * n[:-1]).sum(1)).max() < .01
     assert np.degrees((lon[-1], lat[-1])) == pytest.approx((P.Place("Oslo").lon, P.Place("Oslo").lat))
     with pytest.raises(ValueError, match="opposite"):

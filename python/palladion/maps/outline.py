@@ -11,7 +11,7 @@ from palladion.core import MappedPath
 from palladion.ir import schema_fb as fb
 
 from . import projection as pr
-from .atlas import Lines, ball
+from .areas import Lines, ball
 
 _V = fb.PathVerb
 

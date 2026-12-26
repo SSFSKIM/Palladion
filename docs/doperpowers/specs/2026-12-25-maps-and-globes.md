@@ -106,9 +106,15 @@ Natural Earth 5.1.2 at 1:10 million, public domain, made into one file of 2.7 MB
 
 `tools/maps/build_relief.py` makes the picture of mountains (1.4 MB) from Natural Earth's shaded relief, 10800 by 5400, public domain. A film takes in as much of it as its nearest view shows. For a view nearer than about 600 km high an author's own picture with a `box` is sharper.
 
-### Borders of other centuries
+### Lands of an author's own
 
-Not built. What exists (looked at on 2026-12-25):
+`P.Lands` (`maps/lands.py`) makes borders of anybody's outlines: a file of GeoJSON or TopoJSON, what `geopandas` holds, or points by name. Built on `c3/maps-lands`, words agreed with `C3-Manim-Advisor` (2026-12-26).
+
+- `world.lay(P.Lands("provinces.geojson"))` lays them over the countries, a part that comes and goes; `P.WorldMap(region=P.Lands(...))` draws nothing but them; `P.WorldMap(lands=P.Lands(...))` puts them on an Earth that has no others, for an invented world. Each land is a drawing as a country is, and `color_by`, `look_at`, `label`, `others` take its name.
+- What a map asks of lands is one class, `areas.Areas`: lines, each once, with whose is on either side. `atlas.Atlas` fills it from Natural Earth, `Lands` from outlines, by the functions (`maps/borders.py`) that also make the file of the world. So neighbours of an author's file share one border too, areas of one name become one land without a line in it (districts become provinces by `name="province"`), cuts at 180 degrees go, and detail comes with the zoom. The 250 districts of South Korea, 440,000 points, take 2 s; lands may overlap.
+- `fit_coast=True` (`maps/coast.py`) brings coarse outlines out to our coast: of the land that nobody has, an outline gets what lies in gaps between it and the sea that are narrower than 90 km, and nothing of the sea. Borders between two outlines stay as given. The 160 states of 1392 take half a minute, once: the result is kept between runs.
+
+Borders of other centuries are such a file. What exists (looked at on 2026-12-25):
 
 | Data | Covers | Detail | Licence |
 |---|---|---|---|
@@ -117,10 +123,26 @@ Not built. What exists (looked at on 2026-12-25):
 | [CShapes 2.0](https://icr.ethz.ch/data/cshapes/) | every state from 1886 to 2019 | good | CC BY-NC-SA 4.0: not for a film that earns money |
 | [historical-basemaps](https://github.com/aourednik/historical-basemaps) | some 60 moments since the Stone Age | coarse, "work in progress" | GPL-3.0 |
 
-Cliopatria is the one to build on: open, dated, and it has Korea's states. Its coasts are far coarser than ours, so its outlines have to be cut to our land first, or two coasts show. The way in is open: `Atlas` gives a map `rings(code)` and `lines(which)`, and a second maker of these from a file with years, `P.WorldMap(borders=P.HistoricalBorders(year=1392))`, needs nothing else of the map. The year may be animated by fading from one outline to the next.
+`P.Lands("cliopatria.geojson", name="Name", only=lambda p: p["Type"] == "POLITY" and p["FromYear"] <= 1392 <= p["ToYear"], fit_coast=True)` is the world of 1392. The file is 47 MB packed, so a film takes its own years out of it first. None is shipped with the engine.
+
+### Projections said once (being built)
+
+A flat map is a formula, and today each of the six is written twice, in `projection.py` for the borders and in `earth.slang` for what lies under them. `P.Projection` is to be the one place, for ours and an author's:
+
+- **A sheet**: `P.Projection(lambda lon, lat: (lon * X.cos(lat), lat), latitudes=(-90, 90))`, radians in the formula, longitude from the map's middle, degrees in `latitudes`. It is traced once (`X.trace`); numbers go through the trace with numpy, the engine gets the trace, and the shader's `chart` is written from it as Slang, only for the maps a film shows. Asked at once: finite numbers, no fold (one sign of the Jacobian), no tear; each refusal says which word mends it.
+- **About a point**: `P.Projection(distance=lambda c: 2 * X.sin(c / 2), reach=180 * P.DEGREES)`: how far from the middle a place `c` radians away is drawn. "azimuthal equidistant", "azimuthal equal area", "stereographic", "gnomonic" are these. `middle="Seoul"` is the point; a longitude alone is the north pole with that longitude below it, and so is nothing said, with 0.
+
+How a map about a point unrolls: not as a sheet cut along a meridian, but by distance and direction. With `o` the middle and `w` the map's share, a place at angle `c` from `o` lies on the ball of radius `1/k`, `k = 1 - w`, at the angle `k * (w * f(c) + (1 - w) * c)` in its own direction. That is the globe at `w = 0` and the flat map at `w = 1`, with no cut between: the ball opens like a flower from the place opposite. Consequences:
+
+- A place beyond `reach` goes to the edge along its own direction, as one beyond the horizon does. Land that holds the place opposite (Antarctica on a map about the north pole) gets a second ring, a hole of 1e-4 radians there: on the globe nothing, on the flat map the sheet's edge, so that the fill lies between its coast and the edge. The ring has no stroke.
+- Up is the sheet's own up: the frame at `o` carried along the great circle to what is looked at. On the globe up is north; the angle between the two goes with `w`.
+- It keeps its own shapes at any zoom, as Mercator's does (`own_share` turns nothing).
+- The shader goes back by polar coordinates about `o`, measured from the place looked at (`S = Z sin a + A cos a`, all as small as `k`), so 32 bits do; then one unknown, `c`, by Newton.
+- From a map of one kind to one of the other, and to another middle of a map about a point, a play goes through the globe: the first closes, the middle changes while it is one, the other opens. A film with both kinds has both formulas in its outlines, chosen by which share is above 0.
 
 ## Still open
 
 - The scene's own camera: borders, routes and names on a `P.Sphere` that is lit in 3D and flown round by `scene.camera`.
 - Detail follows the map's own `zoom`, not a map that is scaled up as a drawing or a camera frame that closes in on it.
+- Maps that are cut inside (Goode's, Dymaxion): a formula may not tear, since an outline would be drawn over the cut.
 - A legend of colours, for `color_by` and `P.FieldPaint`.
