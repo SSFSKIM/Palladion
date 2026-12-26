@@ -9,6 +9,7 @@
 #include <set>
 
 #include "corpus.h"
+#include "hand_glyphs.h"
 #include "palladion/scene/compose.h"
 #include "program.h"
 #include "table_build.h"
@@ -177,17 +178,49 @@ struct RowsOf {
   std::uint32_t rows = 9;
   std::function<std::vector<E>(Builder&, E)> place, turn, size, shown, which;
   std::map<int, std::vector<Say>> own;  // by the part of the thing that is copied: 0 the first child, 1 the second, 2 what is in it
+  bool blended = false;                 // what is a fill alone multiplies what it lies on
+  /// Another thing in its place: `at` as Twice::thing takes it.
+  std::function<void(struct Twice&, std::uint32_t at, std::optional<std::uint32_t> row)> made;
 };
 
-/// A thing of two children (a square with a stroke, a turned group of a trimmed curve and a translucent square), and what
-/// stands around it, with its rows as copies or as nodes of their own.
+/// A thing of two children (a square with a stroke, a turned group of trimmed curves, words and a translucent square), and
+/// what stands around it, with its rows as copies or as nodes of their own.
 struct Twice {
   eval::test::Rows s;
   std::uint32_t host = 0, table = 0, copies = 0;
   std::uint32_t shade = s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0});
 
+  std::vector<HandEquation> words;
+
+  std::unique_ptr<Built> built() {
+    return build_typeset(s, [&](ir::PackageBuild& pb) {
+      for (const HandEquation& w : words) w.typeset(pb);
+    });
+  }
+  /// `node`'s TrimEnd: `part` from the instant `from` to `until`, in frames, and all of it else. A frame's steps draw it by
+  /// its resource where it is whole and by its points where it is cut, and all of them by its points where one does.
+  void cut(std::uint32_t node, double from, double until, double part = .5) {
+    const E before = lt(s.b.time(), s.b.constant(from / 60)), during = lt(s.b.time(), s.b.constant(until / 60));
+    s.base(node, P::TrimEnd, expr({select(before, s.b.constant(1), select(during, s.b.constant(part), s.b.constant(1))).id}));
+  }
+  /// What each copy has its own of on node `n`; `row` as thing()'s.
+  void own(std::uint32_t n, const RowsOf::Say& x, std::optional<std::uint32_t> row) {
+    std::erase_if(s.pkg->composition->nodes[n]->properties, [&](const auto& p) { return p->id == x.id; });
+    std::vector<std::uint32_t> out;
+    const std::vector<E> v = x.values(s.b, row ? s.b.constant(*row) : s.b.param(0));
+    if (row) {
+      for (const E e : v) out.push_back(e.id);
+    } else {  // the row's own number is a column's, since a property reads no parameter
+      const std::uint32_t column = std::uint32_t(s.of(table).columns.size());
+      s.formula(table, "own" + std::to_string(column), v);
+      for (std::uint32_t k = 0; k < v.size(); ++k) out.push_back(s.b.column(s.reads(table, column, k)).id);
+    }
+    s.base(n, x.id, expr(out));
+  }
+
   /// The thing's children below `at`; `row`: nothing for what is copied, and each node's own number else.
   void thing(std::uint32_t at, const RowsOf& r, std::optional<std::uint32_t> row) {
+    if (r.made) return r.made(*this, at, row);
     if (!r.which) at = s.group(at);  // one child, of both
     const std::uint32_t square = s.path(at, unit_square());
     styled(s, square, 0.06);
@@ -209,25 +242,18 @@ struct Twice {
     styled(s, shaded, 0);
     s.base(shaded, P::Scale, constant({.25, .5, 1}));
     s.paint_with(shaded, true, shade);
+    if (r.blended) s.pkg->composition->nodes[shaded]->blend = S::BlendMode::Multiply;
+    for (const auto& [from, until] : {std::pair(2.2, 5.2), std::pair(9.6, 10.), std::pair(10.6, 11.)}) {
+      const std::uint32_t arc = s.path(inner, path_data({S::PathVerb::MoveTo, S::PathVerb::CubicTo}, {0, 0, 0, 1, 1, 1, 1, 0}));
+      styled(s, arc, 0.02, 0);
+      cut(arc, from, until);
+    }
+    words.push_back(three_items(s, true, inner));
+    s.base(words.back().node, P::Scale, constant({.3, .3, 1}));
+    cut(words.back().glyphs[0], 4.2, 6.3, .7);
     const std::uint32_t nodes[] = {square, inner, pane, wave};
-    std::set<std::pair<std::uint32_t, P>> said;
     for (const auto& [part, says] : r.own)
-      for (const RowsOf::Say& x : says) {
-        const std::uint32_t n = nodes[part];
-        auto& props = s.pkg->composition->nodes[n]->properties;
-        std::erase_if(props, [&](const auto& p) { return p->id == x.id; });
-        const E here = row ? s.b.constant(*row) : s.b.param(0);
-        std::vector<std::uint32_t> out;
-        if (row) {
-          for (const E e : x.values(s.b, here)) out.push_back(e.id);
-        } else {  // the row's own number is a column's, since a property reads no parameter
-          const std::uint32_t column = std::uint32_t(s.of(table).columns.size());
-          const std::vector<E> v = x.values(s.b, here);
-          s.formula(table, "own" + std::to_string(column), v);
-          for (std::uint32_t k = 0; k < v.size(); ++k) out.push_back(s.b.column(s.reads(table, column, k)).id);
-        }
-        s.base(n, x.id, expr(out));
-      }
+      for (const RowsOf::Say& x : says) own(nodes[part], x, row);
   }
   std::uint32_t span(std::int64_t from, std::int64_t length) {
     const std::uint32_t iv = s.frames(length);
@@ -311,6 +337,15 @@ std::vector<Draw2> shown(const OverlayStep& s) {
     if (auto c = composed_draw(*d, s.header)) out.push_back(*std::move(c));
   return out;
 }
+void expect_alike(const std::vector<DrawGroup>& a, const std::vector<DrawGroup>& b, const std::string& what) {
+  ASSERT_EQ(a.size(), b.size()) << what << ": its groups";
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    DrawGroup x = a[k], y = b[k];
+    EXPECT_NEAR(x.opacity, y.opacity, 1e-6) << what << ": group " << k;
+    x.opacity = y.opacity = 1;
+    EXPECT_EQ(x, y) << what << ": group " << k;
+  }
+}
 void expect_alike(const Draw2& a, const Draw2& b, const std::string& what) {
   EXPECT_EQ(a.geometry.kind, b.geometry.kind) << what;
   EXPECT_EQ(a.geometry.hash, b.geometry.hash) << what;
@@ -328,6 +363,18 @@ void expect_alike(const Draw2& a, const Draw2& b, const std::string& what) {
   EXPECT_EQ(a.blend, b.blend) << what;
   ASSERT_EQ(bool(a.geometry.path), bool(b.geometry.path)) << what;
   if (a.geometry.path) EXPECT_TRUE(a.geometry.path->verbs == b.geometry.path->verbs && a.geometry.path->points == b.geometry.path->points) << what;
+  ASSERT_EQ(bool(a.picture), bool(b.picture)) << what;
+  if (a.picture) {
+    for (std::size_t k = 0; k < 6; ++k) near(float(a.picture->place[k]), float(b.picture->place[k]), "picture's place");
+    EXPECT_EQ(a.picture->tinted, b.picture->tinted) << what;
+    EXPECT_EQ(a.picture->inverse, b.picture->inverse) << what;
+    ASSERT_TRUE(a.picture->soft && b.picture->soft) << what;
+    EXPECT_EQ(a.picture->soft->sigma, b.picture->soft->sigma) << what;
+    const PictureContent &x = *a.picture->soft->content, &y = *b.picture->soft->content;
+    ASSERT_EQ(x.draws.size(), y.draws.size()) << what << ": its picture";
+    for (std::size_t d = 0; d < x.draws.size() && !::testing::Test::HasFailure(); ++d) expect_alike(x.draws[d], y.draws[d], what + ": its picture's draw " + std::to_string(d));
+    expect_alike(x.groups, y.groups, what + ": its picture");
+  }
   ASSERT_EQ(bool(a.gradient), bool(b.gradient)) << what;
   if (!a.gradient) return;
   EXPECT_EQ(a.gradient->stops->hash, b.gradient->stops->hash) << what;
@@ -337,18 +384,19 @@ void expect_the_same_picture(const RowsOf& r, const std::string& name, const std
                              const std::function<void(Twice&)>& after_all = {}) {
   const SelfCheckAs checked(true);
   Twice a(r, true, around, after_all), b(r, false, around, after_all);
-  const auto one = build(a.s), other = build(b.s);
+  const auto one = a.built(), other = b.built();
   ASSERT_TRUE(one && other) << name;
   const auto x = open(*one), y = open(*other);
   ASSERT_TRUE(x && y) << name;
   Worker w(x), v(y);
   std::size_t most = 0;
   for (const std::uint32_t steps : {1u, 4u})
-    for (const std::int64_t f : {0, 1, 2, 5, 6, 9, 10, 15, 16, 17, 3, 0}) {
+    for (const std::int64_t f : {0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 15, 16, 17, 3, 0}) {
       const auto c = described(w, f, steps), n = described(v, f, steps);
       ASSERT_TRUE(c && n) << name;
-      Worker fresh(x);
-      EXPECT_EQ(described(fresh, f, steps)->digest, c->digest) << name << ": frame " << f << " drawn alone";
+      Worker fresh(x), alone(y);
+      EXPECT_EQ(described(fresh, f, steps)->digest, c->digest) << name << ": frame " << f << " at " << steps << " steps drawn alone";
+      EXPECT_EQ(described(alone, f, steps)->digest, n->digest) << name << ": frame " << f << " at " << steps << " steps of ordinary nodes drawn alone";
       const auto at = [](const FrameDescription& d, std::size_t k) -> const OverlayStep& { return *d.overlay[std::min(k, d.overlay.size() - 1)]; };
       for (std::size_t k = 0; k < std::max(c->overlay.size(), n->overlay.size()); ++k) {
         const auto p = shown(at(*c, k)), q = shown(at(*n, k));
@@ -356,11 +404,17 @@ void expect_the_same_picture(const RowsOf& r, const std::string& name, const std
         most = std::max(most, p.size());
         for (std::size_t d = 0; d < p.size() && !::testing::Test::HasFailure(); ++d)
           expect_alike(p[d], q[d], name + ": frame " + std::to_string(f) + " step " + std::to_string(k) + " draw " + std::to_string(d));
+        expect_alike(at(*c, k).groups, at(*n, k).groups, name + ": frame " + std::to_string(f) + " step " + std::to_string(k));
       }
       ASSERT_EQ(c->world.size(), n->world.size());
       for (std::size_t l = 0; l < c->world.size(); ++l) {
-        const auto p = shown(*c->world[l].content), q = shown(*n->world[l].content);
+        const SeenLayer &u = c->world[l], &v = n->world[l];
+        const auto p = shown(*u.content), q = shown(*v.content);
         ASSERT_EQ(p.size(), q.size()) << name;
+        EXPECT_EQ(std::tuple(u.z, u.blur, u.opacity, u.brightness, u.blend), std::tuple(v.z, v.blur, v.opacity, v.brightness, v.blend)) << name;
+        ASSERT_EQ(u.seen.size(), v.seen.size()) << name;
+        for (std::size_t m = 0; m < u.seen.size(); ++m) EXPECT_EQ(u.seen[m].transform, v.seen[m].transform) << name;
+        expect_alike(u.content->groups, v.content->groups, name + ": a layer");
         most = std::max(most, p.size());
         for (std::size_t d = 0; d < p.size() && !::testing::Test::HasFailure(); ++d) expect_alike(p[d], q[d], name + ": a layer's draw " + std::to_string(d));
       }
@@ -450,7 +504,7 @@ TEST(FlatCopies, LieInAGroupsPictureAndInABlurredOne) {
   const auto shadow = a.s.path(0, unit_square());
   styled(a.s, shadow);
   a.s.paint_with(shadow, true, a.s.soft_picture(a.host, {.1, .1}));
-  const auto built = build(a.s);
+  const auto built = a.built();
   ASSERT_TRUE(built);
   const auto o = open(*built);
   ASSERT_TRUE(o);
@@ -634,9 +688,231 @@ TEST(FlatCopies, EveryModeGivesOnePicture) {
     t.s.tween(view, P::Scale, t.span(1, 12), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
     return view;
   });
-  const auto built = build(s.s);
+  const auto built = s.built();
   ASSERT_TRUE(built);
   expect_same("copies in 2D", *built, true);
+}
+
+/// What an author does to a drawing, done to node `n`: the copies of one, or the group of all that stands for them.
+struct Done {
+  std::string name;
+  std::function<void(Twice&, std::uint32_t n)> to;
+  bool blended = false, seen = false;  // `seen`: before a camera, in a view group that moves
+};
+S::NodeT& the(Twice& t, std::uint32_t n) { return *t.s.pkg->composition->nodes[n]; }
+void stands(Twice& t, std::uint32_t n, S::Stands how) {
+  auto w = std::make_unique<S::WorldLayerT>();
+  w->stands = how, w->shutter = S::LayerShutter::Blurred;
+  w->laid_out_at = std::make_unique<S::TimeAnchor>(scene_start());
+  the(t, n).world.push_back(std::move(w));
+}
+const Done kDone[] = {
+    {"isolated", [](Twice& t, std::uint32_t n) { the(t, n).isolate = true; }, true},
+    {"faded as one", [](Twice& t, std::uint32_t n) { t.s.base(n, P::LayerOpacity, constant({.5})); }},
+    {"fading as one", [](Twice& t, std::uint32_t n) { t.s.tween(n, P::LayerOpacity, t.span(3, 9), constant({0}), constant({1})); }, true},
+    {"isolated and fading", [](Twice& t, std::uint32_t n) { the(t, n).isolate = true, t.s.tween(n, P::Opacity, t.span(3, 9), constant({1}), constant({0})); }, true},
+    {"blending", [](Twice& t, std::uint32_t n) { the(t, n).blend = S::BlendMode::Multiply; }, true},
+    {"adding its light", [](Twice& t, std::uint32_t n) { the(t, n).blend = S::BlendMode::Plus, t.s.tween(n, P::Opacity, t.span(3, 9), constant({1}), constant({.2})); }},
+    {"darkened", [](Twice& t, std::uint32_t n) { t.s.base(n, P::Brightness, constant({.5})); }},
+    {"darkening", [](Twice& t, std::uint32_t n) { t.s.tween(n, P::Brightness, t.span(3, 9), constant({1}), constant({.2})); }},
+    {"the mask of its group", [](Twice& t, std::uint32_t n) { the(t, n).part = S::Part::Mask, t.s.tween(n, P::Opacity, t.span(3, 9), constant({1}), constant({.2})); }},
+    {"a source for a picture", [](Twice& t, std::uint32_t n) { the(t, n).part = S::Part::Source, t.s.whole_picture(t.host, t.s.soft_picture(n, {.1, .1})); }},
+    {"with a glow", [](Twice& t, std::uint32_t n) { t.s.whole_picture(t.host, t.s.soft_picture(n, {.2, .2}), .8); }},
+    {"with a shadow", [](Twice& t, std::uint32_t n) {
+       const std::uint32_t shadow = t.s.whole_picture(t.host, t.s.soft_picture(n, {.1, .05}, true), .4);
+       t.s.base(shadow, P::Translation, constant({.1, -.1, 0})), t.s.base(shadow, P::ZIndex, constant({-1}));
+     }, true},
+    {"painted beside another", [](Twice& t, std::uint32_t n) {
+       const std::uint32_t apart = t.s.group(0), other = t.s.path(apart, unit_square());
+       styled(t.s, other), styled(t.s, t.s.path(apart, unit_square()));
+       the(t, n).order_by.emplace_back(other, S::OrderSide::InFront);
+       t.s.tween(n, P::Order, t.span(6, 0), constant({0}), constant({1}));
+       t.s.tween(apart, P::Opacity, t.span(3, 9), constant({1}), constant({.2}));
+     }},
+    {"with another painted beside it", [](Twice& t, std::uint32_t n) {
+       const std::uint32_t other = t.s.path(t.s.group(0), unit_square());
+       styled(t.s, other);
+       the(t, other).order_by.emplace_back(n, S::OrderSide::Behind);
+       t.s.base(other, P::Order, constant({1}));
+     }},
+    {"fixed to the frame", [](Twice& t, std::uint32_t n) { stands(t, n, S::Stands::Fixed), t.s.base(n, P::WorldChoice, constant({1})); }, false, true},
+    {"fixed to the frame, what is in it blending", [](Twice& t, std::uint32_t n) { stands(t, n, S::Stands::Fixed), t.s.base(n, P::WorldChoice, constant({1})); }, true, true},
+    {"fixed to the frame, blending and faded", [](Twice& t, std::uint32_t n) {
+       stands(t, n, S::Stands::Fixed), t.s.base(n, P::WorldChoice, constant({1}));
+       the(t, n).blend = S::BlendMode::Multiply, t.s.base(n, P::LayerOpacity, constant({.5}));
+     }, true, true},
+    {"in the world", [](Twice& t, std::uint32_t n) { stands(t, n, S::Stands::World), t.s.base(n, P::WorldChoice, constant({1})), t.s.base(n, P::Distance, constant({15})); }, false, true},
+    {"going into the world", [](Twice& t, std::uint32_t n) {
+       stands(t, n, S::Stands::Fixed), stands(t, n, S::Stands::World), t.s.base(n, P::Distance, constant({15}));
+       t.s.tween(n, P::WorldChoice, t.span(6, 0), constant({1}), constant({2}));
+     }, false, true},
+    {"in the world, adding a light that fades", [](Twice& t, std::uint32_t n) {
+       stands(t, n, S::Stands::World), t.s.base(n, P::WorldChoice, constant({1})), t.s.base(n, P::Distance, constant({15}));
+       the(t, n).blend = S::BlendMode::Plus, t.s.base(n, P::LayerOpacity, constant({.5})), t.s.tween(n, P::Opacity, t.span(3, 9), constant({1}), constant({.2}));
+     }, false, true},
+};
+std::uint32_t before_a_camera(Twice& t) {
+  const std::uint32_t view = t.s.group();
+  t.s.pkg->composition->view_group = view;
+  t.s.tween(view, P::Scale, t.span(1, 12), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  t.s.tween(view, P::Translation, t.span(1, 5), constant({0, 0, 0}), constant({1, 2, 0}));
+  const std::uint32_t camera = t.s.camera();
+  t.s.base(camera, P::VerticalFov, constant({2 * std::atan(4.0 / 20)}));
+  t.s.base(camera, P::Translation, constant({0, 0, 20}));
+  return t.s.group(view);
+}
+
+TEST(FlatCopies, TakeWhatIsDoneToADrawing) {
+  RowsOf r;
+  r.place = kFlowing;
+  r.own[0] = {{P::Opacity, [](Builder& b, E x) { return std::vector<E>{b.constant(1) - x / 9.}; }}};
+  for (const Done& done : kDone) {
+    r.blended = done.blended;
+    expect_the_same_picture(r, done.name, [&](Twice& t) { return done.seen ? before_a_camera(t) : t.s.group(); }, [&](Twice& t) { done.to(t, t.copies); });
+  }
+}
+
+TEST(FlatCopies, BlendWhereEachIsOneDraw) {
+  // A fill that each copy has its own share of, and no stroke.
+  RowsOf r;
+  r.place = kFlowing;
+  r.made = [](Twice& t, std::uint32_t at, std::optional<std::uint32_t> row) {
+    const std::uint32_t square = t.s.path(at, unit_square());
+    styled(t.s, square, 0);
+    the(t, square).blend = S::BlendMode::Multiply;
+    t.own(square, {P::FillOpacity, [](Builder&, E x) { return std::vector<E>{x / 9.}; }}, row);
+  };
+  expect_the_same_picture(r, "a fill of its own that multiplies");
+}
+
+TEST(FlatCopies, KnowWhichOfThemIsDrawnByItsPoints) {
+  // Which of what is copied some step of a frame draws cut is said by the frame's steps together, and by no change of the
+  // scene: one is cut at the end of frame 3 alone, one from within frame 5 on, one at the end of 6, another at that of 7,
+  // and one in the middle of 9. Nothing else ever changes.
+  for (const bool as_copies : {true, false})
+    for (const int where : {0, 1, 2, 3}) {
+      RowsOf r;
+      r.rows = 3;
+      r.made = [](Twice& t, std::uint32_t at, std::optional<std::uint32_t>) {
+        at = t.s.group(at);
+        for (const auto& [from, until] : {std::pair(3.7, 4.), std::pair(5.2, 1000.), std::pair(6.7, 7.), std::pair(7.7, 8.), std::pair(9.3, 9.7)}) {
+          const std::uint32_t square = t.s.path(at, unit_square());
+          styled(t.s, square);
+          t.cut(square, from, until);
+        }
+      };
+      Twice t(r, as_copies, [&](Twice& x) {
+        if (where == 0) return x.s.group();
+        if (where == 3) return before_a_camera(x);
+        const std::uint32_t view = x.s.group();
+        x.s.pkg->composition->view_group = view;
+        const std::uint32_t camera = x.s.camera(), layer = x.s.group(view);
+        x.s.base(camera, P::VerticalFov, constant({2 * std::atan(4.0 / 20)})), x.s.base(camera, P::Translation, constant({0, 0, 20}));
+        stands(x, layer, where == 1 ? S::Stands::World : S::Stands::Fixed);
+        x.s.base(layer, P::Distance, constant({15})), x.s.base(layer, P::WorldChoice, constant({1}));
+        return layer;
+      });
+      // Hold what Twice turns.
+      std::erase_if(t.s.pkg->composition->tracks, [&](const auto& track) { return track->node == t.copies; });
+      const auto built = t.built();
+      ASSERT_TRUE(built);
+      const auto o = open(*built);
+      ASSERT_TRUE(o);
+      for (const bool check : {false, true})
+        for (const std::uint32_t steps : {1u, 4u, 8u}) {
+          const SelfCheckAs checked(check);
+          Worker w(o);
+          for (const std::int64_t f : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 4, 9, 4, 0}) {
+            Worker alone(o);
+            const auto walked = described(w, f, steps), fresh = described(alone, f, steps);
+            ASSERT_TRUE(walked && fresh);
+            EXPECT_EQ(walked->digest, fresh->digest) << (as_copies ? "copies" : "ordinary nodes") << ", " << (where == 0 ? "flat" : where == 1 ? "in the world" : where == 2 ? "fixed to the frame" : "under a camera that moves")
+                                                     << ": frame " << f << " at " << steps << " steps";
+          }
+        }
+    }
+}
+
+/// Things made at random, in random places, with something done to all their copies: the pictures that ordinary nodes give,
+/// and each frame whatever was drawn before it.
+TEST(FlatCopies, AnyThingCopiedIsTheNodesThatItStandsFor) {
+  for (std::uint32_t seed = 0; seed < (kSanitized ? 6u : 60u); ++seed) {
+    std::mt19937 rng(seed);
+    const auto pick = [](std::mt19937& g, int n) { return int(g() % std::uint32_t(n)); };
+    const auto real = [](std::mt19937& g, double a, double b) { return a + (b - a) * double(g() % 1000) / 1000; };
+    RowsOf r;
+    r.rows = 2 + std::uint32_t(pick(rng, 5));
+    r.place = kFlowing;
+    if (pick(rng, 2)) r.turn = [](Builder& b, E x) { return std::vector<E>{x * .3 + b.time()}; };
+    if (pick(rng, 2)) r.size = [](Builder& b, E x) { return std::vector<E>{b.constant(.4) + x * .1}; };
+    if (pick(rng, 3) == 0) r.shown = [](Builder& b, E x) { return std::vector<E>{sin(x * 2. + b.time() * 9.)}; };
+    const Done* const done = pick(rng, 3) ? &kDone[pick(rng, int(std::size(kDone)))] : nullptr;
+    const bool seen = done ? done->seen : pick(rng, 2), blends = done ? done->blended : pick(rng, 2);
+    const std::uint32_t kind = std::uint32_t(rng());
+    r.made = [&](Twice& t, std::uint32_t at, std::optional<std::uint32_t> row) {
+      std::mt19937 g(kind);  // the same thing for every row, and for what is copied
+      std::vector<std::uint32_t> groups{t.s.group(at)};
+      const auto moving = [&](std::uint32_t n) {
+        const auto span = [&] {
+          const int from = pick(g, 14), length = pick(g, 4) ? 1 + pick(g, 5) : 0;
+          return t.span(from, length);
+        };
+        if (pick(g, 4) == 0) t.s.tween(n, P::Translation, span(), constant({0, 0, 0}), constant({real(g, -1, 1), real(g, -1, 1), 0}));
+        if (pick(g, 5) == 0) t.s.tween(n, P::Angle, span(), constant({0}), constant({real(g, -1, 1)}));
+        if (pick(g, 6) == 0) t.s.tween(n, P::Visible, span(), constant({1}), constant({0}));
+        if (pick(g, 6) == 0) t.s.tween(n, P::ZIndex, span(), constant({0}), constant({real(g, -2, 2)}));
+        if (pick(g, 6) == 0) t.s.tween(n, P::StrokeScale, span(), constant({1}), constant({real(g, .5, 2)}));
+        if (pick(g, 6) == 0) t.s.base(n, P::Brightness, constant({real(g, 0, 1)}));
+        if (pick(g, 3) == 0) t.own(n, {P::Opacity, [by = real(g, 1, 9)](Builder& b, E x) { return std::vector<E>{b.constant(1) - x / by}; }}, row);
+        else if (pick(g, 5) == 0) t.s.tween(n, P::Opacity, span(), constant({1}), constant({real(g, 0, 1)}));
+      };
+      const auto trimmed = [&](std::uint32_t n) {
+        const double from = pick(g, 14) + .2 + .25 * pick(g, 4);
+        if (const int how = pick(g, 4); how == 0) t.s.tween(n, P::TrimEnd, t.span(pick(g, 10), 1 + pick(g, 6)), constant({real(g, 0, .5)}), constant({1}));
+        else if (how < 3) t.cut(n, from, how == 1 ? std::ceil(from) : from + real(g, .3, 6), real(g, .1, .9));
+      };
+      const int parts = 3 + pick(g, 5);
+      for (int k = 0; k < parts; ++k) {
+        const std::uint32_t in = groups[std::size_t(pick(g, int(groups.size())))];
+        std::uint32_t n = 0;
+        switch (pick(g, 6)) {
+          case 0:
+            groups.push_back(n = t.s.group(in));
+            moving(n);
+            continue;
+          case 1:
+            t.words.push_back(three_items(t.s, true, in));
+            t.s.base(t.words.back().node, P::Scale, constant({.4, .4, 1}));
+            for (const std::uint32_t glyph : t.words.back().glyphs) moving(glyph), trimmed(glyph);
+            continue;
+          case 2:
+            n = t.s.expr_path(in, path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo}),
+                              {t.s.b.constant(0), t.s.b.time(), t.s.b.constant(1), t.s.b.constant(.5), t.s.b.constant(1.5), -t.s.b.time()});
+            styled(t.s, n, .03, 0);
+            trimmed(n);
+            break;
+          case 3:
+            n = t.s.path(in, unit_square());
+            styled(t.s, n, 0, real(g, .1, 1));
+            if (blends && pick(g, 2)) the(t, n).blend = S::BlendMode::Multiply;
+            if (pick(g, 2)) t.own(n, {P::FillOpacity, [](Builder&, E x) { return std::vector<E>{x / 6.}; }}, row);
+            else if (pick(g, 2)) t.s.paint_with(n, true, t.shade);
+            break;
+          default:
+            n = t.s.path(in, unit_square());
+            styled(t.s, n, .04, pick(g, 2) ? .5 : 0);
+            trimmed(n);
+            if (pick(g, 3) == 0) t.own(n, {P::StrokeColor, [](Builder& b, E x) { return std::vector<E>{x / 9., b.time(), sin(x)}; }}, row);
+        }
+        t.s.base(n, P::Scale, constant({real(g, .2, 1), real(g, .2, 1), 1}));
+        moving(n);
+      }
+      styled(t.s, t.s.path(groups[0], unit_square()), .02, .3);
+    };
+    expect_the_same_picture(r, "seed " + std::to_string(seed) + (done ? ", " + done->name : ""), [&](Twice& t) { return seen ? before_a_camera(t) : t.s.group(); },
+                            [&](Twice& t) { if (done) done->to(t, t.copies); });
+    if (::testing::Test::HasFailure()) return;
+  }
 }
 
 TEST(FlatCopies, NameTheCurveThatIsNotResolved) {

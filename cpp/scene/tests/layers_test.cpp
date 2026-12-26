@@ -8,6 +8,7 @@
 #include <set>
 
 #include "corpus.h"
+#include "table_build.h"
 #include "layers.h"
 #include "palladion/scene/compose.h"
 
@@ -320,6 +321,29 @@ TEST(SceneLayers, BlurredPicturesCountByWhatTheyCover) {
     ASSERT_EQ(got.size(), 40u);
     EXPECT_EQ(got[10], want) << size;
   }
+}
+
+// Copies stand where their rows say, and not where what is copied does: things made far apart may all be copied to one place.
+TEST(SceneLayers, ABlurredPictureOfCopiesReachesWhereTheyStand) {
+  eval::test::Rows s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  for (int k = 0; k < 60; ++k) {
+    const auto table = s.table(1);
+    s.constants(table, "at", eval::test::Kind::Place, 2, {-20.f * float(k), 0});
+    S::CopiesT c;
+    c.table = table, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), world, "Copies");
+    s.pkg->composition->nodes[copies]->part = S::Part::Source;
+    s.base(sheet(s, copies), P::Translation, constant({20. * k, 0, 0}));
+    s.whole_picture(world, s.soft_picture(copies, {0.05, 0.05}));
+  }
+  const auto got = frames_of(told(s, span, 40), "glows of copies");
+  ASSERT_EQ(got.size(), 40u);
+  for (const std::size_t deep : got[10]) EXPECT_LE(deep, 48u) << "deeper than one picture may be";
 }
 
 TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {

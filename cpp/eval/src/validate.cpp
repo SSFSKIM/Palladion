@@ -430,10 +430,10 @@ bool is_switch(const schema::Node& n) {
   return p && p->source_type() == schema::PathSource::PathSwitch;
 }
 
-/// Whether a node of this kind draws in 2D, or holds nodes that may: what can show as one (package.fbs Node.blend).
+/// Whether a node of this kind draws in 2D, or holds or copies nodes that may: what can show as one (package.fbs Node.blend).
 bool shows_in_2d(schema::NodeKind kind) {
   using K = schema::NodeKind;
-  return kind == K::Group || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
+  return kind == K::Group || kind == K::Copies || kind == K::FlexContainer || kind == K::GridContainer || kind == K::Path2D ||
          kind == K::Text || kind == K::Equation || kind == K::Glyph;
 }
 
@@ -1133,7 +1133,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int64_t up = parent(i);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
-    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
+    if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && kind(i) != K::Copies && shows_in_2d(kind(i)))) {
       solid_in[i] = i;
       if (!solid) solid = i;
     }

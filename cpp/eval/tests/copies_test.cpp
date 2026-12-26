@@ -218,8 +218,17 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
       {"on PlanarInWorld content", [](Flat& s) { s.camera(), s.of_node(s.copies).embedding = S::Embedding::PlanarInWorld; }},
       {"is PlanarInWorld content below", [](Flat& s) { s.camera(), s.of_node(s.inner).embedding = S::Embedding::PlanarInWorld; }},
       {"clips its group below", [](Flat& s) { s.of_node(s.other).part = S::Part::Clip; }},
+      {"; a group around all the copies can be clipped or masked", [](Flat& s) { s.of_node(s.other).part = S::Part::Mask; }},
       {"is a group that shows as one picture", [](Flat& s) { s.of_node(s.inner).isolate = true; }},
-      {"is a group that shows as one picture", [](Flat& s) { s.of_node(s.inner).blend = S::BlendMode::Multiply; }},
+      {"; all the copies together can, and what is a fill or a stroke alone can blend by itself", [](Flat& s) { s.of_node(s.inner).blend = S::BlendMode::Multiply; }},
+      {"; all the copies together can be", [](Flat& s) { s.of_node(s.other).order_by.emplace_back(s.square, S::OrderSide::InFront); }},
+      {"stands before the camera in a way of its own below Copies (node 2), which cannot be copied yet; all the copies together can", [](Flat& s) {
+         auto w = std::make_unique<S::WorldLayerT>();
+         w->laid_out_at = std::make_unique<S::TimeAnchor>(scene_start());
+         s.of_node(s.inner).world.push_back(std::move(w));
+         s.base(s.inner, P::Distance, constant({5}));
+         s.base(s.camera(), P::VerticalFov, constant({.5}));
+       }},
       {"fades as one picture (LayerOpacity)", [](Flat& s) { s.base(s.inner, P::LayerOpacity, constant({.5})); }},
       {"fades as one picture (LayerOpacity)", [](Flat& s) { s.tween(s.inner, P::LayerOpacity, s.frames(5), constant({0}), constant({1})); }},
       {"has a StrokeWidth that each copy has its own of; only the FillColor", [](Flat& s) { s.grey(s.square, P::StrokeWidth); }},
@@ -229,6 +238,22 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
          s.paint_with(s.square, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
        }},
       {"is painted by a picture of", [](Flat& s) { s.paint_with(s.square, true, s.soft_picture(s.path(0, unit_square()), {.1, .1})); }},
+      {"; a picture of Copies (node 2) shows all the copies", [](Flat& s) { s.paint_with(s.path(0, unit_square()), true, s.soft_picture(s.inner, {.1, .1})); }},
+      {"has a FillOpacity that each copy has its own of, and something follows it", [](Flat& s) {
+         s.grey(s.square, P::FillOpacity);
+         auto r = std::make_unique<S::ReadT>();
+         r->node = s.square, r->channel = S::ReadChannel::Property, r->property = P::FillOpacity;
+         s.pkg->composition->reads.push_back(std::move(r));
+         s.base(s.other, P::StrokeOpacity, expr({s.b.read(0).id}));
+       }},
+      {"takes its style from it, which is one for all copies", [](Flat& s) {
+         s.grey(s.square, P::FillColor);
+         S::MorphT m;
+         m.source = s.square, m.target = s.other;
+         S::PathSourceUnion u;
+         u.Set(std::move(m));
+         s.path2d(s.inner, std::move(u), "Morph");
+       }},
       {"which is one for all copies yet", [](Flat& s) { s.grey(s.other, P::FillColor), s.paint_with(s.square, true, s.soft_picture(s.inner, {.1, .1})); }},
       {"and an animation of it", [](Flat& s) { s.grey(s.square, P::Opacity), s.tween(s.square, P::Opacity, s.frames(5), constant({0}), constant({1})); }},
       {"are drawn yet in 2D", [](Flat& s) { s.of(s.table).rows = kMostFlatCopies + 1, s.of(s.table).columns.clear(), s.of_copies().place = s.of_copies().which = kNone, s.of_node(s.inner).parent = std::int32_t(s.square); }},
@@ -243,6 +268,31 @@ TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
     EXPECT_FALSE(ir::build_package(s.wire(), d)) << c.what;
     EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << "\n" << messages(d);
     EXPECT_NE(messages(d).find(c.code), std::string::npos) << messages(d);
+  }
+}
+
+TEST(Copies, ABlendOfSeveralDrawsIsRefusedWhateverEachCopyHasItsOwnOf) {
+  // A mode acts on a node's fill and stroke together, and copies have only the draws. What each copy has its own share of
+  // may show, whatever the property would be without it.
+  struct Case {
+    double fill, stroke, width;
+    std::vector<P> own;
+    bool drawn;
+  };
+  for (const Case& c : {Case{.5, 1, .1, {}, false}, {.5, 0, .1, {}, true}, {.5, 1, 0, {}, true}, {0, 1, .1, {}, true},
+                        {0, 1, .1, {P::FillOpacity}, false}, {0, 0, .1, {P::FillOpacity}, true}, {0, 1, 0, {P::FillOpacity}, true},
+                        {.5, 0, .1, {P::StrokeOpacity}, false}, {0, 0, .1, {P::StrokeOpacity}, true}, {.5, 0, 0, {P::StrokeOpacity}, true},
+                        {0, 0, .1, {P::FillOpacity, P::StrokeOpacity}, false}}) {
+    Flat s;
+    s.of_node(s.square).blend = S::BlendMode::Multiply;
+    const auto say = [&](P id, double v) { std::ranges::find(c.own, id) == c.own.end() ? s.base(s.square, id, constant({v})) : s.grey(s.square, id); };
+    say(P::FillOpacity, c.fill), say(P::StrokeOpacity, c.stroke), say(P::StrokeWidth, c.width);
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container);
+    ir::Diagnostics d;
+    const std::string what = std::to_string(c.fill) + " " + std::to_string(c.stroke) + " " + std::to_string(c.width) + ", its own " + std::to_string(c.own.size());
+    EXPECT_EQ(bool(SceneEvaluator::create(*built->container, d)), c.drawn) << what << "\n" << messages(d);
+    if (!c.drawn) EXPECT_NE(messages(d).find("it blends as one picture below"), std::string::npos) << what << "\n" << messages(d);
   }
 }
 

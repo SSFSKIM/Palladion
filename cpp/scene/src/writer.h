@@ -102,7 +102,8 @@ struct KeptPicture {
 /// its advances stamp what they change on the scene's Clock; a record is kept while nothing it reads
 /// was stamped since it was written (`made_at`): a step of its node (`changed_at`), the view group's
 /// transform for a lattice (the worker stamps its slots when that step runs), and whether the frame
-/// draws a resource cut at some shutter step (`inline_`, compared at each frame). A kind of record
+/// draws a resource cut at some shutter step (`inline_`, compared at each frame; of a Copies, whose
+/// record holds the draws of several nodes, stamped where one of them goes another way: Clock::inlined). A kind of record
 /// without a list (a card's content, Tier 1) is written in every frame (D3).
 ///
 /// A record written again keeps its scene map when that holds: the map is the product of the
@@ -202,6 +203,7 @@ struct Clock {
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<std::uint64_t> content_at;  // by picture_slot: the advance in which the node's Content step last ran
   std::vector<ir::Hash> footage;  // by place in Impl::footage: the picture that the last frame showed
+  std::vector<std::uint32_t> inlined;  // Writer::inline_ as it was last: a frame's steps say it together, so none of them stamps it
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
   /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
@@ -580,6 +582,9 @@ class Writer {
   const bool carry_ = !ctx_.oracle && o_.any_inexact;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
+  /// Stamps the record of each Copies below which a node goes another way than when the frame before was written, or this one
+  /// a first time: whichever of the nodes it is, the record is written again.
+  void inline_moved();
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
@@ -712,6 +717,8 @@ class Writer {
     return prep(i).flat_copies() ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(prep(i).children);
   }
   // -- copies of 2D nodes (NodePrep::CopiesPrep::flat) --
+  /// What fades the draws of a Copies: nothing where they show as one, whose picture has it.
+  double drawn_opacity(std::uint32_t i, const EvaluatedNode& n) const { return prep(i).fades ? 1 : n.within; }
   /// A draw of what is copied, below its Copies: its place there, and what of it each copy has its own of.
   struct Shape {
     Draw2 draw;

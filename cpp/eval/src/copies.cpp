@@ -71,21 +71,25 @@ std::vector<char> flat_copies(const S::Composition& comp) {
 
 namespace {
 
-/// Why node `i` cannot be copied in 2D yet; empty where it can. A blend mode over more than one draw is refused where the
-/// scene is prepared, which knows (scene.cpp).
-std::string not_copied_2d(const S::Node& n) {
+/// Why node `i` cannot be copied in 2D yet, and what can be done in its place, if anything; empty where it can. What a
+/// frame does to a picture as a whole, it does to that of all copies: their Copies takes it. A blend mode over more than one
+/// draw is refused where the scene is prepared, which knows (scene.cpp).
+std::pair<std::string, std::string> not_copied_2d(const S::Node& n) {
   const S::NodeKind k = n.kind_type();
-  if (!draws_2d(k) && !holds_2d(k) && k != S::NodeKind::Tracker && !is_definition(k)) return std::string("is a ") + S::EnumNameNodeKind(k);
-  if (n.embedding() != S::Embedding::Inherit && n.embedding() != S::Embedding::Screen) return std::string("is ") + S::EnumNameEmbedding(n.embedding()) + " content";
-  if (n.part() == S::Part::Clip || n.part() == S::Part::Mask) return n.part() == S::Part::Clip ? "clips its group" : "masks its group";
-  if (n.isolate() || (n.blend() != S::BlendMode::Normal && holds_2d(k))) return "is a group that shows as one picture";
-  if (size_of(n.order_by())) return "may be painted beside another node";
-  if (has_layers(n)) return "stands before the camera in a way of its own";
-  if (const S::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == S::PathSource::LatticeLines) return "is a path of lattice lines";
+  if (!draws_2d(k) && !holds_2d(k) && k != S::NodeKind::Tracker && !is_definition(k)) return {std::string("is a ") + S::EnumNameNodeKind(k), ""};
+  if (n.embedding() != S::Embedding::Inherit && n.embedding() != S::Embedding::Screen) return {std::string("is ") + S::EnumNameEmbedding(n.embedding()) + " content", ""};
+  if (n.part() == S::Part::Clip || n.part() == S::Part::Mask)
+    return {n.part() == S::Part::Clip ? "clips its group" : "masks its group", "a group around all the copies can be clipped or masked"};
+  if (n.isolate() || (n.blend() != S::BlendMode::Normal && holds_2d(k)))
+    return {"is a group that shows as one picture", "all the copies together can, and what is a fill or a stroke alone can blend by itself"};
+  if (size_of(n.order_by())) return {"may be painted beside another node", "all the copies together can be"};
+  if (has_layers(n)) return {"stands before the camera in a way of its own", "all the copies together can"};
+  if (const S::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == S::PathSource::LatticeLines) return {"is a path of lattice lines", ""};
   for (std::uint32_t p = 0; p < size_of(n.properties()); ++p) {
     if (n.properties()->Get(p)->id() != S::PropertyId::LayerOpacity) continue;
     const S::Constant* c = n.properties()->Get(p)->value_as_Constant();
-    if (!c || size_of(c->values()) != 1 || c->values()->Get(0) != 1) return "fades as one picture (LayerOpacity)";
+    if (!c || size_of(c->values()) != 1 || c->values()->Get(0) != 1)
+      return {"fades as one picture (LayerOpacity)", "an Opacity fades each of its draws, and all the copies together can fade as one"};
   }
   return {};
 }
@@ -154,10 +158,9 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     }
     any = any || n.kind_as_Copies();
     if (over[i] >= 0 && flat[std::size_t(over[i])]) {
-      if (const std::string why = not_copied_2d(n); !why.empty())
-        refuse(ir::code("NOT_DRAWN_YET"), i, why + " below " + named(*comp, std::uint32_t(over[i])) +
-                                                 ", which cannot be copied yet: in 2D paths, text, equations and groups of them can, in 3D surfaces "
-                                                 "and groups of them");
+      if (const auto [why, instead] = not_copied_2d(n); !why.empty())
+        refuse(ir::code("NOT_DRAWN_YET"), i, why + " below " + named(*comp, std::uint32_t(over[i])) + ", which cannot be copied yet" +
+                                                 (instead.empty() ? ": in 2D paths, text, equations and groups of them can, in 3D surfaces and groups of them" : "; " + instead));
     } else if (over[i] >= 0) {
       const S::NodeKind k = n.kind_type();
       if (draws_2d(k))
@@ -259,6 +262,19 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       own.push_back({i, p.id()});
     }
   }
+  // The node has no value of what each copy has its own of, and nothing asks it for one.
+  for (std::uint32_t r = 0; r < size_of(comp->reads()); ++r) {
+    const S::Read& e = *comp->reads()->Get(r);
+    if (e.channel() == S::ReadChannel::Property && std::ranges::find(own, std::pair(e.node(), e.property())) != own.end())
+      refuse(ir::code("NOT_DRAWN_YET"), e.node(), "has a " + std::string(S::EnumNamePropertyId(e.property())) + " that each copy has its own of, and something "
+                                                      "follows it, which has no one value; follow what the column is worked out from");
+  }
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const S::Path2D* path = nodes->Get(i)->kind_as_Path2D(); const S::Morph* m = path ? path->source_as_Morph() : nullptr)
+      for (const auto& [node, property] : own)
+        if ((node == m->source() || node == m->target()) && property != S::PropertyId::Opacity)
+          refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of, and " + named(*comp, i) +
+                                                      " takes its style from it, which is one for all copies");
   // A picture of nodes is made once for all copies: of what is copied it shows nothing that a row decides.
   const auto up = [&](std::uint32_t m) { return nodes->Get(m)->parent() < std::int32_t(m) ? nodes->Get(m)->parent() : -1; };
   for (std::uint32_t i = 0; i < count; ++i)
@@ -268,7 +284,8 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       const std::uint32_t from = soft->source();
       const bool here = over[i] >= 0 && flat[std::size_t(over[i])], there = over[from] >= 0 && flat[std::size_t(over[from])];
       if ((here || there) && over[i] != over[from])
-        refuse(ir::code("NOT_DRAWN_YET"), i, "is painted by a picture of " + named(*comp, from) + ", and only one of the two is copied, or each for other rows");
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is painted by a picture of " + named(*comp, from) + ", and only one of the two is copied, or each for other rows" +
+                                                 (there && !here ? "; a picture of " + named(*comp, std::uint32_t(over[from])) + " shows all the copies" : std::string()));
       else if (here)
         for (const auto& [node, property] : own)
           for (std::int32_t m = std::int32_t(node); m >= std::int32_t(from); m = up(std::uint32_t(m)))
@@ -328,7 +345,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     const S::Track& t = *comp->tracks()->Get(k);
     if (t.property() == S::PropertyId::LayerOpacity && t.node() < count && over[t.node()] >= 0 && flat[std::size_t(over[t.node()])])
       refuse(ir::code("NOT_DRAWN_YET"), t.node(), "fades as one picture (LayerOpacity) below " + named(*comp, std::uint32_t(over[t.node()])) +
-                                                      ", which cannot be copied yet; an Opacity fades each of its draws");
+                                                      ", which cannot be copied yet; an Opacity fades each of its draws, and all the copies together can fade as one");
     for (const auto& [node, property] : own)
       if (t.node() == node && t.property() == property)
         refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of and an "

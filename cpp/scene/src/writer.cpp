@@ -282,6 +282,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           std::sort(inline_.begin(), inline_.end());
           inline_.erase(std::unique(inline_.begin(), inline_.end()), inline_.end());
         }
+        inline_moved();
         tier1_first();
       }
       sections_at(*sc);
@@ -350,7 +351,7 @@ void Writer::gather(std::size_t from, const Scene& sc) {
       std::vector<eval::IncompleteDraw> loose;
       std::vector<eval::IncompleteDraw>* const before = std::exchange(content_loose_, &loose);
       picture_scene_ = &sc;
-      shape(i, {kIdentity, n.within, n.brightness, scale_below_group(i, sc), LightOf::Overlay}, sc, true, kept_picture(i));
+      shape(i, {kIdentity, drawn_opacity(i, n), n.brightness, scale_below_group(i, sc), LightOf::Overlay}, sc, true, kept_picture(i));
       content_loose_ = before;
       for (eval::IncompleteDraw y : loose) y.time = time, incomplete_.push_back(y);
     }
@@ -1211,6 +1212,21 @@ void Writer::footage_moved() {
   }
 }
 
+void Writer::inline_moved() {
+  if (!ctx_.clock || ctx_.clock->inlined == inline_) return;
+  Clock& clock = *ctx_.clock;
+  std::vector<std::uint32_t> other;
+  std::ranges::set_symmetric_difference(clock.inlined, inline_, std::back_inserter(other));
+  clock.inlined = inline_;
+  bool counted = false;
+  for (const std::uint32_t i : other)
+    if (const std::int32_t over = prep(i).copied; over >= 0 && prep(std::uint32_t(over)).flat_copies())
+      if (const std::int32_t slot = o_.draw_slot[std::size_t(over)]; slot >= 0) {
+        if (!std::exchange(counted, true)) ++clock.advance;  // after all that was written up to now
+        clock.changed_at[std::size_t(slot)] = clock.advance;
+      }
+}
+
 KeptPicture* Writer::kept_picture(std::uint32_t source) const {
   return ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[source])];
 }
@@ -1312,7 +1328,7 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
     above.emplace_back(i, x);
     if (prep(i).fades) above.back().second.opacity = 1;  // its picture has it, and no draw of it
     const std::size_t before = out.size();
-    if (prep(i).flat_copies()) copies(i, {Place::Direct, x.place, {}}, x, sc, layer, kept, out);
+    if (prep(i).flat_copies()) copies(i, {Place::Direct, x.place, {}}, above.back().second, sc, layer, kept, out);
     else content_draws(i, {i == source, layer, nullptr}, x, sc, kept, out);
     drawn(i, x, std::uint32_t(out.size() - before));
   };
@@ -1626,7 +1642,7 @@ void Writer::apart_draws(std::uint32_t top, std::size_t k, const Scene& sc, std:
                    const Affine2d own = prep(i).flat_copies() ? copied_places_[x] : eval::affine2(p.place);
                    if (!(out[d].geometry.path && out[d].geometry.path->verbs.empty()))
                      out[d].transform = affine2f(eval::after(f->map, own));
-                   if (i == top) out[d].blend = prep(i).draw_blend();
+                   if (i == top && !prep(i).flat_copies()) out[d].blend = prep(i).draw_blend();  // of copies each draw has its own
                    if (!prep(i).in_view) continue;
                    out[d].place = Place::Own;
                    out[d].scene_map = affine2f(prep(i).flat_copies() ? eval::after(eval::affine2(up), own) : eval::affine2(eval::multiply(up, p.place)));
@@ -1757,7 +1773,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
       else at.map = transform(Reader::W3), at.scene_map = relative;
     }
     const double scale = in_view ? scale_below_group(i, *scene) : stroke_scale(r, stroke_by_range ? Reader::W3 : Reader::W7);
-    return copies(i, at, {kIdentity, n.within, n.brightness, scale, LightOf::Overlay}, *scene, true, kept_picture(i), out);
+    return copies(i, at, {kIdentity, drawn_opacity(i, n), n.brightness, scale, LightOf::Overlay}, *scene, true, kept_picture(i), out);
   }
   const float opacity = clip ? 1.0f : f32(clamp01(n.within));
   const bool fills = clip || eval::fill_shows(n[P::FillOpacity][0]);
