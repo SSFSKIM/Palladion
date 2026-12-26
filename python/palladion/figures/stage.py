@@ -429,7 +429,7 @@ class Figure(Posable, SpaceHandle):
         says = dict(keys[0.0]._says)
         if look is not None:
             goal, share, _ = look
-            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] in ("head", "body", "round"))}
+            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] in ("head", "body", "round", "stays"))}
             if goal is not None:
                 says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", (part, goal, share)): 1.0 for part in ("head", "body")})
                 before = self._starts([])._says
@@ -569,10 +569,10 @@ class Figure(Posable, SpaceHandle):
                 continue
             of = lambda says, kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: B023, E731
             was, curls = of(start, "drawing"), of(start, "curl")
-            fitted = was.get("flat", 0.0) > .99 and len(curls) > 3 and min(abs(curls.get(f, 0.0)) for f in grasp.FINGERS[1:]) > 0 or min(was.get("pinch", 0.0), was.get("open", 0.0)) > 1e-6
+            fitted, no = start.get((hand, ("fitted",)), 0.0) > .5, {(hand, ("fitted",)): 0.0}
             has, moments = self._in_hands(start, when).get(hand), sorted(plain)
             now_ = {(hand, (kind, k)): v for kind, rows in (("drawing", was), ("curl", curls)) for k, v in rows.items()}
-            loose = {(hand, ("curl", f)): 0.0 for f in grasp.FINGERS} | {(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()}
+            loose = no | {(hand, ("curl", f)): 0.0 for f in grasp.FINGERS} | {(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()}
             lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, when))
             if fitted and has is None and moments and any(k[0] == "holds" and k[1][0].hands[k[1][1] - 1][1] == hand for k in start) and not any(v > .5 and isinstance(g.at, Follows) for g, v in of(start, "on").items()):
                 lost.insert(0, (0.0, None))  # that was while others acted
@@ -586,7 +586,7 @@ class Figure(Posable, SpaceHandle):
                     if fits is None:
                         if fitted and (of(says, "curl") or any(of(says, "drawing").values()) or (hand, ("off",)) in says and has is None or has is None and (got or any(of(says, "on").values()))):
                             own = of(says, "curl")
-                            says |= {**(loose if not any(of(says, "drawing").values()) else {(hand, ("curl", f)): 0.0 for f in grasp.FINGERS}), **{(hand, ("curl", f)): v for f, v in own.items()}}
+                            says |= {**(loose if not any(of(says, "drawing").values()) else no | {(hand, ("curl", f)): 0.0 for f in grasp.FINGERS}), **{(hand, ("curl", f)): v for f, v in own.items()}}
                             fitted = False
                     else:
                         closed, open_ = fits
@@ -613,7 +613,7 @@ class Figure(Posable, SpaceHandle):
         return out
 
     def _fit(self, hand, shape, t, takes, got, again, has, says, start, plain, through, fitted, late) -> tuple | None:
-        """How the fingers are of a hand that a pose at `t` has take or touch a thing, and as it comes to it; None where they aren't fitted to one."""
+        """How the fingers are of a hand that a pose at `t` has take or touch a thing, and as it comes to it; None where they aren't fitted to one. `("fitted",)` says of a hand that they are."""
         F, c = self.plain, self._controls
         of = lambda kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: E731
         told, on = {d for d, v in of("drawing").items() if v}, next((g for g, v in of("on").items() if v), None)
@@ -640,7 +640,7 @@ class Figure(Posable, SpaceHandle):
             open_ = closed | {(hand, ("drawing", "pinch")): wide, (hand, ("drawing", "open")): 1.0 - wide}
             if fitted:
                 closed, open_ = ({**dict.fromkeys(((hand, ("curl", f)) for f in grasp.FINGERS), 0.0), **x} for x in (closed, open_))
-            return closed, open_
+            return ({**x, (hand, ("fitted",)): 1.0} for x in (closed, open_))
         middle = (np.linalg.solve(A, np.asarray(self._goal_now(Goal(thing), {}), float) - b) - M[:3, 3]) @ turn
         if np.linalg.norm(middle) > 6 * np.linalg.norm(shape.knuckles - shape.wrist) + across.max():
             if takes is None:
@@ -648,7 +648,7 @@ class Figure(Posable, SpaceHandle):
             middle = shape.grip("palm", None) + np.array([0.0, 0.0, across[2]])  # it isn't there yet; when it is, it lies in the palm
         curl = grasp.held(shape, middle, across)
         flat = {(hand, ("drawing", d)): float(d == "flat") for d in c.drawings[hand]}
-        closed, open_ = (flat | {(hand, ("curl", f)): v * m for f, v in curl.items()} for m in (1.0, grasp.COMES_OPEN))
+        closed, open_ = (flat | {(hand, ("fitted",)): 1.0} | {(hand, ("curl", f)): v * m for f, v in curl.items()} for m in (1.0, grasp.COMES_OPEN))
         return closed, open_
 
     def _through_hands(self, plain, takes, start, through, overlap=None, when=None) -> dict:
@@ -875,6 +875,15 @@ class Figure(Posable, SpaceHandle):
         _looks_ahead(values)
         values, _ = self._numbered(values)
         return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=still is not True), 1)
+
+    def _feet_now(self) -> dict:
+        """How far its feet have gone round with a look at this line of the script, `{leg: (x, y, turn)}`."""
+        values = {c: v for c, v in self._starts([]).items() if c[0] != "holds"}
+        if not any(c[0] == "gaze" and isinstance(c[1], tuple) and c[1][0] in ("head", "body") and c[1][1] is not None and v > 1e-6 for c, v in values.items()):
+            return {}
+        _looks_ahead(values)
+        self.plain.said(self._numbered(values)[0], 1, feet=(feet := {}))
+        return feet
 
     def _lies_now(self) -> np.ndarray:
         """And of what hangs from it (`_swung`), as if it had hung there for long."""

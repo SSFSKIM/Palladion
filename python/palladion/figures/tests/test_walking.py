@@ -269,6 +269,30 @@ def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
     s.play(walk)
     A, b = girl._stands_at()
     assert abs(turn).max() < .3 and .2 < b[1] < .6 and walk.steps <= 3
+    assert np.abs(walk._way.rows["head", "turn"]).max() > .8  # it looks back at it over its shoulder
+
+
+def test_feet_that_went_round_with_a_look_stay_there_until_a_walk_lifts_them(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, thing = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.1).move_to((3, 1.2, 1.5))
+    s.add(girl, thing)
+    act = P.Act(girl, {.5: {"gaze": {"at": thing, "head": 1}}, 2.5: {"brows": {"up": .1}}})
+    s.play(act)
+    assert max(np.hypot(*v[:2]) for v in girl._feet_now().values()) > .05
+    s.play(P.Walk(girl, to=thing))
+    girl["left foot"], girl["right foot"]
+    r = values(s, tmp_path, pld_ir)[int(2.5 * 60):]
+    for side in ("left", "right"):
+        at = np.array([[float.fromhex(v) for v in x[f"at {side} foot"]["world"][12:15]] for x in r])
+        low = at[:, 2] < at[-1, 2] + .004
+        lifts = int(np.argmin(low))  # its first frame in the air
+        assert np.ptp(at[:lifts, :2], axis=0).max() < .012, side
+
+
+def test_a_walk_with_a_clock_of_its_own_says_when_it_is_there_by_that(file):  # noqa: F811
+    girl = P.Figure(file, alive=0)
+    even, slow = P.Walk(girl, by=1.0), P.Walk(girl, by=1.0, rate_func=lambda p: p * p)
+    share = even.there / even.seconds
+    assert slow.there / even.seconds == pytest.approx(share ** .5, abs=2e-3) and slow.there > even.there
 
 
 @pytest.mark.parametrize("far", [.7, 1.1, 1.5, 1.9, 2.4])

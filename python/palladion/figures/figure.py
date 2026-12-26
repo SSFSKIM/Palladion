@@ -59,6 +59,8 @@ STEPS, ONE_FOOT, SECOND, ROUND = (.22, .20), .72, (.06, .16), .92
 ONE_STEP, FIRST_STEP, ONE_OVER = .42, .21, .58
 #: How high a foot is lifted for that at most, in legs, how far its tip hangs, in radians, how far the hips go over the foot that stays and how far down.
 STEP_UP, TIP_HANGS, OVER_IT, DOWN_FOR_IT = .095, .38, .66, .022
+#: How far a body leans against a limb of its own that swings out from where it hangs, for one as long as its legs, as a share of that; and how much of that its head takes back.
+AGAINST, UPRIGHT = .11, .6
 #: From how far down, in legs, and over how much more, a hand that hangs lies on the knee of one who squats.
 ON_KNEE = .32, .34
 #: How an arm that hangs comes after its body, and a limb of a figure's own.
@@ -182,12 +184,12 @@ class Figure:
         return self.stands
 
     # -- from words to the rig -----------------------------------------------------------
-    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None, hung: dict | None = None) -> dict:
+    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None, hung: dict | None = None, feet: dict | None = None) -> dict:
         """What the rig's own controls are told: `values` a number or an array for each control of a pose, over how the figure stands. Those that
         an act adds: how much of the eyes' way and of the head's each thing looked at has, `("gaze", ("eyes", goal))` and `("gaze", ("head",
         goal, share))`, and of the trunk's, `("gaze", ("body", goal, share))`; the lids that fall by it, `("gaze", "down")`; unrest, `("gaze", ("sway", i))` and `("gaze", ("dart", i))`; and where what
         moves is, `("place", (goal, i))`; and what a walk does with its body, `("walk", (part, "turn"))` (`walking.py`). Without `looks` the eyes stay in the head as they are; without what `goes` with its hands, the body does.
-        `settled`: is given how what hangs from it lies by itself (`_hangs`), and `hung` how its arms and own limbs do of which nothing is said."""
+        `settled`: is given how what hangs from it lies by itself (`_hangs`), and `hung` how its arms and own limbs do of which nothing is said; `feet`, how far each has gone round with a look, by its leg's name."""
         c, out = self.card, {}
         values = {**self.stands._says, **values}
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
@@ -224,12 +226,14 @@ class Figure:
                     by = by + np.stack([step("hips", k) + 0.0 * by[:, 0] for k in "xyz"], 1)
                 sway = [(rests * RESTS[3] if w == "tilt" and part == "chest" else 0.0) + (get("gaze", ("chest sway", k)) if part == "chest" else 0.0) + step(part, w) - (bows * BOWS[part == "hips"] + (sinks * SINKS + (LEANS_TO[2] * at_face[0] if at_face is not None else 0.0) if part == "chest" else 0.0) if w == "nod" and part != "neck" else 0.0) for k, w in enumerate(("turn", "nod", "tilt"))]
                 self._joint(out, part, *(get(part, k) + s for k, s in zip(("turn", "nod", "tilt"), sway)), by + seat if part == "hips" and sits is not None else by, n)
+        against = self._leans_against(out, values, n)
         looks, seen, came, hips = looks and self.sees, {}, 0.0, None
         stands = (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
         if looks:
             seen, came, hips = self._comes_round(out, np.stack([get("head", k) + step("head", k) for k in ("turn", "nod")], 1), values, n, stands, goes)
         if hips or np.ndim(rests):
-            steps = self._steps_round(out, hips or [], stands * get("hips", "turn"), values, steps, rests)
+            up_ = 1.0 - np.clip(sits, 0.0, 1.0) if sits is not None else 1.0
+            steps = self._steps_round(out, [(w, h, up_ * all_) for w, h, all_ in hips or []], stands * get("hips", "turn"), values, steps, rests, feet)
         for s in ("left", "right"):
             up, fore = get(f"{s} shoulder", "up"), get(f"{s} shoulder", "forward")
             if "shoulder" in c.body and (up.any() or fore.any()):
@@ -244,6 +248,8 @@ class Figure:
         head = np.stack([get("head", k) + step("head", k) + (.6 * sum(BOWS) * bows - .4 * SINKS * sinks if k == "nod" else 0.0) for k in ("turn", "nod", "tilt")], 1)
         if at_face is not None:
             head = head - np.stack([0.0 * at_face[0], LEANS_TO[0] * at_face[0], LEANS_TO[1] * at_face[1]], 1)
+        if against is not None:
+            head = head - UPRIGHT * against
         if leans is not None:  # its head stays up as well as it can
             head = head - .7 * np.stack([leans[:, 2], -leans[:, 0], -leans[:, 1]], 1)
         if looks:
@@ -280,6 +286,19 @@ class Figure:
             more |= {("gaze", ("finger unrest", s, k)): -hands * START["fingers"] for k in range(4)}
         for c, v in more.items():
             values[c] = values.get(c, 0.0) + v
+
+    def _leans_against(self, out, values, n):
+        """Has the trunk lean away from heavy limbs of its own as those swing out from where they hang; by how much, `turn`, `nod` and `tilt`."""
+        lean = None
+        for name, chain in self.chains.items():
+            if "chest" in self.card.body and not chain.limb.stands and name in self.swinging and ("hangs", (name, 0, 0)) in values:
+                x, y = (np.broadcast_to(np.asarray(values["hangs", (name, 0, k)], float), (n,)) for k in (0, 1))
+                heavy = AGAINST * min(self.swinging[name][1] / self._leg, 1.5) ** 2
+                more = heavy * np.stack([0.0 * x, -y, x], 1)
+                lean = more if lean is None else lean + more
+        if lean is not None:
+            self._joint(out, "chest", *(lean[:, k] for k in range(3)), np.zeros((n, 3)), n)
+        return lean
 
     def _at_face(self, values, n):
         """How much of its hands is at a place of its head, and how much more of the left one than of the right."""
@@ -1132,7 +1151,8 @@ class Figure:
 
     def _comes_round(self, out, head, values, n, stands, goes):
         """Has the trunk come along where a look goes further round than a neck does: the chest, and the hips of one that stands. Later than the head, by `("gaze", ("body",
-        goal, share))`. What each look asks for comes back, how far the trunk has come, and how much of each look there is with how far the hips go for it."""
+        goal, share))`. What each look asks for comes back, how far the trunk has come, and how much of each look there is with how far the hips go for it, and would if
+        it didn't walk."""
         goals, body = self._looked_at(values, "head"), self._looked_at(values, "body")
         S, seen = self.rig(out, n), {}
         for g, share in dict.fromkeys([*goals, *body]):
@@ -1148,7 +1168,7 @@ class Figure:
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
             chest = way * (.30 * near * near / (near + .35) + (1 - .4 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
-            rows.append((w, chest, way * hips * (stands * (1 - .6 * held) if turns_ else 0.0)))
+            rows.append((w, chest, way * hips * (stands * (1 - .6 * held) if turns_ else 0.0), way * hips * (1 - .6 * held)))
         if not goes or "chest" not in self.card.body:
             return seen, 0.0, None
         chest, hips = (sum(row[0] * row[k] for row in rows) for k in (1, 2))
@@ -1156,7 +1176,7 @@ class Figure:
             self._turn(out, bone, T.about(2, share * chest))
         if turns_:
             self._turn(out, self.card.body["hips"], T.about(2, hips))
-        return seen, chest + hips, [(w, h) for w, _, h in rows] if turns_ else None
+        return seen, chest + hips, [(w, h, all_) for w, _, h, all_ in rows] if turns_ else None
 
     def _stands_on(self, goal) -> bool:
         """Whether a place is one of its own that stays where it is, as a card has its footholds."""
@@ -1166,12 +1186,14 @@ class Figure:
         """How much of each foot is on the ground where it stands, and may turn there and lift its heel, by its leg's side: not one that a pose has put on something."""
         return {leg.side: 1.0 - np.clip(sum((np.asarray(v, float) for (name, w), v in values.items() if name == leg.name and isinstance(w, tuple) and w[0] == "on" and not self._stands_on(w[1])), 0.0 * np.ones(n)), 0.0, 1.0) for leg in legs}
 
-    def _steps_round(self, out, ways, posed, values, steps, rests=0.0):
+    def _steps_round(self, out, ways, posed, values, steps, rests=0.0, lie=None):
         """The feet of one who stands, and the hips over them: how far each leg carries (`rests`, 1 on the left one) and where the other foot is set meanwhile (`standing.py`); and
-        as its hips turn, for looks of which there is so much each and for which they go so far (`ways`), and as they are `posed`. A little way round, the foot behind turns on its
+        as its hips turn, for looks of which there is so much each and for which they go so far (`ways`: and for the feet, which a walk takes over from where they stand, each as it steps), and as they are `posed`. A little way round, the foot behind turns on its
         ball and its heel comes up. Further round it takes two steps, one after the other: the foot that it turns to first, and each with the weight over the other one. As steps on
         top of those of a walk."""
         legs, n = [leg for leg in self.legs if leg.name in self._controls.feet], len(posed)
+        if "hips" not in self.card.body:
+            return steps
         rests = rests * np.ones(n)
         lean = lambda by: np.stack([RESTS[0] * self._leg * by, 0.0 * by, -RESTS[1] * self._leg * by * by], 1)  # noqa: E731
         tilts = lambda by: [self._turn(out, bone, turned(0.0 * by, 0.0 * by, by * RESTS[2] * share)) for bone, share in self.card.shares.get("hips", ())]  # noqa: E731
@@ -1182,7 +1204,8 @@ class Figure:
         out_, free = dict(steps), self._feet_free(values, legs, n)
         both, ends = free[0] * free[1], {leg.side: np.array([leg.end[0], leg.end[1], 0.0]) for leg in legs}
         rows = []
-        ways = [(np.clip(np.broadcast_to(np.asarray(w, float), (n,)), 0.0, 1.0), h) for w, h in ways]
+        whole = np.clip(1.0 - steps.get(("held", ""), 0.0), 0.0, 1.0)  # how much of the hips' way there is as it walks
+        ways = [(np.clip(np.broadcast_to(np.asarray(w, float), (n,)), 0.0, 1.0), h) for w, _, h in ways]
         all_, turned_ = sum((w * h for w, h in ways), 0.0 * posed), sum((w for w, _ in ways), 0.0 * posed)
         for w, h in ways:
             u = np.clip((w - .12) / .76, 0.0, 1.0)
@@ -1217,11 +1240,15 @@ class Figure:
         turning = 1.0 - (1.0 - over[0]) * (1.0 - over[1])
         for leg in legs:
             side = leg.side
-            to = sum((u * (h + posed) * (1.0 - q[side]) for u, h, q, *_ in rows), 0.0 * posed) * (-1.0 if side == 0 else 1.0)  # past 0, it is the foot behind
+            to = sum((u * (h * whole + posed) * (1.0 - q[side]) for u, h, q, *_ in rows), 0.0 * posed) * (-1.0 if side == 0 else 1.0)  # past 0, it is the foot behind
             behind, before = (much * _past(np.maximum(sign * to, 0.0), begins) for sign, (begins, much) in zip((1.0, -1.0), PIVOTS))
             on_ball, high = free[side] * (behind + before) * (-1.0 if side == 0 else 1.0) * to / np.sqrt(to * to + 1e-4), free[side] * HEEL * np.tanh(behind)
             ball = np.array([0.0, -leg.ball, leg.low - float(leg.end[2])])
-            turn, z, nod = turns[side], STEP_UP * self._leg * up[side], -TIP_HANGS * up[side]
+            if lie is not None:
+                lie[leg.name] = float(at[side][0, 0]), float(at[side][0, 1]), float(turns[side][0])
+            stays = 1.0 - steps.get((leg.name, "looks"), 0.0)
+            at[side] = stays[:, None] * at[side] if np.ndim(stays) else stays * at[side]
+            turn, z, nod = stays * turns[side], STEP_UP * self._leg * up[side], -TIP_HANGS * up[side]
             if ("gaze", ("stands", SIDES[side], "x")) in values:  # where it is set as the other leg carries: in the hips' own directions, and by the walk's steps as long as it walks
                 own = free[side] * (1.0 - steps.get((leg.name, "own"), 0.0))
                 x, y, out_turn, lift = (own * np.broadcast_to(np.asarray(values["gaze", ("stands", SIDES[side], k)], float), (n,)) for k in standing.FEET)
@@ -1232,10 +1259,10 @@ class Figure:
                 out_[leg.name, k] = steps.get((leg.name, k), 0.0) + v
         hips = sum((u[:, None] * (goes[0] + goes[1]) / 2 for u, _, _, goes, *_ in rows), np.zeros((n, 3)))
         apart = ends[0] + at[0] - ends[1] - at[1]
-        hips = hips + (OVER_IT / 2 * (over[1] - over[0]))[:, None] * apart * np.array([1.0, 1.0, 0.0])
+        hips = (whole * np.ones(n))[:, None] * (hips + (OVER_IT / 2 * (over[1] - over[0]))[:, None] * apart * np.array([1.0, 1.0, 0.0]))
         rests = rests * (1.0 - turning)
         tilts(rests)
-        hips = hips + np.einsum("nij,nj->ni", T.about(2, all_), lean(rests))
+        hips = hips + np.einsum("nij,nj->ni", T.about(2, all_ * whole), lean(rests))
         self._shift(out, self.card.body["hips"], hips - (DOWN_FOR_IT * self._leg * turning)[:, None] * np.array([0.0, 0.0, 1.0]))
         return out_
 
@@ -1316,6 +1343,7 @@ class Figure:
                     how = {k: v + much * (np.asarray(HANDS["fist"][k] if np.ndim(HANDS["fist"][k]) else (HANDS["fist"][k],), float) - v) for k, v in how.items()}
                 if ("gaze", ("finger unrest", side, 0)) in values:  # fingers that hold nothing and say nothing are never quite still
                     loose = sum((np.asarray(values[c], float) for k in ("relaxed", "open", "flat") if (c := (hand, ("drawing", k))) in values), 0.0) * np.ones(n)
+                    loose = loose * (1.0 - np.asarray(values.get((hand, ("fitted",)), 0.0), float))  # and those that lie on something lie still
                     for i, k in enumerate(_FOUR):
                         if k in how:
                             more = np.asarray(values["gaze", ("finger unrest", side, i)], float) + np.asarray(values.get(("gaze", ("stands", side, "closes")), 0.0), float) * (.8 + .15 * i)
@@ -1334,10 +1362,12 @@ class Figure:
             for t, p in keys.items():
                 if (h, ("off",)) in p:  # as it stands when nothing is said of it; but for its fingers, as long as it has something in them
                     usual = {c: v for c, v in self.stands._says.items() if c[0] == h} if h != "hips" else {}
-                    how = ("fingers", "palm", "with", "bends", *(() if laden is not None and laden(h, t) else ("curl", "drawing")))
+                    how = ("fingers", "palm", "with", "bends", *(() if laden is not None and laden(h, t) else ("curl", "drawing", "fitted")))
                     how = {c: self._controls.value_at_rest(c) for q in (first, *keys.values()) for c in q if c[0] == h and (c[1] in ("turn", "nod", "tilt") or isinstance(c[1], tuple) and c[1][0] in how)}
                     usual = {c: v for c, v in usual.items() if c in how or not (isinstance(c[1], tuple) and c[1][0] in ("curl", "drawing"))}
-                    p = keys[t] = Pose({**{c: 0.0 for c in goals}, **how, **usual, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
+                    places = {(h, (k, c[1][1], i)): 0.0 for c in {**goals, **usual} if isinstance(c[1], tuple) and c[1][0] == "on" for k, many in (("by", 3), ("held", 4)) for i in range(many)}
+                    places = {c: v for c, v in places.items() if any(c in q for q in (first, *keys.values()))}
+                    p = keys[t] = Pose({**{c: 0.0 for c in goals}, **places, **how, **usual, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
                     continue
                 mine = [c for c in p if c in goals]
                 if mine:
@@ -2275,7 +2305,7 @@ class Acting:
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
             what = c[1]
-            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm", "bows", "sinks", "readies", "drawn") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
                 part = "" if c[0] == "face" else c[0] + " "
                 out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
             elif abs(x - y) > .02 and what[0] != "drawing":

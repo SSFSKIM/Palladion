@@ -535,6 +535,25 @@ def test_a_head_turned_aside_stays_level_on_a_body_that_leans(figure):
     assert abs(across[2]) < .4  # it would be .7 by the turn alone
 
 
+def test_a_limb_let_go_forgets_how_far_beside_its_side_it_was(figure):
+    beside, side = ({"right hand": {"at": "right side", **more}} for more in ({"by": (-.15, -.1, .1)}, {}))
+    A = figure.act({0: beside, 1.0: {"right hand": None}}, alive=0, seconds=3)
+    hand = lambda S: S.matrix("rightHand")[-1, :3, 3]  # noqa: E731
+    assert np.allclose(hand(A.state([2.9])), hand(figure.state(side)), atol=1e-6) and np.linalg.norm(hand(A.state([0.0])) - hand(figure.state(side))) > .1
+
+
+def test_a_bust_has_a_hand_at_its_chin_and_starts(figure, tmp_path):
+    """Arms and a head, and nothing below the chest."""
+    d = tmp_path / figure.file.folder.name
+    shutil.copytree(figure.file.folder, d)
+    card, = d.glob("*.card.toml")
+    card.write_text("\n".join(line for line in card.read_text().splitlines() if line.split("=")[0].strip().strip('"').split(" ")[-1] not in ("hips", "leg", "shin", "foot", "toes", "knee")))
+    bust = Figure(str(d))
+    assert not {"hips", "foot"} & set(bust.card.body)
+    A = bust.act({.2: {"startled": 1}, .5: {"gaze": (2, 0, 1.6)}, 1.0: {"right hand": {"at": "chin"}}}, seconds=2)
+    assert np.isfinite(A.state(np.linspace(0, 2, 21)).matrix("rightHand")).all()
+
+
 def test_a_neck_gives_up_what_lies_behind(figure):
     head = figure.card.body["head"][-1][0]
     for at in ((.05, 1.5, .4), (.2, .6, .2), (0, -.3, -.5)):

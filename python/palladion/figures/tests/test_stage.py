@@ -219,6 +219,31 @@ def test_a_hand_opens_when_another_has_taken_the_thing(file, who):
     assert not any(_closed(girl)) and min(_closed(girl if who == "its other hand" else boy, "left hand")) > .1
 
 
+def test_fingers_on_a_thing_lie_still_and_let_go_in_a_later_act(file, pld_ir, tmp_path):  # noqa: F811
+    """Alive as it is: only fingers that hold nothing are restless."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file)
+    cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))
+    s.add(girl, cup)
+    girl["rightMiddleDistal"], girl["rightHand"]
+    s.play(P.Act(girl, {.8: {"right hand": {"at": cup, "holds": cup}}, 3.0: {"brows": {"up": .1}}}))
+    assert girl._starts([])["right hand", ("fitted",)] == 1
+    s.play(P.Act(girl, {.8: {"right hand": {"at": "right side", "holds": None}}}))
+    assert girl._starts([])["right hand", ("fitted",)] == 0 and np.allclose(_closed(girl), 0)
+    rows = values(s, tmp_path, pld_ir)
+    far = np.linalg.norm(spots(rows, girl, "rightMiddleDistal") - spots(rows, girl, "rightHand"), axis=1)
+    assert np.ptp(far[int(1.3 * FPS):int(2.9 * FPS)]) < 1e-6
+
+
+def test_eyes_that_are_told_to_go_alone_leave_the_head_as_far_round_as_it_was(file):
+    girl = P.Figure(file, alive=0)
+    s = P.Scene(fps=FPS)
+    s.add(girl)
+    s.play(P.Act(girl, {.5: {"gaze": {"at": (2, -1, 1.5), "head": .5}}, 2.5: {"brows": {"up": .1}}}))
+    before = girl._part_now("head"), girl._bone_now("head")
+    girl.set_pose({"gaze": {"at": (1.5, -2, 1.4), "head": "still"}})
+    assert np.allclose(girl._bone_now("head"), before[1], atol=1e-6)
+
+
 def test_a_hand_said_again_to_hold_stays_closed_and_lets_go_when_that_is_said(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     cup = P.Cylinder(radius=.03, height=.12).move_to((-.2, -.35, 1.2))
