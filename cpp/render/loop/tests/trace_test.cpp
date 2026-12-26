@@ -4504,7 +4504,7 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
 // The GPU stands still at a frame in the middle of a wide window. Where each takes it 20 ms, one more is made meanwhile, and
 // where each takes a tenth of one, many are, unless the job bounds them.
 TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
-  constexpr std::uint32_t kStands = 12, kWindow = 16;
+  constexpr std::uint32_t kStands = 28, kWindow = 16;  // so late that frames have been committed, which tells the pool's time
   const auto made = [=](std::uint64_t frameNs, std::uint32_t enough, std::uint32_t begun = 0) {
     FoldRig w({});
     w.begun = begun;
