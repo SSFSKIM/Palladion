@@ -191,6 +191,14 @@ SHARE = {"face": 14000, "head": (.15, 10000, 24000), "figure": 12000, "hand.L": 
 MOVES = ("eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthSmileLeft", "mouthSmileRight")
 
 
+def halved(im, most):
+    """A picture no larger than `most` pixels: each the mean of those that it stands for."""
+    while max(im.shape[:2]) > most and not im.shape[0] % 2 and not im.shape[1] % 2:
+        x = im.astype(np.uint16)
+        im = ((x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2] + 2) // 4).astype(np.uint8)
+    return im
+
+
 def light(meshes, much=1.0, size=2048, log=print):
     """The meshes of a figure in few triangles, with what is lost in their normal maps. `much` times as many as `SHARE` says. The generator's pictures are
     of a thousand small pieces, whose borders neither thin well nor hide where they are cut across: its meshes get pictures of their own."""
@@ -207,6 +215,7 @@ def light(meshes, much=1.0, size=2048, log=print):
             elif k in ("face", "hand.L", "hand.R"):
                 thin.pictures = {**thin.pictures, "normal": leaning(thin, upright(m, size if k == "face" else 512))}
             m = thin
+        m.pictures = {q: halved(p, size if k in ("face", "head", "figure") else size // 2) for q, p in m.pictures.items()}
         out[k] = m
         was, now = was + n, now + len(S.triangles(m)[0])
     log(f"{was} triangles become {now}")
