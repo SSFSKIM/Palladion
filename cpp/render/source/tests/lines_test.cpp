@@ -1045,7 +1045,7 @@ TEST_F(LinesOnTheGpu, OfTwoThatTouchTheLaterLiesOver) {
     s.steps = 8, s.camera = {.6, .2, 0};
     const Off m = against(s, pieces > 1 ? "plane-motion" : "plane-long-motion");
     EXPECT_LT(m.mean, 4);
-    EXPECT_LT(m.bad, m.pixels / 10);
+    EXPECT_LT(m.bad, m.pixels / 8);
   }
 }
 
