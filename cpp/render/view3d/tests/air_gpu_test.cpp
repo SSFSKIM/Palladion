@@ -404,7 +404,9 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
   };
   // What stands where the light begins hides that it does so all at once: a pixel or two is what the air takes for it.
   const auto lamp = [](std::vector<Cube> all) { return all.push_back({{-2.2, 2.6, .6}, .4, .2, {.1f, .1f, .12f, 1}}), all; };
-  const auto apart = [](scene::Density d) { return d.shape[1] = .9999f, d; };  // of which not as much shows as of another
+  const auto apart = [](scene::Density d, float shows) { return d.shape[1] = shows, d; };  // of which not as much shows as of another
+  const auto thick_haze = density(Kind::Haze, true, kScene, {.3f, .32f, .4f}, .2f, {});
+  const auto wide_glow = density(Kind::Ball, false, kScene, {1, .6f, .2f}, 1.5f, placed({0, .2, -.4}, {4.5, 3.2, 5})), thin_glow = density(Kind::Ball, false, kScene, {1, .6f, .2f}, 1.5f, placed({0, .2, -2}, {4.5, 3.2, 1}));
   const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
   const std::vector<scene::Cloud::Ball> kNested{{{0, 0, 0}, 3.2f, 1, 1, 0, .06f}, {{.4f, 0, .3f}, .45f}, {{-1.8f, 0, -.6f}, 1.2f, .4f, 1, 0, .7f}, {{1.9f, .4f, .2f}, .5f, 2.5f, 1, 0, .5f}};
   const std::vector<std::pair<const char*, AirShot>> shots{
@@ -433,8 +435,10 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a cloud at half the size, and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2)}}},
       {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
       {"a cloud as steep as a wall, in a haze, a lamp's cone and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 60, kHeap), even(kScene), low(kScene), glow(kScene, 1.2, .6), cone(kScene, .3f)}}},
-      {"steep clouds walked apart, one behind the other, in a thick haze and a light", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 60, kHeap, 1, placed({-.7, .3, -2.6}, {.8, .8, .5})), apart(cloud(kScene, {.4f, .5f, .8f}, 60, kHeap, 1, placed({.6, -.1, 1.4}, {.45, .45, .45}, .4))),
-                                                                                                    density(Kind::Haze, true, kScene, {.3f, .32f, .4f}, .2f, {}), density(Kind::Ball, false, kScene, {1, .6f, .2f}, 1.5f, placed({0, .2, -.4}, {4.5, 3.2, 5}))}}},
+      {"steep clouds walked apart, one behind the other, in a thick haze and a light", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 60, kHeap, 1, placed({-.7, .3, -2.6}, {.8, .8, .5})), apart(cloud(kScene, {.4f, .5f, .8f}, 60, kHeap, 1, placed({.6, -.1, 1.4}, {.45, .45, .45}, .4)), .9999f), thick_haze, wide_glow}}},
+      // As their list has them: the nearest, which is thin, the farthest, behind the light, and the one between.
+      {"three clouds walked apart, the middle one last, one before another's edge", {{}, {cloud(kScene, {.8f, .7f, .6f}, .25f, kHeap, 1, placed({-.4, .2, 3.4}, {.5, .4, .3})), apart(cloud(kScene, {.4f, .5f, .8f}, 40, kHeap, 1, placed({0, 0, -5.5}, {1.2, 1.1, .4})), .9999f), apart(cloud(kScene, {.7f, .3f, .3f}, 30, kHeap, 1, placed({.5, .1, 1.2}, {.4, .4, .3})), .9998f), thin_glow}}},
+      {"the same at half the size", {{}, {cloud(kScene, {.8f, .7f, .6f}, .25f, kHeap, 2, placed({-.4, .2, 3.4}, {.5, .4, .3})), apart(cloud(kScene, {.4f, .5f, .8f}, 40, kHeap, 2, placed({0, 0, -5.5}, {1.2, 1.1, .4})), .9999f), apart(cloud(kScene, {.7f, .3f, .3f}, 30, kHeap, 2, placed({.5, .1, 1.2}, {.4, .4, .3})), .9998f), thin_glow}}},
       {"clouds in each other, parallel lines of sight", {with_glass(), {cloud(kShown, {.9f, .4f, .2f}, 1, kHeap), cloud(kShown, {.2f, .5f, .9f}, 2, kHeap, 1, placed({.6, .3, -.8}, {.8, .5, 1.2}, .7))}, true}},
       {"the eye in a cloud that is walked through", {with_glass(), {cloud(kShown, {.7f, .7f, .7f}, .3f, {{{0, 0, float(kEye) - 1}, 5}, {{1, 0, 2}, 3}})}}},
       {"soft balls in thinner ones, flat and high ones, cut off below", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, 2, kNested, 1, upward(0), -.8f)}}},

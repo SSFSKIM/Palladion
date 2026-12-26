@@ -132,8 +132,17 @@ A cloud that grows was looked at as a film of 10 s, 30 frames a second: no frame
 
 And three that the time lapse showed, whose clouds grow: *a needle* on a heap's top and tops cut flat, since the heads had less room in the grid than they reach (`Cloud::reach` is what every bound is made of now, and a form is nothing at its grid's sides); *a ghost column* over a storm that comes up, whose horn and sheet stood at their full height before the tower was there (they come up inside it); and, of balls much higher than wide, tops outside the box.
 
-Times on an L4 held at 1,200 MHz, 1080p, six rounds, in ms (`form` and `light`: once for each change; `walk` and `resolve` each frame). Drawn from 57 to 70 W:
+Times on an L4 held at 1,200 MHz, 1080p, six rounds, in ms (`form` and `light`: once for each change; `walk` and `resolve` each frame). At up to 50 W:
 
 | | form | light | walk | resolve |
 |---|---|---|---|---|
-TABLE
+| a heap over the whole picture | 3.8 | 16.5 | 32.6 | .62 |
+| the same at half size | 3.8 | 16.5 | 9.3 | .60 |
+| a tower, half | 2.9 | 13.7 | 4.4 | .58 |
+| a storm, half | (grown) | 9.9 | 3.2 | .46 |
+| 20 heaps, half | 45 | 20.0 | 10.7 | .56 |
+| soft balls over the whole picture | .02 | none | 10.2 | .65 |
+| the same, half | .02 | none | 2.6 | .61 |
+| that, half, in a haze | .02 | none | 2.6 | HAZE |
+| that, half, 24 lamps in a haze | .02 | none | 2.6 | LAMPS |
+| no cloud: a haze; a glow in a haze; 8 glows | none | none | none | NOCLOUD |
