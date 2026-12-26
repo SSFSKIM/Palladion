@@ -4347,7 +4347,8 @@ def FormLightEnd(builder):
 
 # The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
 # Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
-# stands at too, `node` being the Footage.
+# stands at too, `node` being the Footage; and a Tex2D a table: a constant column of a SampledField with two axes, each of
+# whose places is a texel that holds its numbers as they are.
 # Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 class ShaderTexture(object):
     __slots__ = ['_tab']
