@@ -88,7 +88,7 @@ def goes_with(made, *subjects, both: bool = False) -> None:
 
 
 def _nodes(handle) -> tuple:
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     h = vars(handle).get("_real", handle)
     return (h.node,) if h.node is not None else tuple(family_nodes([h], "goes_with"))
@@ -96,9 +96,11 @@ def _nodes(handle) -> tuple:
 
 def _tie(made, ways: list) -> None:
     """Notes on `made` what holds it: every one of a way's subjects, each by any of its nodes."""
-    from .handle import family_nodes
+    if not ways:
+        return
+    from palladion.mobject.handle import family_nodes
 
-    for n in family_nodes([made], "goes_with") if ways else ():
+    for n in family_nodes([made], "goes_with"):
         was = n.__dict__.get(_WITH, ())
         setattr(n, _WITH, (*was, *(w for w in ways if w not in was)))
 
@@ -124,7 +126,7 @@ def keeping(fn):
 def _keeping(name: str, fn):
     @functools.wraps(fn)
     def make(self, *args, **kwargs):
-        from .handle import Mobject
+        from palladion.mobject.handle import Mobject
 
         made = fn(self, *args, **kwargs)
         if isinstance(made, Mobject) and (nodes := _nodes(self)):
@@ -174,6 +176,9 @@ def sides(root: Node) -> list[Node]:
         else:
             held[id(c)] = inner is not None
     _morphs(trees, top_of, held)
+    for c in root.children:
+        if c.type_name == "Mark":  # a place beside another (`timeline/named_order.py`)
+            held[id(c)] = held[id(c.__dict__[_WITH][0][0][0])]
     out = [c for c in root.children if held[id(c)]]
     _places(root, trees, top_of, held)
     return out

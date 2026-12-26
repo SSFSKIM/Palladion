@@ -49,6 +49,7 @@ from palladion.mobject import VGroup, VMobject
 from palladion.mobject.manim_math import onto_ends, put_on_ends, rotation_matrix
 from palladion.mobject.values import Vector, as_point, in_plane
 from palladion.mobject.vmobject import _interleave, straight
+from palladion.paint.node import making
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
@@ -191,7 +192,8 @@ class TipableVMobject(VMobject):
                 self._key_tip(tip, at_start)
         else:
             self.position_tip(tip, at_start)
-        self.reset_endpoints_based_on_tip(tip, at_start)
+        with making():
+            self.reset_endpoints_based_on_tip(tip, at_start)
         self.assign_tip_attr(tip, at_start)
         self.add(tip)
         return self
@@ -242,6 +244,7 @@ class TipableVMobject(VMobject):
             tip.set_brightness(bright)
         return tip
 
+    @making()
     def position_tip(self, tip, at_start: bool = False):
         if at_start:
             anchor = self.get_start()
@@ -291,10 +294,14 @@ class TipableVMobject(VMobject):
 
     # -- checking for, removing and reading tips ---------------------------------------
     def has_tip(self) -> bool:
-        return hasattr(self, "tip") and self.tip in self
+        return self._may_have("tip") and hasattr(self, "tip") and self.tip in self
 
     def has_start_tip(self) -> bool:
-        return hasattr(self, "start_tip") and self.start_tip in self
+        return self._may_have("start_tip") and hasattr(self, "start_tip") and self.start_tip in self
+
+    def _may_have(self, name: str) -> bool:
+        """False only where `hasattr` would be, which costs more: a name missed is looked for among Manim's idioms."""
+        return name in self.__dict__ or "_real" in self.__dict__ or hasattr(type(self), name)
 
     def pop_tips(self) -> VGroup:
         start, end = self.get_start_and_end()
@@ -306,7 +313,8 @@ class TipableVMobject(VMobject):
             result.add(self.start_tip)
             self.remove(self.start_tip)
         if result.submobjects:
-            self.put_start_and_end_on(start, end)
+            with making():
+                self.put_start_and_end_on(start, end)
         return result
 
     def get_tips(self) -> VGroup:
@@ -507,7 +515,8 @@ class ArcBetweenPoints(Arc):
         else:
             if angle == 0:
                 self.set_points_as_corners(np.array([LEFT, RIGHT]))
-            self.put_start_and_end_on(start, end)
+            with making():
+                self.put_start_and_end_on(start, end)
         if radius is None and self.expression_points:
             # The radius Manim reads from the arc's centre, in closed form (infinite at an angle of 0).
             chord = np.asarray(self.get_end() - self.get_start(), dtype=object)
@@ -665,8 +674,9 @@ class Ellipse(Circle):
     @classified(expression=("width", "height"))
     def __init__(self, width: float = 2, height: float = 1, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.stretch_to_fit_width(width)
-        self.stretch_to_fit_height(height)
+        if not self._size_at_once(width, height):
+            self.stretch_to_fit_width(width)
+            self.stretch_to_fit_height(height)
 
 
 class AnnularSector(Arc):

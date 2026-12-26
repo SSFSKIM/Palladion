@@ -91,7 +91,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
                 "_plot_pose", "_plot_data", "_words_height")
-PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]
@@ -518,22 +518,32 @@ def _stays_in_its_room(item) -> bool:
     return bool(np.all(needed[:2] >= kept[:2] - 1e-6) and np.all(needed[2:] <= kept[2:] + 1e-6))
 
 
-def _box_component(h, channel: str, component: int):
-    """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
-    at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
-    engine's box read of its node, captured where a clip starts from the base, answers."""
-    from .placement import _end
-    from .values import lin_reduce
+def _box_groups(h, channel: str) -> list:
+    """What placement reads reduce for handle `h` at its base, over its anchors ("anchor_box") or every point
+    ("points_box")."""
+    from .membership import steady
 
     groups = []
-    for m in _drawing(h):
-        try:
-            groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
-        except _NotNumbers:
-            if not _stays_in_its_room(m):
-                raise
+    with steady():
+        for m in _drawing(h):
+            try:
+                groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
+            except _NotNumbers:
+                if not _stays_in_its_room(m):
+                    raise
     if not groups:
         raise _NotNumbers
+    return groups
+
+
+def _box_component(h, channel: str, component: int, groups: list | None = None):
+    """Component (0-2 min x, y, z; 3-5 max) of the box of `_box_groups` (`groups`, where the caller has them): what
+    the engine's box read of its node, captured where a clip starts from the base, answers."""
+    from palladion.mobject.placement import _end
+    from palladion.mobject.values import lin_reduce
+
+    if groups is None:
+        groups = _box_groups(h, channel)
     d, low = component % 3, component < 3
     return lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
 
@@ -655,10 +665,10 @@ def _within(compiler, h, w) -> bool:
                     return False
                 factor, n = 1.0, node.parent
                 while n is not None:
-                    sc = _numbers(n.base("scale"), 3)
-                    if sc is None:
+                    sc, lean = _numbers(n.base("scale"), 3), _numbers(n.base("skew"), 3)
+                    if sc is None or lean is None:
                         return False
-                    factor *= max(abs(c) for c in sc)
+                    factor *= max(abs(c) for c in sc) * (1.0 + sum(abs(c) for c in lean))
                     n = n.parent
                 if float(np.linalg.norm(np.subtract(e, start))) * factor > TOLERANCE:
                     return False

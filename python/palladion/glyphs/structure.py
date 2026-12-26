@@ -206,7 +206,8 @@ class Structure:
 
     def in_order(self, indices) -> list[int]:
         """`indices` (items') sorted into `order`."""
-        return sorted(indices, key=self.rank.__getitem__)
+        indices = list(indices)
+        return sorted(indices, key=self.rank.__getitem__) if len(indices) > 1 else indices  # one needs no rank worked out
 
     def children(self, node: int | None) -> list[int]:
         return self._children.get(node, [])
@@ -255,6 +256,8 @@ def _tex_order(st: Structure) -> list[int]:
         connected component of the pieces that stack pairwise, placed by its leftmost
         ink; inside it, by the middle of the ink, then the left edge, then piece order,
         pieces drawn over one another going as one, in the typesetter's order."""
+        if len(seqs) == 1 and seqs[0]:
+            return list(seqs[0])
         boxes = [box(s) for s in seqs]
         group = list(range(len(seqs)))
 
@@ -304,7 +307,7 @@ def _tex_order(st: Structure) -> list[int]:
             columns.setdefault(find(k), []).append(k)
         out: list[int] = []
         for ks in sorted(columns.values(), key=lambda ks: (min(boxes[k][0] for k in ks), ks[0])):
-            for layer in layers(ks):
+            for layer in layers(ks) if len(ks) > 1 else [ks]:
                 for k in layer:
                     out.extend(seqs[k])
         return out

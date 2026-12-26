@@ -455,9 +455,14 @@ class OwnTime:
         vars(node)[self.name] = e
 
 
+_SHARED = frozenset((float, int, str, bool, type(None), Expr))
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
+    if type(v) in _SHARED:
+        return v
     if isinstance(v, np.ndarray):
         return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
@@ -467,7 +472,7 @@ def _copied_value(v):
     if isinstance(v, set):
         return set(v)
     if isinstance(v, tuple) and type(v) is tuple:
-        return tuple(_copied_value(x) for x in v)
+        return tuple([_copied_value(x) for x in v])
     return v
 
 
@@ -499,6 +504,7 @@ class Node:
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
+    in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -816,8 +822,10 @@ class Node:
         bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(self, prop, "reads the base of")
-        p = self._prop(prop)
-        v = self._props.get(p.pid, UNSET[p.pid])
+        p = _PROPS.get((type(self), prop)) or self._prop(prop)
+        v = self._props.get(p.pid)
+        if v is None:
+            v = UNSET[p.pid]
         if isinstance(v, FromCurrent):
             return v
         return v[0] if p.components == 1 else Components(v)
@@ -857,8 +865,11 @@ class Node:
         does not state it: the same object until the next write, which replaces it, so a
         later write of equal numbers is told apart from it by identity. `base` gives the
         value as a new object, and the unset value where this gives None."""
-        p = self._prop(prop)
-        return self._props.get(p.pid)
+        return self._props.get((_PROPS.get((type(self), prop)) or self._prop(prop)).pid)
+
+    def stored_place(self) -> list:
+        """`stored` of each property that says where the node stands and how it is turned and sized."""
+        return [self._props.get(pid) for pid in _PLACED]
 
     def stated_properties(self) -> dict[str, object]:
         """The properties the node states (authored on it), by name, each as `stored` gives it: a new
@@ -1420,6 +1431,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    bare = False  # written as a group, for it draws nothing (`draws_nothing`)
     # Where its points lay before they were bent, for paints whose unit is "rest".
     rest: RestMesh | None = None
     edge: Edge | None = None  # of its fill
@@ -1437,6 +1449,14 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
+
+    def draws_nothing(self, keep=()) -> None:
+        """Makes it, in what is written, a place that others stand by: a group with its transform, its opacity and its clips, and
+        without what is of a drawing, but the properties `keep` (their ids), which something reads."""
+        kept = keep | {p.pid for name in dir(Group) if isinstance(p := getattr(Group, name), Prop)}
+        self.bare = True
+        self._props = {pid: v for pid, v in self._props.items() if pid in kept}
+        self._clips = [c for c in self._clips if c.prop.pid in kept]
 
 
 class Path(_Path2D):
@@ -1463,6 +1483,8 @@ POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo
 def _path_verbs(verbs) -> np.ndarray:
     """Verbs as bytes. Each entry as given, compared in its own type before the narrowing (256 is not MoveTo, 1.99 not
     LineTo): real integral values only, no bool; and the first of them a MoveTo."""
+    if type(verbs) is list and not verbs:
+        return np.zeros(0, np.uint8)
     items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
     raw = np.asarray(items)
     if raw.dtype.kind not in "iuf" or (
@@ -1837,6 +1859,8 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # Whether an animation of one that goes by something ends that; else it goes by it again after, as a paint does.
+    takes_over = True
     # True of one that holds a constant which only the compile can find, and that nothing
     # moves: what reads it is not bound to it, and an animation of that stays where it ends.
     found_at_build = False
@@ -2380,6 +2404,7 @@ class Light(Node):
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     horizon = SkySide(P.HorizonColor, _horizon)
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
@@ -2511,6 +2536,8 @@ class Density(Node):
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
+    if type(values) is list and not values:  # a path as it is made
+        return np.zeros(0, dtype)
     a = meshes.as_array(values, 2)
     if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")

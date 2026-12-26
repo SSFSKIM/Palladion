@@ -54,7 +54,7 @@ from palladion.core.nodes import Morph, _Path2D
 from . import at_line, in_frame
 from . import manim_math as mm
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -82,6 +82,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
+    _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
@@ -93,6 +95,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _base_warp_scene = None
     _layout_method = None
     _held_handles = MappingProxyType({})
+    _PATH = LAYS_OUT = KEEPS_ROOM = False
+    _grows_within = None
+    _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -244,8 +249,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")
-        from .membership import link
-
         old, self._submobjects = self._submobjects, members
         self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
@@ -319,8 +322,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
-        from .membership import follow
-
         follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
@@ -329,6 +330,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
                 raise TypeError(f"a value is no part of an object: `group.add(tracker)` makes it belong to one (it is then in "
                                 f"`group.trackers`, and a copy of the group has its own), where {m!r} stands among the members "
                                 f"(at index {i})")
+            if getattr(m, "_draws_nothing", None):
+                raise TypeError(f"{m!r} is no part of an object: {m._draws_nothing}")
             if not isinstance(m, Mobject) or (self._VECTOR_MEMBERS and not m._VECTOR):
                 if isinstance(m, Node):
                     raise TypeError(f"{type(self).__name__} takes handles, not core nodes: wrap it as Mobject(node)")
@@ -873,14 +876,22 @@ def note_change(handle) -> None:
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
 
-@contextlib.contextmanager
-def settling():
-    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
-    _QUIET[0] += 1
-    try:
-        yield
-    finally:
+class _Settling:
+    """`settling`: a class, as a generator's context costs more than what most of them hold."""
+
+    def __enter__(self) -> None:
+        _QUIET[0] += 1
+
+    def __exit__(self, *exc) -> None:
         _QUIET[0] -= 1
+
+
+_SETTLING = _Settling()  # it holds nothing: one for all
+
+
+def settling() -> _Settling:
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    return _SETTLING
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
@@ -940,9 +951,10 @@ def _register_taker(h) -> None:
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
-    refs[:] = [r for r in refs if r() is not None]
-    if any(r() is h for r in refs):
-        return
+    elif refs:
+        refs[:] = [r for r in refs if r() is not None]
+        if any([r() is h for r in refs]):
+            return
     node_ref = weakref.ref(node)
 
     def gone(r, refs=refs, node_ref=node_ref) -> None:
@@ -1068,6 +1080,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     `add` converts the incoming node's transform) passes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
+    if reading.groups:  # an asker's own way of a read edits something
+        reading.groups.clear()
     if _QUIET[0]:
         return
     at_line.stop(handle)
@@ -1078,7 +1092,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
-        _record_named(handle, membership)
+        if "_named" in held:
+            _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
