@@ -50,7 +50,7 @@
 - **#1074** (some twenty small savings, no package changed): the script of 43 of these lessons 82.6 → 72.3 ms on palladion-cpu, a mean ratio of 0.886.
 - **An edit that moves the lines** costs more than one that changes a colour, since what is kept by its place in the file is not found again. The lessons' scripts on palladion-cpu, before and with #1050, means in ms: 96 → 87 where the lines stay, 123 → 82 where they move. `edit_preview.py --moved` times every scene that way.
 
-**What authors ask for is mostly not `--at`.** Of 113 commands that agents gave to look at shots of theirs (23 to 26 December, one command a call), about 30 asked for `--rehearse --storyboard`, 30 for `--strip A-B`, mostly with `--lint`, and 13 for `--at`. All but two went through `python3 scene.py`, and an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
+**What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
 
 | | `python3 scene.py` | `palladion preview` |
 |---|---:|---:|
