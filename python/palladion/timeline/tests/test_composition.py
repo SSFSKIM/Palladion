@@ -1398,7 +1398,7 @@ def _owned(*keys, **colors):
     return h, M.Owner(CoreGroup(key="o"), *(h[k] for k in keys))
 
 
-@pytest.mark.parametrize("case", ["z_index", "foreground", "z_index, the morph's own"])
+@pytest.mark.parametrize("case", ["z_index", "foreground", "z_index, a change of shape"])
 def test_a_replacement_of_a_node_drawn_inside_an_owner_paints_in_the_owners_band(pld_ir, case) -> None:
     """The handle and the target after it take the owner's band among the scene's objects
     (its `z_index`, and whether it is a foreground mobject), not the part's own `z_index`,
@@ -1413,9 +1413,9 @@ def test_a_replacement_of_a_node_drawn_inside_an_owner_paints_in_the_owners_band
         s.add_foreground_mobjects(owner)
     else:
         owner.node.z_index, h["u"].node.z_index = 5, 2
-    if case == "z_index, the morph's own":  # V5's morph copies the part's own z_index
-        s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"], key="rt"), TL.Wait(1))
-        m = "rt.morph"
+    if case == "z_index, a change of shape":
+        s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"]), TL.Wait(1))
+        m = "tgt"
     else:
         s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransformish(h["src"], h["tgt"], h["m"]), TL.Wait(1))
         m = "m"
@@ -1426,17 +1426,17 @@ def test_a_replacement_of_a_node_drawn_inside_an_owner_paints_in_the_owners_band
 
 
 def test_a_morph_of_a_node_drawn_inside_an_owner_never_on_screen_builds(pld_ir) -> None:
-    """The owner's tree is kept in the package, off screen, for the morph to read its source
+    """The owner's tree is kept in the package, off screen, for the change to read its source
     (as a source never on screen is kept at the top level)."""
     from palladion.morph import ReplacementTransform
     from palladion.theme.colors import BLUE, GREEN, RED
 
     h, owner = _owned("src", "sib", src=RED, sib=GREEN, tgt=BLUE)
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"], key="rt"), TL.Wait(1))
+    s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"]), TL.Wait(1))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    want = {15: [], 45: ["rt.morph"], 75: ["tgt"]}
+    want = {15: [], 45: ["tgt"], 75: ["tgt"]}
     assert {f: drawn_keys(pld_ir, f) for f in want} == want
 
 
@@ -1459,27 +1459,30 @@ class FadeOwner(Animation):
 
 
 @pytest.mark.parametrize("case", ["its own opacity", "faded before", "its owner's owner"])
-def test_a_replacement_of_a_node_drawn_inside_a_translucent_owner_is_refused(case) -> None:
-    """The handle paints among the scene's own objects, without its owners' opacity: a
-    jump the kernel cannot carry, so it is refused, naming the rewrite."""
+def test_a_replacement_of_a_node_drawn_inside_a_translucent_owner_begins_at_what_is_seen(pld_ir, case) -> None:
+    """What replaces the part is drawn among the scene's own objects, without its owners' opacity:
+    it begins as the part was seen, and comes to its own opacity as it takes its shape."""
     from palladion.animation import FadeIn
     from palladion.core import Group as CoreGroup
+    from palladion.morph import ReplacementTransform
 
-    h, owner = _owned("src", "sib", src=None, sib=None, m=None)
+    h, owner = _owned("src", "sib", src=None, sib=None, tgt=None)
     s = TL.Scene(fps=30)
-    if case == "its own opacity":
-        owner.node.opacity = 0.25
-        s.add(owner)
-        s.timeline = TL.Sequential(TL.Wait(1), Replace(h["m"], h["src"]))
-    elif case == "faded before":
-        s.timeline = TL.Sequential(FadeIn(owner), FadeOwner(owner), Replace(h["m"], h["src"]))
+    change = ReplacementTransform(h["src"], h["tgt"])
+    if case == "faded before":
+        first, start = TL.Sequential(FadeIn(owner), FadeOwner(owner)), 60
     else:
-        outer = M.Owner(CoreGroup(key="outer"), owner)
-        outer.node.opacity = 0.5
-        s.add(outer)
-        s.timeline = TL.Sequential(TL.Wait(1), Replace(h["m"], h["src"]))
-    with pytest.raises(NotImplementedError, match=r"opacity"):
-        s.to_wire()
+        first, start, owner.node.opacity = TL.Wait(1), 30, 0.25
+        if case == "its owner's owner":
+            owner.node.opacity = 0.5
+            owner = M.Owner(CoreGroup(key="outer"), owner)
+            owner.node.opacity = 0.5
+        s.add(owner)
+    s.timeline = TL.Sequential(first, change, TL.Wait(1))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for f in range(start, start + 61):
+        assert not ev.visible("src", f) and ev.style("sib", f)[7] == pytest.approx(0.25), f
+        assert ev.style("tgt", f)[7] == pytest.approx(0.25 + 0.75 * smooth(min((f - start) / 30, 1))), f
 
 
 def test_a_replacement_of_a_node_drawn_inside_an_owner_faded_in_to_full_opacity_builds() -> None:
@@ -1491,18 +1494,19 @@ def test_a_replacement_of_a_node_drawn_inside_an_owner_faded_in_to_full_opacity_
     assert root_order(s) == ["o", "m"]
 
 
-def test_a_replacement_of_a_node_drawn_on_an_in_world_card_is_refused() -> None:
-    """The handle is drawn on the screen, the source on the card's plane, which a camera
-    places: refused at the author's line, naming the rewrite."""
-    h = keyed(src=None, sib=None, tgt=None)
-    card = M.InWorld(h["src"], h["sib"], key="card")
-    s = TL.Scene(fps=30)
-    s.add(card)
+def test_a_replacement_of_a_node_drawn_on_an_in_world_card_is_refused(pld_ir) -> None:
+    """What replaces it is drawn on the screen, the source on the card's plane, which a camera
+    places: refused, naming both and the rewrite."""
     from palladion.morph import ReplacementTransform
 
+    h = keyed(src=None, sib=None, tgt=None)
+    s = TL.Scene(fps=30)
+    s.add(M.InWorld(h["src"], h["sib"], key="card"))
     s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"]))
-    with pytest.raises(NotImplementedError, match=r"in-world card InWorld 'card'"):
-        s.to_wire()
+    p = pld_ir.build(s)
+    assert p.returncode != 0
+    for words in ("[tgt]", "[src]", "in-world card InWorld[card]", "on the screen together or on cards in one plane"):
+        assert words in p.stderr, p.stderr
 
 
 def test_hiding_a_part_of_an_owner_never_on_screen_keeps_the_owner_out_of_the_wire() -> None:

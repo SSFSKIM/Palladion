@@ -30,6 +30,15 @@ constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOve
 constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
+// shape.slang's.
+struct ShapePush {
+  Address ends, now, from, to, indices;
+  float scale, code;
+  U cull, under;
+  float ahead;
+  U none = 0;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
@@ -122,6 +131,15 @@ struct Moved {
   Address k, s, more, near, motion, shapes;
 };
 static_assert(sizeof(Moved) == 128);
+// way_of.slang's: one of the draws that ShutterData::changing names, by what record_shapes draws it with. Its triangles are
+// counted from the first of `indices`. Copies have none: their corners go through their places.
+struct ChangingShape {
+  Address ends;                    // its DrawEnds
+  Address now, from, to, indices;  // its vertices at the part's three steps, and its triangles at the first of them
+  float ahead;                     // of 3 steps 1, of 2 a half, and else 0, where the ends are the steps `from` and `to` (Part::scale)
+  U pad = 0;
+};
+static_assert(sizeof(ChangingShape) == 48);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
@@ -221,5 +239,5 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
 }  // namespace palladion::render::view3d

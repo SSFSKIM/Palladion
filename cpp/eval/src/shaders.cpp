@@ -32,6 +32,14 @@ std::string name_of(const S::Composition& comp, std::uint32_t node) {
   return "node " + std::to_string(node) + " (" + S::EnumNameNodeKind(n.kind_type()) + (s ? " " + std::string(text(s->type_name())) : "") + ")";
 }
 
+/// The shader that makes what a shader's texture field reads: the node it names, or the maker of a Made column of the grid it
+/// names; kNoNode where none does.
+std::uint32_t maker_of(const S::Composition& comp, const S::ShaderTexture& t) {
+  const S::SampledField* grid = t.node() < comp.nodes()->size() ? comp.nodes()->Get(t.node())->kind_as_SampledField() : nullptr;
+  if (!grid) return t.node();
+  return grid->columns() && t.column() < grid->columns()->size() ? grid->columns()->Get(t.column())->maker() : kNoNode;
+}
+
 /// What a scene gives a field, as a message has it: `threshold`, or `matrix[2]` where the field has several elements.
 std::string element_name(std::string_view field, std::uint32_t element, bool several) {
   return std::string(field) + (several ? "[" + std::to_string(element) + "]" : "");
@@ -89,6 +97,7 @@ class Check {
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
                                                                                    : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
+                                                       : s->point() == P::Paint   ? ", which is a shape's paint; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
@@ -318,15 +327,15 @@ class Check {
       state[root] = 1;
       while (!walk.empty()) {
         At& at = walk.back();
-        const S::Shader* of = nodes_.Get(at.node)->kind_as_Shader();  // else a SampledField, which reads nothing
+        const S::Shader* of = nodes_.Get(at.node)->kind_as_Shader();
         const auto* textures = of ? of->textures() : nullptr;
         if (!textures || at.next >= textures->size()) {
           state[at.node] = 2;
           walk.pop_back();
           continue;
         }
-        const std::uint32_t from = textures->Get(at.next++)->node();
-        if (from == kNoNode || state[from] == 2) continue;
+        const std::uint32_t from = maker_of(comp_, *textures->Get(at.next++));
+        if (from >= nodes_.size() || state[from] == 2) continue;
         if (state[from] == 1) return wrong(from, "reads a texture that is made from its own");
         state[from] = 1;
         walk.push_back({from, 0});
@@ -372,7 +381,7 @@ static std::vector<std::uint32_t> led_to(const S::Composition& comp, std::span<c
     if (i >= comp.nodes()->size() || !comp.nodes()->Get(i)->kind_as_Shader() || !seen.insert(i).second) return;
     if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
       for (const S::ShaderTexture* t : *textures)
-        if (t->node() != kNoNode) self(self, t->node());
+        if (const std::uint32_t by = maker_of(comp, *t); by != kNoNode) self(self, by);
     out.push_back(i);
   };
   for (const std::uint32_t i : from) visit(visit, i);
@@ -382,8 +391,15 @@ std::vector<std::uint32_t> shaders_of(const S::Composition& comp, std::uint32_t 
 std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   std::vector<std::uint32_t> from;
   if (comp.effects()) from.assign(comp.effects()->begin(), comp.effects()->end());
-  for (const S::Node* n : *comp.nodes())
-    if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    for (const std::uint32_t shader : shaders_worn(comp, i)) from.push_back(shader);
+  // What makes the numbers that a formula reads, whichever formula it is.
+  if (const auto* reads = comp.column_reads())
+    for (const S::ColumnRead* r : *reads) {
+      const S::SampledField* f = r->table() < comp.nodes()->size() ? comp.nodes()->Get(r->table())->kind_as_SampledField() : nullptr;
+      const S::Column* c = f && f->columns() && r->column() < f->columns()->size() ? f->columns()->Get(r->column()) : nullptr;
+      if (c && c->source() == S::ColumnSource::Made) from.push_back(c->maker());
+    }
   return led_to(comp, from);
 }
 

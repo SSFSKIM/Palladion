@@ -2090,9 +2090,13 @@ struct HostRig {
   std::atomic<bool> overflow{false};
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
   Rig r;
-  explicit HostRig(bool publishAll = true) {
-    r.reopen([this, publishAll](EngineOptions& o) {
+  explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
+                   std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {},
+                   std::optional<gpu::DeviceOptions> device = {})
+      : r(0, 0, 3, 0, std::move(build), false, std::move(device)) {
+    r.reopen([this, publishAll, mutation](EngineOptions& o) {
       o.hostProducts = true;
+      o.core.mutation = mutation;
       o.publishAll = publishAll;
       o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
         Made n{.retry = retry};
@@ -2165,6 +2169,56 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   while (id < 100 && !h.run(id, id).back().hosted) ++id;
   EXPECT_LT(id, 100u);
   EXPECT_GT(id, 7u);
+}
+
+// A frame larger than the frame budget with units of their own for its products, though a master's gives one it has never
+// made such a unit, is made again with all of them in it before anything else is taken from it. Where it fits, they stay.
+TEST(TraceLoop, AFrameTooLargeForItsBudgetHostsItsProducts) {
+  const auto views = [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); };
+  const auto run = [&](std::uint64_t budget) {
+    HostRig h(true, Mutation::None, views, budgetsOf(budget, 0));
+    h.add(1, 1, Class::Master);
+    EXPECT_TRUE(h.r.engine->wait(1, 30s));
+    const Failure f = h.r.engine->failure(1);
+    EXPECT_TRUE(h.r.engine->settle(10s));
+    std::lock_guard l(h.m);
+    return std::pair{f, h.made[1].empty() ? HostRig::Made{} : h.made[1].back()};
+  };
+  const auto [wide, apart] = run(4 << 20);
+  EXPECT_EQ(wide, Failure::None);
+  EXPECT_EQ(apart.hosted, 0u);
+  EXPECT_GE(apart.producers, 4u);
+  const auto [tight, hosted] = run(1 << 20);
+  EXPECT_EQ(tight, Failure::None);
+  EXPECT_EQ(hosted.hosted, apart.producers);
+  EXPECT_EQ(hosted.producers, 0u);
+}
+
+// A refusal that would end the job is met with the least there is to ask for: the frame writes every product it may
+// itself, though a master's gives one it has never made a unit of its own, with scratch beside the frame's. There are
+// sizes of a card at which that draws the picture and nothing else would.
+TEST(TraceLoop, TheLastAskHostsItsProducts) {
+  const auto drawnSo = [](Mutation m) {
+    std::size_t drawn = 0;
+    for (std::uint64_t kb = 640; kb < 8192; kb += 128) {
+      HostRig h(true, m, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); });
+      const auto held = h.r.w.td->device().allocate(h.r.w.td->device().residentBudget(), 1 << 10, "held outside the loop", {});
+      h.r.w.td->capMemory(kb << 10);
+      h.add(1, 1, Class::Master);
+      EXPECT_TRUE(h.r.engine->wait(1, 30s)) << kb;
+      const Failure f = h.r.engine->failure(1);
+      EXPECT_TRUE(h.r.engine->settle(10s));
+      std::lock_guard l(h.m);
+      const HostRig::Made last = h.made[1].empty() ? HostRig::Made{} : h.made[1].back();
+      std::printf("[trace] last ask: a card of %llu KB: %s, at last %zu products in the frame and %zu apart\n",
+                  (unsigned long long)kb, f == Failure::None ? "drawn" : name(f), last.hosted, last.producers);
+      if (f == Failure::None && last.hosted) ++drawn;
+      if (f == Failure::None && !last.hosted) break;
+    }
+    return drawn;
+  };
+  EXPECT_GT(drawnSo(Mutation::None), 0u);
+  EXPECT_EQ(drawnSo(Mutation::LastAskHostsAsSeen), 0u);
 }
 
 // Of products that a frame makes many of, a master's frame writes its own too, and the first does, whose sizes nobody
@@ -2763,7 +2817,7 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   const auto set = h.begin(nullptr, [] { return false; });
   graph::GraphBuilder b(*h.r.w.snapshot());
   const std::array<float, 2> size{64, 64};
-  const graph::NodeRef over = b.add("engine.overlay2d", {graph::Value::of(ir::Hash{}), graph::Value::f32s(size)});
+  const graph::NodeRef over = b.add("engine.overlay2d", {graph::Value::of(ir::Hash{}), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
   const graph::NodeRef flat = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                                     {{graph::Input::absent()}, {graph::Input::of(over)}});
   b.picture(flat);
@@ -2792,11 +2846,9 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   all.insert(late.begin(), late.end());
   EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
   {
-    std::promise<void> seen;
-    const PipelinesAhead ahead(*h.r.engine, job, 40, 2, [&] { seen.set_value(); });  // once: a promise takes no second
+    const PipelinesAhead ahead(*h.r.engine, job, 40, 2);
     const std::multiset<std::string> held = h.device.await_held(all.size());
     EXPECT_EQ(std::set(held.begin(), held.end()), all);
-    EXPECT_EQ(seen.get_future().wait_for(10s), std::future_status::ready);
   }
   h.device.let(all);
   h.r.engine->add(std::move(job));
@@ -3085,7 +3137,7 @@ class ShotSource final : public JobSource {
       const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
-      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size)});
+      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       std::vector<graph::Input> views, overlays, surfaces;
       if (surface) surfaces.push_back(graph::Input::of(b.add("check.surface", {hashOf(surface(p))})));
       for (std::uint32_t k = 0; k < steps; ++k) {
@@ -3813,6 +3865,7 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
     return f();
   };
   ShotRig w(false, {}, [&](EngineOptions& o) {
+    o.hostProducts = false;  // so that what it publishes shows in its units
     o.onInstance = [&, seen = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& x) {
       seen(job, pos, retry, x);
       if (job != 2) return;
@@ -4647,7 +4700,7 @@ class SumSource final : public JobSource {
       for (std::uint32_t k = 0; k <= p % parts; ++k)
         before = {graph::Input::of(b.add("check.sum", {hashOf("sum " + std::to_string(p / parts)), graph::Value::u32(k)}, {before}))};
       const graph::NodeRef view = b.add("engine.view3d", {hashOf("view"), hashOf("scene"), graph::Value::u32(0)}, {before});
-      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size)});
+      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       const graph::NodeRef top = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                                        {{graph::Input::of(view)}, {graph::Input::of(over)}});
       b.picture(top);
@@ -4977,7 +5030,7 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false; });
+    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false, o.hostProducts = false; });
     const auto until = [](const std::function<bool()>& f) {
       for (int ms = 0; ms < 5000 && !f(); ++ms) std::this_thread::sleep_for(1ms);
       EXPECT_TRUE(f());
@@ -5926,7 +5979,7 @@ class FramesSource final : public JobSource {
     graph::GraphBuilder b(*r_.w.snapshot());
     const auto overlay = b.add("engine.overlay2d",
         {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
-         graph::Value::f32s(size)});
+         graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
     const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                             {{graph::Input::absent()}, {graph::Input::of(overlay)}});
     b.picture(comp);

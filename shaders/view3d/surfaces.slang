@@ -24,6 +24,7 @@ struct Surface {
     uint samples;   // which of the four are on it
     uint seen;      // those whose places are on its plane: all of them, or the one where the point is
     bool lit;       // not one that has its light already (display-referred), which asks for none
+    float lift;     // how far off its plane its rays begin, in pixels' sides
     bool back;      // the triangle is seen from behind
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
@@ -58,14 +59,22 @@ float3 fromOctahedral(uint p, uint bits) {
     return normalize(n);
 }
 
+// A ray begins a tenth of a pixel off its surface, which is less than shows, or it would meet the triangle it leaves. A
+// surface that is shaded as a formula has it (formula_hits.slang) stands off its triangles: there a further eighth of that
+// distance, in two steps.
+float liftOf(uint step) { return step == 0u ? .1 : .7; }
+uint liftFor(float off) { return off <= 2.0 ? 0u : 1u; }
+
 // x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
 // x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
-// else 1 + a sample's; and in the next two whether it is lit, and seen from behind. y: the triangle.
+// else 1 + a sample's; and in the next three whether it is lit, seen from behind, and liftOf's step. y: the triangle.
 uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
 uint2 packS(float3 normal, uint samples, uint at, bool lit, bool back, uint triangle) {
     return uint2(octahedral(normal, 11) | samples << 22 | at << 26 | (lit ? 1u << 29 : 0u) | (back ? 1u << 30 : 0u), triangle);
 }
 bool isLit(uint2 s) { return (s.x >> 29 & 1u) != 0u; }
+// Of a surface's x of s: the same with another normal and lift.
+uint withNormal(uint x, float3 normal, uint lift) { return x & 0x7fc00000u | octahedral(normal, 11) | lift << 31; }
 Surface unpackSurface(uint2 k, uint2 s, uint index) {
     Surface o;
     o.depth = asfloat(k.x);
@@ -73,6 +82,7 @@ Surface unpackSurface(uint2 k, uint2 s, uint index) {
     o.normal = fromOctahedral(s.x, 11);
     o.samples = s.x >> 22 & 15u;
     o.lit = isLit(s), o.back = (s.x >> 30 & 1u) != 0u;
+    o.lift = liftOf(s.x >> 31);
     const uint at = s.x >> 26 & 7u;
     float2 sum = 0.0;
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
@@ -144,11 +154,11 @@ float3 lifted(float3 way, float3 flat, float off) {
     return back * by + flat * max(off - by * up, 0.0);
 }
 // How far off its surface a ray begins, or it would meet the triangle that it leaves: past what the floats of its place are
-// worth, past a tenth of the pixel, which is less than shows, and past `least`, what view3d::chunk_starts says of its thing.
+// worth, past Surface::lift of the pixel, and past `least`, what view3d::chunk_starts says of its thing.
 static const float kPlaceBits = 8.0 / 8388608.0;
-float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 down, float least) {
+float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 down, float lift, float least) {
     const float3 large = max(abs(at), abs(c.origin));
-    return max(max(kPlaceBits * max(max(large.x, large.y), max(large.z, depth)), kAsidePixel * sqrt(min(dot(across, across), dot(down, down)))), least);
+    return max(max(kPlaceBits * max(max(large.x, large.y), max(large.z, depth)), lift * sqrt(min(dot(across, across), dot(down, down)))), least);
 }
 // One rule for all rays that a pixel's surface sends, to lamps, to the sky and into what it mirrors: they begin between the
 // places where the pixel's samples see it, and on the side that is seen `lifted` towards the eye, by rayBegins.
@@ -156,8 +166,8 @@ float rayBegins(SurfaceCamera c, float3 at, float depth, float3 across, float3 d
 // the light may be past a second sheet that touches this one, and draw a bright seam there. So these begin a fiftieth of a
 // pixel past the plane along its normal, and more by what a bent mesh's next triangle may stand up at that place: twice as far
 // as the smooth normal, `turns` off the flat one, has turned from the surface's point on.
-static const float kAsidePixel = .1, kPastPixel = .02;
-float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, 2.0 * kAsidePixel * length(aside)); }
+static const float kPastPixel = .02;
+float bentUp(float3 aside, float3 turns) { return clamp(2.0 * dot(turns, aside), 0.0, .2 * length(aside)); }
 float3 leaving(float3 from, float side, float3 at, float3 flat, float3 normal, float3 lift, float past) {
     return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
 }
@@ -182,8 +192,8 @@ Start startOf(SurfaceCamera c, float2 px, Surface s, float3 normal, float least)
     if (c.perspective == 0.0) o.at += c.across * px.x + c.down * px.y;
     o.flat = s.flat, o.normal = normal, o.within = within(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
-    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, least), o.lift = lifted(way, s.flat, o.off);
-    o.past = max(o.off * (kPastPixel / kAsidePixel), rayBegins(c, o.at, s.depth, 0.0, 0.0, least));
+    o.off = rayBegins(c, o.at, s.depth, o.across, o.down, s.lift, least), o.lift = lifted(way, s.flat, o.off);
+    o.past = rayBegins(c, o.at, s.depth, o.across, o.down, kPastPixel, least);
     return o;
 }
 // A pixel's side at the surface's distance.

@@ -228,7 +228,8 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
-  const Box sheet{{0, 0, -1e-4f}, {8, 8, 1e-4f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
+  // The sheet has to be thinner than how far past a surface a ray to its other side begins, a fiftieth of a pixel (startOf).
+  const Box sheet{{0, 0, -1e-5f}, {8, 8, 1e-5f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
   const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
@@ -808,7 +809,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       ASSERT_NO_FATAL_FAILURE(w.open(steps));
       for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, group_of(w.ask->rays), room, w.preset->key}, 64);
       for (const char* room : {"own", "rest", "alone"}) w.capacities.learn({kManyLampsKind, group_of(kRays[0]), room, w.preset->key}, 64);
-      w.capacities.learn({view3d::kSurfaces, "surfaces.ids", "rest", w.preset->key}, 64);  // the surfaces come in another order then
+      w.capacities.learn({view3d::kSurfaces, view3d::surfaces_implementation(dev->deviceClass()), "rest", w.preset->key}, 64);  // the surfaces come in another order then
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
       retried += w.attempts > 2;
       alone.push_back(told(w));

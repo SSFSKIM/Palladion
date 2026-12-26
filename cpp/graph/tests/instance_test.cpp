@@ -269,7 +269,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
   for (std::uint32_t k = 0; k < steps; ++k) {
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)}, {{}})));
     overlays.push_back(Input::of(
-        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
+        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size), Value::f32s(std::array<float, 2>{})})));
   }
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
@@ -3477,7 +3477,7 @@ TEST(OutputKinds, NoOutputStillProducesThePicture) {
   for (bool ids : {false, true}) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
-    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     b.picture(comp);
@@ -4262,6 +4262,51 @@ TEST(Beside, WhatALaterFrameWillUseIsMadeBesideWhatOneWaitsFor) {
   while (device.made().size() < 3) std::this_thread::yield();
   EXPECT_EQ(device.created, 3u);
   device.let_all();
+}
+
+TEST(Beside, NothingIsBegunForALaterFrameWhileAnEditsWaits) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  const std::vector<gpu::Pipeline*> all = some_of(*w.snapshot(), *set, 5);
+  const auto quiet = [] { std::this_thread::sleep_for(std::chrono::milliseconds(150)); };
+  std::promise<std::string> there;
+  set->first(std::span(all).first(1), [&](const std::string& refused) { there.set_value(refused); }, true);
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  set->later(std::span(all).subspan(1, 2));
+  quiet();
+  EXPECT_EQ(device.await_held(1), std::multiset<std::string>{all[0]->label()}) << "one is begun, and somebody sits there";
+  // Another frame's own are.
+  set->first(std::span(all).subspan(3, 1), [](const std::string&) {});
+  EXPECT_EQ(device.await_held(2), (std::multiset<std::string>{all[0]->label(), all[3]->label()}));
+  device.let({all[0]->label()});
+  EXPECT_EQ(there.get_future().get(), "");
+  EXPECT_EQ(device.await_held(3), (std::multiset<std::string>{all[1]->label(), all[2]->label(), all[3]->label()}));
+  device.let_all();
+  while (device.made().size() < 4) std::this_thread::yield();
+}
+
+// Nor after its set has gone, for the sets that share the makers.
+TEST(Beside, AnEditThatIsGoneHoldsNothingUp) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(plain) << e;
+  Registry more(*w.snapshot());
+  fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  const auto registry = more.freeze();
+  auto own = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+  ASSERT_TRUE(own) << e;
+  const std::vector<gpu::Pipeline*> one = some_of(*w.snapshot(), *plain, 1);
+  own->first(*own->of(*registry->fused_forms().at(0)), [](const std::string&) {}, true);
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  own.reset();
+  device.let_all();
+  plain->later(one);
+  while (!device.made().contains(one[0]->label())) std::this_thread::yield();
 }
 
 TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
