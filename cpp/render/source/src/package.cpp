@@ -68,7 +68,7 @@ static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescrip
     if (s.fixed && !s.fixed->draws.empty())
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
     if (f.spreads()) {
-      if (has_3d(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
+      if (has_3d(d) && !world2d::world_alone(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
       source = seen ? view3d::add_glow_light(b, *seen, f, d.view->look) : loop::add_finish_source(b, light, f);
     }
   }
