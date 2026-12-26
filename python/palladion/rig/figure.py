@@ -19,7 +19,7 @@ from typing import Iterable, Mapping, NamedTuple, Sequence
 import numpy as np
 
 from palladion import expr as X
-from palladion.mobject.copying import SHADOW
+from palladion.mobject.copying import SHADOW, Named
 from palladion.mobject.frame import linear_of
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import owner_of
@@ -182,18 +182,18 @@ class Rig(Sees):
         faces up of it. What it lay before as it was drawn, a scarf before the chest, it isn't held by until it has been off it once. `ground`: how high the floor is; True: where the
         figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides, .4 is hair, 1.5 wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth
         and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it lies on things, as wide as it is drawn unless given."""
-        family = set(map(id, self.get_family()))
-        # A copy of the figure lies on its own parts, and on the same other things.
-        things = None if on is None else tuple(v if isinstance(v, str) or id(v) in family else lambda v=v: v for v in (on if isinstance(on, (list, tuple)) else (on,)))
+        # What each of these is, what is drawn on the chain and which spring turns it are asked when the film is written: more may come.
+        things = None if on is None else tuple(v if isinstance(v, str) else Named(v) for v in (on if isinstance(on, (list, tuple)) else (on,)))
         for name in self._sided(chain):
+            if any(isinstance(v, str) and v in (chain, name) for v in things or ()):
+                raise ValueError(f"lands: {chain!r} can't lie on itself: a strip on one chain has no folds that lie on one another; name what else it lies on")
             joints = self.skeleton.along(name)[1:]
             if not all(j in self._loose for j in joints):
                 raise ValueError(f"lands: {name!r} hangs on no spring: Rig(..., loose={{{chain!r}: P.Spring(1.6, .25)}})")
-            how = self._loose[joints[0]][1]
             if rub < 0 or limp is not None and not 0 <= limp <= 1:
                 raise ValueError(f"lands: rub is 0 or more and limp between 0 and 1, not {rub} and {limp}")
             self._lands[name] = things, ground, \
-                Lands(float(rub), min(1.0, 4 * how.weight) if limp is None else float(limp), thick)
+                Lands(float(rub), None if limp is None else float(limp), thick)
         self._before_edit(self)
         self._unsettled = True
         return self
@@ -225,21 +225,19 @@ class Rig(Sees):
                 return False
             return names.isdisjoint(own) and (on is not None or not names <= limbs or bends and any(n.split()[-1] in ("shoulder", "elbow") for n in names))
 
-        def _above(m) -> list:
-            out = []
-            while (m := owner_of(m)) is not None:
-                out.append(m)
-            return out
+        def its_own(m) -> bool:
+            while m is not None and m is not self:
+                m = owner_of(m)
+            return m is self
 
-        mine, others = [], []
-        for what in ((self,) if on is None else on):
-            what = self[what] if isinstance(what, str) else what if isinstance(what, Mobject) else what()
+        paths: dict = {}
+        for what in ((self,) if on is None else (self[v] if isinstance(v, str) else v.it for v in on)):
             if isinstance(what, Joint):
-                paths = [m for held in what.rig.get_family() if isinstance(held, Carried) and held._joint is what for m in held.get_family()]
+                found = [m for held in what.rig.get_family() if isinstance(held, Carried) and held._joint is what for m in held.get_family()]
             else:
-                paths = what.get_family()
-            (mine if what is self or self in _above(what) else others).extend(paths)
-        return capsules([h for h in mine if theirs(h)] + others, thick, on is not None)
+                found = what.get_family()
+            paths |= {id(m): m for m in found}
+        return capsules([h for h in paths.values() if not its_own(h) or theirs(h)], thick, on is not None)
 
     def _floor(self, ground: bool | float):
         """How high the ground is in the scene as the film begins; None for none."""
@@ -574,16 +572,21 @@ class Rig(Sees):
         """The joints follow what has been said of the figure so far."""
         stage, s = self._stage(), self.skeleton
 
-        landing, hung = {j: name for name in self._lands for j in s.along(name)[1:]}, {}
+        landing, hung, moves = {j: name for name in self._lands for j in s.along(name)[1:]}, {}, self._moves()
+        shift = s.shifts(moves) if landing else {}
 
         def loose(j, i, how):
             def turned(up, lies):
                 nodes = [t.node for t in self._swings[j]]
                 turn, writes = bone(nodes, i, s.bone(j), (up.x, up.y), up.turn, how, stage, lies, put=write)
                 if j in landing:
+                    posed = 0.0
                     if landing.get(p := s.parent[j]) == landing[j]:  # a pose of the joint before it turns this bone on that one
-                        lies = lies + s.side[p] * moves.turn.get(p, 0.0)
-                    hung.setdefault(landing[j], []).append((s.bone(j), up, lies, nodes))
+                        posed = s.side[p] * moves.turn.get(p, 0.0)
+                    x, y = shift.get(j, (0.0, 0.0))
+                    shape = moves.stretch.get(j, 1.0), s.side[j] * x, y, posed
+                    as_drawn = all(isinstance(v, (int, float)) and v == own for v, own in zip(shape, (1.0, 0.0, 0.0)))
+                    hung.setdefault(landing[j], []).append((s.bone(j), up, lies + posed, nodes, (i, how), None if as_drawn else shape))
                     return turn
                 stepped = Stepped(writes)
                 for n in nodes:
@@ -607,14 +610,13 @@ class Rig(Sees):
             write(node, "angle", v[0])
             return (node.read("angle"),)
 
-        moves = self._moves()
         placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
         for name, bones in hung.items():
             on, ground, lands = self._lands[name]
-            chain = Hung(name, [b for b, *_ in bones], (bones[0][1].x, bones[0][1].y), bones[0][1].turn, moves.turn.get(s.along(name)[0], 0.0), [v for _, _, v, _ in bones], [v for *_, v in bones], self._thick(name, len(bones)))
-            stepped = Stepped(steps_of(chain, self._loose[s.along(name)[1]][1], stage, tuple(self.node.read_world(i) for i in (0, 1, 4, 5)),
-                                       functools.partial(self._lain_on, name, on), functools.partial(self._floor, ground), lands))
-            for t in (n for *_, nodes in bones for n in nodes):
+            its, ups, lies, nodes, springs, shapes = map(list, zip(*bones))
+            chain = Hung(name, its, (ups[0].x, ups[0].y), ups[0].turn, moves.turn.get(s.along(name)[0], 0.0), lies, nodes, springs, shapes, functools.partial(self._thick, name, len(its)))
+            stepped = Stepped(steps_of(chain, stage, tuple(self.node.read_world(i) for i in (0, 1, 4, 5)), functools.partial(self._lain_on, name, on), functools.partial(self._floor, ground), lands))
+            for t in (n for three in nodes for n in three):
                 t._stepped = stepped
         if self._goes_by:
             for t, v in zip(self._goes_by, self._trunk.taken(moves, out_by, placed)):

@@ -56,7 +56,18 @@ def copy_node(node: Node, memo: dict) -> Node:
     return new
 
 
+class Named:
+    """A thing that an object names and doesn't hold, a table that a scarf lies on: a copy of the object names the copy of it where that was copied too, and else the same one."""
+
+    __slots__ = ("it",)
+
+    def __init__(self, it):
+        self.it = it
+
+
 def _copy_value(v, memo: dict):
+    if isinstance(v, Named):
+        return Named(_copy_handle(v.it, memo)) if id(v.it) in memo or id(v.it) in memo.get(_FAMILY, ()) else v
     if isinstance(v, Mobject):
         return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):

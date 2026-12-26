@@ -4,6 +4,7 @@ objects (`figure`, `drawn`, `acting`)."""
 from __future__ import annotations
 
 import functools
+from types import SimpleNamespace
 from typing import Mapping
 
 import numpy as np
@@ -53,11 +54,11 @@ def is_scene(node) -> bool:
     return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None) -> float:
+def as_it_begins(value, instead: Mapping | None = None, alone: bool = False) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time"."""
+    "time". `alone`: of a drawing by itself on the scene too, which its node alone says where it is."""
     ev = _reader()("a place", None)
-    ev.instead = instead or {}
+    ev.instead, ev.alone = instead or {}, alone
     with np.errstate(all="ignore"):
         return float(ev.value(value, None))
 
@@ -81,7 +82,7 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
-        later = 0.0
+        later, alone = 0.0, False
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
@@ -100,6 +101,8 @@ def _reader():
             from palladion.timeline.settled import _world
 
             h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if h is None and self.alone and target.channel == "world":
+                h = SimpleNamespace(node=target.node)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:

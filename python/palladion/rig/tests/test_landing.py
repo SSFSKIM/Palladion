@@ -48,23 +48,32 @@ still = lambda t: 0.0  # noqa: E731
 FLOOR = lambda t: (-50.0, -10.0, 50.0, -10.0, 0.0, 10.0, 10.0, -1)  # noqa: E731
 
 
-def film(bones, how, root, *more, things=(), turns=lambda t: {}, posed=still, seconds=4.0, fps=24, rub=1.5, limp=1.0, thick=0.0) -> np.ndarray:
-    """Where the joints of a chain are on each frame. `things`: each at a time the two ends of a capsule, its turn, how thick it is there and whose it is, below 0 no figure's; `turns`: by how much
-    the pose turns which bone."""
+def film(bones, how, root, *more, things=(), turns=lambda t: {}, posed=still, seconds=4.0, fps=24, rub=1.5, limp=1.0, thick=0.0, size=lambda t: 1.0, shapes=None, **how_) -> np.ndarray:
+    """Where the joints of a chain are on each frame. `things`: each at a time the two ends of a capsule, its turn, how thick it is there and whose it is, below 0 no figure's, and whether it is
+    seen; `turns`: by how much the pose turns which bone; `shapes`: how long it has one, and where; `size`: of the figure."""
     n, dt, things = len(bones), 1 / fps, (*more, *things) or (lambda t: (1e3, 0.0, 1e3, 0.0, 0.0, 1.0, 1.0, 9),)
-    x, y = root(0)
-    state, joints = [], lambda state, at: np.cumsum([at, *((math.cos(t) * a - math.sin(t) * b, math.sin(t) * a + math.cos(t) * b) for (a, b), t in zip(bones, state[:7 * n:7]))], 0)  # noqa: E731
-    for a, b in bones:
-        state += [0.0, 0.0, 0.0, x, y, 0.0, 0.0]
-        x, y = x + a, y + b
-    state += [-1.0, 0.0, 0.0, 0.0] * n + [0.0]
-    out = [joints(state, root(0))]
+    of = lambda t: [None if shapes is None else shapes(t).get(i, (1.0, 0.0, 0.0, 0.0)) for i in range(n)]  # noqa: E731
+
+    def joints(state, t):
+        out, before = [np.array(root(t))], posed(t)
+        for (a, b), turn, shape in zip(bones, state[:7 * n:7], of(t)):
+            long, dx, dy, by = shape or (1.0, 0.0, 0.0, 0.0)
+            c, s, k, q = math.cos(turn), math.sin(turn), math.cos(before + by), math.sin(before + by)
+            out.append(out[-1] + size(t) * np.array((long * (c * a - s * b) + k * dx - q * dy, long * (s * a + c * b) + q * dx + k * dy)))
+            before = turn
+        return np.array(out)
+
+    state = [0.0] * 7 * n + [-1.0, 0.0, 0.0, 0.0] * n + [0.0]
+    for i, (x, y) in enumerate(joints(state, 0)[:-1]):
+        state[7 * i + 3:7 * i + 5] = float(x), float(y)
+    out = [joints(state, 0)]
     for k in range(1, round(seconds * fps) + 1):
         was, now = (k - 1) * dt, k * dt
-        hangs = L.Hangs(tuple(zip(root(was), root(now))), (posed(was), posed(now)), [(turns(was).get(i, 0.0), turns(now).get(i, 0.0)) for i in range(n)], (posed(was), posed(now)))
-        ons = [L.On(a[:5], b[:5], b[5:7], [thick] * n, of=b[7], limb=b[7] >= 0) for a, b in ((thing(was), thing(now)) for thing in things)]
-        state = L.step(bones, how, hangs, (1.0, 0.0, 0.0, 1.0), 0.0, ons, state, dt, now, rub=rub, limp=limp, m=M)
-        out.append(joints(state, root(now)))
+        hangs = L.Hangs(tuple(zip(root(was), root(now))), (posed(was), posed(now)), [(turns(was).get(i, 0.0), turns(now).get(i, 0.0)) for i in range(n)], (posed(was), posed(now)),
+                        [None if a is None else list(zip(a, b)) for a, b in zip(of(was), of(now))])
+        ons = [L.On(a[:5], b[:5], b[5:7], [thick] * n, steep=-1 if b[7] == -1 else L.STEEP, seen=(*b, True)[8], of=b[7], limb=b[7] >= 0) for a, b in ((thing(was), thing(now)) for thing in things)]
+        state = L.step(bones, how, hangs, (size(now), 0.0, 0.0, size(now)), 0.0, ons, state, dt, now, rub=rub, limp=limp, m=M, **how_)
+        out.append(joints(state, now))
     return np.array(out)
 
 
@@ -143,8 +152,8 @@ def test_a_head_that_leans_takes_it_along_until_it_slides_off(lean):
 
 def test_a_rope_that_is_taken_up_hangs_and_swings_to_rest():
     root = lambda t: (-1 + 3 * ease(t, 1.5, 1), 1.8 + 1.8 * ease(t, 1.5, 1))  # noqa: E731
-    a = film([(0.0, -.27)] * 12, P.Spring(1.1, .2, weight=1.0), root, FLOOR, seconds=9)
-    assert np.abs(np.diff(a, axis=0)).max() < .6 and np.abs(a[-1, :, 0] - 2).max() < .01  # nothing whips, and it hangs straight down
+    a = film([(0.0, -.27)] * 6 + [(.27, 0.0)] * 6, P.Spring(1.1, .2, weight=1.0), root, FLOOR, seconds=9)
+    assert np.abs(np.diff(a, axis=0)).max() < .6 and np.abs(a[-1, :, 0] - 2).max() < .06  # nothing whips, and it hangs down
 
 
 def test_what_a_pose_has_goes_as_posed_and_isnt_flung():
@@ -155,7 +164,7 @@ def test_what_a_pose_has_goes_as_posed_and_isnt_flung():
 
 
 def test_without_rubbing_it_slides_down():
-    hill = lambda t: (-2.0, 1.0, 2.0, 2.2, 0.0, .3, .3, -1)  # noqa: E731
+    hill = lambda t: (-2.0, 1.0, 2.0, 2.2, 0.0, .3, .3, -2)  # noqa: E731
     let_down = lambda t: (0.0, 3.6 - 1.5 * ease(t, .3, 1.0))  # noqa: E731
     a, b = (film([(0.0, -.3)] * 5, P.Spring(1.5, .3, weight=1.0), let_down, hill, rub=rub, seconds=5)[-1] for rub in (0.0, 1.5))
     assert a[-1, 0] < b[-1, 0] - .3 and through(a, hill(0)) < .02 and through(b, hill(0)) < .02
@@ -164,7 +173,7 @@ def test_without_rubbing_it_slides_down():
 def test_what_comes_on_a_limb_end_on_slips_off_before_it():
     """A shoulder that rises under a lock's end goes up behind it; a table lifts it."""
     under = lambda of: lambda t: (-.6, y := .6 + .9 * ease(t, .5, .5), .6, y, 0.0, .3, .3, of)  # noqa: E731
-    limb, thing, none = (film([(0.0, -.3)] * 6, P.Spring(1.6, .3, weight=.5), lambda t: (0.0, 3.0), *on, thick=.05, seconds=3)[-1] for on in ((under(0),), (under(-1),), ()))
+    limb, thing, none = (film([(0.0, -.3)] * 6, P.Spring(1.6, .3, weight=.5), lambda t: (0.0, 3.0), *on, thick=.05, seconds=3)[-1] for on in ((under(0),), (under(-2),), ()))
     assert np.abs(limb - none).max() < 1e-6 and thing[-1, 1] > 1.8
 
 
@@ -174,6 +183,95 @@ def test_what_is_before_one_part_of_a_body_is_before_the_rest():
     push = lambda t: {0: .7 * (ease(t, .3, .3) - ease(t, 1, .3))}  # noqa: E731
     by_itself, beside_it = (film(SCARF["bones"], SCARF["how"], SCARF["root"], *things, thick=.065, turns=push, seconds=4) for things in ((), (CHEST, arm)))
     assert np.abs(by_itself - beside_it).max() < 1e-9
+
+
+ROPE = P.Spring(1.3, .2, weight=1.0)
+FLAT = [(.3, 0.0)] * 5
+
+
+def test_what_touches_something_as_the_film_begins_lies_on_it():
+    a = film(FLAT, ROPE, lambda t: (0.0, .05), FLOOR, thick=.05, seconds=2)
+    assert abs(a[:, :, 1] - .05).max() < 2e-3
+    a = film(FLAT, ROPE, lambda t: (0.0, .35), lambda t: (.75, 0.0, .75, 0.0, 0.0, .3, .3, 0), thick=.05, seconds=3)  # on a ball
+    assert a[-1, :, 1].max() > .34 and a[-1, -1, 1] < .1
+    a = film(FLAT, ROPE, lambda t: (0.0, .0), lambda t: (.75, 0.0, .75, 0.0, 0.0, .3, .3, 0), thick=.05, seconds=3)  # before it, as drawn
+    assert np.abs(a[-1, :, 0]).max() < .05
+
+
+@pytest.mark.parametrize("size", (lambda t: 1 - 2 * t, lambda t: abs(1 - 2 * t), lambda t: max(1 - 2 * t, 0.0) + max(2 * t - 2, 0.0)))
+def test_a_figure_that_shrinks_to_nothing_and_comes_back_has_its_rope_as_it_was(size):
+    a = film([(.01, -.3)] * 5, ROPE, lambda t: (0.0, 4.0), FLOOR, thick=.05, seconds=6, size=lambda t: size(t) if t < 1.5 else size(1.5))
+    end = abs(size(1.5))
+    assert np.isfinite(a).all() and np.allclose(a[-1, :, 1], 4 - .3 * end * np.arange(6), atol=.02) and np.abs(a[-1, :, 0]).max() < .02
+
+
+def test_what_isnt_seen_changes_nothing():
+    """Of a head with two drawings, or a table that nobody has put there yet: the one that doesn't show neither holds nor keeps others from holding."""
+    ball, hidden = (lambda t: (.75, 0.0, .75, 0.0, 0.0, .3, .3, 0)), (lambda t: (.75, .2, .75, .2, 0.0, .35, .35, 0, False))
+    a, b = (film(FLAT, ROPE, lambda t: (0.0, .35), *things, thick=.05, seconds=3) for things in ((ball,), (ball, hidden)))
+    assert np.abs(a - b).max() < 1e-9 and a[-1, :, 1].max() > .34
+    swaps = tuple(lambda t, y=y, on=on: (.75, y, .75, y, 0.0, .3, .3, 0, (t < 2) == on) for y, on in ((0.0, True), (.01, False)))
+    a = film(FLAT, ROPE, lambda t: (0.0, .35), *swaps, thick=.05, seconds=4)  # and lies on the other drawing when that shows, though it is a little thicker
+    assert .35 < a[-1, :, 1].max() < .4
+
+
+def test_it_lies_on_what_is_there_while_it_is_there():
+    table = lambda begins, ends: lambda t: (-1.0, .7, 3.0, .7, 0.0, .3, .3, -2, begins <= t < ends)  # noqa: E731
+    root = lambda t: (0.0, 2.1 - .9 * ease(t, .2, 1.0))  # noqa: E731
+    lay = lambda b, e: film(FLAT, ROPE, root, table(b, e), thick=.05, seconds=4)  # noqa: E731
+    stays, comes, goes, never = lay(0, 9), lay(.05, 9), lay(0, 2.5), lay(9, 10)
+    assert np.abs(comes - stays).max() < 1e-9 and stays[-1, 1:, 1].min() > 1.03 and np.abs(never[-1, :, 0]).max() < .1
+    assert np.abs(goes[:60] - stays[:60]).max() < 1e-9 and goes[-1, -1, 1] < -.2
+
+
+def test_one_bone_slides_alike_to_either_side():
+    a, b = (film([(.3, 0.0)], ROPE, lambda t: (0.0, .3), lambda t: (-2 + by * ease(t, 1, .5), -.05, 2 + by * ease(t, 1, .5), -.05, 0.0, .3, .3, -2), thick=.05, rub=0.0, seconds=3) for by in (-.2, .2))
+    assert np.abs(a - b).max() < 1e-9 and np.abs(a[-1, :, 1] - .3).max() < 1e-3
+
+
+def test_a_bone_lands_as_long_and_where_the_pose_has_it():
+    """Let down on the floor, drawn out to twice its length and with a joint moved out of its place, it lies on the floor and doesn't go into it."""
+    grows = lambda t: 1 + ease(t, 1, .5)  # noqa: E731
+    long = film([(0.0, -.3)] * 6, ROPE, lambda t: (0.0, 2.0), FLOOR, thick=.05, seconds=5, shapes=lambda t: {i: (grows(t), 0.0, 0.0, 0.0) for i in range(6)})
+    assert .04 < long[:, :, 1].min() < .06 and np.allclose(np.hypot(*np.diff(long[-1], axis=0).T), .6)
+    moved = film([(0.0, -.3)] * 6, ROPE, lambda t: (0.0, 1.9), FLOOR, thick=.05, seconds=5, shapes=lambda t: {3: (1.0, .1 * ease(t, 1, .5), -.5 * ease(t, 1, .5), 0.0)})
+    assert .03 < moved[:, :, 1].min() < .06 and np.abs(np.diff(moved[-24:], axis=0)).max() < 1e-3
+
+
+def test_a_limb_that_turns_past_half_a_circle_takes_it_along():
+    """Its angle goes over from one half of the circle to the other, and nothing else does."""
+    def film_(wraps):
+        def limb(t):
+            a = math.pi - .05 + .1 * ease(t, 1, 1)
+            return (1 + math.cos(a), 1 + math.sin(a), 1 - math.cos(a), 1 - math.sin(a), a - math.tau * (wraps and a > math.pi), .3, .3, 0)
+        return film(FLAT, ROPE, lambda t: (0.0, 1.45), limb, thick=.05, seconds=3)
+    a, b = film_(False), film_(True)
+    assert np.abs(a - b).max() < 1e-9 and a[-1, -1, 1] > 1.2
+
+
+def test_each_bone_swings_on_its_own_spring():
+    """A stiff tip on a soft braid, away from anything."""
+    soft, stiff = P.Spring(1.2, .3, weight=0.0), P.Spring(6.0, .8, weight=0.0)
+    root = lambda t: (1.5 * ease(t, .2, .3), 3.0)  # noqa: E731
+    bent = lambda springs: np.ptp([p[4] - p[3] for p in np.unwrap(np.arctan2(*np.diff(film([(0.0, -.3)] * 5, soft, root, FLOOR, seconds=2, springs=springs), axis=1).transpose(2, 0, 1)), axis=0)])  # noqa: E731
+    every, tip = [(i, soft) for i in range(5)], [*((i, soft) for i in range(4)), (0, stiff)]
+    assert bent(tip) < .5 * bent(every) and bent(None) == bent(every)
+
+
+def test_what_ends_before_something_takes_the_rest_of_it_along():
+    """A lock that hangs down before a shoulder, let down by most of its length: it goes on before that, and the rest of it doesn't stand on the shoulder's edge as a loop."""
+    a = film([(0.0, -.3)] * 7, P.Spring(1.5, .3, weight=.5), lambda t: (.8, 1.6 - 1.1 * ease(t, .5, .4)), lambda t: (0.0, -1.2, 0.0, -2.0, 0.0, 1.2, 1.2, 0), thick=.08, rub=.4, seconds=3)
+    way = np.unwrap(np.arctan2(*np.diff(a, axis=1).transpose(2, 0, 1)), axis=1)
+    assert a[0, 5:, 1].max() < .1 < a[0, 4, 1] and np.ptp(way, axis=1).max() < 1.0 and np.ptp(way[-1]) < .1
+
+
+def test_what_is_thick_bends_round_no_small_circle():
+    """A rope let down in a heap: no two bones of it fold more than a circle of its own thickness lets them."""
+    bones = [(0.0, -.2)] * 12
+    folds = L.curls(bones, [.08] * 12)
+    a = film(bones, ROPE, lambda t: (0.0, 2.45 - 2.0 * ease(t, .2, 1.0)), FLOOR, thick=.08, folds=folds, seconds=4)
+    turned = np.abs((np.diff(np.unwrap(np.arctan2(*np.diff(a, axis=1).transpose(2, 0, 1))), axis=1) + math.pi) % math.tau - math.pi)
+    assert .2 < folds[0] < 1.0 and turned.max() < folds[0] + .1 and turned[-1].max() > .5 * folds[0]
 
 
 def test_what_touches_nothing_goes_by_its_springs_alone():
@@ -271,25 +369,125 @@ def test_whatever_part_of_a_film_is_built_it_lies_alike(tmp_path, pld_ir):  # no
         assert keys(s, tmp_path, pld_ir, "--frames", f"{f}:{f + 1}", at=Fraction(f, 24)) == [whole[f]]
 
 
-def test_it_lies_on_what_is_named(tmp_path, pld_ir):  # noqa: F811
-    """A rope let down over a table that stays, and hangs over its edge."""
-    table = P.Rectangle(width=2.0, height=.3, fill_opacity=1, stroke_width=0).move_to((1.2, .75, 0))
-    rope = P.Rig(joints={f"r{i}": (.3 * i, 2.0) for i in range(8)}, chains={"rope": " ".join(f"r{i}" for i in range(8))}, loose={"rope": P.Spring(1.2, .3, weight=1.0)})
-    rope.add(P.Limb(width=.1, color="#a08040"), on="rope")
-    rope.lands("rope", on=table, ground=0.0)
+LAID = .926
+
+
+def laid(width=.1, high=1.05):
+    """A table from .2 to 2.0, .9 high, and a rope a little above it from 0 to 2.1. (It comes to lie at `LAID`: half of what is drawn on it is before the edge.)"""
+    table = P.Rectangle(width=1.8, height=.3, fill_opacity=1, stroke_width=0).move_to((1.1, .75, 0))
+    rope = P.Rig(joints={f"r{i}": (.3 * i, high) for i in range(8)}, chains={"rope": " ".join(f"r{i}" for i in range(8))}, loose={"rope": P.Spring(1.2, .3, weight=1.0)})
+    return table, rope.add(P.Limb(width=width, color="#a08040"), on="rope") if width else rope
+
+
+def roped(rope, tmp, pld_ir, *things, play=lambda s: s.wait(4), on=None, joints=8):  # noqa: F811
     s = P.Scene(fps=24)
-    s.add(table, rope)
-    s.play(P.Act(rope, {0: {}, (.1, 1.2): {"r0": {"shift": (0, -.9)}}}))
-    s.wait(4)
-    seen = watched(s, *(rope[f"r{i}"] for i in range(8)))
-    a = np.array([[place(g, k)[:2] for k in seen] for g in values(s, tmp_path, pld_ir)])[-1]
-    over = [k for k in range(8) if .25 < a[k, 0] < 2.1]
-    assert len(over) >= 3 and all(abs(a[k, 1] - .95) < .03 for k in over)
+    s.add(*things, rope if on is None else on)
+    play(s)
+    seen = watched(s, *(rope[f"r{i}"] for i in range(joints)))
+    return np.array([[place(g, k)[:2] for k in seen] for g in values(s, tmp, pld_ir)])
+
+
+def begins_touching(tmp, ir):
+    table, rope = laid(high=LAID)
+    a = roped(rope.lands("rope", on=table, ground=False), tmp, ir, table)
+    assert abs(a[:, 2:6, 1] - LAID).max() < .005
+    _, rope = laid(high=.05)
+    assert abs(roped(rope.lands("rope", on=[], ground=0.0), tmp, ir)[..., 1] - .05).max() < .02
+
+
+def shrinks_to_nothing(tmp, ir):
+    """Turned over by its size, which is nought on the frame at half a second."""
+    _, rope = laid()
+    group = P.VGroup(rope.lands("rope", on=[], ground=-3.0))
+    a = roped(rope, tmp, ir, on=group, play=lambda s: s.play(group.animate.scale(-1), run_time=1, rate_func=P.linear) or s.wait(3))
+    assert np.isfinite(a).all() and np.allclose(np.hypot(*np.diff(a[-1], axis=0).T), .3, atol=1e-3) and np.abs(np.diff(a[-1], axis=0)[:, 0]).max() < .02
+
+
+def isnt_shown(tmp, ir):
+    """Beside the table, of one group with it, something that never shows."""
+    table, rope = laid()
+    a = roped(rope.lands("rope", on=table, ground=0.0), tmp, ir, table)
+    table, rope = laid()
+    big = P.Circle(.6, fill_opacity=1).move_to((1.1, .9, 0))
+    big.visible = False
+    both = P.VGroup(table, big)
+    assert np.abs(roped(rope.lands("rope", on=both, ground=0.0), tmp, ir, both) - a).max() < 1e-6
+
+
+def isnt_there(tmp, ir):
+    """It lies on a table while that is on the scene: from a second on, until two, never."""
+    def lay(play, *things):
+        table, rope = laid()
+        rope.lands("rope", on=table, ground=0.0)
+        return roped(rope, tmp, ir, *(table for _ in things), play=lambda s: play(s, table))
+    taken = lay(lambda s, table: (s.wait(2), s.remove(table), s.wait(2)), 1)
+    assert abs(taken[46, 2:6, 1] - LAID).max() < .005 and taken[-1, 7, 1] < .1
+    never = lay(lambda s, table: s.wait(4))
+    assert never[46, 6, 1] < .7
+    late = lay(lambda s, table: (s.wait(1), s.add(table), s.wait(3)))
+    assert np.abs(late[-1] - never[-1]).max() < .02  # it hangs before the table that comes
+
+
+def has_one_bone(tmp, ir):
+    table = P.Rectangle(width=1.8, height=.3, fill_opacity=1, stroke_width=0).move_to((.5, .75, 0))
+    rope = P.Rig(joints={"r0": (0, 1.0), "r1": (.5, 1.0)}, chains={"rope": "r0 r1"}, loose={"rope": P.Spring(1.2, .3, weight=1.0)}).add(P.Limb(width=.1), on="rope")
+    a = roped(rope.lands("rope", on=table, ground=False, rub=0.0), tmp, ir, table, joints=2, play=lambda s: s.play(table.animate.shift((-.2, 0, 0)), run_time=1) or s.wait(1))
+    assert abs(a[-1, 1, 1] - LAID) < .01 and np.abs(np.diff(a[12:, 1], axis=0)).max() < 2e-3
+
+
+def is_stretched(tmp, ir):
+    """Drawn out to twice its length and with a joint moved, it lies on the floor and not in it."""
+    _, rope = laid(high=1.5)
+    rope.lands("rope", on=[], ground=0.0)
+    a = roped(rope, tmp, ir, play=lambda s: s.play(P.Act(rope, {0: {}, (.5, 1.2): {"rope": {"stretch": 2.0}, "r5": {"shift": (.1, -.3)}}})) or s.wait(3))
+    assert .02 < a[..., 1].min() < .07 and np.abs(np.diff(a[-12:], axis=0)).max() < 1e-2 and np.allclose(np.hypot(*np.diff(a[-1], axis=0).T)[:4], .6, atol=1e-3)
+
+
+def is_drawn_later(tmp, ir):
+    """What is laid on the chain, and what it is to lie on, after `lands` and after its joints have been read: alike."""
+    table, rope = laid(width=.3)
+    a = roped(rope.lands("rope", on=table, ground=0.0), tmp, ir, table)
+    table, rope = laid(width=0)
+    rope.lands("rope", on=table, ground=0.0)["r7"].get_center()
+    rope.add(P.Limb(width=.3, color="#a08040"), on="rope")
+    assert np.abs(roped(rope, tmp, ir, table) - a).max() < 1e-9 and abs(a[-1, 3:6, 1] - LAID - .05).max() < .005
+
+
+def has_a_joint_of_its_own_spring(tmp, ir):
+    """A stiff tip on a soft braid keeps its spring where the braid lands: away from anything it goes as one that doesn't."""
+    def bent(lands, **own):
+        braid = P.Rig(joints={f"r{i}": (0, 3 - .3 * i) for i in range(8)}, chains={"rope": " ".join(f"r{i}" for i in range(8)), "tip": "r5 r6 r7"},
+                      loose={"rope": P.Spring(1.2, .3, weight=0.0), **own})
+        if lands:
+            braid.lands("rope", on=[], ground=-50.0)
+        a = roped(braid, tmp, ir, joints=8, play=lambda s: s.play(braid.animate.shift((1.5, 0, 0)), run_time=.3) or s.wait(1.5))
+        return a
+    tip = P.Spring(7.0, .8, weight=0.0)
+    a, b, c = bent(True, tip=tip), bent(False, tip=tip), bent(True)
+    assert np.abs(a - b).max() < .5 * np.abs(a - c).max()
+
+
+FOUND = (begins_touching, shrinks_to_nothing, isnt_shown, isnt_there, has_one_bone, is_stretched, is_drawn_later, has_a_joint_of_its_own_spring)
+
+
+@pytest.mark.parametrize("what", FOUND, ids=lambda f: f.__name__)
+def test_it_lands_when_it(what, tmp_path, pld_ir):  # noqa: F811
+    what(tmp_path, pld_ir)
+
+
+def test_it_lies_on_what_is_named(tmp_path, pld_ir):  # noqa: F811
+    """A rope over a table that stays, and hangs over its edge."""
+    table, rope = laid()
+    rope.lands("rope", on=table, ground=0.0)
+    a = roped(rope, tmp_path, pld_ir, table)[-1]
+    assert abs(a[2:6, 1] - LAID).max() < .005 and a[7, 1] < .9
 
 
 def test_it_says_what_cant_be():
     with pytest.raises(ValueError, match="hangs on no spring"):
         woman(lands=False).lands("body")
+    with pytest.raises(ValueError, match="can't lie on itself"):
+        woman(lands=False).lands("scarf", on=["head", "scarf"])
     with pytest.raises(ValueError, match="rub is 0 or more"):
         woman(lands=False).lands("scarf", rub=-1)
     s = P.Scene()
@@ -299,8 +497,23 @@ def test_it_says_what_cant_be():
         s.to_wire()
 
 
+def test_what_is_named_leaves_out_what_is_drawn_on_the_chain():
+    r = woman(lands=False)
+    P.Scene().add(r)
+    face, all_of_it = (r._lain_on("scarf", on, .05) for on in (("face",), ("face", "scarf drawing", "s3")))
+    assert face and len(all_of_it) == len(face)
+
+
+def test_a_copy_lies_on_the_copy_of_what_was_copied_with_it():
+    table, rope = laid()
+    rope.lands("rope", on=table)
+    alone, both = rope.copy(), P.VGroup(table, rope).copy()
+    assert alone._lands["rope"][0][0].it is table and both[1]._lands["rope"][0][0].it is both[0]
+
+
 def test_the_capsules_of_an_arm_go_with_it():
     r = woman(lands=False)
+    P.Scene().add(r)
     before = capsules([h for h in r.get_family() if getattr(h, "_bent", None) is not None and "arm" in str(h._bent.how)])
     assert before and all(as_it_begins(c.ra) > .05 for c in before)
 

@@ -97,7 +97,7 @@ def beside(at, angle, long, body: Capsule, side: int, thick=0.0, m=X):
 def at_first(value, instead=None):
     """What a value is as the film begins, `instead` where that isn't known as it is written."""
     try:
-        return as_it_begins(X.lift(value))
+        return as_it_begins(X.lift(value), alone=True)
     except (DiagnosticError, NotImplementedError, ValueError, TypeError):
         return instead
 
@@ -118,7 +118,6 @@ class Lies(NamedTuple):
 def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Lies]:
     """Those of drawn paths, on figures or not. What goes together is one body: a head with its hair. `thick`: how thick what lies there is, in the scene; `small`: with what
     is so much smaller than that that nothing would lie on it, a button or the bow of a pair of glasses."""
-    from .drawn import One
     from .parts import Carried, ImageMobject, edge_of, half_stroke
     from .sheet import lying
 
@@ -126,13 +125,13 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
     for h in paths:
         if getattr(h.node, "points", None) is None or not h._has_own_points() or h._owns_members():
             continue
-        on, joint, top, seen = lying(h), None, h, []
+        if (seen := _shown(h.node)) is None:
+            continue
+        on, joint, top = lying(h), None, h
         limb = on is not None
         while (top := owner_of(top)) is not None:
             limb = limb or isinstance(top, Carried)
-            if isinstance(top, One):
-                seen.append(top)
-            elif joint is None and on is not None and on.sheet is None and isinstance(top, Carried):
+            if joint is None and on is not None and on.sheet is None and isinstance(top, Carried):
                 joint = top._joint
         if on is not None:
             if on.points is None:
@@ -149,11 +148,28 @@ def capsules(paths: Iterable, thick: float = 0.0, small: bool = True) -> list[Li
             lines = [_hull(edge)]
         if not lines:
             continue
-        key = id(by), sheet, None if joint is None else joint.name, tuple(map(id, seen)), limb
-        groups.setdefault(key, (by, sheet, joint, seen, limb, []))[5].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
+        key = id(by), sheet, None if joint is None else joint.name, tuple(seen), limb
+        groups.setdefault(key, (by, sheet, joint, seen.values(), limb, []))[5].append((lines, bool(getattr(h.node, "fill_rule", 0)), _empty(h), half_stroke(h, None)))
     out = [c for g in groups.values() for c in _of_group(*g, thick, small)]
     if len(out) > ALL:
         out = sorted(out, key=lambda c: -at_first(X.maximum(c.ra, c.rb), 0.0))[:ALL]
+    return out
+
+
+def _shown(node) -> dict | None:
+    """What says whether a path is on the scene and seen there, now: each by whose it is, for those that change; None for one that never is. Asked when the film is written, whose plays
+    have by then said when a thing comes and goes."""
+    out: dict = {}
+    while node.type_name != "Scene":
+        seen = fold(node.base("visible"))
+        if node.clips("visible"):
+            out[id(node)] = node.read("visible") > .5
+        elif isinstance(seen, X.Expr):
+            out[id(node)] = seen if seen.type == X.Type.Bool else seen > .5
+        elif seen <= .5:
+            return None
+        if (node := node.parent) is None:
+            return None  # nobody has put it on the scene
     return out
 
 
@@ -168,7 +184,7 @@ def _hull(points: np.ndarray) -> np.ndarray:
     return points[ConvexHull(points).vertices]
 
 
-def _of_group(by, sheet, joint, seen: Sequence, limb: bool, outlines: list, thick: float, small: bool) -> list[Lies]:
+def _of_group(by, sheet, joint, seen: Iterable, limb: bool, outlines: list, thick: float, small: bool) -> list[Lies]:
     node = by.node
     a, b, c, d, x, y = (node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
     size = X.sqrt(abs(a * d - b * c) + 1e-18)
@@ -186,9 +202,7 @@ def _of_group(by, sheet, joint, seen: Sequence, limb: bool, outlines: list, thic
     there = [(a * p + c * q + x, b * p + d * q + y) for p, q in there]
     shows = True
     for one in seen:
-        if isinstance(v := fold(one.node.base("visible")), X.Expr):
-            v = v if v.type == X.Type.Bool else v > .5
-            shows = v if shows is True else shows & v
+        shows = one if shows is True else shows & one
     for k, ((*_, ra), (*_, rb)) in enumerate(ways):
         p, q = there[2 * k:2 * k + 2]
         apart = math.hypot(ways[k][1][0] - ways[k][0][0], ways[k][1][1] - ways[k][0][1]) > .05 * (ra + rb)
