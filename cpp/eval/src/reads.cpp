@@ -64,6 +64,7 @@ void append_node(std::vector<std::uint32_t>& out, std::uint32_t n) {
 }
 
 /// The expressions of a package, by what evaluation computes from them.
+bool uses_rows(const S::Node& n) { return n.kind_as_Copies() || n.kind_as_Lines() || (n.kind_as_Density() && n.kind_as_Density()->cloud()); }
 struct Roots {
   /// (node, property) -> the expressions of its base value and of every clip on it.
   std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> property;
@@ -71,14 +72,14 @@ struct Roots {
   std::unordered_map<std::uint64_t, bool> tracked;
   /// node -> the expressions of its geometry.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
-  /// A Copies or a Lines -> the tables its rows are worked out from.
+  /// A Copies, a Lines or a Cloud -> the tables its rows are worked out from.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> tables;
 
   static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
 
   explicit Roots(const S::Composition& comp) {
     const auto* nodes = comp.nodes();
-    std::optional<Graph> graph;  // of one with copies or lines in space
+    std::optional<Graph> graph;  // of one that uses rows
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
@@ -103,7 +104,7 @@ struct Roots {
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
-      if (n.kind_as_Copies() || n.kind_as_Lines()) {  // its rows
+      if (uses_rows(n)) {
         if (!graph) graph = from_schema(comp.expr());
         RowSources from = row_sources(comp, *graph, i);
         g = std::move(from.outputs), tables[i] = std::move(from.tables);
@@ -926,8 +927,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced && st->source() != S::StepSource::Planned;
-  bool rows = false;  // copies and lines, which come after where the tables of their rows stand, which may be later nodes
-  for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() || comp->nodes()->Get(i)->kind_as_Lines();
+  bool rows = false;  // copies, lines and clouds, which come after where the tables of their rows stand, which may be later nodes
+  for (std::uint32_t i = 0; i < count && !rows; ++i) rows = uses_rows(*comp->nodes()->Get(i));
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   // Copies of 2D nodes: their Copies draws what lies below it, so its Content step follows it all, and its rows.

@@ -215,7 +215,7 @@ TEST(View3dPrepare, TheAirIsSeenWhereASurfaceThereIs) {
       b.view(view), b.density(ball), b.overlay_step({});
       const auto frame = b.finish();
       std::vector<std::byte> bytes(air_bytes(*frame, picture));
-      put_air(*frame, picture, 0, 1, 0, bytes);
+      put_air(*frame, picture, 0, 1, 0, 0, bytes);
       abi::AirHead head;
       abi::AirRow row;
       std::memcpy(&head, bytes.data(), sizeof head), std::memcpy(&row, bytes.data() + sizeof head + sizeof(abi::AirLayer), sizeof row);

@@ -517,6 +517,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::Strength: return kind != schema::NodeKind::Density;
     case schema::PropertyId::ScaleRange: return kind != schema::NodeKind::ColorScale;
     case schema::PropertyId::MotionBlur: return kind != schema::NodeKind::Lines;
+    case schema::PropertyId::Age: return kind != schema::NodeKind::Density || n.kind_as_Density()->kind() != schema::DensityKind::Cloud;
     case schema::PropertyId::WorldChoice:
     case schema::PropertyId::PlaneTurn:
     case schema::PropertyId::Distance: return !n.world() || n.world()->size() == 0;
@@ -606,6 +607,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::BlurSigma) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+      continue;
+    }
+    if (id == P::Age) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): age", " is a Density's that is a Cloud", "");
       continue;
     }
     if (id == P::Strength || id == P::ScaleRange) {

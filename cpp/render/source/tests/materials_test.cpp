@@ -184,7 +184,7 @@ struct MarksOfTables : ILitAtPlace {
     }
 };
 // How much of the light from all round is not hidden; blue where none of it is told.
-struct Open : IPaintedSurface {
+struct AllRound : IPaintedSurface {
     struct Params { float none; };
     static const uint reads = 0u;
     static const uint lamps = 0u;
@@ -540,7 +540,7 @@ TEST_F(Materials, PaintIsToldOfTheLightFromAllRound) {
         const U sky = s.light(0, schema::LightKind::Sky), fill = s.light(0, schema::LightKind::Fill);
         s.base(sky, P::LightColor, constant({.4, .6, 1})), s.base(sky, P::HorizonColor, constant({.7, .8, 1})), s.base(sky, P::GroundColor, constant({.3, .3, .3}));
         s.base(sky, P::Illuminance, constant({1})), s.base(fill, P::Illuminance, constant({.3}));
-        const U shader = s.shader(At::PaintedSurface, "Open", kLook);
+        const U shader = s.shader(At::PaintedSurface, "AllRound", kLook);
         s.shader_value(shader, "none", {0});
         s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = shader;
         if (!over) return;
