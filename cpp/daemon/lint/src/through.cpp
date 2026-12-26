@@ -128,7 +128,12 @@ bool cross_at_all(const Solid& a, const Solid& b) {
 bool stand_apart(const Solid& a, const Solid& b) {
   const Box3 x = a.shape->box().by(a.world), y = b.shape->box().by(b.world);
   const double gap = kApart * std::min(x.across(), y.across());
-  return !x.meets(y, gap) || !near_triangles(a, b, gap, [&](std::uint32_t i, std::uint32_t j) { return distance(a.triangle(i), b.triangle(j)) <= gap; });
+  if (!x.meets(y, gap)) return true;
+  return !near_triangles(a, b, gap, [&](std::uint32_t i, std::uint32_t j) {
+    const auto s = a.triangle(i), t = b.triangle(j);
+    V3 from, to;
+    return distance(s, t) <= gap || cross_line(s, t, from, to);  // the latter through the middle of a large one
+  });
 }
 
 /// The three directions that the squares of some vectors make, any one first.
@@ -305,7 +310,7 @@ class Before {
           if (const auto back = inverse_of(s.world)) all_.push_back({&s, *back, view_->cover(s.shape->box().by(s.world))});
     }
     const View::Seen at = view_->see(place);
-    if (!(at.depth > view_->near_clip) || std::fabs(at.x) > view_->aspect / 2 || std::fabs(at.y) > .5) return false;
+    if (!(at.depth > view_->near_clip) || at.depth > view_->far_clip || std::fabs(at.x) > view_->aspect / 2 || std::fabs(at.y) > .5) return false;
     const V3 way = view_->perspective ? view_->eye - place : view_->back * at.depth;
     const double most = 1 - view_->near_clip / at.depth;
     return std::none_of(all_.begin(), all_.end(), [&](const One& o) {
@@ -433,7 +438,7 @@ class Search {
  public:
   Search(const Solids& solids, const eval::SceneEvaluator& evaluator)
       : solids_(solids), evaluator_(evaluator), frames_(evaluator.duration()),
-        step_(std::max<std::int64_t>(1, evaluator.grid().num() / (30 * std::int64_t(evaluator.grid().den())))),
+        second_(double(evaluator.grid().num()) / double(evaluator.grid().den())), step_(std::max<std::int64_t>(1, std::llround(second_ / 30))),
         count_(std::size_t((frames_ + 2 * step_ - 1) / (2 * step_))) {}
 
   std::vector<Through> run() {
@@ -450,7 +455,7 @@ class Search {
   // two solids are seen to cross.
   std::int64_t frame_of(std::size_t k) const { return std::int64_t(k) * 2 * step_; }
   eval::EvaluatedScene scene_at(std::int64_t frame) const { return evaluator_.evaluate(evaluator_.grid().frame_start(frame)); }
-  static constexpr std::size_t kSecond = 15;  // instants
+  double seconds(std::size_t instants) const { return double(instants) * 2 * double(step_) / second_; }
 
   template <class F>
   static void parallel(std::size_t count, std::size_t share, const F& f) {
@@ -485,11 +490,11 @@ class Search {
 
   /// Whether two solids can move far enough against each other within a second. Some of it may be while they are not deep in
   /// each other, which `when` does not have.
-  static bool moves_enough(const std::vector<Near>& when) {
+  bool moves_enough(const std::vector<Near>& when) const {
     double sum = 0;
     for (std::size_t from = 0, to = 0; to < when.size(); ++to) {
       sum += when[to].moved;
-      while (when[to].k - when[from].k >= kSecond) sum -= when[from++].moved;
+      while (seconds(when[to].k - when[from].k) >= 1) sum -= when[from++].moved;
       if (sum >= kMoves / 3) return true;
     }
     return false;
@@ -629,19 +634,19 @@ class Search {
         std::sort(o.cross.begin(), o.cross.end());
         for (std::size_t i = 0, from = 0; i < o.cross.size(); ++i) {
           if (i && o.cross[i] - o.cross[i - 1] > gap) from = i;
-          if (double(o.cross[i] - o.cross[from]) > kLasts * double(kSecond)) return true;
+          if (seconds(o.cross[i] - o.cross[from]) > kLasts) return true;
         }
         return false;
       });
     };
     // First here and there, which finds those that stay.
-    constexpr std::size_t kApartBy = kSecond / 2;
+    const std::size_t half = std::max<std::size_t>(1, std::size_t(second_ / double(4 * step_)));  // a second
     for (std::uint32_t i = 0; i < open_.size(); ++i)
-      if (const auto& when = open_[i].when; double(when.back().k - when.front().k) > kLasts * double(kSecond))
+      if (const auto& when = open_[i].when; seconds(when.back().k - when.front().k) > kLasts)
         for (std::size_t n = 0, last = 0; n < when.size(); ++n)
-          if (!n || when[n].k >= last + kApartBy) now[last = when[n].k].push_back(i);
+          if (!n || when[n].k >= last + half) now[last = when[n].k].push_back(i);
     each(now, look);
-    sorted(kApartBy + kApartBy / 2);
+    sorted(half + half / 2);
     for (std::uint32_t i = 0; i < open_.size(); ++i) {
       double since = kNews;
       open_[i].cross.clear();
@@ -649,17 +654,14 @@ class Search {
         if (since += n.moved; since >= kNews) rest[n.k].push_back(i), since = 0;
     }
     each(rest, look);
-    sorted(kSecond / 2);
+    sorted(half);
     std::erase_if(open_, [](const Open& o) { return o.cross.empty(); });
   }
 
   // 4. Only those that were apart before.
 
   void leave_out_never_apart() {
-    std::vector<std::vector<std::uint32_t>> at(count_);
-    for (std::uint32_t i = 0; i < open_.size(); ++i)
-      for (std::size_t k = 0; k < open_[i].cross.back(); ++k) at[k].push_back(i);
-    each(at, [&](std::size_t k, Open& o, const Solid& a, const Solid& b) {
+    const auto look = [&](std::size_t k, Open& o, const Solid& a, const Solid& b) {
       {
         const std::lock_guard lock(mutex_);
         if (o.apart < k) return;
@@ -670,7 +672,16 @@ class Search {
         if (crosses(k) || (k % 8 && !crosses(k + 1)) || !stand_apart(a, b)) return;
       const std::lock_guard lock(mutex_);
       o.apart = std::min(o.apart, k);
-    });
+    };
+    constexpr std::size_t kSome = 64;  // instants at once: most were apart from the first
+    for (std::size_t from = 0; from < count_; from += kSome) {
+      std::vector<std::vector<std::uint32_t>> at(count_);
+      bool any = false;
+      for (std::uint32_t i = 0; i < open_.size(); ++i)
+        if (open_[i].apart == std::size_t(-1))
+          for (std::size_t k = from; k < std::min(from + kSome, open_[i].cross.back()); ++k) at[k].push_back(i), any = true;
+      if (any) each(at, look);
+    }
     std::erase_if(open_, [](Open& o) {
       std::erase_if(o.cross, [&](std::size_t k) { return o.apart == std::size_t(-1) || k < o.apart; });
       std::erase_if(o.when, [&](const Near& n) { return n.k < o.apart; });
@@ -757,7 +768,7 @@ class Search {
       for (to = from; to < all.size() && (to == from || all[to].frame - all[to - 1].frame <= step_); ++to) {
         if (all[to].enough) line = std::max(line, all[to].line);
         sum += std::max(all[to].moved, 0.);
-        while (all[to].frame - all[first].frame >= 30 * step_) sum -= std::max(all[first++].moved, 0.);
+        while (double(all[to].frame - all[first].frame) >= second_) sum -= std::max(all[first++].moved, 0.);
         moved = std::max(moved, sum);
       }
       if (to - from >= 2 && moved >= kMoves && line > longest) longest = line, best = all.subspan(from, to - from);
@@ -813,7 +824,9 @@ class Search {
 
   const Solids& solids_;
   const eval::SceneEvaluator& evaluator_;
-  const std::int64_t frames_, step_;
+  const std::int64_t frames_;
+  const double second_;  // frames
+  const std::int64_t step_;
   const std::size_t count_;  // of instants
   std::mutex mutex_;
   std::map<SolidKey, std::tuple<Mat4, std::uint64_t, bool>> lying_;

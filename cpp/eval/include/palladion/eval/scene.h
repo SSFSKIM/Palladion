@@ -590,6 +590,8 @@ class SceneEvaluator {
   EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
   /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
   std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The values of the reads that its expressions took there, the scene's or those of its own time; they live as long as `scene`.
+  std::span<const double> reads_of(std::uint32_t node, const EvaluatedScene& scene) const;
   /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
   /// and nothing that a clip takes once needs itself by way of a node that shows another time (EXPR_READ_CYCLE). A
   /// snapshot refuses the frames that meet either; the build asks for all of them. Free in a package without such a node.

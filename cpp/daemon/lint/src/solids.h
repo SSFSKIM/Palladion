@@ -132,7 +132,7 @@ struct Solid {
   const Shape* shape = nullptr;
   eval::Mat4 world{};
   bool two_sided = false;
-  bool clear = false;  // one sees through it
+  bool clear = false;  // one sees through it, or a Cutter opens it: what is left of it is not worked out here
   std::array<V3, 3> triangle(std::uint32_t t) const {
     const auto own = shape->triangle(t);
     return {point_by(world, own[0]), point_by(world, own[1]), point_by(world, own[2])};
@@ -153,7 +153,7 @@ struct View {
   V3 eye, right{1, 0, 0}, up{0, 1, 0}, back{0, 0, 1};
   bool perspective = true;
   double half = 0.5;  // of a perspective one: its picture's half height at a distance of 1; else in the world
-  double near_clip = 0.01, aspect = 16. / 9;
+  double near_clip = 0.01, far_clip = 1e300, aspect = 16. / 9;
   std::array<double, 2> shift{};
   struct Seen {
     double x, y, depth;
@@ -210,6 +210,8 @@ class Solids {
   double aspect_ = 16. / 9;
   std::vector<std::uint32_t> surfaces_;
   std::vector<std::int32_t> copies_;    // by node: the Copies it is a child's part of, or -1
+  std::vector<char> cut_;               // by node: a Cutter acts on it
+  bool sky_ = false;                    // the camera's far plane is moved out for a sky
   std::vector<std::uint32_t> child_;    // which child
   std::vector<std::shared_ptr<const eval::Program>> formula_;
   std::optional<eval::RowTables> tables_;
@@ -217,6 +219,7 @@ class Solids {
     std::mutex lock;
     std::map<ir::Hash, std::shared_ptr<const Shape>> meshes;
     std::map<std::pair<std::uint32_t, std::vector<double>>, std::shared_ptr<const Shape>> formulas;
+    std::size_t bytes = 0;  // of them, about
     std::map<std::uint32_t, std::pair<std::vector<ir::Hash>, std::shared_ptr<const std::vector<Rows::Row>>>> rows;  // by Copies: the last worked out, and what decided it
   };
   std::unique_ptr<Kept> kept_;

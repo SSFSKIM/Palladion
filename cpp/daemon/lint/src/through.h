@@ -11,7 +11,7 @@
 // - they move against the faces of one of them, not along those of both, as an axle in its bearing does;
 // - they do not end at rest in each other, and do not stay so for more than four seconds: what arrives there, or works
 //   there as gears do, is meant to be there.
-// Not looked at: what one sees through; ground, sea and other sheets that face up everywhere, into which things go; and one
+// Not looked at: what one sees through, or a Cutter opens; ground, sea and other sheets that face up everywhere, into which things go; and one
 // against another of more than a thousand copies, such as blades of grass.
 #pragma once
 #include <cstdint>

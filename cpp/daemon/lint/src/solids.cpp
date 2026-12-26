@@ -86,7 +86,6 @@ const Shape::Tree& Shape::tree() const {
       tree_.order.push_back(i);
     }
     if (tree_.order.empty()) return;
-    tree_.nodes.reserve(tree_.order.size());
     const auto make = [&](const auto& self, std::uint32_t from, std::uint32_t to) -> std::uint32_t {
       const auto at = std::uint32_t(tree_.nodes.size());
       tree_.nodes.emplace_back();
@@ -111,6 +110,7 @@ const Shape::Tree& Shape::tree() const {
       return at;
     };
     make(make, 0, std::uint32_t(tree_.order.size()));
+    tree_.nodes.shrink_to_fit();
   });
   return tree_;
 }
@@ -166,7 +166,7 @@ Solids::Solids(const ir::Container& package, const eval::SceneEvaluator& evaluat
   const eval::PackageResources resources{[&package](std::uint32_t i) { return package.resource(i); }, std::uint32_t(package.resources.size())};
   const eval::Graph graph = eval::package_graph(*package.package(), resources);
   std::string error;
-  copies_.assign(nodes.size(), -1), child_.assign(nodes.size(), 0), formula_.resize(nodes.size());
+  copies_.assign(nodes.size(), -1), cut_.assign(nodes.size(), 0), child_.assign(nodes.size(), 0), formula_.resize(nodes.size());
   std::vector<std::uint32_t> children(nodes.size());  // of a Copies: those that are content, so far
   bool copied = false;
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {  // parents come first
@@ -177,6 +177,9 @@ Solids::Solids(const ir::Container& package, const eval::SceneEvaluator& evaluat
       else copies_[i] = copies_[up], child_[i] = child_[up];
     }
     copied |= n.kind_type() == S::NodeKind::Copies;
+    if (n.cut_by() && n.cut_by()->size()) cut_[i] = 1;
+    if (n.parent() >= 0 && cut_[std::size_t(n.parent())]) cut_[i] = 1;
+    if (const auto* light = n.kind_as_Light()) sky_ |= light->picture() && !light->unseen();
     if (n.kind_type() == S::NodeKind::Camera && camera_ < 0) camera_ = std::int32_t(i);
     const auto* surface = n.kind_as_Surface();
     if (!surface || n.part() != S::Part::Content) continue;
@@ -200,6 +203,7 @@ View Solids::view(const eval::EvaluatedScene& scene) const {
   v.perspective = composition_->nodes()->Get(std::uint32_t(camera_))->kind_as_Camera()->projection() == S::Projection::Perspective;
   v.half = v.perspective ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0] / 2;
   v.near_clip = n[P::NearClip][0];
+  if (!sky_) v.far_clip = n[P::FarClip][0];
   if (const auto* size = composition_->frame_size(); size && size->y() > 0)
     v.shift = {n[P::LensShift][0] / size->y(), n[P::LensShift][1] / size->y()};
   return v;
@@ -214,7 +218,7 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
     }
     const auto& s = *composition_->nodes()->Get(node)->kind_as_Surface()->source_as_ParametricSurface();
     const std::uint32_t nu = s.u_samples(), nv = s.v_samples();
-    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = std::vector<double>(scene.reads.begin(), scene.reads.end()),
+    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = evaluator_->reads_of(node, scene) | std::ranges::to<std::vector>(),
                                                        seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene))](std::uint32_t a, std::uint32_t b) {
       const std::array<double, 2> uv{s.u_min() + (s.u_max() - s.u_min()) * a / std::max(1u, nu - 1), s.v_min() + (s.v_max() - s.v_min()) * b / std::max(1u, nv - 1)};
       std::array<double, 3> out;
@@ -222,7 +226,9 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
       return V3{out[0], out[1], out[2]};
     });
     const std::lock_guard lock(kept_->lock);
-    if (kept_->formulas.size() >= 256) kept_->formulas.clear();
+    // What one of them takes once its triangles are worked out, about; more than half a gigabyte is not kept.
+    const std::size_t bytes = 160 * std::size_t(nu) * nv;
+    if ((kept_->bytes += bytes) > std::size_t(512) << 20) kept_->formulas.clear(), kept_->bytes = bytes;
     return kept_->formulas.emplace(std::move(key), std::move(made)).first->second;
   }
   const eval::NodeGeometry& g = scene.nodes[node].geometry;
@@ -281,7 +287,8 @@ Mat4 Solids::placed(const Rows& at, const Rows::Row& row) const {
 Solids::Rows Solids::rows(std::uint32_t copies, const eval::EvaluatedScene& scene, bool all) const {
   const S::Copies& c = *composition_->nodes()->Get(copies)->kind_as_Copies();
   Rows out;
-  out.copies = &c, out.instant = {evaluator_->time_of(copies, scene), scene.reads};
+  out.copies = &c, out.instant = {evaluator_->time_of(copies, scene), evaluator_->reads_of(copies, scene), {}};
+  if (const auto& along = scene.nodes[copies].along) out.instant.along = *along;
   out.moment = tables_->moment(c.table(), out.instant);
   if (!all) return out;
   std::vector<ir::Hash> key{tables_->rows_key(c.table(), out.instant)};
@@ -321,7 +328,7 @@ Standing Solids::at(const eval::EvaluatedScene& scene, const std::set<SolidKey>*
     auto shape = this->shape(i, scene);
     if (!shape || shape->box().empty()) continue;
     const S::Surface& surface = *composition_->nodes()->Get(i)->kind_as_Surface();
-    Solid solid{{i}, shape.get(), n.world, surface.double_sided(), n.opacity < .999 || shape->clear()};
+    Solid solid{{i}, shape.get(), n.world, surface.double_sided(), cut_[i] || n.opacity < .999 || shape->clear()};
     if (surface.maps())
       for (const S::SurfaceMap* m : *surface.maps()) solid.clear |= m->alpha() || m->kind() == S::SurfaceMapKind::Cut;
     out.shapes.push_back(std::move(shape));
@@ -360,13 +367,15 @@ Standing Solids::at(const eval::EvaluatedScene& scene, const std::set<SolidKey>*
 View::Cover View::cover(const Box3& box) const {
   Cover c;
   int behind = 0;
+  bool farthest = true;
   for (int k = 0; k < 8; ++k) {
     const Seen at = see(box.corner(k));
     c.nearest = std::min(c.nearest, at.depth);
+    farthest &= at.depth > far_clip;
     if (!(at.depth > near_clip)) ++behind;
     else c.x0 = std::min(c.x0, at.x), c.x1 = std::max(c.x1, at.x), c.y0 = std::min(c.y0, at.y), c.y1 = std::max(c.y1, at.y);
   }
-  if (behind == 8) return {};
+  if (behind == 8 || farthest) return {};
   if (behind) c.x0 = c.y0 = -1e300, c.x1 = c.y1 = 1e300;  // it may be anywhere
   c.x0 = std::max(c.x0, -aspect / 2), c.x1 = std::min(c.x1, aspect / 2), c.y0 = std::max(c.y0, -.5), c.y1 = std::min(c.y1, .5);
   return c;

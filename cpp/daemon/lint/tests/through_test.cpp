@@ -115,6 +115,12 @@ TEST(Through, NotWhatStandsInEachOtherFromTheStart) {
   box(p, .3, 3, 2);
   go(p, box(p, 1, .1, 1), 0, 3, 0, 1);
   EXPECT_TRUE(found(p).empty());
+
+  et::Package q;  // in the middle of a large triangle, far from its sides
+  camera(q);
+  q.base(sheet(q, 8, 8), P::Rotation, constant({0, std::sqrt(.5), 0, std::sqrt(.5)}));
+  go(q, box(q, .8, .8, .8), 0, 3, -2, 1);
+  EXPECT_TRUE(found(q).empty());
 }
 
 TEST(Through, NotWhatStaysInEachOtherForSeconds) {
@@ -151,6 +157,30 @@ TEST(Through, NotWhatNobodySees) {
   const std::uint32_t screen = box(p, 6, .1, 6);
   p.base(screen, P::Translation, constant({2, -4, 2}));
   EXPECT_TRUE(found(p).empty());
+}
+
+TEST(Through, NotWhatLiesBeyondWhatTheCameraSees) {
+  for (const bool beyond : {true, false}) {
+    et::Package p;
+    camera(p);
+    p.base(1, P::FarClip, constant({beyond ? 8. : 30.}));
+    box(p, .3, 3, 2);
+    go(p, box(p, 1, .1, 1), -3, 3, 0, 1);
+    EXPECT_EQ(found(p).empty(), beyond);
+  }
+}
+
+TEST(Through, AtAnyRateOfFrames) {
+  for (const std::uint32_t rate : {24000u, 60000u}) {
+    et::Package p;
+    p.pkg->frame_rate = std::make_unique<S::Rational>(rate, 1001);
+    camera(p);
+    box(p, .3, 3, 2);
+    const std::uint32_t plate = box(p, 1, .1, 1), t = p.frames(rate * 3 / 1000);  // three seconds in it
+    p.t().root = p.seq({t});
+    p.tween(plate, P::Translation, t, constant({-.68, 0, 1}), constant({.68, 0, 1}));
+    EXPECT_EQ(found(p).size(), 1u) << rate;
+  }
 }
 
 TEST(Through, OnceForThePartsOfAGroup) {
