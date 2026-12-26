@@ -205,6 +205,10 @@ class GraphBuilder {
   /// `n`, a node of a built graph that this one is made from node by node, but for what is given: of its frame, its context, and
   /// the size of its pictures. All that is added so is of one graph.
   NodeRef again(const Node& n, Params params, std::vector<std::vector<Input>> inputs, std::string place);
+  /// What `add` adds from now on is of a frame whose pictures have this size (Node::extent), until it is told another; zeros:
+  /// of this one's own. For nodes made from another description at a size of its own (InstanceContext::node_frame).
+  void sized(std::array<std::uint32_t, 2> extent) { sized_ = extent; }
+  std::array<std::uint32_t, 2> size() const { return sized_; }
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -227,6 +231,7 @@ class GraphBuilder {
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
   std::uint32_t grafts_ = 0;
+  std::array<std::uint32_t, 2> sized_{};
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

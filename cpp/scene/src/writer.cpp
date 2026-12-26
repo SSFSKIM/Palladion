@@ -265,8 +265,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     }
     footage_moved();
     tier1_opening(sc);
-    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
-    if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
+    if (o_.shaders && !ctx_.light_alone) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
+    if (e_.finish >= 0 && !ctx_.light_alone) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
     gather(0, sc);
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -308,8 +308,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       gather(u, *sc);
       if (k == 0) overlay_first_ = incomplete_.size();
       const std::size_t v = unresolved_.size();
-      overlay_at(k);
-      if (k == 0) {
+      if (ctx_.light_alone) steps_.push_back(std::make_shared<const OverlayStep>());
+      else overlay_at(k);
+      if (k == 0 && !ctx_.light_alone) {
         const auto kept = std::pair(camera_steps_, origin_);
         plane_eyes(), world_ = world_layers(*sc), plane_layers(*sc);
         if (planes_.empty()) std::tie(camera_steps_, origin_) = kept;
@@ -3576,7 +3577,7 @@ void Writer::tier1_opening(const Scene& s0) {
     }
     if (!draws.empty()) runs3_.push_back({.draws = std::move(draws)});
   }
-  for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
+  for (std::size_t k = 0; k < o_.card_roots.size() && !ctx_.light_alone; ++k) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(s0, k)) {
@@ -3584,9 +3585,9 @@ void Writer::tier1_opening(const Scene& s0) {
       t.cards.push_back(std::move(*c));
     }
   }
-  for (const std::uint32_t i : o_.densities)
+  for (const std::uint32_t i : ctx_.light_alone ? std::span<const std::uint32_t>() : std::span<const std::uint32_t>(o_.densities))
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
-  if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light);
+  if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light, ctx_.dark_lamps);
   light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
 }
 
@@ -3762,6 +3763,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      t.lamps.back().entity = p.entity;
       if (p.stands_in >= 0 && p.casts_shadows)
         for (std::uint32_t k = 0; k < drawn_.size(); ++k)
           if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);

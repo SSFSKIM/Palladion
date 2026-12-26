@@ -247,6 +247,25 @@ float AroundTimes::loose(std::size_t stretch, std::int64_t frame, std::uint32_t 
   return float(std::clamp(double(near) * per_frame_ / rules_.loose, 0.0, 1.0));
 }
 
+namespace {
+/// A draw as rays and shadows meet it, whatever it looks like: another colour is no other key.
+Draw3 as_met(const Draw3& seen) {
+  Draw3 w = seen;
+  const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+  w.material = {};
+  w.material.base_color[3] = alpha;
+  w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
+  // Of its images those that let light through, as Varies::changes_of takes them for its shape.
+  std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
+  if (w.copied && w.copied->looks) {
+    auto alike = std::make_shared<Copied>(*w.copied);
+    alike->looks = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
+    w.copied = std::move(alike);
+  }
+  return w;
+}
+}  // namespace
+
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still) {
   DescriptionBuilder b;
   View v;
@@ -259,22 +278,80 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   b.cutters(d.scene3->cutters);
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
     if (!still[i]) return;
-    Draw3 w = seen;
-    const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
-    w.material = {};
-    w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
-    // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
-    std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
-    if (w.copied && w.copied->looks) {
-      auto alike = std::make_shared<Copied>(*w.copied);
-      alike->looks = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
-      w.copied = std::move(alike);
-    }
+    Draw3 w = as_met(seen);
     w.entity = 0;
     b.draw3(std::move(w));
   });
   return b.finish();
+}
+
+std::shared_ptr<const FrameDescription> for_light(const FrameDescription& d) {
+  const Scene3& from = *d.scene3;
+  DescriptionBuilder b;
+  View v;
+  v.frame_size = d.view->frame_size, v.middle = d.view->middle;
+  v.steps = d.view->steps;
+  for (CameraStep& c : v.steps) c.aperture = c.focus = 0;
+  b.view(std::move(v));
+  b.origin(from.origin);
+  b.cutters(from.cutters);
+  constexpr std::uint32_t kGone = ~0u;
+  std::vector<std::uint32_t> now(from.draw_count, kGone), was;
+  for (const Scene3::Placed& p : from.runs) {
+    bool any = false;
+    for (std::uint32_t k = 0; k < p.run->draws.size(); ++k) {
+      const Draw3& seen = p.run->draws[k];
+      if (seen.domain != S::RadiometricDomain::SceneReferred || shows_sky(seen)) continue;
+      now[p.first + k] = std::uint32_t(was.size()), was.push_back(p.first + k);
+      b.draw3(as_met(seen)), any = true;
+    }
+    if (any) b.close_run();
+  }
+  std::vector<std::uint32_t> lamps;
+  for (std::uint32_t k = 0; k < from.lamps.size(); ++k) {
+    if (!from.lamps[k].casts_shadows) continue;
+    lamps.push_back(k);
+    Lamp l = from.lamps[k];
+    for (LampValue& v : l.value.values) v.color = {1, 1, 1}, v.strength = v.specular = v.diffuse = 1;
+    l.named = 0;
+    std::vector<std::uint32_t> in;
+    for (const std::uint32_t at : l.stands_in)
+      if (now[at] != kGone) in.push_back(now[at]);
+    l.stands_in = std::move(in);
+    b.lamp(std::move(l));
+  }
+  if (!from.lamps_of.empty()) {
+    const std::uint64_t all = ir::all_lamps(lamps.size());
+    std::vector<ir::DrawLamps> rows;
+    std::vector<std::uint16_t> of;
+    for (const std::uint32_t at : was) {
+      const ir::DrawLamps had = from.lamps_at(at);
+      ir::DrawLamps r;
+      for (std::size_t k = 0; k < std::min(lamps.size(), ir::kMostLampBits); ++k)
+        r.lights |= (had.lights >> lamps[k] & 1) << k, r.casts |= (had.casts >> lamps[k] & 1) << k;
+      if (r == ir::DrawLamps{all, all}) {
+        of.push_back(0);
+        continue;
+      }
+      const auto row = std::ranges::find(rows, r);
+      of.push_back(std::uint16_t(row - rows.begin() + 1));
+      if (row == rows.end()) rows.push_back(r);
+    }
+    if (rows.empty()) of.clear();
+    b.draw_lamps(std::move(rows), std::move(of));
+  }
+  auto out = std::make_shared<FrameDescription>(*b.finish());
+  if (d.around && !was.empty()) {
+    auto a = std::make_shared<Around>(*d.around);
+    a->still.clear();
+    for (const std::uint32_t at : was) a->still.push_back(d.around->still[at]);
+    std::erase_if(a->moving, [&](const Around::Box& x) { return now[x.draw] == kGone; });
+    for (Around::Box& x : a->moving) x.draw = now[x.draw];
+    a->hash = around_hash(*a);
+    out->digest = digest_with(out->digest, *a);
+    out->around = std::move(a);
+  }
+  return out;
 }
 
 const AroundTimes& AroundCache::times(const OpenedScene::Impl& o) const {

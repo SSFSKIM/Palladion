@@ -114,6 +114,9 @@ struct KeyScene {
 /// (view3d's usual_margin, 48 lines of 1080), and a camera that turns brings one in.
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription&, std::span<const std::uint8_t> still);
 inline constexpr double kRim = 1 + 2 * 48. / 1080;
+/// Of a frame's description what its light is found from (light_scene.h): its scene-referred surfaces, without what they look
+/// like, and the lamps that throw shadows, each white and of strength 1; and its Around.
+std::shared_ptr<const FrameDescription> for_light(const FrameDescription&);
 
 /// What an opened scene keeps of it: the times, found when first asked for, and the last key scenes made.
 class AroundCache {

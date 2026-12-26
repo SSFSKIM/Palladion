@@ -836,6 +836,7 @@ struct Lamp {
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
   std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0
+  std::uint32_t entity = 0;  // in no hash, as a draw's
 };
 
 /// A Directional lamp that holds still.
@@ -1217,6 +1218,8 @@ class DescriptionBuilder {
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
+  /// Ends the run that draw3() is writing.
+  void close_run();
   void cutters(std::vector<Cutter> c);
   /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
   void origin(const Vec3d& at);
@@ -1246,7 +1249,6 @@ class DescriptionBuilder {
 
  private:
   std::shared_ptr<View> view_;
-  void close_run();
   std::shared_ptr<Scene3> scene3_ = std::make_shared<Scene3>();
   BlockArray<Draw3> run3_;  // the run being written
   Vec3d origin_{};

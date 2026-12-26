@@ -242,7 +242,8 @@ class Varies {
     bool always = false;
     std::vector<Change> at;  // in no order
   };
-  std::vector<Changes> changes_of(std::span<const std::uint32_t> nodes) const;
+  /// `also`: of these properties' own values too.
+  std::vector<Changes> changes_of(std::span<const std::uint32_t> nodes, std::span<const S::PropertyId> also = {}) const;
   /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
   /// run again at an instant in any scene, they place the node there.
   std::vector<std::uint32_t> placing(std::uint32_t node) const;

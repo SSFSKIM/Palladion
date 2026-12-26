@@ -10,6 +10,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 #include "palladion/scene/light_keys.h"
+#include "palladion/scene/light_scene.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -200,6 +201,68 @@ TEST(SceneLightKeys, AnotherColourIsARest) {
   const auto o = s.open(100);
   ASSERT_TRUE(o);
   EXPECT_EQ(LightKeys::of_scene(*o).coarsest(), (std::vector<std::int64_t>{0}));
+}
+
+// What is kept of a lamp is how much of it arrives: neither its colour nor its strength, nor what the things look like, is in
+// a key, and a lamp that comes on within a key's reach is asked about before it does.
+TEST(SceneLightScene, ALampIsInItWhereAFrameNearbyMayBeInItsLight) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1), lamp = s.light(), bare = s.light();
+  s.slide(n, 0, 200, {-3, 0, 1}, {3, 0, 1});
+  s.base(lamp, P::Illuminance, constant({0}));
+  s.tween(lamp, P::Illuminance, s.span(100, 20), constant({0}), constant({9}));
+  s.base(bare, P::Illuminance, constant({0}));
+  const auto o = s.open(200);
+  ASSERT_TRUE(o);
+  LightScenes scenes(o, {1});
+  const auto lamps = [&](std::int64_t f) {
+    const auto at = scenes.at(f);
+    EXPECT_TRUE(at) << f;
+    return at ? at->seen->scene3->lamps.size() : 0;
+  };
+  for (const auto& [frame, many] : {std::pair{0, 0u}, {80, 0u}, {84, 1u}, {96, 1u}, {110, 1u}, {120, 1u}, {190, 1u}}) EXPECT_EQ(lamps(frame), many) << frame;
+  const auto &dark = scenes.at(96)->seen->scene3->lamps[0], &lit = scenes.at(190)->seen->scene3->lamps[0];
+  EXPECT_TRUE(ir::same_light(dark.value.values[0], lit.value.values[0]));
+  EXPECT_EQ(dark.entity, lit.entity);
+  EXPECT_NE(dark.entity, 0u);
+}
+
+TEST(SceneLightScene, ItHoldsWhatRaysMeetAndNothingElse) {
+  Room s;
+  s.slide(s.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  s.tween(s.floor, P::BaseColor, s.span(20, 60), constant({1, 0, 0}), constant({0, 0, 1}));
+  s.tween(s.light(), P::Illuminance, s.span(20, 60), constant({1}), constant({9}));
+  Room plain;
+  plain.slide(plain.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  plain.light();
+  const auto o = s.open(100), p = plain.open(100);
+  ASSERT_TRUE(o && p);
+  LightScenes a(o, {1}), b(p, {1});
+  Worker w(o);
+  for (const std::int64_t f : {0, 48, 90}) {
+    const auto x = a.at(f), y = b.at(f);
+    ASSERT_TRUE(x && y) << f;
+    EXPECT_EQ(x->seen->digest, y->seen->digest) << f;
+    EXPECT_EQ(x->seen->scene3->hash, y->seen->scene3->hash) << f;
+    ir::Diagnostics d;
+    const auto frame = w.describe(f, {1}, d);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(x->seen->scene3->draw_count, frame->scene3->draw_count);
+    EXPECT_EQ(x->seen->around->hash, frame->around->hash) << f;
+    EXPECT_EQ(x->seen->scene3->draw(1).entity, frame->scene3->draw(1).entity);
+    EXPECT_EQ(a.at(f), x) << "described once";
+  }
+  EXPECT_EQ(a.made(), 3u);
+}
+
+TEST(SceneLightScene, ItIsOfTheMiddleOfAnOpenShutter) {
+  Room s;
+  s.slide(s.thing(-3, 0, 1), 0, 100, {-3, 0, 1}, {3, 0, 1});
+  const auto o = s.open(100);
+  ASSERT_TRUE(o);
+  const LightScenes open(o, {8, 180}), sharp(o, {1});
+  const auto x = [&](const LightScenes& of, std::int64_t f) { return of.at(f)->seen->scene3->draw(1).model.at(0).at[0]; };
+  EXPECT_NEAR(x(open, 40), x(sharp, 40) + .25 * (x(sharp, 41) - x(sharp, 40)), 1e-9);
 }
 
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
