@@ -141,7 +141,7 @@ TEST(ShadowsGpu, OfALampUnderTheHorizonWhatIsAboveItIsAsked) {
       const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return std::abs(at[1] + v[1] * (wall.at[0] - at[0]) / v[0] - wall.at[1]) < wall.half[1] ? 0. : 1.; }); }, j);
       std::printf("[shadows] %s wall, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wall.at[1] == 0 ? "a whole" : "half a", j, o.mean, o.worst, o.pixels, o.half);
       EXPECT_LT(o.mean, .01);
-      EXPECT_LT(o.worst, .25);
+      EXPECT_LT(o.worst, view3d::many_lamps(*d->scene3) ? .4 : .25);  // a lamp of many that gives little has few rays
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

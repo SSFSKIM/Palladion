@@ -332,7 +332,7 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots))};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output());
   } else {
@@ -352,7 +352,7 @@ void record(RecordContext& c, bool own) {
     const auto& of = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + find(round(view3d::AroundLightPart))].slot].texture;
     to.round_size = of.width | of.height << 16;
   }
-  if (!n.inputs[Shares].empty() && n.inputs[Shares][0].form == view3d::kManySharesForm) {
+  if (const SlotRef tables = SlotRef::input(Shares, 0, view3d::ManyTables); find(tables) < c.tmpl.uses.size()) {
     const auto of = [](U part) { return SlotRef::input(Shares, 0, part); };
     const view3d::ManyPlaces t = view3d::ManyPlaces::of(c.width, c.height);
     to.many = {address(of(view3d::ManyTables)), address(of(view3d::ManyRest)), handle(of(view3d::ManyLight)), U(bytes_of(find(of(view3d::ManyRest))) / 8), U(t.blocks), U(t.alone),
