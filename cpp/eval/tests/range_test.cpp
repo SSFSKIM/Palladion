@@ -1547,6 +1547,28 @@ TEST(RangeExprPath, ATrimOrDashKeepsTheFootprintButCannotFreezeMovingPointsForAB
   }
 }
 
+TEST(RangeExprPath, AStrokeReachesByTheWidestOfItsWidths) {
+  using V = S::PathVerb;
+  Package s;
+  const auto source = tracker(s), sweep = s.frames(4);
+  s.t().root = sweep;
+  s.tween(source, P::Value, sweep, constant({2, 0}), constant({6, 0}));
+  const E x = read(s, source, C::Property, 0, P::Value), zero = s.b.constant(0);
+  const auto verbs = verbs_with_widths({V::MoveTo, V::LineTo}, {1, 4});
+  const auto each = s.expr_path(0, verbs, {zero, zero, x, zero}), sum = s.linear_path(0, verbs, {{linear_data(2, {0, 1}), {x, zero}}});
+  for (const auto n : {each, sum}) s.base(n, P::StrokeWidth, constant({0.25}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  for (const auto n : {each, sum}) {
+    ir::Diagnostics d;
+    const auto fp = t.r->footprint(n, 0, 4 * s.frame, d);
+    ASSERT_TRUE(fp && !fp->empty()) << messages(d);
+    EXPECT_GE(fp->front().max[0], 6.5);
+    EXPECT_GE(fp->front().max[1], 0.5);
+    EXPECT_LT(fp->front().max[1], 0.51);
+  }
+}
+
 TEST(RangeExprPath, AWorldReadInThePointsSeesTrialsAndInvalidatesCachedFootprintsOnPlacement) {
   using V = S::PathVerb;
   Package s;

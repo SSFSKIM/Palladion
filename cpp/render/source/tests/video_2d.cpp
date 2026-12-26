@@ -27,6 +27,8 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/finish.h"
+#include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
@@ -98,9 +100,10 @@ U shutter_steps() {
 }
 
 loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const ir::Hash& build, const std::string& overlay,
-                        bool passes) {
+                        bool passes, bool finish) {
   source::Parts parts;
   parts.overlay = overlay;
+  if (finish) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
   if (const char* layers = std::getenv("PLD_LAYERS")) parts.layers = number(layers) != 0;  // 0: everything drawn in every frame
   return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
@@ -119,7 +122,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
-  const loop::EngineJob base = prepare(device, format, build, overlay, passes);
+  const loop::EngineJob base = prepare(device, format, build, overlay, passes, scene->may_finish());
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;
@@ -238,7 +241,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 #ifdef PLD_LOOP_ENCODER
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
-  const loop::EngineJob base = prepare(device, format, build, overlay, false);
+  const loop::EngineJob base = prepare(device, format, build, overlay, false, scene->may_finish());
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;

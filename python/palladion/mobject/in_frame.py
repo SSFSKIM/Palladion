@@ -180,6 +180,9 @@ def sides(root: Node) -> list[Node]:
         else:
             held[id(c)] = inner is not None
     _morphs(trees, top_of, held)
+    for c in root.children:
+        if c.type_name == "Mark":  # a place beside another (`timeline/named_order.py`)
+            held[id(c)] = held[id(c.__dict__[_WITH][0][0][0])]
     out = [c for c in root.children if held[id(c)]]
     _places(root, trees, top_of, held)
     return out
@@ -187,7 +190,8 @@ def sides(root: Node) -> list[Node]:
 
 def _never_drawn(n: Node) -> bool:
     """Whether `n` is there only for the build to read (a `Transform`'s target)."""
-    return n.base("visible") == 0 and not n.clips("visible")
+    shows = n.base("visible")
+    return isinstance(shows, (int, float)) and shows == 0 and not n.clips("visible")
 
 
 def _morphs(trees: dict, top_of: dict, held: dict) -> None:

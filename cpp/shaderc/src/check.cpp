@@ -103,8 +103,9 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   if (k % 3 == 0) flat = {0, 0, k % 2 ? -1.0f : 1.0f};
   const V x = times(across(unit(), flat), step), y = times(across(unit(), flat), step), bent = k % 3 == 1 ? made_unit(plus(flat, times(unit(), 0.2f))) : flat;
   const V eye = k % 7 == 6 ? made_unit(plus(across(unit(), flat), times(flat, 1e-3f))) : made_unit(plus(flat, times(unit(), 0.9f)));
-  const V own = k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0};
-  put3(k ? V{side() * size, side() * size, side() * size} : V{0, 0, 0}), put3(x), put3(y);
+  const V near = {1e-3f, 2e-3f, 1e-3f};  // not 0 itself: normalize(at.position) is a planet's, and none has a surface at its middle
+  const V own = k ? V{side() * size, side() * size, side() * size} : near;
+  put3(k ? V{side() * size, side() * size, side() * size} : near), put3(x), put3(y);
   put3(own), put3(x), put3(y);
   const float turn = k % 3 == 1 ? 0.05f : 0;
   put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
@@ -125,15 +126,49 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
     put3(made_unit(across(unit(), bent)));
     put({k % 4 == 1 ? 1.0f : -1.0f});
   }
+  at = kPointBase;
+  put({k ? r.unit() : 0, k ? r.unit() : 0, k ? r.unit() : 0});
+  put({k ? 0.01f + 20 * r.unit() : 1});
+  p.words[kPointOne] = 1;
   p.where = "at (" + shown(own[0]) + ", " + shown(own[1]) + ", " + shown(own[2]) + ") of a surface's own space";
   if (reads & 1) p.where += ", (u, v) (" + shown(real(p.words[kPointUv])) + ", " + shown(real(p.words[kPointUv + 1])) + ")";
   return p;
+}
+/// What arrives at point `k`: nothing, all of everything, a sun alone, lamps from before and behind, and all between, with slopes
+/// from none to a shadow's edge in one pixel.
+std::array<std::uint32_t, kArrivingWords> arriving(std::uint32_t k, std::uint32_t lamps) {
+  Random r{hashed(k, 5, 11)};
+  std::array<std::uint32_t, kArrivingWords> words{};
+  std::uint32_t at = 0;
+  const auto put = [&](float v) { words[at++] = bits(v); };
+  const std::uint32_t kind = k % 5;  // 0: dark, 1: full light, else between
+  const auto slopes = [&] { for (int s = 0; s < 2; ++s) put(kind < 2 || k % 3 == 0 ? 0 : (2 * r.unit() - 1) * (k % 3 == 1 ? 0.02f : 1.0f)); };
+  const auto light = [&] {
+    const float scale = kind == 0 ? 0 : kind == 1 ? 1 : r.below(4) ? 1000 * r.unit() : 40000;
+    for (int c = 0; c < 3; ++c) put(scale * (kind == 1 ? 1 : 0.2f + 0.8f * r.unit()));
+  };
+  for (std::uint32_t l = 0; l < kMostLamps; ++l) {
+    if (l >= lamps) {
+      at += kLampWords;
+      continue;
+    }
+    put(kind == 0 ? 0 : kind == 1 ? 1 : r.unit()), slopes();
+    put(kind == 1 ? 1 : 2 * r.unit() - 1), slopes();
+    light();
+    const float z = 2 * r.unit() - 1, a = 6.2831853f * r.unit(), s = std::sqrt(1 - z * z);
+    put(s * std::cos(a)), put(s * std::sin(a)), put(z);
+  }
+  put(kind == 0 ? 0 : kind == 1 ? 1 : 2 * r.unit()), slopes();
+  put(kind == 0 ? 0 : kind == 1 ? 1 : r.unit()), slopes();
+  light(), light(), light(), light();
+  put(kind == 0 ? 0 : kind == 1 ? 1 : 40 * r.unit() * r.unit()), slopes();
+  return words;
 }
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
 
 class Shader {
  public:
-  explicit Shader(const wire::CheckT& q) : q_(q), block_(block_of(q.fields, !q.passes.empty(), q.point == kMaterial)) {
+  explicit Shader(const wire::CheckT& q) : q_(q), block_(block_of(q.fields, !q.passes.empty(), q.point)) {
     std::vector<std::uint32_t> words(q.examined.size() / 4);
     std::memcpy(words.data(), q.examined.data(), words.size() * 4);
     Fault why;
@@ -218,11 +253,12 @@ class Shader {
   }
   std::uint64_t spent() const { return spent_; }
 
-  /// Its steps are with those of the textures it had made. `x` of a material: which point.
+  /// Its steps are with those of the textures it had made. `x` of what is on a surface: which point.
   Outcome at(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::uint32_t x, std::uint32_t y, std::uint32_t colour) {
     std::vector<std::uint32_t> push(block_.leaves());
-    if (block_.material) {
+    if (block_.surface) {
       std::ranges::copy(surface_point(x, q_.reads).words, push.begin());
+      if (block_.painted) std::ranges::copy(arriving(x, q_.lamps), push.begin() + kPointWords);
       x = y = 0;
     } else {
       push[2] = q_.width;  // the region: the whole
@@ -408,7 +444,7 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    if (q_.point == kMaterial)
+    if (on_surface(q_.point))
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
     // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
@@ -511,8 +547,8 @@ class Check {
       if (each > Work::kAdvised) {
         char took[16];
         std::snprintf(took, sizeof took, "%.2g", each);
-        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, which " +
-                     (each > Work::kMost ? "no GPU draws in a time worth waiting for" : "is up to a second a frame on an M2 Pro and a sixth of one on an L4") + "; fewer passes, or smaller ones, take less"},
+        say({{}, "takes up to " + std::string(took) + " operations for each pixel of a 1920 x 1080 frame in its " + std::to_string(all->each.size()) + " passes, " +
+                     (each > Work::kMost ? "which no GPU draws in a time worth waiting for" : "with each loop at its limit. What a frame takes is not known from that: it goes by how far the loops do run, often a small part") + "; fewer passes, or smaller ones, take less"},
             with.empty() ? "" : "with " + with, each > Work::kMost);
         if (each > Work::kMost) return false;
       }
@@ -545,7 +581,7 @@ class Check {
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
-    const std::string where = q_.point == kMaterial ? surface_point(p[0], q_.reads).where + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = on_surface(q_.point) ? surface_point(p[0], q_.reads).where + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect());
   }

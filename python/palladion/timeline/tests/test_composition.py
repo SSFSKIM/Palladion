@@ -4,6 +4,7 @@ says them (`wiremodel.py`; spans from `pld-ir` where the solve decides them)."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion import mobject as M
@@ -48,15 +49,15 @@ def group_values(pld_ir, g, x, frames: int) -> list:
 
 
 @pytest.mark.parametrize("lag", [0, .5, .999999])
-def test_a_lagged_group_does_not_hide_overlapping_property_writers(lag) -> None:
-    from palladion.ir.diagnostics import DiagnosticError
-
-    x = subject("x")
-    with pytest.raises(DiagnosticError, match="PROPERTY_CONFLICT.*opacity.*Write.*Succession"):
-        s = TL.Scene(fps=30)
-        s.add(x)
-        s.timeline = TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=lag)
-        s.to_wire()
+def test_a_lagged_groups_later_member_takes_the_property_over_from_where_it_is(pld_ir, lag) -> None:
+    """The second goes to 21 from what the first has made of it on its first frame, but for one that starts with the
+    first: that has the property all along."""
+    x, start = subject("x"), round(30 * lag)
+    got = group_values(pld_ir, TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=lag), x, 30 + start)
+    assert got[:start] == pytest.approx([10 + k / 30 for k in range(start)])
+    assert got[start] == pytest.approx(10 + start / 30 if start else 20.)
+    steps = np.diff(got[start:start + 30])
+    assert steps == pytest.approx([steps[0]] * 29, abs=2e-3) and got[-1] == pytest.approx(21.)
 
 
 def test_touching_member_windows_hand_off_on_the_boundary(pld_ir) -> None:

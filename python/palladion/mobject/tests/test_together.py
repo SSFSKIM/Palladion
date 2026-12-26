@@ -50,7 +50,9 @@ EDITS = {"shift": lambda g: g.shift(P.UP + P.RIGHT), "scale": lambda g: g.scale(
          "scale_to_fit_height": lambda g: g.scale_to_fit_height(3.), "match_height": lambda g: g.match_height(P.Square(3.)),
          "match_width": lambda g: g.match_width(P.Square(3.)), "set_y": lambda g: g.set_y(2.),
          "stretch_to_fit_width": lambda g: g.stretch_to_fit_width(1.), "stretch_to_fit_height": lambda g: g.stretch_to_fit_height(3.),
-         "align_to": lambda g: g.align_to(P.Square(3.), P.UL)}
+         "align_to": lambda g: g.align_to(P.Square(3.), P.UL), "replace": lambda g: g.replace(P.Rectangle(width=3, height=5).shift(P.UL)),
+         "replace, stretched": lambda g: g.replace(P.Rectangle(width=3, height=5).shift(P.UL), stretch=True),
+         "surround": lambda g: g.surround(P.Rectangle(width=3, height=5).shift(P.UL))}
 
 
 @pytest.mark.parametrize("edit", EDITS)
@@ -388,7 +390,7 @@ def test_what_a_drawn_shape_depends_on_is_worked_out_once(monkeypatch, shape):
 
     quick = wire()
     parts = sum(m.node is not None for m in BETWEEN[shape](P.Square(), P.Dot()).get_family())
-    assert not tried and 0 < len(asked) <= 2 * parts  # by the script's state and by the compile
+    assert not tried and 0 < len(asked) <= 3 * parts  # by the script's state, again once a play has sized it, and by the compile
     monkeypatch.setattr(mapped, "_joined", lambda *_: None)
     assert wire() == quick and tried
 

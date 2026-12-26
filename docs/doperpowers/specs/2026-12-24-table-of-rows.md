@@ -59,8 +59,8 @@ table Table {
   columns:[Column] (id: 2);
   samples:[TableSamples] (id: 3); // with a Sampled column, one at least
   sample_step:long (id: 4);      // flicks from one sample to the next, over 0
-  sample_time:ExprRef (id: 5);   // seconds along the samples, the first at 0; absent: the scene's time
 }
+// PropertyId SampleTime: of a Table, as of a SampledField, the seconds along its samples, the first at 0
 
 /// What a Column leaf reads. An entry of Composition.column_reads, which the leaf names by its index.
 table ColumnRead {
@@ -87,11 +87,11 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 | Light | of width 4 by its alpha: the mix of the colours times their alphas, over the mix of the alphas; where that is 0, x's colour |
 | Whole | x |
 
-**`sample_time` (new;** from the 51st the property `SampleTime` of the table's node in its place, as a [sampled field](2026-12-24-sampled-field.md) has it, so that it is animated like any quantity: one commit by `C3` once `c5/copies` and `c12/n6-field` are on one line**)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
+**Where a table stands along its samples** is the property `SampleTime` of its node (from the 52nd; an expression `sample_time` in the record before that), as a [sampled field](2026-12-24-sampled-field.md) has it, so it is animated like any quantity, `birds.animate.set(time=3)`. It plays a simulation slower, backwards, or holds it, without touching its bytes. What a script leaves out is the scene's time up to the last sample, so a film in which the simulation is over stands still. A simulation at 24 a second in a film of 60 needs only its `sample_step`. Copies inside a node with time of its own have the rows as they stand at that time.
 
 **With a `rate`** the mix is the cubic Hermite through x and y with the slopes x' h and y' h, h the seconds from one sample to the next, as a baked spring has it: mixed linearly, a ball simulated at 24 a second goes in straight pieces in a film of 60, and slow motion shows every corner. A Turn's slope is (w, 0) q / 2 with w about the axes that the turn is given in; y and its slope take the sign that the linear mix would give them, and the result is divided by its length. A row that is not in k + 1 keeps its value. A rate is a column like any other, so a formula can read it: colour by speed.
 
-**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, through nodes too: a formula may read a node's property and that node the table, so columns stand in the read graph beside the nodes. This also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is expected as a fourth ColumnSource, so nobody should build it beside the table.
+**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, through nodes too: a formula may read a node's property and that node the table, so columns stand in the read graph beside the nodes. This also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is the fourth ColumnSource, `Made` ([data made from data](2026-12-25-data-from-data.md)), so nobody should build it beside the table.
 
 **Reading another row (new).** An edge of a network reads the places of the two nodes it joins, a bar the one before it, and a label or a camera follows one copy. All are the one leaf with `a`. A script's `field[1042]` is turned into its row when the package is written.
 

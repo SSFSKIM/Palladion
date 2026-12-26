@@ -293,7 +293,7 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     read = member_frame(node, captured, "`.animate`", v._real, call=_baked_call(v))
     if (arc := _arc_of(v)) is not None and not m.plane:
         _refuse_arc(v, "a turn in space")
-    if arc is not None and (arcs := _arc_short(node, m.A, _local(m, read), arc, r_of, chain)) is not None:
+    if arc is not None and (arcs := _arc_short(node, m.A, m.b, _local(m, read), arc, r_of, chain)) is not None:
         at, (short, own, above) = _arc_at(m.A, m.b, arc, r_of), arcs
     elif m.steps is not None:
         at, short, own, above = _steps_at(m, r_of), [], (), ()
@@ -758,9 +758,9 @@ def _arc_at(A, b, arc: float, r_of):
     return at
 
 
-def _arc_short(node, A, b, arc: float, r_of, chain) -> tuple | None:
+def _arc_short(node, A, scene_b, b, arc: float, r_of, chain) -> tuple | None:
     """`_arc_at` where the map's plane part is a similarity `k e^(i phi)` (a move, a turn, an even scale), `b` where the
-    node is drawn: in complex numbers that is `m p + n`, with `m = 1 + (a - 1) w (1 - e^(i a arc))` and
+    node is drawn (`scene_b` in the scene): in complex numbers that is `m p + n`, with `m = 1 + (a - 1) w (1 - e^(i a arc))` and
     `n = b w (1 - e^(i a arc))`: a similarity at every instant, the node's translation mapped by it, its angle turned by
     `arg m` and its scale times `|m|` in the plane. None where nothing moves in the plane."""
     from palladion import expr as X
@@ -777,7 +777,7 @@ def _arc_short(node, A, b, arc: float, r_of, chain) -> tuple | None:
     hr = add(0.5 * b[0] if _nonzero(b[0]) else 0.0, -0.5 * q * b[1] if _nonzero(b[1]) and q else 0.0)  # b w
     hi = add(0.5 * b[1] if _nonzero(b[1]) else 0.0, 0.5 * q * b[0] if _nonzero(b[0]) and q else 0.0)
     moves = abs(ar - 1.0) > _TOL or abs(ai) > _TOL
-    if not moves and not (_nonzero(b[0]) or _nonzero(b[1])):
+    if not moves and not (_nonzero(scene_b[0]) or _nonzero(scene_b[1])):
         return None  # nothing moves in the plane: the straight path's changes (depth, if any)
 
     def chord(p):
@@ -811,7 +811,7 @@ def _arc_short(node, A, b, arc: float, r_of, chain) -> tuple | None:
 
         out.append(Change(node, "angle", angle, from_scene=True, chain=chain))
         out.append(Change(node, "scale", scale, chain=chain, deepens=True))
-    return out, *(((TILTED, DEEP), (TILTED, UNEVEN, LEANED)) if moves else (None, None))
+    return out, (TILTED, DEEP) if moves else (), (TILTED, UNEVEN, LEANED)  # a move too: how far it goes aside is a turn in the scene
 
 
 def _translation_lines(d, b, r_of):

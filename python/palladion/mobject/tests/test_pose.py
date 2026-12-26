@@ -688,6 +688,24 @@ def test_what_a_line_sheared_since_goes_back(film, edit, line):
         np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 1), atol=1e-4, err_msg=key)
 
 
+@pytest.mark.parametrize("held", ["held by what a play turned", "turned", "turned in space"])
+def test_what_an_edit_leaves_leaned_or_turned_goes_back(film, held):
+    """Its turn and its lean too, which no clip says before the edit is written at length."""
+    b, scene = square("b"), P.Scene(fps=10)
+    layer = P.Layer(b)
+    scene.add(layer)
+    home = b.placement
+    scene.wait(.2)
+    scene.play(P.Rotate(layer if held.startswith("held") else b, .7, axis=P.RIGHT + P.UP if "space" in held else P.OUT))
+    b.stretch(1.5, 0)
+    scene.play(b.animate.stretch(.8, 1))
+    scene.play(b.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    for prop in ("angle", "rotation", "skew", "scale", "translation"):
+        np.testing.assert_allclose(ev.prop("b", prop, len(ev.frames) - 1), ev.prop("b", prop, 1), atol=1e-6, err_msg=prop)
+
+
 def test_what_a_line_made_a_text_of_is_refused():
     x, scene = square(), P.Scene(fps=10)
     scene.add(x)

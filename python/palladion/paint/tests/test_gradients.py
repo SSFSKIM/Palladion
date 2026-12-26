@@ -6,7 +6,10 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core import nodes as N
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.paint import node as on
 from palladion.paint.gradients import LinearGradient, RadialGradient, Stop, _encoded, _mixing
 
@@ -53,6 +56,32 @@ def test_the_ways_to_write_one() -> None:
 
 def colours(g) -> list:
     return [s.color.hex for s in g.stops]
+
+
+def test_brightness_is_said_like_any_number() -> None:
+    line, two, layer = P.Line(brightness=.5), P.VGroup(P.Square(), P.Circle(glow=True)).set_brightness(.4), P.Layer(P.Dot(), brightness=.3)
+    assert (line.get_brightness(), [m.node.base("brightness") for m in two], layer.get_brightness()) == (.5, [.4, .4], .3)
+    assert P.Text("a", brightness=.5).copy().get_brightness() == .5
+    arrow = P.Arrow(P.LEFT, P.RIGHT, brightness=.5)
+    assert arrow.tip.get_brightness() == .5 and arrow.set_brightness(.7).tip.get_brightness() == .7
+    axes = P.Axes().set_brightness(.5)  # over what its parts have
+    assert axes.get_brightness() == .5 and axes.x_axis.get_brightness() == 1
+    with pytest.raises(ValueError, match="from 0"):
+        line.set_brightness(-1)
+    scene = P.Scene()
+    scene.add(line, two, layer)
+    scene.play(line.animate.set_brightness(.8), layer.animate.set_brightness(1))
+    assert line.get_brightness() == .8
+    scene.play(P.Transform(two[0], P.Star(brightness=.1)))
+    assert two[0].get_brightness() == .1
+    comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
+    moved = [comp.Tracks(k) for k in range(comp.TracksLength()) if comp.Tracks(k).Property() == fb.PropertyId.Brightness]
+    assert sorted(comp.Nodes(t.Node()).KindType() for t in moved) == sorted([fb.NodeKind.Path2D, fb.NodeKind.Group, fb.NodeKind.Path2D])
+
+
+def test_a_colours_own_opacity_counts() -> None:
+    g = LinearGradient("#ffffff80", ("#ffffff80", .25), "#102030", P.RED.opacity(.5))
+    assert [round(s.opacity, 3) for s in g.stops] == [.502, .25, 1.0, .5]
 
 
 def test_a_shape_holds_its_gradient_in_its_own_box() -> None:
@@ -103,6 +132,28 @@ def test_a_place_in_the_scene_is_where_things_stand_before_the_timeline() -> Non
     line = P.Square(2, stroke_color=LinearGradient("#ff0000", "#0000ff", start=P.LEFT, end=P.RIGHT)).shift(P.UP).scale(2)
     assert line.node.stroke_paint.placed(line.node) == (1, 0, 0, 1, 0, 0)
     assert line.node.stroke_paint.node.start[:] == (-1.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("camera", [False, True])
+@pytest.mark.parametrize("follow, stands", [
+    (lambda m, v, dot: m, (0, 0)), (lambda m, v, dot: m.shift(X.time() * P.RIGHT), (0, 0)), (lambda m, v, dot: m.shift(v.value * P.RIGHT), (3, 0)),
+    (lambda m, v, dot: m.shift(dot.live.get_center()), (1, 1)), (lambda m, v, dot: m.always.move_to(dot), (1, 1))])
+def test_a_place_in_the_scene_on_what_follows_a_value_is_where_that_begins(camera, follow, stands, monkeypatch) -> None:
+    """And whatever part of the scene the camera shows."""
+    seen, placed = [], N.PaintUse.placed
+    monkeypatch.setattr(N.PaintUse, "placed", lambda use, node: seen.append(placed(use, node)) or seen[-1])
+    scene, v, dot = P.Scene(fps=10), P.ValueTracker(3), P.Dot((1, 1, 0))
+    follow(sun := P.Square(1, fill_opacity=1, fill_color=RadialGradient(P.RED, P.BLUE, at=(2, 0), radius=1)), v, dot)
+    follow(row := P.Square(1, fill_opacity=1), v, dot)
+    row.set_fill(LinearGradient(P.RED, P.BLUE, across=row))
+    if camera:
+        scene.camera.frame.set(width=7).move_to(P.RIGHT)
+    scene.add(v, dot, sun, row)
+    scene.play(v.animate.set_value(1), dot.animate.shift(P.UP))
+    for at in ({}, {"at": .3}):
+        scene.to_wire(**at)
+        assert np.allclose(seen, [(1, 0, 0, 1, -stands[0], -stands[1]), (.5, 0, 0, .5, 0, 0)])
+        seen.clear()
 
 
 def test_a_colour_turns_into_a_gradient_and_one_into_another() -> None:

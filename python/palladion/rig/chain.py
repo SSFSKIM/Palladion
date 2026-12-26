@@ -3,13 +3,14 @@
 Each point of the resting drawing has a place along the chain and one across it, and keeps both in every pose. Between two
 bends it lies on its bone. Around a joint the way goes from one bone's direction to the other's smoothly, so an elbow is
 round, never creased; a bone drawn out makes what lies on it longer and thinner; and on the inside of a sharp bend what
-stands far from the middle is pressed together before it could fold over.
+stands far from the middle is pressed together before it could fold over. A part that is wide against its bones, a fox's
+tail, a trunk, bends over more than one of them at a time: its bends run into one another, and it goes round as one curve.
 
 **The bent outline is a constant matrix times a few values**, like one bent by marks (`bend.Marks`, whose `weights` and
 `slopes` this has too, so `bend.bendable` takes either). The middle line is linear in the joints' places. Across it a point
 stands on the line's normal, which is not linear, so the normal is worked out at a few stations around each joint and
 taken between them; two of them at each station, since the two sides of a bend are pressed differently. A chain of n bones has
-n + 1 places, n normals and 2 STATIONS a bend, whatever is drawn on it."""
+n + 1 places, n normals and 2 STATIONS a bend, more where bends run into one another, whatever is drawn on it."""
 
 from __future__ import annotations
 
@@ -23,6 +24,10 @@ from palladion import expr as X
 STATIONS = 9
 #: The share of the radius of curvature that a point may stand from the middle before it is held back.
 FREE = .6
+#: Where the way on at a joint is shorter than this, its bones folded back on one another to within 17 degrees, the fold says where across is.
+FOLD = .15
+#: How far to either side of a joint a part is round, against how far across it reaches: bent by 80 degrees it is not pressed yet.
+ROUND = 2.5
 
 
 def _held(x, m):
@@ -34,9 +39,9 @@ def _held(x, m):
 
 class Chain:
     """A chain at rest: `joints` its places in order, at least two. `round`: how far to either side of an inner joint its
-    turn reaches along the bones, a number or one for each; half of the shorter bone at most, and that when not given.
-    `across`: how far from the middle what lies on it reaches at each inner joint. `volume`: a bone drawn out by k is
-    thinner by k ** -volume: 1 keeps the area drawn, .5 the volume of a round limb, 0 the width."""
+    turn reaches along the chain, a number or one for each; at most as far as its ends. When not given it is half of the shorter
+    bone, or as much as what lies on it needs. `across`: how far from the middle that reaches at each inner joint. `volume`: a
+    bone drawn out by k is thinner by k ** -volume: 1 keeps the area drawn, .5 the volume of a round limb, 0 the width."""
 
     def __init__(self, joints: Sequence, *, round: float | Sequence[float] | None = None, across: float | Sequence[float] = 0.0,
                  volume: float = .5):
@@ -48,18 +53,54 @@ class Chain:
         if not self.lengths.min() > 1e-9 * max(1.0, np.abs(self.joints).max()):
             raise ValueError(f"joints {int(self.lengths.argmin())} and {int(self.lengths.argmin()) + 1} of the chain stand on one place")
         self.start = np.r_[0, np.cumsum(self.lengths)]  # each joint's place along the chain
-        half = np.minimum(self.lengths[:-1], self.lengths[1:]) / 2
-        self.round = half if round is None else np.minimum(np.broadcast_to(np.asarray(round, float), (n - 1,)), half)
         self.across = np.broadcast_to(np.asarray(across, dtype=float), (n - 1,))
+        self.asked = None if round is None else np.broadcast_to(np.asarray(round, float), (n - 1,))
+        half = np.minimum(self.lengths[:-1], self.lengths[1:]) / 2
+        reach = np.maximum(half, ROUND * self.across) if round is None else self.asked
+        reach = np.minimum(reach, np.minimum(self.start[1:-1], self.start[-1] - self.start[1:-1]))
+        for between in (self.lengths, self.lengths[::-1]):  # no bend begins before the one before it, or ends after the next one:
+            for j in range(1, n - 1):  # each bone's share stays 0 or more
+                reach[j] = min(reach[j], reach[j - 1] + between[j])
+            reach = reach[::-1]
+        self.round = reach
         self.volume = volume
-        #: The stations' shares of a bend, and at each: how much of the second bone's direction there is, and how fast it grows.
-        self._at = np.arange(1, STATIONS + 1) / (STATIONS + 1)
+        #: The stretches in which it bends, one for bends that run into one another: (from, until, the bone before, the one after,
+        #: the stations inside, their first column).
+        self.stretches: list[tuple] = []
+        at = 2 * n + 1
+        for j, (c, h) in enumerate(zip(self.start[1:-1], self.round)):
+            if not h > 0:
+                continue
+            if self.stretches and c - h < self.stretches[-1][1] - 1e-9 * self.start[-1]:
+                a, _, first, _, finest = self.stretches.pop()
+                self.stretches.append((a, c + h, first, j + 1, min(finest, h)))
+            else:
+                self.stretches.append((c - h, c + h, j, j + 1, h))
+        for k, (a, b, first, last, finest) in enumerate(self.stretches):
+            count = max(int(np.ceil((b - a) * (STATIONS + 1) / (2 * finest) - 1e-6)) - 1, STATIONS)
+            self.stretches[k] = a, b, first, last, np.linspace(a, b, count + 2)[1:-1], at
+            at += 2 * count
+        self._size = at
         self.rest = self._numbers(self.joints)
 
     def __len__(self) -> int:
         """How many values a pose has."""
-        n = len(self.lengths)
-        return (n + 1) + n + 2 * STATIONS * (n - 1)
+        return self._size
+
+    def _turned(self, s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """At places along the chain, for each bend: how much of it is done, that summed up along the way, and how fast it goes."""
+        c, h = self.start[1:-1], self.round
+        far = s[:, None] - c
+        with np.errstate(all="ignore"):
+            v = np.where(h > 0, np.clip((far + h) / (2 * h), 0, 1), far >= 0)
+            speed = np.where((h > 0) & (np.abs(far) < h), 6 * v * (1 - v) / (2 * h), 0.0)
+        return v * v * (3 - 2 * v), np.where(far >= h, far, 2 * h * (v ** 3 - v ** 4 / 2)), speed
+
+    def _shares(self, s: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The same for each bone: its share of the way on, how much of it lies before, and how fast its share grows."""
+        done, along, speed = self._turned(s)
+        one, none = np.ones((len(s), 1)), np.zeros((len(s), 1))
+        return -np.diff(np.c_[one, done, none]), -np.diff(np.c_[s[:, None], along, none]), -np.diff(np.c_[none, speed, none])
 
     # -- the values ------------------------------------------------------------------------
     def values(self, joints: Sequence, m=X) -> list[tuple]:
@@ -75,19 +116,30 @@ class Chain:
             f = thin(k, 1.0) / size
             return -y * f, x * f
 
+        def mixed(shares, of):
+            first, *more = [float(w) * v for w, v in zip(shares, of) if w]
+            return sum(more, first)
+
         out += [normal(*w, k, k) for w, k in zip(way, long)]
-        for j in range(n - 1):
-            (ax, ay), (bx, by), h = way[j], way[j + 1], float(self.round[j])
-            cross, sides = ax * by - ay * bx, ([], [])
-            for v in map(float, self._at):
-                w, dw = v * v * (3 - 2 * v), 6 * v * (1 - v) / (2 * h) if h else 0.0
-                x, y = (1 - w) * ax + w * bx, (1 - w) * ay + w * by
-                size = m.sqrt(x * x + y * y + 1e-12)
-                nx, ny = normal(x, y, size, (1 - w) * long[j] + w * long[j + 1])
-                bend = dw * float(self.across[j]) * cross / (size * size * size)
+        for _, _, _, _, stations, _ in self.stretches:
+            share, _, grows = self._shares(stations)
+            across, sides = np.interp(stations, self.start[1:-1], self.across), ([], [])
+            for w, dw, wide in zip(share, grows, across):
+                x, y = (mixed(w, [v[c] for v in way]) for c in (0, 1))
+                folds = w.max() < .5 + 1e-9  # the ways of its bones can cancel, which leaves none for a normal to stand on
+                size, k = m.sqrt(x * x + y * y + 1e-12), mixed(w, long)
+                nx, ny = normal(x, y, size, k)
+                dx, dy = (mixed(dw, [v[c] for v in way]) for c in (0, 1)) if wide or folds else (0.0, 0.0)
+                bend = float(wide) * (x * dy - y * dx) / (size * size * size)
+                if folds:
+                    # Folded all the way both sides go out round the tip, which points against the turn (dx, dy) of the way. The outer
+                    # side is there at any sharp bend; the inner one comes out as the fold closes, and is the outer one past the half turn.
+                    bent = m.minimum(size / (FOLD * k), 1.0)
+                    out_by = (bent - 1) * thin(k, 1.0) / m.sqrt(dx * dx + dy * dy + 1e-12)
+                    nx, ny, tx, ty = bent * nx, bent * ny, out_by * dx, out_by * dy
                 for side, to in zip((1, -1), sides):
-                    f = _held(side * bend, m) if self.across[j] else 1.0
-                    to.append((f * nx, f * ny))
+                    f = _held(side * bend, m) if wide else 1.0
+                    to.append((f * nx + side * tx, f * ny + side * ty) if folds else (f * nx, f * ny))
             out += sides[0] + sides[1]
         return out
 
@@ -108,16 +160,8 @@ class Chain:
         """At `s` along the resting chain: the point, the unit way on, the speed, and the curvature, left positive."""
         s = np.atleast_1d(np.asarray(s, dtype=float))
         way = np.diff(self.joints, axis=0) / self.lengths[:, None]
-        i = np.clip(np.searchsorted(self.start, s, "right") - 1, 0, len(self.lengths) - 1)
-        p, q, dq = self.joints[i] + (s - self.start[i])[:, None] * way[i], way[i].copy(), np.zeros((len(s), 2))
-        for j, h in enumerate(self.round):
-            on = np.abs(s - self.start[j + 1]) < h
-            if h > 0 and on.any():
-                v = ((s[on] - self.start[j + 1] + h) / (2 * h))[:, None]
-                a, b, whole = way[j], way[j + 1], v ** 3 - v ** 4 / 2
-                p[on] = self.joints[j + 1] - h * a + 2 * h * ((v - whole) * a + whole * b)
-                w = v * v * (3 - 2 * v)
-                q[on], dq[on] = (1 - w) * a + w * b, 6 * v * (1 - v) / (2 * h) * (b - a)
+        share, along, grows = self._shares(s)
+        p, q, dq = self.joints[0] + along @ way, share @ way, grows @ way
         size = np.maximum(np.linalg.norm(q, axis=1), 1e-9)
         return p, q / size[:, None], size, (q[:, 0] * dq[:, 1] - q[:, 1] * dq[:, 0]) / size ** 3
 
@@ -126,17 +170,21 @@ class Chain:
         What lies past an end is measured along that end's bone."""
         P = np.asarray(points, dtype=float).reshape(-1, 2)
         whole, room = self.start[-1], self.start[-1] + np.linalg.norm(P - self.joints.mean(0), axis=1).max(initial=0)
-        grid = np.r_[-room, np.linspace(0, whole, 400), whole + room]
+        grid = np.r_[-room, np.linspace(0, whole, 160), whole + room]
         c = self.middle(grid)[0]
-        a, d = c[:-1], np.diff(c, axis=0)
-        t = np.clip(((P[:, None] - a) * d).sum(-1) / (d * d).sum(-1), 0, 1)
-        k = np.argmin(((P[:, None] - a - t[..., None] * d) ** 2).sum(-1), axis=1)
+        (ax, ay), (dx, dy) = c[:-1].T, np.diff(c, axis=0).T
+        x, y = P[:, :1] - ax, P[:, 1:] - ay
+        t = np.clip((x * dx + y * dy) / (dx * dx + dy * dy), 0, 1)
+        k = np.argmin((x - t * dx) ** 2 + (y - t * dy) ** 2, axis=1)
         s = grid[k] + t[np.arange(len(P)), k] * np.diff(grid)[k]
         for _ in range(12):
             p, on, size, bend = self.middle(s)
             e = P - p
             off = -e[:, 0] * on[:, 1] + e[:, 1] * on[:, 0]
-            s = s + np.clip((e * on).sum(1) / (size * np.maximum(1 - bend * off, .2)), -.02 * whole, .02 * whole)
+            step = np.clip((e * on).sum(1) / (size * np.maximum(1 - bend * off, .2)), -.02 * whole, .02 * whole)
+            s = s + step
+            if np.abs(step).max(initial=0) < 1e-13 * whole:
+                break
         p, on, _, _ = self.middle(s)
         e = P - p
         return s, -e[:, 0] * on[:, 1] + e[:, 1] * on[:, 0]
@@ -145,28 +193,25 @@ class Chain:
         """The weights of places along and across."""
         n, rows = len(self.lengths), np.arange(len(s))
         out = np.zeros((len(s), len(self)))
-        i = np.clip(np.searchsorted(self.start, s, "right") - 1, 0, n - 1)
-        u = (s - self.start[i]) / self.lengths[i]
-        out[rows, i], out[rows, i + 1], out[rows, n + 1 + i] = 1 - u, u, d
-        for j, h in enumerate(self.round):
-            on = np.flatnonzero(np.abs(s - self.start[j + 1]) < h) if h > 0 else []
+        by_bone = self._shares(s)[1] / self.lengths
+        out[:, :n + 1] = np.c_[np.ones(len(s)), by_bone] - np.c_[by_bone, np.zeros(len(s))]
+        out[rows, n + 1 + np.clip(np.searchsorted(self.start, s, "right") - 1, 0, n - 1)] = d
+        for a, b, before, after, stations, first in self.stretches:
+            on = np.flatnonzero((s > a) & (s < b))
             if not len(on):
                 continue
-            v = (s[on] - self.start[j + 1] + h) / (2 * h)
-            whole = v ** 3 - v ** 4 / 2
-            a, b = (2 * h * (v - whole) - h) / self.lengths[j], 2 * h * whole / self.lengths[j + 1]
-            out[on] = 0
-            out[on, j], out[on, j + 1], out[on, j + 2] = -a, 1 + a - b, b
-            # Between the stations: the smooth way through four neighbours; the bends' ends are the bones' own normals.
-            at = v * (STATIONS + 1)
-            k = np.clip(np.floor(at).astype(int), 0, STATIONS)
+            out[on, n + 1:2 * n + 1] = 0
+            # Between the stations: the smooth way through four neighbours; the stretch's ends are the bones' own normals.
+            count = len(stations)
+            at = (s[on] - a) / (b - a) * (count + 1)
+            k = np.clip(np.floor(at).astype(int), 0, count)
             t = at - k
             share = np.stack([(-t + 2 * t ** 2 - t ** 3) / 2, (2 - 5 * t ** 2 + 3 * t ** 3) / 2, (t + 4 * t ** 2 - 3 * t ** 3) / 2,
                               (t ** 3 - t ** 2) / 2], axis=1)
-            first = 2 * n + 1 + 2 * STATIONS * j + np.where(d[on] >= 0, 0, STATIONS)
+            column = first + np.where(d[on] >= 0, 0, count)
             for c in range(4):
-                m = np.clip(k - 1 + c, 0, STATIONS + 1)
-                to = np.where(m == 0, n + 1 + j, np.where(m == STATIONS + 1, n + 2 + j, first + m - 1))
+                m = np.clip(k - 1 + c, 0, count + 1)
+                to = np.where(m == 0, n + 1 + before, np.where(m == count + 1, n + 1 + after, column + m - 1))
                 np.add.at(out, (on, to), share[:, c] * d[on])
         return out
 

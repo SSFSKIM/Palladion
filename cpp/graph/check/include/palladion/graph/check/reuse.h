@@ -232,6 +232,7 @@ struct Case {
   std::string form;  // FusedForm::id
   Subject frame;     // holds a match of the form that elides a shared product
   Subject other;     // the same plan, each of those products another one, and another picture
+  std::vector<std::string> unfit = {};  // the members that are for other frames than this: they are not picked
 };
 
 struct Compared {

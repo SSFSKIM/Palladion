@@ -67,6 +67,7 @@ class _Record:
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
+    _check_size_followed = _V._check_size_followed
     del _V
 
 
@@ -430,14 +431,14 @@ class Call:
             self.refuse(UpdaterRefused(f"{self.who()} moves {m!r}, whose class moves its own geometry "
                                        f"({type(m).__qualname__}.{name}), which the bake does not record yet."))
 
-    def refuse_edit(self, h, what: str) -> None:
-        """A base edit of `h` by a path the journal does not record, before it changes anything."""
+    def refuse_edit(self, h, what: str, instead: str = "") -> None:
+        """A base edit of `h` by a path the journal does not record, before it changes anything; `instead`: what to write."""
         from . import bake
 
         site = bake._author_site()
         self.refuse(UpdaterRefused(f"{self._at(site)} changes {what} of "
                                    f"{h!r} while it steps, by a path the bake does not record; a bake records the "
-                                   "moves, turns, sizes and paint of an object's own methods."))
+                                   f"moves, turns, sizes and paint of an object's own methods.{instead and ' '}{instead}"))
 
     def refuse_base_read(self, h) -> None:
         """A read of a tracker's base (`ValueTracker.base`), the value as the compile holds it."""

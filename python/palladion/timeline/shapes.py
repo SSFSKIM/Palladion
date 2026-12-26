@@ -51,7 +51,7 @@ PAINT = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity"
 _SEEN = ("fill_opacity", "stroke_opacity")
 # What a leaf writes on its own outline, which a part of it with no partner has too; its place, opacity and
 # visibility it takes from the leaf that holds it.
-_SHARED = frozenset((*PAINT, "trim_start", "trim_end", "dash_offset", "geometry"))
+_SHARED = frozenset((*PAINT, "brightness", "trim_start", "trim_end", "dash_offset", "geometry"))
 _GOES_WITH = frozenset((*PLACING, "opacity"))  # and what is drawn beside a leaf has from the leaf that holds it
 _PAINTS = (N.LinearGradient, N.RadialGradient, N.StopList, N.GradientStop)  # what a leaf's gradient is made of, under it
 NOWHERE = 1e-9  # a way shorter than this is none
@@ -897,7 +897,7 @@ class Shapes:
         for item, again, leaf, prop, node in taken:
             view = self._view(item, leaf) if prop in ("fill_opacity", "stroke_opacity") else {}
             for pair in self._parts[id(leaf)]:
-                if item is pair.shape.item or self.began(item, pair.shape.item) or not self._holds(item, pair.node):
+                if prop == "brightness" and len(pair.leaves) == 1 or item is pair.shape.item or self.began(item, pair.shape.item) or not self._holds(item, pair.node):
                     continue
                 on = pair.node
                 if len(pair.leaves) > 1:
@@ -1501,7 +1501,7 @@ class Shapes:
         for role in ("source", "target"):
             e = getattr(pair, role)
             seen[role] = 0.0 if e.faded else None if role == own else _ratio(self._shown(leaf_of(e), item), host)
-        for prop, k in PAINT.items():
+        for prop, k in (*PAINT.items(), *[("brightness", 1)] * self._shines(pair)):
             live = prop in followed
             if live and shape.drawer == "source":
                 continue  # it goes by its value
@@ -1534,6 +1534,12 @@ class Shapes:
                       plays=not live)
         if gradients.takes_gradients(node):
             self._gradients(shape, pair, own)
+
+    @staticmethod
+    def _shines(pair: Pair) -> bool:
+        """Whether `pair`'s node says how bright it is: not what a leaf holds, which shines as that does."""
+        ends = [n for e in (pair.source, pair.target) if (n := leaf_of(e)) is not None]
+        return (pair.own or len(pair.leaves) > 1) and any(n.clips("brightness") or n.base("brightness") != 1 for n in ends)
 
     def _gradients(self, shape: Shape, pair: Pair, own: str | None) -> None:
         """What the gradients of `pair`'s node hold, from one end's to the other's."""
@@ -1589,7 +1595,7 @@ class Shapes:
 
         node = leaf_of(end)
         if node is None:
-            v = style_of(end.handle)[prop]
+            v = 1.0 if prop == "brightness" else style_of(end.handle)[prop]
             v = tuple(map(float, v)) if isinstance(v, tuple) else (float(v),)
             return v, v
         number = self._held(node, prop, item, self._starting(node, (prop,), item))

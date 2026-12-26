@@ -341,6 +341,7 @@ public:
     id<MTLComputePipelineState> compute;
     id<MTLRenderPipelineState> render;
     id<MTLDepthStencilState> depth;
+    float bias = 0, slope = 0;  // RenderPipelineDesc::depthBias, depthSlope
     MTLSize threads = {1, 1, 1};
     uint32_t tileThreads = 0;  // a tile kernel's: the most threads its tile may have
     uint32_t slots = 0;  // the buffer indices its entry points take
@@ -1688,6 +1689,7 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     auto p = std::make_shared<MtlPipe>();
     p->module_ = d.module, p->label_ = d.label, p->render = s;
     p->depth = [device newDepthStencilStateWithDescriptor:dd];
+    p->bias = d.depthBias, p->slope = d.depthSlope;
     p->slots = entrySlots(*ve) | (fe != mod.entries.end() ? entrySlots(*fe) : 0u);
     return p;
 }
@@ -1976,7 +1978,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             x.loadAction = a.att.load ? MTLLoadActionLoad
                            : (a.att.discard && !a.poisonClear) ? MTLLoadActionDontCare
                                                                : MTLLoadActionClear;
-            x.storeAction = a.att.store && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
+            x.storeAction = (a.att.store || a.kept) && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
                                                                                       : MTLStoreActionDontCare;
             const TextureDesc& d = a.slot.desc;
             if (id<MTLTexture> to = a.resolves ? b.tex(a.resolve.texture) : nil) {
@@ -2208,6 +2210,7 @@ void MtlList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t verti
     id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
     [re setRenderPipelineState:mp.render];
     [re setDepthStencilState:mp.depth];
+    [re setDepthBias:mp.bias slopeScale:mp.slope clamp:0];
     bindPush(push, bytes, mp.slots);
     [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices instanceCount:instances];
 }
@@ -2218,6 +2221,7 @@ void MtlList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const 
     id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
     [re setRenderPipelineState:mp.render];
     [re setDepthStencilState:mp.depth];
+    [re setDepthBias:mp.bias slopeScale:mp.slope clamp:0];
     bindPush(push, bytes, mp.slots);
     [re drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset];
 }
@@ -2240,6 +2244,7 @@ void MtlList::drawIndexed(Pipeline& p, const void* push, uint32_t bytes, const S
     id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
     [re setRenderPipelineState:mp.render];
     [re setDepthStencilState:mp.depth];
+    [re setDepthBias:mp.bias slopeScale:mp.slope clamp:0];
     bindPush(push, bytes, mp.slots);
     [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                    indexCount:count

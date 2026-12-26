@@ -58,7 +58,7 @@ scene.play(shade.edge.soft.animate.set_value(.5))
 
 ### What a pixel shows
 
-The outline's inside is seen through a round kernel of finite reach, `(1 - r^2)^2`, whose diameter is the softness, but never less than a pixel's own width. For an outline of straight pieces the share that lies inside is, at every pixel exactly,
+The outline's inside is seen through a round kernel of finite reach, `(1 - r^2)^2`, whose diameter is the softness, but never less than a pixel's own width. It is round on the frame, where the distances to the places are measured too: a length of the shape's coordinates counts there by the root of the area that its map gives, so a stretched shape is as soft across as along. For an outline of straight pieces the share that lies inside is, at every pixel exactly,
 
     share = | winding - sum over the pieces nearer than R of +-term |
     term  = 1/(2 pi) (the angle under which the piece, cut to the disc, is seen + h p * the integral of (-3 + 3 q - q^2) along it)
@@ -94,7 +94,7 @@ Times on an L4, clocks held (2026-12-24), of the pass that draws the step, 1080p
 | 100 soft shapes of 2 % with grain | 1.84 / 6.2 |
 | a picture of nine shapes, grain over the whole frame (`edge2.png`) | 0.43 / 1.59 |
 
-**The next gain is on the processor.** One thread makes the records of those 40 shapes in 12 / 35 ms, about 0.3 / 0.9 ms a shape, far more than the L4 takes to draw them. Most of it is the test of each piece against each cell. Listing by blocks of cells first, or making the lists on the GPU as the outlines' tiles are, takes most of it away; the record and the kernels stay.
+**On the processor** one thread first made the records of those 40 shapes in 12 / 35 ms on the L4's machine, most of it in the test of each piece against each cell. Now each piece finds its cells row by row, from where the row crosses what is near it, and the reach of a row's cells is worked out at once: 7.5 / 20.6 ms became 1.0 / 2.6 ms on a build machine (one thread, 2026-12-24), with the same lists. What is left to gain: a still shape's record could be kept between frames, and the shapes of a step be shared out among threads.
 
 A fill far enough zoomed in to be re-based is cut at the frame's margin; the cut's own sides are edges too, so with an edge the margin is as much wider as the edge reaches (`RebaseInput::soft`).
 

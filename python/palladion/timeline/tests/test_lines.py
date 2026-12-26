@@ -921,3 +921,19 @@ def test_random_scripts_against_numbers(seed, pld_ir, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         run(script, pld_ir, tmp_path)
+
+
+def test_a_copy_that_an_instant_keeps_has_an_outline_of_its_own():
+    """Whatever the outline is made of; the object it is a copy of goes on by its own values."""
+    from palladion.core import ExprPath, LinearPath, PathSwitch, Tracker
+    from palladion.ir.schema_fb import PathVerb as V
+    from palladion.timeline.mapped import _redraw
+
+    t, other = Tracker().read("value"), Tracker().read("value")
+    bent = LinearPath([V.MoveTo, V.LineTo], [(np.ones((2, 1)), [(t, 0.0)])])
+    formed = ExprPath([V.MoveTo], [(t, 1.0)])
+    for node in (bent, formed, PathSwitch([bent, formed])):
+        mine, copy = node.points, node.copy()
+        _redraw(copy, lambda values: tuple(other if v is t else v for v in values))
+        assert any(v is t for v in mine) and all(a is b for a, b in zip(node.points, mine, strict=True))
+        assert [v is other for v in copy.points] == [v is t for v in mine]

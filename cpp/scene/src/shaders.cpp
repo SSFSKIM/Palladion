@@ -21,6 +21,7 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 
 std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics) {
   ShaderPlan out;
+  out.nodes = e.nodes;
   const S::Composition& comp = *e.pkg->composition();
   const std::vector<std::uint32_t> nodes = eval::shaders_in_use(comp);
   const S::ShaderBuild* build = e.pkg->baked() ? e.pkg->baked()->shader_build() : nullptr;
@@ -46,6 +47,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return at = std::move(p);
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
+  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's suns and panels, counted from 1
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
+    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && (l->kind() == S::LightKind::Directional || l->kind() == S::LightKind::Rectangle)) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -62,6 +66,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
     c.reach_unit = s.reach_unit();
+    for (const std::uint32_t l : eval::lamps_of(comp, i)) c.lamps.push_back(lamps.at(l)), out.lamps.emplace(l, lamps.at(l));
     // check_shaders has held every field to its one giver.
     const auto* fields = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->fields();  // null for a Params of nothing
     for (std::uint32_t k = 0; fields && k < fields->size(); ++k) {
@@ -77,15 +82,18 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
             c.textures.resize(c.textures.size() + kFieldTextures);
             p.made.resize(c.textures.size(), -1);
           } else if (text(t->field()) == name) {
+            const bool footage = !t->image() && e.nodes[t->node()].footage;
+            if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
             c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr});
-            p.made.push_back(t->image() ? -1 : std::int32_t(place(t->node())));
+            p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
         const std::size_t first = p.values.size();
         p.values.resize(first + f->elements());
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
-            p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
+            for (std::uint32_t k = 0, rows = eval::is_whole_array(*f, v->size()) ? v->size() : 1; k < rows; ++k)
+              p.values[first + v->element() + k] = {n, std::uint8_t(k), f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
       }
     }
   }
@@ -130,7 +138,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, x);
+        double given = value(v.node, S::PropertyId::ShaderElement, v.from + x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -138,6 +146,10 @@ struct Calls {
     for (std::size_t t = 0; t < p.made.size(); ++t)
       if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
     for (const ShaderPrep::Grid& g : p.grids) finite = grid(*c, g) && finite;
+    for (const auto& [t, node] : p.footage) {
+      const ir::FootageClip& clip = plan.nodes[node].footage->clip;
+      c->textures[t].image = clip.picture(clip.frame_at(value(node, S::PropertyId::SampleTime, 0)));
+    }
     if (c->point == S::ShaderPoint::FrameFilter) {
       c->reach = float(value(p.node, S::PropertyId::ShaderReach, 0));
       finite = finite && std::isfinite(c->reach);

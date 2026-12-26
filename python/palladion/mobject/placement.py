@@ -38,7 +38,7 @@ from .membership import (item_group, item_group_above, keeps_shape, member_read,
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
-from .together import Followers, standing
+from .together import Followers, _reads_another, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -892,7 +892,8 @@ class Placement:
         length = mobject.length_over_dim(dim_to_match)
         self.scale((length + buff) / length)
         off = self._worked_out(mobject.get_center() - self.get_center())
-        if not any(map(is_expr, off)) and max(map(abs, off)) > 1e-9:  # a part that follows another keeps its distance
+        # A part that follows another keeps its distance, so that the middle has moved with the size.
+        if any(_reads_another(getattr(m, "_real", m)) for m in self._carriers()) if any(map(is_expr, off)) else max(map(abs, off)) > 1e-9:
             self.shift(off)
         return self
 
@@ -1206,8 +1207,11 @@ class Placement:
         give(self, placement)
 
     def set(self, **kwargs) -> Placement:
+        light = {w: kwargs.pop(w) for w in ("emission", "emission_strength", "unlit") if w in kwargs}
         for attr, value in kwargs.items():
             setattr(self, attr, value)
+        if light:  # together, in whatever order they are written
+            self._shines(**light)
         return self
 
 

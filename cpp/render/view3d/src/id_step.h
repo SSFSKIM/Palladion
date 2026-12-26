@@ -10,6 +10,12 @@
 #include "palladion/graph/exec.h"
 #include "palladion/render/view3d/raster_step.h"
 
+namespace palladion::render::view3d {
+/// Of left_over.slang's list, for a view of this size: the words before its pixels, which a pass sets to 0, and all of it.
+inline constexpr std::uint32_t kLeftHead = 4 * sizeof(std::uint32_t);
+constexpr std::uint64_t left_bytes(std::uint32_t width, std::uint32_t height) { return kLeftHead + std::uint64_t(width) * height * sizeof(std::uint32_t); }
+}  // namespace palladion::render::view3d
+
 namespace palladion::render::view3d::id_step {
 
 /// Whether a class's opaque raster holds triangle numbers and kernels shade from them. On Apple, where that has not been
@@ -49,5 +55,9 @@ void record(graph::RecordContext&, const raster_step::Pipelines&, std::optional<
 /// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
 void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
+/// The front things of a class alone, as `record` has them, before the opaque things of a view whose depth the pass's last
+/// use is; `pipelines` are this one's.
+gpu::RenderPipelineDesc over_pipeline(std::string label);
+void record_over(graph::RecordContext&, const raster_step::Pipelines& pipelines, bool glass);
 
 }  // namespace palladion::render::view3d::id_step

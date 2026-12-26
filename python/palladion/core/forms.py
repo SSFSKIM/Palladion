@@ -48,13 +48,16 @@ def write(e, n: N.Node) -> tuple[int, int]:
         fb.FormAddValues(b, values)
         return n.KIND, fb.FormEnd(b)
     if isinstance(n, N.FormPaint):
-        form, strokes = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes)
+        form, strokes, base = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes), e.paint_use(n, n.base_paint)
         fb.FormPaintStart(b)
         fb.FormPaintAddForm(b, form)
         if strokes is not None:
             fb.FormPaintAddStrokes(b, strokes)
             fb.FormPaintAddStrokeReach(b, n.reach)
             fb.FormPaintAddStrokeShare(b, n.share)
+        if base is not None:
+            fb.FormPaintAddBase(b, base)
+        fb.FormPaintAddShadeSheen(b, n.shade_sheen)
         return n.KIND, fb.FormPaintEnd(b)
     if isinstance(n, N.EdgePlace):
         fb.EdgePlaceStart(b)
@@ -86,4 +89,9 @@ def write(e, n: N.Node) -> tuple[int, int]:
     fb.FormLightAddRimTo(b, n.rim[1])
     fb.FormLightAddGrain(b, n.grain)
     fb.FormLightAddAdd(b, n.add_)
+    if n.on_base is not None:
+        fb.FormLightAddOnBase(b, True)
+        fb.FormLightAddStrength(b, n.on_base[0])
+        fb.FormLightAddPower(b, n.on_base[1])
+        fb.FormLightAddSheen(b, n.on_base[2])
     return n.KIND, fb.FormLightEnd(b)

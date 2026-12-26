@@ -784,6 +784,61 @@ std::array<double, 2> at(const PathD& path, const std::vector<std::uint32_t>& pi
 
 // Outlines cut into pieces are paired as the outlines they were cut from: at every proportion of the pairs, either end
 // and a mixture lie where the uncut pair's do, and every cut of either side is a joint of the result.
+// A width that goes as the place does is cut as the place is; a side given none has 1 at each point; and what comes out of a
+// point, or goes into one, has the widths it has where it is a shape.
+TEST(Morph, AStrokesWidthsGoWithItsPoints) {
+  std::mt19937_64 rng(5);
+  std::uniform_real_distribution<double> number(-3, 3);
+  const auto shape = [&](int contours, int curves) {
+    std::vector<double> out;
+    for (int c = 0; c < contours; ++c) {
+      double x = number(rng), y = number(rng);
+      for (int k = 0; k < curves; ++k) {
+        out.insert(out.end(), {x, y});
+        for (int i = 0; i < 2; ++i) out.push_back(number(rng)), out.push_back(number(rng));
+        out.insert(out.end(), {x = number(rng), y = number(rng)});
+      }
+    }
+    return out;
+  };
+  const auto by = [](double x, double y) { return 20 + 2 * x - 3 * y; };
+  const auto widths = [&](const std::vector<double>& p) {
+    std::vector<double> out;
+    for (std::size_t k = 0; k < p.size(); k += 2) out.push_back(by(p[k], p[k + 1]));
+    return out;
+  };
+  for (const MorphRule rule : {MorphRule::Manim, MorphRule::Topology})
+    for (int seed = 0; seed < 40; ++seed) {
+      const auto from = shape(1, 1 + int(rng() % 6)), to = shape(1, 1 + int(rng() % 6));
+      const Aligned plain = align(from, to, rule), both = align(from, to, rule, {}, {}, widths(from), widths(to)),
+                    one = align(from, to, rule, {}, {}, {}, widths(to));
+      EXPECT_TRUE(plain.source_widths.empty() && plain.target_widths.empty());
+      for (const Aligned* a : {&both, &one}) {
+        EXPECT_EQ(a->verbs, plain.verbs);
+        EXPECT_EQ(a->source, plain.source);
+        EXPECT_EQ(a->target, plain.target);
+        ASSERT_EQ(a->source_widths.size() * 2, a->source.size());
+        ASSERT_EQ(a->target_widths.size() * 2, a->target.size());
+      }
+      for (std::size_t k = 0; k < both.source_widths.size(); ++k) {
+        EXPECT_NEAR(both.source_widths[k], by(both.source[2 * k], both.source[2 * k + 1]), 1e-9);
+        EXPECT_NEAR(both.target_widths[k], by(both.target[2 * k], both.target[2 * k + 1]), 1e-9);
+        EXPECT_EQ(one.source_widths[k], 1);
+      }
+      EXPECT_EQ(one.target_widths, both.target_widths);
+    }
+  const auto from = shape(1, 3), to = shape(2, 3);
+  const Aligned a = align(from, to, MorphRule::Manim, {}, {}, widths(from), widths(to));
+  std::size_t points = 0;
+  for (std::size_t k = 0; k < a.source_widths.size(); ++k) {
+    const bool point = k > 9;  // the second contour, which has no partner
+    EXPECT_NEAR(a.source_widths[k], point ? a.target_widths[k] : by(a.source[2 * k], a.source[2 * k + 1]), 1e-9) << k;
+    points += point;
+  }
+  EXPECT_EQ(points, 10u);
+  EXPECT_THROW(align(from, to, MorphRule::Manim, {}, {}, std::vector<double>{1, 2}, {}), std::invalid_argument);
+}
+
 TEST(Morph, PairsTheCurvesBeforeACut) {
   const auto g = golden("v2_align.json");
   std::mt19937 rng(48);

@@ -146,7 +146,9 @@ bool converts(Conversion c, Domain in, Domain out) {
       return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::DisplayLinear;
     case Conversion::OutputEncode: return in == Domain::DisplayLinear && out == Domain::SrgbEncoded;
     case Conversion::RenderToTexture:
-      return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::Data;
+      return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear || in == Domain::BackdropTriple) && out == Domain::Data;
+    case Conversion::Finish:
+      return (in == Domain::DisplayLinear || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
   }
   return false;
 }
@@ -160,6 +162,7 @@ bool writes(Conversion c, Domain out) {
     case Conversion::Composite: return out == Domain::DisplayLinear;
     case Conversion::OutputEncode: return out == Domain::SrgbEncoded;
     case Conversion::RenderToTexture: return out == Domain::Data;
+    case Conversion::Finish: return out == Domain::DisplayLinear;
   }
   return false;
 }
@@ -173,6 +176,7 @@ bool conversion_stage(Conversion c, Stage s) {
     case Conversion::Composite: return s == Stage::Frame;
     case Conversion::OutputEncode: return s == Stage::Output;
     case Conversion::RenderToTexture: return s == Stage::Data;
+    case Conversion::Finish: return s == Stage::Frame;
   }
   return false;
 }
@@ -468,7 +472,8 @@ BuildResult GraphBuilder::build() const {
           c.error("T3", port.name, std::string("reduces ") + name(port.structure) + " to " + name(out.structure));
       }
       if (port.coverage != Coverage::None && out.coverage != port.coverage &&
-          k.conversion != Conversion::Composite && k.conversion != Conversion::RenderToTexture)
+          k.conversion != Conversion::Composite && k.conversion != Conversion::RenderToTexture &&
+          k.conversion != Conversion::Finish)
         c.error("T4", port.name, std::string("coverage ") + name(port.coverage) + " becomes " + name(out.coverage));
       if (k.conversion == Conversion::None && port.domain == out.domain && !stage_holds(k.stage, port_type(port)))
         c.error("T5", port.name, std::string("reads ") + to_string(port_type(port)) + " at stage " + name(k.stage));

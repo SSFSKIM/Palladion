@@ -33,7 +33,8 @@ struct Frame {
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
   std::uint32_t sheer;  // whether anything translucent casts
-  std::uint32_t pad[3];
+  std::uint32_t answers;  // bytes from here to put_answers' words, or 0
+  std::uint32_t pad[2];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -69,6 +70,13 @@ Movers movers(const scene::FrameDescription&, std::uint32_t step);
 std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t chunks);
 std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base);
+
+/// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
+/// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.
+std::vector<std::uint32_t> answering(const scene::Scene3&);
+/// Of each of view3d::chunk_draws' chunks whether its draw is one of them; a multiple of 16 bytes, given back.
+std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to);
+std::size_t answers_bytes(std::size_t chunks);
 
 /// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
 /// their steps, twelve floats a draw, and view3d::chunk_draws.

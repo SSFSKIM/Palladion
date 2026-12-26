@@ -229,7 +229,25 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     return true;
   };
 
-  // -- the four states (the stage page, section 4, part 4)
+  // -- the four states (the stage page, section 4, part 4), as the pieces' domain sees them at its own time
+  std::uint32_t domain = 0;
+  if (!e.domains.empty()) {
+    bool first = true;
+    for (const ExternalClipPlan& x : plan) {
+      if (x.heartbeat) continue;  // of the scene's own, and nothing reads it
+      const std::uint32_t its = e.domain_of[x.clip.node];
+      if (!std::exchange(first, false) && its != domain) {
+        const std::uint32_t opens = std::uint32_t(e.domains[its ? its : domain].node);
+        at_clip(d, ir::code("OWN_TIME_UNSUPPORTED"), comp, x.clip,
+                subject(comp, x.clip.node, x.clip.property) + " is stepped by an updater that Python runs, as others are, and " +
+                    node_name(comp, opens) + " keeps time of its own: updaters that Python runs stand all inside it or all outside "
+                    "it, for now");
+        out.kind = ExternalOutcome::Kind::Refused;
+        return out;
+      }
+      domain = its;
+    }
+  }
   StateScene scenes[4];
   StateScene* cur = &scenes[0];      // shown at k
   StateScene* prev = &scenes[1];     // shown at k - 1
@@ -286,11 +304,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
                      : st == ReadState::Shown   ? cur
                                                 : prev;
     const std::int64_t f = st == ReadState::ShownBefore ? k - 1 : k;
-    if (sc->frame != f) sc->reset(e, f);
     const std::int64_t t = e.grid.frame_start(f);
     const Activation activation = st == ReadState::Left      ? Activation{t, nullptr, true}
                                   : st == ReadState::Capture ? Activation{t, nullptr, false}
                                                              : Activation{};
+    if (sc->frame != f) sc->reset(e, f, domain, activation);
     const std::shared_ptr<const ClipGraph::Walk> w = walk_for(st, k, r, reader);
     if (w)
       for (std::uint32_t pos : *w->steps) {
@@ -756,7 +774,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       }
       // A belt (part 3 (c)): what this frame's states computed before the reply is computed again.
       for (StateScene* sc : {cur, left, capture})
-        if (sc->frame == k) sc->reset(e, k);
+        if (sc->frame == k) sc->frame = std::numeric_limits<std::int64_t>::min();  // made again when next asked for
       // F3's belt, after the ending reply: a clip ending at the cut whose end reaches an ending
       // piece whose last step changed it. Passing it proves nothing (BAKE_ANIMATION_INPUT is the
       // compile's).

@@ -11,7 +11,8 @@ namespace palladion::shaderc {
 /// The values of schema::ShaderFieldType, ShaderPoint and TexelFormat (cpp/ir/schema/package.fbs), which the build job
 /// asserts are these.
 enum FieldType : std::uint8_t { kFloat, kInt, kUint, kBool, kTexture, kTextureUint, kSampler, kField1, kField2, kField3 };
-enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial };
+enum Point : std::uint8_t { kDataTexel, kFrameEffect, kFrameFilter, kMaterial, kPainted };
+constexpr bool on_surface(std::uint8_t point) { return point == kMaterial || point == kPainted; }
 enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, kUint1, kUint2, kUint4 };
 
 /// What the engine pushes to a shader that runs once beside the shader's values: 8 words (the region's origin and extent, the
@@ -24,9 +25,9 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// that of what this pass writes, the result's and that of what the pass before wrote, with the seed between, and the pass and
 /// their count (RepeatWord). The third of its handles is what the pass before wrote. So 64 bytes are left.
 ///
-/// A surface's material runs in one of two kernels. The one that is shipped shades points of many surfaces at once, whose values
+/// A surface's shader runs in one of two kernels. The one that is shipped shades points of many surfaces at once, whose values
 /// and handles, those of its textures too, are in memory (material_points.slang). The one that is examined shades one point,
-/// whose numbers it is pushed (kPointParts), and runs on no GPU.
+/// whose numbers it is pushed (kPointParts, and of a painted surface kArrivingParts), and runs on no GPU.
 ///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
@@ -39,16 +40,29 @@ constexpr struct {
   const char* name;
   std::uint32_t size;
 } kPointParts[] = {{"position", 3}, {"positionX", 3}, {"positionY", 3}, {"own", 3}, {"ownX", 3}, {"ownY", 3}, {"normal", 3}, {"normalX", 3}, {"normalY", 3}, {"flatNormal", 3}, {"toEye", 3},
-                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}};
-/// Where parts begin among a point's words, and its last word: with a 1 there the kernel stores what the material reads.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointAsks = 55, kPointWords = 56 };
+                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}};
+/// What arrives there, after a point's words: each lamp's in turn, then the rest. An Amount is its value and its slope.
+constexpr std::uint32_t kMostLamps = 4;
+constexpr struct {
+  const char* name;
+  std::uint32_t size;
+  bool amount = false;
+} kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}, {"unshaded", 3}, {"shine", 3, true}};
+/// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
+constexpr std::uint32_t kUsesFrom = 16;
+/// And past room for more of those: set where the code can give an opacity.
+constexpr std::uint32_t kLetsThrough = 1u << 24;
+constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
+/// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
+/// always 1, which only code that can give an opacity looks at.
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointAsks = 59, kPointOne = 60, kPointWords = 61 };
 
 struct Block {
-  bool repeats = false, material = false;
+  bool repeats = false, surface = false, painted = false;
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
   std::uint32_t handles = 0, textures = 0;  // the textures among them that a frame may have made
   bool far = false;
-  std::uint32_t wrapper_words() const { return material ? kPointWords : repeats ? kRepeatWords : 8; }
+  std::uint32_t wrapper_words() const { return painted ? kPointWords + kArrivingWords : surface ? kPointWords : repeats ? kRepeatWords : 8; }
   std::uint32_t wrapper_handles() const { return repeats ? 3 : 2; }
   std::uint32_t most_bytes() const { return 4 * (kPushedWords - wrapper_words() - 2 * wrapper_handles()); }
   std::uint32_t most_textures() const { return most_bytes() / 8 - 1; }  // beside an address
@@ -56,7 +70,7 @@ struct Block {
   std::uint32_t handles_to() const { return handles_from() + 2 * handles; }
   std::uint32_t leaves() const { return handles_to() + 2 * wrapper_handles(); }
 };
-Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, bool material = false);
+Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool repeats, std::uint8_t point = kDataTexel);
 
 struct Kernel {
   Point point;
@@ -68,7 +82,7 @@ struct Kernel {
 const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";
 
-/// `far`: read the values through their address; of a material, the kernel that is shipped.
+/// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
 std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);

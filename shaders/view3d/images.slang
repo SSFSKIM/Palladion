@@ -21,7 +21,7 @@ struct ImageHead {
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint pad;
+    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
 };
 
 struct SurfaceLines {
@@ -126,6 +126,19 @@ PER_PIXEL float linesCover(float at, float2 by, float width) {
     return covered * smoothstep(2.0, 6.0, apart / max(width, 1.0));
 }
 
+// A sky's picture (package.fbs, Light.picture) seen from the middle of it along `way`, which changes by wx and wy from this
+// pixel to the next: the middle column lies along +Y, a quarter of the picture further right +X, and the top row +Z. The way
+// has no seam and no poles, so what the place on the picture changes by is worked out from it.
+PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
+    static const float kTurn = 0.15915494309;  // 1 / 2 pi
+    const float flat2 = max(dot(way.xy, way.xy), 1e-20 * way.z * way.z + 1e-30), flat = sqrt(flat2), all2 = flat2 + way.z * way.z;
+    const float2 uv = float2(0.5 + atan2(way.x, way.y) * kTurn, atan2(flat, way.z) * (2.0 * kTurn));
+    const float2 about = float2(way.y, -way.x) * (kTurn / flat2), away = way.xy / flat;
+    const float2 dx = float2(dot(about, wx.xy), (dot(away, wx.xy) * way.z - flat * wx.z) * (2.0 * kTurn) / all2),
+                 dy = float2(dot(about, wy.xy), (dot(away, wy.xy) * way.z - flat * wy.z) * (2.0 * kTurn) / all2);
+    return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
+}
+
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
@@ -137,6 +150,11 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
+    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+        const SurfaceImage m = entry[1];
+        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        return false;
+    }
     if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                 asfloat(t.vertices[head.value + head.stride * t.at.z]));

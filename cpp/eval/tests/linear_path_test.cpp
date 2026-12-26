@@ -383,6 +383,37 @@ TEST(PathSwitch, ASourceBringsItsWidths) {
   }
 }
 
+/// So is that of a stroke whose points follow values, however these are said, in a node of its own and in a switch.
+TEST(PathSwitch, AStrokeWhosePointsMoveReachesByItsWidestToo) {
+  Package s;
+  const std::vector<V> line{V::MoveTo, V::LineTo};
+  const auto verbs = verbs_with_widths(line, {0.5f, 3});
+  const std::uint32_t by = tracker(s, {4, 0});
+  const E x = read(s, by, C::Property, 0, P::Value), zero = s.b.constant(0);
+  const std::vector<Package::Term> terms{{linear_data(2, {0, 1}), {x, zero}}};
+  const auto fixed = s.path(0, path_data(line, {0, 0, 4, 0}, {0.5f, 3}));
+  const auto each = s.expr_path(0, verbs, {zero, zero, x, zero}), sum = s.linear_path(0, verbs, terms);
+  std::vector<S::PathSourceUnion> k(1);
+  k[0].Set(s.linear(verbs, terms));
+  const auto chosen = s.path_switch(0, std::move(k));
+  s.base(chosen, P::Choice, constant({1}));
+  for (const auto i : {fixed, each, sum, chosen}) s.base(i, P::StrokeWidth, constant({0.1})), s.base(i, P::StrokeOpacity, constant({1}));
+  s.t().root = s.frames(1);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at = e->evaluate(0);
+  const auto reach = [&](std::uint32_t i) { return stroke_reach(at.nodes[i], impl_of(*e).nodes[i].drawn(at.nodes[i])); };
+  const double want = reach(fixed);
+  EXPECT_GE(want, 0.15 - 1e-6);
+  for (const auto i : {each, sum, chosen}) {
+    ASSERT_TRUE(at.nodes[i].geometry.path);
+    EXPECT_EQ(at.nodes[i].geometry.path->widths, (std::vector<double>{0.5, 3}));
+    EXPECT_EQ(reach(i), want);
+  }
+}
+
 TEST(PathSwitch, AChoiceThatFollowsAValueIsSteppedAndAnInstantGivesItsFirstFrame) {
   Drawings x;
   const auto now = x.s.frames(0);

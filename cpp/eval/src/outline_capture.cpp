@@ -250,19 +250,18 @@ struct Taking {
     if (!drawn) return point_at({}, way, own(k));  // it draws nothing: a point at its own origin
     const auto points = e.points_of(n, s.node());
     if (!points) refuse(what(k) + " has no control points to go from or to");
-    if (!points->widths.empty())
-      refuse(ir::code("MORPH_ENDPOINT"), what(k) + " has a stroke whose width changes along it, which a change of shape does not carry "
-                                                   "yet: give both an even stroke, or fade from one to the other");
     // Of an outline without a point: the scene's origin, as Manim's empty object lies there.
     if (points->points.empty()) return point_at({}, kSame);
     curve::PathD path{points->verbs, points->points};
+    std::vector<double>* widths = nullptr;
+    if (!points->widths.empty()) path.carries = curve::bit(curve::Number::Width), path.numbers = points->widths, widths = &out.widths;
     if (points->pieces) out.pieces = *points->pieces;
     bring(path.points, k, way, own(k));
     try {
       if (p.drawn(n).captured)  // as Manim's transformed object holds them: a curve per cubic, no closing curve added
-        out.points = curve::aligned_manim_points(path);
+        out.points = curve::aligned_manim_points(path, widths);
       else
-        out.points = curve::manim_points(path, out.pieces.empty() ? nullptr : &out.pieces);
+        out.points = curve::manim_points(path, out.pieces.empty() ? nullptr : &out.pieces, widths);
     } catch (const std::invalid_argument& error) {
       refuse(what(k) + " does not read (" + error.what() + ")");
     }
@@ -374,7 +373,8 @@ void SceneEvaluator::Impl::make_outline(std::uint32_t k) const {
     curve::Aligned pair;
     try {
       const auto rule = t.o.capture->rule() == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim;
-      pair = curve::align(memo.ends[0].points, memo.ends[1].points, rule, memo.ends[0].pieces, memo.ends[1].pieces);
+      pair = curve::align(memo.ends[0].points, memo.ends[1].points, rule, memo.ends[0].pieces, memo.ends[1].pieces,
+                          memo.ends[0].widths, memo.ends[1].widths);
     } catch (const std::invalid_argument& error) {
       t.refuse(outline_name(t.comp, t.o) + "'s two ends do not pair (" + error.what() + ")");
     }
@@ -404,6 +404,10 @@ void SceneEvaluator::Impl::make_outline(std::uint32_t k) const {
     memo.path.verbs = std::move(pair.verbs);
     if (!pair.pieces.empty()) memo.path.pieces = std::make_shared<const std::vector<std::uint32_t>>(std::move(pair.pieces));
     memo.path.rows = rows;
+    for (std::vector<double>* side : {&pair.source_widths, &pair.target_widths})
+      for (double& w : *side) w = double(float(w));  // as the bake writes them
+    if (pair.source_widths != pair.target_widths) memo.path.widths_to = std::move(pair.target_widths);
+    memo.path.widths = std::move(pair.source_widths);
     memo.path.terms = {{memo.matrix.data(), nullptr, columns}};
   } catch (Refused& why) {
     memo.refusal = why.code;
@@ -548,7 +552,11 @@ std::optional<std::vector<OutlineBaked>> bake_outlines(const ir::Container& pack
       flatbuffers::FlatBufferBuilder fbb;
       const auto verbs = fbb.CreateVector(made.path.verbs);
       const auto pieces = made.path.pieces ? fbb.CreateVector(*made.path.pieces) : 0;
-      fbb.Finish(S::CreatePathVerbs(fbb, verbs, pieces));
+      const auto numbers = [&](const std::vector<double>& widths) {
+        return widths.empty() ? flatbuffers::Offset<flatbuffers::Vector<float>>() : fbb.CreateVector(std::vector<float>(widths.begin(), widths.end()));
+      };
+      const auto widths = numbers(made.path.widths), widths_to = numbers(made.path.widths_to);
+      fbb.Finish(S::CreatePathVerbs(fbb, verbs, pieces, widths, widths_to));
       b.verbs = finished(fbb);
     }
     flatbuffers::FlatBufferBuilder fbb;

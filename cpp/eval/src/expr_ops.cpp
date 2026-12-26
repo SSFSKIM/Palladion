@@ -12,8 +12,6 @@
 
 #include "palladion/eval/fields.h"
 
-#include "expr_line.h"
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -1107,6 +1105,25 @@ std::optional<std::uint32_t> knot_near(const SampledTable& t, double x, bool up)
 double slope_at(const SampledTable& t, std::uint32_t c, double x) {
   return x >= t.domain_min && x < t.domain_max ? segment_slope(t, segment_of(t, x), c) : 0.0;
 }
+/// Joins component c of the samples [first, last) to lo and hi, in their order, by the blocks of SampledTable::ranges where whole
+/// ones lie inside. `level` 0 is the samples', and `items` how many a level has, whose ranges begin at `at`.
+void join_samples(const SampledTable& t, std::uint32_t c, std::size_t first, std::size_t last, double& lo, double& hi, std::uint32_t level = 0,
+                  std::size_t items = 0, std::size_t at = 0) {
+  constexpr std::size_t kBlock = SampledTable::kBlock;
+  const auto each = [&](std::size_t from, std::size_t to) {
+    for (std::size_t k = from; k < to; ++k) {
+      const double* const both = level ? &t.ranges[at + 2 * (k * t.dims + c)] : nullptr;
+      const double least = both ? both[0] : t.values[k * t.dims + c], most = both ? both[1] : least;
+      lo = std::min(lo, least), hi = std::max(hi, most);
+    }
+  };
+  if (!level) items = t.count();
+  const std::size_t from = (first + kBlock - 1) / kBlock, to = last / kBlock;
+  if (t.ranges.empty() || from >= to) return each(first, last);
+  each(first, from * kBlock);
+  join_samples(t, c, from, to, lo, hi, level + 1, items / kBlock, level ? at + 2 * items * t.dims : 0);
+  each(to * kBlock, last);
+}
 bool bound_table(const OpContext& n) { return n.table != nullptr && n.index < n.table->dims && n.table->count() >= 2; }
 
 double v_sampled(const double* x, const OpContext& n) {
@@ -1134,7 +1151,7 @@ Interval i_sampled(const Interval* x, const OpContext& n) {
   r.may_be_nan = std::isinf(a.lo) || std::isinf(a.hi);
   const std::uint32_t k0 = segment_of(t, a.lo), k1 = segment_of(t, a.hi);
   auto add = [&](std::uint32_t k) { r.lo = std::min(r.lo, sample_at(t, k, n.index)), r.hi = std::max(r.hi, sample_at(t, k, n.index)); };
-  for (std::uint32_t k = k0 + 1; k <= k1; ++k) add(k);
+  join_samples(t, n.index, std::size_t(k0) + 1, std::max(std::size_t(k0), std::size_t(k1)) + 1, r.lo, r.hi);
   if (const auto k = knot_near(t, a.lo, true)) add(*k);
   if (const auto k = knot_near(t, a.hi, false)) add(*k);
   return inherit(r, {a});
@@ -1644,55 +1661,26 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 
 }  // namespace
 
-void sine_knots(bool is_sin, const double* x, const double* dx, double* v, double* d, std::size_t n) {
-  for (std::size_t i = 0; i < n; ++i) {
-    v[i] = is_sin ? lsin(x[i]) : lcos(x[i]);
-    d[i] = dx[i] == 0 ? 0 : (is_sin ? lcos(x[i]) : -lsin(x[i])) * dx[i];
-  }
-}
-
-void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n, double* other,
-                std::size_t stride) {
-  // The value's rule is trig(a, is_sin) and the slope's factor trig(a, !is_sin), negated for cos.
-  // The ends' sines and cosines are kept from box to box: a box starts where the last one ended.
-  double from = Interval::kNaN, from_s = 0, from_c = 0;
-  auto end = [&](double x, double& s, double& c) {
-    if (x == from) {  // of either zero: their sines are zeros, which no rule tells apart
-      s = from_s, c = from_c;
-    } else {
-      s = lsin(x), c = lcos(x);
-      from = x, from_s = s, from_c = c;
-    }
-  };
-  for (std::size_t i = 0; i < n; ++i) {
-    const double lo = a.lo[i], hi = a.hi[i];
-    Interval s, c;
-    if (lo < hi && hi - lo < 2 * kPi && std::max(std::fabs(lo), std::fabs(hi)) < 0x1p40) {
-      double s0, c0, s1, c1;
-      end(lo, s0, c0);
-      end(hi, s1, c1);
-      auto ends = [](double p, double q) {
-        return Interval::of(std::max(down(std::min(p, q)), -1.0), std::min(up(std::max(p, q)), 1.0));
-      };
-      s = ends(s0, s1), c = ends(c0, c1);
-      if (hits(lo, hi, kPi / 2, 2 * kPi)) s.hi = 1;
-      if (hits(lo, hi, -kPi / 2, 2 * kPi)) s.lo = -1;
-      if (hits(lo, hi, 0.0, 2 * kPi)) c.hi = 1;
-      if (hits(lo, hi, kPi, 2 * kPi)) c.lo = -1;
-    } else {
-      s = trig(Interval::of(lo, hi), true), c = trig(Interval::of(lo, hi), false);
-    }
-    const Interval& v = is_sin ? s : c;
-    const Interval k = is_sin ? c : Interval::of(-s.hi, -s.lo);
-    if (other) other[i] = (is_sin ? c : s).lo, other[stride + i] = (is_sin ? c : s).hi;
-    const double dlo = a.dlo[i], dhi = a.dhi[i];
-    out.lo[i] = v.lo, out.hi[i] = v.hi;
-    out.dlo[i] = std::min(std::min(k.lo * dlo, k.lo * dhi), std::min(k.hi * dlo, k.hi * dhi));
-    out.dhi[i] = std::max(std::max(k.lo * dlo, k.lo * dhi), std::max(k.hi * dlo, k.hi * dhi));
-  }
-}
-
 std::span<const OpRow> op_table() { return kTable; }
+
+void SampledTable::find_ranges() {
+  ranges.clear();
+  std::size_t at = 0;  // of the level that is read, once the first is there
+  for (std::size_t items = count(), level = 0; items >= kBlock; ++level) {
+    const std::size_t blocks = items / kBlock, to = ranges.size();
+    ranges.resize(to + 2 * blocks * dims);
+    for (std::size_t b = 0; b < blocks; ++b)
+      for (std::uint32_t c = 0; c < dims; ++c) {
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (std::size_t k = b * kBlock; k < (b + 1) * kBlock; ++k) {
+          lo = std::min(lo, level ? ranges[at + 2 * (k * dims + c)] : values[k * dims + c]);
+          hi = std::max(hi, level ? ranges[at + 2 * (k * dims + c) + 1] : values[k * dims + c]);
+        }
+        ranges[to + 2 * (b * dims + c)] = lo, ranges[to + 2 * (b * dims + c) + 1] = hi;
+      }
+    at = to, items = blocks;
+  }
+}
 
 const OpRow* find_op(std::uint32_t id) { return id < kTable.size() ? &kTable[id] : nullptr; }
 

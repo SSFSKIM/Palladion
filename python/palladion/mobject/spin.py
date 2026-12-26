@@ -86,13 +86,14 @@ def _deep(h) -> bool:
 
 
 def lie_flat(h, turned: bool = True) -> None:
-    """Before what numbers have tilted is `turned` in space by a play: see `stand_apart`. Where a play that turns it in no such
+    """Before what numbers have tilted is `turned` in space by a play, or where its node holds a turn in space already, as a
+    copy's does that was made after such a play: see `stand_apart`. Where a play that turns it in no such
     way, or a line that has it go by a value, has taken its points as they are, they stay so."""
     from .handle import settling
 
     if not _deep(h) or h.__dict__.get("_points_taken"):
         return
-    if turned:
+    if turned or tilted(h.node):
         with settling():
             h._lie_flat()
     else:
@@ -111,18 +112,19 @@ def stand_apart(handles, items) -> None:
     turned = {id(m.node) for h in (*(h for it in items for h in it._turns_in_space()), *(
         h for h in handles if h.__dict__.get("_updaters"))) for m in h.get_family()}
     for h in deep:
-        if any(id(n) in turned or n is not h.node and tilted(n) for n in (h.node, *_chain(h.node))):
+        if any(id(n) in turned or tilted(n) for n in (h.node, *_chain(h.node))) or getattr(h, "_stands_high", False):
             lie_flat(h)
 
 
 def refuse_deep(handles, tilters) -> None:
-    """Once the clips are written: a path that is left with a depth, and that `tilters` turn, which would be drawn squashed."""
+    """Once the clips are written: a path that is left with a depth, and that one of `tilters(node)` turns or leans out of the
+    picture's plane, which would be drawn squashed."""
     from .lowering import _chain
 
     for h in handles:
         if _deep(h):
             for n in (h.node, *_chain(h.node)):
-                for item in tilters.get(id(n), ()):
+                for item in tilters(n):
                     raise NotImplementedError(
                         f"{type(item).__name__} at {item.site[0]}:{item.site[1]} turns {h!r} out of the picture's plane, and "
                         "numbers had tilted it before, which gives its points a depth that a drawing in the picture has not"

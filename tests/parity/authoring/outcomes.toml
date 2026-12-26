@@ -1859,7 +1859,7 @@ text = "builds"
 
 
 [ShowSubmobjectsOneByOne]
-arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.fill_opacity (the node at <line>): the clip at <line> [0, 30) overlaps t", saw = "build PROPERTY_CONFLICT"}
+arrow = "builds"
 
 axes = "builds"
 
@@ -2011,7 +2011,7 @@ text = "builds"
 
 
 [SpiralIn]
-arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.translation (the node at <line>): the clip at <line> [0, 30) overlaps th", saw = "build PROPERTY_CONFLICT"}
+arrow = {refused = "PROPERTY_CONFLICT"}
 
 axes = "builds"
 

@@ -1011,7 +1011,7 @@ def _logged_class(cls):
 
 
         def __getattribute__(self, name):
-            val = object.__getattribute__(self, name)
+            val = cls.__getattribute__(self, name)
             if name == "node" and not _internal(sys._getframe(1).f_code.co_filename):
                 # the node behind a view is the engine's, read as it stands at the compile wherever the author's
                 # code takes it (clause 4): palladion's own code reads it unwatched
@@ -1528,9 +1528,11 @@ def _bound(fn, capture, arg_family, split):
     """The updater as the trace runs it: a bound method's `__self__` takes the first
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
-    handles are views there."""
+    handles are views there. An object that is called is the bound method of its class's `__call__`."""
     from palladion.mobject.handle import Mobject, is_view
 
+    if _author_object(fn) and isinstance(getattr(type(fn), "__call__", None), types.FunctionType):
+        fn = fn.__call__
     name = getattr(fn, "__name__", "the updater")
     if not isinstance(fn, types.MethodType):
         return capture.value(fn, name)
@@ -1539,7 +1541,7 @@ def _bound(fn, capture, arg_family, split):
     if isinstance(own, Mobject):
         me = own if is_view(own) else arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
-        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
+        me = capture.made[id(own)][1] if id(own) in capture.made else _stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)
     else:
         me = capture.value(own, "self")
@@ -1663,7 +1665,10 @@ def _components(w: Write) -> tuple:
             return const(held)  # any other leaf held at one value
 
         try:
-            return [float(x) for x in replace_leaves(out, leaf)]
+            known = {}
+            for x in _stops_in(out):  # when its stops are isn't known yet: it is told by what it is made of
+                known[id(x)] = const(sum(float(a) for a in replace_leaves(x.args, leaf, known)))
+            return [float(x) for x in replace_leaves(out, leaf, known)]
         except (TypeError, ValueError, ArithmeticError):
             return None
 
@@ -1682,6 +1687,23 @@ def _components(w: Write) -> tuple:
         grows.append(abs(a[i] - b[i]) > 1e-9 and not through)
         passed.append(through)
     return tuple(grows), tuple(passed)
+
+
+def _stops_in(roots) -> list:
+    """The values through stops at moments of the script (`expr.STOPS`) under `roots`, one inside another first."""
+    from palladion import expr as X
+
+    if not X.moments_made:
+        return []
+    out, done, stack = [], set(), [(r, False) for r in roots if isinstance(r, X.Expr)]
+    while stack:
+        x, ready = stack.pop()
+        if ready:
+            out += [x] if x.op == X.STOPS else []
+        elif id(x) not in done:
+            done.add(id(x))
+            stack += [(x, True), *((a, False) for a in x.args)]
+    return out
 
 
 def _changes_of(fam, chain) -> list:
@@ -1947,14 +1969,14 @@ class _Capture:
         elif isinstance(v, _MUTABLE) and _copyable(v):
             return self._container(v, label, site)
         elif type(v) is types.SimpleNamespace:
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         elif type(v) is tuple:
             return tuple(self.value(x, f"{label}[{i}]", site) for i, x in enumerate(v))
         elif isinstance(v, np.ndarray) and v.dtype != object:
             out = v.copy()
             self.places.append((("array", id(v)), label, v, lambda out=out: out, None))
         elif _author_object(v):
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         else:
             self._pass(v, label)
             return v
@@ -2497,6 +2519,18 @@ class _Stand:
         d["_set"][name] = value
 
 
+class _CalledStand(_Stand):
+    """One of an object that is called as a function."""
+
+    def __call__(self, *args, **kwargs):
+        return self.__getattr__("__call__")(*args, **kwargs)
+
+
+def _stand(obj, capture: _Capture, label: str, family=None) -> _Stand:
+    called = isinstance(getattr(type(obj), "__call__", None), types.FunctionType)
+    return (_CalledStand if called else _Stand)(obj, capture, label, family)
+
+
 def _global_names(code) -> set:
     names = set(code.co_names)
     for c in code.co_consts:
@@ -2506,6 +2540,8 @@ def _global_names(code) -> set:
 
 
 def _updater_name(fn) -> str:
+    if callable(fn) and _author_object(own := getattr(fn, "__self__", fn)) and getattr(fn, "__name__", "__call__") == "__call__":
+        return f"the updater {type(own).__name__}"
     name = getattr(fn, "__name__", None)
     if name and name != "<lambda>":
         return f"the updater {name}"

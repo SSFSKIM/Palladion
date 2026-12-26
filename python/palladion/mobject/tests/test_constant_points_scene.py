@@ -91,7 +91,7 @@ def test_a_static_line_read_live_builds() -> None:
 
 
 @pytest.mark.parametrize("anim", [lambda l: P.FadeIn(l), lambda l: P.Indicate(l), lambda l: P.FadeOut(l),
-                                  lambda l: l.animate.set_color(P.RED).shift(P.UP)],
+                                  lambda l: l.animate.set_color(P.RED).set_brightness(.5).shift(P.UP)],
                          ids=["FadeIn", "Indicate", "FadeOut", "animate"])
 def test_a_line_whose_transform_or_paint_changes_builds(anim) -> None:
     _built(lambda l: l.live.point_from_proportion(0.4), lambda l: [anim(l)])

@@ -25,9 +25,12 @@ std::string image_data_problem(std::span<const std::uint8_t> bytes);
 /// The same of an ImageData of numbers, and of one as the picture of a FieldSet.
 std::string number_data_problem(std::span<const std::uint8_t> bytes);
 std::string field_set_problem(const schema::FieldSet& set, std::span<const std::uint8_t> bytes);
-/// Of one as the heights of a Form's piece, and of an image as a FormPaint's strokes.
+/// Of one as the heights of a Form's piece, and of an image that is read as numbers: a FormPaint's strokes, a field's grain.
 std::string form_picture_problem(const schema::FormPiece& piece, std::span<const std::uint8_t> bytes);
-std::string strokes_problem(std::span<const std::uint8_t> bytes);
+std::string image_numbers_problem(std::span<const std::uint8_t> bytes);
+/// Of one as the picture of a sky (package.fbs Light.picture): halves alone, three a pixel, twice as wide as high, each finite
+/// and not below 0.
+std::string sky_picture_problem(std::span<const std::uint8_t> bytes);
 /// A sampled function as a Sampled expression reads it (C3 B2), stricter than a
 /// SampledCurve's: any dims >= 1, 2 to 2^24 samples (a surface finds its place in f32), a finite domain with min < max
 /// and a finite width, every sample finite and every difference of neighbouring samples

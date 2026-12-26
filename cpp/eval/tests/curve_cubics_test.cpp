@@ -37,10 +37,10 @@ struct Drawn {
   std::size_t chords = 0, cubics = 0;
   double farthest = 0;  // in tolerances: the curve from what is drawn, and what is drawn from the curve
 };
-/// `p` over [t0, t1] in cubics, each held against 65 of the curve's points between its parameters.
-Drawn drawn(const Program& p, double t0, double t1, double tolerance, EvaluatedPath* out = nullptr, std::vector<double> reads = {}) {
-  std::vector<double> params;
-  const EvaluatedPath path = sample_curve(p, t0, t1, 0, reads, tolerance, &params, {}, CurveForm::Cubics);
+/// `path`, of `p` over [t0, t1] at `reads` with its vertices' `params`: each chord and cubic held against 65 of the
+/// curve's points between its parameters.
+Drawn held(const Program& p, double t0, double t1, double tolerance, const EvaluatedPath& path, const std::vector<double>& params,
+           const std::vector<double>& reads) {
   Drawn d;
   EXPECT_EQ(params.size(), path.verbs.size());
   const double* q = path.points.data();
@@ -76,7 +76,14 @@ Drawn drawn(const Program& p, double t0, double t1, double tolerance, EvaluatedP
     if (verb == V::CubicTo || leap < 0.5 * std::hypot(q[-2] - start[0], q[-1] - start[1]))
       for (const Pt& c : piece) d.farthest = std::max(d.farthest, (to_line(c, curve) - coarse) / tolerance);
   }
-  if (out) *out = path;
+  return d;
+}
+/// The same of its sampling in cubics.
+Drawn drawn(const Program& p, double t0, double t1, double tolerance, EvaluatedPath* out = nullptr, std::vector<double> reads = {}) {
+  std::vector<double> params;
+  EvaluatedPath path = sample_curve(p, t0, t1, 0, reads, tolerance, &params, {}, CurveForm::Cubics);
+  const Drawn d = held(p, t0, t1, tolerance, path, params, reads);
+  if (out) *out = std::move(path);
   return d;
 }
 
@@ -267,6 +274,185 @@ TEST(CurveCubics, RandomCurvesAreWithinTheirTolerance) {
   EXPECT_GT(complete, 450u);
   EXPECT_GT(cubics, 5000u);
   EXPECT_GT(chords, 5000u);
+}
+
+/// A curve through a sum of tables read at one place, each times a wave of the read: as a flow or a signal is drawn from what a
+/// script worked out. `cells` is how many of a table's cells it runs through.
+struct SumOfTables {
+  Program p;
+  double t0, t1, cells;
+  bool plain;  // the sum alone, at its own parameter
+};
+SumOfTables sum_of_tables(std::mt19937& random) {
+  const auto below = [&](int n) { return int(random() % std::uint32_t(n)); };
+  Builder b;
+  const E t = b.param(0), r = b.read(0);
+  const int cells = 24 << below(4), terms = 4 + below(50), kind = below(5), rough = below(4);
+  const double from = -3 + 0.1 * below(3), step = (3 - from) / cells;
+  const E place = kind == 1 ? 0.8 * t - 0.3 : t;
+  E sum = 0.1 * r;
+  for (int k = 0; k < terms; ++k) {
+    SampledTable table{from, 3, 1, {}};
+    const double bend = 1 + below(5), turn = below(7), size = 1.5 / terms;
+    for (int i = 0; i <= cells; ++i) {
+      const double x = from + i * step;
+      table.values.push_back(size * (std::cos(bend * x + turn) + (rough == 0 ? (below(101) - 50) / 50.0 : 0)));
+    }
+    sum = sum + b.sampled(std::make_shared<const SampledTable>(std::move(table)), std::uint32_t(k), place) * cos((0.5 + 0.25 * k) * r + turn);
+  }
+  E x = t, y = sum;
+  if (kind == 2) y = sum * max(min(2 * (t + r), b.constant(1)), b.constant(0));  // it comes in from one side
+  if (kind == 3) y = sum * exp(-0.3 * (t * t)) + 0.2 * sin(2 * t - r);
+  if (kind == 4) {  // seen by a camera
+    const E w = 1 + 0.1 * t + 0.15 * sum;
+    x = t / w, y = sum / w;
+  }
+  std::string error;
+  const std::uint32_t outputs[2] = {x.id, y.id};
+  auto p = Program::compile(b.graph, outputs, 1, error);
+  EXPECT_TRUE(p) << error;
+  const double t0 = -3.5 + 0.5 * below(4), t1 = t0 + std::ldexp(5.0, -below(4));
+  const double passed = (std::min(t1, 3.0) - std::max(t0, from)) / step;
+  if (below(3) == 0) return {std::move(*p), t1, t0, passed, kind == 0};
+  return {std::move(*p), t0, t1, passed, kind == 0};
+}
+
+TEST(CurveCubics, ASumOfTablesTakesAPieceFromSampleToSample) {
+  std::mt19937 random(31);
+  for (int round = 0; round < 300; ++round) {
+    const SumOfTables c = sum_of_tables(random);
+    const std::vector<double> reads{double(random() % 200) / 16};
+    EvaluatedPath path;
+    const Drawn d = drawn(c.p, c.t0, c.t1, kTolerance, &path, reads);
+    ASSERT_TRUE(path.complete) << round;
+    EXPECT_LE(d.farthest, 1.001) << "round " << round;
+    if (c.plain) EXPECT_LE(d.chords + d.cubics, 1.1 * c.cells + 12) << "round " << round;
+    // And cut for a box of what it reads.
+    const double wide = std::ldexp(1.0, -int(random() % 8));
+    const Interval around[1] = {Interval::of(reads[0], reads[0] + wide)};
+    const auto cuts = cut_curve(c.p, c.t0, c.t1, around, kTolerance);
+    if (!cuts) continue;
+    for (const double share : {0.0, 0.41, 1.0}) {
+      const std::vector<double> at{share == 1 ? reads[0] + wide : reads[0] + wide * share};
+      std::vector<double> params;
+      const auto of_box = draw_cuts(c.p, c.t0, c.t1, *cuts, at, &params);
+      ASSERT_TRUE(of_box) << round;
+      EXPECT_LE(held(c.p, c.t0, c.t1, kTolerance, *of_box, params, at).farthest, 1.001) << "round " << round << " at " << at[0];
+    }
+  }
+}
+
+std::ptrdiff_t runs(const EvaluatedPath& path) { return std::ranges::count(path.verbs, std::uint8_t(V::MoveTo)); }
+
+TEST(CurveCuts, OfABoxOfReadsHoldAtEachOfThem) {
+  std::mt19937 random(13);
+  std::size_t cut = 0, cubics = 0, chords = 0, vertices = 0, alone = 0;
+  for (int round = 0; round < 900; ++round) {
+    const Program p = random_curve(random, round % 3 != 0);
+    const double lo = (int(random() % 9) - 4) / 2.0, wide = std::ldexp(1.0, -int(random() % 7));
+    const double t0 = (int(random() % 25) - 12) / 4.0, t1 = t0 + (random() % 2 ? 1 : -1) * std::ldexp(3.0, -int(random() % 4));
+    const Interval around[1] = {Interval::of(lo, lo + wide)};
+    const auto cuts = cut_curve(p, t0, t1, around, kTolerance);
+    if (!cuts) continue;
+    ++cut;
+    ASSERT_EQ(cuts->t.size(), cuts->reached.size());
+    for (const double share : {0.0, 0.37, 1.0}) {
+      const std::vector<double> reads{share == 1 ? lo + wide : lo + wide * share};
+      std::vector<double> params;
+      const auto path = draw_cuts(p, t0, t1, *cuts, reads, &params);
+      if (!path) {  // this value has not one of the box's jumps
+        ASSERT_FALSE(cuts->gaps.empty()) << "round " << round << " of " << last_shown << " at " << reads[0];
+        const EvaluatedPath instant = sample_curve(p, t0, t1, 0, reads, kTolerance, nullptr, {}, CurveForm::Cubics);
+        EXPECT_LT(runs(instant), std::ranges::count(cuts->reached, CurveCuts::Reached::Starts)) << "round " << round << " of " << last_shown << " at " << reads[0];
+        continue;
+      }
+      const Drawn d = held(p, t0, t1, kTolerance, *path, params, reads);
+      cubics += d.cubics, chords += d.chords;
+      EXPECT_LE(d.farthest, 1.001) << "round " << round << " over " << t0 << " " << t1 << " of " << last_shown << " at " << reads[0];
+      // The same stretches of the parameter are drawn as an instant draws: no jump is crossed that it doesn't cross.
+      std::vector<double> own;
+      const EvaluatedPath instant = sample_curve(p, t0, t1, 0, reads, kTolerance, &own, {}, CurveForm::Cubics);
+      if (!instant.complete) continue;
+      ASSERT_EQ(params.empty(), own.empty()) << last_shown;
+      if (own.empty()) continue;
+      EXPECT_EQ(params.front(), own.front()) << "round " << round << " of " << last_shown << " at " << reads[0];
+      EXPECT_EQ(params.back(), own.back()) << "round " << round << " of " << last_shown << " at " << reads[0];
+      vertices += params.size(), alone += own.size();
+    }
+  }
+  EXPECT_GT(cut, 450u);
+  EXPECT_GT(cubics, 10000u);
+  EXPECT_GT(chords, 2000u);
+  EXPECT_LT(vertices, 2 * alone);  // of boxes as wide as what a curve does in them
+}
+
+TEST(CurveCuts, APoleThatStandsIsCutAndOneThatMovesIsEachInstants) {
+  Builder b;
+  const E t = b.param(0), r = b.read(0);
+  const auto program = [&](E y) {
+    std::string error;
+    const std::uint32_t outputs[2] = {t.id, y.id};
+    auto p = Program::compile(b.graph, outputs, 1, error);
+    EXPECT_TRUE(p) << error;
+    return std::move(*p);
+  };
+  const Interval around[1] = {Interval::of(1, 1.25)};
+  const Program stands = program(r * tan(t)), moves = program(tan(t + r));
+  const auto cuts = cut_curve(stands, -3, 3, around, kTolerance);
+  ASSERT_TRUE(cuts);
+  EXPECT_EQ(std::count(cuts->reached.begin(), cuts->reached.end(), CurveCuts::Reached::Starts), 3);
+  for (const double at : {1.0, 1.125, 1.25}) {
+    std::vector<double> params;
+    const auto path = draw_cuts(stands, -3, 3, *cuts, std::vector<double>{at}, &params);
+    ASSERT_TRUE(path);
+    EXPECT_LE(held(stands, -3, 3, kTolerance, *path, params, {at}).farthest, 1.0001) << at;
+  }
+  EXPECT_FALSE(cut_curve(moves, -3, 3, around, kTolerance));
+}
+
+TEST(CurveCuts, ACornerAndARootsEndThatStandAreCut) {
+  Builder b;
+  const E t = b.param(0), r = b.read(0);
+  const Interval around[1] = {Interval::of(1, 1.03)};
+  for (const E y : {r * abs(t - 1), r * sqrt(t), r * abs(sin(3 * t))}) {
+    std::string error;
+    const std::uint32_t outputs[2] = {t.id, y.id};
+    const auto p = Program::compile(b.graph, outputs, 1, error);
+    ASSERT_TRUE(p) << error;
+    const auto cuts = cut_curve(*p, 0, 3, around, kTolerance);
+    ASSERT_TRUE(cuts);
+    for (const double at : {1.0, 1.01, 1.03}) {
+      std::vector<double> params;
+      const auto path = draw_cuts(*p, 0, 3, *cuts, std::vector<double>{at}, &params);
+      ASSERT_TRUE(path);
+      EXPECT_LE(held(*p, 0, 3, kTolerance, *path, params, {at}).farthest, 1.0001) << at;
+      std::vector<double> own;
+      sample_curve(*p, 0, 3, 0, std::vector<double>{at}, kTolerance, &own, {}, CurveForm::Cubics);
+      EXPECT_LT(params.size(), 2 * own.size()) << at;
+    }
+  }
+}
+
+TEST(CurveCuts, AJumpThatIsNotThereYetIsDrawnThrough) {
+  // Steps that rise from nothing as the read passes 1: before it the curve goes on through where they will be, so a fill
+  // is of the whole of it.
+  Builder b;
+  const E t = b.param(0), r = b.read(0), rise = min(max(r - 1, b.constant(0)), b.constant(1));
+  std::string error;
+  const E y = sin(t + r) + rise * floor(t);
+  const std::uint32_t outputs[2] = {t.id, y.id};
+  const auto p = Program::compile(b.graph, outputs, 1, error);
+  ASSERT_TRUE(p) << error;
+  const Interval around[1] = {Interval::of(0.75, 1.25)};
+  const auto cuts = cut_curve(*p, 0.5, 3.5, around, kTolerance);
+  ASSERT_TRUE(cuts);
+  EXPECT_EQ(std::count(cuts->reached.begin(), cuts->reached.end(), CurveCuts::Reached::Starts), 4);
+  for (const double at : {0.75, 0.875, 1.0, 1.0625, 1.25}) {
+    const std::vector<double> reads{at};
+    const auto path = draw_cuts(*p, 0.5, 3.5, *cuts, reads);
+    EXPECT_EQ(path.has_value(), at > 1) << at;
+    if (path) EXPECT_EQ(runs(*path), runs(sample_curve(*p, 0.5, 3.5, 0, reads, kTolerance, nullptr, {}, CurveForm::Cubics))) << at;
+  }
 }
 
 }  // namespace

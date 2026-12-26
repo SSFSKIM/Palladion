@@ -46,13 +46,15 @@ table MeshData {
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 /// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
-/// being n / 65535. One of `pixels` and `numbers` is there.
+/// being n / 65535. Or linear light, as 16-bit floats, `channels` a pixel in the same order, each finite and not below 0:
+/// what a picture of the world around a scene is (package.fbs, Light.picture). One of the three is there.
 table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
   numbers:[ushort] (id: 3);
-  channels:ubyte (id: 4);  // of `numbers`; 0 with `pixels`
+  channels:ubyte (id: 4);  // of `numbers` and `halves`; 0 with `pixels`
+  halves:[ushort] (id: 5);
 }
 
 /// Values of a Column (package.fbs), row after row and in a row component after component: one of the three, the others empty.
@@ -108,6 +110,12 @@ table PathVerbs {
   /// equal parts of the curve's parameter. Absent: no curve was cut. What counts curves (a trim or a dash by proportion)
   /// counts the ones before the cut; a line that a Close draws is one more, as ever.
   pieces:[uint] (id: 1);
+  /// The stroke's width at each point, as PathData.widths has it: it stays while the points move.
+  widths:[float] (id: 2);
+  /// Of a captured outline (package.fbs OutlineCapture) whose two ends differ in them: `widths` are the source's, and these
+  /// the target's. What is drawn lies between the two at the weight its LinearPath's values give x of the target, in 0 .. 1
+  /// (the change's progress on the straight way).
+  widths_to:[float] (id: 3);
 }
 
 /// The constant matrix of a LinearTerm (package.fbs): `rows` by `columns` finite real entries, a column after another,

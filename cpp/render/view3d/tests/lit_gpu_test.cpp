@@ -53,7 +53,7 @@ void register_ends(Registry& r) {
     Implementation i;
     i.kind = kShares, i.id = "shares";
     i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {kLampSharesForm, "", {{kSurfacesForm}}};
+    i.forms = {kLampSharesForm, "", {{kSurfacesForm, kDrawnForm}}};
     i.exec.modules = {check::control()};
     i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csShares", "check.shares"},
                         gpu::ComputePipelineDesc{i.exec.modules[0], "csSharesRest", "check.shares.rest"}};
@@ -99,7 +99,7 @@ void register_ends(Registry& r) {
   Implementation i;
   i.id = "read";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kWords, "", {{kStoredView}, {kSurfacesForm}}};
+  i.forms = {kWords, "", {{kStoredView}, {kSurfacesForm, kDrawnForm}}};
   i.exec.modules = {check::control()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csView", "check.view"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
@@ -147,6 +147,7 @@ struct Case {
   std::optional<U> shares;  // csShares' `which`
   U margin = 0;             // with one: kWideLit
   U step = 0, light = 0;
+  bool drawn = false;  // its surfaces give their raster
 };
 
 struct Reader {
@@ -154,7 +155,7 @@ struct Reader {
   std::shared_ptr<const RegistrySnapshot> reg;
   std::shared_ptr<const Pipelines> pl;
   TestStore store;
-  std::multiset<std::string> ran;
+  std::multiset<std::string> ran, passes;  // the last frame's implementations; and its passes, by their templates' names
   explicit Reader(gpu::Device& device) : d(device), store(device) {
     Registry r;
     register_today_kinds(r);
@@ -185,7 +186,7 @@ struct Reader {
     const U across = ask.width + 2 * ask.margin, down = ask.height + 2 * ask.margin;
     Params wide = view;
     if (ask.margin) wide.push_back(Value::u32(across)), wide.push_back(Value::u32(down)), view.push_back(Value::u32(ask.light));
-    const auto found = ask.margin ? b.add(kWideSurfaces, wide, {formulas, {}}) : b.add(kSurfaces, wide, {formulas});
+    const auto found = ask.margin ? b.add(kWideSurfaces, wide, {formulas, {}}) : b.add(ask.drawn ? kDrawnSurfaces : kSurfaces, wide, {formulas});
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
     const auto drawn = ask.lit ? ask.margin ? b.add(kWideLit, view, {formulas, {Input::of(found)}, shares, {}}) : b.add(kLit, view, {formulas, {Input::of(found)}, shares, {}, {}, {}, {}}) : b.add("engine.view3d", view, {formulas});
     b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
@@ -215,12 +216,16 @@ struct Reader {
       if (!demands.empty()) {
         const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted);
         for (const auto& [role, demand] : demands)
-          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, "surfaces.ids"}, {kWideSurfaces, "surfaces.ids"}, {kWideLit, "lit.surfaces.wide"}, {kLit, "lit.surfaces"}, {kLit, "lit.surfaces.opaque"},
+          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, "surfaces.ids"}, {kDrawnSurfaces, "surfaces.ids"}, {kWideSurfaces, "surfaces.ids"}, {kWideLit, "lit.surfaces.wide"}, {kLit, "lit.surfaces"}, {kLit, "lit.surfaces.opaque"},
+                                         {kLit, "lit.surfaces.air"}, {kLit, "lit.surfaces.opaque.air"}, {kWideLit, "lit.surfaces.wide.air"}, {"engine.view3d", view3d + ".air"}, {"engine.view3d", view3d + ".opaque.air"},
                                          {"engine.view3d", view3d}, {"engine.view3d", view3d + ".opaque"}})
             f.capacities.learn({kind, id, role, f.preset->key}, demand);
         continue;
       }
-      ran = f.ran();
+      ran = f.ran(), passes.clear();
+      for (const Unit& u : f.inst.instance->units)
+        for (const PassSite& s : u.passes)
+          if (s.kind == PassSite::Kind::Work) passes.insert(f.inst.instance->works[s.work].fragment->passes[s.tmpl].name);
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
       out.resize(std::size_t(across) * down);
       std::memcpy(out.data(), bytes.data(), bytes.size());
@@ -232,7 +237,7 @@ struct Reader {
 // What csShares gives the surface at a place of the light texture or of the list, of lamp `lamp`.
 double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) % 1024) / 1023; }
 
-const std::array<std::tuple<const char*, Scene, Case>, 11> kCases{{{"opaque", {.back = true}, {}},
+const std::array<std::tuple<const char*, Scene, Case>, 14> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
                                                                   {"formula", {.formula = true}, {}},
@@ -243,7 +248,10 @@ const std::array<std::tuple<const char*, Scene, Case>, 11> kCases{{{"opaque", {.
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
                                                                   {"margin, formula", {.formula = true}, {.margin = 16}},
                                                                   {"margin, glass left out, another step's light",
-                                                                   {.translucent = true, .hills = true, .steps = 4, .lamp_goes = true}, {.margin = 32, .step = 1, .light = 3}}}};
+                                                                   {.translucent = true, .hills = true, .steps = 4, .lamp_goes = true}, {.margin = 32, .step = 1, .light = 3}},
+                                                                  {"air", {.hills = true, .air = true}, {}},
+                                                                  {"air, glass", {.translucent = true, .hills = true, .air = true}, {}},
+                                                                  {"air, margin", {.back = true, .fov = .5f, .air = true}, {.margin = 48}}}};
 // The frame without a margin whose engine.view3d shows what a case with one does.
 std::pair<Scene, Case> whole(Scene s, Case c) {
   if (!c.margin) return {s, c};
@@ -266,7 +274,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     large.lit = false;
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, plain, large.width, large.height), meshes, large, today));
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, lit));
-    EXPECT_EQ(read.ran.count(ask.margin ? "lit.surfaces.wide" : scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque"), 1u);
+    EXPECT_EQ(read.ran.count(std::string(ask.margin ? "lit.surfaces.wide" : scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque") + (scene.air ? ".air" : "")), 1u);
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.
@@ -303,6 +311,34 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Where its surfaces give their raster, it draws the opaque things no second time and shows the same: in short lists and
+// long ones, under films, and where nothing transparent is.
+TEST(LitGpu, WhatItsSurfacesHaveDrawnIsNotDrawnAgain) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene] : {std::pair<const char*, Scene>{"glass", {.translucent = true, .hills = true}}, {"through one another", {.hills = true, .glass = true}},
+                                    {"a pile", {.hills = true, .pile = 40}}, {"nothing over it", {.hills = true}}}) {
+    SCOPED_TRACE(name);
+    Case ask{.width = 200, .height = 113, .shares = kLamp};  // which says the same wherever in the list a surface lies
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    std::vector<Pixel> want, got;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, want));
+    const bool lists = read.ran.contains("lit.surfaces");
+    EXPECT_EQ(lists, scene.translucent || scene.glass || scene.pile);
+    EXPECT_EQ(read.passes.count("opaque"), 1u + lists);
+    ask.drawn = true;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, got));
+    EXPECT_EQ(read.passes.count("opaque"), 1u);
+    U wrong = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) wrong += std::memcmp(got[i].samples, want[i].samples, sizeof got[i].samples) != 0;
+    std::printf("[lit] %s: %u of %zu pixels differ\n", name, wrong, got.size());
+    EXPECT_EQ(wrong, 0u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A small panel far off is the sun it stands in for: on what is opaque, and on what is transparent over it.
 TEST(LitGpu, APanelFarOffIsASun) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -312,24 +348,7 @@ TEST(LitGpu, APanelFarOffIsASun) {
   for (const auto& [name, scene, ask] : kCases) {
     SCOPED_TRACE(name);
     const auto suns = describe(meshes, scene, ask.width, ask.height);
-    auto panels = std::make_shared<scene::FrameDescription>(*suns);
-    auto lamps = std::make_shared<scene::Scene3>(*suns->scene3);
-    for (scene::Lamp& l : lamps->lamps) {
-      constexpr double kFar = 3000;
-      const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
-      l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
-      for (scene::LampValue& v : l.value.values) {
-        const auto& to = v.direction;
-        const double flat = std::hypot(to[0], to[1]);
-        const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
-        const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
-        for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
-        v.place[15] = 1;
-        v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
-        v.direction = {};
-      }
-    }
-    panels->scene3 = lamps;
+    const auto panels = panels_for(*suns);
     std::vector<Pixel> want, got;
     ASSERT_NO_FATAL_FAILURE(read(suns, meshes, ask, want));
     ASSERT_NO_FATAL_FAILURE(read(panels, meshes, ask, got));

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import contextlib
 import math
-from functools import partial, reduce
+from dataclasses import replace
+from functools import cache, partial, reduce
 from typing import NamedTuple
 
 import numpy as np
@@ -21,6 +22,7 @@ from palladion.core import LINEAR, PLACING
 from palladion.expr import call_site
 from palladion.timeline.animation import Change
 
+from .form import DEEP, LEANED, TILTED, TURNED, Form
 from .frame import _decompose, add, is_live, less, matmul3, matrix, mul, quaternion_matrix
 from .handle import Mobject
 from .values import fold, is_expr, pack
@@ -228,7 +230,7 @@ def _linear(at) -> np.ndarray:
 def _parted(M) -> dict:
     """The turn, the lean and the size that make the numbers `M`."""
     q, angle, skew, scale = _decompose(M, "set(placement=...)")
-    return {"rotation": q, "angle": (angle,), "skew": skew, "scale": scale}
+    return dict(zip(LINEAR, (q, (angle,), skew, scale), strict=True))
 
 
 def _dot(M, v) -> list:
@@ -671,9 +673,9 @@ def check(chain, compiler) -> None:
         if isinstance(v._real, Beside):
             v._real.check(chain)
         elif target is None and isinstance(to, _Part) and not is_live(*to.at["scale"]):
-            held = compiler.held(lead.node, "scale", at=chain)
+            held, lean = (compiler.held(lead.node, p, at=chain) for p in ("scale", "skew"))
             sizes = [t / h for t, h in zip(to.at["scale"], held)] if held is not None and all(held) else [1.0]
-            if max(sizes) - min(sizes) > 1e-9 * max(map(abs, sizes)):
+            if max(sizes) - min(sizes) > 1e-9 * max(map(abs, sizes)) or lean is not None and max(map(abs, lean)) > 1e-9:
                 raise NotImplementedError(
                     f"set(placement=...): {v._real!r} came into the group since the placement was taken, or was drawn as another "
                     f"object, and goes along with {lead!r}, which has been stretched since: undo the stretch first "
@@ -685,26 +687,39 @@ def changes(v, node, r_of) -> list[Change]:
     _, target, (first, there), _ = v._ops[0]
     target, there = (t() if callable(t) else _on_its_points(m, t) for m, t in ((v._real, target), (first, there)))
     chain, captured = v._vs.builder, v._vs.captured
-    compiler = vars(chain).get("_compiler")
     if target is None:
-        return _along(v, node, first.node, there, r_of, compiler)
-    way = _Way(node, target, r_of, captured, compiler)
-    props = ["translation", "scale", *["angle"] * way.spins, *["rotation"] * way.turned, *["skew"] * way.leans]
+        return _along(v, node, first.node, there, r_of)
     there = fold(r_of(1.0)) == 1.0  # it ends there, wherever it comes from: known also where that is not
-    return [Change(node, p, getattr(way, p), chain=chain, places=True, keeps=tuple(filter(is_expr, target.at[p])) if target.follows else (),
-                   level=p == "skew" and all(_same(x, 0.0) for x in target.at[p][1:]),
-                   destination=tuple(target.at[p]) if there and not is_live(*target.at[p]) else None) for p in props]
+    return [replace(c, keeps=tuple(filter(is_expr, target.at[c.prop])) if target.follows else (),
+                    destination=tuple(target.at[c.prop]) if there and not is_live(*target.at[c.prop]) else None)
+            for c in _Back(_Way(node, target, r_of, captured), chain, captured).changes()]
+
+
+class _Back(Form):
+    """A `_Way` as one map: it writes the turn and the lean of its node too, where an animation before it may leave it any."""
+
+    def __init__(self, way, chain, captured):
+        props = {"translation": True, "scale": True, "angle": way.spins, "rotation": way.turned, "skew": way.leans}
+        super().__init__(way.node, None, [Change(way.node, p, getattr(way, p), chain=chain, places=True) for p, its in props.items() if its],
+                         own=(set() if way.spins else {TURNED}) | (set() if way.leans else {LEANED}) | (
+                             set() if way.turned else {TILTED, DEEP}), captured=captured, chain=chain)
+        self.way = way
+
+    def _made(self, prop, p, cur) -> tuple:
+        return tuple(getattr(self.way.whole(not self.flat), prop)(p, cur))
 
 
 class _Way:
-    """How a node goes from where it is as the animation starts to `target`."""
+    """How a node goes from where it is as the animation starts to `target`. `known`: whether it writes `angle`, `rotation`
+    and `skew`, where that is not to be found out."""
 
-    def __init__(self, node, target, r_of, captured, compiler):
-        self.node, self.r_of, self.to, self.middle, self.compiler = node, r_of, target.at, target.middle, compiler
+    def __init__(self, node, target, r_of, captured, known=None):
+        self.node, self.r_of, self.to, self.middle = node, r_of, target.at, target.middle
         self.now = {p: tuple(node.read(p, i, captured=captured) for i in range(getattr(type(node), p).components))
                     for p in PLACING}
-        # Written only where there may be one: a stretch of what a play has turned is refused, whatever that left.
-        self.spins, self.turned, self.leans = map(self._may_be_any, ("angle", "rotation", "skew"))
+        # Written only where there may be one, as far as that is known yet: see `_Back`.
+        self.spins, self.turned, self.leans = known or map(self._may_be_any, ("angle", "rotation", "skew"))
+        self.whole = cache(lambda turned: _Way(node, target, r_of, captured, (True, turned or self.turned, True)))
         if not self.spins:
             self.now["angle"] = 0.0,
         if not self.turned:
@@ -719,7 +734,7 @@ class _Way:
         node, state = self.node, plain_reads._CUT[0]
         if state is not None:  # at the script's line no clip is written, and the script's state holds what the plays left
             node = state.state(state.cut.handles[id(node)]).node
-        return bool(self.node.clips(prop)) or self.compiler is not None and prop in self.compiler.stands.unwritten(self.node) or any(is_expr(x) or abs(x) > 1e-12 for at in (
+        return bool(self.node.clips(prop)) or any(is_expr(x) or abs(x) > 1e-12 for at in (
             self.to[prop], _numbers(node.base(prop))) for x in at[:3])
 
     def _between(self, p, prop, cur):
@@ -770,10 +785,10 @@ class _Way:
         return tuple(less(a, b) for a, b in zip(self.middle_at(p, cur), _dot(self.linear(p), self.middle)))
 
 
-def _along(v, node, lead, target, r_of, compiler) -> list[Change]:
+def _along(v, node, lead, target, r_of) -> list[Change]:
     """The changes of what goes back with another, `lead`: a member that came into the group since, or was drawn anew."""
     chain, captured = v._vs.builder, v._vs.captured
-    way = _Way(lead, target, r_of, captured, compiler)
+    way = _Way(lead, target, r_of, captured)
     within, above = _above(lead), _above(node)
     inside = above
     while inside is not None and inside is not within:

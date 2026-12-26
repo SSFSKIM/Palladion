@@ -275,6 +275,18 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     paint.stroke_reach = 0.3, paint.stroke_share = 0.5;
     s.paint_with(arm, true, skin, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
     s.paint_with(face, true, plain), s.paint_with(wall, true, still);
+    // The wall's light lies on a gradient that turns, the face's on its colour as it changes.
+    const auto dusk = s.gradient<S::LinearGradientT>(s.stop_list({{0, {0.9, 0.4, 0.2}}, {1, {0.1, 0.2, 0.5}, 0.5}}), {0, 0, 0}, {1, 0, 0});
+    auto& over = *s.pkg->composition->nodes[still]->kind.AsFormPaint();
+    over.base = std::make_unique<S::PaintUseT>(), over.base->node = dusk, over.base->unit = S::PaintUnit::Box, over.shade_sheen = 0.16;
+    for (const auto of : {plain, still}) {
+      auto& l = *s.pkg->composition->nodes[s.form_light(of, moon, stops, 0.3, 0.2)]->kind.AsFormLight();
+      l.on_base = true, l.strength = 0.9, l.power = 2.06, l.sheen = 0.08;
+    }
+    s.tween(dusk, P::GradientTo, span(3, 3), constant({1, 0, 0}), constant({0, 1, 0}));
+    s.tween(moon, P::FillColor, span(8, 3), constant({1, 1, 1}), constant({0.5, 0.7, 1}));
+    s.tween(plain, P::FillColor, span(5, 3), constant({0.2, 0.2, 0.3}), constant({0.6, 0.2, 0.3}));
+    s.tween(still, P::Shade, span(11, 3), constant({1, 1, 1}), constant({0.3, 0.2, 0.4}));
     s.base(lamp, P::LampReach, constant({3}));
     s.tween(lamp, P::Translation, span(2, 4), constant({1, 1, 2}), constant({-1, 1, 2}));
     s.tween(flame, P::Translation, span(7, 3), constant({0, 0, 0}), constant({1, 0, 0}));
@@ -320,7 +332,11 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
     EXPECT_NEAR(moved[0].lights[0].lamp[0], -4.2, 1e-12);
     EXPECT_NEAR(late[0].lights[0].gain, 0.5, 1e-12);
     EXPECT_EQ(first[0].lights[1].lamp, (std::array<double, 3>{-0.5, 0.5, 0.7}));
-    EXPECT_EQ(first[2].hash, late[2].hash);  // the wall under the moon stays as it is
+    EXPECT_EQ(at(15)[2].hash, late[2].hash);  // the wall stays as its gradient, the moon and the shade have left it
+    EXPECT_TRUE(first[2].surface && first[2].surface->gradient && first[2].lights[1].on_base);
+    EXPECT_FALSE(first[1].surface || first[1].lights[1].on_base);
+    EXPECT_NE(first[2].lights[1].factor, late[2].lights[1].factor);
+    EXPECT_NE(first[2].shade, late[2].shade);
     EXPECT_NE(first[0].hash, lit[0].hash);
   }
 }
@@ -545,6 +561,8 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
     paint.grain = std::make_unique<S::PaintUseT>();
     paint.grain_strength = 0.5;
     paint.grain->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    auto& paper = *s.pkg->composition->nodes[paint.grain->node]->kind.AsImagePaint();
+    paper.wrap_u = S::Spread::Repeat, paper.wrap_v = S::Spread::Reflect;
     s.paint_with(face, true, light, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, -1, -1});
     s.paint_with(hand, true, light, S::PaintUnit::Box);
     s.tween(a, P::FieldWeight, span(2, 6), constant({1}), constant({0}));
@@ -581,6 +599,8 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
     EXPECT_EQ(soft[0].softness, 1);
     EXPECT_EQ(first[0].stops, first[1].stops);
     EXPECT_EQ(first[0].grain_strength, 0.5);
+    EXPECT_EQ(first[0].grain_u, S::Spread::Repeat);
+    EXPECT_EQ(first[0].grain_v, S::Spread::Reflect);
     if (name == "fields") {
       EXPECT_EQ(first[0].place, (Affine2d{0.5, 0, 0, 0.5, -1, -1}));
       EXPECT_EQ(first[1].place, (Affine2d{2, 0, 0, 2, -1, -1}));
@@ -2592,7 +2612,7 @@ TEST(SceneCorpus, LayersAndPicturesHoldWhatStandsInThem) {
   }
   EXPECT_GT(seen, 300u / (kSanitized ? 10 : 1));
   EXPECT_GT(joined, 100u / (kSanitized ? 10 : 1));
-  if (!kSanitized) EXPECT_GT(departed, 50u);  // the first six scenes have none
+  if (!kSanitized) EXPECT_GT(departed, 50u);  // the reduced corpus draws too few scenes to meet one
 }
 
 /// An order that never changes is part of the paint order made at open: where nothing else varies the overlay is one

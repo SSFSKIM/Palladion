@@ -55,6 +55,9 @@ Frames stretches(const SceneEvaluator::Impl& e, const FrameGrid& grid, std::int3
     for (std::int64_t n = 1; n < kCuts; ++n)
       if (const std::int64_t at = n * frames / kCuts; at > from && at < until) cuts.push_back(at);
   };
+  // The clips of a node with time of its own are not at the scene's instants.
+  if (!e.domains.empty() && e.domain_of[std::size_t(i)] != 0) finer(0, frames);
+  while (!e.domains.empty() && e.domain_of[std::size_t(i)] != 0) i = e.nodes[std::size_t(e.domains[e.domain_of[std::size_t(i)]].node)].parent;
   for (; i >= 0; i = e.nodes[std::size_t(i)].parent)
     for (const auto property : {schema::PropertyId::Visible, schema::PropertyId::Opacity}) {
       const NodePrep& p = e.nodes[std::size_t(i)];
@@ -107,22 +110,24 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1);
   std::vector<std::array<std::vector<Sample>, 4>> samples(nodes.size());  // of each coordinate, and of its own number
 
-  const auto sample = [&](const NodePrep& p, const EvaluatedScene& scene, std::array<std::vector<Sample>, 4>& into) {
+  const auto sample = [&](std::uint32_t node, const EvaluatedScene& scene, std::array<std::vector<Sample>, 4>& into) {
+    const NodePrep& p = e.nodes[node];
     const KernelInfo& k = p.kernel;
+    const auto [time, reads] = e.taken_by(node, scene);
     const std::uint32_t nu = std::min(k.u_samples, kGrid), nv = std::min(k.v_samples, kGrid);
     for (std::uint32_t y = 0; y < nv; ++y)
       for (std::uint32_t x = 0; x < nu; ++x) {
         const double uv[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * x / (nu - 1),
                               k.domain[2] + (k.domain[3] - k.domain[2]) * y / (nv - 1)};
         Dual p3[3];
-        p.surface->evaluate(Point{FrameGrid::seconds(scene.time), uv, scene.reads}, std::span<Dual>(p3, 3));
+        p.surface->evaluate(Point{FrameGrid::seconds(time), uv, reads}, std::span<Dual>(p3, 3));
         const auto cross = [&](int a, int b) { return p3[a].d[0] * p3[b].d[1] - p3[b].d[0] * p3[a].d[1]; };
         const double area = std::hypot(cross(1, 2), cross(2, 0), cross(0, 1));
         for (std::size_t c = 0; c < 3; ++c)
           if (std::isfinite(p3[c].v)) into[c].push_back({p3[c].v, std::isfinite(area) ? area : 0});
         if (!p.color_by->formula) continue;
         Dual number;
-        p.color_by->formula->evaluate(Point{FrameGrid::seconds(scene.time), uv, scene.reads}, std::span<Dual>(&number, 1));
+        p.color_by->formula->evaluate(Point{FrameGrid::seconds(time), uv, reads}, std::span<Dual>(&number, 1));
         if (std::isfinite(number.v)) into[3].push_back({number.v, std::isfinite(area) ? area : 0});
       }
   };
@@ -153,7 +158,7 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
     if (!shown[j].empty())
       for (const std::int64_t frame : spread(seen[j].empty() ? shown[j] : seen[j], kInstants))
         instants[frame].push_back(j);
-  look(instants, [&](std::size_t j, std::int64_t, const EvaluatedScene& scene) { sample(e.nodes[nodes[j]], scene, samples[j]); });
+  look(instants, [&](std::size_t j, std::int64_t, const EvaluatedScene& scene) { sample(nodes[j], scene, samples[j]); });
 
   std::vector<ColorRangeBaked> out;
   for (std::size_t j = 0; j < nodes.size(); ++j) {

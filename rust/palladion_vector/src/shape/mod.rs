@@ -97,6 +97,8 @@ pub enum ShapeError {
     NoMove,
     /// Not one finite radius for each corner.
     Radii,
+    /// Clips that use one another too many times.
+    Nested,
     /// `SHAPE_OP_FAILED` (cpp/ir/diagnostics/c2.toml): no attempt gave a result that holds up against the operands; the message is the last one's.
     Internal(String),
 }
@@ -107,6 +109,7 @@ impl std::fmt::Display for ShapeError {
             ShapeError::NotFinite => f.write_str("a coordinate or parameter is not finite"),
             ShapeError::NoMove => f.write_str("a path draws before its first move"),
             ShapeError::Radii => f.write_str("a fillet takes one finite radius for each of the shape's corners"),
+            ShapeError::Nested => f.write_str("clips in clips are used too many times"),
             ShapeError::Internal(m) => write!(f, "SHAPE_OP_FAILED: these shapes could not be combined ({m}); move or simplify one of them slightly"),
         }
     }

@@ -120,10 +120,12 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     if (linear(o) && loop::chroma_top_left(fused::output_of(o, c.frame)))
       return c.within("chroma at the top left of a view shaded in squares", 1, 0);
     if (!fused::fits(o, c)) return false;
+    if (const auto* s = regions::FrameContext::from(c.frame).description->scene3.get(); s && !s->densities.empty())
+      return c.within("light and mist in the air", 1, 0);
     return raster_step::fits(c) && (!c.hard_ceiling_ps || c.within(counts(o, c.frame, c.width, c.height)));
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {
-    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c);
+    Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c, true);
     if (!s.error.empty()) return s;
     const Sizes composite = step::sizes(without_view(c));
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
@@ -135,7 +137,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   };
   f.exec.cpu = [o, shaded](const CpuContext& c) {
     if (shaded) id_step::upload(c);
-    else raster_step::upload(c);
+    else raster_step::upload(c, true);
     fused::upload(o, without_view(c), tables(shaded));
   };
   return f;

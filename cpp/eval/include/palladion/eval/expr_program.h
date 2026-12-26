@@ -90,6 +90,10 @@ class Program {
   /// instant that it depends on. (Defined in expr_program.cpp; both hold what this one does.)
   struct Split;
   Split split() const;
+  /// Of a `line`: which of its reads its outputs take where those are `reads`. A choice whose condition is one of them
+  /// takes the branch that this picks and nothing of the other. `chooses` is whether it has such a choice; else it takes all.
+  std::vector<char> reads_taken(std::span<const double> reads) const;
+  bool chooses() const;
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }

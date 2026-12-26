@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,8 +11,12 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.ir import schema_fb as fb
+from palladion.mobject.svg import _file
+from palladion.mobject.trace import _place
 from palladion.paint import node as on
 from palladion.paint.images import corner, slid
+from palladion.rig.drawn import _pictures
+from palladion.three_d.tests.gltf_maker import png
 
 
 def picture(high: int = 2, wide: int = 4, alpha: int | None = None) -> np.ndarray:
@@ -54,6 +59,28 @@ def test_paper_has_a_size_and_lies_across_a_group_or_at_a_point() -> None:
     got = turned.get_fill_color()
     assert got.at == (0.0, 1.0) and got.angle == math.pi / 2 and got == turned.copy().get_fill_color()
     assert np.allclose(corners(P.Square(2, fill_color=P.ImagePaint(picture(), width=3, height=3))), [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]])
+
+
+def test_a_part_of_a_picture_is_taken_as_if_it_were_the_whole(tmp_path, monkeypatch) -> None:
+    from palladion.three_d.tests.gltf_maker import png
+
+    sheet = np.dstack([picture(30, 40), np.full((30, 40), 255, np.uint8)])
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "sheet.png").write_bytes(png(sheet))
+    one = P.ImagePaint("sheet.png", crop=(10, 4, 20, 10), width=3)
+    assert (one.pixels == sheet[4:14, 10:30]).all() and one.ratio == 2 and one.scale == (3, 1.5)  # from the upper left
+    assert not one.pixels.flags.writeable and one.pixels.base is None  # nothing of the rest is kept
+    assert one == P.ImagePaint(sheet, crop=(10.2, 3.8, 20, 10), width=3) != P.ImagePaint(sheet, crop=(11, 4, 20, 10), width=3)
+    shape = P.Square(2, fill_color=P.ImagePaint(sheet, crop=(0, 0, 40, 20)), fill_opacity=1)
+    assert np.allclose(corners(shape), [[-2, -1], [2, -1], [-2, 1]])
+    assert P.ImagePaint(picture(4, 4, 255), crop=(0, 0, 2, 4), color=P.RED).pixels.shape == (4, 2, 4)
+    ball = P.Sphere(color=P.ImagePaint(sheet, crop=(10, 4, 20, 10)))
+    assert (ball.node.maps[0].paint.node.pixels == sheet[4:14, 10:30]).all()
+    for wrong in ((0, 0, 4), (0, 0, 0, 4), (-1, 0, 4, 4), 3, "a"):
+        with pytest.raises(ValueError, match="x, y, width and height in pixels"):
+            P.ImagePaint(sheet, crop=wrong)
+    with pytest.raises(ValueError, match="40 pixels wide and 30 high"):
+        P.ImagePaint("sheet.png", crop=(30, 0, 20, 10))
 
 
 def test_a_picture_in_one_colour() -> None:
@@ -205,3 +232,45 @@ def test_an_image_from_a_file_can_be_given_another_paint() -> None:
     assert photo.get_pixel_array().shape == (2, 4, 4)  # under any colour it is itself
     photo.set_fill(P.ImagePaint(picture(3, 3), width=1))
     assert photo.node.fill_paint.node.pixels.shape == (3, 3, 4)
+
+
+def test_every_picture_is_looked_for_in_the_same_places(tmp_path, monkeypatch) -> None:
+    """Beside the file that names it, beside the scene's script, and where the program runs, wherever the project ends."""
+    lib, main, run = (tmp_path / d for d in ("lib", "main", "run"))
+    each = [png(picture(alpha=255) + np.uint8(k)) for k in range(3)]
+    for d, data in zip((lib, main, run), each):
+        d.mkdir()
+        for name in ("own.png", f"{d.name}.png"):
+            (d / name).write_bytes(data)
+    monkeypatch.setattr("palladion.files.beside", lambda site: main / "scene.py")
+    monkeypatch.chdir(run)
+    said = {"P": P, "file": _file}  # what an `ImageMobject` and an `SVGMobject` read
+    exec(compile("def look(name): return P.ImagePaint(name).pixels, file(name)[1]", str(lib / "figures.py"), "exec"), said)
+    for name, k in (("own.png", 0), ("lib.png", 0), ("main.png", 1), ("run.png", 2), (run / "own.png", 2)):
+        pixels, data = said["look"](name)
+        assert data == each[k] and (pixels == picture(alpha=255) + np.uint8(k)).all(), name
+    with pytest.raises(FileNotFoundError, match="lib/no-such.png.*main/no-such.png.*run/no-such.png"):
+        said["look"]("no-such.png")
+
+
+def test_drawings_and_a_tracings_file_are_looked_for_there_too(tmp_path, monkeypatch) -> None:
+    lib, main, run = folders = [tmp_path / d for d in ("lib [1]", "main", "run")]
+    for k, d in enumerate(folders):
+        d.mkdir()
+        for name in [f"step-{n}.png" for n in range(2 + k)] + [f"{d.name[:3]}-{n}.png" for n in range(3)]:
+            (d / name).write_bytes(png(picture(alpha=255) + np.uint8(k)))
+        (d / f"{d.name[:3]}.svg").write_text("<svg/>")
+    monkeypatch.setattr("palladion.files.beside", lambda site: main / "scene.py")
+    monkeypatch.chdir(run)
+    seen = []
+    monkeypatch.setattr("palladion.mobject.picture.ImageMobject", lambda f, **size: seen.append(f))
+    said = {"pictures": _pictures, "place": _place}
+    exec(compile("def look(name): return pictures(name, False, {})\ndef to(name): return place(name)", str(lib / "figures.py"), "exec"), said)
+    for pattern, d, many in (("step-*.png", lib, 2), ("lib-*.png", lib, 3), ("mai-*.png", main, 3), ("run-*.png", run, 3), (str(run / "step-*.png"), run, 4)):
+        seen.clear()
+        said["look"](pattern)
+        assert [Path(f).parent for f in seen] == [d] * many, pattern  # whole paths, all from one folder
+    with pytest.raises(FileNotFoundError, match=r"lib \[1\]/no-\*.png.*main/no-\*.png.*run/no-\*.png"):
+        said["look"]("no-*.png")
+    assert [said["to"](f"{d.name[:3]}.svg") for d in folders] == [d / f"{d.name[:3]}.svg" for d in folders]
+    assert said["to"]("new.svg") == lib / "new.svg"

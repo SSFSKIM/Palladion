@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 12";
+constexpr const char* kRenderer = "exact-3d 16";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -32,15 +32,21 @@ const char* kUsage =
     "Writes DIR/picture.f32 (RGB float32, row-major from the top left, sRGB-encoded, not rounded; 0 to 1, but the light of\n"
     "layers in the world above it where it is above white, which bent.f32 and the PNG show as a screen does),\n"
     "DIR/error.f32 (the standard error of each value, in codes), DIR/points.u32, DIR/picture.png and\n"
-    "DIR/record.json.\n"
+    "DIR/record.json. Of a frame with 3D also picture_pixel.f32 and error_pixel.f32: --look-at pixel, of the same points.\n"
+    "In the record: look_bias, in codes, how much of the errors stated is what the look may do to means over few points (a part\n"
+    "of it is taken off the picture and stated as well, the rest only stated); least_share, the smallest share of a pixel's\n"
+    "lens, shutter, area and directions by which a light is sure to be met: what comes by less may be missing from both.\n"
     "What it does not draw it refuses by name (exit status 3).\n"
     "\n"
     "  --look NAME           film, vivid or soft, in place of the scene's; none: light as it is\n"
+    "  --look-at PLACE       place: the look is of the mean light at each place in the pixel, over the shutter and the lens, and\n"
+    "                        the pixel is the mean of these (root I4 since 2026-12-25); pixel: of the pixel's mean light, as\n"
+    "                        engines had it up to the 50th\n"
     "  --tolerance CODES     the standard error sought (0.25)\n"
     "  --seed N              another seed gives an independent picture (1)\n"
     "  --samples-times N     N times the points a pixel was found to need (1; a power of two)\n"
     "  --most N              the most points of a pixel (1048576)\n"
-    "  --least N             the fewest points of a pixel in a round (1024)\n"
+    "  --least N             the fewest points of a pixel in a round (1024; 8192 through an open lens)\n"
     "  --only FILE           one byte a pixel, non-zero: draw it; the others are written as NaN\n"
     "  --crop X,Y,WxH        only these pixels of the picture, from its top left corner, and the files are of that size\n"
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
@@ -58,6 +64,9 @@ const char* kUsage =
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
     "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
+    "  --light KIND          page: by the light definition's rules; all: all the light that the scene's surfaces throw on one\n"
+    "                        another, matte or mirrored, however often, and in place of that no fill and nothing sent on\n"
+    "                        by a sky (page)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -85,6 +94,7 @@ int run(int argc, char** argv) {
   std::uint32_t most = 1048576;
   bool neighbours = false;
   std::optional<int> mirror_steps;
+  bool least_stated = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto next = [&]() -> std::string {
@@ -96,13 +106,17 @@ int run(int argc, char** argv) {
       if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
     } else if (a == "--out") out = next();
     else if (a == "--look") look = next();
-    else if (a == "--tolerance") ask.tolerance = std::stod(next());
+    else if (a == "--look-at") {
+      const std::string at = next();
+      if (at != "place" && at != "pixel") throw std::invalid_argument("--look-at takes place or pixel");
+      ask.look_at = at == "place" ? scene::LookAt::Place : scene::LookAt::Pixel;
+    } else if (a == "--tolerance") ask.tolerance = std::stod(next());
     else if (a == "--seed") ask.seed = std::stoull(next());
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
     else if (a == "--crop") {
       if (std::sscanf(next().c_str(), "%d,%d,%dx%d", &crop[0], &crop[1], &crop[2], &crop[3]) != 4 || crop[2] < 1 || crop[3] < 1) throw std::invalid_argument("--crop takes X,Y,WxH");
-    } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches);
+    } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches), least_stated = true;
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
@@ -130,7 +144,11 @@ int run(int argc, char** argv) {
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
       neighbours = m == "neighbours";
     } else if (a == "--mirror-steps") mirror_steps = std::stoi(next());
-    else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--light") {
+      const std::string of = next();
+      if (of != "page" && of != "all") throw std::invalid_argument("--light takes page or all");
+      choices.all_light = of == "all";
+    } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
@@ -148,9 +166,11 @@ int run(int argc, char** argv) {
   if (mirror_steps && !neighbours) throw std::invalid_argument("--mirror-steps goes with --mirror neighbours");
   if (mirror_steps && (*mirror_steps < 1 || *mirror_steps > 64)) throw std::invalid_argument("--mirror-steps takes 1 to 64");
   if (neighbours) choices.mirror_steps = mirror_steps.value_or(1);
+  if (choices.all_light && neighbours) throw std::invalid_argument("--light all is more than --mirror neighbours: takes one of them");
   // Powers of two, and all of a pixel's places in each batch.
   ask.least = std::bit_ceil(std::max(ask.least, std::uint32_t(ask.places.size())));
   ask.most = std::max(ask.least, std::bit_floor(std::max(1u, most / scene::kBatches)));
+  if (least_stated) ask.least_open = ask.least;
 
   const auto refuse_with = [&](const ir::Diagnostics& d) {
     std::string s = "the package was refused";
@@ -246,6 +266,7 @@ int run(int argc, char** argv) {
       worlds.push_back(std::move(one.world));
       all.overlays.push_back(one.overlay);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
+      told.stated_fills = one.stated_fills;
       told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
@@ -356,13 +377,17 @@ int run(int argc, char** argv) {
       }
       of = std::move(some);
     };
-    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
+    cut(picture.value, 3), cut(drawing.bent, 3), cut(picture.error, 3), cut(picture.by_pixel, 3), cut(picture.by_pixel_error, 3), cut(picture.samples, 1), cut(picture.radiance, 3), cut(picture.radiance_error, 3);
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", picture.value.data(), picture.value.size() * sizeof(float));
   if (!drawing.bent.empty()) write_raw(out + "/bent.f32", drawing.bent.data(), drawing.bent.size() * sizeof(float));
   write_raw(out + "/error.f32", picture.error.data(), picture.error.size() * sizeof(float));
+  if (!picture.by_pixel.empty()) {
+    write_raw(out + "/picture_pixel.f32", picture.by_pixel.data(), picture.by_pixel.size() * sizeof(float));
+    write_raw(out + "/error_pixel.f32", picture.by_pixel_error.data(), picture.by_pixel_error.size() * sizeof(float));
+  }
   write_raw(out + "/points.u32", picture.samples.data(), picture.samples.size() * sizeof(std::uint32_t));
   if (linear) {
     write_raw(out + "/radiance.f32", picture.radiance.data(), picture.radiance.size() * sizeof(float));
@@ -393,8 +418,12 @@ int run(int argc, char** argv) {
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+  j.kv("look", view.name()).kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
+  // How much of the errors stated is what the look of a mean over few points may leave, in codes.
+  if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
+  j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
+  if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
+  else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
   std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
   for (const auto& stage : all.stages)
     for (const scene::Body& b : stage->world().bodies) {
@@ -410,10 +439,13 @@ int run(int argc, char** argv) {
     both("aperture", a.aperture, z.aperture), both("focus_distance", std::max(a.focus, a.near), std::max(z.focus, z.near));
     both("lens_shift_x", a.shift[0], z.shift[0]), both("lens_shift_y", a.shift[1], z.shift[1]);  // of the picture's height
   }
-  j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
+  j.kv("light", choices.all_light ? "all" : "page").kv("mirror", choices.all_light ? "all" : neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);
+  // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
+  // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
+  if (!flat && drawn) j.kv("least_share", 3.0 / fewest);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
   j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);

@@ -61,6 +61,7 @@ def one_of_each(key: str | None) -> list:
         G.LabeledPolygram([(0, 0, 0), (2, 0, 0), (0, 2, 0)], label="x", key=k("LabeledPolygram")),
         G.ConvexHull((0, 0), (2, 0), (1, 0.5), (0, 1), key=k("ConvexHull")),
         G.AnimatedBoundary(target, key=k("AnimatedBoundary")),
+        G.SVGPath("M 0 0 Q 1 2 2 0 Z", key=k("SVGPath")), G.VMobjectFromSVGPath("M 0 0 H 2 V 1", key=k("VMobjectFromSVGPath")),
         G.Line(key=k("TwiceTipped")).add_tip().add_tip().add_tip(at_start=True).add_tip(at_start=True),
     ]
     for tip in (G.ArrowTriangleTip, G.ArrowTriangleFilledTip, G.ArrowCircleTip, G.ArrowCircleFilledTip,

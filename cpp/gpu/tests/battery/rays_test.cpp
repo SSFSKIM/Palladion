@@ -394,6 +394,71 @@ TEST(Rays, TheDerivedBarriersGiveTheOraclesBytesAndNothingReadsWhatNothingWrote)
     EXPECT_TRUE(equal) << "a build or a ray read memory nothing had written";
 }
 
+// A large mesh is built, a dispatch that has nothing to do with it follows, and only then are rays asked, which wait for the
+// build by the barrier before them. NVIDIA's driver (615.71.10, an L4) lets such rays go before the build is done, unless a
+// barrier follows the build at once (vulkan/device_vk.cpp, VkList::close): they then meet nothing.
+Captures askAfterAnother(Device& d) {
+    Kernels k(d);
+    auto ask = k.compute(shaders::rays(), "csAsk"), bend = k.compute(shaders::rays(), "csBend");
+    const Mesh large = limb(700, 700), small = limb(8, 9);
+    const std::vector<Ray> asks = aimed(4096, 12, 5, 7);
+    auto mesh = upload(d, large), beside = upload(d, small), rays = upload(d, asks.data(), asks.size() * sizeof(Ray), "rays");
+    const Built b = describe(d, {.triangles = {large.desc()}}), t = describeTop(d, 1);
+    Builder g;
+    const uint32_t bottom = g.structure(b.size.structure), top = g.structure(t.size.structure);
+    const uint32_t sb = g.scratch(b.size.build), st = g.scratch(t.size.build), records = g.recorded(d.facts().rays.instanceBytes);
+    const uint32_t bent = g.scratch(small.indexOffset()), hits = g.scratch(asks.size() * sizeof(Hit)), read = g.readback(asks.size() * sizeof(Hit));
+    g.build({{bottom, W, kStageStructure}, {sb, W, kStageStructure}}, kPassBuildPinned);
+    g.build({{top, W, kStageStructure}, {bottom, R, kStageStructure}, {st, W, kStageStructure}, {records, R, kStageStructure}});
+    g.compute({{bent, W, kStageCompute}});
+    g.compute({{top, R, kStageCompute}, {bottom, R, kStageCompute}, {hits, W, kStageCompute}});
+    g.copy(hits, read);
+    const PassGraph graph = g.build();
+    Pin pm, pb, pr;
+    RunOptions o;
+    o.prepare = [&](Recording& r) -> std::string {
+        pm = r.pin(mesh), pb = r.pin(beside), pr = r.pin(rays);
+        return r.refusal();
+    };
+    return runGraph(d, graph, [&](List& l, uint32_t p, Frame&) {
+        if (p == 4) return l.copy(p, 0, 0, asks.size() * sizeof(Hit));
+        PassEncoder* e = p < 2 ? l.build(p) : l.compute(p);
+        if (!e) return false;
+        if (p == 0) {
+            const TriangleData from = pinned(pm, large);
+            BottomBuild one;
+            one.desc = &b.desc, one.triangles = {&from, 1}, one.into = {0, 0, b.size.structure}, one.scratch = 1;
+            e->buildBottom({&one, 1});
+        } else if (p == 1) {
+            std::vector<Instance> in = {placed(5, 0xFF, 1, 0, 0, 0, 0)};
+            in[0].structure = {1, 0, b.size.structure};
+            e->buildTop({&t.desc, 0, 2, 0, 3, 0, in});
+        } else if (p == 2) {
+            const BendPush q{pb.address, e->address(0), uint32_t(small.vertices.size() / 6), 0.3f};
+            e->dispatch(bend.get(), &q, sizeof q, (q.vertices + 63) / 64);
+        } else {
+            AskPush q;
+            q.rays = pr.address, q.hits = e->address(2), q.n = uint32_t(asks.size()), q.scene = e->handle(0);
+            e->dispatch(ask.get(), &q, sizeof q, (q.n + 63) / 64);
+        }
+        e->end();
+        return true;
+    }, {read}, o);
+}
+TEST(Rays, WaitForABuildThatAnotherDispatchFollowed) {
+    PLD_GPU_OPEN(d, withRays());
+    PLD_NEEDS_RAYS(d);
+    PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+    const Captures got = askAfterAnother(*d);
+    ASSERT_EQ(got.size(), 1u);
+    std::vector<Hit> hits(got[0].size() / sizeof(Hit));
+    std::memcpy(hits.data(), got[0].data(), got[0].size());
+    const auto met = std::count_if(hits.begin(), hits.end(), [](const Hit& h) { return h.met != 0; });
+    std::printf("[rays] %td of %zu rays met the mesh\n", met, hits.size());
+    EXPECT_GT(met, 100);
+    EXPECT_TRUE(testkit::derivedEqualsOracle(askAfterAnother, withRays()));
+}
+
 // ---- A limb that bends -------------------------------------------------------------------------------------------------
 
 // A frame's work over a limb: its vertices bent by a kernel, then two structures over them, one refitted from the

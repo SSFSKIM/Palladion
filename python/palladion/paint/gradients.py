@@ -16,8 +16,9 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion.expr import Expr
-from palladion.theme.colors import Color, LiveColor, color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import Color, LiveColor, color, is_color, linear_to_srgb, srgb_to_linear
 from palladion.theme.constants import DOWN, ORIGIN
+from palladion.theme.tokens import named
 
 MIXES = ("oklab", "srgb", "linear")
 SPREADS = ("pad", "repeat", "reflect")
@@ -49,15 +50,19 @@ def _share(v, what: str):
 
 
 def _with_opacity(c) -> tuple:
-    """A colour, or a pair of a colour and its opacity: `(GOLD, .4)`."""
+    """A colour, whose own opacity counts (`"#ffffff66"`), or a pair of a colour and its opacity: `(GOLD, .4)`."""
     if isinstance(c, Paint):
         raise TypeError(f"a gradient is made of colours, and one of these is {c!r}")
     if isinstance(c, (tuple, list)) and not isinstance(c, (Color, LiveColor)) and len(c) == 2:
         return color(c[0]), _share(c[1], "a colour's opacity")
-    return color(c), 1.0
+    c = color(c)
+    return c, getattr(c, "_alpha", 1.0)
 
 
 def _stops(colors) -> tuple[Stop, ...]:
+    if len(colors) == 1 and isinstance(colors[0], str) and not is_color(colors[0]):  # a token's several colours
+        got = named(colors[0], "a gradient")
+        colors = got if isinstance(got, tuple) and not isinstance(got, (Color, LiveColor)) else colors
     if len(colors) == 1 and isinstance(colors[0], Mapping):
         items = [(_share(at, "a colour's place"), c) for at, c in colors[0].items()]
         for (a, _), (b, _) in zip(items, items[1:]):

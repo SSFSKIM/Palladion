@@ -49,7 +49,7 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `places` | Where a pose has a hand, a foot or a mark: a place of the scene, a point of the figure, something that moves. An act takes a hand from one to the next in arcs round the shoulder |
 | `palladion.theme.tokens` | Themes (M3) |
 
-Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two); `hand.py` (his face and his hand on an arm act together); `cloth.py` (plaid, a gradient and a painted arm on limbs that bend); `dusk.py` (a street from day to dusk to night, by three themes).
+Development scenes in `perf/tools/rigs/`: `scholar.py` (a head in five drawings, 41 lines), `boy.py` (a whole figure cut from one picture walks, stops, waves and runs, 89 lines), `portrait.py` (his face through ten expressions, some 60 lines), `fox.py`, `door.py`, `wave.py`; `boy_lit.py` and `portrait_lit.py` (a lamp carried round the two); `hand.py` (his face and his hand on an arm act together); `cloth.py` (plaid, a gradient and a painted arm on limbs that bend); `dusk.py` (a street from day to dusk to night, by three themes); `boy_painted.py` (the boy's rig with painted parts).
 
 Measured on palladion-cpu, whose load was 60 to 110 of 64 cores:
 
@@ -90,11 +90,13 @@ Accepted when a lamp goes round a figure that turns its head and lifts an arm, a
 
 **M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type; and a film's own shadow and glow (strength, softness, direction, colour), so that `shadow=True` and `glow=True` give the film's and an object may still set its own (the names agreed with `C2-shapes-svg`). *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
 
-*Stands* (2026-12-24, on `c2/lit-rigs`), but for a texture that goes over into another. A token is a tracker for each of its numbers, so what follows a value follows a theme with nothing beside it. A name no animation changes is written into the package as its number: 16 example scenes built with every default taken from tokens give the same bytes. `scene.animate.set_theme(NIGHT)` moves the trackers; the background may change too (`Composition.background_of`). A drawing with plain colours takes names by `recolor`, its shades with it, and `--theme NIGHT` draws the whole scene in the other.
+*Stands* (2026-12-24, on `c2/lit-rigs`), but for a texture that goes over into another. A token is a tracker for each of its numbers, so what follows a value follows a theme with nothing beside it. What was played on it before, and what a `Transform` leaves, is written as its whole history with the tokens live (`timeline/themed.py`). A name no animation changes is written into the package as its number: 16 example scenes built with every default taken from tokens give the same bytes. `scene.animate.set_theme(NIGHT)` moves the trackers; the background may change too (`Composition.background_of`). A drawing with plain colours takes names by `recolor`, its shades with it, and `--theme NIGHT` draws the whole scene in the other.
 
-**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Its base stands*: a picture on a part bends with it, on `light-transport`'s nets. Next: a net from a picture's opaque part, so that a painted limb needs no outline of its own, and drawings read from files.
+**M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Its base stands*: a picture on a part bends with it, on `light-transport`'s nets. *A painted figure stands* (2026-12-24): the boy's own rig, places and acting with his parts painted in gouache (`boy_painted.py`), cut from one sheet of an image model by `crop=`. A picture on a chain or on marks bends by an outline close round what is painted of it, and so does each of `P.Drawings("art/splash/*.png")`. *A painted head turns and acts* (2026-12-25, `portrait_painted.py`): the bald head and the hair, two pictures in register, on `P.Face` as drawn ones are; its features take gradients (`ink=`), and the grain and the soft edge of `C2-shapes-svg` when they are joined. *Parts darken what they lie on*: `P.Shadow(atop=True)`, a shadow that falls on what the figure has drawn below and on nothing beyond (hair on the brow, an arm on the coat). In work: one head drawn from several sides (`c2/turnaround`). Open: light on what is painted (`light-transport`'s, a painted surface as the form's base).
 
-**M5. Creatures.** Four legs with their gaits (walk, trot, gallop as when each foot is down), wings, tails, fish. The walk's table takes more feet; the chain is there.
+**M5. Creatures.** Four legs with their gaits (walk, trot, gallop as when each foot is down), wings, tails, fish. *Four legs stand* (2026-12-25, `rig/paces.py`): a way of going is when in a round each foot comes down, for how long, and how the body answers (`P.Paces`); a walk, a trot, a canter, a gallop, a bound and the moods are such numbers, found by their names in `P.Walk`; `mood=["walk", "trot", "gallop"]` goes over from one to the next without a stop, and `mood={"tired": .4, "sneaky": .3}` is some of each, on two legs as well. The feet decide: each is put down where the hip will be in the middle of its stand, the hips and the chest come as high as the legs under them carry, and the back rounds as the feet come together. A dog of plain limbs (`dog.py`) and a painted fox (`fox_painted.py`) are the scenes. Wings, tails and fish are poses gone through round and round, `P.Act(..., times=)`, each joint a little after the one before. Open: more than four legs in a picture (the table takes them), a horse's and a cat's own numbers beside the dog's, sitting and lying down on four legs as poses with names, legs that turn as the animal comes round.
+
+**A body that moves over feet that stand** (2026-12-25, with M5, for every figure): `{"hips": {"shift": (0, -.4)}}` in a pose, and any other pose of what the legs hang from, leaves the feet where they stand; the hips come no higher than the legs reach. Before it a crouch had to be told leg by leg.
 
 Speech is `P2`'s.
 
@@ -117,6 +119,18 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 | Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |
+
+## Known and left (2026-12-25)
+
+Each says so as it is written, or stays as it was before; none draws a wrong picture without a word.
+
+| What | Now | Why left |
+|---|---|---|
+| `set_color_by_gradient("coat", "ink")` and a surface in space of a token's colour, `P.Sphere(color="coat")` | Refused (`TIME_VARYING_READ`) | A gradient of tokens is said by `P.LinearGradient`; solids are not themed yet |
+| `P.Transform(a, card)` whose corners are a token's, in a theme that changes later | Refused, and `ReplacementTransform` named | A morph's outline is made of two fixed ones |
+| `match_style` in an `.animate` chain of a scene whose theme changes; an updater that paints a themed shape | Refused | Rare; `set_fill` with the name says it |
+| A figure whose hand is `{"at": cup.live...}`, copied together with the cup | The copy's hand is on the first cup | `reach(...)` copies right; a place told by an expression keeps what it reads |
+| A foot that reaches for a point on a leg as good as straight | It stops short by up to 6 per cent of the leg, as a hand does | What keeps an elbow from snapping |
 
 ## Open
 

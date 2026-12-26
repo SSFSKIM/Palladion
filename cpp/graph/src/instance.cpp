@@ -1450,7 +1450,7 @@ class Build {
         Piece pc;
         pc.component = c;
         pc.desc.kind = gpu::SlotKind::Texture;
-        pc.desc.texture = {comp.format, rw, rh, 1, 1, 1, comp.usage};
+        pc.desc.texture = {comp.format, rw, rh, 1, 1, comp.samples, comp.usage};
         pc.desc.label = label;
         layout_[q].push_back(pc);
         continue;
@@ -3993,7 +3993,7 @@ class Build {
       }
       std::vector<std::uint8_t> always(g.slots.size());
       // A frame-local texture, which nothing else fills (the layer's poison reaches no texture): but one carried in,
-      // which holds an earlier unit's texels, and a transient one, which only one pass may use (pass_graph.h, rule 10).
+      // which holds an earlier unit's texels, and a transient one, which every pass writes anew (pass_graph.h, rule 10).
       for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
         const gpu::SlotDecl& d = g.slots[s];
         if (d.kind == gpu::SlotKind::Texture && d.own == gpu::Ownership::FrameLocal && !d.carried &&

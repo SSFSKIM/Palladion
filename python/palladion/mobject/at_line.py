@@ -227,7 +227,8 @@ def _only_read(made) -> bool:
     if "_views" not in getattr(made, "__dict__", ()):
         return made is None
     return not made._layout_calls and not any(
-        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_casts_become")
+        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_cast_ends")
+        or v.__dict__.get("_casts_become")
         for v in made._views.views.values())
 
 
@@ -271,6 +272,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     kwargs = kwargs or {}
     if (own := getattr(handle, "_line_item", None)) is not None:
         return own(name, args, kwargs)
+    if name in getattr(handle, "_FOLLOWS", ()):  # an object given to it is followed, as before the first play
+        args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
             return _followed(handle, name, args, kwargs, setter)
@@ -484,6 +487,12 @@ def _follow_something(args) -> bool:
     return any(isinstance(a, _LiveView) for a in args) or _reads_live(expressions(list(args), []))
 
 
+def _live(v):
+    from .handle import Mobject
+
+    return v.live if isinstance(v, Mobject) and not v._VALUE else v
+
+
 def _as_it_is(h, given):
     """`given`, a call's arguments, where one is worked out from `h` itself (`t.set_value(t.get_value() + 1)`), which
     is then changed from what it is at this line and follows nothing; else None."""
@@ -493,7 +502,9 @@ def _as_it_is(h, given):
     from palladion.core.nodes import ReadTarget
     from palladion.expr.containers import expressions, mapped
 
-    mine = {id(m.node) for m in h.get_family() if m.node is not None}
+    from palladion.paint.node import lights
+
+    mine = {id(n) for m in h.get_family() if m.node is not None for n in (m.node, *lights(m.node))}
     exprs = expressions(given, [])
     if not any(e.op == X.Op.Read and id(getattr(e.owner, "node", None)) in mine for x in exprs for e in X.leaves(x)):
         return None
@@ -507,13 +518,24 @@ def _as_it_is(h, given):
 
 def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
+    from palladion.paint.node import LightPart
     from palladion.timeline.compile import _follows
 
     from .animate import MATERIAL_PAINT
 
     state = script()
-    return any(_follows((v._real if state is None else state.state(v._real)).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
-               for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
+    for v in chain._views.views.values():
+        if v._real.node is None:
+            continue
+        node = (v._real if state is None else state.state(v._real)).node
+        own = v._material()
+        if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
+                own and any(_follows(node, p) for p in v._values):
+            return True
+        light = [n for n, *_ in v.__dict__.get("_cast_ends", {}).values() if isinstance(n, LightPart)]
+        if any(_follows(n if state is None else state.inner(v._real, n), "value") for n in light):
+            return True
+    return False
 
 
 def always_item(handle, name: str, args, kwargs):
@@ -535,6 +557,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     from palladion.animation.follows import Follows, From
     from palladion.core.nodes import ReadTarget
     from palladion.core.properties import PLACING
+    from palladion.paint.node import LightPart, alike, lights
     from palladion.tex.changing import ChangeDecimalToValue
     from palladion.tex.numbers import DecimalNumber
     from palladion.timeline.mapped import _apart, _numbers, _Some
@@ -547,6 +570,15 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     for x in _family(h):
         lie_flat(x, False)
     state = script()
+    if {name, *kwargs} & {"emission", "emission_strength"}:
+        from palladion.three_d.emission import apart, surfaces
+
+        for s in surfaces(h):
+            apart(s.node, type(s).__name__)
+    if state is not None:
+        for m in h.get_family():
+            if m.node is not None and lights(m.node):  # the copies below have these values too
+                alike(state.touch(m).node, m.node)
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
         ends = [x for v in chain._views.views.values() for x in v.__dict__.get("_cast_ends", {}).values()]
@@ -621,7 +653,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
-    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT else "place" for _, _, prop, *_ in sets))
+    item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, LightPart) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
 
@@ -642,6 +674,7 @@ def _hold_points(a, b, h, name: str) -> None:
     they are no image of `a`'s that a node's transform holds."""
     import numpy as np
 
+    from palladion.paint.node import lie, lies
     from palladion.timeline.mapped import _numbers, _Some
 
     from .frame import add, affine_vector, carried, even, leans, linear_of, matmul3, matrix_quaternion, mul, multiplied, numbers
@@ -665,6 +698,7 @@ def _hold_points(a, b, h, name: str) -> None:
     L = linear_of(node)
     place = tuple(add(x, y) for x, y in zip(node.base("translation"), affine_vector(L, by, (0.0, 0.0, 0.0))))
     b._pts, node.verbs, node.points = P, was.verbs, was.points
+    lie(node, lies(was))
     if leans(was.base("skew")) or not (flat and spin == 0) and not even(node):
         node.translation = place
         node.rotation, node.angle, node.skew, node.scale = carried(
@@ -751,8 +785,10 @@ def _same(x, y) -> bool:
 
 
 def _same_place(x, y) -> bool:
-    from palladion.paint.node import InScene
+    from palladion.paint.node import InScene, OnShape
 
+    if isinstance(x, OnShape | None) and isinstance(y, OnShape | None):  # each went with its shape
+        return True
     if isinstance(x, InScene) and isinstance(y, InScene):
         return x.across is y.across and x.moved == y.moved
     return x == y

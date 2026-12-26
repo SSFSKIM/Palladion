@@ -10,6 +10,8 @@
 static const uint kFlagTranslucent = 1u;
 static const uint kFlagGlass = 256u;    // Translucent, and never opaque in the whole scene
 static const uint kFlagDisplay = 2u;    // DisplayReferred: base colour as display-linear, unlit
+// Both, of an opaque draw: its base colour is radiance that no lamp adds to (a sky's picture).
+[ForceInline] bool ownLight(uint flags) { return (flags & (kFlagDisplay | kFlagGlass)) == (kFlagDisplay | kFlagGlass); }
 static const uint kNoDraw = 0xFFFFFFFFu;
 static const float kPi = 3.14159265358979;
 static const uint kMaxLights = 8u;

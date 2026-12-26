@@ -15,8 +15,8 @@
 namespace palladion::scene::test {
 namespace {
 
-using detail::TimeChange;
-using detail::TimeChanges;
+using eval::TimeChange;
+using eval::TimeChanges;
 using eval::ExprOp;
 using eval::FrameGrid;
 
@@ -259,6 +259,18 @@ TEST(SceneTimeChanges, AComparisonChangesAtOneInstant) {
   at(select(both(s.b.op(ExprOp::Le, s.b.constant(1.25), t), lt(t, s.b.constant(4.5))), one, zero), {1.25, 4.5});
   // Of a ramp: where it passes the number.
   at(select(lt(s.b.constant(0.9), ramp(t, 1, 0.5)), one, zero), {1.45});
+}
+
+TEST(SceneTimeChanges, AStretchOfFourFramesCountsWhereverItLies) {
+  // Its ends round otherwise at each place, by a Flick.
+  for (int frame = 0; frame < 400; ++frame) {
+    Shot s;
+    const double from = frame / 60.0 + 20 / 60.0, to = from + 4 / 60.0;
+    const E t = s.b.time();
+    const auto c = s.changes(select(lt(t, s.b.constant(from)), t, select(lt(t, s.b.constant(to)), s.b.constant(5), t)));
+    ASSERT_TRUE(c) << frame;
+    EXPECT_EQ(c->size(), 2u) << frame;
+  }
 }
 
 TEST(SceneTimeChanges, AChoiceChangesWhereWhatItTakesDoes) {

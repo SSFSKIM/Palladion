@@ -218,16 +218,12 @@ REFUSED = {
     "together_unknown_end": ("a",),  # its own rate; what plays beside it answers
 }
 # Plays of several animations where two share an object and nothing orders them
-# (`ScriptState._in_order`), by case: the objects left unknown. Each read of one is refused, or
-# (where every animation touching it writes paint alone) its geometry answers the release's.
-# Everything else in the play answers.
+# (`ScriptState._in_order`), by case: the objects left unknown. Everything else in the play answers.
 SEVERAL = {
     "move_along_moving_path": ("dot",),  # the path's own end is its edit's
     "parallel_operand": ("c",),  # c's target reads a, which the play moves
     "parallel_operand_after": ("c",),
-    "two_paint_writers": ("a",),
 }
-PAINT_ONLY = {"two_paint_writers"}
 # Two that move one object at once each move it here (`moves.py`); the release keeps what the one listed later
 # does: where the object's middle is after them.
 TOGETHER = {
@@ -236,7 +232,6 @@ TOGETHER = {
     "two_writers_last_finishes_first": (1.3, 1.0, 0.0),
     "together_nested": (1.3, 0.0, 0.0),
 }
-PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
 # Refused where the base is right but a replay of the edit is not: the release's remap of a
 # ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
 # linear (a float) it ends at 1 ("speed_linear", "speed_linear_short": answered).
@@ -334,9 +329,7 @@ def test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong(cas
 @pytest.mark.parametrize("case", sorted(SEVERAL))
 def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_plays(case):
     """A play of several animations: each read of an object two of them share in no order is
-    refused by name with the remedies (an order, separate plays), or answers the release's value;
-    where every animation touching it writes paint alone, its geometry answers and only its paint
-    is refused."""
+    refused by name with the remedies (an order, separate plays), or answers the release's value."""
     s, o, before = _play(case)
     for n in NAMES:
         got = _each_read(getattr(o, n), n)
@@ -351,8 +344,6 @@ def test_a_read_after_a_play_of_several_animations_is_refused_naming_separate_pl
         for k, v in got.items():
             if k not in refused:
                 assert _matches(case, n, k, before[n][k], v), (case, n, k, v)
-        if case in PAINT_ONLY:
-            assert refused == PAINT_FIELDS & set(got), (case, n, refused)
 
 
 @pytest.mark.parametrize("case", sorted(TOGETHER))

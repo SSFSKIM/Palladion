@@ -28,6 +28,10 @@ inline constexpr std::size_t kMostMoments = 8;
 /// at each of its steps. They hold what they need of the description's steps, but not its pins.
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit,
                                                                 const PathExtent& extent);
+/// What two such moments show at the fifth of eight steps, the one that take_over_finish takes of those; null where they do not
+/// show the same things.
+std::shared_ptr<const OverlayStep> overlay_middle(const std::shared_ptr<const OverlayStep>& first, const std::shared_ptr<const OverlayStep>& second,
+                                                  const PathExtent& extent);
 
 /// A flat thing's matrix with a thickness, or one that has a volume as it is: of the points of the plane it says the same,
 /// and it has an inverse.

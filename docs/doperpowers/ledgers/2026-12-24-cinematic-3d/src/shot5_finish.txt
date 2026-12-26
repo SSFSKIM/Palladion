@@ -1,0 +1,1 @@
+look=vivid bloom=0 halation=0 vignette=0 grain=0

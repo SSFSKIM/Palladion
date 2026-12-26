@@ -490,6 +490,8 @@ class Along:
         if id(node) not in self.touched:
             acts = np.zeros(3, dtype=bool)
             for prop, c in self.moves[id(node)][1].items():
+                if c.silent:
+                    continue
                 if prop not in ("translation", "scale"):
                     acts = _EVERY
                     break
@@ -559,9 +561,9 @@ def left_to(c, writers, base, held=lambda node, prop, at: None, outlines=None):
             continue
         if (along := vars(w).get("_along")) is None or along.moves is not moves:
             w._along = along = Along(moves, base, partial(held, at=w), outlines)
-        changes = moves[id(c.node)][1]
+        changes = {p for p, change in moves[id(c.node)][1].items() if not change.silent}
         said.append((w, along.left_alone(c.node, sizes="scale" in changes,
-                                         turns=bool(changes.keys() & {"angle", "rotation"}))))
+                                         turns=bool(changes & {"angle", "rotation"}))))
     if all(goes is None for _, goes in said):
         return c
     w, goes = next(x for x in said if x[1] is not None)
@@ -633,13 +635,13 @@ class Move:
         if let_go := self._let_go(c):
             return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
                                                     for i, v in enumerate(live))))), inputs
-        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
-            return out, inputs
         if c.form is not None and c.form.general and prop != "translation":  # its turn, its lean and its size say each other
             out = X.replace_leaves(out, lambda e: self._live_input(node, e, inputs))
+        if c.keeps:  # it says what the property is to follow, whatever else of the move that moves
+            return out, inputs
         already = self._already(node, prop)
         if already.any():
-            self._check_apart(c, out, already, [self._already(node, p)[i] for _, p, i in inputs])
+            self._check_apart(c, out, already, inputs)
         if prop == "translation" and not already.all():
             out = self._own_place(node, fn, progress, out, inputs)
         held = live
@@ -703,9 +705,11 @@ class Move:
             out |= _apart(*t.both(base, but=node))
         return out
 
-    def _check_apart(self, c, out, already, moved) -> None:
+    def _check_apart(self, c, out, already, inputs) -> None:
         """Refuses a map that takes a free coordinate from one that follows something: that one has
-        been moved already, and where it was is not held anywhere. `moved`: which of its inputs have."""
+        been moved already, and where it was is not held anywhere."""
+        moved = [self._already(n, prop)[i] for n, prop, i in inputs]
+
         def mixes(seed, p) -> bool:
             some = _Some(seed)
 
@@ -1298,10 +1302,15 @@ class _Before:
             owner = owner.parent
         within = {id(n): self.copies[id(n)] for n in family if id(n) in self.copies}
 
-        def carried(e):  # what the clip's own node moves: its items, and the box of a row it is in
-            if e.op == X.Op.Read and e.owner.captured and id(e.owner.node) in within:
-                r = e.owner
+        def carried(e):  # what the clip's own node moves: its items, the box of a row it is in, and what stands as it does
+            if e.op != X.Op.Read or not e.owner.captured:
+                return None
+            r = e.owner
+            if id(r.node) in within:
                 return X.read(replace(r, node=within[id(r.node)], frame=r.frame and within.get(id(r.frame), r.frame)))
+            if r.channel not in ("property", "world") and self._reached(r, None):
+                return X.read(replace(r, node=self._copy(r), frame=r.frame and self.copies[id(r.frame)]))
+            return None
 
         def before(v):
             exprs = v if isinstance(v, tuple) else (v,)
@@ -1312,7 +1321,7 @@ class _Before:
 
         for prop, _ in node.authored_exprs():
             setattr(node, prop, before(node.base(prop)))
-        N.replace_outline_exprs(node, before)
+        _redraw(node, before)
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)
@@ -1343,6 +1352,13 @@ class _Before:
                 value = tuple(owner.read(prop, i) for i in range(n))
                 setattr(held, prop, value if n > 1 else value[0])
         return self.copies[key]
+
+
+def _redraw(node, by) -> None:
+    """Makes the outline of `node`, a copy, follow `by(expressions)` of what it follows."""
+    if isinstance(node, N.PathSwitch):  # its alternates are the original's, which a copy shares
+        node.alternates = tuple(a.copy() for a in node.alternates)
+    N.replace_outline_exprs(node, by)
 
 
 class _Inputs:
@@ -1425,7 +1441,7 @@ class Bindings:
                     f"{_called(item)} changes it, and nothing says which of the two is first. "
                     f"{c.put_in_order(item, x)}", *item.site[:2])
         live = self._made_live(node, prop) if found is None else found
-        return _Said(live and prop != "value", later, False)  # a tracker's own assignments take over from its driver
+        return _Said(live and not (prop == "value" and node.takes_over), later, False)  # a tracker's own assignments take over from its driver
 
     def _made_live(self, node, prop) -> bool:
         from .compile import resumes_binding
@@ -1471,6 +1487,20 @@ class Maps:
         binding from there on."""
         writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
+
+    def leave_out(self, change, interval) -> tuple:
+        """Takes off the record of `change` over `interval`."""
+        edits = self.edits[id(interval)][1]
+        out = edits.pop(next(i for i, x in enumerate(edits) if x[1] is change))
+        if not edits:
+            del self.edits[id(interval)]
+        return out
+
+    def over(self, change, interval, span, value) -> None:
+        """Has the edit `change`, recorded over `interval`, run over `span` instead, as `value(p, current)` says it."""
+        item, c, writer, _, mode = self.leave_out(change, interval)
+        self.edits.setdefault(id(span), (span, []))[1].append((
+            item, replace(c, value=value, finish=None), writer, lambda p, *cur: value(p, cur), mode))
 
     def apply(self, compiler):
         now, clocks, held = {}, set(), []  # each binding as the edits so far leave it; what holds their inputs
@@ -1619,8 +1649,11 @@ class Maps:
                 for a in writers[:i]:
                     if a is not b and not compiler.before(a, b) and not compiler.before(b, a) and not self._asked(
                             compiler, node, prop, a, b):
+                        from palladion.paint.node import as_said
+
+                        of, word = as_said(node, prop)
                         raise DiagnosticError(
-                            "PROPERTY_CONFLICT", f"Two clips move {node.key or node.type_name}'s {prop} at once, which "
+                            "PROPERTY_CONFLICT", f"Two clips move {of.key or of.type_name}'s {word} at once, which "
                             f"follows a value. {compiler.put_in_order(a, b)}", *b.site[:2])
 
     @staticmethod

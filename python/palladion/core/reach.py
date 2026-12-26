@@ -10,10 +10,15 @@ clip's start); the outlines a change of shape goes between where the build takes
 it (a step, a spring, a trail, a layout with its poses) is taken whole. A clip that has ended is
 written as its end (`DeferredClip.ended`). Some things the engine decides once for the whole scene,
 by what a node ever does or holds (whether a curve is ever filled, whether anything in a group ever
-blends): of those the frame takes as much as decides them the same way (`_whole`, `_mixing`)."""
+blends): of those the frame takes as much as decides them the same way (`_whole`, `_mixing`).
+
+A node with time of its own, and all below it, is needed at the instants of that time that the frame shows (package.fbs
+`Node.own_time`); so is what they read, and what is read of them. Where those are not known by a look at the two
+expressions, at all of them."""
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from collections.abc import Callable
 
@@ -24,9 +29,11 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .shaders import Shader
-from .tables import Table
+from .tables import Copies, Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
+_BEFORE = -2  # any frame before the scene's first: nothing has begun
+_MANY = 16  # more frames of a thing's own time than this for one of the scene's, and it is needed at all of them
 _LAID = (N.fb.BlendMode.Normal, N.fb.BlendMode.Plus)  # what blends so shows the same in a group that isolates and out of it
 _CUTS = (N.fb.Part.Clip, N.fb.Part.Mask)  # these act on their group where they have faded too, and no fade above reaches them
 
@@ -101,8 +108,19 @@ def of_frame(core, at) -> Reached | None:
         return None
     if core._view_group is not None:  # the camera's group: whether it moves is read from its clips
         reached.need(core._view_group, ALL)
+    if core.background_of is not None:
+        reached.need(core.background_of, ALL)
     reached.run()
     return reached
+
+
+def _at(e: Expr, seconds: float, frame: int = 0) -> float | None:
+    """The number `e`, an expression of time, is at `seconds`, its parameter `frame`; None where it takes more to say."""
+    if X.holds(e, Op.Read, *X.MOMENTS):
+        return None
+    v, = X.replace_leaves([e], lambda x: seconds if x.op == Op.Time else frame if x.op == Op.Param else None)
+    got = float(v)
+    return got if math.isfinite(got) else None
 
 
 def _exprs(*values) -> list:
@@ -131,10 +149,13 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
-        self._bounds = Bounds(at, core.frame, self._track, self._end)
+        self._bounds = Bounds(at, core.frame, self._track, self._end, self._domains)
         self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
+        self._own: dict[int, tuple] = {}  # id(node) -> the nodes with time of their own that it is in, the outermost first
+        self._carried: dict[tuple, tuple] = {}
+        self._instants: dict[int, set] = {}  # id(node) -> the frames of its own time it was asked for
         self._poses: dict[int, list] = {}
         self._eye = self._camera()
         for p in core._layout_poses:
@@ -146,12 +167,19 @@ class Reached:
         first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
         there are beside them, any of which may be left out."""
         if self._eye is not None:
-            self.need(self._eye, self.at)
+            for t in self._drawn(self._eye):
+                self.need(self._eye, t)
         stack, left, off, shown, spare, blends = [self.core.root], [], set(), 0, 0, []
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack or left:
             if stack:
                 n = stack.pop()
+                if n.keeps_time():  # whether it shows is asked of its own time: none of it is left out
+                    sub = self._under(n)
+                    shown += len(sub)
+                    for m in sub:
+                        self._todo.extend((m, t, False) for t in self._drawn(m))
+                    continue
                 if n._clips or visible in n._props or opacity in n._props:  # else it shows, as nearly all do
                     if n is not self.core.root and self._hidden(n):
                         left.append(n)
@@ -162,10 +190,11 @@ class Reached:
                 stack.extend(n.children)
                 continue
             n = left.pop()
-            lit = id(n) not in off and not self._bounds.zero(n, N.Node.visible)  # opacity dims no light
+            # Opacity dims no light. One with time of its own may be lit by it whatever the scene's says.
+            lit = id(n) not in off and (bool(self._domains(n)) or not self._bounds.zero(n, N.Node.visible))
             if lit and (isinstance(n, N.Light) or n.group_part in _CUTS):
                 shown += 1
-                self._todo.append((n, self.at, False))
+                self._todo.extend((n, t, False) for t in self._drawn(n))
             else:
                 spare += 1 + len(n._clips)
             if n.blend not in _LAID:
@@ -200,7 +229,8 @@ class Reached:
                     if not isolates:
                         into.append(up)
             if alone and k >= len(on):
-                self.need(n, self.at)
+                for t in self._drawn(n):
+                    self.need(n, t)
 
     def _camera(self) -> N.Camera | None:
         stack = [self.core.root]
@@ -211,11 +241,11 @@ class Reached:
             stack.extend(n.children[::-1])
         return None
 
-    def _seen(self, t: int) -> None:
-        """What layers are seen by at frame `t`: the camera and the view group."""
+    def _sight(self, reader: N.Node | None, t: int) -> None:
+        """What layers are seen by, as a reader at frame `t` of its own time has it: the camera and the view group."""
         for n in (self._eye, self.core._view_group):
             if n is not None:
-                self.need(n, t)
+                self._need_seen(reader, n, t)
 
     def _moment(self, at: T.TimePoint) -> int:
         """The frame of a point of the timing; of a cue, whose nearest one the build finds, every one."""
@@ -225,24 +255,109 @@ class Reached:
         return ALL if span is None else span[at.kind - 1]
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
-        """`n` at frame `t`; with `inside`, everything under it too (what a box covers)."""
+        """`n` at frame `t` of its own time; with `inside`, everything under it too (what a box covers)."""
         self._todo.append((n, t, inside))
+
+    # -- time of its own -------------------------------------------------------------------
+    @staticmethod
+    def _under(n: N.Node) -> list:
+        out = [n]
+        for m in out:
+            out.extend(m.children)
+        return out
+
+    def _domains(self, n: N.Node) -> tuple:
+        """The nodes with time of their own that `n` is in, itself among them, the outermost first."""
+        way, own = [], ()
+        while n is not None:
+            if (got := self._own.get(id(n))) is not None:
+                own = got
+                break
+            way.append(n)
+            n = n.parent
+        for m in reversed(way):
+            own = self._own[id(m)] = (*own, m) if m.keeps_time() else own
+        return own
+
+    def _drawn(self, n: N.Node) -> tuple:
+        """The frames of its own time that `n` is drawn at."""
+        return self._times(self._domains(n), self.at)
+
+    def _seen(self, reader: N.Node | None, n: N.Node, t: int) -> tuple:
+        """The frames of its own time that `n` is seen at by a reader at frame `t` of the reader's."""
+        around, of = () if reader is None else self._domains(reader), self._domains(n)
+        k = 0
+        while k < len(around) and k < len(of) and around[k] is of[k]:
+            k += 1
+        return self._times(of[k:], t)
+
+    def _need_seen(self, reader: N.Node | None, n: N.Node, t: int, inside: bool = False) -> None:
+        """`n` as a reader at frame `t` of its own time sees it, and what `n` stands in as it is then around it."""
+        if not self._domains(n):
+            self.need(n, t, inside)
+            return
+        for at in self._seen(reader, n, t):
+            self.need(n, at, inside)
+        for d in self._domains(n):
+            if d.parent is not None:
+                for at in self._seen(reader, d.parent, t):
+                    self.need(d.parent, at)
+
+    def _times(self, domains: tuple, t: int) -> tuple:
+        """The frames that the time of the innermost of `domains`, one in another, takes over frame `t` of the time around
+        the outermost."""
+        if not domains or t == ALL:
+            return (t,)
+        if t == _BEFORE:  # which of them isn't kept
+            return (ALL,)
+        key = (*map(id, domains), t)
+        got = self._carried.get(key)
+        if got is None:
+            got = self._carried[key] = self._worked_out(domains, t)
+        return got
+
+    def _worked_out(self, domains: tuple, t: int) -> tuple:
+        second = self.core.frame / T.FLICKS_PER_SECOND  # of a frame
+        now = t * second, (t + 1) * second
+        held = [k for k, d in enumerate(domains) if d.shown_frame is not None]
+        if held:
+            around = now[0]
+            for d in domains[:held[-1]]:
+                around = around if d.own_time is None or around is None else _at(d.own_time, around)
+            shown = None if around is None else _at(domains[held[-1]].shown_frame, around, t)
+            if shown is None:
+                return (ALL,)
+            now = (round(shown) * second,) * 2
+        for d in domains:
+            if (e := d.own_time) is None:
+                continue
+            now = (_at(e, now[0]),) * 2 if now[0] == now[1] else self._bounds.of_time(e, now)
+            if None in now or not math.isfinite(now[1] - now[0]):
+                return (ALL,)
+        near = 1e-6  # of a frame: the number the engine rounds may fall to the other side of a frame's start
+        first, last = (math.floor(x / second + s) for x, s in zip(now, (-near, near), strict=True))
+        return (ALL,) if last - first > _MANY else tuple({max(k, _BEFORE) if k >= 0 else _BEFORE for k in range(first, last + 1)})
 
     def run(self) -> None:
         while self._todo or self._starts:
             if self._starts:
                 n, clips, x = self._starts.pop()
                 self._ended(n, clips, x[0], x)
-                self._read(_exprs(n._props.get(x[2].prop.pid)), x[0], x[0])  # the base, where nothing ended
+                self._read(n, _exprs(n._props.get(x[2].prop.pid)), x[0], x[0])  # the base, where nothing ended
                 continue
             n, t, inside = self._todo.pop()
+            if self._domains(n):  # two that read each other, each at a time of its own, would ask on and on
+                asked = self._instants.setdefault(id(n), set())
+                asked.add(t)
+                t = ALL if ALL in asked or len(asked) > _MANY else t
             key = id(n), t, inside
             if key in self._done:
                 continue
             self._done.add(key)
             self._node(n, t)
             if inside:
-                self._todo.extend((c, t, True) for c in n.children)
+                for c in n.children:
+                    self._todo.extend((c, at, True) for at in (self._times((c,), t) if c.keeps_time() else (t,)))
 
     def leave_the_rest(self, *roots) -> None:
         """Takes out of the trees of `roots` what is not needed; `Scene.compiling` puts it back."""
@@ -284,49 +399,75 @@ class Reached:
     def _node(self, n: N.Node, t: int) -> None:
         first = id(n) not in self.nodes
         self.nodes[id(n)] = n
-        if n.parent is not None:
-            self.need(n.parent, t)
-        self._read([x for v in n._props.values() for x in _exprs(v)], t, t)
-        self._read(N.outline_exprs(n), t, t)
+        if n.parent is not None:  # that of one with time of its own as it is drawn: where this is read, as it is then (`_need_seen`)
+            for at in self._drawn(n.parent) if n.keeps_time() else (t,):
+                self.need(n.parent, at)
+        self._read(n, [x for v in n._props.values() for x in _exprs(v)], t, t)
+        self._read(n, N.outline_exprs(n), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
             for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
-                self.need(c, t)
-        if isinstance(n, Table):
-            self._read(_exprs(n.expressions()), t, t)
+                self._need_seen(n, c, t)
+        if isinstance(n, Table):  # which is written whole, a column that nothing reads too
+            self._read(n, n.expressions(), t, t)
+        elif isinstance(n, Copies):  # and worked out at the time of what copies by it
+            self._read(n, n.table.expressions(), t, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
-                self.need(c, t, inside=isinstance(n, N.SoftPicture))
+                self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
+        if isinstance(n, N._Path2D):
+            self._lights(n, t)
         tracks = self._track(n)
+        drawn = self._drawn(n)
         if first:
             self._whole(n)
-            if t != self.at:  # a node read at another instant still shows, or not, at the frame
+            for at in drawn if t not in drawn else ():  # a node read at another instant still shows, or not, at the frame
                 for prop in (N.Node.visible.pid, N.Node.opacity.pid):
-                    self._read(_exprs(n._props.get(prop)), self.at, self.at)
-                    if prop in tracks:
-                        self._holding(n, tracks[prop], self.at)
+                    self._read(n, _exprs(n._props.get(prop)), at, at)
+                    if prop in tracks and at != ALL:
+                        self._holding(n, tracks[prop], at)
+                    elif prop in tracks:
+                        for *_, c in tracks[prop]:
+                            self._clip(n, c, True, ALL, ALL)
         for prop, clips in tracks.items():
             if t == ALL or any(c.kind in ("step", "spring") for *_, c in clips):
                 for start, _, c in clips:
-                    if t == ALL or start <= max(t, self.at):
-                        self._clip(c, True, ALL, ALL)
-                self._read(_exprs(n._props.get(prop)), ALL, ALL)  # what the first of them starts from
+                    if t == ALL or start <= max(t, *drawn) or ALL in drawn:
+                        self._clip(n, c, True, ALL, ALL)
+                self._read(n, _exprs(n._props.get(prop)), ALL, ALL)  # what the first of them starts from
             else:
                 self._holding(n, clips, t)
 
+    def _lights(self, n: N.Node, t: int) -> None:
+        """What the light on `n` is made of, each as `n` sees it at frame `t` of its own time: the form, the lights and their
+        lamps, and where those and `n` stand."""
+        lit = {id(u.node): u.node for u in (n.fill_paint, n.stroke_paint) if u is not None and isinstance(u.node, N.FormPaint)}
+        for paint in lit.values():
+            self._need_seen(n, paint.form, t)
+            for light in (c for c in paint.children if isinstance(c, N.FormLight)):
+                for m in (light, light.lamp, *(s for c in light.children for s in (c, *c.children))):
+                    self._need_seen(n, m, t)
+        for d in self._domains(n) if lit else ():
+            if d.parent is not None:
+                self._need_seen(n, d.parent, t)
+
     def _whole(self, n: N.Node) -> None:
         """What `n` takes over the whole timeline, or at instants of its own."""
+        if n.keeps_time() and (exprs := [e for e in (n.shown_frame, n.own_time) if e is not None and X.holds(e, Op.Read)]):
+            self._read(n.parent, exprs, ALL, ALL)
         for d in getattr(n, "drawings", ()):  # what the build captures, whether it is drawn at the frame or not
             start, end = self.frames[id(d.during)]
             self.need(n, start)
             for x in (d.source, d.target):
-                self._read(_exprs(x.move), start, start)
+                self._read(n, _exprs(x.move), start, start)
                 if x.node is not None:
-                    self.need(x.node, start, inside=x.point)
+                    self._need_seen(n, x.node, start, inside=x.point)
                     if x.at_end:
-                        self.need(x.node, end)
+                        self._need_seen(n, x.node, end)
+            if d.place is not None:
+                self._need_seen(n, d.place, start)
         for e in n.world:  # each is laid out for the camera of its moment, and may begin as the frame before showed it
             t = self._moment(e.moment)
-            self._seen(t)
+            self._sight(n, t)
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
@@ -346,23 +487,25 @@ class Reached:
         if n.blend != N.fb.BlendMode.Normal and isinstance(n, (N._Path2D, N.Glyph)):  # its one draw blends, or a group
             self._ever(n, N._Shape.fill_opacity, N._Shape.stroke_opacity, N._Shape.stroke_width)
             for c in [c for c in n.children if isinstance(c, (N.Group, N._Shape, N._Container))][:1]:
-                self.need(c, self.at)
+                for t in self._drawn(c):
+                    self.need(c, t)
         if isinstance(n, (N._Container, *self.traced)):
             for c in n.children:
                 self.need(c, ALL, inside=True)
         if isinstance(n, N._Container):
-            self._read(_exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
+            self._read(n, _exprs(*(getattr(n, m) for m in N.LAYOUT_TABLES[n.TABLE])), ALL, ALL)
         if n.layout_item:
-            self._read(_exprs(n.layout_item), ALL, ALL)
+            self._read(n, _exprs(n.layout_item), ALL, ALL)
         for o, _ in n.order_by:  # its place, and whether what holds it shows
-            self.need(o, self.at)
+            for at in self._drawn(o):
+                self.need(o, at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:
                 self.need(o, ALL, inside=True)
         for p in self._poses.get(id(n), ()):
             self.need(p.container, ALL, inside=True)
-            self._read(_exprs(p.rate, [members for _, _, members in p.sets]), ALL, ALL)
+            self._read(n, _exprs(p.rate, [members for _, _, members in p.sets]), ALL, ALL)
 
     def _ever(self, n: N.Node, *props: N.Prop, every: bool = False) -> None:
         """One clip of each property that has any, or `every` one: the engine asks whether it ever changes, or what it
@@ -370,32 +513,36 @@ class Reached:
         for prop in props:
             clips = self._track(n).get(prop.pid, ())
             for *_, c in clips if every else clips[:1]:
-                self._clip(c, True, ALL, ALL)
+                self._clip(n, c, True, ALL, ALL)
 
-    def _read(self, exprs, t: int, captured: int) -> None:
-        """What `exprs` read at frame `t`, and at `captured` what they capture."""
-        varying = [e for e in exprs if e.has_time]  # as a read does
+    def _read(self, n: N.Node | None, exprs, t: int, captured: int) -> None:
+        """What `exprs`, of `n`, read at frame `t` of its own time, and at `captured` what they capture."""
+        varying = [e for e in exprs if may_read(e)]  # as a read does
         if not varying:
             return
-        if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT)]):
-            self._read(past, ALL, ALL)  # what an `ago` reads is of an earlier instant, which may itself vary
-        walked = self._walked.get((t, captured))
+        if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT, X.DRAWN)]):
+            self._read(n, past, ALL, ALL)  # what an `ago` reads is of an earlier instant, which may itself vary
+        own = () if n is None else self._domains(n)
+        key = t, captured, *map(id, own)
+        walked = self._walked.get(key)
         if walked is None:
-            walked = self._walked[t, captured] = Graph()
+            walked = self._walked[key] = Graph()
         met, tables = len(walked.reads), len(walked.columns)
         for e in varying:
             walked.index(e)
-        for c in walked.columns[tables:]:
-            self.need(c.table, t)
-        for r in walked.reads[met:]:
+        rows, reads = walked.columns[tables:], walked.reads[met:]
+        for r in reads:
             at = captured if r.captured else t
             self.targets.append(r)
             if r.channel == "seen":
-                self._seen(at)
+                self._sight(n, at)
             box = r.channel.endswith("_box")
-            self.need(r.node, at, inside=box)
+            self._need_seen(n, r.node, at, inside=box)
             if r.frame is not None:
-                self.need(r.frame, at)
+                self._need_seen(n, r.frame, at)
+        for c in rows:
+            self._need_seen(n, c.table, t)
+            self._read(n, c.table.expressions(), t, captured)  # a formula is worked out at the time of who reads it
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:
@@ -441,14 +588,14 @@ class Reached:
     def _use(self, n: N.Node, clips: list, x: tuple, t: int) -> None:
         start, end, c = x
         whole = t < end or self._end(c) is c
-        if self._clip(c, whole, t if t < end else end, start) and not c.additive:
+        if self._clip(n, c, whole, t if t < end else end, start) and not c.additive:
             if c.kind != "tween" or isinstance(c.start, N.FromCurrent):
                 self._starts.append((n, clips, x))
         if c.kind == "warp":
-            self.need(n, start)  # its outline and place then
+            self._need_seen(n, n, start)  # its outline and place then
 
-    def _clip(self, c: N.Clip, whole: bool, t: int, captured: int) -> bool:
-        """Needs `c`, and what it reads at frame `t`; False where that was asked before."""
+    def _clip(self, n: N.Node, c: N.Clip, whole: bool, t: int, captured: int) -> bool:
+        """Needs `c`, of `n`, and what it reads at frame `t`; False where that was asked before."""
         key = id(c), whole, t, captured
         if key in self._done:
             return False
@@ -456,7 +603,7 @@ class Reached:
         kept = self.clips.setdefault(id(c), [c, whole])
         kept[1] = kept[1] or whole
         src = c if whole else self._end(c)
-        self._read(_exprs(src.start, src.end, src.rate, src.expr), t, captured)
+        self._read(n, _exprs(src.start, src.end, src.rate, src.expr), t, captured)
         return True
 
     def _end(self, c: N.Clip) -> N.Clip:
@@ -467,5 +614,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it (but for a light, which has none, and what cuts a group)."""
-        return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)
+        it with it (but for a light, which has none, and what cuts a group). A stop without opacity is where its gradient ends."""
+        return self._bounds.zero(n, N.Node.visible) or not isinstance(n, N.GradientStop) and self._bounds.zero(n, N.Node.opacity)

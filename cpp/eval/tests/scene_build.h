@@ -80,6 +80,14 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
   return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
 }
+/// The same, with a stroke's width at each point.
+inline std::vector<std::uint8_t> verbs_with_widths(const std::vector<S::PathVerb>& verbs, const std::vector<float>& widths) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, nullptr, &widths));
+}
 /// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
 inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -106,6 +114,11 @@ inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t h
 inline std::vector<std::uint8_t> number_data(std::uint32_t width, std::uint32_t height, std::uint8_t channels, const std::vector<std::uint16_t>& numbers) {
   flatbuffers::FlatBufferBuilder fbb;
   return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, &numbers, channels));
+}
+/// An ImageData of 16-bit floats, three a pixel: a sky's picture.
+inline std::vector<std::uint8_t> half_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint16_t>& halves, std::uint8_t channels = 3) {
+  flatbuffers::FlatBufferBuilder fbb;
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, nullptr, nullptr, channels, &halves));
 }
 /// How far each place of `size` is from the line x = `at`, over `width` cells: 0 and 65535 stand for -100 and 100.
 inline std::vector<std::uint8_t> line_data(std::uint32_t width, double size, double at) {
@@ -237,6 +250,31 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
+  std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
+    S::FootageT f;
+    f.file = std::make_unique<S::ClipFileT>();
+    f.file->blob = std::uint32_t(pkg->blobs.size());
+    f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
+    f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
+    std::array<std::uint8_t, 32> bytes;
+    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
+    auto blob = std::make_unique<S::BlobT>();
+    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+    blob->role = "footage";
+    pkg->blobs.push_back(std::move(blob));
+    if (with) with(f);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Footage");
+  }
+  std::uint32_t video_paint(std::uint32_t of, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.footage = of;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
   /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
   std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
     S::FieldPaintT p;
@@ -331,6 +369,14 @@ struct Package : Scene {
     if (place) use->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(*place));
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
+  }
+  /// The scene's FrameFinish node, named by the composition. `over`: the nodes fixed to the frame.
+  std::uint32_t picture_finish(std::vector<std::uint32_t> over = {}, std::uint32_t parent = 0) {
+    S::FrameFinishT f;
+    f.over = std::move(over);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return pkg->composition->finish = add(std::move(k), parent, "FrameFinish");
   }
   // -- shaders (package.fbs Shader)
   /// The type `type` of a source of one file.
@@ -505,20 +551,24 @@ struct Package : Scene {
     u.Set(std::move(l));
     return u;
   }
-  /// `node`, a path or a letter of one drawing, becomes what `target` draws over `during`, at an even pace by its own
-  /// Value, and is that from then on. Returns the interval of no length at which its Choice turns: `during` follows that.
+  /// `node`, a path or a letter of one drawing, or one that became something once, becomes what `target` draws over
+  /// `during`, at an even pace by its own Value (its x, and the second time its y), and is that from then on. Returns the interval of no length at which its Choice turns: `during` follows that.
   std::uint32_t become(std::uint32_t node, const End& target, std::uint32_t during) {
     using P = S::PropertyId;
-    auto progress = std::make_unique<S::ReadT>();
-    progress->node = node, progress->channel = S::ReadChannel::Property, progress->property = P::Value;
-    pkg->composition->reads.push_back(std::move(progress));
-    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
     S::NodeT& n = *pkg->composition->nodes[node];
     const bool letter = n.kind.AsGlyph();
+    S::PathSwitchT* had = letter ? nullptr : n.kind.AsPath2D()->source.AsPathSwitch();
+    const std::uint32_t before = letter ? std::uint32_t(n.kind.AsGlyph()->outlines.size()) : had ? 1u : 0u;  // changes
+    auto progress = std::make_unique<S::ReadT>();
+    progress->node = node, progress->channel = S::ReadChannel::Property, progress->property = P::Value, progress->component = before;
+    pkg->composition->reads.push_back(std::move(progress));
+    const E a = b.read(std::uint32_t(pkg->composition->reads.size() - 1)), rest = 1.0 - a, zero = b.constant(0);
     auto next = std::make_unique<S::PathAlternateT>();
-    next->source = captured({node, letter ? 0u : 1u}, target, during, {rest, zero, zero, rest, a, zero, zero, a});
+    next->source = captured({node, before + (letter ? 0u : 1u)}, target, during, {rest, zero, zero, rest, a, zero, zero, a});
     if (letter) {
       n.kind.AsGlyph()->outlines.push_back(std::move(next));
+    } else if (had) {
+      had->alternates.push_back(std::move(next));
     } else {
       S::Path2DT& path = *n.kind.AsPath2D();
       S::PathSwitchT drawings;
@@ -529,9 +579,9 @@ struct Package : Scene {
       base(node, P::Choice, constant({1}));
     }
     const std::uint32_t now = frames(0);
-    const auto choice = constant({letter ? 1.0 : 2.0});
+    const auto choice = constant({before + (letter ? 1.0 : 2.0)});
     tween(node, P::Choice, now, choice, choice);
-    tween(node, P::Value, during, constant({0, 0}), constant({1, 0}));
+    tween(node, P::Value, during, constant({before ? 1.0 : 0.0, 0}), constant({1, before ? 1.0 : 0.0}));
     return now;
   }
   /// A node whose one drawing is the outline between two nodes', the second as it is at the end of `interval`: at 0 of
@@ -622,6 +672,13 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(l));
     return add(std::move(k), parent, "Light");
+  }
+  std::uint32_t density(S::DensityKind kind, bool covers = false, std::uint32_t parent = 0) {
+    S::DensityT a;
+    a.kind = kind, a.covers = covers;
+    S::NodeKindUnion k;
+    k.Set(std::move(a));
+    return add(std::move(k), parent, "Density");
   }
   std::uint32_t expr_clip(std::uint32_t node, S::PropertyId property, std::uint32_t interval,
                           std::vector<std::uint32_t> outputs, S::ClipMode mode = S::ClipMode::Absolute) {

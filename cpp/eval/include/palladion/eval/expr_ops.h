@@ -96,6 +96,11 @@ struct SampledTable {
   std::uint32_t dims = 1;
   std::vector<double> values;
   bool corners = false;  // a surface over it is lit as folded at its samples, not as smooth: K8's tangent
+  /// The least and the greatest of each component in every whole block of kBlock samples, then in every kBlock of those, and so on:
+  /// what a box that spans millions of samples reads in place of them. Empty: they are all read. sampled_table fills it.
+  static constexpr std::uint32_t kBlock = 64;
+  std::vector<double> ranges{};
+  void find_ranges();
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };
 

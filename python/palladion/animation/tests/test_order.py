@@ -343,7 +343,9 @@ def test_a_z_index_of_a_part_that_would_pass_what_is_outside_is_said(late):
         return [w for w in got if w.category is PartOrderWarning]
 
     [w] = said(lambda ax, curve: ax.x_axis.set_z_index(5))
-    assert "`x.set_z_index(5)`, x being the Axes" in str(w.message) and w.filename == __file__
+    assert "`x.set_order(in_front_of=y)`, x being" in str(w.message) and w.filename == __file__
+    assert "`x.set_z_index(5)`, x being the Axes" in str(w.message)
+    assert "NumberLine" in str(w.message) and "tick" not in str(w.message).lower(), str(w.message)
     assert not said(lambda ax, curve: ax.set_z_index(5)) and not said(lambda ax, curve: curve.set_z_index(-1))
 
 
@@ -369,15 +371,6 @@ def test_order_words_are_refused_on_solids():
         with pytest.raises(NotImplementedError, match="nearer the camera"):
             say()
     assert disc.z_index == 0
-
-
-def test_an_order_by_a_named_object_is_refused_for_now():
-    a, b = shape("a"), shape("b")
-    for say in (lambda: a.set_order(in_front_of=b), lambda: a.set_order(behind=b)):
-        with pytest.raises(NotImplementedError, match="not built yet"):
-            say()
-    with pytest.raises(ValueError, match='takes "front" or "back"'):
-        a.set_order()
 
 
 # -- against an oracle -----------------------------------------------------------------------------------

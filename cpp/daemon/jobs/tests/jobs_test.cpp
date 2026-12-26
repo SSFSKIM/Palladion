@@ -85,11 +85,10 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
-  const std::vector<std::uint32_t> at = {1, 1};
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
+  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, (daemon.dir / "video.mkv").c_str()));
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
-  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
+  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "PALLADION_FRAME_PATH=loop");
   ::unsetenv("PALLADION_FRAME_PATH");
 }
 
@@ -296,7 +295,8 @@ TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
   b.Finish(W::CreateFrameRequestDirect(b, schema_id(), empty.c_str(), empty_hash.c_str(),
                                        W::CreateRenderSettingsDirect(b, "preview", 64, 36), 0, out.c_str()));
   const auto* r = daemon.call<W::FrameReply>("frame", b);
-  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(r->outcome());
+  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames: it plays and waits for no time at all, and `scene.wait(1)` holds it"))
+      << diagnostics(r->outcome());
   flatbuffers::FlatBufferBuilder k;
   const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames{at_index(k, 0)};
   k.Finish(W::CreateKeysRequestDirect(k, schema_id(), empty.c_str(), W::CreateRenderSettingsDirect(k, "preview", 64, 36),
@@ -390,7 +390,7 @@ TEST(Jobs, BlobsValidatesAsTheBuildDoes) {
 TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
-  const std::string hash = write_package(pkg, sliding_square(4));
+  const std::string hash = write_package(pkg, sliding_square(2000));
   const fs::path out = daemon.dir / "sheet.png";
   for (const auto& [cells, width] : {std::pair{0xFFFFFFFFu, 480u}, std::pair{12u, 0xFFFFFFFFu}, std::pair{4096u, 480u}}) {
     flatbuffers::FlatBufferBuilder s;
@@ -644,7 +644,7 @@ TEST(Jobs, TheLaneOfEachJob) {
     EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
-  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
 }
 

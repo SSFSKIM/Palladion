@@ -948,6 +948,7 @@ void RangeEvaluator::Impl::path_source(std::uint32_t i, std::int32_t alternate, 
       const auto bytes = container->resource(src.verbs()->index());
       if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs())
         p.verbs = {v->data(), v->size()};
+      p.widest = widest(path_widths(bytes));
       p.geo = Geo::Expr;
       const auto* o = src.points() ? src.points()->outputs() : nullptr;
       if (!o || !o->size()) return;
@@ -978,6 +979,7 @@ void RangeEvaluator::Impl::path_source(std::uint32_t i, std::int32_t alternate, 
         return refused(ir::code("PACKAGE_INVALID"), why);
       LinearPathPrep sum = prepare_linear_path(src, bake, bytes);
       const bool made = !src.captured() || bake;
+      p.widest = sum.widest();
       if (made) {
         p.polyline.verbs = sum.verbs;
         p.verbs = p.polyline.verbs;
@@ -1069,11 +1071,14 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RestMesh:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Footage:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
+    case S::NodeKind::Density:
       p.geo = Geo::None;
       return;
     case S::NodeKind::Path2D: {
@@ -1759,6 +1764,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1775,6 +1781,17 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2016,6 +2033,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
   const PropertyInfo& info = *property_info(id);
   const std::string what = n.name + "." + std::string(info.name);
   const Source& base = n.base[std::size_t(id)];
+  if (n.kind == S::NodeKind::Footage) return unsupported(d, node, what + ": where a video stands is not enclosed"), std::nullopt;
   const std::int32_t t = n.track[std::size_t(id)];
   if (t < 0) return source(base, info.components, node, what, a, b, d);
   // track_value: cut where a clip starts or ends, so each piece selects one way.
@@ -2102,6 +2120,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2118,6 +2137,17 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -3118,7 +3148,13 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       reach = stop == kWorldFrame
                   ? above(width->hi * 0.5)
                   : above(above(std::max(std::abs(width->lo), std::abs(width->hi)) * (1 + 0x1p-22)) * 0.5);
-      if (n.widest > 1) reach = above(reach * n.widest);
+      double widest = n.widest;
+      if (n.captured >= 0) {  // its matrix, and its widths, are the evaluator's own
+        const LinearMatrix* made = outline(m, n, d);
+        if (!made) return std::nullopt;
+        widest = made->widest();
+      }
+      if (widest > 1) reach = above(reach * widest);
       if (!std::isfinite(reach))
         return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
     }

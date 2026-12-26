@@ -2,7 +2,8 @@
 
 An animation does nothing until it is a leaf of the scene's timeline:
 `scene.timeline = Sequential(...)`, where `Sequential` and `Parallel` nest and
-`Sequential.add(...)` appends. A leaf or group takes `.at(point)` and `.until(point)`:
+`Sequential.add(...)` appends. A leaf or group takes `.delay(s)`, which starts it `s` seconds
+after it would otherwise start (`delays.py`), or `.at(point)`, and `.until(point)`:
 a point is a narration cue, another item's `.start` or `.end`, either of them with
 seconds added or taken (`cue + .5`), or seconds from the scene's start.
 
@@ -157,6 +158,10 @@ class TimePoint(_Anchor):
         return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
+_BOTH = ("{0}: `.at(...)` says the moment it starts, so it takes no `.delay(...)`; to start some seconds after that moment "
+         "add them to it, `.at(x + s)`")
+
+
 def told(point) -> None:
     """Notes on the item that `point` names that something other than an item of the timeline asks when it is, so that
     a frame's own timeline has it as the whole one has (`later.py`)."""
@@ -188,21 +193,15 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
-def _pin(point, item, what: str, late):
-    from palladion.narration.narration import NarrationCue
-
+def _pin(item, name: str, point, late):
+    """Holds `item`'s start (`name` "at") or end ("until") to `point`, which it may miss by `late` seconds."""
+    what = f"{type(item).__name__}.{name}"
     point = _point(point, item, what)
     if late is not None:
         _seconds(late, f"{what}(late=...)")
-    if not isinstance(point, NarrationCue):
-        if late:
-            raise ValueError(f"{what}: late= is for a narration cue; seconds and item edges are exact")
-        return point
-    # Each use of the same word can have its own allowance and source line.
-    pin = _copy.copy(point)
-    pin.late = .5 if late is None else late
-    pin.site = call_site()
-    return pin
+    setattr(item, f"_{name}", point)
+    vars(item)["_waits"] = {**item._waits, name: (.5 if late is None else late, call_site())}
+    return item
 
 
 def _point(point, item, what: str):
@@ -256,7 +255,10 @@ class Item:
     _native_beat = False
     _no_play = False  # whether it is what a script does between two plays (an updater put on or taken off, a `Do`)
     _reshapes = None  # the object whose family it leaves drawn otherwise (a `Transform`'s source)
+    _delay = None
+    _waits: dict = {}  # "at", "until" -> by how many seconds it may come after that moment, and the line that says so
     _layout_calls = None
+    _called_off = False  # whether something later has all that it was to take off (a compile's: `takeover.Returns`)
 
     def _guard_recording(self, name: str) -> None:
         _guard_score(f"{type(self).__name__}.{name}")
@@ -277,7 +279,7 @@ class Item:
         # Every public parameter can affect the pose already replayed by
         # ScriptState. The anchors are the private storage of at()/until().
         # Compile-local results and projected operands go directly in vars(item).
-        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until")):
+        if "_play_site" in self.__dict__ and (not name.startswith("_") or name in ("_at", "_until", "_delay")):
             _refuse_played_edit()
 
     def __setattr__(self, name, value):
@@ -336,18 +338,42 @@ class Item:
     def at(self, point, *, late=None):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, either with seconds added or taken (`cue + .5`, `fade.end - .4`), or
-        seconds from the scene's start. A cue can slip up to half a second if
-        necessary, with a warning; late=0 requires the word exactly, late=1 allows
-        a second. All other points are exact. Returns the item."""
-        self._at = _pin(point, self, f"{type(self).__name__}.at", late)
+        seconds from the scene's start. Where what comes before it is still running
+        then, it waits for that up to half a second, with a warning; late=0 requires
+        the moment exactly, late=1 allows a second. Returns the item."""
+        if self._delay is not None:
+            raise ValueError(_BOTH.format(type(self).__name__))
+        return _pin(self, "at", point, late)
+
+    def delay(self, seconds):
+        """Starts this item `seconds` after it would otherwise start: in a play or a
+        `Parallel` after that one's start, in a `Sequential` after what stands before it has
+        ended. Below zero, in a `Sequential`, it starts that long before those have ended.
+        `(lo, hi)` is a wait that stretches, as a `run_time` does. Returns the item.
+
+            scene.play(walk, P.FadeIn(note).delay(.8))
+            P.Sequential(P.FadeOut(old), P.FadeIn(new).delay(-.3))
+        """
+        if self._at is not None:
+            raise ValueError(_BOTH.format(type(self).__name__))
+        what = f"{type(self).__name__}.delay"
+        if isinstance(seconds, _Anchor):
+            raise TypeError(f"{what}({seconds!r}): seconds, not a moment: `.at({seconds!r})` starts it there")
+        if isinstance(seconds, tuple):
+            _, *seconds = _length(seconds, what)
+            seconds = tuple(seconds)
+        else:
+            _seconds(abs(seconds) if isinstance(seconds, (int, float, Fraction)) and not isinstance(seconds, bool) else seconds,
+                     what)
+        self._delay = seconds or None
+        self._delay_site = call_site()
         return self
 
     def until(self, point, *, late=None):
         """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
-        fixed content must already end there. As with at(), a cue allows up to
+        fixed content must already end there. As with at(), it may end up to
         half a second late unless you set late=; never early. Returns the item."""
-        self._until = _pin(point, self, f"{type(self).__name__}.until", late)
-        return self
+        return _pin(self, "until", point, late)
 
     def copy(self):
         """Manim's `copy`: an item with the same values and an identity of its own (so it
@@ -376,7 +402,9 @@ class Item:
             return made[id(self)]
         new = _copy.copy(self)
         new.__dict__.pop("_play_site", None)  # the copy has not played
-        new._copy_of = self  #  its provenance
+        if self._delay is not None:
+            new.__dict__["_at"] = None  # where a delay had put this one (`delays`)
+        new._copy_of = self  # its provenance
         made[id(self)] = new
         held = self._stands_for()
         if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
@@ -473,9 +501,6 @@ class Change:
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
-    # Preserve a conflict hidden by a group's single clip. The compiler lets
-    # more specific checks (e.g. two reveals) give their own remedies first.
-    conflict: DiagnosticError | None = None
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
@@ -785,6 +810,8 @@ def manim_flags(item) -> tuple[bool, bool]:
     flags = []
     for name, own in (("introducer", "introduces"), ("remover", "removes")):
         flag = getattr(item, name, None)
+        if name == "remover" and item._called_off:
+            flag = False
         if flag is not None:
             flags.append(bool(flag))
         elif isinstance(item, AnimationGroup) or not isinstance(item, Animation):
@@ -828,6 +855,7 @@ def _stand_in(item, held):
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
     stand._at, stand._until = item._at, item._until
+    vars(stand)["_waits"] = item._waits
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site
     return stand
@@ -884,8 +912,9 @@ class _Group(Item):
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
-        new.items = [it._copy_tree(made) for it in self.items]
-        new._sites = list(self._sites)
+        items, sites = new.__dict__.pop("_as_written", (self.items, self._sites))  # before its delays were settled
+        new.items = [it._copy_tree(made) for it in items]
+        new._sites = list(sites)
         return new
 
     def _site_of(self, index: int):

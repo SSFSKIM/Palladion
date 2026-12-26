@@ -13754,6 +13754,40 @@ TEST(FramePool, AFrameLargerThanItsLoweredBoundRunsAlone) {
     }
 }
 
+// A picture made of two frames: the first is held until the second is there, so its memory is not another's to wait for. A
+// frame that says nothing of it, or a third one's memory, waits as before; and the bound is what it was.
+TEST(FramePool, FramesOfOnePictureRunTogetherPastTheLoweredBound) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    const Unsaid unsaid;
+    const auto ask = [&](uint64_t bytes, std::vector<std::shared_ptr<Frame>> beside) {
+        Reservation r;
+        r.scratch = bytes, r.beside = std::move(beside);
+        return f.d().admit(f.d().frameBudget(), r);
+    };
+    Admission first = ask(8 * MiB, {});
+    ASSERT_TRUE(first.frame) << first.what;
+    f.t->memoryBudget(4 * MiB);
+    EXPECT_TRUE(f.d().reclaim());
+    ASSERT_EQ(f.t->framePool().bound, 4 * MiB);
+    EXPECT_TRUE(ask(8 * MiB, {}).refused.waits());
+    EXPECT_TRUE(ask(1 * MiB, {}).refused.waits());
+    Admission second = ask(8 * MiB, {first.frame, first.frame, nullptr});
+    ASSERT_TRUE(second.frame) << second.what;
+    EXPECT_EQ(f.t->framePool().bound, 4 * MiB);
+    // Of three frames a picture holds two: the other's memory it waits for.
+    EXPECT_TRUE(ask(8 * MiB, {first.frame}).refused.waits());
+    second.frame->release();
+    second = {};
+    EXPECT_TRUE(f.d().reclaim());
+    second = ask(8 * MiB, {first.frame});
+    EXPECT_TRUE(second.frame) << second.what;
+    // The limit is the owner's: past it they wait, however they are held.
+    EXPECT_TRUE(ask(56 * MiB, {first.frame, second.frame}).refused.waits());
+    first.frame->release(), second.frame->release();
+}
+
 // What other frames have counts against the bound whatever the request needs made: one that would reuse idle memory
 // alone still waits where a frame in flight has grown past it.
 TEST(FramePool, AFrameThatWouldReuseIdleMemoryIsHeldToTheLoweredBoundToo) {

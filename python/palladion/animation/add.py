@@ -83,8 +83,8 @@ def listed(method: str, *mobjects):
         return ReplacementTransform(*mobjects, run_time=0)
     if method in ("remove_foreground_mobjects", "remove_foreground_mobject"):
         return _Say(Add(*mobjects).mobject, ("foreground", False))
-    said = {"add": [("order", "last")], "bring_to_front": [("order", "front")],
-            "bring_to_back": [("foreground", None), ("order", "back")],
+    said = {"add": [("order", "last")], "bring_to_front": [("beside", None), ("order", "front")],
+            "bring_to_back": [("foreground", None), ("beside", None), ("order", "back")],
             "add_foreground_mobjects": [("order", "last"), ("foreground", True)],
             "add_foreground_mobject": [("order", "last"), ("foreground", True)]}[method]
     item = Add(*mobjects)

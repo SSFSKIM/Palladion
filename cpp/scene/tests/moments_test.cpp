@@ -56,6 +56,16 @@ TEST(SceneMoments, EachStandsInTheMiddleOfItsPart) {
   EXPECT_EQ(moments(*same), same->overlay);
 }
 
+TEST(SceneMoments, OneBetweenThemIsAsTheFifthOfEight) {
+  const auto d = two({square(0)}, {square(1)});
+  const auto extent = [](const Hash&) { return std::optional<std::array<float, 4>>({0, 0, 1, 1}); };
+  const auto middle = overlay_middle(d->overlay[0], d->overlay[1], extent);
+  ASSERT_TRUE(middle);
+  EXPECT_EQ(middle->hash, moments(*d)[4]->hash);
+  const auto more = two({square(0)}, {square(0), square(1)});
+  EXPECT_EQ(overlay_middle(more->overlay[0], more->overlay[1], extent), nullptr);
+}
+
 TEST(SceneMoments, AnOutlinesPointsAndTheCameraGoOnStraightLines) {
   Draw2 wider = square(0);
   wider.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {2, 0}, {2, 1}, {0, 1}}));
@@ -159,7 +169,8 @@ TEST(SceneMoments, ABrightnessGoesOnAsAFadeDoes) {
   const auto in = moments(*two({lit(0.25f)}, {lit(0.75f)}));
   ASSERT_EQ(in.size(), 8u);
   for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(in[m]->draws[0]->brightness, float((double(m) + .5) / 8));
-  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "no flat draw passes white";
+  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "what stays below white does not pass it";
+  EXPECT_FLOAT_EQ(moments(*two({lit(4)}, {lit(8)}))[7]->draws[0]->brightness, 9.5f);
 }
 
 TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {

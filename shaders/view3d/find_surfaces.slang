@@ -1,4 +1,5 @@
-// Finds the surfaces of each pixel (surfaces.slang) from the numbers of the triangles that its samples see (ids.slang).
+// Finds the surfaces of each pixel (surfaces.slang) from the numbers of the triangles that its samples see (ids.slang):
+// csFindSurfaces where that is one triangle, csFindLeft in the pixels that show several.
 import palladion.gpu.bump;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
@@ -6,11 +7,13 @@ import palladion.gpu.bump;
 #define SHADED g.shaded
 #include "shade.slang"
 #include "surfaces.slang"
+#include "left_over.slang"
 
 struct Find {
     Shaded* shaded;       // a SurfaceCamera follows its step's record
     BumpCounter* pool;    // of `rest`, in words
     uint4* rest;
+    uint* left;           // left_over.slang's
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
     uint from, copies;    // the first triangle's number that it looks for, of the scene's own and of the copies' after them: what a
                           // sample sees before that is none
@@ -66,30 +69,39 @@ static const float kAlike = 0.9, kNear = 1.5;
 // samples are further apart than this, in pixels along its normal, has its point at the sample nearest the middle.
 static const float kApart = 0.1;
 
-void find(int2 p) {
-    uint id[4], covered = 0;
-    const uint scene = (g.shaded->count + g.shaded->pictures) << g.shaded->bits;  // its last number
+// The triangles of a pixel's samples, 0 for none; and the samples that have one.
+uint trianglesOf(int2 p, out uint id[4]) {
+    uint covered = 0;
+    const uint scene = (g.shaded->count + g.shaded->pictures) << g.shaded->bits;  // the scene's last number
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         id[s] = loadMS(g.ids, p, int(s));
         if (id[s] < g.copies && (id[s] < g.from || id[s] > scene)) id[s] = 0u;
         if (id[s] != 0u) covered |= 1u << s;
     }
+    return covered;
+}
+
+// Of a pixel that shows one triangle, or none. False for another.
+bool findOne(int2 p) {
+    uint id[4];
+    const uint covered = trianglesOf(p, id), one = max(max(id[0], id[1]), max(id[2], id[3]));
     if (covered == 0u) {
         g.k.Store(p, uint2(0));
-        return;
+        return true;
     }
-    const uint one = id[firstbitlow(covered)];
-    SurfaceCamera* camera = (SurfaceCamera*)(g.shaded->step + 1);
-    bool alone = true;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) alone = alone && (id[s] == one || id[s] == 0u);
-    if (alone) {  // most pixels
-        const Seen v = seenOf(one, chunkOf(g.shaded, one));
-        const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
-        g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
-        g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, one));
-        return;
-    }
+    [ForceUnroll] for (uint s = 0; s < 4; ++s)
+        if (id[s] != one && id[s] != 0u) return false;
+    const Seen v = seenOf(one, chunkOf(g.shaded, one));
+    const float3 w = v.t.shares(float2(p) + middle(covered), pictureSize());
+    g.k.Store(p, packK(depthAt(v.place.point(v.t.point(w))), v.flat, 1u));
+    g.s.Store(p, packS(normalOf(v, w), covered, 0u, v.lit, one));
+    return true;
+}
 
+void find(int2 p) {
+    uint id[4];
+    const uint covered = trianglesOf(p, id);
+    SurfaceCamera* camera = (SurfaceCamera*)(g.shaded->step + 1);
     // Each triangle is read once, for all of its samples, which stay together.
     float3 at[4], flat[4];
     Found found[4];
@@ -108,7 +120,7 @@ void find(int2 p) {
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;
             }
-        todo &= ~t.samples;
+        todo &= ~(t.samples | 1u << t.first);  // with its own, whatever the target reads the second time: a loop without an end hangs the card
         if (v.lit) lit |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
@@ -166,7 +178,16 @@ void find(int2 p) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csFindSurfaces(uint3 t : SV_DispatchThreadID) {
+void csFindSurfaces(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     const uint2 p = t.xy + g.origin;
-    if (all(p < g.end)) find(int2(p));
+    bool left = false;
+    if (all(p < g.end)) left = !findOne(int2(p));
+    fileLeft(g.left, int2(p), left, lane);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFindLeft(uint3 t : SV_DispatchThreadID) {
+    int2 p;
+    if (leftPixel(g.left, t.xy, p)) find(p);
 }

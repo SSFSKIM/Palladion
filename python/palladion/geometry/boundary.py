@@ -11,6 +11,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import PLACING
 from palladion.mobject import VGroup, at_line
+from palladion.mobject.frame import standing, world_linear
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.vector import VectorFamily
@@ -112,13 +113,8 @@ def _place(node, held: bool) -> dict:
     if not held:
         return {prop: [node.read(prop, k) for k in range(getattr(type(node), prop).components)]
                 for prop in PLACING if hasattr(node, prop)}
-    x, y = ([node.read_world(4 * j + k) for k in range(2)] for j in (0, 1))
-    wide = X.maximum(X.sqrt(x[0] * x[0] + x[1] * x[1]), 1e-9)
-    c, s = x[0] / wide, x[1] / wide  # its first axis; how far the second goes across that is its height, and along it its lean
-    high = c * y[1] - s * y[0]
-    lean = (c * y[0] + s * y[1]) / X.where(abs(high) < 1e-9, 1e-9, high)
-    return {"translation": [node.read_world(12 + k) for k in range(3)], "angle": [X.arctan2(s, c)], "skew": [lean, 0.0, 0.0],
-            "scale": [wide, high, wide]}
+    q, angle, skew, size = standing(world_linear(node))
+    return {"translation": [node.read_world(12 + k) for k in range(3)], "rotation": q, "angle": [angle], "skew": skew, "scale": size}
 
 
 __all__ = ["AnimatedBoundary"]

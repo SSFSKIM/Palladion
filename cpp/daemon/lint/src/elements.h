@@ -23,6 +23,15 @@ inline bool one_of(std::string_view name, std::initializer_list<std::string_view
   return std::find(names.begin(), names.end(), name) != names.end();
 }
 
+// Whether a letter begins at byte `k`, a Latin, Greek or Cyrillic one: signs, dashes and quotes are none.
+inline bool letter(std::string_view text, std::size_t k) {
+  const auto a = static_cast<unsigned char>(text[k]);
+  if (a < 0x80) return (a >= 'a' && a <= 'z') || (a >= 'A' && a <= 'Z');
+  if (a < 0xC3 || a > 0xD4 || k + 1 >= text.size()) return false;
+  const unsigned code = (a & 0x1Fu) << 6 | (static_cast<unsigned char>(text[k + 1]) & 0x3Fu);
+  return code != 0xD7 && code != 0xF7;
+}
+
 // What of the package the checks need, by node index.
 struct Elements {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
@@ -82,7 +91,8 @@ struct Elements {
     eval::each_captured(c, [&](std::uint32_t i, std::uint32_t k, const S::OutlineCapture& o) {
       help(i), help(o.source()->node()), help(o.target()->node()), help(o.place(), 1);
       const std::int32_t drawing = std::int32_t(eval::drawings_of(*nodes[i]) - eval::alternates_of(*nodes[i])->size() + k);
-      changes_[{i, drawing}] = {o.target(), times.frame_start(pkg.baked()->solved()->Get(o.interval())->end())};
+      const auto* during = pkg.baked()->solved()->Get(o.interval());
+      changes_[{i, drawing}] = {o.source(), o.target(), times.frame_start(during->start()), times.frame_start(during->end())};
     });
     for (std::uint32_t i = 0; i < n; ++i) {
       if (const auto* a = nodes[i]->avoid(); a && a->obstacles())
@@ -113,10 +123,37 @@ struct Elements {
     return out;
   }
 
-  // Whether a text of an axis is its name and not one of the numerals along it.
+  /// Calls `take(node)` for whose shape node i shows at that instant: its own, or in a change of shape what it becomes and
+  /// still what it was, which the script goes on naming; but for words that are not yet, or no longer, there to read. What
+  /// began as another change ended was what that one began with.
+  template <class F>
+  void each_shown(std::uint32_t i, const eval::EvaluatedScene& s, F&& take) const {
+    const auto at = changes_.find({i, eval::drawing_of(*nodes[i], s.nodes[i][S::PropertyId::Choice][0])});
+    if (at == changes_.end()) return take(i);
+    if (const std::uint32_t to = shape_of(i, s).node; s.time > at->second.start || text[to] < 0) take(to);
+    bool over = s.time >= at->second.end;
+    const S::OutlineEnd* from = at->second.from;
+    for (std::size_t steps = 0; steps < changes_.size() && from->node() < nodes.size(); ++steps) {
+      const auto earlier = from->point() || from->choice() == eval::kNone
+                               ? changes_.end()
+                               : changes_.find({from->node(), eval::drawing_of(*nodes[from->node()], from->choice())});
+      if (earlier == changes_.end()) {
+        if (!over || text[from->node()] < 0) take(from->node());
+        return;
+      }
+      over = true, from = earlier->second.from;
+    }
+  }
+
+  // Whether a text of an axis is its name and not one of the numerals along it, which may be typeset as formulas are.
   bool names_axis(std::uint32_t i) const {
-    return axes[i] >= 0 && nodes[i]->parent() >= 0 && one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) &&
-           !one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"});
+    if (axes[i] < 0 || nodes[i]->parent() < 0 || !one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) ||
+        one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"}))
+      return false;
+    const std::string words = this->words(i);  // a numeral typeset as "-3", "50\\%", "10^{2}" or "€5" begins with its digits
+    std::size_t k = 0;
+    while (k < words.size() && !letter(words, k) && !(words[k] >= '0' && words[k] <= '9')) ++k;
+    return k == words.size() || letter(words, k);
   }
 
   std::string_view type_of(std::int32_t i) const {
@@ -166,8 +203,8 @@ struct Elements {
 
  private:
   struct Change {
-    const S::OutlineEnd* to;
-    std::int64_t end;  // Flicks
+    const S::OutlineEnd *from, *to;
+    std::int64_t start, end;  // Flicks
   };
   std::map<std::pair<std::uint32_t, std::int32_t>, Change> changes_;  // by node and drawing (reads.h drawings_of)
 };

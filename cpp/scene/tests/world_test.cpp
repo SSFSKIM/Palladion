@@ -130,6 +130,29 @@ TEST(SceneWorld, AnOpenShutterGivesThreeMapsAndOneInstantOfEverythingElse) {
   EXPECT_EQ(rest->world[1].seen.size(), 1u) << "nothing moves";
 }
 
+// Under a finish a layer lies over it while it is fixed to the frame, and under it before; a frame with a world has its
+// finish as it is in the middle of the shutter.
+TEST(SceneWorld, WhatALayerIsUnderAFinish) {
+  World w;
+  w.square(w.view);
+  const auto l = w.layer(10);
+  w.square(l);
+  w.entry(l, S::Stands::Fixed, w.span(12, 6), true);
+  w.choose(l, 12, 2);
+  w.s.tween(w.s.picture_finish({}), P::Bloom, w.span(0, 24), constant({0}), constant({0.75}));
+  const Opened o = opened(w, 24);
+  const auto before = described(o, 8, 4), after = described(o, 16, 4);
+  if (!before || !after) return;
+  EXPECT_TRUE(before->above_white && after->above_white);
+  ASSERT_TRUE(before->finish && after->finish);
+  EXPECT_FLOAT_EQ(before->finish->bloom, 8.25f / 32);
+  EXPECT_FALSE(before->finish->fixed);
+  EXPECT_FLOAT_EQ(after->finish->bloom, 16.0f / 32);
+  ASSERT_TRUE(after->finish->fixed);
+  EXPECT_EQ(after->finish->fixed->draws.size(), 1u);
+  EXPECT_EQ(after->overlay[0]->draws.size(), 1u);
+}
+
 TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
   World w;
   const auto l = w.layer(10);
@@ -459,7 +482,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);
         if (!still) moving(d);
-        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright ? real(0, 5) : real(0, 1)}));
+        if (pick(4) == 0) s.base(d, P::Brightness, constant({bright || seed % 3 == 0 ? real(0, 5) : real(0, 1)}));
       }
     };
     for (int n = 0; n < 5; ++n) {
@@ -491,6 +514,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
         w.choose(g, 1 + pick(18), 1 + pick(entries));
       fill(g, stands);
     }
+    if (seed % 3 == 0) s.tween(s.picture_finish({}), P::Bloom, w.span(2, 20), constant({0}), constant({1}));
     w.span.finish(kLength);
     const auto b = build(s);
     ASSERT_TRUE(b) << seed;
@@ -512,6 +536,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     }
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
   }
+  if (kSanitized) return;  // the reduced corpus has too few scenes for these shares
   EXPECT_GT(world, shown / 4) << "of " << shown;
   EXPECT_GT(kept, shown / 20) << "of " << shown;
 }
@@ -693,10 +718,170 @@ TEST(SceneWorld, NoOrderCrossesALayersBorder) {
   using U = std::uint32_t;
   EXPECT_NE(said([](U, U in, U out, U) { return std::pair(in, out); }).find("the two do not lie in one layer"), std::string::npos);
   EXPECT_NE(said([](U, U in, U out, U) { return std::pair(out, in); }).find("the two do not lie in one layer"), std::string::npos);
-  EXPECT_NE(said([](U l, U, U out, U) { return std::pair(out, l); }).find("that one has entries of its own"), std::string::npos);
-  EXPECT_NE(said([](U l, U, U out, U) { return std::pair(l, out); }).find("it has entries of its own"), std::string::npos);
-  EXPECT_NE(said([](U, U, U out, U holds) { return std::pair(holds, out); }).find("in it has entries of its own"), std::string::npos);
+  EXPECT_EQ(said([](U l, U, U out, U) { return std::pair(out, l); }), "");
+  EXPECT_EQ(said([](U l, U, U out, U) { return std::pair(l, out); }), "");
+  EXPECT_EQ(said([](U, U, U out, U holds) { return std::pair(holds, out); }), "");
   EXPECT_EQ(said([](U, U, U out, U holds) { return std::pair(out, holds); }), "");
+}
+
+// Of layers at one distance the paint order decides, that by name too; of two at different ones the nearer covers the other,
+// so that no order by name holds between them.
+TEST(SceneWorld, AnOrderHoldsBetweenLayersAtOneDistance) {
+  World w;
+  const auto a = w.layer(10), b = w.layer(10), c = w.layer(10), flat = w.square(w.view);
+  for (const std::uint32_t l : {a, b, c}) w.square(l);
+  w.node(a).order_by.emplace_back(b, S::OrderSide::InFront);
+  w.node(a).order_by.emplace_back(flat, S::OrderSide::InFront);
+  const auto step = [&](std::int64_t f, double order) {
+    const auto at = w.s.frames(0);
+    w.span.roots.push_back(w.s.seq({w.s.frames(f), at}));
+    w.s.tween(a, P::Order, at, constant({order}), constant({order}));
+  };
+  step(4, 1), step(8, 0), step(12, 1), step(16, 2), step(20, 0);
+  for (const std::uint32_t l : {a, b}) w.s.tween(l, P::Distance, w.span(12, 0), constant({5}), constant({5}));
+  w.s.tween(a, P::Distance, w.span(14, 0), constant({4}), constant({4}));
+  const Opened o = opened(w, 24);
+  if (!o.scene) return;
+  const auto order = [&](std::int64_t f) {
+    std::vector<std::uint32_t> out;
+    if (const auto d = described(o, f))
+      for (const SeenLayer& l : d->world) out.push_back(l.entity);
+    return out;
+  };
+  const auto e = [&](std::uint32_t i) { return o.scene->evaluator().entity(i); };
+  using Is = std::vector<std::uint32_t>;
+  EXPECT_EQ(order(0), (Is{e(a), e(b), e(c)}));
+  EXPECT_EQ(order(4), (Is{e(b), e(a), e(c)}));
+  EXPECT_EQ(order(8), (Is{e(a), e(b), e(c)}));
+  EXPECT_EQ(order(12), (Is{e(c), e(b), e(a)}));
+  EXPECT_EQ(order(20), (Is{e(c), e(b), e(a)})) << "each at its own distance, and none by name";
+  const std::string apart = refusal(o, 14), on_flat = refusal(o, 16);
+  EXPECT_NE(apart.find("it stands 4.0"), std::string::npos) << apart;
+  EXPECT_NE(apart.find("that one stands 5.0"), std::string::npos) << apart;
+  EXPECT_NE(on_flat.find("that one is flat"), std::string::npos) << on_flat;
+}
+
+// In the world a layer is in no picture but its own, by an order neither; while it is flat an order may put it into one.
+TEST(SceneWorld, ALayerInTheWorldIsInNoPictureOfOthers) {
+  World w;
+  const auto one = w.s.group(w.view), in = w.square(one), holds = w.s.group(w.view), l = w.s.group(holds), a = w.square(l);
+  w.node(one).isolate = true;
+  w.s.base(one, P::Opacity, constant({0.5}));
+  w.s.base(l, P::Opacity, constant({0.5}));
+  w.s.base(l, P::Distance, constant({10}));
+  w.entry(l), w.entry(l, S::Stands::Fixed);
+  w.node(holds).order_by.emplace_back(in, S::OrderSide::InFront);
+  w.s.base(holds, P::Order, constant({1}));
+  w.choose(l, 4, 1), w.choose(l, 8, 2);
+  const Opened o = opened(w, 12);
+  for (const std::int64_t f : {0, 8})
+    if (const auto d = described(o, f)) {
+      const OverlayStep& s = *d->overlay.at(0);
+      ASSERT_EQ(s.draws.size(), 2u);
+      EXPECT_EQ(s.draws[1]->entity, o.scene->evaluator().entity(a)) << f;
+      EXPECT_FLOAT_EQ(s.draws[1]->opacity, 0.5f) << f;
+      ASSERT_FALSE(s.groups.empty());
+      EXPECT_EQ(std::pair(s.groups[0].first, s.groups[0].last), std::pair(0u, 2u));
+      EXPECT_FLOAT_EQ(s.groups[0].opacity, 0.5f);
+    }
+  EXPECT_NE(refusal(o, 4).find("in the picture that node"), std::string::npos) << refusal(o, 4);
+
+  World b;  // beside one that makes a picture of its own it is in none
+  const auto x = b.layer(10), y = b.layer(10);
+  b.square(x), b.square(y);
+  b.node(y).isolate = true;
+  b.node(x).order_by.emplace_back(y, S::OrderSide::InFront);
+  b.s.base(x, P::Order, constant({1}));
+  const Opened two = opened(b, 2);
+  if (const auto d = described(two, 0)) EXPECT_EQ(d->world.at(1).entity, two.scene->evaluator().entity(x));
+}
+
+// A layer is drawn where the node that it is would be, and as faded, whether it lies in the frame in a way of its own or
+// stands in the world among others at its distance: random trees of nodes beside one another, some of them given entries.
+TEST(SceneWorld, LayersLieAmongTheRestAsTheirNodesDo) {
+  const std::uint32_t seeds = kSanitized ? 6 : 60;
+  std::size_t flat = 0, far = 0, refused = 0, beside = 0;
+  for (std::uint32_t seed = 1; seed <= seeds; ++seed)
+    for (const bool world : {false, true}) {
+      const bool pictures = !world && seed % 2;  // groups that show as one
+      OrderScene o = order_scene(5000 + seed, 6 + seed % 24, 8, seed % 3 == 0 && !pictures, seed % 5 == 0, pictures);  // else the view is uneven
+      Package& s = *o.package;
+      ir::Diagnostics d;
+      Opened as_nodes;
+      as_nodes.built = build(s);
+      ASSERT_TRUE(as_nodes.built) << seed;
+      as_nodes.scene = OpenedScene::open(as_nodes.built->file, d);
+      const std::uint32_t count = std::uint32_t(o.nodes.size()), camera = s.camera();
+      s.base(camera, P::VerticalFov, constant({0.4}));
+      s.base(camera, P::Translation, constant({0, 0, 20}));
+      std::mt19937 rng(seed);
+      std::vector<char> layer(count, 0);
+      for (std::uint32_t i = 1; i < count; ++i) {
+        if (rng() % 2) continue;
+        auto e = std::make_unique<S::WorldLayerT>();
+        e->stands = world ? S::Stands::World : S::Stands::Fixed;
+        e->laid_out_at = std::make_unique<S::TimeAnchor>(scene_start());
+        S::NodeT& n = *s.pkg->composition->nodes[i];
+        n.world.push_back(std::move(e));
+        const std::size_t had = n.properties.size();
+        s.base(i, P::Distance, constant({10}));
+        s.base(i, P::WorldChoice, constant({1}));
+        ir::Diagnostics d;
+        layer[i] = bool(ir::build_package(s.wire(), d));
+        if (!layer[i]) n.world.clear(), n.properties.resize(had);  // inside another, outside the view group, or beside what is inside one
+      }
+      const auto held = [&](std::uint32_t i) {
+        for (std::int32_t a = std::int32_t(i); a >= 0; a = o.nodes[std::size_t(a)].parent)
+          if (layer[std::size_t(a)]) return true;
+        return false;
+      };
+      const auto built = build(s);
+      ASSERT_TRUE(built) << seed;
+      Opened of;
+      of.scene = OpenedScene::open(built->file, d);
+      ASSERT_TRUE(of.scene) << messages(d);
+      expect_same("layers beside, " + std::to_string(seed) + (world ? ", far" : ""), *built);
+      for (std::int64_t f = 0; f < o.frames; ++f) {
+        const std::size_t k = std::size_t(f);
+        bool crossed = false;
+        for (std::uint32_t i = 0; i < count; ++i)
+          if (const auto* by = o.beside(i, k)) {
+            crossed = crossed || (world && layer[i] != layer[by->first] && o.shown(i, k) && o.shown(by->first, k));
+            beside += layer[i] || layer[by->first];
+          }
+        if (crossed) {
+          EXPECT_NE(refusal(of, f).find("order_by"), std::string::npos) << seed << ", " << f;
+          ++refused;
+          continue;
+        }
+        const auto got = described(of, f);
+        ASSERT_TRUE(got) << seed << ", " << f;
+        if (!world) {
+          const auto plain = described(as_nodes, f);
+          ASSERT_TRUE(plain) << seed << ", " << f;
+          const OverlayStep &x = *got->overlay.at(0), &y = *plain->overlay.at(0);
+          ASSERT_EQ(x.draws.size(), y.draws.size()) << seed << ", " << f;
+          for (std::size_t n = 0; n < x.draws.size(); ++n) {
+            EXPECT_EQ(x.draws[n]->entity, y.draws[n]->entity) << seed << ", " << f;
+            EXPECT_FLOAT_EQ(x.draws[n]->opacity, y.draws[n]->opacity) << seed << ", " << f;
+            EXPECT_EQ(x.draws[n]->blend, y.draws[n]->blend) << seed << ", " << f;
+          }
+          EXPECT_EQ(x.groups, y.groups) << seed << ", " << f;
+          flat += !x.draws.empty();
+          if (pictures) continue;
+        }
+        std::vector<std::uint32_t> want, near, drew;
+        for (const std::uint32_t i : o.drawn(k)) (world && held(i) ? near : want).push_back(of.scene->evaluator().entity(i));
+        for (const Draw2* x : got->overlay.at(0)->draws) drew.push_back(x->entity);
+        EXPECT_EQ(drew, want) << seed << ", " << f;
+        drew.clear();
+        for (const SeenLayer& l : got->world)
+          for (const Draw2* x : l.content->draws) drew.push_back(x->entity);
+        EXPECT_EQ(drew, near) << seed << ", " << f;
+        far += !near.empty();
+      }
+    }
+  EXPECT_GT(std::min({flat, far, refused, beside}), 0u);
 }
 
 TEST(SceneWorld, TheSelfCheckComparesWhoseTheLayersDrawsAre) {
@@ -714,6 +899,85 @@ TEST(SceneWorld, TheSelfCheckComparesWhoseTheLayersDrawsAre) {
   draws[0].entity += 1;
   other.world[0].content = own_overlay_step(std::move(draws), {}, std::nullopt);
   EXPECT_NE(detail::compare_with_oracle(*d, other).find("layer 0 in the world, draw 0: entity"), std::string::npos);
+}
+
+TEST(SceneWorld, LaidFlatItsDrawsLieWhereTheLayersAreSeen) {
+  World w;
+  w.square(w.view, 0.02);
+  const auto near = w.layer(10), far = w.layer(40);
+  w.square(near, 0.1), w.square(far, 0.1);
+  // A picture of its own in each, and one in the overlay, so that all of their places in the list move.
+  const auto faded = [&](std::uint32_t parent) {
+    const auto g = w.s.group(parent);
+    w.node(g).isolate = true;
+    w.s.base(g, P::Opacity, constant({0.5}));
+    w.square(g);
+  };
+  faded(near), faded(w.view);
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({2, 0, 18}));
+  const Opened o = opened(w, 20);
+  for (const std::uint32_t steps : {1u, 4u}) {
+    const auto d = described(o, 5, steps);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->world.size(), 2u);
+    const auto flat = laid_flat(d);
+    EXPECT_TRUE(flat->world.empty());
+    ASSERT_EQ(flat->overlay.size(), 1u);
+    EXPECT_TRUE(validate_description(*flat, 1).items().empty()) << messages(validate_description(*flat, 1));
+    const std::vector<Draw2> shown = composed(*flat->overlay[0]), own = composed(*d->overlay[0]);
+    const std::size_t behind = d->world[0].content->draws.size(), before = d->world[1].content->draws.size();
+    ASSERT_EQ(shown.size(), behind + before + own.size());
+    // A point of each layer's draw goes where the layer's map takes it, and its stroke is as wide as it is seen.
+    std::size_t at = 0;
+    for (const SeenLayer& l : d->world) {
+      const OverlayHeader& seen = l.seen[l.seen.size() / 2];
+      for (const Draw2* c : l.content->draws) {
+        const Affine2 &t = c->transform, &got = shown[at].transform;
+        EXPECT_EQ(shown[at].entity, c->entity) << at;
+        const Affine2d want = composed_affine(seen.transform, {t[0], t[1], t[2], t[3], t[4], t[5]});
+        for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(got[k], want[k], 1e-6) << at;
+        if (c->stroke) EXPECT_NEAR(shown[at].stroke->width, seen.stroke_scale * c->stroke->width, 1e-7);
+        ++at;
+      }
+    }
+    for (std::size_t k = 0; k < own.size(); ++k) {
+      EXPECT_EQ(shown[at + k].transform, own[k].transform);
+      EXPECT_EQ(shown[at + k].entity, own[k].entity);
+    }
+    const auto &groups = flat->overlay[0]->groups, &there = d->world[1].content->groups, &here = d->overlay[0]->groups;
+    ASSERT_EQ(groups.size(), 2u);
+    ASSERT_EQ(there.size() + here.size(), 2u);
+    EXPECT_EQ(groups[0].first, behind + there[0].first);
+    EXPECT_EQ(groups[0].last, behind + there[0].last);
+    EXPECT_EQ(groups[1].first, behind + before + here[0].first);
+    EXPECT_EQ(groups[1].last, shown.size());
+  }
+  World plain;
+  plain.square(plain.view);
+  const auto d = described(opened(plain, 2), 0);
+  EXPECT_EQ(laid_flat(d), d);
+}
+
+// Whose a pixel is, neither a lamp nor an author's shader decides: without them a frame is the plain one, by its hash too.
+TEST(SceneWorld, WithoutLightItsSurfacesAreThePlainOnes) {
+  World plain, lit_too;
+  for (World* w : {&plain, &lit_too}) w->s.mesh(0);
+  lit_too.s.light();
+  const auto want = described(opened(plain, 2), 0), lamp = described(opened(lit_too, 2), 0);
+  ASSERT_TRUE(want && lamp && want->scene3 && lamp->scene3);
+  ASSERT_EQ(lamp->scene3->lamps.size(), 1u);
+  EXPECT_EQ(without_light(want), want);
+  EXPECT_EQ(without_light(lamp)->scene3->hash, want->scene3->hash);
+  auto worn = std::make_shared<FrameDescription>(*want);
+  auto surfaces = std::make_shared<Scene3>(*want->scene3);
+  BlockArray<Draw3> draws = surfaces->runs.at(0).run->draws;
+  draws.at(0).shader = std::make_shared<const ShaderCall>();
+  surfaces->runs[0].run = make_run3(std::move(draws));
+  worn->scene3 = surfaces;
+  ASSERT_TRUE(worn->scene3->runs[0].run->shaded);
+  const auto got = without_light(worn);
+  EXPECT_FALSE(got->scene3->runs[0].run->shaded);
+  EXPECT_EQ(got->scene3->hash, want->scene3->hash);
 }
 
 }  // namespace

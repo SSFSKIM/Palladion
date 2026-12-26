@@ -18,7 +18,10 @@ family, where Manim dissolves a group.
 
 from __future__ import annotations
 
+import contextlib
+import difflib
 import functools
+import inspect
 import os
 import sys
 import tempfile
@@ -29,15 +32,18 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import named, scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script, script_frames
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject import stepping as _stepping
+from palladion.mobject.named_order import HELD
 from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
-from palladion.theme.default import current_theme
+from palladion.theme.default import Theme, current_theme, make_current
+from palladion.theme.tokens import asked_for, for_scene
 
+from . import delays
 from .animation import Item, _ScoreList, _guard_score
 
 _IN_CALL = False
@@ -56,6 +62,34 @@ _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
+
+
+_SIZE = ("how large the picture is drawn is said to the command, `--size 1920x1080`, and another shape of the frame before the "
+         "scene, `P.set_theme(pixel_width=1080, pixel_height=1920)`")
+_LENGTH = "a scene lasts as long as what it plays, and `scene.wait(3)` holds it for 3 seconds"
+_VIEW = "write camera=P.Camera(look_at=..., azimuth=...)"
+# Words an author may try for a scene, and what says the same here.
+_WORDS = {
+    **dict.fromkeys(("background_color", "background_colour", "bg", "bg_color", "color"), "write background="),
+    **dict.fromkeys(("name", "title", "id"), "write key="),
+    **dict.fromkeys(("frame_rate", "framerate", "frames_per_second", "rate"), "write fps="),
+    **dict.fromkeys(("width", "height", "size", "resolution", "pixel_width", "pixel_height"), _SIZE),
+    "frame_width": "the frame's height says how much is in view, before the scene: `P.set_theme(frame_height=10)`",
+    **dict.fromkeys(("duration", "length", "run_time"), _LENGTH),
+    **dict.fromkeys(("camera_class", "camera_config"), _VIEW),
+    **dict.fromkeys(("light", "lights"), "write default_lights=False, and add lamps of your own"),
+    "font": "it is the theme's: `P.set_theme(font=\"sans-serif\")` before the first scene",
+}
+
+
+def _refuse_words(given: dict) -> None:
+    """Refuses the keywords a `Scene` does not take, by what says the same."""
+    for name in given.keys() - idioms.GONE:
+        takes = [p for p in inspect.signature(Scene.__init__).parameters if p not in ("self", "gone")]
+        near = difflib.get_close_matches(name, takes, 1, .65)
+        raise TypeError(f"Scene takes no {name}=: " + (
+            _WORDS.get(name) or (f"write {near[0]}=" if near else f"it takes {', '.join(f'{p}=' for p in takes)}")))
+    idioms.refuse_arguments("Scene", given)
 
 
 class Scene:
@@ -85,22 +119,25 @@ class Scene:
             _guard_score(f"Scene.{name}")
         super().__delattr__(name)
 
-    def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
+    def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, camera=None, **gone):
-        """`background`, `frame_height` and `aspect` not given are the current theme's
+                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
+        """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
+        `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. A scene with surfaces and no `Light` gets a set
+        Manim's fixed lines for every plane. A scene with surfaces and no lamp gets a set
         of lamps for its first view (`core/lighting.py`); stating any lamp, or
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
-        idioms.refuse_arguments("Scene", gone)
+        round that is part of that set, and that a scene lit by `P.Lamp`s alone gets beside them. `camera` is a `Camera` to see it by; without one it has its own.
+        `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
+        `scene.sky`, there throughout and no part of `scene.mobjects`."""
+        _refuse_words(gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -113,8 +150,15 @@ class Scene:
         self._script = None
         self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
+        self.made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
+        theme = asked_for(theme)
+        given = theme is not None
+        if given:
+            make_current(theme)
         theme = current_theme()
+        self._tokens = for_scene(self, theme, given)
+        self._own_background = background is not None  # said for this scene, whatever its theme has
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
             raise ValueError(f"Scene(frame_height={frame_height}): the frame is the theme's, which placement reads, "
@@ -125,7 +169,7 @@ class Scene:
                              f"current theme's aspect is {theme.pixel_width}:{theme.pixel_height}: set it there "
                              "first, set_theme(dataclasses.replace(current_theme(), pixel_width=..., "
                              "pixel_height=...))")
-        background = theme.background if background is None else background
+        background = theme["background"] if background is None else background
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
@@ -137,11 +181,17 @@ class Scene:
             if not isinstance(camera, Camera):
                 raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
             self._camera_handle = camera._give(self)
+        self.sky = None
+        if sky is not None:
+            from palladion.three_d.sky import sky_of
+
+            self.sky = sky_of(sky)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
+        self._claims: list = _ScoreList()  # `claim`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
@@ -172,6 +222,38 @@ class Scene:
         """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
         from palladion.three_d.camera import camera_of
         return camera_of(self)
+
+    # -- its theme (`theme.tokens`) ----------------------------------------------------------------
+    @property
+    def theme(self) -> Theme:
+        """The theme it has at this line."""
+        return self._tokens.now
+
+    def set_theme(self, theme: Theme | None = None, **changes) -> Scene:
+        """Another theme for all that names its tokens, or the one it has with some of it otherwise, `scene.set_theme(coat="#6a3357")`: from
+        its first frame on, and after a play from this line on. `scene.animate.set_theme(NIGHT)` goes there over a time."""
+        _guard_score("Scene.set_theme")
+        if self._plays:
+            self._at_line(self.animate.set_theme(theme, **changes), "scene.set_theme")
+            return self
+        theme = self._tokens.turned_into(theme, changes)
+        self._tokens.given = True
+        self._begins_with(theme)
+        return self
+
+    def _begins_with(self, theme: Theme) -> None:
+        self._tokens.begins_with(theme)
+        if not self._own_background:
+            self.core.background = tuple(theme["background"])
+
+    @property
+    def animate(self):
+        """`scene.play(scene.animate.set_theme(NIGHT), run_time=4)`: the scene goes over into another theme."""
+        if "_look" not in self.__dict__:
+            from .look import Look
+
+            self._look = Look(self)
+        return self._look.animate
 
     @property
     def lock_dir(self):
@@ -267,11 +349,20 @@ class Scene:
         if self._plays:
             _refuse_both(self._plays[0]._play_site, call_site(), played_first=True)
         if item is not None:
-            from .animation import _take_tree, played_again
+            from .animation import Sequential, _take_tree, played_again
 
             item = played_again(item, played=False)
+            if item._delay is not None:
+                item = Sequential(item)
             _take_tree(item)
         self._timeline = item
+
+    @property
+    def is_still(self) -> bool:
+        """Whether it plays and waits for nothing so far: a picture, of which there is no video. A `scene.wait(1)` makes it a film."""
+        from .later import lasts
+
+        return self._timeline is None and not lasts(self)
 
     @property
     def root(self) -> Node:
@@ -282,9 +373,11 @@ class Scene:
         return self.core.frame_rate
 
     # -- the play form (root I1 as narrowed for build-time `play`; AD15's play-form rule) ----
-    def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> None:
+    def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> Item:
         """Append one item to the scene's `Sequential` timeline. Multiple arguments
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
+        Returns what it appended, with the items as they were given to it, whose `.start` and `.end` later actions can
+        hang from: `intro = scene.play(...)`, then `.at(intro.start + 1.2)`.
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit on a
         line after a play happens there, as a play of no length (`mobject.at_line`). An animation
         that has been played plays again."""
@@ -328,10 +421,15 @@ class Scene:
             if rate_func is not None:
                 a.rate_func = rate_func
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
-        self._append(item, site)
+        if item._delay is not None:
+            item = Sequential(item)
+        vars(item)["_a_play"] = True
+        with delays.settled(item, self.core.frame):
+            self._append(item, site)
+        return item
 
-    def wait(self, duration=1.0, stop_condition=None, **gone) -> None:
-        """Append a `Wait` to the same timeline as `play`.
+    def wait(self, duration=1.0, stop_condition=None, **gone) -> Item:
+        """Append a `Wait` to the same timeline as `play`, and return it.
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
         _guard_score("Scene.wait")
@@ -345,7 +443,9 @@ class Scene:
             raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {form}.", *call_site())
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
-        self._append(Wait(duration), call_site())
+        item = Wait(duration)
+        self._append(item, call_site())
+        return item
 
     def _require_active_script(self, method: str) -> None:
         # Reinstalling a dropped hook here is too late: the arguments may
@@ -428,7 +528,7 @@ class Scene:
         if self._line_plays("bring_to_front", mobjects):
             return self
         self.add(*mobjects)
-        _unsaid(mobjects)
+        _unsaid(mobjects, HELD)
         return self
 
     def bring_to_back(self, *mobjects) -> Scene:
@@ -446,6 +546,7 @@ class Scene:
         gone = {id(m) for m in mobjects}  # by identity, as Manim's `remove`
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
                    foreground=_restructured(self._foreground, gone), moved=mobjects)
+        _unsaid(mobjects, HELD)
         return self
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
@@ -774,6 +875,34 @@ class Scene:
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
         self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
 
+    def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
+              unit=None, checked=None, changed=None) -> None:
+        """Something that a viewer will take as true, and how it is known:
+        `scene.claim("The aurora stands on this oval tonight.", "computed", model="T96, IGRF-14", about=oval, changed="height x 2.5")`.
+
+        `kind` is "measured", "computed", "interpolated" (staged between two measured ends), "staged", "not established" or
+        "left out" (really there, and not shown), as the thing is before what the film changes. `source`: a name or a
+        `P.Source`, or a list of them. `model`: what computed it, `valid_for` the range in which that is good and `outside`
+        where this film leaves that range. `value` and its `unit`; `checked`, the check that was made and its figure.
+        `changed`: what the film alters on purpose, and by how much, one or a list. `about` is what shows it: something of
+        the scene, a list, or a column of rows or of a field, `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
+        two claims about it.
+
+        The storyboard lists the claims, a measured or a computed one without a source or a model first. Nothing drawn
+        depends on them, and nobody but a reviewer judges them."""
+        from palladion import claims
+
+        _guard_score("Scene.claim")
+        claims.claim(self, says, kind, about=about, source=source, model=model, valid_for=valid_for, outside=outside,
+                     value=value, unit=unit, checked=checked, changed=changed)
+
+    def sources(self) -> list:
+        """The `P.Source`s of what has been claimed and of the data and pictures made so far, each once, for the film's credits:
+        `P.Text("\n".join(s.name for s in scene.sources()))`."""
+        from palladion import claims
+
+        return claims.sources(self)
+
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
         MANIFEST_INVALID, raised at the author's line (the runner's diagnostic exit)."""
@@ -833,13 +962,31 @@ class Scene:
         from palladion.layout.fitting import refuse_misfits
         from palladion.layout.moving_in import check_timeline
         try:
-            with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
+            # the hand-over and the compile read bases, never the script's state
+            with self._held_still(), plain_reads.Off(), delays.settled(self.timeline, self.core.frame):
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
                 return self._handed_over(for_build=for_build, at=at, last=last)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
+
+    @contextlib.contextmanager
+    def _held_still(self):
+        """A script that plays and waits for nothing is a picture, as in Manim: the scene it hands over lasts one frame,
+        which is the first frame of the same script with a wait at its end."""
+        if not self.is_still or self._sounds:  # a sound has no time to be heard in: the compile says so
+            yield
+            return
+        from .animation import Wait
+
+        frame = Wait(1 / self.frame_rate)
+        frame._mark_played(self._plays[0]._play_site if self._plays else self._made_site)
+        plays, self._plays, self._play_root = self._plays, [*self._plays, frame], None
+        try:
+            yield
+        finally:
+            self._plays, self._play_root = plays, None
 
     def _handed_over(self, *, for_build: bool, at=None, last: bool = False) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
@@ -1003,6 +1150,11 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if (sky := self.__dict__.get("sky")) is not None:
+            from palladion.three_d.sky import Sky
+
+            if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
+                self._handles.insert(0, sky)
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
@@ -1174,9 +1326,10 @@ idioms.install(Scene, "Scene")
 __all__ = ["Scene"]
 
 
-def _unsaid(mobjects) -> None:
+def _unsaid(mobjects, *more) -> None:
     for x in (x for m in mobjects for x in drawn(m)):
-        x.node.__dict__.pop("_order_said", None)
+        for name in ("_order_said", *more):
+            x.node.__dict__.pop(name, None)
 
 
 def _families(mobjects) -> set[int]:

@@ -20,8 +20,9 @@ equals for moves, scales and stretches. Differences, named:
   object starts from that change's end, as a `Succession` of `ApplyMethod` does).
 - Manim's builders share the object's one target, so of two chains written for one play
   it plays only the later one's calls; here each chain applies its own. Where two chains
-  set the same property over the same frames the build refuses it (PROPERTY_CONFLICT),
-  where Manim plays the later value.
+  set the same property over the same frames, the one that starts later takes it over from
+  where it is then, and of two that start together the one written later has it
+  (`timeline.takeover`); moves of one object add up (`timeline.moves`).
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
@@ -75,7 +76,7 @@ from palladion.timeline.animation import Animation, Change, _length
 
 from . import at_line, baseline
 from .at_line import IN_PLACE
-from .frame import add, affine_vector, less, mul
+from .frame import _alike, add, affine_vector, along_axes, less, mul
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
@@ -114,7 +115,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
-                              "_casts_become", "_says", "_laid_under", "_laid_over"))
+                              "_casts_become", "_says", "_laid_under", "_laid_over", "_own_time", "_said_time"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _ENDS = "ends", "pose"  # edits of a view that leave it at a place of their own, which nothing after them in the chain reads
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -745,6 +746,8 @@ class AnimationBuilder(Animation):
                                if (id(n), c.prop) not in written
                                and ("stroke_opacity" if c.prop == "fill_opacity" and v.__dict__.get("_as_filled")
                                     else c.prop) in v._drawn_whole)
+        if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
+            out = own(self, out)
         self._moved = moved(out)
         return out
 
@@ -1273,20 +1276,20 @@ class _View:
         known[id(node)] = out
         return out
 
-    def _goes_by(self, node) -> tuple:
-        """What the place of `node` goes by, as the plays before this line have left that."""
+    def _goes_by(self, node, prop: str = "translation") -> tuple:
+        """What the place of `node` goes by, or its size, as the plays before this line have left that."""
         from palladion.timeline.script_state import _ValueUnknown
 
         from .plain_reads import line
 
-        v, state = node.current("translation"), line()
+        v, state = node.current(prop), line()
         if state is None or not any(map(is_expr, v)):
             return v
         try:
-            return state.goes_by(node, "translation")
+            return state.goes_by(node, prop)
         except _ValueUnknown as e:
             raise NotImplementedError(
-                f"{_caller_name()} under `.animate` reads the box of {self._real!r}, whose place follows another's, and {e}: "
+                f"{_caller_name()} under `.animate` goes by the box of {self._real!r}, which follows another, and {e}: "
                 "write the move that reads the box as a play of its own") from None
 
     def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
@@ -1618,6 +1621,25 @@ class _View:
         if turn is not None:
             self._turned = True
         _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        self._check_size_followed()
+
+    def _check_size_followed(self) -> None:
+        """Refuses a second stretch in the chain of what takes its size from another part: how much of the two goes along with
+        that part is not what the two make together."""
+        def uneven(op) -> bool:
+            along = along_axes(op[1]) if op[0] == "affine" else (1.0, 1.0)
+            return along is None or not _alike(along[0], along[1])
+
+        node = self._real.node
+        if node is None or sum(map(uneven, self._ops)) < 2:
+            return
+        from palladion.timeline.presence import _read_targets
+
+        moved = {id(w._real.node) for w in self._vs.views.values() if w is not self and w._ops}
+        if any(id(r.node) in moved for r in _read_targets([v for v in self._goes_by(node, "scale") if is_expr(v)])):
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` stretches {self._real!r} a second time in one chain, and its size follows "
+                "another part of what the chain moves: write each stretch as a play of its own")
 
     def _frame_edit(self, L, about, v) -> None:
         if v is not None:
@@ -1987,6 +2009,9 @@ class _View:
     def _put_order(self, order: str) -> None:
         self._say("order", order)
 
+    def _put_beside(self, named) -> None:
+        self._say("beside", named)
+
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
         if "value" in self._values:
@@ -2011,6 +2036,17 @@ class _View:
         for node, prop, value in ends:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_casts_become", []).append(said)
+
+    # The light of a surface (three_d/emission.py): the values it is made of, as what an object casts.
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.record(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.recorded(self)
 
     # A surface's roughness and metalness (three_d/coloring.py), the same way.
     def _shine(self, name: str):
@@ -2062,9 +2098,9 @@ class _View:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
                     if self.node.shader is not None:
-                        from palladion.three_d.materials import refuse_beside
+                        from palladion.three_d.materials import refuse_color
 
-                        refuse_beside(type(self).__name__, "color", self.node.shader)
+                        refuse_color(type(self).__name__, self.node)
                     if any(m.kind == "color" for m in self.node.maps):
                         raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
                                                   "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
@@ -2302,7 +2338,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
-    _set_stroke_form = _refuse
+    _set_stroke_form = _shines = _set_shine = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2333,6 +2369,10 @@ class _LiveView(_View):
     def _get_number(self, *args, **kwargs):
         self._in_call()
         return _View._get_number(self, *args, **kwargs)
+
+    def _get_light(self):
+        self._in_call()
+        return _View._get_light(self)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()

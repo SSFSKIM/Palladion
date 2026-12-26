@@ -1,5 +1,6 @@
-"""A value a moment ago (`expr.ago`) and the time since a point of the timeline
-(`expr.time(since=...)`), written out in the engine's own operations.
+"""A value a moment ago (`expr.ago`), the time since a point of the timeline
+(`expr.time(since=...)`), the time at which a layer is drawn that keeps its own
+(`expr.DRAWN`) and a value through stops at moments of the script (`through_stops`), written out in the engine's own operations.
 
 An engine expression reads the state of its own instant alone. What a property was at
 another instant is known all the same once the timeline is solved: each of its clips says
@@ -14,6 +15,10 @@ A place (a world transform or a box) is answered where only moves make it: the s
 turn and the size of the thing and of all that holds it stand still. It is then where it is
 now, less its moves now, plus its moves then.
 
+What a layer with time of its own holds (`Node.own_time`, `Node.shown_frame`) has its history
+in that time, and its clips run in it. A reader outside sees at an instant what was drawn then:
+the instant is carried into the layer's time before the history is asked (`_Moments.drawn_at`).
+
 Not known in closed form, and refused by name: a stepped updater, a spring, a warp, a place
 that turns or changes size or shape, one the layout gives, and a value that is given by its
 own past.
@@ -26,6 +31,7 @@ from dataclasses import dataclass, replace
 from palladion import expr as X
 from palladion.core import LINEAR, PLACING
 from palladion.core import nodes as N
+from palladion.core.tables import Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir.diagnostics import DiagnosticError
@@ -82,23 +88,34 @@ class _When:
 
 
 def settle(compiler) -> None:
-    """Writes out every `ago` and `time(since=...)` the scene's nodes and clips hold."""
+    """Writes out every `ago`, `time(since=...)`, time of a layer's own and list of stops that the scene's nodes and clips hold."""
     if not X.moments_made:
         return
     moments = _Moments(compiler)
     for node in _tree(compiler.core.root):
+        moments.reader = node
         props = node.stated_properties()
         new = {name: moments.settled(v) for name, v in props.items()}
         if any(new[k] is not props[k] for k in props):
             node.replace_stated_properties(new)
         for name, v in list(vars(node).items()):  # its geometry and layout members
-            if not name.startswith("_") and name not in ("parent", "children") and (w := moments.settled(v)) is not v:
+            if name.startswith("_") or name in ("parent", "children"):
+                continue
+            moments.reader = node.parent if name in _TIMES else node  # its time is worked out around it
+            if (w := moments.settled(v)) is not v:
                 setattr(node, name, w)
+        moments.reader = node
+        if isinstance(node, Table):  # an `ago` in a formula of a row stays, and the writer refuses it: what a row was is not known here
+            node.columns = tuple(c if not c.formula else replace(c, formula=tuple(
+                e if X.holds(e, X.AT, X.DRAWN) else moments.settled(e) for e in c.formula)) for c in node.columns)
         for clip in node.clips():
             fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
             new = moments.settled(fields, clip)
             if new is not fields:
                 clip.start, clip.end, clip.rate, clip.expr, clip.spring = new
+
+
+_TIMES = "shown_frame", "own_time"
 
 
 def _tree(root) -> list:
@@ -111,6 +128,7 @@ def _tree(root) -> list:
 
 class _Moments:
     KINDS = "tween", "progress", "expr"  # the clips that say their value at any instant
+    MIXED = _MIXED
 
     def __init__(self, compiler):
         self.compiler, self.solved = compiler, None
@@ -119,6 +137,8 @@ class _Moments:
         self.asking: list = []  # the (node's id, property) being written out, one inside another
         self.clips: dict[tuple, int] = {}  # how many clips each of those has
         self.site = None  # the author's line of the `ago` being written out
+        self.reader = None  # the node whose expression is being written out: its reads are at instants of its time
+        self.carried: dict[tuple, tuple] = {}  # (layers with time of their own, instant) -> the instant in them, and what the key holds
 
     # -- the walk -------------------------------------------------------------------------
     def settled(self, v, clip=None):
@@ -126,7 +146,7 @@ class _Moments:
         new = {}
         for e in expressions(v, []):
             if id(e) not in self.plain and id(e) not in new:
-                if X.holds(e, X.AT, X.SINCE):
+                if X.holds(e, *X.MOMENTS):
                     new[id(e)] = self.at(e, None, clip=clip)
                 else:
                     self.plain[id(e)] = e
@@ -143,11 +163,22 @@ class _Moments:
             if id(x) in done:
                 continue
             if x.op == X.AT:
-                site, self.site = self.site, x.owner
-                done[id(x)] = X.lift(self.at(x.args[0], self._then(x.args[1], when, params, clip), params, clip))
-                self.site = site
+                site, reader = self.site, self.reader
+                self.site = x.owner
+                if len(x.args) == 3:  # as a layer with time of its own sees it, or what it holds, at an instant of that time
+                    then = self._instant(self.at(x.args[1], when, params, clip), "now")
+                    self.reader = _keeps(x.args[2])
+                else:
+                    then = self._then(x.args[1], when, params, clip)
+                done[id(x)] = X.lift(self.at(x.args[0], then, params, clip))
+                self.site, self.reader = site, reader
+            elif x.op == X.DRAWN:
+                done[id(x)] = X.lift(self._drawn(x, self.at(x.args[0], when, params, clip)))
             elif x.op == X.SINCE:
                 done[id(x)] = X.lift(self.at(x.args[0], when, params, clip) - self._seconds_of(x.owner))
+            elif x.op == X.STOPS:
+                clock, *values = (self.at(a, when, params, clip) for a in x.args)
+                done[id(x)] = X.lift(x.owner.written(clock, values, self._seconds_of))
             elif not x.args:
                 done[id(x)] = X.lift(self._leaf(x, when, params, clip))
             elif not ready:
@@ -212,9 +243,75 @@ class _Moments:
         start, end = self._frames_of(anchor.target)
         return ((start if anchor.kind == 1 else end) * c.core.frame + int(offset)) / FLICKS_PER_SECOND
 
+    # -- time of its own ------------------------------------------------------------------------
+    def drawn_at(self, node, when: _When) -> _When:
+        """The instant of its own time that `node` shows to the reader at `when` of the reader's (`package.fbs`,
+        `Node.own_time`: the time of the innermost layer around both, carried by those further in)."""
+        own = _own_times(node)
+        around = _own_times(self.reader) if own else []
+        while own and around and own[0] is around[0]:
+            del own[0], around[0]
+        if not own:
+            return when
+        key = (*map(id, own), when.side, when.flicks if when.flicks is not None else id(when.time))
+        if key not in self.carried:
+            reader, self.reader = self.reader, None
+            self.carried[key] = self._carry(own, when), own, when
+            self.reader = reader
+        return self.carried[key][0]
+
+    def _drawn(self, x, t):
+        """The time that the `DRAWN` `x` is at `t`, a time around its layer: `t` itself where the reader is in that, whose time
+        it is."""
+        node = _keeps(x)
+        if any(n is node for n in _own_times(self.reader)):
+            return t
+        e = node.own_time if x.index else node.shown_frame
+        if id(x.owner.node) not in self.compiler.__dict__.get("_keepers", ()):  # the film doesn't hold it
+            e = x.owner.time(x.index)
+        if e is None:
+            return t
+        reader, when = self.reader, self._instant(t, "now")
+        when = self._through(e, node.parent, when) if x.index else self._hold([], e, node.parent, when)
+        self.reader = reader
+        return when.time
+
+    def _carry(self, own: list, when: _When) -> _When:
+        held = max((i for i, n in enumerate(own) if n.shown_frame is not None), default=None)
+        if held is not None:  # the innermost counts, at the start of the frame
+            when = self._hold(own[:held], own[held].shown_frame, own[held].parent, when)
+        for n in own:
+            when = self._through(n.own_time, n.parent, when)
+        return when
+
+    def _hold(self, around: list, shown, by, when: _When) -> _When:
+        """`when` at the start of the drawing that is shown then, as `shown`, read by the node `by`, says of a frame."""
+        frame = self.compiler.core.frame
+        second = frame / FLICKS_PER_SECOND  # of a frame
+        k = when.flicks // frame if when.flicks is not None else X.floor(when.time / second + _SOON)
+        start = _When(k * second, None if when.flicks is None else k * frame, when.side)
+        for n in around:
+            start = self._through(n.own_time, n.parent, start)
+        self.reader = by
+        k = X.floor(self.at(shown, start, {0: k}) + .5)
+        return self._instant(k * second, when.side)
+
+    def _through(self, own, by, when: _When) -> _When:
+        if own is None:
+            return when
+        self.reader = by
+        return self._instant(self.at(own, when), when.side)
+
+    def _instant(self, t, side: str) -> _When:
+        t = X.lift(t)
+        if t.has_time or t.has_param or t.has_loop:
+            return _When(t)
+        return _When(float(t), round(float(t) * FLICKS_PER_SECOND), "left" if side == "left" else "now")
+
     # -- a property at an instant -----------------------------------------------------------------
     def property(self, node, name: str, k: int, when: _When, asking=None):
-        """Component `k` of the property `name` of `node` at `when`, `asking` (a clip) not counted."""
+        """Component `k` of the property `name` of `node` as the reader sees it at `when`, `asking` (a clip) not counted."""
+        when = self.drawn_at(node, when)
         key = (id(node), name, k, id(asking) if when.side == "capture" else None,
                when.side, when.flicks if when.flicks is not None else id(when.time))
         if key in self.done:
@@ -226,7 +323,9 @@ class _Moments:
             self._refuse(f"{name} of {_label(node)} is given by its own past")
         self.clips.setdefault(here, len(node.clips(name)))
         self.asking.append(here)
+        reader, self.reader = self.reader, node
         value = X.lift(self._history(node, name, k, when, asking))
+        self.reader = reader
         if when.flicks is not None and not (value.has_time or value.has_param or value.has_loop):
             value = X.const(float(value))  # one instant of a known history: a number
         out = self.done[key] = value, when.time  # the time is kept, so its id is
@@ -241,21 +340,19 @@ class _Moments:
             if c.additive or c.kind not in self.KINDS:
                 self._refuse(f"{name} of {_label(node)} is moved by {_KINDS.get(c.kind, 'a change added to another')} "
                              f"(at {c.site[0]}:{c.site[1]})")
-            if c.kind == "tween" and name in _MIXED:
+            if c.kind == "tween" and name in self.MIXED:
                 self._refuse(f"{name} of {_label(node)} is not a number that changes")
             start, end = self._span(c)
             clips.append((start, end > start, end, c))
         clips.sort(key=lambda c: c[:2])
-        base = node.base(name)
-        base = X.lift(base[k] if isinstance(base, (tuple, list)) or hasattr(base, "__getitem__") else base)
         if when.flicks is not None:  # one instant: the clip in force there
             t, inside = when.flicks, None
             for start, lasts, end, c in clips:
                 if (start < t or start == t and (when.side == "now" or when.side == "capture" and not lasts)) \
                         and not (c.release and (t > end or t == end and when.side != "left")):
                     inside = c
-            return self.at(base, when) if inside is None else self._value(node, inside, k, when)
-        out = self.at(base, when)
+            return self._base(node, name, k, when) if inside is None else self._value(node, inside, k, when)
+        out = self._base(node, name, k, when)
         for start, _, end, c in clips:
             begun = when.time >= start / FLICKS_PER_SECOND - _SOON
             if c.release:
@@ -263,14 +360,27 @@ class _Moments:
             out = X.where(begun, self._value(node, c, k, when), out)
         return out
 
+    def _base(self, node, name, k, when):
+        """What the property is at `when` without its clips."""
+        base = node.base(name)
+        return self.at(X.lift(base[k] if isinstance(base, (tuple, list)) or hasattr(base, "__getitem__") else base), when)
+
+    def _moves(self, leaf) -> bool:
+        """Whether a leaf of a clip's expression is one thing at one instant and may be another at the next."""
+        return leaf.op == Op.Time or leaf.op == Op.Read and not leaf.owner.captured
+
+    def _since(self, when, start: int, end: int) -> tuple:
+        """The time from `start` to `when`, in seconds and as a share of what lies between `start` and `end` (Flicks)."""
+        since = when.time - start / FLICKS_PER_SECOND
+        return since, since / ((end - start) / FLICKS_PER_SECOND)
+
     def _value(self, node, clip, k: int, when: _When):
         """What `clip` gives component `k` at `when`, at or after its start: as it runs, and from
         its end what it held there."""
         start, end = self._span(clip)
         exprs = (clip.expr[k],) if clip.kind != "tween" else (
             clip.end[k], *(() if isinstance(clip.start, N.FromCurrent) else (clip.start[k],)))
-        live = any(leaf.op == Op.Time or leaf.op == Op.Read and not leaf.owner.captured
-                   for e in exprs if isinstance(e, X.Expr) for leaf in X.leaves(e))
+        live = any(self._moves(leaf) for e in exprs if isinstance(e, X.Expr) for leaf in X.leaves(e))
         if when.flicks is not None:
             t = min(when.flicks, end)
             p = 1.0 if end == start else (t - start) / (end - start)
@@ -278,14 +388,14 @@ class _Moments:
                 when = _When(end / FLICKS_PER_SECOND, end, "left" if end > start else "now")
             return self._shape(node, clip, k, p, (t - start) / FLICKS_PER_SECOND, when)
         length = (end - start) / FLICKS_PER_SECOND
-        since = when.time - start / FLICKS_PER_SECOND
         if end == start:
             return self._shape(node, clip, k, 1.0, 0.0, _When(end / FLICKS_PER_SECOND, end) if live else when)
+        since, share = self._since(when, start, end)
         if not live:
-            p = X.minimum(X.maximum(since / length, 0.0), 1.0)
+            p = X.minimum(X.maximum(share, 0.0), 1.0)
             return self._shape(node, clip, k, p, p * length, when)
         ended = _When(end / FLICKS_PER_SECOND, end, "left")
-        p = X.maximum(since / length, 0.0)
+        p = X.maximum(share, 0.0)
         return X.where(since < length - _SOON, self._shape(node, clip, k, X.minimum(p, 1.0), X.maximum(since, 0.0), when),
                        self._shape(node, clip, k, 1.0, length, ended))
 
@@ -329,7 +439,7 @@ class _Moments:
                 self._still(m, [p for p in m.property_names().values() if p in _SHAPING
                                 or m is not o.node and p in PLACING], "changes shape")
                 if any(e.has_time for v in (v for a, v in vars(m).items() if not a.startswith("_")
-                                            and a not in ("parent", "children")) for e in expressions(v, [])):
+                                            and a not in ("parent", "children", *_TIMES)) for e in expressions(v, [])):
                     self._refuse(f"{_label(m)} changes shape")
         if o.channel == "world" and (o.component < 12 or axis == 3):
             return now
@@ -360,6 +470,23 @@ class _Moments:
 
 _KINDS = {"step": "a function run at every frame (an updater)", "spring": "a spring", "warp": "a warp"}
 _SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "choice", "geometry"})
+
+
+def _own_times(node) -> list:
+    """The nodes with time of their own that `node` is in, itself among them, the outermost first."""
+    out = []
+    while node is not None:
+        if node.keeps_time():
+            out.append(node)
+        node = node.parent
+    return out[::-1]
+
+
+def _keeps(drawn):
+    """The node whose time a `DRAWN` is: a layer, or where its words say another time for what it holds, the group of that
+    (`mobject.own_time.lower`)."""
+    layer = drawn.owner.node
+    return next((c for c in layer.children if c.type_name == "OwnTime" and c.own_time is not None), layer) if drawn.index else layer
 
 
 def _plain(node) -> bool:

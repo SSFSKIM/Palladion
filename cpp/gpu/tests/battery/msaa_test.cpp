@@ -5,6 +5,7 @@
 // (tests/msaa_test.cpp). Each run prints the facts.
 #include "battery.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -246,6 +247,80 @@ TEST(Msaa, EveryStatedCreationIsMadeDrawnAndReadAtEveryStatedCount) {
                  4u) && m.standardSampleLocations
                     ? "all"
                     : "not all");
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A pass that compares with a depth it only reads (Attachment's Read) draws what is not behind it, moved by its pipeline's bias, and
+// leaves the depth as it was: the first pass draws 0.5, the second three times over it, reversed, and at the end the depth is loaded.
+TEST(Msaa, ADepthThatAPassReadsDecidesAndIsKept) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const MsaaFacts& m = d->facts().msaa;
+    constexpr uint32_t n = 4;
+    if (!(m.sampledTargetDepth32Float & m.sampledTargetRGBA16Float & n)) GTEST_SKIP() << "no such targets at 4x";
+    Kernels k(*d);
+    auto first = pipeline(*d, n, nullptr, Format::Undefined, Format::Depth32Float);
+    const auto over = [&](float bias) {
+        RenderPipelineDesc r;
+        r.module = shaders::msaa(), r.vertex = "vsAt", r.fragment = "fsColor", r.samples = n, r.label = "msaa.over";
+        r.colors.push_back({Format::RGBA16Float});
+        r.depth = Format::Depth32Float, r.depthCompare = CompareOp::GreaterEqual, r.depthBias = bias;
+        return d->renderPipeline(r);
+    };
+    auto plain = over(0), biased = over(16);
+    auto loadColor = k.compute(shaders::msaa(), "csLoadColor"), loadDepth = k.compute(shaders::msaa(), "csLoadDepth");
+    ASSERT_TRUE(first && plain && biased && loadColor && loadDepth);
+    const float below = std::nextafter(0.5f, 0.0f);
+    struct Case {
+        const char* name;
+        Pipeline* with;
+        float z;
+        bool drawn;
+    };
+    for (const Case& x : {Case{"behind", plain.get(), 0.25f, false}, Case{"at it", plain.get(), 0.5f, true}, Case{"a last place behind", plain.get(), below, false},
+                          Case{"a last place behind, moved", biased.get(), below, true}, Case{"behind, moved", biased.get(), 0.25f, false}}) {
+        SCOPED_TRACE(x.name);
+        Builder b;
+        const auto slot = [&](uint32_t key, Format f, uint32_t usage) {
+            SlotDecl s;
+            s.kind = SlotKind::Texture, s.key = key, s.texture = ms(f, usage | kTexSampled, n);
+            return b.add(s);
+        };
+        const uint32_t D = slot(1, Format::Depth32Float, kTexDepthTarget), C = slot(2, Format::RGBA16Float, kTexColorTarget);
+        const uint32_t RB = b.readback(16, 3), RD = b.readback(16, 4);
+        b.render({{D, W, kStageDepthTarget}});
+        b.render({{C, W, kStageColorTarget}, {D, R, kStageDepthTarget | kStageFragment}});
+        b.compute({{C, R, kStageCompute}, {RB, W, kStageCompute}});
+        b.compute({{D, R, kStageCompute}, {RD, W, kStageCompute}});
+        const PassGraph g = b.build();
+        const auto out = runGraph(*d, g,
+                                  [&](List& l, uint32_t p, Frame&) {
+                                      MsaaPush push;
+                                      push.sample = n - 1;
+                                      std::memcpy(&push.r, kValue, sizeof kValue);
+                                      if (p < 2) {
+                                          Attachment at[2];
+                                          if (p == 1) at[1].use = 1, at[1].load = true, at[1].store = false;
+                                          PassEncoder* e = l.render(p, {at, p + 1});
+                                          if (!e) return false;
+                                          push.z = p ? x.z : 0.5f;
+                                          e->draw(p ? x.with : first.get(), &push, sizeof push, 3);
+                                          e->end();
+                                          return true;
+                                      }
+                                      PassEncoder* e = l.compute(p);
+                                      if (!e) return false;
+                                      push.dst = e->address(1);
+                                      (p == 2 ? push.color : push.depth) = e->handle(0);
+                                      e->dispatch(p == 2 ? loadColor.get() : loadDepth.get(), &push, sizeof push, 1);
+                                      e->end();
+                                      return true;
+                                  },
+                                  {RB, RD});
+        ASSERT_EQ(out.size(), 2u);
+        if (!testkit::runsKernels(*d)) continue;
+        EXPECT_EQ(words(out[0])[0], bits(x.drawn ? kValue[0] : 0.0f));
+        EXPECT_EQ(words(out[1])[0], bits(0.5f)) << "the depth";
+    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

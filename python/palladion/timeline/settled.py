@@ -8,7 +8,10 @@ binding itself; a released channel leaves it alone.
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import math
+from collections import Counter
 from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
@@ -21,9 +24,9 @@ from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
-from palladion.core.properties import LINEAR
+from palladion.core.properties import LINEAR, UNPLACED
 from palladion.mobject.form import DEEP, TILTED, stands
-from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul, numbers, stand_plain
+from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, linear_of, matmul3, mul, numbers
 from palladion.mobject.lowering import _chain, _owner_attr
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
@@ -68,120 +71,228 @@ def _own(h, t):
     if t.channel == "world":
         col, row = divmod(t.component, 4)
         return linear_of(node)[row, col]
-    held = {p: node.base(p) for p in TRANSFORM}
-    try:
-        node.translation = (0., 0., 0.)
-        stand_plain(node)
+    with _edited(*((node, p, v) for p, v in UNPLACED.items() if p != "skew" or leans(node.base(p)))):
         return plain_reads._box_component(h, t.channel, t.component)
-    finally:
-        for p, v in held.items():
-            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
 
 
-def _edited(node, read, **held):
-    """What `read()` gives with other values of `node`'s own."""
-    before = {p: node.base(p) for p in held}
+@contextlib.contextmanager
+def _edited(*values):
+    """The shadows with other `values`, `(node, property, value)` each, as plays would leave them: what lays them out
+    measures what it did."""
+    from palladion.layout.measure import keep_laid_out, laid_out, lay_out_as
+
+    held = [(node, prop, node.base(prop), laid_out(node)) for node, prop, _ in values]
     try:
-        for p, v in held.items():
-            setattr(node, p, v)
-        return read()
+        for node, prop, value in values:
+            if prop in TRANSFORM:
+                keep_laid_out(node, prop)
+            _put(node, prop, value)
+        yield
     finally:
-        for p, v in before.items():
-            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
+        for node, prop, value, measured in reversed(held):
+            _put(node, prop, value)
+            lay_out_as(node, measured)
 
 
-def together(state, cuts, lengths) -> list | None:
-    """What edits that start together leave of the places, turns and sizes that more than one of them moves, by the
-    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how many frames they
-    last. None where one makes another stand still."""
-    from . import moves
+class Together:
+    """Edits of one object that overlap, each taken where it starts and all made one by the compile's own rules: moves as
+    `moves.Together` has them, any other property as `takeover` has it. `spans`: the frames each runs over, `(first, last)`.
+    `cuts` are what each leaves, in the order they start; None where that is not known at the script's line."""
 
-    def at(c, cut, p, *cur):
-        ended = not isinstance(p, X.Expr) and p == 1.
-        if not isinstance(p, X.Expr) and 0. < p < 1. and not cut.first:  # a wrapper has a clock of its own
-            cut.reason = "goes by where another animation of the play has brought its object on the way"
-            raise _UNKNOWN
-        return tuple(c.finish(cur) if c.finish is not None and ended else c.value(p, cur))
+    def __init__(self, state, leaves, spans, writing):
+        self.state, self.base, self.known = state, {}, {}
+        self.edits, self.runs, self.of = [], {}, {}  # the moves; (id(handle), property) -> what the edits make of it in turn
+        self.rewritten = set()  # the ids of the nodes that stand otherwise than each edit by itself found
+        self.found = SimpleNamespace(start=self._start, capture=self._capture, place=self._place, box=self._box)
+        self.cuts = None
+        try:
+            for i in sorted(range(len(leaves)), key=lambda i: spans[i][0]):
+                with self._at(spans[i][0]) if leaves[i].looks else contextlib.nullcontext():
+                    if (cut := state._prepared(leaves[i], writing)) is None or any(c.stops is not None for c, _ in cut.changes):
+                        return
+                    self._take(cut, i, spans[i])
+            self._made_one([*self.of.values()])
+            self.cuts = [*self.of.values()]
+        except Exception:  # noqa: BLE001 - what one finds as it starts is not known here
+            return
 
-    edits, of, handles = [], {}, {}
-    linear = [{id(c.node) for c, _ in cut.changes if c.prop in LINEAR and not c.silent} for cut in cuts]
-    rewritten = set()  # what stands otherwise than each edit by itself found
-    for i, cut in enumerate(cuts):  # what another turns or sizes meanwhile
-        if others := set().union(*(x for j, x in enumerate(linear) if j != i)):
-            for form in {id(c.form): c.form for c, _ in cut.changes if c.form is not None}.values():
-                if not form.general and any(id(n) in others for n in (form.node, *_chain(form.node))):
-                    form.general = True
-                    rewritten.add(id(form.node))
-    for i, (cut, length) in enumerate(zip(cuts, lengths, strict=True)):
-        handles.update(cut.handles)
-        edit = moves.Edit(cut.item, None, 0, length, index=i, by=(cut.item,))
-        for c, alone in cut.changes:
-            if c.silent:
+    def _take(self, cut, index, span) -> None:
+        """What `cut` does, from now on among what the later ones find."""
+        from . import moves, takeover
+
+        def at(c, p, *cur):
+            return tuple(c.finish(cur) if c.finish is not None and not isinstance(p, X.Expr) and p == 1. else c.value(p, cur))
+
+        def takes(edit, cut):
+            edit.forget()
+            for c, alone in cut.changes:
+                if not c.silent:
+                    edit.takes(c.node, c.prop, partial(at, c), adds=c.adds, alone=alone)
+                    self._keep(cut.handles[id(c.node)], c.prop)
+
+        edit = moves.Edit(cut.item, None, *span, index=index, by=(cut.item,))
+        self.edits.append(edit)
+        self.of[id(edit)] = cut
+        if self._at_length():
+            for e in self.edits:
+                takes(e, self.of[id(e)])
+            self.known = {}
+        else:
+            takes(edit, cut)
+        for h, c in cut.paints:
+            self._keep(h, c.prop)
+            part, key = takeover._Part(cut.item, cut.in_numbers(c), None, None, False, span, index), (id(h), c.prop)
+            if key in self.runs:
+                self.runs[key].take(part)
                 continue
-            edit.takes(c.node, c.prop, partial(at, c, cut), adds=c.adds, alone=alone)
-            if c.stops is not None:
-                return None
-        edits.append(edit)
-        of[id(edit)] = cut
+            node, was = self.base[key]
+            with self._at(0):
+                self.runs[key] = takeover._Run(None, node, c.prop, [part])
+            if was is None:
+                self.runs[key].numbers[0] = None
+        self.known = {frame: v for frame, v in self.known.items() if frame <= span[0]}
 
-    def start(node, prop):
-        h = handles[id(node)]
-        pose = state.state(h)
-        if prop == "translation" and isinstance(pose, Typeset):
-            pose._typeset_frame()
-        if (mark := state.unknown.get(id(h))) and prop in mark.fields:
+    def _at_length(self) -> bool:
+        """Has a form be written at length whose node, or what that is drawn inside, another of them turns or sizes meanwhile,
+        and out of the picture's plane where that one may take it there. Returns whether any came to be so."""
+        cuts = [*self.of.values()]
+        forms = [{id(c.form): c.form for c, _ in cut.changes if c.form is not None}.values() for cut in cuts]
+        any_did, more = False, True
+        while more:
+            more = False
+            linear, rotated, deep = ([{id(c.node) for c, _ in cut.changes if c.prop in LINEAR and not c.silent and does(c)}
+                                      for cut in cuts] for does in (
+                lambda c: True, lambda c: c.prop == "rotation",
+                lambda c: c.prop == "rotation" and not c.level or c.prop == "skew" and not (c.form and c.form.flat)))
+            for i, form in ((i, form) for i, of in enumerate(forms) for form in of):
+                its, above = id(form.node), {id(n) for n in _chain(form.node)}
+                turned, spun, tilted = (set().union(*(x for j, x in enumerate(of) if j != i)) for of in (linear, rotated, deep))
+                if not form.general and (its in turned or above & turned):
+                    form.general = more = True
+                    self.rewritten.add(its)
+                if form.general and form.flat and (its in spun | tilted or not form.card and above & tilted):
+                    form.flat, more = False, True
+                    self.rewritten.add(its)
+            any_did |= more
+        return any_did
+
+    def _keep(self, h, prop) -> None:
+        """Notes what `prop` is before all of them."""
+        if (id(h), prop) not in self.base:
+            pose = self.state.touch(h)
+            if prop == "translation" and isinstance(pose, Typeset):
+                pose._typeset_frame()
+            mark = self.state.unknown.get(id(h))
+            self.base[id(h), prop] = pose.node, None if mark and prop in mark.fields else _components(pose.node.base(prop))
+
+    # -- the object at a frame
+    def _values(self, frame) -> dict:
+        """What the edits that start before `frame` make of all that they change, as it begins: `{(id(handle), property):
+        value}`. Raises where a number is not known."""
+        if frame not in self.known:
+            out, sofar = {}, [e for e in self.edits if e.first < frame]
+            for h, nid in {id(self.of[id(e)].handles[n]): n for e in sofar for n in e.nodes}.items():
+                mine = [e for e in sofar if nid in e.nodes]
+                if any(n == nid for e in mine for n, _ in e.alone):
+                    raise _UNKNOWN  # it moves by what it follows
+                for prop, value in self._pose(mine, nid, frame).items():
+                    out[h, prop] = tuple(map(self.of[id(mine[0])]._number, value))
+            out.update((key, run.number(frame)) for key, run in self.runs.items() if run.reigns[0].a < frame)
+            self.known[frame] = out
+        if any(value is None or None in value for value in self.known[frame].values()):
             raise _UNKNOWN
-        return _components(pose.node.base(prop))
+        return self.known[frame]
 
-    def capture(edit, e):
-        got = of[id(edit)]._capture(e)
+    def _pose(self, edits, nid, frame) -> dict:
+        from . import moves
+
+        return moves.Together(edits[0].nodes[nid], edits, self.found).pose(when=moves.When(True, frame))
+
+    @contextlib.contextmanager
+    def _at(self, frame):
+        """The shadows as the object is when `frame` begins."""
+        values = self._values(frame) if frame > 0 else {}
+        with _edited(*((self.base[key][0], key[1], value) for key, value in values.items())):
+            yield
+
+    # -- what the moves ask (`moves.Together`)
+    def _start(self, node, prop):
+        cut = next(cut for cut in self.of.values() if id(node) in cut.handles)
+        h = cut.handles[id(node)]
+        self._keep(h, prop)
+        if (was := self.base[id(h), prop][1]) is None:
+            raise _UNKNOWN
+        return was
+
+    def _capture(self, edit, e):
+        with self._at(edit.first):
+            got = self.of[id(edit)]._capture(e)
         return e if got is None else got
 
-    def place(edit, node):
-        pose = state.state(handles[id(node)])
-        at = _edited(pose.node, lambda: [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)],
-                     scale=(0., 0., 0.))
-        if (above := scene_affine(pose)) is None:
+    def _place(self, edit, node):
+        with self._at(edit.first):
+            pose = self.state.state(self.of[id(edit)].handles[id(node)])
+            with _edited((pose.node, "scale", (0.,) * 3)):
+                at = [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)]
+            if (owner := owner_of(pose)) is None:
+                return at
+            for A, b in filter(None, (scene_affine(owner), (linear_of(owner.node), owner.node.base("translation")))):
+                at = affine_vector(inverse(A), [add(a, mul(-1., c)) for a, c in zip(at, b, strict=True)], (0., 0., 0.))
             return at
-        return affine_vector(inverse(above[0]), [add(a, mul(-1., b)) for a, b in zip(at, above[1], strict=True)], (0., 0., 0.))
 
-    def box(edit, r, linear):
-        pose = state.state(handles[id(r.node)])
-        node = pose.node
-        turned = node.copy()
-        Frame(turned).edit(np.asarray(linear, dtype=float), node.base("translation"), None)
-        return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
-                       **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
+    def _box(self, edit, r, linear):
+        with self._at(edit.first):
+            pose = self.state.state(self.of[id(edit)].handles[id(r.node)])
+            node = pose.node
+            turned = node.copy()
+            Frame(turned).edit(np.asarray(linear, dtype=float), node.base("translation"), None)
+            with _edited(*((node, p, turned.base(p)) for p in TRANSFORM if p != "translation")):
+                return plain_reads._box_component(pose, r.channel, r.component)
 
-    out = []
-    found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
-    for nid in dict.fromkeys(n for e in edits for n in e.nodes):
-        mine = [e for e in edits if nid in e.nodes]
-        if len(mine) < 2 and nid not in rewritten:
-            continue
-        node, h = mine[0].nodes[nid], handles[nid]
-        props = dict.fromkeys(p for e in mine for n, p in e.values if n == nid)
-        pose = {}
-        if any((nid, p) in e.values.keys() - e.alone.keys() for e in mine for p in props):
-            try:
-                pose = moves.Together(node, mine, found).pose(when=moves.END)
-            except _UNKNOWN:
-                pass
-            except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
-                cuts[-1].reason = f"could not be followed at the script's line ({type(e).__name__}: {e})"
-        for prop in props:
-            alone = [e for e in mine if (nid, prop) in e.alone]
-            if not alone:
-                value = pose.get(prop) or (None,) * getattr(type(node), prop).components
-                out.append((h, prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
-            elif nid in rewritten:
-                out.append((h, prop, (None,) * getattr(type(node), prop).components, False))
-            elif len(alone) > 1:  # edits of what it follows, which the compile takes only where each is by itself
-                base = _components(state.state(h).node.base(prop))
-                ends = [next(v for x, p, v, _ in of[id(e)].writes if x is h and p == prop) for e in alone]
-                out.append((h, prop, tuple(None if None in vs else sum((add(v, mul(-1., b)) for v in vs), b)
-                                           for b, *vs in zip(base, *ends, strict=True)), False))
-    return out
+    # -- what they leave
+    def _made_one(self, cuts) -> None:
+        """Has the last of the cuts write what more than one of them moves or paints, and the others not."""
+        made = []
+        for nid in dict.fromkeys(n for e in self.edits for n in e.nodes):
+            mine = [e for e in self.edits if nid in e.nodes]
+            if len(mine) < 2 and nid not in self.rewritten:
+                continue
+            node, h = mine[0].nodes[nid], self.of[id(mine[0])].handles[nid]
+            props = dict.fromkeys(p for e in mine for n, p in e.values if n == nid)
+            pose = {}
+            if any((nid, p) in e.values.keys() - e.alone.keys() for e in mine for p in props):
+                try:
+                    pose = self._pose(mine, nid, math.inf)
+                except _UNKNOWN:
+                    pass
+                except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
+                    cuts[-1].reason = f"could not be followed at the script's line ({type(e).__name__}: {e})"
+            for prop in props:
+                alone = [e for e in mine if (nid, prop) in e.alone]
+                if not alone:
+                    value = pose.get(prop) or (None,) * getattr(type(node), prop).components
+                    made.append((h, prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
+                elif nid in self.rewritten:
+                    made.append((h, prop, (None,) * getattr(type(node), prop).components, False))
+                elif len(alone) > 1:  # edits of what it follows, which the compile takes only where each is by itself
+                    base = _components(self.state.state(h).node.base(prop))
+                    ends = [next(v for x, p, v, _ in self.of[id(e)].writes if x is h and p == prop) for e in alone]
+                    made.append((h, prop, tuple(None if None in vs else sum((add(v, mul(-1., b)) for v in vs), b)
+                                                for b, *vs in zip(base, *ends, strict=True)), False))
+        writers = Counter((id(h), c.prop) for cut in cuts for h, c in cut.paints)
+        for h, prop in {(id(h), c.prop): (h, c.prop) for cut in cuts for h, c in cut.paints}.values():
+            if writers[id(h), prop] > 1:
+                run = self.runs[id(h), prop]
+                made.append((h, prop, run.number(math.inf) or (None,) * run.n, False))
+        taken = {(id(h), prop) for h, prop, *_ in made}
+        for cut in cuts:
+            cut.writes = [w for w in cut.writes if w[3] or (id(w[0]), w[1]) not in taken]
+        cuts[-1].writes += made
+
+
+def _put(node, prop, value) -> None:
+    value = _components(value)
+    setattr(node, prop, value if len(value) > 1 else value[0])
 
 
 class Cut:
@@ -197,10 +308,13 @@ class Cut:
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
+        self.paints = []  # `(handle, change)` of any other property
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
 
     def _capture(self, e):
+        from palladion.paint.node import LightPart, light_with
+
         from .script_state import _contributors, _moves_whole, _placed, _placed_why
 
         if e.op != X.Op.Read:
@@ -214,12 +328,21 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
-        if t.channel == "property" and isinstance(t.node, Tracker):
+        if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
+            return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
+        if isinstance(t.node, LightPart) and id(t.node) not in self.handles and (h := self.inner.get(id(t.node))) is not None:
+            word, own = light_with(h.node, t.node)
+            if (mark := self.state.unknown.get(id(h))) and own & mark.fields.get(word, set()):
+                raise _UNKNOWN
+            return _components(self.state.inner(h, t.node).base("value"))[t.component]
+        if t.channel == "property" and isinstance(t.node, Tracker) and id(t.node) not in self.handles:
             held, = self.state.resolve_controls((X.read(replace(t, captured=False)),), self.writing)
             if isinstance(held, X.Expr) and held.has_time:
                 raise _UNKNOWN
             return held
-        h = self.handles[id(t.node)] if id(t.node) in self.handles else self._followed(t)
+        if (h := self.handles.get(id(t.node))) is None:
+            owner = getattr(t.node, "_palladion_owner", None)  # of a figure, which its joints read for its place alone
+            h = owner if getattr(type(owner), "_SETS_VALUES", False) else self._followed(t)
         if h is None:
             if t.channel == "property" and self.state.of_node(t.node) is None and not (
                     self.state.updated or self.state._updater_seen):  # as it was made
@@ -283,14 +406,33 @@ class Cut:
             return value
 
     def _number(self, v):
+        try:
+            v = self._read(v)
+        except _UNKNOWN:
+            return None
+        return None if isinstance(v, X.Expr) and v.has_param else float(v)
+
+    def _read(self, v):
+        """`v` with all that it reads as it is where the edit starts."""
         if isinstance(v, X.Expr):
-            try:
-                v = self._captured(v)
-            except _UNKNOWN:
-                return None
-            if v.has_time or v.has_param or v.has_loop:
-                return None
-        return float(v)
+            v = self._captured(v)
+            if v.has_time or v.has_loop:
+                raise _UNKNOWN
+        return v
+
+    def in_numbers(self, c):
+        """The change `c` with what it reads in numbers, but for what it finds of its own property."""
+        from .takeover import _said
+
+        def said(values):
+            read = [X.lift(self._read(v)) for v in values]
+            return lambda p, cur: tuple(X.replace_leaves(read, lambda e: None if e.op != X.Op.Param else cur[
+                e.index - 1] if e.index else p))
+
+        finish = None if c.finish is None else said(_components(c.finish(tuple(
+            X.param(i + 1) for i in range(getattr(type(c.node), c.prop).components)))))
+        return SimpleNamespace(node=c.node, prop=c.prop, value=said(_said(c)), window=(0., 1.), by=(),
+                               finish=None if finish is None else partial(finish, 1.))
 
     def _captured(self, v):
         v, = X.replace_leaves((v,), self._capture, done=self.known[0])
@@ -388,7 +530,7 @@ class Cut:
         self.casts = []
         family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
-        inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
+        inner = self.inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
         if chain is not None:
             for v in chain._views.views.values():
                 h = v._real
@@ -398,24 +540,23 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        changes = item.changes()
-        for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
-            self._settle(form)
-
         def base(node, prop):
             h = self.handles.get(id(node))
             return (node if h is None else self.state.state(h).node).base(prop)
 
+        changes = item.changes()
+        for form in {id(c.form): c.form for c in changes if c.form is not None}.values():
+            self._settle(form)
         for change in changes:
-            if change.prop in TRANSFORM and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
+            if change.prop in TRANSFORM and not change.silent and id(self.handles.get(id(change.node))) not in self.state.redrawn and (change := left_to(
                     change, (item,), base, outlines=self.state.outlines)) is None:
                 continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
-            if id(change.node) in inner:  # a colour of a shape's gradient
-                if resumes_binding(change.node, change.prop):
+            if (h := inner.get(id(change.node))) is not None:  # a colour of a shape's gradient, a value of a surface's light
+                shadow = self.state.inner(h, change.node)
+                if resumes_binding(shadow, change.prop):
                     continue  # it follows a value, which comes back at the end
-                h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
                 start = _components(shadow.base(change.prop))
                 to = change.destination if change.destination is not None else change.value(1., start)
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False
@@ -441,6 +582,8 @@ class Cut:
                 continue
             if change.prop in TRANSFORM:
                 self.changes.append((change, None))
+            else:
+                self.paints.append((h, change))
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):
@@ -448,6 +591,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

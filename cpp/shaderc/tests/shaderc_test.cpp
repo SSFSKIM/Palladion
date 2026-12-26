@@ -217,7 +217,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   // Part 1: what the front end finds.
   EXPECT_EQ(compiled_says(effect("return c * q.x;")), "look.slang:5: undefined identifier 'q'\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, float4 c) { return c; }\n};\n"),
-            "look.slang:4: member 'eval' does not match interface requirement\n");
+            "look.slang:4: member 'eval' does not match interface requirement; IFrameEffect asks for `static float4 eval(Params p, FramePoint at, float4 colour, uint seed);`\n");
   EXPECT_EQ(compiled_says(effect("return c;"), "F"), "look.slang:0: has no type F; its types are E\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(compiled_says(effect("float4 v; return v;")), "look.slang:5: use of uninitialized variable 'v'\n");
@@ -337,7 +337,7 @@ TEST(Shaderc, EveryLoopIsCountedToALimit) {
   // Counts that multiply.
   const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
   EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;
-  EXPECT_NE(many.find("a frame may take seconds"), many.npos) << many;
+  EXPECT_NE(many.find("What a frame takes is not known from that"), many.npos) << many;  // no time is promised or feared
   refused("for (int i = 0; i < 100000; ++i)\n  for (int j = 0; j < 100000; ++j)\n   r = r * 0.9 + c * i;", "and may take 1e+09", 8);
 }
 
@@ -384,6 +384,37 @@ TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
   found(checked_says(effect("return float4(c.rgb, c.a * 1.5);")), "returns an alpha of 1.5; it is 0 to 1", 3);
   found(checked_says(effect("return saturate(c * sqrt(-p.x));")), "is no number (NaN)", 5);
   found(checked_says(effect("const float v = sqrt(-p.x);\n return v > 0.5 ? c : c * 0.5;")), "compares or clamps what is no number", 6);
+}
+
+TEST(Shaderc, AValueNeverSetIsRefusedWhereAnythingHangsOnIt) {
+  const std::string never = "reads a value that was never set", always = never + ", wherever it comes to this line\n", once = never + " (at pixel 320, 180 of 640 x 360, on the colour (0, 0, 0, 1))\n";
+  // Two parts of a colour are used, and the compiler leaves the third unset: through a function of the shader's, and the bool3
+  // that linear() and encoded() choose by.
+  const std::string part = "float4 part(float4 c, float x) {\n float4 d = saturate(c);\n d.rgb += clamp(x, -0.05, 0.05);\n return float4(saturate(d.rgb), d.a);\n}\n";
+  EXPECT_EQ(checked_says(effect("const float3 e = encoded(linear(part(c, p.x).rgb));\n return float4(e.r, e.g, 0.0, 1.0);", "float x;", part)), "");
+  // The shader's own vector, whose blue is set for some pixels or none.
+  const std::string half = "float3 part(float x, bool blue) {\n float3 v;\n v.x = x;\n v.y = x * 0.5;\n if (blue) v.z = 0.1;\n return v * 0.5;\n}\n";
+  const auto says = [&](const std::string& body, const std::string& outside = "") { return checked_says(effect(body, "float x; Tex2D t; Sampler s;", outside)); };
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, false));\n return float4(e.rg, 0.0, 1.0);", half), "");
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, at.pixel.x < 300));\n return float4(e.rg, 0.0, 1.0);", half), "");
+  // Blue is used: told in the function, where it is first computed with, and not where the result is returned.
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, false));\n return float4(e, 1.0);", half), "does not compile: look.slang:7: " + always);
+  EXPECT_EQ(says("const float3 e = linear(part(p.x, at.pixel.x < 300));\n return float4(e, 1.0);", half), "look.slang:7: " + once);
+  // What is returned, a branch, an element's number, a place in a texture.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(v, 1.0);"), "does not compile: look.slang:7: " + always);
+  EXPECT_EQ(says("float v; if (at.pixel.x < 300) v = p.x;\n return float4(v);"), "look.slang:6: " + once);
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n if (v.y > 0.5) return c * 0.5;\n return c;"), "does not compile: look.slang:6: " + always);
+  EXPECT_EQ(says("float2 v; v.x = p.x;\n return p.t.SampleLevel(p.s, v, 0.0);"), "does not compile: look.slang:6: " + always);
+  const std::string element = says("const float w[2] = { 0.1, p.x }; int k[2]; k[0] = 1; if (at.pixel.x < 300) k[1] = 0;\n return c * w[k[at.pixel.y % 2]];");
+  EXPECT_TRUE(element.starts_with("look.slang:6: " + never + " (at pixel ")) << element;
+  // All of a vector is in its length, and not in each part of a cross product.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(saturate(cross(v, c.rgb).z), 0.0, 0.0, 1.0);"), "");
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return float4(normalize(v).x, 0.0, 0.0, 1.0);"), "does not compile: look.slang:7: " + always);
+  // A truth that settles it without the others; where none does, it hangs on them.
+  EXPECT_EQ(says("float3 v; v.x = p.x;\n v.y = c.x;\n return any(v > p.x - 1.0) ? c : c * 0.5;"), "");
+  const std::string every = says("float3 v; v.x = p.x;\n v.y = c.x;\n return all(v > p.x - 1.0) ? c : c * 0.5;");
+  EXPECT_TRUE(every.starts_with("look.slang:7: " + never + " (at pixel 0, 0 of 640 x 360, on the colour (1, 1, 1, 1))")) << every;
+  EXPECT_EQ(says("float3 v; const bool set = at.pixel.x < 300; if (set) v = c.rgb * p.x;\n return set && v.x > 0.5 ? c : c * 0.5;"), "");
 }
 
 TEST(Shaderc, AFileIsToldByItsPath) {
@@ -614,7 +645,7 @@ std::string surface_says(const std::string& text, std::vector<std::uint32_t> wor
   const auto r = surface(text);
   if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
   auto q = check(*r->compiled, std::move(words));
-  q.check->reads = r->compiled->reads;
+  q.check->reads = r->compiled->reads, q.check->lamps = r->compiled->lamps;
   const auto c = client().ask(q);
   EXPECT_EQ(c->ended, wire::Ended::Well);
   EXPECT_GE(c->checked ? c->checked->runs : 0, 1u);
@@ -669,7 +700,7 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
-  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial, which a surface's material is\n");
+  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears\n");
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
@@ -683,6 +714,58 @@ TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
   EXPECT_NE(root.find("of a surface's own space"), root.npos) << root;
   const std::string ranged = surface_says(material("return metalRough(0.5, 0.0, sqrt(1.9 - p.x));", "[Range(0.0, 2.0)] float x;"));
   EXPECT_NE(ranged.find("with x = 2"), ranged.npos) << ranged;
+}
+
+std::string painted(const std::string& body, const std::string& lamps = "1", const std::string& fields = "float x;", const std::string& reads = "0") {
+  return "import palladion.shader;\nstruct E : IPaintedSurface {\n    struct Params { " + fields + " };\n    static const uint reads = " + reads + ";\n    static const uint lamps = " + lamps +
+         ";\n    static Answer eval(Params p, MaterialPoint at, Arriving light) {\n" + body + "\n    }\n};\n";
+}
+
+TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
+  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19;
+  const auto r = surface(painted("        const Amount s = 0.2 + 0.8 * light.lamps[0].lit - 0.3 * (1.0 - light.open);\n"
+                                 "        return shown(tones(s, 0.1, p.ink, at.base, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), p.x) + at.uv.x * light.rest);", "1", "float x; [Color] float3 ink;", "kReadsUv"), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 4);
+  EXPECT_EQ(c.lamps, 1);
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest);  // and what of the light it looks at, by itself
+  EXPECT_EQ(c.kernel, "painted_surface.v1");
+  EXPECT_EQ(c.codes.size(), 2u);
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
+  const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
+  EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
+  EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
+  EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never
+  EXPECT_EQ(surface_says(painted("return shown(0.5 + 0.5 * normalize(at.position) * normalize(at.own));", "0")), "");
+}
+
+TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {
+  constexpr std::uint32_t kLets = 1u << 24;
+  const auto of = [](const std::string& text) {
+    const auto r = surface(text);
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    return r->compiled->reads & kLets;
+  };
+  EXPECT_EQ(of(painted("return shown(p.x);", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = asLight(light.together.value); return a;", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(0.0); for (uint k = 0u; k < 4u; ++k) if (at.own.x > float(k)) a = shown(p.x); return a;", "0")), 0u);
+  EXPECT_EQ(of(painted("return shown(p.x).withOpacity(p.x);", "0")), kLets);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = a.withOpacity(0.5); return a;", "0")), kLets);
+}
+
+TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
+  EXPECT_EQ(surface_says(painted("return shown(light.lamps[0].lit.held(0.0, 1.0).power(p.x).value * at.base);")), "");
+  // What only a dark place, or a place turned from the lamp, brings out.
+  const std::string dark = surface_says(painted("return shown(light.rest / max(light.rest.x, max(light.rest.y, light.rest.z)));", "0"));
+  EXPECT_NE(dark.find("division of 0 by 0"), dark.npos) << dark;
+  const std::string behind = surface_says(painted("return shown(sqrt(light.lamps[0].facing.value));"));
+  EXPECT_NE(behind.find("NaN"), behind.npos) << behind;
 }
 
 TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {

@@ -514,6 +514,7 @@ public:
     VkBackend& b;
     CmdSet set;
     bool rendering = false, nativeOpen = false, ended = false;
+    bool built = false;  // the open pass made or copied structures
     bool tableBound[2] = {false, false};
     VkPipeline bound = VK_NULL_HANDLE;
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
@@ -2211,6 +2212,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rs.lineWidth = 1.0f;
+    rs.depthBiasEnable = d.depthBias != 0 || d.depthSlope != 0;
+    rs.depthBiasConstantFactor = d.depthBias, rs.depthBiasSlopeFactor = d.depthSlope;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VkSampleCountFlagBits(std::max(1u, d.samples));
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -2427,7 +2430,7 @@ void VkList::open(const PassOpen& po) {
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                 else ai.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                ai.storeOp = a.kept ? VK_ATTACHMENT_STORE_OP_NONE : a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 if (a.poisonClear) {
                     ai.clearValue = poisonClear(t->desc.format, a.poisonPattern);
                 } else if (a.depth) {
@@ -2719,6 +2722,7 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
         infos.push_back(info), rangesOf.push_back(ranges[i].data());
     }
     b.ray.build(set.cb, uint32_t(infos.size()), infos.data(), rangesOf.data());
+    built = true;
 }
 
 void VkList::buildTop(const TopView& v) {
@@ -2752,6 +2756,7 @@ void VkList::buildTop(const TopView& v) {
     const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
     b.ray.build(set.cb, 1, &info, &ranges);
+    built = true;
 }
 
 void VkList::references(std::span<const StructureView> from, std::byte* to) {
@@ -2796,6 +2801,7 @@ void VkList::compact(const StructureView& from, const StructureView& into) {
     ci.src = s->object, ci.dst = d->object;
     ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
     b.ray.copy(set.cb, &ci);
+    built = true;
 }
 
 void VkList::close() {
@@ -2803,6 +2809,13 @@ void VkList::close() {
     if (b.marksOn && nativeOpen) b.mark(set, "native, pass " + std::to_string(pass));
     if (rendering) vkCmdEndRendering(set.cb);
     rendering = nativeOpen = false;
+    // A device rule on its evidence, as #343's (src/derive.cpp, computeSrc), and as valid on every driver. On an L4 with
+    // NVIDIA's 615.71.10 the wait for a build is lost where a dispatch comes between the build and the barrier that names it:
+    // rays asked behind that barrier met nothing, or what the memory held before, until the build was done. No masks of that
+    // barrier cured it but all commands and all memory in its second half; any barrier at once after the build does,
+    // whatever its second half names (this one, the least). Rays.WaitForABuildThatAnotherDispatchFollowed shows it.
+    if (std::exchange(built, false))
+        b.recordBarrier(set.cb, {Barrier::Pipeline, {kStageStructure, kAccStructureWrite, kStageStructure, kAccStructureRead}, false});
     bound = VK_NULL_HANDLE;
     tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
 }

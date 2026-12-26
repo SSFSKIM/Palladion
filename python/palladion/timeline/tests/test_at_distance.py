@@ -115,6 +115,38 @@ def test_a_distance_changes_nothing_until_the_camera_travels(frames):
     assert np.array_equal(last.flat[0], first.flat[0])
 
 
+@pytest.mark.parametrize("words", [{"delay": .2}, {"loop": .3}, {"frames_held": 2}])
+def test_what_keeps_time_of_its_own_stands_where_the_films_camera_sees_it(frames, words):
+    """What the layer shows is of its own time; how the camera sees it is of the frame."""
+    def film(**words):
+        s = P.Scene(fps=10)
+        s.add(P.Layer(dot().shift(P.RIGHT * P.expr.time()), **words).at_distance(10))
+        s.play(s.camera.animate.travel(5, 1), rate_func=P.linear)
+        return s
+
+    timed, plain = film(**words), film()
+    own = {"delay": lambda t: t - .2, "loop": lambda t: t % .3, "frames_held": lambda t: t // .2 * .2}[next(iter(words))]
+    for f, got, was in zip((0, 3, 7), frames(timed, 0, 3, 7), frames(plain, 0, 3, 7), strict=True):
+        assert got.z == was.z and got.world[0].map == pytest.approx(was.world[0].map)
+        assert got.world[0].draws[0][4] == pytest.approx(own(f / 10 + 1e-9), abs=1e-6)
+        alone, = frames(timed, f, at=Fraction(f, 10))
+        assert alone.z == got.z and alone.world[0].map == pytest.approx(got.world[0].map) and alone.world[0].draws[0] == pytest.approx(got.world[0].draws[0])
+
+
+def test_what_follows_a_place_on_the_screen_from_a_late_layer_has_it_late(frames):
+    def film(**words):
+        s = P.Scene(fps=10)
+        post = dot(2, 1).at_distance(10)
+        s.add(post, P.Layer(dot().move_to(s.camera.project(post)), **words))
+        s.play(s.camera.animate.travel(5), rate_func=P.linear)
+        return s
+
+    late, plain = film(delay=.2), film()
+    for got, was in zip(frames(late, 2, 5, 9), frames(plain, 0, 3, 7), strict=True):
+        assert got.flat[0] == pytest.approx(was.flat[0])
+    assert frames(late, 5, at=Fraction(5, 10))[0].flat[0] == pytest.approx(frames(late, 5)[0].flat[0])
+
+
 def test_a_scene_without_the_words_holds_no_camera():
     s = scene(dot())
     s.play(s.camera.frame.animate.scale(.5))
@@ -558,6 +590,63 @@ def test_a_pull_of_the_focus_moves_nothing(frames):
         s.to_wire()
 
 
+PIXEL = 8 / 1080  # in units of the frame, of a picture of 1080 lines
+
+
+@pytest.mark.parametrize("fov", [None, .5])
+def test_sharp_between_leaves_its_ends_one_pixel_soft(frames, fov):
+    far, back, mid, front = things = [dot().at_distance(d) for d in (200, 40, 30, 24)]
+    s = scene(*things)
+    if fov:
+        s.camera.fov = fov
+    s.camera.sharp_between(40, 24)  # in either order
+    s.play(s.camera.animate.travel(8))
+    s.camera.sharp_between(front, back)
+    s.play(back.animate.move_to_distance(60))
+    s.camera.focus = 30  # as said last
+    for f in frames(s, 0, 5, 10, 15):
+        assert [x.blur for x in f.world][1::2] == pytest.approx([PIXEL, PIXEL], rel=1e-5)
+        assert f.world[2].blur < PIXEL and f.world[0].blur > 1.9 * PIXEL
+    assert frames(s, 20)[0].world[2].blur == pytest.approx(0, abs=1e-6)
+
+
+def test_sharp_between_is_gone_to_and_two_who_pass_each_other_do_not_throw_the_lens_open(frames):
+    far, a, b = dot().at_distance(1e5), dot().at_distance(30), dot().at_distance(20)
+    s = scene(far, a, b)
+    s.play(s.camera.animate.sharp_between(a, b))
+    s.play(a.animate.move_to_distance(20), b.animate.move_to_distance(30))
+    first, half, there, *passing = frames(s, 0, 5, *range(10, 21))
+    assert [x.blur for x in first.world] == [0, 0, 0] and 0 < half.world[0].blur < there.world[0].blur
+    assert there.world[0].blur == pytest.approx(5 * PIXEL, rel=1e-3)
+    for f in (there, *passing):
+        assert max(x.blur for x in f.world[1:]) <= PIXEL * (1 + 1e-5)
+    wide = [f.world[0].blur / PIXEL for f in passing]
+    assert max(wide) == pytest.approx(40, rel=1e-3) and wide[-1] == pytest.approx(5, rel=1e-3)
+
+
+def test_sharp_between_two_distances_opens_the_lens_as_they_are_written(frames):
+    v = P.ValueTracker(20)
+    s = scene(dot().at_distance(1e5))
+    s.camera.sharp_between(30, 30.3)
+    s.play(P.Wait(1))
+    s.camera.sharp_between(v.value, 30)
+    s.play(v.animate.set_value(30))
+    first, last = frames(s, 0, 20)
+    assert first.world[0].blur == pytest.approx(201 * PIXEL, rel=1e-3)
+    assert last.world[0].blur == pytest.approx(.32 * 8, rel=1e-3)  # no blur is wider
+
+
+def test_sharp_between_behind_the_lens_is_told(frames):
+    s = scene(dot().at_distance(300))
+    s.play(s.camera.animate.travel(8))
+    s.camera.sharp_between(4, 30)
+    s.play(s.camera.animate.sharp_between(4, 7))
+    with pytest.warns(BehindCameraWarning) as told:
+        s.to_wire()
+    assert [str(w.message).split(" is behind")[0] for w in told if w.category is BehindCameraWarning] == [
+        "LAYER_BEHIND: camera.sharp_between(4, 7)"]
+
+
 # -- moves that overlap ----------------------------------------------------------------------------------
 def test_moves_of_the_camera_that_overlap_add_up(frames):
     def ends(*moves):
@@ -824,6 +913,16 @@ def copied_when_fixed():
     return s
 
 
+def flat_is_sharp_between():
+    s = scene(dot())
+    s.camera.sharp_between(9, 30)
+    return s
+
+
+def sharp_between(*ends):
+    return lambda: scene(dot().at_distance(9)).camera.sharp_between(*ends)
+
+
 def looks_at_it():
     s = scene(x := dot().at_distance(9))
     s.camera.look_at = x
@@ -863,6 +962,9 @@ def goes_two_ways():
     (lambda: dot().animate.at_distance(None), r"P\.Do\(x\.at_distance, None\)"), (lambda: dot().animate.at_distance(3), r"`\.animate\.move_to_distance\(d\)`"),
     (lambda: dot().at_distance(bottom=5, top=40, distance=5), "a few strips"), (lambda: P.Sphere().at_distance(5), "3D world"),
     (drawn_beside_another_layer, "in front of .*the nearer covers the farther"), (drawn_beside_what_is_flat, "drawn behind .*smaller distance"),
+    (flat_is_sharp_between, r"camera\.sharp_between\(\.\.\.\) .*at_distance"),
+    (sharp_between(24, 24.0), r"sharp_between\(24, 24\): nothing lies between.*camera\.focus = x"),
+    (sharp_between(0, 24), r"sharp_between\(0, 24\): the distance .* above 0"), (sharp_between(24, "far"), "a number"),
     (looks_at_it, "focus=it"), (goes_two_ways, "one after the other")])
 def test_what_cannot_be_says_what_to_write(script, says):
     with pytest.raises((DiagnosticError, NotImplementedError, ValueError, TypeError), match=says):

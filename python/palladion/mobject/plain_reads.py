@@ -79,7 +79,7 @@ PROPERTIES = ("width", "height", "depth")
 # Not recorded for the warning, which names geometry reads alone.
 SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity",
                 "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
-                "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_sheen_direction",
+                "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_brightness", "get_sheen_direction",
                 "get_sheen_factor", "get_style", "get_all_points", "get_anchors", "get_start_anchors",
                 "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "get_angle",
                 "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
@@ -91,7 +91,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_nth_curve_length_pieces", "get_curve_functions", "get_curve_functions_with_lengths",
                 "get_direction", "proportion_from_point", "get_subcurve", "get_gradient_start_and_end_points",
                 "_plot_pose", "_plot_data", "_words_height")
-PROPERTY_READS = ("color", "fill_color", "stroke_color", "points")
+PROPERTY_READS = ("color", "fill_color", "stroke_color", "points", "emission", "emission_strength", "roughness", "metalness")
 # The play form's script state while a play-form scene answers reads (`script_state.ScriptState`),
 # else None: set by the scene at its first play.
 HOOK: list = [None]

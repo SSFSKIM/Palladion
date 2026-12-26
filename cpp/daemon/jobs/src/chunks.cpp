@@ -239,7 +239,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   }
   const std::vector<W::MixedFrame> mixed = mixing ? mixed_of("chunk_plan", *r.mixed(), packages) : std::vector<W::MixedFrame>();
   const PackageFacts& facts = packages[0].facts;
-  if (facts.frames <= 0) throw JobError("chunk_plan: the package has no frames (its scene lasts 0 frames)");
+  if (facts.frames <= 0) throw JobError("chunk_plan: the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
   const std::int64_t first = r.first(), end = mixing ? std::int64_t(mixed.size()) : r.end() ? r.end() : facts.frames;
   if (!mixing && (first < 0 || first >= end || end > facts.frames))
     throw JobError("chunk_plan: the frames from " + std::to_string(first) + " to " + std::to_string(end) +
@@ -487,7 +487,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   PlannedFiles files(*plan, parts, shelf, [&] { return makes_room(q, start); });
   ChunkCounts counts;
   try {
-    counts = path.draw_planned(files);
+    counts = path.draw_planned(files, d);
   } catch (const LoopRefusal& e) {
     // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
     const bool shorter = e.of_bits && drawn.may_shorten;

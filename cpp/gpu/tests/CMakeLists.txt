@@ -22,7 +22,7 @@ target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # "stamp" close every generated class, sharded, on an engineering host). Not under the sanitizers: it exercises pure functions and
 # test code, and the device code it stands for runs there in the walk and the named cases.
 # Its stamp's guard (TheNeedModelsWholeWorldStampMatchesItsSources) reads the sources it digests.
-target_compile_definitions(pld_gpu_core_test PRIVATE PLD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+pld_source_paths(room_model.cpp PLD_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 set(_pld_need_model "FramePool.TheRoomModelHoldsLivenessOverItsWorlds")
 set_tests_properties(pld_gpu_core_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-${_pld_need_model}")
 if(NOT PALLADION_SANITIZE AND NOT PALLADION_THREAD_SANITIZE)

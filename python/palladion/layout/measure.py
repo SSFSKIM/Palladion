@@ -350,6 +350,17 @@ def keep_laid_out(node: Node, prop: str) -> None:
     vars(node).setdefault(_BEFORE_PLAYS, {}).setdefault(prop, node.base(prop))
 
 
+def laid_out(node: Node) -> dict:
+    """What `keep_laid_out` has kept of `node` so far, for `lay_out_as` to put back."""
+    return dict(vars(node).get(_BEFORE_PLAYS, {}))
+
+
+def lay_out_as(node: Node, kept: dict) -> None:
+    vars(node).pop(_BEFORE_PLAYS, None)
+    if kept:
+        vars(node)[_BEFORE_PLAYS] = kept
+
+
 def laid_out_base(node: Node, prop: str):
     """The base of `prop` the build's layout measures: the author's, under any play."""
     kept = vars(node).get(_BEFORE_PLAYS)

@@ -80,6 +80,63 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
   EXPECT_LT(worst.mean, .05);
 }
 
+// A frame of more pixels reads fewer cells for each, of the same ladder.
+TEST(Layers, ALargeFrameTakesFewerCellsAPixel) {
+  for (const double zoom : {.3, .5, 1., 1.2, std::numbers::sqrt2, 2., 5.1}) {
+    const double fine = layer_cells(1, zoom) / zoom, few = layer_cells(1, zoom, false) / zoom;
+    EXPECT_GE(fine, 2 - 1e-5);
+    EXPECT_LT(fine, 2.8285);
+    EXPECT_NEAR(few, fine / std::numbers::sqrt2, 1e-5);
+  }
+  KeptScenes make(5);
+  const auto c = make.content(90, 6, true, false);
+  const int W = 2880, H = 1620;
+  const auto frame = [&](bool kept) { return KeptScenes::frame({KeptScenes::layer(c, KeptScenes::even(1, 0, false, .37, 0), 1, 1, 1, kept)}, W, H); };
+  const Drawn got = draw(frame(true), W, H);
+  EXPECT_EQ(got.views, 1u);
+  EXPECT_LT(apart(got.overlay, draw(frame(false), W, H).overlay).rms, .5);
+}
+
+// A line one cell wide between two colours that are not its own: as it slides over the cells no pixel jumps.
+TEST(Layers, AThinLineSlidesWithoutAJump) {
+  std::vector<scene::Draw2> draws;
+  for (const auto& [from, to, colour] : {std::tuple{-20.f, 0.f, scene::Vec4{0, 0, 0, 1}}, {0.f, 20.f, scene::Vec4{1, 1, 1, 1}}, {-.25f, .25f, scene::Vec4{.67f, .27f, .27f, 1}}}) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{from, -20}, {to, -20}, {to, 20}, {from, 20}}));
+    d.transform = {1, 0, 0, 1, .25f, 0}, d.color = colour, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  double most = 0;
+  std::optional<Drawn> before;
+  for (int k = 0; k <= 128; ++k) {
+    const Drawn now = draw(KeptScenes::frame({KeptScenes::layer(c, {1, 0, 0, 1, k / 128., 0}, 1, 1)}, 48, 48), 48, 48);
+    if (before) most = std::max(most, apart(now.overlay, before->overlay).most);
+    before = now;
+  }
+  EXPECT_LT(most, 8);  // black and white are 2 apart for each step
+}
+
+// Whose edges lie along its cells, and which slides by less than a cell a frame: no edge of it breathes.
+TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
+  std::vector<scene::Draw2> draws;
+  for (int k = 0; k < 3; ++k) {
+    scene::Draw2 d;
+    const float s = float(40 - 13.3 * k), t = float(30 - 7.7 * k);
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-s, -t}, {s, -t}, {s, t}, {-s, t}}));
+    d.transform = {1, 0, 0, 1, .21f, .43f}, d.color = {k == 0 ? 1.f : .2f, .5f, k == 1 ? .9f : .1f, 1}, d.opacity = 1;
+    draws.push_back(d);
+  }
+  const auto c = scene::make_picture_content(std::move(draws));
+  for (const double zoom : {1., 1.13, 1.41})
+    for (int k = 0; k < 12; ++k) {
+      const scene::Affine2d m{zoom, 0, 0, zoom, .083 * k, -.057 * k};
+      const Off off = apart(draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, 160, 120), 160, 120).overlay,
+                            draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, 160, 120), 160, 120).overlay);
+      EXPECT_LT(off.most, 2.5) << zoom << ' ' << k;
+    }
+}
+
 TEST(Layers, OneMayBeSquashedAlongItsAxes) {
   KeptScenes make(5);
   const int W = 200, H = 140;

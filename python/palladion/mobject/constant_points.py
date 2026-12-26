@@ -69,7 +69,7 @@ from .values import Static, Vector, fold, is_expr
 KEEPS_GEOMETRY = frozenset((
     *PLACING,  # the transform: the World read carries it
     "opacity", "visible", "z_index", "paint_rank", "stroke_scale",
-    "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
+    "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "brightness"))
 
 # Each read served, by the name the author calls: the SDK's own implementations (functions,
 # a property's getter) whose reads go only through the path's own points, matched by

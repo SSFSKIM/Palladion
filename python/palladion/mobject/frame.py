@@ -542,10 +542,23 @@ def _set_linear(node, q, angle, skew, size) -> None:
         node.skew = tuple(skew)
 
 
+# -- standing as something else does ----------------------------------------------------------
+def world_linear(node) -> np.ndarray:
+    """The linear map `node` lies in the scene by, live."""
+    return np.array([[node.read_world(4 * j + i) for j in range(3)] for i in range(3)], dtype=object)
+
+
+def standing(M) -> tuple:
+    """`(rotation, angle, skew, scale)` of a node that lies by the linear map `M`: every place that has a map of the scene and
+    needs a node to lie by it asks here, since a turn and two sizes read off its columns are not all of it."""
+    q, angle, skew, size = carried(_UNTURNED, 0.0, _UPRIGHT, (1.0, 1.0, 1.0), M)
+    return tuple(q), angle, tuple(skew), tuple(size)
+
+
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
+    return node.KIND == fb.NodeKind.Surface or node.in_space or any(solid(c) for c in node.children)
 
 
 def stand_plain(node) -> None:
@@ -554,8 +567,8 @@ def stand_plain(node) -> None:
 
 
 def own_linear(node, prop: str) -> list:
-    """The components of `node`'s `rotation`, `angle`, `skew` or `scale` now. One that is another node's, by a read of it, is
-    given as that node has it unless an animation changes that: what follows a node that stands level stands level itself."""
+    """The components of `node`'s `rotation`, `angle`, `skew` or `scale` now. One that is another node's, by a read of it, is given
+    as that node has it unless an animation changes that: what follows a node that stands level stands level itself."""
     v = node.current(prop)
     return [_followed(fold(c), node, prop) for c in (v if isinstance(v, (tuple, list)) else (v,))]
 

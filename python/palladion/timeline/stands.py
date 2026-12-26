@@ -15,7 +15,8 @@ from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEV
 from palladion.mobject.frame import numbers
 from palladion.mobject.membership import CARRIER
 
-from .composition import _called
+from .animation import Sequential
+from .composition import Succession, _called
 
 _STEPPED = {"angle": {TURNED}, "rotation": {TURNED, TILTED}, "skew": {LEANED, DEEP}}  # what an updater's steps may do
 
@@ -48,6 +49,7 @@ class Stands:
         self.forms: dict[int, _Moved] = {}
         self.asks: list = []  # (item, by, change): right only as its flags say, and written in no other way
         self.settling = False
+        self.plays: dict[int, int] = {}
 
     # -- what the compile says of each change it writes
     def note(self, item, c, interval) -> None:
@@ -60,10 +62,11 @@ class Stands:
             if one[0] is c:
                 one[2:] = clip, fn, displacement, True
 
-    def wrote(self, item, c) -> None:
+    def wrote(self, item, c, given=None) -> None:
+        """`given`: the change that `c` is what was left of, if it isn't itself (`mapped.left_to`)."""
         if c.form is not None:
             for one in self.forms[id(c.form)].changes:
-                one[5] = one[5] or one[0] is c
+                one[5] = one[5] or one[0] is (given or c)
         how = set()
         if c.prop == "angle":
             how = {TURNED}
@@ -89,12 +92,21 @@ class Stands:
         if prop == "rotation":
             self.rotated.add(id(node))
 
-    def tilters(self) -> dict:
-        """`{id(node): [what turns it out of the picture's plane]}`."""
-        found = {k: [w.item for w in ws if TILTED in w.how] for k, ws in self.writes.items()}
-        return {k: items for k, items in found.items() if items}
+    def tilters(self, node) -> list:
+        """The animations that may take `node` out of the picture's plane."""
+        return [w.item for w in self.writes.get(id(node), ()) if w.how & {TILTED, DEEP}]
 
     # -- what may stand otherwise
+    def _play(self, item) -> int:
+        """Which of the script's plays `item` is in, these being in turn: most writes are told apart by that alone."""
+        got = self.plays.get(id(item))
+        if got is None:
+            place = self.compiler.places[id(item)]
+            up = place.parent
+            got = self.plays[id(item)] = 0 if up is None else self._play(up) if self.compiler.places[id(up)].parent is not None \
+                else place.index if isinstance(up, (Sequential, Succession)) else 0
+        return got
+
     def _found(self, item, by, chain, node, how) -> _Write | None:
         """What may have left `node` as one of `how` when `item` starts."""
         if hasattr(node, CARRIER):  # it goes by what others are left as, one inside the other
@@ -102,8 +114,11 @@ class Stands:
                 TILTED, DEEP, UNEVEN, STRETCHED, LEANED} | how
             return next((w for n in its if (w := _Write(None, (), None, how) if stands(n) & any_of else self._found(
                 item, by, None, n, any_of)) is not None), None)
+        mine = self._play(item)
         for w in self.writes.get(id(node), ()):
-            if w.how & how and not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
+            if not w.how & how or (its := self._play(w.item)) > mine:
+                continue
+            if its < mine or not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
                     and not self.compiler.before(item, w.item):
                 return w
         stepped = self.compiler.__dict__.get("_stepped", ())
@@ -157,6 +172,7 @@ class Stands:
             for m in self.forms.values():
                 if m.form.general and told.get(id(m)) is not m.form.flat:
                     self._write_at_length(m)
+            self.compiler.moves.in_order()
         finally:
             self.settling = False
             self.compiler.current = None

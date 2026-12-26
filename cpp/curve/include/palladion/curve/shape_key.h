@@ -38,8 +38,10 @@ namespace palladion::curve {
 using ShapeKey = std::array<std::uint8_t, 32>;
 
 // `pieces`, where the path's curves were cut into shorter ones: its (spline.h Spline::of), and on return those of the
-// curves returned: a curve a close adds is one more, by itself.
-std::vector<double> manim_points(const PathD& path, std::vector<std::uint32_t>* pieces = nullptr);
+// curves returned: a curve a close adds is one more, by itself. `widths`: for a path that carries a stroke's width at each
+// point (Number::Width, and no other), theirs at each point returned, appended.
+std::vector<double> manim_points(const PathD& path, std::vector<std::uint32_t>* pieces = nullptr,
+                                 std::vector<double>* widths = nullptr);
 // Points in Manim's layout, x and y interleaved; a count of points that is not a multiple of
 // four throws std::invalid_argument.
 ShapeKey shape_key(std::span<const double> manim_xy);

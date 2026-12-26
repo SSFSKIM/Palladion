@@ -49,7 +49,7 @@ struct Simple {
     bool mask;
 };
 
-void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
+void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
     const bool value = g.one != 0u;
     const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
     if (slot >= (value ? g.tiles[g.one] : g.count)) return;
@@ -105,7 +105,7 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 if (hit != 1u) ++read;
 #endif
                 let row = rowOf(entry);
-                const Drawn d = drawnAt<RARE>(row, p);
+                const Drawn d = drawnAt<RARE, DRAWN>(row, p);
                 if (RARE && unseen(row, d)) continue;
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
@@ -117,7 +117,7 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 mode = d.mode;
                 top.at.cover(bits, d.keep, row);
             }
-            if (any(c != 0u)) top.color = blend(mode, top.color, c);
+            if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
         }
         const uint4 y5 = recordOf(top.color, top.at.keep);
         if (value) g.records[tile] = y5;
@@ -138,7 +138,7 @@ struct Complex {
     bool mask;
 };
 
-void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
+void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -208,7 +208,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 if (hit != 1u) here += 2u;
 #endif
                 let row = rowOf(entry);
-                d[5] = drawnAt<RARE>(row, p);
+                d[5] = drawnAt<RARE, DRAWN>(row, p);
                 if (RARE && unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
@@ -223,7 +223,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     }
                     top = below[--depth];
                 }
-                top.f.apply(m[k % 6u], d[k % 6u]);
+                top.f.apply<DRAWN>(m[k % 6u], d[k % 6u]);
             }
         }
         if (inside(p)) store<true>(tile, q, p, recordOf(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
@@ -238,11 +238,13 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
 #endif
 }
 
-#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N, RARE)   \
+#define COVERAGE2D_LEVELS(NAME, THREADS, BODY, N, RARE, DRAWN)   \
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE, DRAWN>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u, false)
-COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u, false)
-COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true)
-COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true)
+COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u, false, false)
+COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u, false, false)
+COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true, false)
+COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true, false)
+COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, kMostBelow, true, true)
+COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, true, true)

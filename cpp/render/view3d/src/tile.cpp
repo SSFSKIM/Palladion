@@ -3,8 +3,8 @@
 // that no memory backs, and a kernel at its end orders and blends each sample's layers and stores what the list member
 // stores: the same bytes but for a rounding here and there, the shading being compiled in two modules. A sample's second
 // layer and those after it go to device memory (Split); where that runs out the frame is drawn again with more. They take
-// 80 bytes a pixel and layer to the list member's 32, so a view of very many layers can pass the memory there is where the
-// list member's would not.
+// 80 bytes a pixel and layer, so a frame of very many is drawn in bands of rows, a pass each, whose layers go to the same
+// memory one after another (bands_of).
 //
 // The pass's targets have no memory, so a GPU whose room for the pass's geometry runs out cannot write the tiles out and
 // load them again: the command is lost. So the member takes only a frame with at most kMostGeometry, and the list member
@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
 #include "palladion/graph/graph.h"
@@ -33,14 +34,17 @@ constexpr U kStripes = 64, kNodeWords = 5;
 struct alignas(64) Stripe {
   gpu::BumpCounterWords nodes;
 };
-struct Report {
+struct BandCounters {  // a band's
   std::array<Stripe, kStripes> stripes;
   Stripe shared;
+};
+struct Report {
+  std::array<BandCounters, kMostBands> bands;  // all zero for one that the frame has not
   gpu::BumpCounterWords samples;  // from here on resolve.slang's ResolveReport
   U layers, truncated;
 };
 constexpr Bytes kReport = offsetof(Report, layers) + 2 * sizeof(U);
-static_assert(sizeof(Stripe) == 64 && offsetof(Report, shared) == 64 * kStripes && offsetof(Report, samples) == 64 * (kStripes + 1));
+static_assert(sizeof(Stripe) == 64 && sizeof(BandCounters) == 64 * (kStripes + 1) && offsetof(Report, samples) == kMostBands * sizeof(BandCounters));
 
 using DrawBlock = shaders::push::view_tile_draw::gScene;
 using FoldBlock = shaders::push::view_tile_fold::gScene;
@@ -66,6 +70,8 @@ struct Split {
   explicit Split(Bytes nodes) : stripe((nodes - nodes / 4) / kStripes), shared(nodes / 4) {}
 };
 constexpr Bytes kFewestNodes = 1024;
+// What the nodes of one band may take. A Mac's largest buffer is half its memory or more, which a frame alone would fill.
+constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
@@ -89,14 +95,14 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
              {"depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget | gpu::kTexTransient, 4},
              {"nodes"}};
   f.slots[Nodes].lifetime_local = true;  // only what the pass's own draws linked is reached
-  PassTemplate layers{"layers", gpu::PassKind::Render, 0, Axis::None,
+  PassTemplate layers{"layers", gpu::PassKind::Render, 0, Axis::Band,
       {own(Step, Read, v | fr | tile), own(Draws, Read, v | fr | tile), own(Glyphs, Read, v | fr), own(Curves, Read, fr), own(Words, Read, fr),
        own(Counters, ReadWrite, fr | tile), own(Nodes, Write, fr | tile), own(Header, Write, gpu::kStageColorTarget),
        own(First, Write, gpu::kStageColorTarget), own(Depth, Write, gpu::kStageDepthTarget), own(Meshes, Read, v | fr),
-       {SlotRef::output(), Write, tile}}, {}, {}, Meshes};
+       {.slot = SlotRef::output(), .access = Write, .stages = tile, .accumulate = true}}, {}, {}, Meshes};
   if (view.ids) {
     layers.uses.push_back(own(Entities, Read, tile));
-    layers.uses.push_back({SlotRef::output(Port::Ids), Write, tile});
+    layers.uses.push_back({.slot = SlotRef::output(Port::Ids), .access = Write, .stages = tile, .accumulate = true});
   }
   parts::use_surfaces(layers, view, v | fr);
   layers.tile_width = kTileWidth, layers.tile_height = kTileHeight;
@@ -109,13 +115,13 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   return f;
 }
 
-Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()); }
+// How many copies of things the picture shows is known on the GPU alone, so all of them are counted.
+Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()) + parts::triangles(f, f.translucent()) + parts::most_copied_triangles(f); }
 
 bool fits(const FitContext& c) {
   try {
     const FrameData& f = parts::frame(c.frame);
-    // How many copies the picture shows is known on the GPU alone, and so is their geometry.
-    if (!f.view3d.list->copied.empty()) return c.within("things that are copied", f.view3d.list->copied.size(), 0);
+    if (parts::has_air(c)) return c.within("light or mist in the air", 1, 0);
     return c.within("bytes of geometry in one pass over tile memory",
                     mesh_triangles(f) * kMeshTriangle + 2 * f.view3d.glyphs.size() * kCardTriangle, kMostGeometry);
   } catch (const std::invalid_argument&) {
@@ -130,14 +136,16 @@ Sizes sizes(const SizeContext& c) {
     const auto& v = f.view3d;
     s.error = parts::mismatch(c, f);
     const Bytes pixels = Bytes(c.width) * c.height;
-    const Bytes nodes = std::max(c.learned[NodeRecords].value_or(pixels), kFewestNodes), edges = parts::edge_records(c, EdgeRecords);
-    if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
+    const Bytes wanted = std::max(c.learned[NodeRecords].value_or(pixels), kFewestNodes), edges = parts::edge_records(c, EdgeRecords);
+    const auto [bands, nodes] = bands_of(wanted, c.slot_bytes_limit);
+    if (wanted == kUnmeetableDemand) s.error = "a view's layers in tile memory are more than its bands or a sample's list hold";
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), raster_step::records_bytes(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::whole_records(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
                raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
+    s.bands = bands;
     s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
       s.error = "view requires banding: a slot exceeds the contiguous byte limit";
@@ -155,17 +163,22 @@ void upload(const CpuContext& c) {
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
   raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
-  if (const U light = parts::light_of(*c.nodes.front()); light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
+  const U light = parts::light_of(*c.nodes.front());
+  if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
+  parts::put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]);
   std::uint64_t written = 0;
   const auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  Report report{};
+  const auto made = std::make_unique<Report>();  // a quarter of a megabyte: more than some threads' stacks spare
+  Report& report = *made;
   const Split split = split_of(c.sizes);
-  for (Stripe& s : report.stripes) s.nodes.capacity = U(split.stripe);
-  report.shared.nodes.capacity = U(split.shared);
+  for (BandCounters& band : std::span(report.bands).first(c.sizes.bands)) {
+    for (Stripe& s : band.stripes) s.nodes.capacity = U(split.stripe);
+    band.shared.nodes.capacity = U(split.shared);
+  }
   report.samples.capacity = edge_words(c.sizes);
   put(Initial, std::as_bytes(std::span(&report, 1)).first(kReport));
   put(Glyphs, std::span(v.glyphs));
@@ -181,21 +194,27 @@ void upload(const CpuContext& c) {
 
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
-  Report r{};
+  const auto read = std::make_unique<Report>();
+  Report& r = *read;
   if (!words.empty() && words[0].size() >= kReport) std::memcpy(&r, words[0].data(), kReport);
   if (r.truncated || !r.samples.capacity) {
     j.overflowed(NodeRecords, kUnmeetableDemand);
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
-  std::array<Bytes, kStripes> asked;
-  for (U i = 0; i < kStripes; ++i) asked[i] = r.stripes[i].nodes.demand(form);
-  const Bytes nodes = nodes_needed(asked);
-  if (r.shared.nodes.overflowed(form)) {
-    j.overflowed(NodeRecords, nodes);  // and pixels that miss layers say nothing of the edges
+  Bytes most = 0, bands = 0;
+  bool over = false;
+  for (const BandCounters& band : r.bands) {
+    if (!band.shared.nodes.capacity) break;
+    std::array<Bytes, kStripes> asked;
+    for (U i = 0; i < kStripes; ++i) asked[i] = band.stripes[i].nodes.demand(form);
+    most = std::max(most, nodes_needed(asked)), over |= band.shared.nodes.overflowed(form), ++bands;
+  }
+  if (over) {
+    j.overflowed(NodeRecords, bands == kMostBands ? kUnmeetableDemand : most * bands);  // and pixels that miss layers say nothing of the edges
     return j;
   }
-  j.needed(NodeRecords, nodes);
+  j.needed(NodeRecords, most * bands);
   if (r.samples.overflowed(form)) j.overflowed(EdgeRecords, r.samples.demand(form) / 16);
   else j.needed(EdgeRecords, r.samples.demand(form) / 16);
   return j;
@@ -208,29 +227,36 @@ void record(RecordContext& c) {
   }
   const auto& f = parts::frame(c.frame);
   const auto& v = f.view3d;
-  const auto& need = c.needed;
+  // The band's rows, whole tiles of them, and what of them is asked for.
+  const U rows = (c.height + c.count * kTileHeight - 1) / (c.count * kTileHeight) * kTileHeight, band = c.repetition;
+  auto need = c.needed;
+  const U top = std::max(need.y, band * rows), end = std::min(need.y + need.height, (band + 1) * rows);
+  need.y = top, need.height = end > top ? end - top : 0;
   const bool empty = !need.width || !need.height, whole = need.width == c.width && need.height == c.height;
   const gpu::Attachment targets[] = {{.use = HeaderUse, .store = false}, {.use = FirstUse, .discard = true, .store = false}, {.use = DepthUse, .store = false}};
   auto* e = c.list.render(c.pass, targets, whole || empty ? gpu::RenderArea{} : gpu::RenderArea{need.x, need.y, need.width, need.height});
   if (!e) return;
   const Split split = split_of(c.sizes);
   for (U s = 0; s <= kStripes; ++s)
-    e->bump({CountersUse, s * sizeof(Stripe), U(s < kStripes ? split.stripe : split.shared), 1, 0, gpu::BumpForm::Guarded});
+    e->bump({CountersUse, band * sizeof(BandCounters) + s * sizeof(Stripe), U(s < kStripes ? split.stripe : split.shared), 1, 0, gpu::BumpForm::Guarded});
   e->bump({CountersUse, offsetof(Report, samples), edge_words(c.sizes), 16, 0, gpu::BumpForm::Guarded});
   if (empty) return e->end();
   if (auto* counts = regions::CounterScope::current()) {
     counts->view_raster_pixels += Bytes(need.width) * need.height, counts->view_resolve_pixels += Bytes(need.width) * need.height;
-    counts->restricted_views += !whole;
+    counts->restricted_views += band == 0 && (c.needed.width != c.width || c.needed.height != c.height);
   }
   const auto addr = [&](U use) { return e->address(c.uses[use][0]); };
   const bool ids = c.tmpl.uses.size() > More && c.tmpl.uses[More].slot == SlotRef::own(Entities);
   const U surfaces = More + (ids ? 2 : 0), k = c.nodes.front()->params[2].u;
   abi::Raster push{};
-  push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse), push.nodes = addr(NodesUse);
+  push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse) + band * sizeof(BandCounters), push.nodes = addr(NodesUse);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Solid, SolidCut), push, f, f.opaque());
-    parts::draw_ranges(*e, images_step::of_draws(c.pipelines, Layer), push, f, f.translucent());
+    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut), layer = images_step::of_draws(c.pipelines, Layer);
+    parts::draw_ranges(*e, solid, push, f, f.opaque());
+    parts::draw_copies(c, *e, solid, push, f, true, surfaces);
+    parts::draw_ranges(*e, layer, push, f, f.translucent());
+    parts::draw_copies(c, *e, layer, push, f, false, surfaces);
   }
   if (!v.glyphs.empty()) {
     push.first = 0, push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
@@ -241,7 +267,7 @@ void record(RecordContext& c) {
   const auto& y = c.uses[OutputUse];
   abi::Resolve fold{};
   fold.step = push.step, fold.draws = push.draws, fold.nodes = push.nodes;
-  fold.report = push.counter + offsetof(Report, samples), fold.store = e->address(y[3]);
+  fold.report = addr(CountersUse) + offsetof(Report, samples), fold.store = e->address(y[3]);
   fold.first_row = need.x | need.y << 16, fold.width = (need.x + need.width) | (need.y + need.height) << 16;
   fold.ow = e->handle(y[0]), fold.s = e->handle(y[1]), fold.edge = e->handle(y[2]);
   if (ids) fold.entities = addr(More), fold.entity = e->handle(c.uses[More + 1][0]);
@@ -250,6 +276,13 @@ void record(RecordContext& c) {
 }
 
 }  // namespace
+
+Bands bands_of(Bytes wanted, Bytes most_bytes) {
+  const Bytes most = std::max(std::min(most_bytes ? most_bytes : kMostNodeBytes, kMostNodeBytes) / (kNodeWords * sizeof(U)), kFewestNodes);
+  if (wanted <= most) return {1, wanted};
+  // A band may hold what it was asked for with less to spare than `wanted` has, so only judge says what is too much.
+  return {U(std::min<Bytes>((wanted + wanted / 4 + most - 1) / most, kMostBands)), most};
+}
 
 Bytes nodes_needed(std::span<const Bytes> asked) {
   Bytes all = 0;

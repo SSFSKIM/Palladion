@@ -42,9 +42,10 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `from` on.
   struct Value {
     std::uint32_t node = 0;
+    std::uint8_t from = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
@@ -59,15 +60,19 @@ struct ShaderPrep {
     std::uint32_t first = 0;  // of its textures
   };
   std::vector<Grid> grids;
+  /// Its textures that are footage: each one's place among them, and the Footage node.
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> footage;
 };
 
 struct ShaderPlan {
+  std::span<const eval::NodePrep> nodes;
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 
-/// Nothing, with the diagnostics, where the build has not compiled one of them.
+/// Nothing, with the diagnostics, where the build has not compiled one of them. It keeps `e`'s nodes in view: `e` outlives it.
 std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics);
 
 /// A component of a node's property at the instant asked about.

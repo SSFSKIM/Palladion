@@ -24,13 +24,13 @@ public struct Ray {
     public float3 from, towards;   // in the drawing's own space, `towards` of length 1
     public float near, far;        // what to draw: what lies between these two distances. `far` may be infinite
     public float width, spread;    // how wide a pixel is at the distance s: width + spread * s; both may be 0
-    public float opening, sharp;   // how wide the lens blurs there: opening * abs(1 - s / sharp); 0 for a closed one
+    public float opening, sharp;   // the lens' disc at the distance s is opening * abs(1 - s / sharp) wide: `opening` is the
+                                   // lens' diameter, in the drawing's own units as `width` is; 0 for a closed one
     // pixel(s) and lens(s) give the two widths. A number that differs by ray and frame is inside, for the marching helper
 }
 public struct Along {
     public float3 light;           // sent towards the eye, what stands in front of it within the drawing counted in
     public float3 through;         // the share of what lies behind that comes through: 1 for nothing there, 0 for a wall
-    public float at;               // the distance where most of that light, or of that wall, is; not where the ray enters
 }
 public interface IAlongRay { associatedtype Params; static Along eval(Params p, Ray ray, uint seed); }
 ```
@@ -39,9 +39,9 @@ public interface IAlongRay { associatedtype Params; static Along eval(Params p, 
 - **What a pixel covers is given, and may be nothing.** Detail finer than the width has to fade, as in every shader. At width 0 the function gives the line's own value: the exact picture is the mean of many such lines. So nothing divides by the width or marches until a step is below it.
 - **Two pieces give what the whole gives,** as a limit: `eval(a, c)` is `eval(a, b)` laid over `eval(b, c)`, and halving the pieces of a march converges. The engine cuts where a pane or a solid stands, and the exact renderer finds a march's error so.
 - **Chance:** `seed` is the shader's own and the same for every ray, as everywhere, or a pattern made from it would differ from ray to ray. Where a march puts its first step is the helper's, which counts its steps from the ray's start and not from `near`. It is even over a step and differs from frame to frame; the mean over it is the value, and it is averaged as light, before the look.
-- **`at` changes smoothly from pixel to pixel.** It places the whole among other layers, tells the lens how far away it is and carries the smear.
+- **Where along the ray its light lies is the engine's to find** and no answer of the author's (`C12-densities`, 2026-12-25; a distance `at` stood here first). The engine calls the function in pieces, or the marching helper reports as it goes, so a march is written once and nobody writes a second form of it.
 - **Its light is scene light,** in the unit of `Material.emitting`: exposed, developed by the look, in bloom and lens as light. In the picture's parts it counts as a density does: `light` in `S`, `through` in `W`, its cover in `C`. With `shown` its colours are shown as written, as a card's are, and go to `O`.
-- **Colour that passes** is kept by channel (root `I4`). One `W` for all three, by luminance, is good where they are close: by numbers over a white page, 0.1 code of 255 off in the mean for smoke whose three thicknesses are 10% apart and 4 at worst; for a strongly coloured glass up to 27. So the first form keeps one, and three come with the cuts.
+- **Colour that passes** is kept by channel (root `I4`). One `W` for all three, by luminance, is good where they are close: by numbers over a white page, 0.1 code of 255 off in the mean for smoke whose three thicknesses are 10% apart and 4 at worst; for a strongly coloured glass up to 27. So the first form keeps one, and three come in step 2.
 - **What stands behind isn't bent.** Light round a black hole is drawn by a function that lets nothing through and reads a picture of the stars in the bent direction.
 - **Its values** are a shader's: animated, with pictures, a [sampled field](2026-12-24-sampled-field.md), and textures made by other shaders at a size that the author states and not the frame's.
 
@@ -54,16 +54,16 @@ table ShaderBody {
   shader:uint (id: 0);         // a Shader node of point AlongRay
   low:Vec3 (id: 1);            // the box in its own space outside which it is nothing; both absent: everywhere
   high:Vec3 (id: 2);
-  shown:bool = false (id: 3);  // its colours are shown and no light
+  shown:bool = false (id: 3);  // its colours are shown and no light. (2026-12-25: rather the node's own domain, with the share from lit to shown of root I4, as every other thing; settle it as this is built)
   shades:bool = false (id: 4); // `through` dims the lamps' light that passes it. Refused by name until step 2
   moments:ubyte = 1 (id: 5);   // how often it is asked within the shutter
-  detail:float = 1 (id: 6);    // the share of the frame's size that it is drawn at; the edge along solids is laid back
+  detail:float = 1 (id: 6);    // the share of the frame's size that it is drawn at
 }
 ```
 
 - **The box keeps it cheap:** the engine asks only the tiles it touches. One without a box is asked at every pixel.
-- **One moment is the default,** at the middle of the shutter, smeared along the way that its node and the camera give it at `at`, as every other layer is. That is right for what moves as one, and for what changes slowly within itself: in the explosion nobody could see the blur, which doubled the cost. Something that a *value* moves fast (a disc whose place is a number of the shader) stays sharp so, and its author moves the node or asks for `moments=8`. The engine can't know how fast something inside an author's function moves. It could look, at the opening and the close on a coarse grid, and choose by tile; that is worth trying once there are films to try it on.
-- **`detail=.5` from the first step on.** What marches is nearly always smooth: the explosion cost under a third at 1080p (7.8 ms against 27 on an L4), and nobody saw it. An author's choice, since a fine thread wouldn't survive it.
+- **One moment is the default,** at the middle of the shutter, smeared along the way that its node and the camera give it at the distance of its light, as every other layer is. That is right for what moves as one, and for what changes slowly within itself: in the explosion nobody could see the blur, which doubled the cost. Something that a *value* moves fast (a disc whose place is a number of the shader) stays sharp so, and its author moves the node or asks for `moments=8`. The engine can't know how fast something inside an author's function moves. It could look, at the opening and the close on a coarse grid, and choose by tile; that is worth trying once there are films to try it on.
+- **`detail=.5` from the first step on.** What marches is nearly always smooth: the explosion cost under a third at 1080p (7.8 ms against 27 on an L4), and nobody saw it. Along solids nothing is lost, since the kernel doesn't look at them and each full pixel asks its answer by itself. It is an author's choice, since a fine thread or a hard edge of the body's own wouldn't survive it.
 - **A type that spreads its own light by the lens says so** by a constant of its own, and no lens step blurs it again: the same light, wider, with no picture blurred.
 
 ## What a script says
@@ -80,10 +80,10 @@ An ordinary object of the scene: moved, turned, scaled, grouped, copied, faded. 
 
 ## In steps
 
-1. The function and the record. A kernel of its own, as a material's, over the tiles of the box, writes `light` with `at`, and `through`, for each pixel up to the nearest solid. An edge pixel has up to four depths, and each needs its own answer, or a solid before a bright body gets a wrong rim: an optional second form of the function answers several ends in one walk, and the plain one is called again in those few pixels where a type lacks it. The whole takes its place among panes, cards, drawings at a distance and densities by `at`.
-2. Cut where panes, cards, planes and layers stand; the lens asks once for each of its ranges of blur that the box spans, at most four, since the mean distance of a near and a far thread is a place where nothing is; mirrored rays; `shades`; `W` in three channels.
+1. The function and the record. A kernel of its own, as a material's, over the tiles of the box, **leaves behind how the body fills up along each line of sight**: what it covers in the end, and for each of eight equal shares, by cover and light together (a glow covers nothing), the distance at which the share is reached and the light sent up to there. Light and `through` are then known at any distance, by a search among eight and a mix, so everything asks with its own depth: a solid's four samples, panes, cards, drawings at a distance, mists, another body. Nothing jumps when a thing passes through, and one walk serves all. `C12-densities` builds the images and their reading, with its clouds as their first user (its page, "Bodies that are marched"); each author's body has a set of its own.
+2. Mirrored rays; `shades`; `W` in three channels.
 
-Until step 2 the guide says: what overlaps goes into one body, and a thin thing before a wide haze goes into two.
+*To be watched:* between two shares the light runs straight, so a thin bright sheet in a wide haze must not leak into a gap with a pane in it; and what lies behind a wall is walked for nothing until a list of hidden tiles leaves it out.
 
 **A solid by formula comes beside it,** and matters as much: the function gives the hit's distance, its normal and a `Material`, and the engine lights it, lets it cast and gives it a ray's exact outline (molecules, blended blobs, fractals). It should share one kernel with `C12-densities`' solid balls, so whoever builds the first of the two leaves room for the other. **Asking the scene's lamps** at a place on the ray, from the grid of lit air, comes later too.
 
@@ -91,6 +91,6 @@ Until step 2 the guide says: what overlaps goes into one body, and a thin thing 
 
 ## Checks
 
-*By the build,* at sampled rays: no light below 0, `through` from 0 to 1, no number that isn't finite, width 0 tried once, and two pieces against the whole at random cuts, within a march's own error; each failing with the author's line. The cost bound holds for a ray and is multiplied by moments and ends when a frame is planned.
+*By the build,* at sampled rays: no light below 0, `through` from 0 to 1, no number that isn't finite, width 0 tried once, and two pieces against the whole at random cuts, within a march's own error; each failing with the author's line. The cost bound holds for a ray and is multiplied by moments when a frame is planned.
 
-*Of the engine:* a ball, a cone and a haze by formula against the engine's own; one behind glass, in a mirror, half inside a solid; the shutter against the mean of many sharp frames; the study's waves drawn so against their target, without the look, the bloom and the camera that their author had to write. The exact renderer asks the same function along its own lines, compiled for processors, which `C12-package-shaders` hands out beside the GPU's code.
+*Of the engine:* a ball, a cone and a haze by formula against the engine's own; one behind glass, in a mirror, half inside a solid, with a pane passing through it; a glow that covers nothing; a thin sheet in a haze; the shutter against the mean of many sharp frames; the study's waves drawn so against their target, without the look, the bloom and the camera that their author had to write. The exact renderer asks the same function along its own lines, compiled for processors, which `C12-package-shaders` hands out beside the GPU's code.

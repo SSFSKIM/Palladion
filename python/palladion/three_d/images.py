@@ -57,10 +57,10 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
                 "Give a Mesh uvs=, two numbers for each vertex; an image also lies on a Sphere, a Box without rounded edges, "
                 "a Cylinder, a Cone, a Torus, a ParametricSurface and a Model.")
     pixels = image.pixels if pixels is None else pixels
-    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
+    paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c.__dict__.get("_from") is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
-        paint._from = image
+        paint._from, paint.claims = image, image.claims
         node.add(paint)
     alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
     if image.alpha_cutoff is not None and kind != "color":
@@ -78,9 +78,19 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         node.double_sided = True
 
 
-def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, closes=(False, False)) -> None:
-    """How `node` shines, faces and is shut in, each a number or an image."""
+def finish(node, what: str, *, metalness, roughness, normal=None, occlusion=None, emission=None, emission_strength=1.0,
+           unlit: bool = False, closes=(False, False)) -> None:
+    """How `node` shines, faces and is shut in, each a number or an image, and the light it gives of its own."""
+    from .emission import give
+
     shine(node, what, closes, metalness=metalness, roughness=roughness)
+    said = {"unlit": True} if unlit else {}
+    if emission is not None:
+        said["emission"] = emission
+    if is_live(emission_strength) or emission_strength != 1:
+        said["emission_strength"] = emission_strength
+    if said:
+        give(node, what, closes, **said)
     for kind, image in (("normal", normal), ("occlusion", occlusion)):
         if image is not None:
             lean(node, what, kind, image, closes)
@@ -111,6 +121,11 @@ def worn(node, kind: str):
     """The `ImagePaint` that `node` was given as its `kind`; a model's own answers None."""
     on = _map(node, kind)
     return None if on is None else on.paint.node.__dict__.get("_from")
+
+
+def shines_by_image(node) -> bool:
+    """Whether an image says where it sends out light itself."""
+    return _map(node, "emission") is not None
 
 
 def shone(node, name: str):
