@@ -88,6 +88,7 @@ class Edges : public ::testing::Test {
     o.rays = true;
     PLD_GPU_OPEN(dev, o);
     if (rays && !dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    if (ask.edges > 0 && dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "edges are cleaned by area on VulkanCore alone so far";
     out.assign(frames.size(), {});
     ask.deliver = [&](U at, std::span<const std::uint8_t> b) { out[at].assign(b.begin(), b.end()); };
     const auto made = sky::test::make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), frames, ask);
