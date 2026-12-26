@@ -4,10 +4,12 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <string>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -554,6 +556,12 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// What test:reinhard-w4 shows of light that has only the first channel, in red: it curves the channels of sRGB, up to 1.
+float reinhard_red(float light) {
+  const float x = ir::from_light(std::array{light, 0.f, 0.f})[0];
+  return std::min(x * (1 + x / 16) / (1 + x), 1.f);
+}
+
 // Red light of 2, sent at half of a pixel that something dark covers whole, before nothing that shows: half of the look of 4.
 // The view says so beside S. A pixel with records has it in them.
 TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
@@ -569,8 +577,9 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, kept));
     runner.sent = false;
     const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
-    EXPECT_FLOAT_EQ(red(plain, 5, 12), .75f);  // 2 (1 + 2 / 16) / (1 + 2)
-    EXPECT_NEAR(red(kept, 5, 12), .5f, 1e-3f);  // half of 4 (1 + 4 / 16) / (1 + 4), by a C in halves
+    const float two = reinhard_red(2);
+    EXPECT_NEAR(red(plain, 5, 12), two, 1e-6f);
+    EXPECT_NEAR(red(kept, 5, 12), reinhard_red(4) / 2, 1e-3f);  // by a C in halves
     EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
     EXPECT_NEAR(red(plain, 5, 9), .39394f, 1e-5f);  // .75 at four places, three of them alike, under a quarter of black
   }
@@ -679,8 +688,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       if (!split) EXPECT_NEAR(full.picture[width][0], 1.f / 6, 1e-6f);
       if (std::string_view(view) == "test:reinhard-w4") {
         // One lit step at x=3, or every step for a held pose. Close each run once.
-        const float x = moving ? (split ? .5f : .25f) : 2.f;
-        const float red = x * (1 + x / 16) / (1 + x);
+        const float red = reinhard_red(moving ? (split ? .5f : .25f) : 2.f);
         EXPECT_NEAR(full.picture[10 * width + 3][0], split ? red / 2 : red, 1e-6);
         EXPECT_NEAR(full.picture[10 * width + 3][2], split ? .5f : 0.f, 1e-6);
         EXPECT_FLOAT_EQ(full.picture[width + 1][1], 0.f);
