@@ -544,7 +544,7 @@ void record(RecordContext& c) {
     Push p{address(0), address(1), address(2), address(3), address(4), address(5), address(6), handle(7), handle(8), handle(9), handle(10), handle(11), handle(12)};
     p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + 4].slot].bytes / 4);
     static const char* said = std::getenv("PLD_COARSER_SPREAD");  // the trial's
-    p.spread = said ? std::strtof(said, nullptr) : .12f;
+    p.spread = said ? std::strtof(said, nullptr) : .06f;
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     second::own(c, *e, !n.inputs.at(Copied).empty(), U(n.inputs.at(Scenes).size()), c.pipelines[1 + variant(n)]);

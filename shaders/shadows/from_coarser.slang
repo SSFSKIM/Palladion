@@ -4,7 +4,7 @@
 // Where a lamp's shares there differ by more than `spread` its edge is too narrow for them; where none answers nobody knows.
 #include "trace.slang"
 
-static const uint kCountAt = 12u, kLitAt = 15u;  // joins.slang's
+static const uint kCountAt = 12u, kLitAt = 15u, kBesideAt = 16u;  // joins.slang's
 
 struct TakePush {
     ShadowFrame* frame;
@@ -48,13 +48,11 @@ uint takenOf(uint word, int2 p, out uint asks) {
         const uint w = ((k & 1u) != (uint(p.x) & 1u) ? 3u : 1u) * ((k >> 1) != (uint(p.y) & 1u) ? 3u : 1u);
         low = min(low, one), high = max(high, one), sum += one * w, weight += w;
     }
-    if (weight == 0u) {
-        asks = 7u;
-        return ~0u;
-    }
+    if (weight == 0u || (word >> kBesideAt & 1u) != 0u) asks = 7u;
+    if (weight == 0u) return ~0u;
     const uint3 u = (sum + weight / 2u) / weight;
     const bool3 apart = float3(high - low) > gTake.spread * 1023.0;
-    asks = (apart.x ? 1u : 0u) | (apart.y ? 2u : 0u) | (apart.z ? 4u : 0u);
+    asks |= (apart.x ? 1u : 0u) | (apart.y ? 2u : 0u) | (apart.z ? 4u : 0u);
     return u.x | u.y << 10 | u.z << 20;
 }
 void listOwn(int2 p, uint k, uint asks, uint triangle) {

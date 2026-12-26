@@ -24,8 +24,9 @@ struct JoinPush {
 [[vk::push_constant]] ConstantBuffer<JoinPush> gJoin;
 
 // A word: for each of the four, three bits: 0 no surface of it, or 1 + which; in a pixel's own how many surfaces it has, over
-// 12 bits; and over 15 whether it is lit.
-static const uint kCountAt = 12u, kLitAt = 15u;
+// 12 bits; over 15 whether it is lit; and over 16 whether one that shows none of it shows what stands before its plane. There a
+// shadow narrower than a place may lie, since things that touch darken what is beside them, and no place knows of it.
+static const uint kCountAt = 12u, kLitAt = 15u, kBesideAt = 16u;
 
 // What a tile's pixels ask of the places about them, each looked up once: the first surface of 6 by 6 places.
 static const int kRing = 6;
@@ -61,14 +62,15 @@ uint joinOf(uint* chunks, Surface s, int2 p, int2 ring) {
             word |= 1u << 3u * k;
             continue;
         }
-        for (uint j = 1; j < many; ++j) {
+        bool found = false;
+        for (uint j = 1; j < many && !found; ++j) {
             const uint4 other = gJoin.coarseOthers[groupMore[i] + j - 1u];
             if (drawIn(chunks, other.w) != draw) continue;
             const Surface o = unpackSurface(other.xy, other.zw, 0u);
             if (abs(dot(pointOf(gJoin.frame->coarse, float2(q) + o.place, o.depth) - at, s.flat)) >= near || dot(o.flat, s.flat) <= .9) continue;
-            word |= (j + 1u) << 3u * k;
-            break;
+            word |= (j + 1u) << 3u * k, found = true;
         }
+        if (!found && dot(groupAt[i] - at, s.flat) > near) word |= 1u << kBesideAt;
     }
     return word;
 }
