@@ -3945,19 +3945,16 @@ TEST(HostingChoice, TwoFramesThatReadEachOthersProductsHostNeither) {
   }
 }
 
-// One verdict holds sixteen capacities, and a unit that hosts has one. A frame whose own works could report more hosts
-// nothing, whichever of them are published: a kept one's capacity counts, and so does one of a view drawn again for its
-// ids alone. At sixteen everything is hosted.
-TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
-  constexpr std::uint32_t kMost = kMaxCapacitiesPerSegment;
-  const std::string why = "the frame's unit, one segment where it hosts, could report " + std::to_string(kMost + 1) +
-                          " capacities, past the " + std::to_string(kMost) + " a verdict holds (kMaxCapacitiesPerSegment)";
+// How many capacities a frame's works could report doesn't bear on what it hosts: not where one is kept, nor with those of a
+// view drawn again for its ids alone.
+TEST(HostingChoice, AFrameHostsHoweverManyCapacitiesItsWorksCouldReport) {
+  constexpr std::uint32_t kMost = 40;
   for (const DeviceClass cls : kBoth) {
     SCOPED_TRACE(gpu::className(cls));
     Options o;
-    o.links = kMost + 1, o.links_judged = true, o.fuse = true;
+    o.links = kMost, o.links_judged = true, o.fuse = true;
     RWorld w(cls, o);
-    for (const std::uint32_t links : {kMost, kMost + 1})
+    for (const std::uint32_t links : {16u, kMost})
       for (const bool one_kept : {false, true}) {
         SCOPED_TRACE(std::to_string(links) + " links" + (one_kept ? ", one kept" : ""));
         Wishes wishes, own;
@@ -3967,28 +3964,18 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
         const Instantiated in = answered(*m, wishes), separate = answered(*s, own);
         ASSERT_TRUE(in.instance) << in.error;
         ASSERT_TRUE(separate.instance) << separate.error;
-        const bool fits = links == kMost;
         const Instance& I = *in.instance;
-        ASSERT_EQ(I.units.size(), fits ? 1 : wishes.size() + 1);
+        ASSERT_EQ(I.units.size(), 1u);
         EXPECT_EQ(I.chains.size(), 1u);
-        EXPECT_EQ(I.units.back().products.size(), fits ? wishes.size() : 0u);
-        for (const auto& [kind, wish] : wishes) EXPECT_EQ(apart_for(I, product_of(*m, kind)), fits ? "" : why) << kind;
-        if (!fits) {  // the very instance separate units give, but for what it reports
-          Instance quiet = I;
-          EXPECT_EQ(quiet.reports.size(), wishes.size());
-          quiet.reports.clear();
-          EXPECT_EQ(quiet.print(), separate.instance->print());
-          EXPECT_EQ(quiet.capacities, separate.instance->capacities);
-          EXPECT_EQ(quiet.settled, separate.instance->settled);
-          EXPECT_EQ(quiet.works.size(), separate.instance->works.size());
-        }
+        EXPECT_EQ(I.units.back().products.size(), wishes.size());
+        for (const auto& [kind, wish] : wishes) EXPECT_EQ(apart_for(I, product_of(*m, kind)), "") << kind;
         Model a, b;
         const Left left = run_through(w, *m, I, a), want = run_through(w, *s, *separate.instance, b);
         EXPECT_EQ(left.picture, want.picture);
         EXPECT_EQ(left.stored, want.stored);
         EXPECT_EQ(left.stored.size(), wishes.size());
       }
-    // Sixteen links and the views read: the frame draws a view only for its ids, which adds the views' capacity.
+    // The views read: the frame draws a view only for its ids, which adds the views' capacity.
     Options v = o;
     v.judged = true;
     RWorld x(cls, v);
@@ -3998,10 +3985,10 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
       for (std::uint32_t k = 0; k < kMost; ++k) wishes[link(k)] = kPermitted;
       const Instantiated in = answered(*m, wishes);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(in.instance->units.size(), ids ? kMost + 1 : 1u);
-      EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), ids ? why : "");
+      EXPECT_EQ(in.instance->units.size(), 1u);
+      EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), "");
     }
-    // One link fewer fits with the ids, and the works are those of the frame that keeps its links: each made once.
+    // With the ids, the works are those of the frame that keeps its links: each made once.
     const auto one = [&](Wish links) {
       const auto m = make_of(x, linked(*x.snap, kMost - 1, false, 2, true), 2, {});
       Wishes wishes{{"engine.view3d", kReadTrusted}};

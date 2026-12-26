@@ -107,6 +107,8 @@ Gpu& gpu() {
     o.onError = [](const char* m) {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
+    const std::string kept = kept_pipelines();
+    o.pipelineCache = kept.c_str();
     g.device = rhi::createDevice(backend, o);
     if (!g.device)
       throw JobError(std::string("no ") + rhi::backendName(backend) +
@@ -198,7 +200,7 @@ PackageFacts known_facts(const dl::PackageFrames& pkg) {
 }
 // What only the loop draws in the package, here.
 std::string loop_only_in(const JobRequest& q, const dl::PackageFrames& pkg) {
-  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(q.roots.cache); });
+  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(); });
 }
 
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
@@ -387,7 +389,7 @@ constexpr const char* kNoShadows = "this device traces no rays";
 #endif
 
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
-  if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
+  if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
                                                 (by_the_loop ? kNoShadows : "the present renderer drew them"));
 }
@@ -611,7 +613,7 @@ Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W
 
 // Before the present renderer draws what the loop refused: it would leave out the shadows that the loop draws here.
 void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
-  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays(q.roots.cache))
+  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays())
     throw JobError(f.casts + ", which only the frame loop draws");
 }
 

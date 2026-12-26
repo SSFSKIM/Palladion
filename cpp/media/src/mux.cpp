@@ -10,9 +10,9 @@ std::unique_ptr<ChildProcess> startMp4Muxer(const std::string& ffmpeg, const Vid
         // own guess drifts once probing ends). With nothing reordered the presentation time is the decode time
         // (setts), and the track's timescale is the rate's numerator, so every duration is exact.
         "-f", "hevc", "-r", f.rate.str(), "-i", "pipe:0",
-        "-c:v", "copy", "-bsf:v", "setts=pts=DTS," + hevcMetadataFilter(videoTags(f.output)),
+        "-c:v", "copy", "-bsf:v", "setts=pts=DTS," + hevcMetadataFilter(videoTags(f)),
         "-video_track_timescale", std::to_string(f.rate.num), "-tag:v", "hvc1"};
-    for (const std::string& a : ffmpegTagArgs(videoTags(f.output))) args.push_back(a);
+    for (const std::string& a : ffmpegTagArgs(videoTags(f))) args.push_back(a);
     for (const char* a : {"-movflags", "+faststart", "-f", "mp4"}) args.push_back(a);
     args.push_back(output);
     return ChildProcess::start(ffmpeg, args, error);

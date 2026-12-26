@@ -9249,8 +9249,25 @@ class Node(object):
             return obj
         return None
 
+    # Whether the node and all below it are worked out once for each frame of the film, at the frame's opening: a domain
+    # too, whose time over a whole frame, wherever the shutter opens, is the time around it at the start of the film's
+    # frame, and then its `own_time` of that. So it counts the film's frames, where `shown_frame` counts those of the time
+    # around the node, which begin at other moments in a layer that is late or slow; and unlike that it leaves a
+    # `shown_frame` further out in force: in a drawing on twos it is on twos. What a frame's still shows is as if it were
+    # not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
+    # once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
+    # one number in a frame, while what moves it goes on.
+    # It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+    # what is around it can move within a frame, and is PACKAGE_INVALID.
+    # Node
+    def AtOpening(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(46))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def NodeStart(builder):
-    builder.StartObject(21)
+    builder.StartObject(22)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -9323,6 +9340,9 @@ def NodeAddShownFrame(builder, shownFrame):
 
 def NodeAddOwnTime(builder, ownTime):
     builder.PrependUOffsetTRelativeSlot(20, flatbuffers.number_types.UOffsetTFlags.py_type(ownTime), 0)
+
+def NodeAddAtOpening(builder, atOpening):
+    builder.PrependBoolSlot(21, atOpening, 0)
 
 def NodeEnd(builder):
     return builder.EndObject()

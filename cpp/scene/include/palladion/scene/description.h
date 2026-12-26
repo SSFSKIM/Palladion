@@ -892,6 +892,8 @@ struct FrameDescription {
   bool overlay_above = false;
   /// sections_digest over the above.
   Hash digest;
+  /// Known of the overlay: no draw of it reads a kept picture (PictureUse::kept). In no hash; false: look at the draws.
+  bool keeps_none = false;
   /// What the producer pins beyond the sections (the opened scene).
   std::vector<std::shared_ptr<const void>> pins;
   /// The curves it draws unresolved, a node once, at the step where it is farthest off

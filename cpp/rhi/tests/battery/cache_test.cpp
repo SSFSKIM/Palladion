@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -140,7 +141,7 @@ Round render(const std::string& cacheDir, uint32_t threads, bool extra) {
     d->destroy(bl);
     d->destroy(basics);
     d->destroy(bias);
-    return out;  // the device writes the cache as it is destroyed
+    return out;  // on Metal the device writes the cache as it is destroyed
 }
 
 class PipelineCache : public Case {};
@@ -155,6 +156,34 @@ TEST_F(PipelineCache, PipelinesComeFromTheCacheAndFromWorkerThreadsWithTheSameFr
     const Round mixed = render(dir, 2, true);  // finds four, compiles a fifth
     const Round full = render(dir, 0, true);   // finds all five: the cache kept what it found
     const Round none = render("", 3, false);   // no cache
+    // Vulkan keeps each in a file of its own, so that no other device's go when one writes. Of two that are damaged neither
+    // reaches the driver: they are compiled, without an error, and are there again for the next.
+    std::vector<std::filesystem::path> files;
+    Round hurt, healed;
+    if (dev().caps().backend == Backend::Vulkan) {
+        for (const auto& e : std::filesystem::recursive_directory_iterator(dir))
+            if (e.is_regular_file()) files.push_back(e.path());
+        ASSERT_EQ(files.size(), 5u);
+        std::filesystem::resize_file(files[0], std::filesystem::file_size(files[0]) / 2);
+        {
+            std::fstream f(files[1], std::ios::binary | std::ios::in | std::ios::out);
+            const auto at = std::streamoff(std::filesystem::file_size(files[1]) / 2);
+            f.seekg(at);
+            const char c = char(f.get());
+            f.seekp(at);
+            f.put(char(c ^ 1));
+        }
+        hurt = render(dir, 0, true);
+        healed = render(dir, 0, true);
+        for (const Round* r : {&hurt, &healed}) {
+            ASSERT_TRUE(r->ok);
+            EXPECT_EQ(r->gradient, cold.gradient);
+            EXPECT_EQ(r->quads, cold.quads);
+        }
+        EXPECT_EQ(hurt.stats.hits, 3u);
+        EXPECT_EQ(hurt.stats.misses, 2u);
+        EXPECT_EQ(healed.stats.hits, 5u);
+    }
     std::filesystem::remove_all(dir);
     for (const Round* r : {&cold, &warm, &mixed, &full, &none}) ASSERT_TRUE(r->ok) << "a round failed";
     for (const Round* r : {&warm, &mixed, &full, &none}) {
