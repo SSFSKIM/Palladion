@@ -25,15 +25,23 @@ void keepGap(uint edge, float3 gap) {
     w[0] = with.x, w[4] = with.y, w[8] = with.z, w[12] = with.w;
 }
 
-// A pixel whose samples differ at all has a record of them.
-groupshared uint groupApart[2];
+// A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
+// in a tile, and near each other: the group's threads share out what they ask, so many at a time.
+static const uint kRound = 64u;
+groupshared uint groupApart[2], groupAsked;
+groupshared uint groupAsks[kRound];  // the pixel's thread, and which of its places: 4 for the pixel as one
+struct Shown { float3 picture, lab; };
+groupshared Shown groupShown[kRound];
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane < 2u) groupApart[lane] = 0u;
+    if (lane == 0u) groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(t.xy);
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
+    uint asks = 0u, mine = 0u;
+    bool apart = false, lit = false;
     if (edge != 0u) {
         float4 ow[2] = {float4(1e9), float4(0.0)}, light[2] = {float4(1e9), float4(0.0)};
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -42,22 +50,37 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         }
         // Two triangles of one surface mostly show nearly the same light, and that shows without the look: a colour that
         // changes by a share of itself changes by about half of that here.
-        const bool apart = differ(ow, light, g.frame->apart / 200.0), sent = any(light[1] > 0.0) && differ(ow, light, 1.0 / 256.0);
-        float3 lo = 1e9, hi = -1e9, gap = 0.0;
-        // The four places, and the pixel as one light, by one copy of the look.
-        [loop] for (uint s = 0; s < (sent ? 5u : apart ? 4u : 0u); ++s) {
-            const float3 picture = placePicture(s < 4u ? partsOfWords(recordWords(edge, s)) : partsOfPixel(g.ow.Load(int3(p, 0)), g.s.Load(int3(p, 0))), 1.0);
-            if (s == 4u) {
-                gap -= picture;
+        lit = any(light[1] > 0.0), apart = differ(ow, light, g.frame->apart / 200.0);
+        asks = lit && differ(ow, light, 1.0 / 256.0) ? 5u : apart ? 4u : 0u;
+        if (asks != 0u) InterlockedAdd(groupAsked, asks, mine);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint asked = groupAsked;
+    float3 lo = 1e9, hi = -1e9, gap = 0.0;
+    [loop] for (uint round = 0u; round < asked; round += kRound) {
+        // Which of the pixel's are in this round.
+        const uint from = round > mine ? round - mine : 0u, to = min(asks, round + kRound > mine ? round + kRound - mine : 0u);
+        for (uint k = from; k < to; ++k) groupAsks[mine + k - round] = k << 8u | lane;
+        GroupMemoryBarrierWithGroupSync();
+        if (round + lane < asked) {
+            const uint ask = groupAsks[lane], place = ask >> 8u;
+            const int3 q = int3(int2(8u * gid.xy + uint2(ask & 7u, ask >> 3u & 7u)), 0);
+            const float3 picture = placePicture(place < 4u ? partsOfWords(recordWords(g.edge.Load(q), place)) : partsOfPixel(g.ow.Load(q), g.s.Load(q)), 1.0);
+            groupShown[lane] = { picture, shownLab(picture) };
+        }
+        GroupMemoryBarrierWithGroupSync();
+        for (uint k = from; k < to; ++k) {
+            const Shown its = groupShown[mine + k - round];
+            if (k == 4u) {
+                gap -= its.picture;
                 break;
             }
-            gap += 0.25 * picture;
-            const float3 lab = shownLab(picture);
-            lo = min(lo, lab), hi = max(hi, lab);
+            gap += 0.25 * its.picture, lo = min(lo, its.lab), hi = max(hi, its.lab);
         }
-        if (distance(lo, hi) > g.frame->apart && apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
-        if (any(light[1] > 0.0)) keepGap(edge, gap);
+        GroupMemoryBarrierWithGroupSync();
     }
+    if (apart && distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+    if (lit) keepGap(edge, gap);
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = tilesOf();
     if (lane == 0u && all(gid.xy < tiles)) g.tiles[gid.y * tiles.x + gid.x] = uint2(groupApart[0], groupApart[1]);

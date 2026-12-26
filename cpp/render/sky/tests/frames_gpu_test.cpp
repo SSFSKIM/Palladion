@@ -258,7 +258,7 @@ TEST(SkyFrames, ASkyThatNothingDarkensIsThereBesideAPanelToo) {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
     const FramesMade made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, {320, 180, 1, "", 0, 0, false,
-                                        [&](std::uint32_t, std::span<const std::uint8_t> b) { pictures[panel].assign(b.begin(), b.end()); }});
+                                        [&](std::uint32_t, std::span<const std::uint8_t> b) { pictures[panel].assign(b.begin(), b.end()); }, 0.f});
     ASSERT_EQ(made.failure, "");
     EXPECT_EQ(made.key_lights, 0u);
     EXPECT_TRUE(tk::noErrors(*dev));
