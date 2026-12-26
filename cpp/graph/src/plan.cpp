@@ -247,9 +247,11 @@ std::string unread_input(const Fragment& f, std::span<const NodeShape> shapes, s
 /// element is element r in repetition r, as it is bound (element 0 of a list of one), and elements with one producer are
 /// one product (InputShape::first_same). How many bands or tiles there are is the frame's, so on those axes every
 /// element counts. An accumulator writes in the first repetition and reads in each later one. A use of every component
-/// reads both and names neither: a form written for another layout reads its input so.
+/// reads both and names neither: a form written for another layout reads its input so. A copy hands the bytes on,
+/// defined or not, and can name no third slot.
 std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> shapes,
                            std::span<const NodeKind* const> kinds, const RegistrySnapshot& reg) {
+  if (pt.kind == gpu::PassKind::Copy) return {};
   const auto reads = [](const UseTemplate& u, std::uint32_t rep) {
     return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
            (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);

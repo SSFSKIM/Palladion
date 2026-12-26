@@ -102,8 +102,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
               {"shadows.clouds.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Head), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
   if (Many && before)
     f.passes.insert(f.passes.begin() + 1, {"shadows.clouds.tables", gpu::PassKind::Copy, 0, Axis::None,
-                                           {{SlotRef::input(Arrives, 0, view3d::ManyTables), Read, copy}, {SlotRef::output(Port::Main, view3d::ManyTables), Write, copy},
-                                            {SlotRef::input(Arrives, 0, kLight), Read, copy}}, {}, {}});  // the last says where the tables lie
+                                           {{SlotRef::input(Arrives, 0, view3d::ManyTables), Read, copy}, {SlotRef::output(Port::Main, view3d::ManyTables), Write, copy}}, {}, {}});
   f.judged = {{"shadows.clouds", {Report}}};
   f.capacities = {"rest"};
   if (Many) f.capacities.push_back("alone");
