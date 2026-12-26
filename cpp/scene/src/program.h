@@ -2,6 +2,7 @@
 // what varies. Reaches the evaluator's prepared state through scene_impl.h (the plan's D1), on
 // N1's private include path; no public header of cpp/scene/include/ includes this file.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -610,6 +611,8 @@ struct OpenedScene::Impl {
   /// the mean over all directions (Writer::small_lamps).
   std::vector<float> shining;
   std::vector<char> shining_parts;  // whether a part of parts3 holds one: how it is drawn is then the camera's too, and no frame shares it
+  /// Whether the evaluator's snapshots say what frames of this scene show: none knows of the balls that stand for small solids that shine.
+  bool has_snapshots() const { return e->has_snapshots() && std::ranges::none_of(shining_parts, [](char x) { return x != 0; }); }
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.
