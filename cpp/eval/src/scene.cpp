@@ -966,7 +966,7 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     for (std::uint32_t j = 0; j < count; ++j) {
       NodePrep& s = e_.nodes[j];
       if (!in[j] || s.kind != S::NodeKind::Surface) continue;
-      if (p.copied >= 0 && (s.copied != p.copied || s.child != p.child)) {
+      if (p.copied >= 0 && (s.copied != p.copied || (p.child != kNone && s.child != p.child))) {
         if (on && on->only()) refuse(i, " lies below what is copied, and is to lie on " + node_name(j) + ", which is not part of the same copy: marks by the rows of a table are not drawn yet");
         continue;
       }
@@ -986,9 +986,6 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
         s.overlaid = e_.overlaid = true;
       }
     }
-    if (e_.rows && p.copied >= 0)
-      for (const P id : {P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity, P::Coat, P::CoatRoughness})
-        if (e_.rows->own(i, id) != kNone) refuse(i, " takes its " + std::string(property_info(id)->name) + " from the row it is copied for, which is not drawn yet");
     if (!any && on && on->only()) refuse(i, " lies on nothing that is a surface, and only surfaces take a mark yet");
     e_.marks.push_back(mark);
   }
@@ -1212,7 +1209,7 @@ bool Preparer::node(std::uint32_t i) {
   if (p.parent >= 0) {
     const NodePrep& up = e_.nodes[std::size_t(p.parent)];
     p.copied = up.copies ? p.parent : up.copied;
-    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
+    p.child = !up.copies ? up.child : is_definition(p.kind) || p.kind == S::NodeKind::Tracker || p.kind == S::NodeKind::SurfaceMark || n.part() != S::Part::Content ? kNone : copied_children_[std::uint32_t(p.parent)]++;
   }
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;

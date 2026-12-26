@@ -1132,7 +1132,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       else if (path->source_type() == schema::PathSource::LatticeLines)
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on LatticeLines, whose lines have a colour alone");
     }
-    if (n.blend() == schema::BlendMode::Normal) continue;
+    if (n.blend() == schema::BlendMode::Normal || kind(i) == schema::NodeKind::SurfaceMark) continue;  // (check_marks)
     const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and draws nothing in 2D");

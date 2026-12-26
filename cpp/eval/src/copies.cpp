@@ -124,12 +124,12 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     if (up >= 0 && up < std::int32_t(i)) {
       const bool copies = nodes->Get(std::uint32_t(up))->kind_as_Copies() != nullptr;
       over[i] = copies ? up : over[std::size_t(up)];
-      if (copies && n.part() == S::Part::Content && !is_definition(n.kind_type()) && n.kind_type() != S::NodeKind::Tracker) ++children[std::size_t(up)];
+      if (copies && n.part() == S::Part::Content && !is_definition(n.kind_type()) && n.kind_type() != S::NodeKind::Tracker && n.kind_type() != S::NodeKind::SurfaceMark) ++children[std::size_t(up)];
     }
     any = any || n.kind_as_Copies();
     if (over[i] >= 0) {
       const S::NodeKind k = n.kind_type();
-      if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
+      if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::SurfaceMark && k != S::NodeKind::Tracker && !is_definition(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only 3D surfaces and groups of them can be copied yet");
       if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())

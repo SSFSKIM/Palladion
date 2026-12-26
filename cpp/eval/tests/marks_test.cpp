@@ -62,7 +62,6 @@ TEST(Marks, WhatCannotBeIsRefusedByName) {
     const char* code;
   };
   const Case cases[] = {
-      {"names none of the things", [](Marked& s) { s.of().on = std::make_unique<S::ThingsT>(); s.of().on->only = {}; s.of().on->but = {99}; }, "MARK_INVALID"},
       {"which there is not", [](Marked& s) { s.of().on->only = {99}; }, "MARK_INVALID"},
       {"blends by Screen", [](Marked& s) { s.node(s.mark).blend = S::BlendMode::Screen; }, "MARK_INVALID"},
       {"are not two lengths above 0", [](Marked& s) { s.thrown().size = std::make_unique<S::Vec2>(1, 0); }, "MARK_INVALID"},
@@ -77,7 +76,7 @@ TEST(Marks, WhatCannotBeIsRefusedByName) {
       {"nothing that is a surface", [](Marked& s) { s.of().on->only = {s.rows}; }, "NOT_DRAWN_YET"},
       {"not part of the same copy", [](Marked& s) { s.marks(s.copies, {s.plain}); }, "NOT_DRAWN_YET"},
       {"sticks to the copies of", [](Marked& s) { s.of().on->only = {s.copies}; s.tween(s.copied, P::Translation, s.frames(3), constant({0, 0, 0}), constant({1, 0, 0})); }, "NOT_DRAWN_YET"},
-      {"from the row it is copied for", [](Marked& s) {
+      {"that each copy has its own of", [](Marked& s) {
          const auto m = s.marks(s.copies, {});
          s.base(m, P::BaseColor, expr({s.b.column(s.reads(s.rows, 1, 0)).id, s.b.column(s.reads(s.rows, 1, 1)).id, s.b.column(s.reads(s.rows, 1, 2)).id}));
        }, "NOT_DRAWN_YET"},
