@@ -91,7 +91,7 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
                              "conditioning": [{"role": "view_front", "source": picture}]}, approve="on-delivery")
     if kind != "thing":
         rigged = "person" if kind == "person" or body == "upright" else "animal"
-        mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged},
+        mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},
                                  "conditioning": [{"role": "mesh", "source": mesh}]}, approve="on-delivery")
     from palladion_materializer.formats.recipes import DEFAULT
 
