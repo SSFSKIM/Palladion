@@ -188,10 +188,14 @@ class GraphBuilder {
               std::int32_t frame = 0, std::uint32_t context = 0);
   /// Adds what the picture of `g` reads, and the picture itself, as nodes of `context`, and gives the picture back for any
   /// port that reads whole pictures (or, in the reader's own context, any that reads its type). `g` is a graph of this
-  /// builder's registry; its roots, and the outputs under them, are left out. One that holds a node of another frame or
-  /// context is refused when this graph is built: equal nodes are merged in it, and their places, frames and contexts are
-  /// lost.
+  /// builder's registry; its roots, and the outputs under them, are left out. What it reads of other frames comes along, at
+  /// the same offsets: a node that stands in `g` for equal ones of several frames is added at each, where it is read. One
+  /// that holds a node of another context is refused when this graph is built.
   NodeRef graft(const Graph& g, std::uint32_t context = 0);
+  /// The same of one node of `g`, the one of its own frame at `place`, as a node of `frame` here: for a port that reads
+  /// other frames, whose graphs those are. `params`: in place of its own. None: `g` has none there.
+  std::optional<NodeRef> graft(const Graph& g, const std::string& place, std::int32_t frame, std::uint32_t context = 0,
+                               std::optional<Params> params = {});
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -205,9 +209,10 @@ class GraphBuilder {
     std::int32_t frame = 0;
     std::uint32_t context = 0;
   };
+  NodeRef graft(const Graph& g, std::uint32_t node, const std::string& place, std::int32_t frame, std::uint32_t context, std::optional<Params> params);
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
-  bool grafted_others_ = false;  // a graph given to graft held a node of another frame or context
+  bool grafted_others_ = false;  // a graph given to graft held a node of another context
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

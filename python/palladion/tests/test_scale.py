@@ -201,6 +201,69 @@ def test_a_step_reads_the_colour_of_its_frame(tmp_path, pld_ir_exe) -> None:
     assert np.allclose(ev.prop("d", "fill_color", 5), mixed(PALETTES["inferno"], .5), atol=1e-6)
 
 
+@pytest.mark.parametrize("at, ends, log", [
+    ([0, 5], (0, 25), False), ([0, 3, 7], (0, 11), False), ([0, .1, .3, .7], (0, 1), False), ([0, 100000, 700000], (0, 1e6), False),
+    ([1, 10, 100], (1, 1000), True), ([-100, -3, -1.7], (-100, -1), True), ([0, 5, 12], (25, 0), False)])
+def test_the_value_a_colour_is_put_at_has_it_whoever_asks(at, ends, log, tmp_path, pld_ir_exe) -> None:
+    inks = [P.ManimColor(c) for c in ("#e62020", "#20c040", "#3050f0", "#f0d040")]
+    scale = P.ColorScale(dict(zip(at, inks)), ends, held=True, log=log)
+    x = P.ValueTracker(0)
+    scene = P.Scene(fps=10)
+    asked = {}
+    for k, v in enumerate(at):
+        before = float(np.nextafter(np.float32(v), np.float32(-1e30)))  # each colour holds from its value up to the next
+        asked[f"at{k}"], asked[f"before{k}"] = (v, inks[k]), (before, inks[max(k - 1, 0)])
+    rows = P.Rows(v=np.array([v for v, _ in asked.values()]))
+    for k, (name, (v, _)) in enumerate(asked.items()):
+        scene.add(P.Dot(key=name, color=scale(v)), P.Dot(key=f"row {name}", color=scale(rows[k].v)), P.Dot(key=f"live {name}", color=scale(v + 0 * x.value)))
+    scene.wait(.1)
+    ev = built(scene, tmp_path, pld_ir_exe)
+    for name, (v, want) in asked.items():
+        assert np.allclose(tuple(scale.node.at(v, *scale.base))[:3], tuple(want), atol=1e-6), (name, v)
+        for key in (name, f"row {name}", f"live {name}"):
+            assert np.allclose(ev.prop(key, "fill_color", 0), tuple(want), atol=1e-6), (key, v)
+
+
+def test_a_hole_in_the_data_has_the_colour_of_what_is_missing(tmp_path, pld_ir_exe) -> None:
+    heat, bare = P.ColorScale("inferno", (0, 4), missing=P.PINK), P.ColorScale("inferno", (0, 4))
+    corners = [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]
+    whole = P.Mesh(*corners, color_by=[1, np.nan, 3], palette=heat)
+    assert np.isnan(whole.node.values).tolist() == [False, True, False] == np.isnan(P.Mesh(*corners, color_by=[1, None, 3], palette=heat).node.values).tolist()
+    for palette in (bare, "inferno", None):
+        with refused("vertex 1 has no number.*missing=P.GRAY", "SURFACE_COLOR_INVALID"):
+            P.Mesh(*corners, color_by=[1, np.nan, 3], palette=palette)
+    with refused("not finite", "MESH_INVALID|INVALID"):
+        P.Mesh(*corners, color_by=[1, np.inf, 3], palette=heat)
+    rows = P.Rows(place=[(k, 0, 0) for k in range(3)], depth=[1, np.nan, 3], wind=np.array([[1, 2], [np.nan, 3], [4, 5.]]), tint=lambda r: heat(r.depth))
+    scene = P.Scene(fps=10)
+    scene.add(whole, P.Copies(lambda r: P.Sphere(color=heat(r.depth)), rows), *(P.Dot(key=f"{k}", color=heat(rows[k].depth)) for k in range(3)),
+              P.Dot(key="tint", color=rows[1].tint), *(P.Dot(key=f"wind{k}", color=heat(rows[1].wind[k])) for k in range(2)))
+    scene.wait(.1)
+    ev = built(scene, tmp_path, pld_ir_exe)
+    for key, want in (("0", mixed(PALETTES["inferno"], 1 / 4)), ("1", P.PINK), ("2", mixed(PALETTES["inferno"], 3 / 4)), ("tint", P.PINK), ("wind0", P.PINK),
+                      ("wind1", mixed(PALETTES["inferno"], 3 / 4))):
+        assert np.allclose(ev.prop(key, "fill_color", 0), tuple(want), atol=1e-6), key
+    assert rows.columns() == ["place", "tint", "depth", "wind"] or set(rows.columns()) == {"place", "tint", "depth", "wind"}
+    with refused("some of whose rows have no value.*missing=P.GRAY"):
+        P.Copies(lambda r: P.Sphere(color=bare(r.depth)), rows)
+    for name, a, says in (("size", [1, np.nan], "needs its size"), ("place", [(0, 0, 0), (0, np.nan, 0)], "needs its place"), ("depth", [1, np.inf], "row 1 has inf")):
+        with refused(says, "TABLE_INVALID"):
+            P.Rows(**{name: a})
+    with refused("there=np.isfinite", "TABLE_INVALID"):
+        P.Rows.from_samples(10, dict(depth=[[1, 2], [3, np.nan]]))
+
+
+def test_a_value_too_large_to_be_one_is_none(tmp_path, pld_ir_exe) -> None:
+    heat = P.ColorScale("inferno", (0, 4), missing=P.PINK)
+    x = P.ValueTracker(2)
+    scene = P.Scene(fps=10)
+    scene.add(P.Dot(key="large", color=heat(x.value * 1e30)), P.Dot(key="endless", color=heat(x.value / 0.0)), P.Dot(key="beyond", color=heat(x.value * 1e20)))
+    scene.wait(.1)
+    ev = built(scene, tmp_path, pld_ir_exe)
+    assert np.allclose([ev.prop(k, "fill_color", 0) for k in ("large", "endless")], tuple(P.PINK), atol=1e-6)
+    assert np.allclose(ev.prop("beyond", "fill_color", 0), mixed(PALETTES["inferno"], 1), atol=1e-6)
+
+
 def test_what_is_not_a_scale_is_refused_where_it_is_written() -> None:
     heat, kind = P.ColorScale("inferno", (0, 40)), P.ColorScale({"ill": P.RED, "well": P.BLUE})
     x = P.ValueTracker(2)
@@ -214,6 +277,8 @@ def test_what_is_not_a_scale_is_refused_where_it_is_written() -> None:
         ("finite", lambda: P.ColorScale("inferno", (0, math.inf))),
         ("held=8", lambda: P.ColorScale("inferno", held=True)),
         ("held=True", lambda: P.ColorScale({0: P.RED, 1: P.BLUE}, held=3)),
+        ("1 or more", lambda: P.ColorScale("inferno", held=0)),
+        ("1 or more", lambda: P.ColorScale("inferno", held=-2)),
         ("widen the range", lambda: P.ColorScale({0: P.RED, 9: P.BLUE}, (0, 5))),
         ("between two numbers", lambda: P.ColorScale({0: P.RED, 9: P.BLUE}, (0, x.value))),
         ("has no range|have no range", lambda: P.ColorScale({"a": P.RED}, (0, 5))),

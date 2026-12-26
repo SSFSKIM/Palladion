@@ -1,6 +1,6 @@
 # A shader that draws in space
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled, not built.** `C12-package-shaders` builds it after the field's leaf and the material that answers light with colours of its own; `C12-densities` lays it among the air's layers. The words are `C3-Manim-Advisor`'s (below).
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on findings by `science-animation`; read the same day by `C12-package-shaders`, `C12-densities`, `C4-frame-output`, `C9`, `Palladion-advisor` and `science-animation`, whose changes are in it. Status: **settled; step 1 is built** on `c12/n6-space` by `C12-package-shaders` (the plan's M10), over `C12-densities`' form for bodies. Not built yet: `moments`, `shades`, one walk for a blurred frame, the lens' disc in `Ray`, what comes through by colour, mirrors. The words are `C3-Manim-Advisor`'s (below).
 
 ## What it is for
 
@@ -38,9 +38,9 @@ public interface IAlongRay { associatedtype Params; static Along eval(Params p, 
 - **The ray is any ray.** The pixel's is the commonest. A mirror's, a shadow's and the exact renderer's ask the same function, so nothing in it speaks of a pixel's place or of the frame.
 - **What a pixel covers is given, and may be nothing.** Detail finer than the width has to fade, as in every shader. At width 0 the function gives the line's own value: the exact picture is the mean of many such lines. So nothing divides by the width or marches until a step is below it.
 - **Two pieces give what the whole gives,** as a limit: `eval(a, c)` is `eval(a, b)` laid over `eval(b, c)`, and halving the pieces of a march converges. The engine cuts where a pane or a solid stands, and the exact renderer finds a march's error so.
-- **Chance:** `seed` is the shader's own and the same for every ray, as everywhere, or a pattern made from it would differ from ray to ray. Where a march puts its first step is the helper's, which counts its steps from the ray's start and not from `near`. It is even over a step and differs from frame to frame; the mean over it is the value, and it is averaged as light, before the look.
+- **Chance:** `seed` is the shader's own and the same for every ray, as everywhere, or a pattern made from it would differ from ray to ray. Where a march puts its first step is the helper's, which counts its steps from the ray's start and not from `near`. It is even over a step and differs between the few pixels of a small square; it is the same in every frame, so nothing flickers. The mean over it is the value.
 - **Where along the ray its light lies is the engine's to find** and no answer of the author's (`C12-densities`, 2026-12-25; a distance `at` stood here first). The engine calls the function in pieces, or the marching helper reports as it goes, so a march is written once and nobody writes a second form of it.
-- **Its light is scene light,** in the unit of `Material.emitting`: exposed, developed by the look, in bloom and lens as light. In the picture's parts it counts as a density does: `light` in `S`, `through` in `W`, its cover in `C`. With `shown` its colours are shown as written, as a card's are, and go to `O`.
+- **Its light is scene light,** in the unit of `Material.emitting`: exposed, developed by the look, in bloom and lens as light. In the picture's parts it counts as a density does: `light` in `S`, `through` in `W`, its cover in `C`. With `unlit` its colours are shown as written, as a card's are, and go to `O`.
 - **Colour that passes** is kept by channel (root `I4`). One `W` for all three, by luminance, is good where they are close: by numbers over a white page, 0.1 code of 255 off in the mean for smoke whose three thicknesses are 10% apart and 4 at worst; for a strongly coloured glass up to 27. So the first form keeps one, and three come in step 2.
 - **What stands behind isn't bent.** Light round a black hole is drawn by a function that lets nothing through and reads a picture of the stars in the bent direction.
 - **Its values** are a shader's: animated, with pictures, a [sampled field](2026-12-24-sampled-field.md), and textures made by other shaders at a size that the author states and not the frame's.
@@ -48,18 +48,14 @@ public interface IAlongRay { associatedtype Params; static Along eval(Params p, 
 ## The record
 
 ```
-// ShaderPoint: AlongRay
-/// Something in space that a shader draws. Its place, turn and size are the node's, Opacity thins it.
-table ShaderBody {
-  shader:uint (id: 0);         // a Shader node of point AlongRay
-  low:Vec3 (id: 1);            // the box in its own space outside which it is nothing; both absent: everywhere
-  high:Vec3 (id: 2);
-  shown:bool = false (id: 3);  // its colours are shown and no light. (2026-12-25: rather the node's own domain, with the share from lit to shown of root I4, as every other thing; settle it as this is built)
-  shades:bool = false (id: 4); // `through` dims the lamps' light that passes it. Refused by name until step 2
-  moments:ubyte = 1 (id: 5);   // how often it is asked within the shutter
-  detail:float = 1 (id: 6);    // the share of the frame's size that it is drawn at
-}
+// DensityKind: Shader = 6; ShaderPoint: AlongRay = 6. Fields of the Density leaf that a Shader reads:
+shader:uint = 4294967295 (id: 4);  // the Shader node, an AlongRay
+low:Vec3 (id: 5);                  // the box in the node's own space outside which it is nothing, both or neither; neither: everywhere
+high:Vec3 (id: 6);
+detail:double = 1 (id: 7);         // over how much of the picture's side a line of sight is asked for each pixel: 1, .5 or .25
 ```
+
+**It is a `Density` and no kind of node of its own** (settled in building; a table `ShaderBody` stood here). A density already had what the thing needs: a place, a fade and a strength, its order among other air, and a domain, which says whether its colours are light or shown and so stands for the page's `shown`. Still to come, each a field added when it is built: `moments`, how often it is asked within the shutter, and `shades`, whether it dims the lamps' light that passes it.
 
 - **The box keeps it cheap:** the engine asks only the tiles it touches. One without a box is asked at every pixel.
 - **One moment is the default,** at the middle of the shutter, smeared along the way that its node and the camera give it at the distance of its light, as every other layer is. That is right for what moves as one, and for what changes slowly within itself: in the explosion nobody could see the blur, which doubled the cost. Something that a *value* moves fast (a disc whose place is a number of the shader) stays sharp so, and its author moves the node or asks for `moments=8`. The engine can't know how fast something inside an author's function moves. It could look, at the opening and the close on a coarse grid, and choose by tile; that is worth trying once there are films to try it on.
@@ -76,7 +72,7 @@ air = P.ShaderVolume("air.slang")                                     # no size:
 waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, detail=.5, casts_shadows=True)
 ```
 
-An ordinary object of the scene: moved, turned, scaled, grouped, copied, faded. `unlit` is the record's `shown`, as on a surface, and `casts_shadows` its `shades`. The solid by formula will be `P.ShaderSolid`.
+An ordinary object of the scene: moved, turned, scaled, grouped, copied, faded. `unlit` is the domain DisplayReferred, as on a surface, and `casts_shadows` its `shades`. The solid by formula will be `P.ShaderSolid`.
 
 ## In steps
 

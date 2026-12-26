@@ -142,7 +142,8 @@ struct Walker {
 
   /// The nearest whole number modulo 2^32; of what is no number, or endless, 0.
   V whole_bits(V x) {
-    const V n = T.call(ExprOp::Floor, T.bin(Bin::FAdd, T.sel(endless(x), zero(), x), T.flit(0.5f)));
+    const V some = T.sel(endless(x), zero(), x), under = T.call(ExprOp::Floor, some);
+    const V n = T.bin(Bin::FAdd, under, T.sel(T.bin(Bin::FLe, T.flit(0.5f), T.bin(Bin::FSub, some, under)), T.flit(1.0f), zero()));
     const V size = T.un(Un::FAbs, n), over = T.call(ExprOp::Floor, T.bin(Bin::FMul, size, T.flit(0x1p-32f)));
     const V bits = T.un(Un::FToU, T.bin(Bin::FSub, size, T.bin(Bin::FMul, over, T.flit(0x1p32f))));
     return T.sel(T.bin(Bin::FLt, n, zero()), T.bin(Bin::IMul, bits, T.ulit(0xFFFFFFFFu)), bits);

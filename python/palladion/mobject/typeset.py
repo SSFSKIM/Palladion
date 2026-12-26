@@ -42,7 +42,7 @@ from palladion.ir import schema_fb as fb
 
 from .frame import add, authored, frame_of, mapped_vector, matmul3
 from .membership import scene_linear
-from .handle import Mobject, _guard_edit, is_view
+from .handle import Mobject, _guard_edit, is_view, settling
 from .slots import in_slot
 from .stepping import guard_score
 from .values import is_expr
@@ -76,6 +76,15 @@ def node_request(node, kind: str) -> TypesetRequest:
         return TypesetRequest("tex", node.source, engine, st.font_family, st.weight, st.italic, node.environment,
                               tuple(node.markers))
     return TypesetRequest(kind, node.source, engine, st.font_family, st.weight, st.italic)
+
+
+def asks_still(node, kind: str, request: TypesetRequest) -> bool:
+    """Whether `node_request(node, kind)` is `request`, without making another."""
+    st, para = node.style, kind == "math" and getattr(node, "mode", fb.EquationMode.Math) == fb.EquationMode.TexParagraph
+    return (request.source == node.source and request.kind == ("tex" if para else kind)
+            and (request.engine == "tex") == (getattr(node, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex)
+            and request.font_family == st.font_family and request.weight == st.weight and request.italic == st.italic
+            and (not para or request.environment == node.environment and request.markers == tuple(node.markers)))
 
 
 class MeasureProvider:
@@ -253,16 +262,13 @@ def _grid_measurements(rows):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
-def _same(a, b) -> bool:
-    """Whether two measurement inputs are equal; one that does not compare (an expression)
-    is not."""
-    try:
-        return bool(a == b)
-    except Exception:
-        return False
+_OWN = object()
 
 
-def refuse_turned(handle, M: np.ndarray, what: str) -> None:
+_UPRIGHT = [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]
+
+
+def refuse_turned(handle, M: np.ndarray, what: str, above=_OWN) -> None:
     """Refuses a read of the extent of ink given as an upright box, mapped by `M` in
     `handle`'s frame (a typeset's whole ink, or one glyph's). Manim reduces the glyphs'
     outline points; the provider gives the upright ink box. Its corners give the
@@ -271,8 +277,8 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     after any other turn, where a corner sticks out past every glyph: such a read is
     refused, not answered with the corners. `what` names the thing in the message (a
     typeset: its class and source), or makes that name when called: only a refusal
-    formats it."""
-    A = scene_linear(handle)
+    formats it. `above` is the handle's `scene_linear`, where the caller has it."""
+    A = scene_linear(handle) if above is _OWN else above
     C = np.asarray(M if A is None else matmul3(A, M))[:, :2]
     if C.dtype == object:
         if not any(all(is_expr(v) or v != 0 for v in row) for row in C):
@@ -284,6 +290,8 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
             "(`about_point=...`), or read it where it is needed as the scene plays, by `.live` (`x.live.get_center()`)")
     if C.dtype == float:  # numbers: read one by one, which for six of them is quicker
         rows = C.tolist()
+        if rows == _UPRIGHT:
+            return
         tol = 1e-12 * max([abs(v) for row in rows for v in row])
         if not any([abs(x) > tol and abs(y) > tol for x, y in rows]):
             return
@@ -387,8 +395,10 @@ class Typeset(VectorFamily, Mobject):
         made = self.__dict__.get("_ink_for")
         if made is None or made[0] != box:
             return True
+        request, em = made[1]
         try:
-            inputs = (self._request(), self.node.style.font_size)
+            same = (asks_still(self.node, self._KIND, request) if type(self)._request is Typeset._request
+                    else self._request() == request) and em == self.node.style.font_size
         except Exception:
             return False  # measured again, which reports it
         provider = current_measure_provider()
@@ -397,7 +407,7 @@ class Typeset(VectorFamily, Mobject):
                 provider = measure_provider()
             except (MeasureProviderUnset, MeasureProviderUnavailable):
                 provider = None
-        return _same(made[1], inputs) and (provider is None or made[2] == _provider_token(provider))
+        return bool(same) and (provider is None or made[2] == _provider_token(provider))
 
     def _check_layout_item(self, container) -> None:
         """Called before a layout request describes this typeset in `container`'s layout
@@ -450,8 +460,6 @@ class Typeset(VectorFamily, Mobject):
         measurement replaces only the vector we last put there."""
         if not self._centring_pending():
             return
-        from .handle import settling
-
         ink = self._ink_box()
         previous = self._correction_now()
         if previous is not None and self.__dict__.get("_centred_ink") == ink:
@@ -460,7 +468,7 @@ class Typeset(VectorFamily, Mobject):
         f = frame_of(self)
         to_origin = -mapped_vector(f.M, np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
         with settling():  # Manim's construction, not an edit of the author's
-            f.edit(np.identity(3), None, to_origin if previous is None else to_origin - previous)
+            f.edit(None, None, to_origin if previous is None else to_origin - previous)
         self._correction = (to_origin, self._mark())
         self._centred_ink = ink
 
@@ -540,11 +548,9 @@ class Typeset(VectorFamily, Mobject):
 
     def _shift_own(self, v) -> None:
         _guard_edit(self)
-        self._edit(np.identity(3), None, v)
+        self._edit(None, None, v)
 
     def _affine_own(self, func, L, about) -> None:
-        from .handle import _guard_edit
-
         _guard_edit(self)
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear bends the glyphs: a warp does (C3 AD8)")

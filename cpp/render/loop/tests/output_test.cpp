@@ -186,26 +186,32 @@ TEST(OutputKinds, ModuleIsPinned) {
   }
 }
 
-// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
-TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
-  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
-  ASSERT_EQ(row_cells_bytes(kWideCells, width, height), 8u * 11 * 11);
-  std::vector<std::uint64_t> cells(121);
-  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
-  const auto fold = [&] { return fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), width, height); };
-  const RowHashes before = fold();
-  ASSERT_EQ(before.size(), 3u);
-  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
-    cells[cell] += 1ull << 40;
-    const RowHashes after = fold();
-    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
-    cells[cell] -= 1ull << 40;
+// A place's hash is the sum of its cells': a cell that changes changes its place's and no other, and the last places are
+// short.
+TEST(OutputKinds, PlacesAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 places across, the last of 86 px; 42 even rows: bands of 16, 16 and 10
+  for (const RowCells& of : kRowCells) {
+    SCOPED_TRACE(of.point);
+    const std::size_t across = (1366 + of.width - 1) / of.width, down = (42 + of.height - 1) / of.height;
+    std::vector<std::uint64_t> cells(across * down);
+    ASSERT_EQ(row_cells_bytes(of, width, height), 8 * cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
+    const auto fold = [&] { return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height); };
+    const RowHashes before = fold();
+    ASSERT_EQ(before.size(), 33u);
+    for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+      cells[cell] += 1ull << 40;
+      const RowHashes after = fold();
+      const std::size_t place = cell / across * of.height / 16 * 11 + cell % across * of.width / 128;
+      for (std::size_t p = 0; p < 33; ++p) ASSERT_EQ(after[p] != before[p], p == place) << cell << " place " << p;
+      cells[cell] -= 1ull << 40;
+    }
+    EXPECT_THROW(fold_row_cells(of, std::as_bytes(std::span(cells)).first(8 * cells.size() - 8), width, height), std::invalid_argument);
   }
-  EXPECT_THROW(fold_row_cells(kWideCells, std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
 }
 
-// Two passes with groups of other shapes give a picture one hash: a band's is the sum of its blocks' parts.
-TEST(OutputKinds, ABandsHashIsTheSameInEveryShapeOfCells) {
+// Two passes with groups of other shapes give a picture the same hashes: a place's is the sum of its blocks' parts.
+TEST(OutputKinds, APlacesHashIsTheSameInEveryShapeOfCells) {
   constexpr U width = 1366, height = 41;
   for (const U bits : {8u, 10u}) {
     std::vector<std::uint8_t> plane(linear_surface_bytes(width, height, bits));
@@ -1537,7 +1543,7 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
 
 // ---- Chroma sharpened for the player that spreads it ----------------------------------------------------------------
 
-// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than the mean of a block's.
+// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than a mean about its place.
 struct Plain {
   std::vector<double> pixels;  // two a texel
   std::vector<std::uint16_t> samples;
@@ -1560,8 +1566,8 @@ Plain plain_of(const reference::Picture& p, ir::OutputTransform t) {
         double sum = 0, weight = 0;
         const bool top_left = chroma_top_left(t);
         for (int j = top_left ? -1 : 0; j < 2; ++j)
-          for (int i = top_left ? -1 : 0; i < 2; ++i) {
-            const double by = top_left ? (2 - std::abs(i)) * (2 - std::abs(j)) : 1;
+          for (int i = -1; i < 2; ++i) {
+            const double by = (2 - std::abs(i)) * (top_left ? 2 - std::abs(j) : 1);
             sum += by * at(x + i, y + j, c), weight += by;
           }
         out.samples[std::size_t(h + y / 2) * std::size_t(w) + std::size_t(x + c)] = std::uint16_t(std::uint16_t(std::floor(sum / weight + .5)) << 6);
@@ -1578,8 +1584,8 @@ double off(const std::vector<std::uint16_t>& samples, const Plain& want, U w, U 
   double sum = 0;
   for (int y = 0; y < int(h); ++y)
     for (int x = 0; x < int(w); ++x) {
-      const int nx = x / 2 + (x % 2 || top_left ? 1 : -1), ny = y / 2 + (y % 2 || top_left ? 1 : -1);
-      const double wx = !top_left ? .25 : x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
+      const int nx = x / 2 + 1, ny = y / 2 + (y % 2 || top_left ? 1 : -1);
+      const double wx = x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
       for (int c = 0; c < 2; ++c) {
         const double is = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, c) + wx * chroma(nx, y / 2, c)) +
                           wy * ((1 - wx) * chroma(x / 2, ny, c) + wx * chroma(nx, ny, c));

@@ -471,11 +471,11 @@ class Scene:
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
-        from .animation import _take_tree
-        from .script_state import ScriptState
+        from palladion.timeline.animation import _take_tree
+        from palladion.timeline.script_state import ScriptState
 
         if self._script is not None and self._script.facts.unlisted:
-            from .regroup import list_anew
+            from palladion.timeline.regroup import list_anew
 
             for named in list_anew(self._script, item):
                 self._at_line(named)
@@ -1204,6 +1204,9 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        from palladion.mobject.cuts import standing
+
+        self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
         if (sky := self.__dict__.get("sky")) is not None:
             from palladion.three_d.sky import Sky
 
@@ -1518,15 +1521,17 @@ class _ManimLists:
                 self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
 
     def of(self, h) -> list:
-        from palladion.mobject import manim_math as mm
-        from palladion.mobject.handle import _without
-
         got = self.members.get(id(h))
         if got is None:
             return list(h._submobjects)
         members, since = list(got[1]), got[2]
         log = h.__dict__.get("_member_log", ()) if since is not None else ()
-        for op in log[since:] if since is not None else ():
+        if since is None or len(log) <= since:
+            return members
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        for op in log[since:]:
             if op[0] == "add":
                 members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
             elif op[0] == "add_to_back":

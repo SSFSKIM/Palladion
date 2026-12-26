@@ -28,6 +28,7 @@ import pytest
 import palladion as P
 from palladion import rate as R
 from palladion.animation.tests import golden
+from palladion.ir.diagnostics import DiagnosticError
 
 FPS, FRAMES = 10, 40
 PROPS = {"fill_color": 3, "fill_opacity": 1, "stroke_color": 3, "stroke_opacity": 1, "stroke_width": 1}
@@ -306,7 +307,7 @@ class Film:
         for side in sides:
             which = np.arange(n) * len(side) // n
             pairs.append([(side[i], j > 0 and which[j - 1] == i) for j, i in enumerate(which)])
-        way = 0. if lag else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
+        way = 0. if lag and n > 1 else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
         looks = [[{q: np.asarray(p.seen(q, s, False) if copy and stays else p.look(q, s)) * (0. if copy and q.endswith("opacity") else 1.) for q in PROPS}
                   for p, copy in side] for side in pairs]
         outlines = [aligned(a.drawn(s), b.drawn(s)) for (a, _), (b, _) in zip(*pairs, strict=True)]
@@ -665,9 +666,15 @@ def apart(got, want):
 
 
 def check(seed, pld_ir, tmp_path, kind=Script, **kw):
-    """The script, and the worst of its frames: `(points, paint, frame)`."""
+    """The script, and the worst of its frames: `(points, paint, frame)`; none where it turns or sizes what goes to another
+    shape part by part, which is refused by name."""
     script = kind(seed, **kw)
-    ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
+    try:
+        ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
+    except DiagnosticError as e:
+        if "Leave out lag_ratio" in str(e) and any(what in ("transform", "replace") and more[1] for what, _, _, _, _, *more in script.said):
+            return script, (0., 0., 0)
+        raise
     return script, max((*apart(drawn(ev, k), script.film.drawn(k)), -k) for k in range(FRAMES))
 
 

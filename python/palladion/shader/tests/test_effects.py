@@ -423,7 +423,11 @@ def test_what_is_no_colour_is_told_what_one_is():
     (lambda s, e: smear(radius=[[1, 2], [1]]), ValueError, "rows of as many each"),
     (lambda s, e: smear(radius=None), TypeError, "not NoneType"),
     (lambda s, e: smear(photo="nowhere.png"), FileNotFoundError, "nowhere.png"),
-    (lambda s, e: smear(photo=np.zeros((2, 2, 4))), ValueError, "of uint8, not"),
+    (lambda s, e: smear(photo=np.zeros((2, 2, 5), np.uint8)), ValueError, "1 to 4 numbers"),
+    (lambda s, e: smear(photo=np.zeros((2, 2, 5))), ValueError, "1 to 4 numbers"),
+    (lambda s, e: smear(photo=np.zeros((2, 16385, 1))), ValueError, "at most 16384"),
+    (lambda s, e: smear(photo=np.full((2, 2, 1), np.nan)), ValueError, "a number that is none"),
+    (lambda s, e: smear(photo=np.full((2, 2, 1), 2**24 + 1)), ValueError, "above 16,777,216"),
     (lambda s, e: smear(photo=e), TypeError, "ShaderTexture"),
     (lambda s, e: pl.ShaderTexture(LOOK, "Paper", size=(0, 4)), ValueError, "1 to 16384"),
     (lambda s, e: pl.ShaderEffect("look.slang", "Smear"), FileNotFoundError, "tests/look.slang"),
@@ -478,6 +482,34 @@ def test_a_picture_is_read_from_its_file(tmp_path):
     (tmp_path / "text.png").write_text("no picture")
     with pytest.raises(ValueError, match="is not a picture"):
         smear(photo=str(tmp_path / "text.png"))
+
+
+def test_a_table_of_numbers_arrives_as_it_is(tmp_path):
+    """An array of floats for a Tex2D: every bit of it, whatever a picture's colours, copies and alpha are."""
+    (tmp_path / "look.slang").write_text("""import palladion.shader;
+struct Look : IFrameEffect {
+    struct Params { float2 rows[3]; Tex2D wall, table; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return float4(c.rgb * p.table.Load(int3(at.pixel % int2(3, 2), 0)).x + float3(p.rows[at.pixel.x % 3], p.wall.Load(int3(0)).y), c.a);
+    }
+};
+""")
+    single = np.float32([[.1, -2e-30, 3e30], [1 / 3, 7, -0.]])
+    half = np.float16([[[.1, 2]], [[-3, 6e-8]]])
+    for given, held in (single, single), (single[..., None], single), (single.astype(np.float64), single), (half, half), (np.uint16([[1, 65535]]), np.float32([[1, 65535]])):
+        s = pl.Scene()
+        e = pl.ShaderEffect(tmp_path / "look.slang", "Look", rows=np.arange(6.).reshape(3, 2), wall=half, table=given)
+        s.camera.add_effects(e, e.copy())
+        s.wait(1)
+        w = Wire(s)
+        textures = {t.Field().decode(): t for t in (w.shader(w.effects[0]).Textures(i) for i in range(2))}
+        assert w.shader(w.effects[1]).Textures(1).Node() == textures["table"].Node()  # a copy reads the same one
+        grid = w.table(textures["table"].Node(), fb.SampledField)
+        assert [grid.Axes(i).Count() for i in range(grid.AxesLength())] == [held.shape[1], held.shape[0]]
+        data = fb.ColumnData.GetRootAs(w.wire.resources[grid.Columns(textures["table"].Column()).Data().Index()][1])
+        got = data.HalvesAsNumpy() if held.dtype == np.float16 else data.SinglesAsNumpy()
+        assert got.tobytes() == held.tobytes()
+        assert w.fields(w.effects[0]) == {("rows", 0): (0, 1), ("rows", 1): (2, 3), ("rows", 2): (4, 5)}
 
 
 def test_a_source_has_the_bytes_the_daemon_writes_for_a_file_that_was_saved():

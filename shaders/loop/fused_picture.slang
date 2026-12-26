@@ -11,7 +11,7 @@
 // its opaque raster, which this pass reads where the view's resolve would have. Each holds what the resolve reads there,
 // the colour rounded to halves, in RGB; its alpha says what the colour is, 1 radiance and 0 display-linear, as the
 // background that the target is cleared to. The resolve stores nothing else of a pixel: the first sample of four that
-// are equal, or all four for the edge's own shares below. So the bytes are the same.
+// are equal, or all four, each of which goes through the view by itself. So the bytes are the same.
 //
 // With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
 // `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
@@ -48,6 +48,7 @@ VideoRows videoRows(float zero = 128.0) {
 // The composite of a pixel of the raster (compose_step.slang's oneStep, over the raster in the stored view's place).
 float3 rasterStep(uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
+    if (ov.a == 1.0) return srgbDecode(ov.o);
     float4 c[4];
 #ifdef FUSED_SHADED
     uint id[4];
@@ -56,16 +57,13 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 #else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));
 #endif
-    const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
-    const float4 q = same ? float4(1, 0, 0, 0) : sampleShares(ov);
-    float4 ow = float4(0);
-    float3 s = float3(0);
+    Places p;
+    p.apart = any(c[1] != c[0]) || any(c[2] != c[0]) || any(c[3] != c[0]);
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const bool lit = c[k].a > 0.5;
-        ow += q[k] * (lit ? float4(0, 0, 0, 1) : float4(c[k].rgb, 0));
-        s += q[k] * (lit ? c[k].rgb : float3(0));
+        p.at[k] = placeWith(lit ? float4(0, 0, 0, 1) : float4(c[k].rgb, 0), lit ? c[k].rgb : float3(0));
     }
-    return closeRun(ow, float4(s, 1), ov);
+    return closeRun(p, 1.0, ov);
 }
 #endif
 
@@ -96,7 +94,7 @@ struct ComposedWide : IPicture {
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
     float3 encodedAt(uint2 xy) { return outputValue(output, composedAt(xy)); }
 };
-#ifdef FUSED_SHADED
+#if defined(FUSED_SHADED) || !defined(FUSED_RASTER)
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
 // what the conversion takes of the picture, valueAt for 8 bits or encodedAt for 10, and then packs the blocks.
@@ -115,6 +113,8 @@ struct ShadedPicture : IPicture {
     float3 valueAt(uint2 xy) { return kept(xy); }
     float3 encodedAt(uint2 xy) { return kept(xy); }
 };
+#endif
+#ifdef FUSED_SHADED
 // The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
 // picture's own last column and row.
 ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
@@ -130,6 +130,46 @@ ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
 }
 #endif
 
+#ifndef FUSED_RASTER
+// The same over a stored view, whose pixels at the scene's edges take the look more than once (square_places.slang).
+#include "../regions/square_places.slang"
+struct StoredSquare<let AS : int> : ISquare {
+    uint2 origin;
+    View view() { const View v = { g.samples, g.records, g.flags & HAS_VIEW, g.ow, g.s, g.edge }; return v; }
+    OverlayRec over(uint2 at) {
+        uint4 overlay = uint4(0u);
+        if ((g.flags & HAS_OVERLAY) != 0u) overlay = overlayRecord(g.overlay, g.overlayTiles, origin + at, low(g.extent));
+        return unpackOverlay(overlay);
+    }
+    void keep(uint2 at, float3 linear) { groupPicture[SQUARE * at.y + at.x] = AS == TEN_BITS ? encodedValue(linear) : finalValue(linear); }
+    int pixel(uint2 at, out Parts light) {
+        light = { float4(0), float4(0) };
+        const uint2 xy = origin + at;
+        if (any(xy >= source()) || xy.y >= 2u * (low(g.chunk) + high(g.chunk))) return DONE;
+        const OverlayRec ov = over(at);
+        if (ov.a == 1.0) {
+            keep(at, srgbDecode(ov.o));
+            return DONE;
+        }
+        StoredPlaces stored;
+        const Mean mean = stepMean(view(), xy, sampleShares(ov), stored);
+        light = mean.p;
+        return nearEnough(mean, 1.0) ? ONE : APART;
+    }
+    Parts place(uint2 at, uint j, out float share) {
+        const StoredPlaces stored = { g.samples + 4u * (g.edge.Load(int3(origin + at, 0)) - 1u) };
+        return shareOf(stored, j, sampleShares(over(at)), share);
+    }
+    void join(uint2 at, float3 picture) { keep(at, underOverlay(picture, over(at))); }
+};
+ShadedPicture storedSquare<let AS : int>(uint2 group, uint2 at, uint i) {
+    const StoredSquare<AS> square = { uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y) };
+    bySquare(square, at, i);
+    const ShadedPicture picture = { square.origin };
+    return picture;
+}
+#endif
+
 // Whether the texels of xy's tile of the overlay have one value, `linear`, as far as is known without reading them: the
 // background alone, or under a flat tile. Nothing is seen through the view transform then, so this is oneStep without it.
 bool flatAt(uint2 xy, out float3 linear) {
@@ -141,7 +181,7 @@ bool flatAt(uint2 xy, out float3 linear) {
         all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
         if (all.x >= OVERLAY_OPAQUE) return false;
     }
-    linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
+    linear = closeRun(everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) }), 1.0, unpackOverlay(all));
     return true;
 }
 // The same for a block at xy whose chroma, where it is `sited` at the top left, reads the column and the row before it.

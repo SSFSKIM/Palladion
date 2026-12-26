@@ -126,6 +126,23 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     }
     trackers.push_back(n);
   }
+  // Of every other scene, numbers that count and go by the film's frame, each in some group or one of several in a group of
+  // their own; and outside every group what says times, one directly and one through another value.
+  std::vector<std::uint32_t> says;
+  if (seed % 2 == 0) {
+    const auto counts = [&](std::uint32_t up, bool marked) {
+      const auto n = tracker(s, up);
+      s.base(n, P::Value, expr({(floor(t * real(4, 30)) * real(0.03, 0.2)).id, zero.id}));
+      s.pkg->composition->nodes[n]->at_opening = marked;
+      return n;
+    };
+    const auto together = s.group(groups[below(groups.size())]);
+    s.pkg->composition->nodes[together]->at_opening = true;
+    trackers.push_back(counts(groups[below(groups.size())], true));
+    trackers.push_back(counts(together, false)), trackers.push_back(counts(together, false));
+    says.push_back(counts(0, true)), says.push_back(tracker(s, 0));
+    s.base(says[1], P::Value, expr({(read(s, says[0], C::Property, 0, P::Value) * 0.7 + t * (seed % 4 ? 0.0 : 0.3)).id, zero.id}));
+  }
   const auto stops = s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}});
   const auto wash = s.gradient<S::LinearGradientT>(stops, {-1, 0, 0}, {1, 0, 0});
   s.tween(wash, P::GradientTo, span(4, 8), constant({1, 0, 0}), constant({3, 0, 0}));
@@ -275,13 +292,15 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
   for (const std::uint32_t n : all) {
     if (below(3)) continue;
     ++domains;
-    const std::uint32_t how = below(7);
+    const std::uint32_t how = below(says.empty() ? 7 : 10);
     if (how <= 2 || how == 6) hold(s, n, double(2 + below(3)));
     if (how == 2 || how == 3) own_time(s, n, t - real(-0.3, 0.5));
     if (how == 4) own_time(s, n, t * real(0.2, 2.5));
     if (how == 5) own_time(s, n, t - floor(t / 0.25) * 0.25);
     if (how == 6) own_time(s, n, read(s, seed % 2 ? last : trackers[0], C::Property, 0, P::Value));  // outside every group
+    if (how >= 7) own_time(s, n, read(s, says[how == 7], C::Property, 0, P::Value) + t * (how == 9 ? 0.4 : 0.0));
   }
+  if (seed % 2 == 0 && below(2)) s.pkg->composition->nodes[trackers[below(trackers.size())]]->at_opening = true;
   span.finish(frames);
   ir::Diagnostics d;
   auto built = ir::build_package(s.wire(), d);

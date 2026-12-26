@@ -22,7 +22,8 @@
 // groups of about kTogether by what the meshes are, so that the cuts stay where they are as things come and go. No hit
 // changes with the grouping: a mesh is met through the same corners and the same transform. Small formula surfaces that one
 // node evaluates (exprnodes/groups.h) are together too, and built together as they are evaluated: the opaque ones, and of
-// those that are translucent such as follow one another in the draws, for whose hits the sum above holds.
+// those that are translucent such as follow one another in the draws, for whose hits the sum above holds. What a lamp stands in
+// (scene::Lamp::stands_in) is with no other.
 //
 // Copies (scene::Copied) are instances too, one for each row of their table at each step of theirs, made on the GPU from what
 // engine.rows works out: a row that shows another thing there is one that no ray meets. All of a draw's have its index.
@@ -37,8 +38,9 @@
 // takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
-//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
-//                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
+//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough. The first
+//                 time its compacted size isn't known, so it is stored as built, and the store is told what it would
+//                 take (graph::Verdict::smaller). Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
 //                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
@@ -155,12 +157,10 @@ struct Casters {
   std::uint32_t instances = 0;   // of all
   ir::Hash key;  // of what is above, but for the parts' own hashes
   std::shared_ptr<const scene::FrameDescription> description;
-  /// Which draws. Without `blockers`, those that cast a shadow; with them, for light from all round, every one that is
-  /// opaque too, whatever it says of a lamp's shadow: a wall that casts none still keeps the sky out. And of these, where
-  /// `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
+  /// Which of the draws that cast: one that casts no shadow keeps no light out, a lamp's, the sky's or what a room throws
+  /// back. Where `only` is not empty, those with a byte that is not 0 there. The structures of single meshes are the same nodes for all.
   enum class Kind : std::uint8_t { Both, Opaque, Translucent };
   struct Choice {
-    bool blockers = false;
     bool between = false;
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
@@ -169,7 +169,7 @@ struct Casters {
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
-  static bool blocks(const scene::Draw3&, bool blockers);
+  static bool blocks(const scene::Draw3&);
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);
@@ -213,11 +213,13 @@ struct FrameData final {
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
   /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
   const regions::Box& translucent_box() const { return translucent_; }
+  /// And what the casters lie within that are not in one place and shape at every moment; without end where some are copies.
+  const regions::Box& moving_box() const { return moving_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
   std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
-  regions::Box translucent_;
+  regions::Box translucent_, moving_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface's structures are refitted from kSheetRays', or where

@@ -251,11 +251,13 @@ class Reader {
         const std::string at = path + ".values[" + std::to_string(k) + "]";
         const S::Vec3f* direction = need(v.direction(), at + ".direction");
         const S::Vec3f* color = need(v.color(), at + ".color");
-        const bool panel = r.kind == S::LightKind::Rectangle;
-        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        const bool panel = r.kind == S::LightKind::Rectangle, ball = r.kind == S::LightKind::Ball;
+        if (!direction || !color || (ball && !need(v.at(), at + ".at")) || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
         if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
-        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+        if (!ball && (v.at() || v.radius() != 0 || v.angle() != 0 || v.softness() != 0)) return fail(at + ": what a Ball has, on a lamp that is none"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength(), ball ? vec(*v.at()) : Vec3{}, v.radius(), v.angle(), v.softness()});
       }
+    if (l.stands_in()) r.stands_in.assign(l.stands_in()->begin(), l.stands_in()->end());
     if (!within(r.value, l.steps(), path)) return std::nullopt;
     return r;
   }
@@ -490,6 +492,19 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
     }
 
+  {
+    std::vector<ir::DrawLamps> lamps;
+    if (tier1->draw_lamps())
+      for (const S::DrawLamps* r : *tier1->draw_lamps()) lamps.push_back({r->lights(), r->casts()});
+    std::vector<std::uint16_t> of;
+    if (tier1->draws())
+      for (const S::Tier1Draw* d : *tier1->draws()) of.push_back(d->lamps());
+    if (tier1->cards())
+      for (const S::InWorldCard* c : *tier1->cards()) of.push_back(c->lamps());
+    if (std::ranges::any_of(of, [&](std::uint16_t k) { return k > lamps.size(); })) return in.fail("tier1.draws: a place past tier1.draw_lamps"), nullptr;
+    if (!lamps.empty()) out.draw_lamps(std::move(lamps), std::move(of));
+  }
+
   if (const auto* layers = snapshot.world() ? snapshot.world()->layers() : nullptr)
     for (flatbuffers::uoffset_t k = 0; k < layers->size(); ++k) {
       const S::SeenLayer& l = *layers->Get(k);
@@ -567,11 +582,13 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
         value->color = vec3f(v.color);
         value->strength = v.strength;
+        if (l.kind == S::LightKind::Ball) value->at = vec3f(v.at), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
-      lamp->steps = l.value.steps;
+      lamp->steps = l.value.steps, lamp->stands_in = l.stands_in;
       s.tier1->lamps.push_back(std::move(lamp));
     }
+    for (const ir::DrawLamps& r : t->draw_lamps) s.tier1->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
     if (!t->sky.dark()) {
       s.tier1->sky = std::make_unique<S::SkyLightT>();
       for (const SkyValue& v : t->sky.values)
@@ -585,9 +602,10 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
-    t->each_draw([&](std::uint32_t, const Draw3& r) {
+    t->each_draw([&](std::uint32_t number, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
+      if (!t->lamps_of.empty()) draw->lamps = t->lamps_of[number];
       if (r.kind == Draw3::Kind::Mesh) {
         S::MeshGeometryT g;
         g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
@@ -608,6 +626,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       if (r.vertex_colors || (r.color_by && r.color_by->value > S::SurfaceValue::Z)) throw std::invalid_argument("a snapshot holds no colour by a formula or by vertices");
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
+      if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
       draw->material->base_color = vec4f(r.material.base_color);
@@ -635,6 +654,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       card->entity = c.entity;
       card->plane = mat4fs(c.plane);
       card->domain = c.domain;
+      if (!t->lamps_of.empty()) card->lamps = t->lamps_of[t->draw_count + s.tier1->cards.size()];
       if (c.content)
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
       s.tier1->cards.push_back(std::move(card));

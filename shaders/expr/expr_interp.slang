@@ -46,7 +46,7 @@ static const float kNaN = asfloat(0x7fc00000u), kInf = asfloat(0x7f800000u), kPi
 // The nearest whole numbers modulo 2^32, and PCG's hash of three with a seed: palladion.shader's random(seed, 0, cell), as
 // codegen.cpp's whole_bits and chance.
 uint wholeBits(float x) {
-    float n = floor(x + 0.5), size = abs(n);
+    float under = floor(x), n = under + (x - under >= 0.5 ? 1.0 : 0.0), size = abs(n);  // from 2^23 on x + 0.5 is rounded
     uint bits = uint(size - floor(size * 0x1p-32) * 0x1p32);
     return n < 0.0 ? 0u - bits : bits;
 }

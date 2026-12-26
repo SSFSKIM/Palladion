@@ -88,14 +88,35 @@ struct TodayRoots {
     std::uint32_t step = 0;
   };
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
+  /// What those shares, asked `whole`, go through within the shutter at the surfaces that answer light by colours of their own: a node for
+  /// each, or none where nothing goes past (cpp/render/shadows, engine.lamp_changes).
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, std::span<const Input> shares)> changes{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it. `nearest`: of the view's nearest transparent surfaces. `first`: as `shares` has it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
+  /// And where painted surfaces' shaders state places for their light: how those are asked, for the last parameters of the nodes that
+  /// make their looks (view3d::PlacedBits), and the nodes of what casts, for those nodes' port. Nothing where no shader does.
+  struct Placed {
+    std::uint32_t how = 0, opaque = ~0u, sheer = ~0u;
+    std::vector<Input> casts;
+  };
+  std::function<Placed(GraphBuilder&, std::uint32_t step, bool whole)> placed{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
+  /// The edges of a sharp frame's 3D, which is one view, are cleaned: by the kinds of cpp/render/view3d that have .clean at
+  /// their end, where the registry has them.
+  bool edges = false;
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
+  /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
+  /// tests of what frames share, by kinds of their own. None: nothing.
+  std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
+  /// Adds what is walked through, clouds, as a step of the 3D section sees it (view3d::add_bodies), of a frame that has some.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::uint32_t step)> bodies{};
+  /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
+  /// their order; each its own without.
+  std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.

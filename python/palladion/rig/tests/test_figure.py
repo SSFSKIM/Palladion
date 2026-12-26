@@ -13,6 +13,7 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.mobject import manim_math as mm
 from palladion.rig.acting import Act, Walk
 from palladion.rig.figure import Limb, Rig
 
@@ -225,6 +226,16 @@ def test_parts_join_a_figure_that_goes_by_a_value(pld_ir, tmp_path) -> None:  # 
         goes.add(P.Polygon(*(goes[n].get_center() for n in ("shoulder", "elbow", "hand"))), on="arm")
     with pytest.raises(TypeError, match="goes by a value of its own"):
         one().add(P.Square(.1).shift(X.time() * P.UP), on="arm")
+
+
+def test_a_bent_limb_reads_as_it_is_bent_once_it_is_off_the_figure() -> None:
+    r = Rig(joints={"shoulder": (0, 0), "elbow": (0, -1), "hand": (0, -2)}, chains={"arm": "shoulder elbow hand"})
+    r.add(limb := Limb(.3), on="arm")
+    r.set_pose({"elbow": 90 * D})
+    r.remove(limb)
+    there = limb._bent.posed(limb)
+    assert not np.allclose(there, limb._pts)
+    assert np.allclose(limb.get_start(), there[0]) and np.allclose(limb.get_right()[0], there[mm.anchor_rows(len(there)), 0].max())
 
 
 def test_it_says_what_there_is_when_a_name_is_wrong() -> None:

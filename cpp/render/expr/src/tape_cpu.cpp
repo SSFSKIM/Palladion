@@ -42,7 +42,8 @@ float mod_value(float a, float b, float& k) {
 
 // The nearest whole number modulo 2^32, and the hash of three (codegen.cpp's whole_bits and chance are the same).
 std::uint32_t whole_bits(float x) {
-  const float n = std::floor(x + 0.5f), size = std::fabs(n);
+  const float under = std::floor(x), n = x - under >= 0.5f ? under + 1.0f : under;  // from 2^23 on x + 0.5 is rounded, to the even neighbour
+  const float size = std::fabs(n);
   const std::uint32_t bits = std::uint32_t(size - std::floor(size * 0x1p-32f) * 0x1p32f);
   return n < 0.0f ? 0u - bits : bits;
 }
@@ -282,6 +283,16 @@ std::array<TapePlaces, 3> run_tape_over(std::span<const std::uint32_t> t, const 
         two([](float a, float b) { return std::isnan(a) ? a : std::isnan(b) ? b : b < a || (a == b && !std::signbit(a)) ? a : b; });
         break;
       case ExprOp::Sampled: one([&](float a) { return sampled(t, &t[w[2]], {a}).v; }); break;
+      case ExprOp::Random: {
+        const auto f = [&](std::size_t i) { return chance((w[1] >> 16) | (w[2] & 0xFFFF0000u), A.v[i], B.v[i], C.v[i]); };
+        if (A.one && B.one && C.one) {
+          same(f(0));
+          break;
+        }
+        A.spread(), B.spread(), C.spread();
+        for (std::size_t i = 0; i < kTapePlaces; ++i) to.v[i] = f(i);
+        to.one = false;
+      } break;
       case ExprOp::Lt: two([](float a, float b) { return a < b ? 1.0f : 0.0f; }); break;
       case ExprOp::Le: two([](float a, float b) { return a <= b ? 1.0f : 0.0f; }); break;
       case ExprOp::Eq: two([](float a, float b) { return a == b ? 1.0f : 0.0f; }); break;

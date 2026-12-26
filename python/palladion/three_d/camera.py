@@ -1090,6 +1090,35 @@ class Camera(FrameCamera, Mobject):
         words.always.next_to(self._sight(p, edge), np.array([*side, 0.0]), buff=buff)
         return words
 
+    def labels(self, names, *, around=None, within=None, beside: bool = False, on: bool = False, hidden_opacity: float = 0.0,
+               font_size: float | None = None, color=None, gap: float = .14, buff: float = .35, edge: bool = True,
+               key: str | None = None):
+        """Names on things in space, which stand clear of one another and of the thing, move calmly while the camera and the
+        things move, and go while their part is hidden:
+
+            names = scene.camera.labels({heart["aorta"]: "Aorta", heart["apex"]: "Apex"})
+            scene.play(P.FadeIn(names))                     # one after another; or names["Aorta"], as the voice comes to it
+            scene.play(heart.animate.rotate(200 * P.DEGREES, axis=P.OUT), run_time=8)
+
+        `names` is `{part: words}`, or a list of such pairs. A part is a thing of the scene, or a part of one, whose leader the
+        build ends on a point of it that is seen; a point of a thing, `skull.point_at((x, y, z))`; a point of the world, which
+        may follow what moves; a place that says itself when it is seen; or several of these in a tuple, for a leader to each.
+        Words are text, or any flat object. The first ones have the first choice where there isn't room for all.
+
+        They stand in two columns left and right of `around` (what is named, whole, unless it is given), each about level with
+        its part; where that has no room, or with `beside=True`, each stands beside its part; with `on=True` on it, with no
+        leader. `within` is the area they stay in, `gap` the least room between two, `buff` that between a column and the thing.
+        A name whose part is hidden goes, and comes back with it; with `hidden_opacity=.35` it stays, that faint.
+        `names["Aorta"].seen` is a value, 1 while the part is seen and 0 while it is hidden. `edge=False` leaves out the dark
+        (behind dark words, light) edge that keeps them readable on the thing.
+
+        All of a shot is planned when the scene is built: of an edit of the camera's way comes a new plan, in which a name may
+        stand elsewhere. Of two calls the later one's names keep clear of the earlier one's."""
+        from .labels import FONT_SIZE, Labels
+
+        return Labels(self, names, around=around, within=within, beside=beside, on=on, hidden_opacity=hidden_opacity,
+                      font_size=FONT_SIZE if font_size is None else font_size, color=color, gap=gap, buff=buff, edge=edge, key=key)
+
 
 def _all(it) -> list:
     """`it`, and all that it holds."""

@@ -66,6 +66,14 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
     y = cross(x, away);
     // Not nothing: an edge without a width is one that nobody looks for.
     out.half_u = out.half_v = float(std::max(std::tan(double(l.angular_size) / 2), 1e-5));
+  } else if (l.kind == schema::LightKind::Ball) {
+    out.kind = 3;
+    away = unit({-double(v.direction[0]), -double(v.direction[1]), -double(v.direction[2])});
+    if (v.direction == scene::Vec3{}) away = {0, 0, -1};
+    x = unit(cross(away, std::abs(away[2]) < .999 ? D3{0, 0, 1} : D3{1, 0, 0}));
+    out.half_u = out.half_v = v.radius;
+    y = {v.angle < float(2 * std::numbers::pi) ? 2 * std::sin(double(v.angle) / 4) : 2.01, 0, 0};
+    for (int k = 0; k < 3; ++k) out.at[k] = v.at[k];
   } else {
     const auto column = [&](int k) { return D3{v.place[4 * k], v.place[4 * k + 1], v.place[4 * k + 2]}; };
     out.kind = l.two_sided ? 2 : 1;
@@ -88,7 +96,10 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   for (std::uint32_t m = 0; m < kMoments; ++m) {
     const std::uint32_t shown = rays::moment_step(m, steps);
     if (a.whole || shown == a.step) f.mask |= 1u << m;
-    for (std::size_t j = 0; j < a.lamps.size(); ++j) f.lamp[m][j] = cast_lamp(d.scene3->lamps[a.lamps[j]], a.whole ? shown : a.step);
+    for (std::size_t j = 0; j < a.lamps.size(); ++j) {
+      f.lamp[m][j] = cast_lamp(d.scene3->lamps[a.lamps[j]], a.whole ? shown : a.step);
+      if (!d.scene3->lamps[a.lamps[j]].stands_in.empty()) f.lamp[m][j].inside = 1u << j;
+    }
   }
   // Those of the view's own middle first: what a surface faces is asked of them.
   f.turning = 0;
@@ -96,6 +107,21 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
 }
 
 static_assert(std::size(kPoints4) == kPoints);
+std::vector<std::array<std::uint32_t, 2>> insides(const scene::Scene3& s, const std::vector<std::uint32_t>& lamps) {
+  std::vector<std::array<std::uint32_t, 2>> out;
+  for (std::size_t j = 0; j < lamps.size(); ++j)
+    for (const std::uint32_t draw : s.lamps[lamps[j]].stands_in) {
+      const auto at = std::ranges::find(out, draw, [](const auto& e) { return e[0]; });
+      if (at != out.end()) (*at)[1] |= 1u << j;
+      else out.push_back({draw, 1u << j});
+    }
+  return out;
+}
+std::size_t insides_bytes(std::uint32_t draws) { return (std::size_t(draws) * 4 + 15) / 16 * 16; }
+void put_insides(std::span<const std::array<std::uint32_t, 2>> of, std::byte* to) {
+  for (const auto& [draw, bits] : of) std::memcpy(to + 4 * std::size_t(draw), &bits, 4);
+}
+
 void put_points(Frame& f) {
   for (std::uint32_t k = 0; k < kPoints; ++k) {
     const std::uint32_t(&p)[5] = kPoints4[k];
@@ -117,7 +143,7 @@ void put_glass(const rays::FrameData* data, Frame& f) {
 }
 
 view3d::Takes taken_by(const scene::Scene3& s) {
-  return view3d::takes_of(s, [](const scene::Draw3& d) { return rays::Casters::blocks(d, false); });
+  return view3d::takes_of(s, rays::Casters::blocks);
 }
 
 namespace {
@@ -182,7 +208,7 @@ std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
-  taken.put(view, base, sizeof(Frame));
+  taken.put(view, step, base, sizeof(Frame));
   f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;
@@ -217,6 +243,25 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
     std::memcpy(to, &places, sizeof places);
   }
   return after_bytes(taken, m, chunks.size());
+}
+
+bool lights_some(const scene::Scene3& s, std::span<const std::uint32_t> lamps) {
+  std::uint64_t mine = 0;
+  for (const std::uint32_t l : lamps) mine |= std::uint64_t(1) << l;
+  return std::ranges::any_of(s.draw_lamps, [&](const ir::DrawLamps& r) { return (r.lights & mine) != mine; });
+}
+std::vector<std::uint32_t> lights_of(const scene::Scene3& s, std::span<const std::uint32_t> lamps, std::span<const std::uint32_t> chunks) {
+  if (!lights_some(s, lamps)) return {};
+  std::vector<std::uint32_t> out(chunks.begin(), chunks.end());
+  for (std::size_t k = 1; k < out.size(); ++k) {  // the first is not a chunk's
+    const std::uint32_t draw = out[k];
+    out[k] = 7;
+    if (draw >= s.draw_count) continue;
+    const std::uint64_t lights = s.lamps_at(draw).lights;
+    for (std::size_t j = 0; j < lamps.size(); ++j)
+      if (!(lights >> lamps[j] & 1)) out[k] &= ~(1u << j);
+  }
+  return out;
 }
 
 std::vector<std::uint32_t> answering(const scene::Scene3& s) {
@@ -273,6 +318,61 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
   if (!w.moves) return;
   put_carries(s, step, from, to), to += 48 * s.draw_count;
   std::memcpy(to, chunks.data(), chunks.size_bytes());
+}
+
+ir::Hash hash_of(const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); }
+
+ir::Hash lamps_hash(const scene::FrameDescription& d, const Asked& a) {
+  Frame f{};
+  put_lamps(d, a, f);
+  std::vector<std::uint8_t> values(sizeof f.lamp + 8);
+  std::memcpy(values.data(), f.lamp, sizeof f.lamp);
+  std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);  // it says which step of how many
+  std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
+  if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(in.data());
+    values.insert(values.end(), bytes, bytes + in.size() * sizeof in[0]);
+  }
+  if (lights_some(*d.scene3, a.lamps)) {  // by draw; the first word is no draw's
+    std::vector<std::uint32_t> draws(1 + std::size_t(d.scene3->draw_count));
+    for (std::uint32_t i = 0; i < d.scene3->draw_count; ++i) draws[1 + i] = i;
+    const std::vector<std::uint32_t> lights = lights_of(*d.scene3, a.lamps, draws);
+    for (const std::uint32_t bits : lights) values.push_back(std::uint8_t(bits));
+  }
+  return hash_of(values.data(), values.size());
+}
+
+Reads reads_of(const scene::FrameDescription& d, std::span<const CastScenes> scenes, std::uint32_t step, bool whole) {
+  Reads out;
+  // What takes light counts by what the scene holds, not by what the draws say: a sheet scaled to nothing is in none.
+  if (std::ranges::any_of(scenes, [](const CastScenes& s) { return bool(s.translucent); })) out.through = taken_by(*d.scene3).hash;
+  const Movers m = whole ? movers(d, step) : Movers{};
+  if (!m.any) return out;
+  std::vector<scene::Mat4> at;
+  std::vector<std::uint32_t> which{std::uint32_t(m.draws.size())};
+  which.insert(which.end(), m.draws.begin(), m.draws.end());
+  which.insert(which.end(), m.shapes.begin(), m.shapes.end());
+  std::vector<std::uint8_t> values(which.size() * 4);
+  std::memcpy(values.data(), which.data(), values.size());
+  for (const std::uint32_t i : m.draws)
+    for (const scene::Pose& place : d.scene3->draw(i).model) at.push_back(seen_from(place, d.scene3->origin));
+  const auto* bytes = reinterpret_cast<const std::uint8_t*>(at.data());
+  values.insert(values.end(), bytes, bytes + at.size() * sizeof(scene::Mat4));
+  out.moving = hash_of(values.data(), values.size());
+  out.copies = m.copies;
+  return out;
+}
+
+std::vector<graph::Input> inputs_of(const CastScenes& scenes) {
+  std::vector<graph::Input> out;
+  for (const auto& n : {scenes.opaque, scenes.translucent})
+    if (n) out.push_back(graph::Input::of(*n));
+  return out;
+}
+std::vector<graph::Input> copies_of(const Reads& reads, std::span<const CastScenes> scenes) {
+  if (!reads.copies) return {};
+  if (scenes.empty() || !scenes[0].copies) throw std::invalid_argument("shadows: copies that move, and no node that says where");
+  return {graph::Input::of(*scenes[0].copies)};
 }
 
 }  // namespace palladion::render::shadows

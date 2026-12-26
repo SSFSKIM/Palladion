@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -147,7 +148,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
-      // surface's formula, above), even where a clamp holds the value.
+      // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
@@ -496,10 +497,25 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // Surfaces that bound one body together have its cut faces from all of them, by the first.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+    if (const std::uint32_t first = e_.nodes[i].body_with; first != eval::kNone) {
+      auto& all = bodies[first];
+      if (all.empty()) all.push_back(first);
+      all.push_back(i);
+    }
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   ChangesByTime found = times_.found();
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
+    for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    if (!own_cuts.empty() && !bodies.empty()) {
+      const std::uint32_t with = e_.nodes[nodes[n]].body_with;
+      if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
+        for (const std::uint32_t other : body->second) stack.insert(stack.end(), own[other].begin(), own[other].end());
+    }
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();
@@ -601,9 +617,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
-  if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
+  // A plan's samples may be of a part of its clip (resources.fbs BakedTrackData.first), outside of which it holds. That
+  // some of them hold until the next (jumps) is left out: such a frame counts as one that moves.
+  if (!v || ce.baked->step() != F || dims == 0 || v->size() == 0 || v->size() % dims != 0) return false;
+  const std::int64_t first = ce.baked->first(), last = first + std::int64_t(v->size() / dims) - 1;
+  if (first < 0 || last > n) return false;
   if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
-  const double* x = v->data();
+  const double* x = v->data() - first * std::int64_t(dims);
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
   auto differs = [&](std::int64_t i) {
@@ -613,13 +633,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
         return true;
     return false;
   };
-  for (std::int64_t i = 0; i < n;) {
+  for (std::int64_t i = first; i < last;) {
     if (!differs(i)) {
       ++i;
       continue;
     }
     std::int64_t j = i + 1;
-    while (j < n && differs(j)) ++j;
+    while (j < last && differs(j)) ++j;
     if (ce.copies) {
       stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
     } else {
@@ -739,8 +759,14 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
   const eval::NodePrep& p = e_.nodes[step.node];
   const Span span = span_of(step.node, scene, sc);
   if (!sc.own.empty() && e_.domain_of[step.node] != 0) {
+    // What it sees that goes by the film's frame is as at the frame's opening: another in the next frame though its own
+    // time is the same at both instants, and the same over a frame though that goes on.
+    const auto opened = e_.opened(s);
+    if (opened != EvalImpl::Opened::None &&
+        (scene.all() || !times_.rests(e_.domain_of[step.node], e_.grid.frame_at(scene.t0), e_.grid.frame_at(scene.t1))))
+      return true;
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
-    if (e_.sees_outside(step)) return true;
+    if (opened != EvalImpl::Opened::All && e_.sees_outside(step)) return true;
   }
   switch (step.kind) {
     case Kind::Property: {

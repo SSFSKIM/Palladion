@@ -1,6 +1,7 @@
 // What engine.shutter.motion (view3d/shutter.h) takes from a view's surfaces (surfaces.slang): each pixel's nearest one, by how
 // near it is and its draw, and its motion on the screen over the view's part of the shutter. A group is a tile, whose
 // distinct motions it lists. And the same of the layer under the nearest surfaces, for engine.shutter.lookup, in its tiles.
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -20,8 +21,9 @@ struct MovedPush {
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint flags;      // 1: in perspective; from bit 1 on how many layers there are
     uint count;      // of `chunks`; the copies' come after them
+    [MayBeNullIn("csMoved csMovedShapes")]
     uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
-    Chunk* copies;
+    [MayBeNull] Chunk* copies;  // null: there are none
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;

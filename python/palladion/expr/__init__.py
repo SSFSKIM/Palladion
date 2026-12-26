@@ -755,7 +755,7 @@ def _random(seed: int, of) -> np.float64:
     """The engine's Random (cpp/eval expr_ops): PCG's three-dimensional hash of whole numbers."""
     if not all(np.isfinite(v) for v in of):
         return _f(math.nan)
-    n = [int(np.floor(_f(v) + _f(0.5))) for v in of] + [0] * (3 - len(of))
+    n = [int(np.floor(v)) + int(_f(v) - np.floor(v) >= 0.5) for v in of] + [0] * (3 - len(of))
     m = 0xFFFFFFFF
     a, b, c = ((x & m ^ with_) * 1664525 + 1013904223 & m for x, with_ in zip(n, (seed, 0, seed * 0x85EBCA6B & m)))
     a, b, c = a + b * c & m, b + c * a & m, c + a * b & m

@@ -818,6 +818,11 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},
       {"two_sided", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].two_sided = true; }},
       {"place", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].value.values[0].place[12] = 1; }},
+      {"at", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].at = {0, 0, 1}; }},
+      {"radius", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].radius = 1; }},
+      {"angle", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].angle = 1; }},
+      {"softness", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].value.values[0].softness = 1; }},
+      {"stands_in", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Ball, s.lamps[1].stands_in = {0}; }},
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
@@ -866,6 +871,23 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   Bytes got;
   light_step_hash(a, 1, &got);
   EXPECT_EQ(hex(got), hex(p.bytes()));
+}
+
+/// Which lamp is for what is in the hash of a frame that tells of it, and in no other's.
+TEST(SceneHashes, LampsForSomeThingsAreInTheHashOfTheirFrameAlone) {
+  const World w;
+  Bytes plain, some;
+  scene3_hash(w.s, &plain);
+  Scene3 s = w.s;
+  s.draw_lamps = {{1, 3}}, s.lamps_of.assign(s.draw_count + s.cards.size(), 0), s.lamps_of[0] = 1;
+  const Hash one = scene3_hash(s, &some);
+  ASSERT_EQ(some.size(), plain.size() + 32);
+  EXPECT_TRUE(std::equal(plain.begin(), plain.end(), some.begin()));
+  std::set<Hash> seen{scene3_hash(w.s), one};
+  s.draw_lamps[0].casts = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
+  s.lamps_of[0] = 0, s.lamps_of.back() = 1;
+  EXPECT_TRUE(seen.insert(scene3_hash(s)).second);
 }
 
 /// The composite alone reads a look: another one is another frame, over the same view and the same 3D section.
@@ -995,11 +1017,13 @@ TEST(SceneHashes, AScalesReadingIsHashed) {
   World w;
   Draw3 d = w.k;
   d.color_by = ValueColor{S::SurfaceValue::X, 1, 10, make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 1, 1, 1}}}, S::Interpolation::OkLab, false)};
-  Draw3 even = d, ratio = d, other = d;
-  even.color_by->scale = ValueColor::Scale{};
-  ratio.color_by->scale = ValueColor::Scale{true, {}};
-  other.color_by->scale = ValueColor::Scale{false, {1, 0, 0}};
-  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other)};
+  Draw3 even = d, ratio = d, other = d, falls = d, moved = d;
+  even.color_by->scale = ValueColor::Scale{false, false, {}, {1, 10}};
+  ratio.color_by->scale = ValueColor::Scale{true, false, {}, {1, 10}};
+  other.color_by->scale = ValueColor::Scale{false, false, {1, 0, 0}, {1, 10}};
+  falls.color_by->scale = ValueColor::Scale{false, true, {}, {1, 10}};
+  moved.color_by->scale = ValueColor::Scale{false, false, {}, {1, 11}};
+  const std::array all{draw3_hash(d), draw3_hash(even), draw3_hash(ratio), draw3_hash(other), draw3_hash(falls), draw3_hash(moved)};
   for (std::size_t i = 0; i < all.size(); ++i)
     for (std::size_t k = 0; k < i; ++k) EXPECT_NE(all[i], all[k]) << i << " " << k;
 }
@@ -1021,6 +1045,42 @@ TEST(SceneHashes, TheLinesOnASurfaceAreHashedWhole) {
   for (const std::size_t c : {0, 1, 2, 3}) another([c](SurfaceLines& l) { l.color[c] += .05f; });
   another([](SurfaceLines& l) { l.width = .03f; });
   for (const std::size_t end : {0, 1}) another([end](SurfaceLines& l) { l.part[end] = .5f; });
+}
+
+/// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a
+/// cutter is hashed as before there were any (the goldens).
+TEST(SceneHashes, ACutIsHashedWhole) {
+  Draw3 d = World().m;
+  d.cut_by = {0, 2}, d.body = true, d.cut_color = Vec3{.1f, .2f, .3f};
+  std::set<Hash> seen{draw3_hash(World().m), draw3_hash(d)};
+  const auto another = [&](auto change) {
+    Draw3 x = d;
+    change(x);
+    EXPECT_TRUE(seen.insert(draw3_hash(x)).second);
+  };
+  another([](Draw3& x) { x.cut_by = {0, 1}; });
+  another([](Draw3& x) { x.cut_by = {0}; });
+  another([](Draw3& x) { x.body = false; });
+  another([](Draw3& x) { x.joint = 1; });
+  another([](Draw3& x) { x.exact.resize(1); });
+  another([](Draw3& x) { x.cut_color.reset(); });
+  another([](Draw3& x) { x.cut_color = Vec3{}; });
+  another([](Draw3& x) { x.inside_of = 0; });
+  another([](Draw3& x) { x.inside_of = 1; });
+  for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
+  Scene3 s;
+  std::set<Hash> scenes{scene3_hash(s)};
+  const auto with = [&](auto change) {
+    change(s);
+    EXPECT_TRUE(scenes.insert(scene3_hash(s)).second);
+  };
+  with([](Scene3& x) { x.cutters.resize(1), x.cutters[0].place.resize(1); });
+  with([](Scene3& x) { x.cutters[0].shape = S::CutterShape::Ball; });
+  with([](Scene3& x) { x.cutters[0].place[0].at[1] = 1e-9; });
+  with([](Scene3& x) { x.cutters[0].place[0].turn[5] = 1; });
+  with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
+  with([](Scene3& x) { x.cutters[0].exact.resize(2); });
+  with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
 }
 
 TEST(SceneHashes, GoldenBytesOfEveryKind) {

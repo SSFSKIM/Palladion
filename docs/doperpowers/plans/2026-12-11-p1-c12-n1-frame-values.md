@@ -37,6 +37,7 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-24) What a frame costs to describe in new authors' shots (below), and the time's ramps, comparisons and choices (`D22`): #914, for the forty-ninth.
 - [x] (2026-12-24) What a card shows is one object while it stands (`D24`), and the first frames of a video outline each stroke once between them: for the fiftieth.
 - [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
+- [x] (2026-12-26) A formula's arithmetic in binary32, the same to the bit on the processor and in a kernel (`D26`): for the fifty-second. The first step of moving curves by a kernel.
 - [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
 
 ## Decisions
@@ -207,15 +208,15 @@ A move above many draws would rewrite every record under it (155 ms a step for a
 | E2 | a paint step: its parent's `visible`, `opacity`, `stroke_scale` | The first two stay exact everywhere. A stale stroke scale has E1's closure. |
 | E3 | a parametric curve's sampling tolerance, and the geometry memo's key for it | Static: every parametric curve is a read node. |
 | E4 | the world bounds a geometry step, or a memo's hit, writes | Written. Only E5 reads them, and E5 does not exist under `G`. |
-| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. |
+| E5 | a declared `World`, `AnchorBox` or `PointsBox` read in the world's frame | None of `G` or a node under it: validation refuses one that is not framed at `G` or below, and `carry.cpp` checks it again at open, with box reads of `G`'s ancestors. What a Copies of 2D nodes draws counts in such a box, each copy from the Copies' own world (`read_box`). |
 | E6 | a warp's capture | Reads locals under `G`, no world. |
 | W1 | `K5.d`'s cheap test (`keeps_plain`) | The switch's bound (below); the exact world only where the bound does not decide. |
 | W2 | a draw past the switch (`decide_rebase`, `rebased_affine`, `stroke_reach`) | On demand. |
-| W3 | a draw in view written own (out of range, or a weld placed apart) | On demand. |
+| W3 | a draw in view written own (out of range, or a weld placed apart), and a Copies of 2D nodes whose map is out of range (`Writer::shape`) | On demand. |
 | W4 | a clipped curve's cut, its memos' keys, the weld's test | Static: every clipped curve is a read node. |
 | W5 | a lattice: its anchor, its lines, its memo's key | Static: every lattice is a read node. |
 | W6 | the unresolved gate: the stroke width of a path that is not complete | On demand, at each step such a node would be drawn, whether or not it has a record. |
-| W7 | the width of a direct or own stroke | On W2's and W3's paths only. |
+| W7 | the width of a direct or own stroke, a copied node's among them | On W2's and W3's paths only. |
 | W8 | the header | `G` and the nodes above it are evaluated and owned whenever they vary. |
 | W9 | the camera, a Tier 1 surface, a card's root, a light | Never under `G`. |
 | W10 | the self-check's comparisons with the full evaluation | Exempt: exactly the three fields of a node that is no read node. |
@@ -339,6 +340,38 @@ On `palladion-l4`, at ec6976fa4 against its base (2026-12-25, `ladder.py`, two t
 At 256 the processors hold the rate, sharp and blurred. The video lies above the frame loop's own 4.7 and 23.4 ms at 256. By the code that is no second description: the draw takes the one that the plan made (`plan_ahead.h`). But a thread plans 24 frames one after another, so 120 frames keep 5 threads busy, and no chunk is ready before 24 descriptions. A longer video tells whether that is all of it.
 
 A curve at rest costs about 0.1 µs a frame more, to learn that it rests: some 3% of describing `orbits`, whose 240 curves are played from tables.
+
+### D26: a formula's arithmetic in binary32 is one text
+
+A curve that a kernel makes must have the points that the processor would give it: blurs, cards and lint read them there, and the 2D function has an executor on each side. Metal has no binary64, and each driver's `sin` ends in its own bits.
+
+- **One text is compiled as C++ and as Slang** (`shaders/formula/palladion/formula/f32.h`; `steps.h` has each operation's value and slope by the table's rules). It rests on what every GPU rounds as IEEE says: `+ - *`, comparisons, whole numbers and bits. A quotient and a root are the device's own, put right by an integer remainder. `LineProgram::knots_f32` is the processor's side.
+- **A number of at most 2^-126 in size is 0** wherever an operation may leave one, since some GPUs make 0 of a denormal and some keep it. That is the flush that the table's bound counts with. A first form made 0 of everything below 2^-100, and a quotient of two bells was then no number far out, where the bound was small.
+- **It lies within the operation table's own bound** on an evaluation in binary32 (`f32_bound`) wherever there is one, or within 2^-100 of that: at 2.7 million points of 4,000 random graphs, in value and in slope. So one criterion says which curves a kernel may take, the bound at their points, and no function has a range of its own to look after. An operation that the text doesn't have refuses its line (`f32_has_step`), and `atan2` of a -0 and a negative number has a bound that no curve passes, since a zero has no sign here.
+- **A library of such kernels is `AS_WRITTEN`,** a new option of the shader tool. `NO_CONTRACT` sets its marks after Slang's optimizer has merged constants: `(1 - (1 - x)) - x` was 0 by then, on every device alike. The option keeps the optimizer to the source as well.
+
+**It costs no picture.** Every moving curve of five shots and two sheets of curves, in every frame, against binary64 (the farthest point, in units of the scene; a unit is 270 pixels at 4K):
+
+| Shot | curves × frames | off by at most | across the curve | rounding a point to binary32, as today |
+|---|---:|---:|---:|---:|
+| `fourier` | 30,051 | 7.5e-6 | 3.0e-6 | 5.3e-7 |
+| `ivt` | 30,949 | 2.4e-6 | 1.4e-6 | 2.6e-7 |
+| `orbits` | 38,713 | 5.9e-6 | 1.1e-6 | 9.5e-7 |
+| `rotation`, `vector_spaces` | 5,788 | 3.5e-6 | 1.3e-6 | 4.9e-7 |
+| 256 and 64 curves of one formula | 230,080 | 2.0e-6 | 2.0e-6 | 2.6e-7 |
+
+That is 0.002 of a pixel at 4K at most.
+
+**It costs no time that counts.** Picoseconds for one evaluation, where the GPU has many to make (`Formula.Cost`, others beside it):
+
+| | product | quotient | root | sine and cosine | `exp` | `log` | `pow` | `atan2` | `mod` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L4 | 0.4 | 10 | 10 | 4 | 3 | 3 | 18 | 15 | 10–23 |
+| M2 Pro | 0 | 39 | 36 | 18 | 13 | 13 | 91 | 61 | 45 |
+
+A curve of 100 points whose formula has four sines and a quotient is 3 ns on an L4, so 10,000 of them are 0.03 ms.
+
+**Compared word for word** (`pld_formula_gpu_test`, the job `formula-words`): every function at every float on the M2 Pro, one float in 251 on an L4 and on Mesa's software driver, and on all three the functions of two, every step and the read of a table at two million random operands.
 
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
@@ -499,7 +532,10 @@ A hundred to three hundred curves of one formula is an ordinary picture: a flow,
 
 **The form,** settled with the 2D nodes' lead (2026-12-24, from reading the code; nothing of it is measured):
 
-- **The arithmetic first, by itself.** The 2D function has two executors that give the same bytes, and blurs, cards and lint read a path's points on the processor. So a formula needs one definition that both sides compute to the bit: `+ - *` are exact, division and root are in `coverage2d_bin_float.slang`, and `sin`, `cos`, `exp`, `log` and `pow` have to be made of those. `expr_interp.slang` takes the driver's and won't do. Any reader can then ask the processor for the `Path32` of a plan and its inputs. If this costs a curve's picture or too much time, the rest does not land.
+- **The arithmetic is there, by itself (`D26`),** and costs neither picture nor time. Any reader can ask the processor for the `Path32` of a plan and its inputs. The kernel runs a `LineProgram`'s operations: a flat list, with the constants of each curve beside it. Curves are put together by their list, not by their formula: terms that are 0 at the instant are not in it, and tables are added up only where the sum can be used, so one formula has 55 operations at one read and 640 at another (`TermsThatAreZeroAtTheInstantCostNothing`). A table's first sample and length change with the reads too.
+- **At a table's corner the slope is asked 2^-12 of the cubic inside it,** and not at `CurveCuts::Corner::t`, whose 2^-32 vanishes in binary32: the slope then came from the wrong side 44% of the time, and the curve lay up to 97 pixels off at 4K. So asked, it lies as near as binary64's (`C3`'s read, 82 curves with 4,031 corners, tables of 24 to 192 cells). With thousands of cells, 2^-12 of a cubic comes near the parameter's own last bit, and the side must be told to `f32_table` instead.
+- **The criterion is the bound on the points, not that on the slopes.** Of 2,118 random curves drawn from binary32 knots, all 1,565 whose bound at the knots was at most a quarter of the tolerance came within .94 of it. The slope bound of a table's read allows for the segments beside it everywhere and would refuse nearly every cubic through a table.
+- **A cubic's length is the difference of the cuts in binary64:** neighbouring cuts often round to the same parameter.
 - **A sum over tables comes to the kernel folded.** Where a formula adds many table reads times numbers of the instant, those numbers make one table for each curve and instant, and that is the kernel's input, whoever folds it. `C3` measured an author's shot of 11 curves of 84 reads each: folded, an instant costs a curve 84 × 290 multiply-adds.
 - **The plan of a curve stands for a run of 8 frames (`D25`):** the parameters of its pieces, where runs start, how each piece is reached, and for each eight pieces their box, the bound on the second difference with its sum, most and sum of roots, and the largest and least control difference along each axis, as `PathWords::Groups` has them. All come from the intervals that make the cuts. A frame brings the formula's inputs, the map and the paint.
 - **A pass before the 2D passes writes the paths** into a slot of their own, in the words that those passes read; a bit in `Draw::path` says which slot. Strokes, morphs and text along a curve can share this way in. Numbers of verbs and points are known before any dispatch, so there is no counting on the GPU.

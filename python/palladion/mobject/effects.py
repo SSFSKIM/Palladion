@@ -652,8 +652,9 @@ def _refuse(h, kind: str) -> None:
     if h.node is None:
         if solid := next((m for m in h.get_family() if m.node is not None and m.node.KIND in _SOLID), None):
             _refuse_solid(h, kind, solid)
+        one = len(h._submobjects) == 1
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
-                         f"in a `P.Layer(...)`, which has one, or say it of each member")
+                         f"in a `P.Layer(...)`, which has one, or say it of {f'what it holds, `group[0].set_{kind}(...)`' if one else 'each member'}")
     if h.node.KIND in _SOLID:
         if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
             _refuse_solid(h, kind, h)

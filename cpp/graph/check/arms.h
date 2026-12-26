@@ -173,6 +173,10 @@ void defined_arm(const Exec& base);
 /// chunks, each reading its range and the pictures from its own row. The sum is the CPU's with no per-lifetime fill and
 /// with each of two; where the callback leaves a word of its row out, one fill gives other bytes than the other.
 void table_arm(const Exec& base);
+/// An instance of chosen products alone (InstanceContext::only), on real kernels: two stored products of a frame, one
+/// made from the other, are made before the frame in one unit. The frame then reads them and has the bytes it has where
+/// it makes everything itself.
+void only_arm(const Exec& base);
 /// An own slot a frame has none of (Sizes::absent), on real kernels: a node between two others of its kind that lacks
 /// what they have gives the passes, slots and bytes of a member that never declared it, and the CPU's words, with reuse
 /// off and on, with no per-lifetime fill and with each of two.

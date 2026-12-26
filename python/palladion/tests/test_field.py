@@ -206,6 +206,7 @@ def test_a_read_is_the_engines_on_grids_of_every_kind(seed, pld_ir, tmp_path):  
         np.testing.assert_array_equal(got, want, err_msg=f"{name} at {t}")
 
 
+@pytest.mark.filterwarnings("ignore:.*moments a second are few:palladion.field.FieldWarning")
 @pytest.mark.parametrize("seed", range(6))
 def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):  # noqa: F811
     r, rng = random.Random(seed), np.random.default_rng(seed)

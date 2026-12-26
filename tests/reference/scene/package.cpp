@@ -261,6 +261,11 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    case schema::SurfaceMapKind::Specular:
+    case schema::SurfaceMapKind::Coat:
+    case schema::SurfaceMapKind::CoatNormal:
+    case schema::SurfaceMapKind::Anisotropy:
+    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's white gloss, coat, drawn-out gloss or sheen");
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -503,10 +508,12 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   std::size_t automatic_node = 0;
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
+  std::vector<char> opened(nodes.size(), 0);   // under a node that names a Cutter
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const schema::Node& node = *nodes.Get(i);
     const eval::EvaluatedNode& e = now.nodes[i];
     const std::string name = name_of(node, i);
+    opened[i] = (node.parent() >= 0 && opened[std::size_t(node.parent())]) || (node.cut_by() && node.cut_by()->size());
     const auto refuse = [&](const char* kind) { out.undrawn[kind].push_back(name); };
     grouped[i] = (node.parent() >= 0 && grouped[std::size_t(node.parent())]) || node.blend() != schema::BlendMode::Normal || node.isolate() ||
                  node.part() != schema::Part::Content || e[PropertyId::LayerOpacity][0] != 1;
@@ -549,7 +556,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::ColorScale:
       case schema::NodeKind::Footage:
+      case schema::NodeKind::Cutter:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -567,6 +576,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
         if (light.picture()) refuse("picture as the sky");
+        if (light.lights() || light.casts()) refuse("lamp for some things alone, or whose shadows only some throw");
+        if (e[PropertyId::LightDiffuse][0] != 1 || e[PropertyId::LightSpecular][0] != 1) refuse("light of which what surfaces scatter and what they mirror is weighed");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
@@ -595,6 +606,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
               if (largest(color * strength) > 0) out.stated_fills.push_back(name);
             } else world.fill.radiance += color * strength;
             break;
+          case schema::LightKind::Ball: refuse("lamp that is a ball"); break;
           default: refuse("light of a kind this renderer does not know");
         }
         break;
@@ -612,7 +624,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (opened[i]) not_drawn("surface that a cutter cuts open");
+        if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
+        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
+        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
+        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
+        if (surface.strand()) not_drawn("hair");
+        if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
         if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
+        if (surface.color_by() && surface.color_by()->scale() != UINT32_MAX) not_drawn("surface with the colours of a scale");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;

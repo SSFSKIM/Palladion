@@ -155,12 +155,28 @@ TEST(Tape, RandomIsTheTablesToTheBit) {
   ASSERT_TRUE(tape) << error;
   const auto program = pe::Program::compile(b.graph, outputs, 2, error);
   ASSERT_TRUE(program) << error;
-  for (const double x : {0., 1., -1., 77., -4096., 16777216., 3e9, -5e9, 1e15, 2.4, -2.5}) {
+  std::vector<double> asked{0., 1., -1., 77., -4096., 16777216., 3e9, -5e9, 1e15, 2.4, -2.5, .49999997};
+  for (const double x : {0x1p22, 0x1p23, 0x1p24})  // where a half is no longer between two of them
+    for (int k = -3; k <= 3; ++k) asked.insert(asked.end(), {x + k, -x - k, x + k + .5});
+  for (const double x : asked) {
     const double at[2] = {double(float(x)), double(float(x / 2))};
     double want[3];
     program->evaluate(pe::Point{0, at}, want);
     const TapeResult got = run_tape(tape->words, float(at[0]), float(at[1]), {});
     for (int k = 0; k < 3; ++k) EXPECT_EQ(double(got.p[std::size_t(k)]), want[k]) << x << " " << k;
+  }
+  const auto first = [&](float x) { return run_tape(tape->words, x, 0, {}).p[0]; };
+  EXPECT_NE(first(8388609), first(8388610));
+  // And at many places at once.
+  for (std::size_t from = 0; from < asked.size(); from += kTapePlaces) {
+    const auto x = [&](std::size_t i) { return float(asked[std::min(from + i, asked.size() - 1)]); };
+    TapePlaces u, v;
+    for (std::size_t i = 0; i < kTapePlaces; ++i) u[i] = x(i), v[i] = x(i) / 2;
+    const auto all = run_tape_over(tape->words, u, v, {});
+    for (std::size_t i = 0; i < kTapePlaces; ++i) {
+      const TapeResult got = run_tape(tape->words, u[i], v[i], {});
+      for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(all[k][i], got.p[k]) << x(i) << " " << k;
+    }
   }
 }
 

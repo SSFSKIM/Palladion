@@ -1082,6 +1082,45 @@ void table_arm(const Exec& base) {
   if (ex.kernels) EXPECT_NE(one, two) << "a callback that leaves part of its row unwritten gives the same bytes under two fills";
 }
 
+void only_arm(const Exec& base) {
+  std::string error;
+  Exec ex = runs_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto frame = [](std::string name, std::vector<std::string> only) {
+    Run r = run("only." + std::move(name), [](const RegistrySnapshot& reg) {
+      GraphBuilder b(reg);
+      NodeRef at = b.add("g.source", {Value::u32(71)});
+      std::uint32_t seed = 72;
+      for (const std::string op : {"mad", "over", "mad", "lerp"}) {
+        const std::string kind = "g." + op + ".h16", shared = op == "mad" ? ".shared" : "";
+        at = b.add("g.run." + op + ".h16" + shared, floats8(link_params(kind, seed++)), {{Input::of(at)}});
+      }
+      encode(b, at);
+      return b.build();
+    });
+    r.only = std::move(only);
+    return r;
+  };
+  for (const std::uint32_t fill : {0u, 1u}) {
+    SCOPED_TRACE("fill " + std::to_string(fill));
+    ex.lifetime_fill = fill;
+    ex.store = nullptr;
+    const Outcome own = go(ex, frame("the frame's own", {}));
+    LocalResolver store(*ex.device, ex.device->derivedBudget());
+    store.own_unit = [](const ProductRequest&) { return false; };
+    ex.store = &store;
+    const Outcome pack = go(ex, frame("the pack", {"g.run.mad.h16.shared"}));
+    EXPECT_EQ(pack.units, 1u);
+    EXPECT_TRUE(pack.captures.empty());
+    EXPECT_EQ(pack.count("g.encode"), 0u);
+    EXPECT_EQ(pack.count("g.run.mad.h16.shared"), 2u);
+    const Outcome reads = go(ex, frame("the frame that reads it", {}));
+    EXPECT_EQ(reads.count("g.run.") - reads.fills("g.run."), 1u) << "all but the last is in the store";
+    const std::vector<std::uint8_t>*a = picture(own, "its own"), *b = picture(reads, "read");
+    if (a && b && ex.kernels) EXPECT_TRUE(*a == *b) << "what the pack made differs from what the frame makes";
+  }
+}
+
 void absent_arm(const Exec& base) {
   std::string error;
   Exec ex = lifetime_exec(base, &error);

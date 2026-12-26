@@ -81,7 +81,7 @@ SCRIPT_READS = ("get_color", "get_colors", "get_fill_color", "get_fill_colors", 
                 "get_fill_opacities", "get_stroke_color", "get_stroke_colors", "get_stroke_width",
                 "get_stroke_opacity", "get_stroke_opacities", "get_opacity", "get_brightness", "get_sheen_direction",
                 "get_sheen_factor", "get_style", "get_all_points", "get_anchors", "get_start_anchors",
-                "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "get_angle",
+                "get_end_anchors", "get_vertices", "get_arc_length", "point_from_proportion", "at", "get_angle",
                 "get_length", "get_vector", "get_unit_vector", "get_slope", "get_projection", "get_arc_center",
                 "get_first_handle", "get_last_handle", "get_num_points", "c2p", "coords_to_point", "p2c",
                 "point_to_coords", "n2p", "number_to_point", "p2n", "point_to_number", "i2gp",
@@ -264,11 +264,12 @@ def deepcopy_at_line(handle, memo, own=None):
     from palladion.core import Node
     from palladion.layout.measure import forget_plays
 
-    from .copying import LATER, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
+    from .copying import LATER, LINE, SHADOW, copy_placed, own_values, plans_in_copy, rebind_reads
 
     if _OFF or _IN_CALL or "_real" in handle.__dict__:
         return copy_placed(handle, memo)
     own = not _internal(sys._getframe(2).f_code.co_filename) if own is None else own
+    memo.setdefault(LINE, line())
     values = own_values(handle, memo, own)
     LATER.append([] if own else None)
     try:
@@ -518,22 +519,32 @@ def _stays_in_its_room(item) -> bool:
     return bool(np.all(needed[:2] >= kept[:2] - 1e-6) and np.all(needed[2:] <= kept[2:] + 1e-6))
 
 
-def _box_component(h, channel: str, component: int):
-    """Component (0-2 min x, y, z; 3-5 max) of the box placement reads reduce for handle `h`
-    at its base, over its anchors ("anchor_box") or every point ("points_box"): what the
-    engine's box read of its node, captured where a clip starts from the base, answers."""
-    from .placement import _end
-    from .values import lin_reduce
+def _box_groups(h, channel: str) -> list:
+    """What placement reads reduce for handle `h` at its base, over its anchors ("anchor_box") or every point
+    ("points_box")."""
+    from .membership import steady
 
     groups = []
-    for m in _drawing(h):
-        try:
-            groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
-        except _NotNumbers:
-            if not _stays_in_its_room(m):
-                raise
+    with steady():
+        for m in _drawing(h):
+            try:
+                groups += [g for g in m._placed_groups(channel == "anchor_box") if len(g[0])]
+            except _NotNumbers:
+                if not _stays_in_its_room(m):
+                    raise
     if not groups:
         raise _NotNumbers
+    return groups
+
+
+def _box_component(h, channel: str, component: int, groups: list | None = None):
+    """Component (0-2 min x, y, z; 3-5 max) of the box of `_box_groups` (`groups`, where the caller has them): what
+    the engine's box read of its node, captured where a clip starts from the base, answers."""
+    from palladion.mobject.placement import _end
+    from palladion.mobject.values import lin_reduce
+
+    if groups is None:
+        groups = _box_groups(h, channel)
     d, low = component % 3, component < 3
     return lin_reduce([_end(a, off, d, low) for a, off in groups], low).value()
 

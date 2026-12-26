@@ -79,20 +79,51 @@ std::shared_ptr<const ColourScale> ColourScale::of(const S::Composition& comp, s
                                              (*shown)[0] != 0 ? std::optional(colour_of(*none)) : std::nullopt);
 }
 
+bool ColourScale::spans(double low, double high) const {
+  return std::fabs(low) <= kMost && std::fabs(high) <= kMost && (low == high || spacing_ != S::ScaleSpacing::Ratio || low * high > 0);
+}
+
 double ColourScale::place(double v, double low, double high) const {
-  if (std::isnan(v)) return kNaN;
+  if (!(std::fabs(v) <= kMost) || !spans(low, high)) return kNaN;
   if (low == high) return 0.5;
   const double t = spacing_ == S::ScaleSpacing::Ratio ? std::log(v / low) / std::log(high / low) : (v - low) / (high - low);
   return std::isnan(t) ? kNaN : unit(t);
 }
 
+float ColourScale::edge(std::size_t stop, double low, double high) const {
+  const double p = stops_[stop].place;
+  return float(spacing_ == S::ScaleSpacing::Ratio ? low * std::pow(high / low, p) : low + p * (high - low));
+}
+
+std::array<double, 4> ColourScale::of_none() const {
+  return none_ ? std::array<double, 4>{(*none_)[0], (*none_)[1], (*none_)[2], 1} : std::array<double, 4>{kNaN, kNaN, kNaN, 0};
+}
+
 std::array<double, 4> ColourScale::at(double t, std::array<double, 4>* slope) const {
   if (slope) *slope = {};
-  if (std::isnan(t)) return none_ ? std::array<double, 4>{(*none_)[0], (*none_)[1], (*none_)[2], 1} : std::array<double, 4>{kNaN, kNaN, kNaN, 0};
+  if (std::isnan(t)) return of_none();
   const auto past = std::upper_bound(stops_.begin(), stops_.end(), t, [](double v, const Stop& s) { return v < s.place; });
-  const std::size_t i = past == stops_.begin() ? 0 : std::size_t(past - stops_.begin()) - 1;
+  return part(past == stops_.begin() ? 0 : std::size_t(past - stops_.begin()) - 1, t, slope);
+}
+
+std::array<double, 4> ColourScale::colour(double v, double low, double high, std::array<double, 4>* slope) const {
+  const double t = place(v, low, high);
+  if (std::isnan(t) || low == high) return at(t, slope);
+  if (slope) *slope = {};
+  const float n = float(v);
+  std::size_t from = 0;
+  for (std::size_t many = stops_.size(); many > 1;) {
+    const std::size_t half = many / 2;
+    if ((n >= edge(from + half, low, high)) != (high < low)) from += half, many -= half;
+    else many = half;
+  }
+  return part(from, t, slope);
+}
+
+/// The colour at a place that lies at `i` or after it, and before the next stop.
+std::array<double, 4> ColourScale::part(std::size_t i, double t, std::array<double, 4>* slope) const {
   const double from = stops_[i].place, width = i + 1 < stops_.size() ? stops_[i + 1].place - from : 0;
-  const double s = width > 0 ? std::max(t - from, 0.0) / width : 0;
+  const double s = width > 0 ? std::clamp((t - from) / width, 0.0, 1.0) : 0;
   const StopColours& c = between_[i];
   if (slope && width > 0 && t >= from) {
     std::array<double, 3> v, d;
@@ -176,6 +207,7 @@ namespace {
 /// Writes operations after those that are there, a constant once.
 struct Pen {
   Graph& out;
+  std::vector<std::uint32_t>* ahead;
   std::map<std::uint64_t, std::uint32_t> constants{};
 
   std::uint32_t put(ExprNode n) {
@@ -204,15 +236,29 @@ struct Pen {
     std::uint32_t q = scale.spacing() == S::ScaleSpacing::Ratio
                           ? op(Op::Div, op(Op::Log, op(Op::Div, v, low)), op(Op::Log, op(Op::Div, high, low)))
                           : op(Op::Div, op(Op::Sub, v, low), op(Op::Sub, high, low));
-    q = op(Op::Select, op(Op::And, op(Op::Eq, low, high), op(Op::Eq, v, v)), constant(0.5), q);
-    const std::uint32_t known = op(Op::Eq, q, q), t = op(Op::Min, op(Op::Max, q, constant(0)), constant(1));
+    const bool still = out.nodes[low].op == Op::Const && out.nodes[high].op == Op::Const;  // the range is numbers
+    const double from = out.nodes[low].value, to = out.nodes[high].value;
+    const std::uint32_t flat = op(Op::Eq, low, high);
+    q = op(Op::Select, op(Op::And, flat, op(Op::Eq, v, v)), constant(0.5), q);
+    const auto size = [&](std::uint32_t x) { return op(Op::Max, x, op(Op::Neg, x)); };
+    std::uint32_t most = constant(!still || scale.spans(from, to) ? ColourScale::kMost : -1);  // the largest number that has a colour
+    if (!still) {
+      std::uint32_t spans = op(Op::Le, op(Op::Max, size(low), size(high)), most);
+      if (scale.spacing() == S::ScaleSpacing::Ratio) spans = op(Op::And, spans, op(Op::Or, flat, op(Op::Lt, constant(0), op(Op::Mul, low, high))));
+      most = op(Op::Select, spans, most, constant(-1));
+      if (ahead) ahead->push_back(most);
+    }
+    const std::uint32_t known = op(Op::And, op(Op::Eq, q, q), op(Op::Le, size(v), most));
+    const std::uint32_t t = op(Op::Min, op(Op::Max, q, constant(0)), constant(1));
     // The part of the scale it falls in: where that begins, the colour there and how it goes on.
     struct Part {
-      double from;
+      std::size_t stop;
       std::array<double, 7> has;
     };
     std::vector<Part> parts;
     const auto& stops = scale.stops();
+    bool edges = false;  // where two colours meet, the number itself says on which side it is; elsewhere its place does as well
+    for (std::size_t i = 1; i < stops.size(); ++i) edges |= stops[i].place == stops[i - 1].place;
     for (std::size_t i = 0; i < stops.size(); ++i) {
       const auto in_space = [&](std::size_t k) {
         const auto& c = stops[k].colour;
@@ -221,13 +267,33 @@ struct Pen {
       const auto a = in_space(i), b = in_space(std::min(i + 1, stops.size() - 1));
       const double width = i + 1 < stops.size() ? stops[i + 1].place - stops[i].place : 0;
       if (i == 0 && stops[0].place > 0) parts.push_back({0, {0, a[0], a[1], a[2], 0, 0, 0}});
-      if (i + 1 < stops.size() && width == 0) continue;  // none of its own at a hard edge
-      Part p{stops[i].place, {stops[i].place, a[0], a[1], a[2], 0, 0, 0}};
+      if (i > 0 && i + 1 < stops.size() && width == 0) continue;  // none of its own at a hard edge; the first has what lies before it
+      Part p{i, {stops[i].place, a[0], a[1], a[2], 0, 0, 0}};
       for (std::size_t k = 0; k < 3 && width > 0; ++k) p.has[4 + k] = (b[k] - a[k]) / width;
       parts.push_back(p);
     }
     std::vector<std::uint32_t> after(parts.size(), kNone);
-    for (std::size_t i = 1; i < parts.size(); ++i) after[i] = op(Op::Le, constant(parts[i].from), t);
+    if (!edges || parts.size() < 2) {
+      for (std::size_t i = 1; i < parts.size(); ++i) after[i] = op(Op::Le, constant(stops[parts[i].stop].place), t);
+    } else if (still) {
+      for (std::size_t i = 1; i < parts.size(); ++i) {
+        const std::uint32_t up = op(Op::Le, constant(scale.edge(parts[i].stop, from, to)), v);
+        after[i] = from == to ? op(Op::Le, constant(stops[parts[i].stop].place), t) : to < from ? op(Op::Not, up) : up;
+      }
+    } else {
+      const std::uint32_t width = op(Op::Sub, high, low), falls = op(Op::Lt, width, constant(0));
+      const std::uint32_t by = scale.spacing() == S::ScaleSpacing::Ratio ? op(Op::Div, high, low) : kNone;
+      const std::uint32_t way = op(Op::Select, falls, constant(-1), constant(1)), turned = op(Op::Lt, way, constant(0));
+      if (ahead) ahead->push_back(way);
+      for (std::size_t i = 1; i < parts.size(); ++i) {
+        const double place = stops[parts[i].stop].place;
+        const std::uint32_t at = by == kNone ? op(Op::Add, low, op(Op::Mul, constant(place), width)) : op(Op::Mul, low, op(Op::Pow, by, constant(place)));
+        const std::uint32_t e = op(Op::Select, flat, constant((place <= .5 ? -2 : 2) * ColourScale::kMost), at);  // of no width, its middle
+        if (ahead) ahead->push_back(e);
+        const std::uint32_t up = op(Op::Le, e, v);
+        after[i] = put({.op = Op::Select, .type = ExprType::Bool, .a = turned, .b = op(Op::Not, up), .c = up});
+      }
+    }
     const auto chosen = [&](auto&& self, std::size_t what, std::size_t first, std::size_t end) -> std::uint32_t {
       if (end - first == 1) return constant(parts[first].has[what]);
       const std::size_t mid = (first + end) / 2;
@@ -235,7 +301,7 @@ struct Pen {
       return below == above ? below : op(Op::Select, after[mid], above, below);
     };
     const auto of = [&](std::size_t what) { return chosen(chosen, what, 0, parts.size()); };
-    const std::uint32_t along = op(Op::Sub, t, of(0));
+    const std::uint32_t along = edges ? op(Op::Max, op(Op::Sub, t, of(0)), constant(0)) : op(Op::Sub, t, of(0));
     std::array<std::uint32_t, 3> c;
     for (std::size_t k = 0; k < 3; ++k) c[k] = op(Op::Add, of(1 + k), op(Op::Mul, along, of(4 + k)));
     if (scale.interpolation() == S::Interpolation::OkLab) {
@@ -248,12 +314,13 @@ struct Pen {
     }
     std::array<std::uint32_t, 4> made;
     const auto& none = scale.none();
+    const std::uint32_t nothing = none ? kNone : op(Op::Div, constant(0), constant(0));  // no number, even of one that is too large
     for (std::size_t k = 0; k < 3; ++k) {
       std::uint32_t x = op(Op::Min, op(Op::Max, c[k], constant(0)), constant(1));
       if (scale.interpolation() != S::Interpolation::Encoded)
         x = op(Op::Select, op(Op::Le, x, constant(.0031308)), op(Op::Mul, x, constant(12.92)),
                op(Op::Sub, op(Op::Mul, op(Op::Pow, x, constant(1 / 2.4)), constant(1.055)), constant(.055)));
-      made[k] = op(Op::Select, known, x, none ? constant((*none)[k]) : q);  // which is no number there
+      made[k] = op(Op::Select, known, x, none ? constant((*none)[k]) : nothing);
     }
     made[3] = none ? constant(1) : op(Op::Select, known, constant(1), constant(0));
     return made;
@@ -262,15 +329,20 @@ struct Pen {
 
 }  // namespace
 
-Graph without_scales(const Graph& graph, std::span<std::uint32_t> outputs) {
+Graph without_scales(const Graph& graph, std::span<std::uint32_t> outputs, std::vector<std::uint32_t>* ahead) {
   if (std::none_of(graph.nodes.begin(), graph.nodes.end(), [](const ExprNode& n) { return n.op == ExprOp::ScaleColor; })) return graph;
   Graph out;
   out.tables = graph.tables, out.fields = graph.fields, out.contents = graph.contents;
-  Pen pen{out};
+  Pen pen{out, ahead};
   std::vector<std::uint32_t> at(graph.nodes.size());
+  std::vector<char> alone(graph.nodes.size());  // whether the moment decides it, and no row or place
   std::map<std::tuple<const ColourScale*, std::uint32_t, std::uint32_t, std::uint32_t>, std::array<std::uint32_t, 4>> written;
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
     ExprNode n = graph.nodes[i];
+    const ExprNode::Operands of_it = n.operands();
+    alone[i] = n.op == ExprOp::Const || n.op == ExprOp::Time || n.op == ExprOp::Read ||
+               (n.args.empty() && of_it.size() && n.op != ExprOp::Column && n.op != ExprOp::Sampled && n.op != ExprOp::Field && n.op != ExprOp::ScaleColor &&
+                std::all_of(of_it.begin(), of_it.end(), [&](std::uint32_t o) { return alone[o] != 0; }));
     for (std::uint32_t* o : {&n.a, &n.b, &n.c})
       if (*o != kNone) *o = at[*o];
     for (std::uint32_t& o : n.args) o = at[o];
@@ -280,7 +352,10 @@ Graph without_scales(const Graph& graph, std::span<std::uint32_t> outputs) {
     }
     const ScaleReading& of = *graph.scales.at(n.index);  // the caller's programs of it are compiled
     const auto [found, first] = written.try_emplace({of.scale.get(), n.a, n.b, n.c});
-    if (first) found->second = pen.colour(*of.scale, n.a, n.b, n.c);
+    if (first) {
+      pen.ahead = alone[graph.nodes[i].b] && alone[graph.nodes[i].c] ? ahead : nullptr;
+      found->second = pen.colour(*of.scale, n.a, n.b, n.c);
+    }
     at[i] = found->second[of.component];
   }
   for (std::uint32_t& o : outputs) o = at[o];

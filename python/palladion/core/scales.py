@@ -13,6 +13,7 @@ from . import tables
 from .nodes import MIXES, GradientStop, Prop, StopList, Tracker
 
 P = fb.PropertyId
+MOST = 1e30  # a number larger than this is none (cpp/eval/include/palladion/eval/scales.h kMost)
 
 # Between linear light and OKLab, as the engine has them (cpp/eval/include/palladion/eval/stop_colours.h).
 _CONES_OF = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
@@ -79,13 +80,18 @@ class ColorScale(Tracker):
         """Red, green, blue and opacity of `value` where the range is from `low` to `high`."""
         with np.errstate(all="ignore"):
             v, low, high = np.float64(value), np.float64(low), np.float64(high)
-            t = v if np.isnan(v) else np.float64(0.5) if low == high else np.log(v / low) / np.log(high / low) if self.ratio else (v - low) / (high - low)
+            places = np.array([p for _, p in self.stops])
+            spans = max(abs(low), abs(high)) <= MOST and (low == high or not self.ratio or low * high > 0)
+            t = np.float64("nan") if not (spans and abs(v) <= MOST) else np.float64(0.5) if low == high else \
+                np.log(v / low) / np.log(high / low) if self.ratio else (v - low) / (high - low)
+            # Told in 32 bits, and the number that a stop is at is on the side of the greater ones (ColourScale::edge).
+            edges = np.float32(low * (high / low) ** places if self.ratio else low + places * (high - low))
+            passed = places <= t if low == high else (np.float32(v) >= edges) != (high < low)
         if np.isnan(t):
             return (float("nan"),) * 3 + (0.0,) if self.missing is None else (*self.missing, 1.0)
-        t = min(max(t, 0.0), 1.0)
-        i = max(sum(p <= t for _, p in self.stops) - 1, 0)
+        i = max(int(np.count_nonzero(passed)) - 1, 0)
         (a, start), (b, end) = self.stops[i], self.stops[min(i + 1, len(self.stops) - 1)]
-        s = max(t - start, 0.0) / (end - start) if end > start else 0.0
+        s = min(max((float(t) - start) / (end - start), 0.0), 1.0) if end > start else 0.0
         a, b = into(a, self.mix), into(b, self.mix)
         return (*map(float, out_of(a + (b - a) * s, self.mix)), 1.0)
 

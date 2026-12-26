@@ -37,13 +37,13 @@ graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t plac
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
-void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents = true);  // `residents`: it is of the frame's own step
+void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, const loop::ResidentSet* residents);  // `residents`: what of them lies in resident memory; or null
 // The same of several tables, each from its byte `at` of the stream to its byte `to` of the places.
 struct PlacesOf {
   const PaintTable* table;
   uint64_t at = 0, to = 0;
 };
-void record_places(graph::RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents);
+void record_places(graph::RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, const loop::ResidentSet* residents);
 // coverage2d_compose_paint, whose kernels composite records with gradients, blends and levels.
 std::shared_ptr<const gpu::ShaderModule> paint_kernels(const Options&);
 

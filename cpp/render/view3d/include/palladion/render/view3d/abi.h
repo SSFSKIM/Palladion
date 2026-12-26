@@ -22,7 +22,7 @@ struct Run {
   std::uint32_t first, pad;  // the draw of the first of each
 };
 static_assert(sizeof(Run) == 24);
-inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kRunFrom = 13;  // of Chunk::looks and places: the run, over the flags of its draw
 inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
@@ -64,10 +64,11 @@ struct CopyDraw {
   std::uint32_t first_step;
   Chunk chunk;  // with all of its triangles
   std::uint32_t chunks;
-  std::uint32_t own[4];  // words in `values` of the first row's colour, metalness, roughness and emission; UINT32_MAX: `look`'s
+  std::uint32_t own[5];  // words in `values` of the first row's colour, metalness, roughness, emission and opacity; UINT32_MAX: `look`'s
+  std::uint32_t params, param_count;  // among the CopyParams after the steps
   Look look;             // which every copy has but for these
 };
-static_assert(sizeof(CopyDraw) == 168);
+static_assert(sizeof(CopyDraw) == 184);
 struct CopyStep {
   float clip[4][4];  // by columns
   float box[3][4];
@@ -81,9 +82,14 @@ struct CopyHead {
   std::uint32_t size[2];
   std::uint32_t first_unit[5], first_chunk[5];
   float reach[2];
-  std::uint32_t chunks_at, places_at, pad[2];
+  std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
-static_assert(sizeof(CopyHead) == 96);
+static_assert(sizeof(CopyHead) == 112);
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+struct CopyParam {
+  std::uint32_t at, width;
+};
+inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
   std::uint32_t first, bits, chunks, now, then[8];
@@ -128,16 +134,18 @@ static_assert(sizeof(Addresses) == 24);
 inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
-inline constexpr std::uint32_t kLinesFollow = 1, kShowsSky = 2;  // of ImageHead::more
+inline constexpr std::uint32_t kSky = UINT32_MAX;  // of ImageHead::list
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t more;            // kLinesFollow: SurfaceLines come after the images; kShowsSky: its image is a sky's (scene::shows_sky)
+  std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
+                                 // the shapes of those that take part of the draw away, with as many CutterPlaces
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
   std::uint32_t list;            // the first record of a scale's colours, or 0. With one and no `value`, `stride` is the
-                                 // coordinate before the model that it takes for its number
+                                 // coordinate before the model that it takes for its number. Or kSky: its image is a sky's
+                                 // (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
@@ -150,7 +158,14 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
+struct CutterShapes {
+  std::uint32_t shape[4];  // schema::CutterShape
+  std::uint32_t pad[8];
+};
+struct CutterPlace {
+  float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;
@@ -160,6 +175,14 @@ struct RayImage {
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);
+// And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
+struct RayCuts {
+  std::uint32_t count, shape[4];
+  std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
+  std::uint32_t pad[2];
+  CutterPlace places[4];
+};
+static_assert(sizeof(RayCuts) == 224);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
@@ -180,5 +203,37 @@ struct Resolve {
   std::uint64_t opaque_depth;  // where cards are read as pictures
 };
 static_assert(sizeof(Resolve) == 120);
+
+// edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
+// then an EdgeRing for each mesh and each formula's surface, and the tables of the look.
+struct EdgeFrame {
+  std::uint64_t half;
+  float apart;
+  std::uint32_t look, triangles, pixels, shares, tables;
+  float depth[2], pixel, perspective;
+  std::uint32_t shades;
+  float exposure, peak;
+  std::uint32_t pad;
+};
+static_assert(sizeof(EdgeFrame) == 64);
+struct EdgeRing {
+  std::uint64_t sides;
+  std::uint32_t across, cells;
+};
+static_assert(sizeof(EdgeRing) == 16);
+struct EdgeCounts {
+  std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
+};
+static_assert(sizeof(EdgeCounts) == 32);
+struct Edges {
+  std::uint64_t shaded, frame, tiles, open, many, picked, triangles, parts;
+  std::uint32_t from[2], to[2];
+  std::uint64_t store, ow, s, edge, ids, depth;
+};
+static_assert(sizeof(Edges) == 128);
+struct EdgesStore {
+  std::uint64_t frame, counts, picked, parts, report, store, ow, s, edge;
+};
+static_assert(sizeof(EdgesStore) == 72);
 
 }  // namespace palladion::render::view3d::abi

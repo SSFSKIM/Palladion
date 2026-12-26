@@ -98,6 +98,23 @@ TEST(Storyboard, NamesTheTextsThatCameAndWent) {
   EXPECT_TRUE(has(md, "s | abc (part) | abc |\n")) << md;  // its last letter has left
 }
 
+TEST(Storyboard, ATextThatPassesBetweenTwoCellsIsNamedWithItsTime) {
+  for (const int stands : {24, 90}) {  // for 0.4 s, in no cell; for 1.5 s it has one
+    et::Package p;
+    const et::HandEquation h = abc(p);
+    const std::uint32_t before = p.frames(2 * kSecond), there = p.frames(stands), after = p.frames(2 * kSecond);
+    p.t().root = p.seq({before, there, after});
+    p.base(h.node, P::Visible, constant({0}));
+    p.tween(h.node, P::Visible, there, constant({1}), constant({1}));
+    p.tween(h.node, P::Visible, after, constant({0}), constant({0}));
+    panel(p, -5, 2, 1, 1);
+    const std::string md = markdown(p, &h);
+    EXPECT_EQ(has(md, "|  |  | 0.4 s: abc |\n"), stands == 24) << md;
+    EXPECT_EQ(has(md, "in no cell"), stands == 24) << md;
+    EXPECT_EQ(has(md, "s | abc |  |\n"), stands == 90) << md;
+  }
+}
+
 TEST(Storyboard, ALiveNumberIsTheDigitsItShows) {
   et::Package p;
   et::HandEquation h = abc(p);

@@ -66,18 +66,26 @@
 # C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
 # static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
 # sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
+# A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
+# card, as the writer's tier1 does.
 # C3 (schema 70; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
-frame_snapshot.cpp	092c1154745241c57a7917286219f7bf
+frame_snapshot.cpp	5fac9e746f15907838e033418aa25aac
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	74a7ef22566fb040a364ee72202e19cc
+# C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
+# (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
+# N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
+# refuses every Density, so varies.cpp has nothing to follow.
+static_path.cpp	af6ddd3429e3d8f03f67c204ab7874d0
 read_dependencies	9ab71ee33a5af37b70e9ce6b6be8d92f
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	e1a097c9c51038fe063c24a2966c4dcb
+# C3 read (copies of 2D nodes, c3/flow-engine): the rows of a flat Copies are its Content step's own geometry; where they lie
+# among samples it has the time of its tables' SampleTime, whose steps varies.cpp finds before the Copies' Geometry step.
+facts_through_reads	68c9757661347612169bef00115c0211
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 # C2 read: a SoftPicture's own transform joins what its step follows (gradient_follows, which varies.cpp uses, and presence).
@@ -92,13 +100,18 @@ facts_through_reads	e1a097c9c51038fe063c24a2966c4dcb
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
+# C3 read (copies of 2D nodes, c3/flow-engine): a flat Copies' Content step waits for its rows and for every step of what is
+# below it, as a layer's; varies.cpp takes both (follows, geometry_time_). Read again as it met schema 67: the two stand side by side.
+# C3 names (schema 73): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
+# are the package's, as a traced one's, and nothing is read for them.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-# C3 (schema 70; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
+# C3 (schema 74; N1's read of it is owed): a surface coloured by a ColorScale waits, as its paint, for that scale's ScaleRange
 # (gradient_follows by NodePrep::shader_values, the same list varies.cpp takes); no surface moves or thins by it.
-read_graph	50ab8518ac37c2f5765c31eb6b1d5b20
+# C3 (c3/flow as it met schema 74): a flat Copies follows where its tables stand along the samples as one of solids does.
+read_graph	963b412116152494222e362b6c050076
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

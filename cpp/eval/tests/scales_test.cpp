@@ -74,9 +74,11 @@ TEST(Scales, AColourIsTheListsAtItsPlace) {
   EXPECT_TRUE(std::isnan(ratio.place(-1, 1, 1000)));
   EXPECT_EQ(even.place(7, 3, 3), .5) << "a range of no width";
   EXPECT_EQ(ratio.place(7, 3, 3), .5);
-  EXPECT_EQ(even.place(INFINITY, 0, 1), 1);
-  EXPECT_EQ(even.place(-INFINITY, 0, 1), 0);
-  for (const double none : {even.place(NAN, 0, 1), even.place(NAN, 3, 3), even.place(1, NAN, 3), even.place(1, 0, NAN)}) EXPECT_TRUE(std::isnan(none));
+  EXPECT_EQ(even.place(1e30, 0, 1), 1);
+  EXPECT_EQ(even.place(-1e30, 0, 1), 0);
+  for (const double none : {even.place(NAN, 0, 1), even.place(NAN, 3, 3), even.place(1, NAN, 3), even.place(1, 0, NAN), even.place(INFINITY, 0, 1), even.place(-2e30, 0, 1),
+                            even.place(1, 0, 2e30), ratio.place(1, 0, 10), ratio.place(1, 10, 0), ratio.place(1, -1, 10)})
+    EXPECT_TRUE(std::isnan(none));
   near(ratio.at(NAN), {.5, .5, .5});
   const auto none = even.at(NAN);
   EXPECT_TRUE(std::isnan(none[0]) && std::isnan(none[1]) && std::isnan(none[2]));
@@ -92,6 +94,37 @@ TEST(Scales, TwoColoursAtOnePlaceAreAnEdgeAndTheSecondIsThere) {
   near(s.at(.6), {0, 0, 1});
   near(s.at(.7), between({0, 0, 1}, {1, 1, 1}, .5, S::Interpolation::OkLab));
   near(s.at(1), {1, 1, 1});
+}
+
+TEST(Scales, ANumberThatAColourIsPutAtHasIt) {
+  struct Case {
+    std::vector<double> at;
+    double low, high;
+    bool ratio = false;
+  };
+  std::vector<Case> cases{{{0, 5}, 0, 25}, {{0, .1, .3, .7}, 0, 1}, {{25, 12, 5}, 25, 0}, {{0, 100000, 700000}, 0, 1e6}, {{1, 10, 100}, 1, 1000, true}, {{-100, -3, -1.7}, -100, -1, true}};
+  std::mt19937 rng(7);
+  for (int k = 0; k < 200; ++k) {
+    Case& c = cases.emplace_back();
+    c.low = double(rng() % 1000) / 10 - 50, c.high = c.low + (k % 2 ? -1 : 1) * (1 + double(rng() % 1000) / 10);
+    for (int i = 0; i < 11; ++i) c.at.push_back(c.low + (c.high - c.low) * i / 11);
+  }
+  const Colour inks[4] = {{.9, .1, .1}, {.1, .8, .2}, {.2, .3, 1}, {1, .9, .3}};
+  for (const Case& c : cases) {
+    std::vector<Stop> stops;
+    const auto place = [&](double v) { return c.ratio ? std::log(v / c.low) / std::log(c.high / c.low) : (v - c.low) / (c.high - c.low); };
+    for (std::size_t i = 0; i < c.at.size(); ++i)
+      for (const double p : {place(c.at[i]), i + 1 < c.at.size() ? place(c.at[i + 1]) : 1.}) stops.push_back({p, inks[i % 4]});
+    const ColourScale s = scale_of(stops, S::Interpolation::OkLab, c.ratio ? S::ScaleSpacing::Ratio : S::ScaleSpacing::Even);
+    for (std::size_t i = 1; i < c.at.size(); ++i) {
+      SCOPED_TRACE(std::to_string(c.at[i]) + " from " + std::to_string(c.low) + " to " + std::to_string(c.high));
+      const float v = float(c.at[i]), below = std::nextafter(v, -1e30f);
+      const Colour &greater = inks[(c.high < c.low ? i - 1 : i) % 4], &smaller = inks[(c.high < c.low ? i : i - 1) % 4];
+      near(s.colour(v, c.low, c.high), greater);
+      near(s.colour(c.at[i], c.low, c.high), greater);
+      near(s.colour(below, c.low, c.high), smaller);
+    }
+  }
 }
 
 /// A graph over Param 0 to 2, the value and the two ends, with the four components of the colour.
@@ -140,7 +173,8 @@ TEST(Scales, TheLeafIsTheScaleAndSoIsWhatAKernelRunsInItsPlace) {
       if (k % 7 == 0) x[1] = x[2];
       if (k % 11 == 0) x[0] = std::array<double, 5>{NAN, INFINITY, -INFINITY, 0, -1}[k / 11 % 5];
       if (k % 29 == 0) x[1] = NAN;
-      const auto want = s.at(s.place(x[0], x[1], x[2]));
+      if (k % 31 == 0) x[0] = k % 2 ? 2e30 : -2e30;
+      const auto want = s.colour(x[0], x[1], x[2]);
       double got[4], in_ops[4];
       p.evaluate(Point{0, x}, got), w.evaluate(Point{0, x}, in_ops);
       const double t = s.place(x[0], x[1], x[2]);
@@ -249,6 +283,58 @@ TEST(Scales, AFrameHasTheColourOfTheRangeOfItsMoment) {
   }
   const double wider[2] = {0, 80};
   EXPECT_NE(tables->key(rows, 1, now), tables->key(rows, 1, RowTables::Instant{0, wider}));
+}
+
+/// Where a scale's edges lie at a moment is worked out once for all rows, in 64 bits, and handed to who works them out.
+TEST(Scales, AKernelIsHandedTheEdgesOfTheMoment) {
+  Rows s;
+  const U scale = s.color_scale({{0, {1, 0, 0}}, {3.0 / 11, {1, 0, 0}}, {3.0 / 11, {0, 1, 0}}, {1, {0, 1, 0}}}, {0, 11}), rows = s.table(3);
+  s.tween(scale, P::ScaleRange, 0, constant({0, 11}), constant({0, 22}));
+  s.constants(rows, "value", Kind::Number, 1, {1, 3, 5});
+  s.formula(rows, "red", {s.scale_color(scale, s.b.column(s.reads(rows, 0)), 0)});
+  s.formula(rows, "green", {s.scale_color(scale, s.b.column(s.reads(rows, 0)), 1) + s.b.time()});
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const ir::Container& c = *built->container;
+  const PackageResources resources{[&c](U i) { return c.resource(i); }, U(c.resources.size())};
+  std::string error;
+  auto tables = RowTables::open(*c.package(), package_graph(*c.package(), resources), resources, error);
+  ASSERT_TRUE(tables) << error;
+  const auto kept = std::make_shared<const RowTables>(std::move(*tables));
+  const U wanted[] = {1, 2};
+  const auto ask = std::make_shared<const RowAsk>(kept->keeping(rows, wanted));
+  for (const double high : {11., 22., 0., -5.}) {
+    const double reads[2] = {0, high};
+    const RowTables::Instant now{FrameGrid{30, 1}.frame_start(15), reads};
+    const RowWork w = RowTables::work(kept, ask, std::span(&now, 1));
+    std::size_t next = 0;
+    for (const auto& v : ask->plan.values) {
+      if (v.of != RowPlan::Value::Of::Formula) continue;
+      ASSERT_TRUE(v.ahead);
+      // What a kernel works out of its leaves, here in 64 bits: the same colours as the table's own.
+      const std::vector<double> leaves(w.leaves.begin() + std::ptrdiff_t(next), w.leaves.begin() + std::ptrdiff_t(next + v.leaves.size()));
+      next += v.leaves.size();
+      Graph g = *v.graph;
+      U nth = 0;
+      for (ExprNode& n : g.nodes)
+        if (n.op == ExprOp::Column) n = {.op = ExprOp::Param, .type = ExprType::F64, .index = 0};
+        else if (n.op == ExprOp::Time || n.op == ExprOp::Read) n = {.op = ExprOp::Read, .type = ExprType::F64, .index = nth++};
+      ASSERT_EQ(nth, v.leaves.size());
+      if (high == 11) EXPECT_TRUE(std::find(leaves.begin(), leaves.end(), 3.) != leaves.end()) << "the edge";
+      const auto p = Program::compile(g, v.outputs, 1, error);
+      ASSERT_TRUE(p) << error;
+      for (U row = 0; row < 3; ++row) {
+        double got, want;
+        const double value[1] = {double(1 + 2 * row)};
+        p->evaluate(Point{.time = 0, .params = value, .reads = leaves}, {&got, 1});
+        ASSERT_TRUE(kept->value(rows, v.column, row, now, {&want, 1}));
+        EXPECT_NEAR(got, want, 1e-6) << value[0] << " of " << high;
+      }
+    }
+    EXPECT_EQ(next, w.leaves.size());
+  }
+  const double narrow[2] = {0, 11}, wide[2] = {0, 22};
+  EXPECT_NE(kept->key(rows, 1, {0, narrow}), kept->key(rows, 1, {0, wide}));
 }
 
 TEST(Scales, WhatDoesNotHoldTogetherIsRefusedByName) {

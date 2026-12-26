@@ -75,6 +75,21 @@ severity = "error"
 summary = "A table of rows does not hold together: no rows, a column without a name or with another's, values of another length than its rows, a value that is not finite, a row or a column that is read and does not exist, or a column that is worked out from itself. The message names the table and the column."
 fix = "Give each column one value a row, all finite, under a name of its own; name the row that another table is read at; and work out in the script what follows from a column's own values, as constants or samples."
 
+[CUT_INVALID]
+severity = "error"
+summary = "Something is cut open by what is no cutter, by one it names twice, or by one whose shape is none of the four: a half space, a box, a ball, a cylinder."
+fix = "Give `cut_by` a P.HalfSpace, or an ordinary P.Box, P.Cube, P.Sphere or P.Cylinder, each once."
+
+[CUT_UNSUPPORTED]
+severity = "error"
+summary = "What is to be cut open holds something that cannot be cut yet: a drawing, a card, a label, a density, copies, or a surface with more than four cutters; or a body whose shape only the GPU knows and that is too fine to be worked out for its cut face. The message names it."
+fix = "Take it out of the group that is cut, or name it in `leave=`; cut with four shapes at most; give the surface fewer samples."
+
+[CUT_NOT_CLOSED]
+severity = "warning"
+summary = "What is cut open gets no face there: a surface said to be closed bounds no volume or faces inwards, or the parts that bound one body together go separate ways."
+fix = "Take closed=True away, or turn the surface's faces round, counter-clockwise as seen from outside. Move, show and cut the parts of one body as a whole."
+
 [DENSITY_INVALID]
 severity = "error"
 summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."

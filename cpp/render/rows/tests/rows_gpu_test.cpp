@@ -98,9 +98,10 @@ class RowsOnTheGpu : public ::testing::Test {
     tk::drain(dev_);
   }
 
-  /// The words of the product of `ask` at these instants, and through `work` what was asked.
+  /// The words of the product of `ask` at these instants, and through `work` what was asked. `before`: what an earlier shot of the
+  /// same film asks, whose kernels are registered with this one's.
   std::vector<std::uint32_t> run(const Open& o, std::shared_ptr<const RowAsk> ask, std::span<const RowTables::Instant> at, RowWork* work = nullptr,
-                                 std::uint64_t dispatch_ns = 0) {
+                                 std::uint64_t dispatch_ns = 0, std::shared_ptr<const RowAsk> before = nullptr) {
     std::string error;
     const auto fail = [&](const std::string& why) { return ADD_FAILURE() << why, std::vector<std::uint32_t>(); };
     auto w = std::make_shared<const RowWork>(RowTables::work(o.tables, ask, at));
@@ -109,7 +110,8 @@ class RowsOnTheGpu : public ::testing::Test {
     graph::register_graph_tuning(r);
     register_kind(r);
     const auto package = Package::open({&ask, 1});
-    add_rows(r, package);
+    const std::shared_ptr<const Package> shots[] = {before ? Package::open({&before, 1}) : nullptr, package};
+    add_rows(r, before ? Package::join(shots) : package);
     register_reader(r);
     const auto reg = r.freeze();
     const auto pipelines = graph::Pipelines::warm(*reg, *dev_, nullptr, &error);
@@ -319,7 +321,7 @@ TEST_F(RowsOnTheGpu, AScalesColoursAreTheProcessorsAndChanceIsToTheBit) {
         const double is = double(std::bit_cast<float>(bits));
         if (c >= colours) wrong += is != want[k];
         else if (std::isfinite(want[k]) != number(bits)) ++wrong;
-        else if (std::isfinite(want[k]) && std::fabs(is - want[k]) > .01) ++near_edge;  // the other side of an edge
+        else if (std::isfinite(want[k]) && std::fabs(is - want[k]) > .01) ++near_edge;  // a value whose last bits put it on the other side of an edge
         else if (std::isfinite(want[k])) worst = std::max(worst, std::fabs(is - want[k]));
       }
     }
@@ -328,6 +330,85 @@ TEST_F(RowsOnTheGpu, AScalesColoursAreTheProcessorsAndChanceIsToTheBit) {
     EXPECT_LT(worst, c < colours ? .1 / 1023 : 0x1p-60) << c;
     std::printf("column %zu: off by %.3f of a step of 10 bits at the most\n", c, worst * 1023);
   }
+}
+
+/// The number a colour is put at has that colour, and the one below it in 32 bits the colour before, whatever the range is
+/// that a kernel is handed: the edges are worked out before it runs (eval/scales.h without_scales).
+TEST_F(RowsOnTheGpu, ARowWithTheNumberOfAnEdgeIsOnItsSide) {
+  struct Case {
+    std::vector<double> at;
+    double low, high;
+    S::ScaleSpacing spacing = S::ScaleSpacing::Even;
+  };
+  std::vector<Case> cases{{{0, 5}, 0, 25}, {{0, 3, 7}, 0, 11}, {{0, .1, .3, .7}, 0, 1}, {{-20, -3, .7, 13}, -20, 37}, {{25, 12, 5}, 25, 0}, {{0, 100000, 700000}, 0, 1e6},
+                          {{1, 10, 100}, 1, 1000, S::ScaleSpacing::Ratio}, {{1, 3, 30, 70}, 1, 700, S::ScaleSpacing::Ratio}, {{-100, -3, -1.7}, -100, -1, S::ScaleSpacing::Ratio}};
+  std::mt19937 rng(7);
+  for (int k = 0; k < 20; ++k) {  // eleven parts between two numbers of a few digits
+    Case& c = cases.emplace_back();
+    c.low = double(rng() % 1000) / 10 - 50, c.high = c.low + 1 + double(rng() % 1000) / 10;
+    for (int i = 0; i < 11; ++i) c.at.push_back(c.low + (c.high - c.low) * i / 11);
+  }
+  constexpr double kInks[4][3] = {{.9, .1, .1}, {.1, .8, .2}, {.2, .3, 1}, {1, .9, .3}};
+  Rows s;
+  std::vector<float> numbers;
+  for (const Case& c : cases)
+    for (const double v : c.at) numbers.insert(numbers.end(), {float(v), std::nextafter(float(v), 1e30f), std::nextafter(float(v), -1e30f)});
+  for (float& x : numbers)  // next to 0 lie numbers that a card takes for it
+    if (x != 0 && std::fabs(x) < 1e-30f) x = std::copysign(1e-30f, x);
+  numbers.insert(numbers.end(), {2e30f, -2e30f, 0});
+  const auto t = s.table(std::uint32_t(numbers.size()));
+  s.constants(t, "value", Kind::Number, 1, numbers);
+  std::vector<std::uint32_t> all;
+  std::vector<double> range;
+  for (const Case& c : cases) {
+    std::vector<Rows::Stop> stops;
+    const auto place = [&](double v) { return c.spacing == S::ScaleSpacing::Ratio ? std::log(v / c.low) / std::log(c.high / c.low) : (v - c.low) / (c.high - c.low); };
+    for (std::size_t i = 0; i < c.at.size(); ++i)
+      for (const double p : {place(c.at[i]), i + 1 < c.at.size() ? place(c.at[i + 1]) : 1.}) stops.push_back({p, {kInks[i % 4][0], kInks[i % 4][1], kInks[i % 4][2]}});
+    const auto scale = s.color_scale(stops, {c.low, c.high}, c.spacing);
+    range.insert(range.end(), {c.low, c.high});
+    std::vector<eval::E> colour;
+    for (std::uint32_t k = 0; k < 4; ++k) colour.push_back(s.scale_color(scale, s.b.column(s.reads(t, 0)), k));
+    all.push_back(std::uint32_t(s.of(t).columns.size())), s.formula(t, "colour" + std::to_string(all.size()), colour, Kind::Color);
+  }
+  const Open o(s);
+  ASSERT_TRUE(o.tables);
+  ASSERT_EQ(s.pkg->composition->reads.size(), range.size());
+  RowWork w;
+  const auto got = run(o, std::make_shared<const RowAsk>(o.tables->keeping(t, all)), instants({0}, range), &w);
+  ASSERT_FALSE(got.empty());
+  const Layout l = layout_of(w);
+  for (std::size_t c = 0; c < all.size(); ++c)
+    for (std::uint32_t r = 0; r < numbers.size(); ++r) {
+      double want[4];
+      ASSERT_TRUE(o.tables->value(t, all[c], r, {0, range}, want));
+      for (std::uint32_t k = 0; k < 4; ++k) {
+        const std::uint32_t bits = got[l.kept[c] + std::size_t(r) * 4 + k];
+        if (std::isnan(want[k])) ASSERT_FALSE(number(bits)) << "from " << cases[c].low << " to " << cases[c].high << ", " << numbers[r];
+        else ASSERT_NEAR(std::bit_cast<float>(bits), want[k], 1e-4) << "from " << cases[c].low << " to " << cases[c].high << ", " << numbers[r];
+      }
+    }
+}
+
+// Each shot of a film numbers its own formulas' kernels, and all shots' are registered in one list: a frame runs its own.
+TEST_F(RowsOnTheGpu, AShotRunsItsOwnKernelsBesideAnotherShots) {
+  Rows earlier;
+  const std::uint32_t t = earlier.table(5);
+  const eval::E row = earlier.b.param(0);
+  earlier.formula(t, "square", {row * row}, Kind::Number);
+  earlier.formula(t, "waves", {sin(row), cos(row), row + earlier.b.time()});
+  const Open other(earlier);
+  Everything s(70);
+  const Open o(s);
+  ASSERT_TRUE(o.tables && other.tables);
+  const std::vector<std::uint32_t> both{0, 1};
+  const auto before = std::make_shared<const RowAsk>(other.tables->keeping(t, both));
+  const auto ask = std::make_shared<const RowAsk>(o.tables->keeping(s.t, s.all));
+  ASSERT_EQ(Package::open({&before, 1})->structures().size(), 2u);
+  const auto at = instants({0, 1.75});
+  const auto alone = run(o, ask, at);
+  ASSERT_FALSE(alone.empty());
+  EXPECT_EQ(run(o, ask, at, nullptr, 0, before), alone);
 }
 
 TEST_F(RowsOnTheGpu, CopiesStandWhereTheirRowsSay) {

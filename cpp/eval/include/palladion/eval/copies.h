@@ -13,12 +13,23 @@ namespace palladion::eval {
 /// The most rows that copies are drawn of: as many as one step of a stored result holds (render/expr/abi.h).
 inline constexpr std::uint32_t kMostCopies = 1u << 22;
 
-/// The properties of a Surface that each copy may have its own of.
-bool own_of_each_copy(schema::PropertyId id);
+/// The same of 2D nodes, whose every copy is a draw of its own in the frame's description.
+inline constexpr std::uint32_t kMostFlatCopies = 1u << 18;
 
-/// Every Copies node: its columns, what is below it, and the values below it that are each copy's own (COPIES_INVALID,
-/// NOT_DRAWN_YET). `graph` is a valid one's whose column reads passed check_column_reads. `over`: of each node the Copies
-/// above it, -1 for none.
+/// By node: whether it is a Copies of 2D nodes, one without a Surface below it. Its rows are worked out on the processor,
+/// each copy's draws written one after another at the Copies' own place in the paint order.
+std::vector<char> flat_copies(const schema::Composition& comp);
+
+/// The properties that each copy may have its own of, of a node of this kind.
+bool own_of_each_copy(schema::NodeKind kind, schema::PropertyId id);
+
+/// What copies have their own of in the material that Shader node `shader` gives them: its ShaderValue nodes whose ShaderElement is
+/// of the row, ascending.
+std::vector<std::uint32_t> values_of_the_row(const schema::Composition& composition, const Graph& graph, std::uint32_t shader);
+
+/// Every Copies node: its columns, what is below it, and the values below it that are each copy's own, those of its surfaces'
+/// shaders among them (COPIES_INVALID, NOT_DRAWN_YET). `graph` is a valid one's whose column reads passed check_column_reads.
+/// `over`: of each node the Copies above it, and of a shader's value that is of the row one whose surfaces wear it; -1 for none.
 bool check_copies(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics, std::vector<std::int32_t>& over);
 
 /// Whether what `outputs` reach has a Column leaf without a row, which is of the row that is worked out.
