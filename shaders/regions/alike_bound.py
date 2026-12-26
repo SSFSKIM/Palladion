@@ -116,40 +116,20 @@ def colours(n):
 def nudge(light, by): return light * 2.0 ** rng.normal(0, by, light.shape)
 
 
-def tight(look, code, alike=ALIKE, dark=DARK):
-    """alikeLight, or alikeMoving: `u` says where each sample is between the most of the light and the least that passes."""
+def tight(look, code):
+    """alikeLight: `u` says where each sample is between the most of the light and the least that passes."""
     def start(n):
         u, way = rng.uniform(0, 1, (n, 4, 3)), rng.random((n, 1, 1))
         return colours(n), np.where(way < 0.4, np.round(u[:, :, :1]), np.where(way < 0.8, np.round(u), u))
 
     def off(top, u):
-        s = np.maximum(top[:, None] - np.maximum(alike * top, dark)[:, None] * u, 0)
+        s = np.maximum(top[:, None] - np.maximum(ALIKE * top, DARK)[:, None] * u, 0)
         return codes_apart(code, look(s).mean(1), look(s.mean(1)))
 
     return search(off, start, lambda t, by: (nudge(t[0], by), np.where(rng.random(t[1].shape) < 0.05, 1 - t[1], t[1])))
 
 
-def asked(look, code):
-    """sameCode, as shutter.slang's onePicture asks it: of the light that goes by `across` and `down` over the texels about a pixel, at the
-    four of them, two and two; and what the pixel's places have of it, whether it goes on evenly or by one step in the middle."""
-    corner = np.array([[0.5, 0.5], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5]])
-    lights = [np.array([[-0.125, -0.375], [0.375, -0.125], [-0.375, 0.125], [0.125, 0.375]])] + [np.array([a, [-a[0], -a[1]]]) for a in ([0.5, 0], [0, 0.5], [0.5, 0.5])]
-
-    def start(n):
-        way = 2.0 ** rng.uniform(-12, 1, (n, 1, 1)) * rng.uniform(-1, 1, (n, 2, 3))
-        return colours(n), np.where(rng.random((n, 1, 1)) < 0.5, way[:, :, :1], way)
-
-    def off(s, way):
-        at = lambda where: look(np.maximum(s[:, None] * (1 + where @ way), 0))
-        seen, ends = look(s), at(corner)
-        y, far = np.maximum(seen, 0), np.maximum(np.abs(ends[:, :2].mean(1) - seen), np.abs(ends[:, 2:].mean(1) - seen))
-        passes = (far <= np.minimum(np.sqrt(y) / 1000, y / 75) + 1e-6).all(-1)
-        return np.where(passes, np.max([codes_apart(code, at(p).mean(1), seen) for p in lights], 0), 0)
-
-    return search(off, start, lambda t, by: (nudge(t[0], by), t[1] * (1 + rng.normal(0, by, t[1].shape))))
-
-
 if __name__ == "__main__":
     for name in sys.argv[1:] or LOOKS:
         look, code = LOOKS[name]
-        print(f"{name}: alikeLight {tight(look, code):.2f}, alikeMoving {tight(look, code, 1 / 512, 1 / 32768):.2f}, sameCode {asked(look, code):.2f}", flush=True)
+        print(f"{name}: {tight(look, code):.2f}", flush=True)

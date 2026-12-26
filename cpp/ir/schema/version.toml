@@ -63,4 +63,4 @@
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 version = 67
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+fingerprint = "57e539b84cc924bd7559d93c69632fb9a4c2d6e38c37440c6dfed8bcee8c4d81"
