@@ -381,8 +381,8 @@ class Act(Animation):
 
     def _stands_at_once(self) -> list:
         """The values that a pose at 0 has stand where they are thought to be already, `(node, property, value)`: said, though nothing of the act moves them."""
-        rig = self._rig
-        return [(rig._value(c).node, "value", (float(w.values[0]), 0.0)) for c, w in self._stay.items() if c not in self._ways and self._at_once(c)]
+        said = self._rig._all_said()  # nothing has moved what has never been said
+        return [(said[c].node, "value", (float(w.values[0]), 0.0)) for c, w in self._stay.items() if c in said and c not in self._ways and self._at_once(c)]
 
     def _says(self):
         """What a way comes to at a second of the act, `(way, second, its number)`: as its figure says it, or by a table of all of them."""

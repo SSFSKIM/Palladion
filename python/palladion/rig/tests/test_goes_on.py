@@ -229,6 +229,14 @@ def test_what_nobody_speaks_of_goes_on_under_what_comes_next(pld_ir, tmp_path) -
     assert np.allclose(films[0], films[1], atol=1e-9)
 
 
+def test_beside_a_pose_at_the_start_of_what_nothing_was_ever_said_of(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = arm(s := P.Scene(fps=FPS))
+    s.play(P.Act(g, {.5: {"c": 1}}, overlap=.25, push=0))
+    s.play(P.Act(g, {0: {"b": 0}, 1: {"a": 1}}, push=0))
+    got = seen(s, tmp_path, pld_ir)
+    assert got[-1] == pytest.approx(1) and .1 < got[round(.5 * FPS)] < .9
+
+
 @pytest.mark.parametrize("gap", [0, 1, 3])
 def test_what_is_sent_to_a_hand_goes_to_where_the_hand_comes(gap, pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), girl()
