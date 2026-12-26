@@ -135,7 +135,7 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     }
     if (d.picture && d.picture->soft && !d.picture->tinted) {
       auto u = std::make_shared<PictureUse>(*d.picture);
-      u->soft = make_soft_picture(u->soft->content, u->soft->sigma, u->soft->light, true).picture;
+      u->soft = make_soft_picture(u->soft->content, u->soft->sigma, u->soft->light, true, false, u->soft->growth).picture;
       u->tinted = true;
       d.picture = std::move(u);
       same = false;
@@ -208,7 +208,7 @@ std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> dr
 }
 
 SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
-                            schema::Interpolation light, bool tinted, bool inverse) {
+                            schema::Interpolation light, bool tinted, bool inverse, const ir::Growth& growth) {
   const std::vector<Seen> seen = seen_of(*content);
   SoftPaint out;
   if (!tinted) out.colour = one_colour(*content, seen);
@@ -216,7 +216,14 @@ SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::
   p->alpha = tinted || out.colour;
   p->content = p->alpha ? black(content, seen) : std::move(content);
   if (inverse) p->content = silhouette(p->content, seen);
+  if (growth.even() && growth.by[0] != 1)
+    for (double& s : sigma) s *= growth.by[0] < 0 ? 0 : growth.by[0];
   for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
+  if (!growth.even() && sigma != std::array<double, 2>{}) {
+    p->growth = growth;
+    for (double& v : p->growth.by) v = v == 0 ? 0 : v;
+    for (double& v : p->growth.horizon) v = v == 0 ? 0 : v;
+  }
   p->sigma = sigma;
   p->light = p->alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
   p->hash = soft_picture_hash(*p);

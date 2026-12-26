@@ -234,6 +234,14 @@ TEST(SceneValidate, APictureIsMadeForWhatItPaints) {
   });
   EXPECT_TRUE(names(of(d), at + ".picture.sigma")) << messages(of(d));
   EXPECT_TRUE(names(of(d), at + ".picture: its stored hash")) << messages(of(d));
+  for (const ir::Growth& g : {ir::Growth{{2, 0, 0}, {}}, ir::Growth{{1, INFINITY, 0}, {}}}) {
+    d = with(shadow, [&](PictureUse& u) {
+      auto p = std::make_shared<SoftPicture>(*u.soft);
+      p->growth = g;
+      u.soft = p;
+    });
+    EXPECT_TRUE(names(of(d), at + ".picture.growth")) << messages(of(d));
+  }
   Draw2 own = square(1);
   own.place = Place::Own;
   own.scene_map = Affine2{1, 0, 0, 1, 0, 0};

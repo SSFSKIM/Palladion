@@ -20,9 +20,9 @@ struct SoftPaint {
   std::optional<Vec3> colour;
 };
 /// `content` blurred by `sigma` in `light`. `tinted`: only its alpha will be read. `inverse`: only what that is
-/// short of 1 will be, and then what the content paints counts as opaque.
+/// short of 1 will be, and then what the content paints counts as opaque. `growth`: how `sigma` grows over it.
 SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
-                            schema::Interpolation light, bool tinted, bool inverse = false);
+                            schema::Interpolation light, bool tinted, bool inverse = false, const ir::Growth& growth = {});
 
 /// Paints `d` with it: in `tint` where there is one (its alpha counts), else in the picture's own colours, times
 /// `alpha`. `inverse` needs a tint. `place` takes the content's space to d's geometry. `kept`: PictureUse's.

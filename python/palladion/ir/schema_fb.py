@@ -264,6 +264,8 @@ class PropertyId(object):
     FilmGrain = 72
     Exposure = 73
     LightShadowed = 74
+    BlurGrowth = 75
+    BlurHorizon = 76
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3326,11 +3328,16 @@ def RadialGradientEnd(builder):
 # that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 # blend mode above the source does not act on it.
 #
+# With BlurGrowth and BlurHorizon every place gathers from as far as the blur is wide there: a shadow that is crisp where its
+# caster stands and soft where it ends, on a wall (the first alone) or on a floor in perspective (both), a reflection, a title
+# that comes into focus from one side.
+#
 # On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
+# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0; a blur that grows on a picture that
+# shades a form (FormCaster.picture).
 class SoftPicture(object):
     __slots__ = ['_tab']
 

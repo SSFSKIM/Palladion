@@ -143,6 +143,10 @@ enum PropertyId : ushort {
   FilmGrain = 72,     // 1: the film's grain, its deviation in encoded values. Base 0
   Exposure = 73,      // 1: stops, by which all light is multiplied. Base 0
   LightShadowed = 74,  // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
+  BlurGrowth = 75,    // 3: a, gx and gy, and
+  BlurHorizon = 76,   // 2: hx and hy of a SoftPicture, which make its blur grow over the picture: at a place (x, y) of its source's
+                      // own space it is BlurSigma times (a + gx x + gy y) / (1 + hx x + hy y), none where that is below 0, and
+                      // where the lower part is not above 0 nothing is painted. Base 1, 0, 0 and 0, 0: one width all over
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -622,11 +626,16 @@ table RadialGradient {
 /// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 /// blend mode above the source does not act on it.
 ///
+/// With BlurGrowth and BlurHorizon every place gathers from as far as the blur is wide there: a shadow that is crisp where its
+/// caster stands and soft where it ends, on a wall (the first alone) or on a floor in perspective (both), a reflection, a title
+/// that comes into focus from one side.
+///
 /// On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
+/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0; a blur that grows on a picture that
+/// shades a form (FormCaster.picture).
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its

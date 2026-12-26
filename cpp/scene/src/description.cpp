@@ -611,6 +611,9 @@ class Integrity {
     if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
     for (const double s : p.sigma)
       if (!(s >= 0) || !std::isfinite(s)) fail(at + ".sigma", "negative or not finite");
+    for (const double v : {p.growth.by[0], p.growth.by[1], p.growth.by[2], p.growth.horizon[0], p.growth.horizon[1]})
+      if (!std::isfinite(v)) fail(at + ".growth", "not finite");
+    if (p.growth.even() ? p.growth != ir::Growth{} : p.sigma == std::array<double, 2>{}) fail(at + ".growth", "of a blur that does not grow, which its sigma alone says");
     if (p.light != schema::Interpolation::Encoded && p.light != schema::Interpolation::Linear)
       fail(at + ".light", "neither encoded nor linear");
     if (!p.content) return fail(at + ".content", "absent");

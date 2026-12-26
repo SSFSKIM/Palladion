@@ -290,7 +290,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
   static_assert(sizeof(eval::EvaluatedPaint::Stop) == 5 * sizeof(double));
   return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
-         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) &&
+         bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && a->shades == b->shades && bits(a->sigma, b->sigma) && bits(a->growth.by, b->growth.by) && bits(a->growth.horizon, b->growth.horizon) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) &&
          std::bit_cast<std::uint64_t>(a->brightness) == std::bit_cast<std::uint64_t>(b->brightness) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u &&

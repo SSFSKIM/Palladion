@@ -470,7 +470,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::LayerOpacity:
     case schema::PropertyId::Brightness: return !shows_in_2d(kind);
-    case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
+    case schema::PropertyId::BlurSigma:
+    case schema::PropertyId::BlurGrowth:
+    case schema::PropertyId::BlurHorizon: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
     case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Footage;
@@ -551,8 +553,8 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if (id == P::BlurSigma) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+    if (id == P::BlurSigma || id == P::BlurGrowth || id == P::BlurHorizon) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a SoftPicture's", "");
       continue;
     }
     if (id == P::Strength) {
@@ -914,6 +916,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
           if (!soft || soft->source() != c.node() || !soft->tinted() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no tinted SoftPicture of it");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
+          else if (const auto* own = nodes->Get(c.picture())->properties(); own && std::any_of(own->begin(), own->end(), [](const schema::Property* q) { return q->id() == schema::PropertyId::BlurGrowth || q->id() == schema::PropertyId::BlurHorizon; }))
+            refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is shadowed by " + named(c.node()) + " with " + named(c.picture()) + ", whose blur grows, which no form is shaded by yet");
           else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
           else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
           else if (c.lamp() != kNone && (c.lamp() >= count || kind(c.lamp()) != K::FormLamp)) bad(by + " from " + named(c.lamp()) + ", which is no FormLamp");

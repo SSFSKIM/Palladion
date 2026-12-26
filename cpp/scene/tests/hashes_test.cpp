@@ -139,6 +139,7 @@ Draw2 picture_draw() {
   auto soft = std::make_shared<SoftPicture>();
   soft->content = content;
   soft->sigma = {1.0 / 7, 0.3};
+  soft->growth = {{0.5, 1.0 / 3, -0.25}, {0.125, 1e-3}};
   soft->light = S::Interpolation::Linear;
   soft->hash = soft_picture_hash(*soft);
   auto use = std::make_shared<PictureUse>();
@@ -334,6 +335,8 @@ Pre picture_content_pre(const PictureContent& c) {
 Pre soft_picture_pre(const SoftPicture& s) {
   Pre p("palladion.scene.soft-picture.v1");
   p.hash(ir::blake3(picture_content_pre(*s.content).bytes())).f64(s.sigma[0]).f64(s.sigma[1]).u8(std::uint8_t(s.light)).u8(s.alpha);
+  if (!s.growth.even())
+    for (const double v : {s.growth.by[0], s.growth.by[1], s.growth.by[2], s.growth.horizon[0], s.growth.horizon[1]}) p.f64(v);
   return p;
 }
 

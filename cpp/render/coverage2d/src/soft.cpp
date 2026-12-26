@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <list>
+#include <numbers>
 #include <stdexcept>
 
 #include "palladion/ir/soft_reach.h"
@@ -236,7 +237,7 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
     if (d.geometry.kind == scene::GeometryRef::Kind::Whole) {
       const auto& soft = *d.picture->soft;
       if (const auto inner = content_box(*soft.content, resources))
-        join(all, mapped(after(m, d.picture->place), widened(*inner, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])));
+        join(all, mapped(after(m, d.picture->place), ir::soft_box(*inner, soft.sigma, soft.growth)));
       continue;
     }
     Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
@@ -569,7 +570,6 @@ static AlphaMap about(const LaterCells& picture) {
 
 void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures) {
   if (paint.kind() != PAINT_PICTURE || paint.edge || paint.net || paint.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
-  PlacedPicture& at = pictures[paint.gradient];
   const auto of = [&](const std::shared_ptr<const Later<Cells>>& picture) -> std::shared_ptr<const AlphaMap> {
     if (!picture) return nullptr;
     auto known = impl_->alphas_of(picture->name);
@@ -587,7 +587,11 @@ void SoftStore::look(const Paint& paint, std::vector<PlacedPicture>& pictures) {
     impl_->keep(picture->name, known);
     return known;
   };
-  at.alphas = of(at.kept), at.own_alphas = of(at.narrow);
+  const size_t steps = paint.what & PICTURE_GROWN ? pictures[paint.gradient].place[GROWN_COUNT] : 0;
+  for (size_t k = steps ? 1 : 0; k <= steps; ++k) {
+    PlacedPicture& at = pictures[paint.gradient + k];
+    at.alphas = of(at.kept), at.own_alphas = of(at.narrow);
+  }
 }
 
 std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResources& resources) {
@@ -638,7 +642,7 @@ std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const 
   // The kept picture's taps, the cell its window is rounded out by and the spline's reach are kSoftReach together; a
   // narrow one's taps reach three widths, rounded up, and its slanted line a pixel more.
   static_assert(ir::kSoftTaps + 1 + 1.5 <= ir::kSoftReach * ir::kSoftCells);
-  return widened(mapped(after(px, d.picture->place), widened(*box, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])), 4, 4);
+  return widened(mapped(after(px, d.picture->place), ir::soft_box(*box, soft.sigma, soft.growth)), 4, 4);
 }
 
 namespace {
@@ -660,41 +664,26 @@ Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer,
   return p;
 }
 
-Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, const PlacedNet* net,
-                    std::shared_ptr<const LayerView> layer) {
-  in_range(d);
-  if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
-  if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
-  const scene::PictureUse& use = *d.picture;
-  if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
-  const scene::SoftPicture& soft = *use.soft;
-  const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_PICTURE};
-  const auto nothing = [&] {  // it stays in the records, and paints nothing
-    p.color = {}, p.what = BLEND_PLUS << 4;
-    return p;
-  };
-  const auto everywhere = [&] {  // the inverse of nothing
-    if (!use.inverse) return nothing();
-    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = PAINT_BLENDS(uint32_t(d.blend));
-    return p;
-  };
-  if (a == 0) return nothing();
-  if (layer) {
-    if (!layer->shows()) return nothing();
-    return paint_layer(d, std::move(layer), pictures);
-  }
-  const auto box = store.box(*soft.content, resources);
-  if (!box) return everywhere();
-  const Affine2d m = after(px, use.place);  // the picture's space to pixels
-  const auto back = inverse(m);
-  if (!back) return nothing();
-  if (!std::ranges::all_of(m, [](double v) { return std::isfinite(v); })) return nothing();
-
+namespace {
+// A picture's content under one blur, as it is read in a frame.
+struct Blurred {
+  const scene::SoftPicture& soft;
+  const Box& box;       // all that the content shows, in the picture's space
+  const Affine2d &m, &back;  // that space to pixels, and back
+  int width, height;
+  Box frame;            // where pixels lie: the frame, or all of a net's places at rest
+  const PlacedNet* net;
+  bool points;
+  const CpuResources& resources;
+  SoftStore& store;
+};
+// Its place under `sigma`, with its bits in `what` and the pixels that it can show in added to `reach`. `strip`: the part of the
+// picture's space that is read of it, if that is less than all in the frame.
+PlacedPicture place_blurred(const Blurred& of, const std::array<double, 2>& sigma, const std::optional<Box>& strip, uint32_t& what, Box& reach) {
+  const auto& [soft, box, m, back, width, height, frame, net, points, resources, store] = of;
   PlacedPicture at;
   auto& w = at.place;
-  const auto [sx, sy] = soft.sigma;
+  const auto [sx, sy] = sigma;
   const double ax = m[0] * sx, ay = m[1] * sx, cx = m[2] * sy, cy = m[3] * sy;
   const double wide = widths(ax, ay, cx, cy)[0];
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
@@ -703,26 +692,23 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (net && !(sx > 0 && sy > 0)) throw std::invalid_argument("coverage2d: a picture without a blur, at rest, is not drawn yet");
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
-  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
   w[PICTURE_SHARE] = real(share);
-  p.what |= share < 1 ? PICTURE_OWN : 0;
+  what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
-  for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
-  const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
-  Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto shows = [&](const Box& b) { reach = {std::min(reach[0], b[0]), std::min(reach[1], b[1]), std::max(reach[2], b[2]), std::max(reach[3], b[3])}; };
 
   if (share > 0) {
     const double u = sx / ir::kSoftCells, v = sy / ir::kSoftCells;
     // The window in cells, y down: all that the kernel reaches; of a very large picture what this frame can read.
     constexpr double kAround = ir::kSoftTaps + kEmptyAround;
-    Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround,
-              std::ceil((*box)[2] / u) + kAround, std::ceil(-(*box)[1] / v) + kAround};
-    const Affine2d down{1 / u, 0, 0, -1 / v, 0, 0}, to_cells = after(down, *back);  // a pixel's place in cells
-    constexpr double kLarge = 1 << 22, kBlock = 256;
-    if ((cells[2] - cells[0]) * (cells[3] - cells[1]) > kLarge) {
+    Box cells{std::floor(box[0] / u) - kAround, std::floor(-box[3] / v) - kAround,
+              std::ceil(box[2] / u) + kAround, std::ceil(-box[1] / v) + kAround};
+    const Affine2d down{1 / u, 0, 0, -1 / v, 0, 0}, to_cells = after(down, back);  // a pixel's place in cells
+    constexpr double kLarge = 1 << 22;
+    const double kBlock = strip ? 16 : 256;  // so that a window stands while what is asked for moves a little
+    if (strip || (cells[2] - cells[0]) * (cells[3] - cells[1]) > kLarge) {
       const double margin = kAround + 4 + std::fabs(to_cells[0]) + std::fabs(to_cells[2]) + std::fabs(to_cells[1]) + std::fabs(to_cells[3]);
-      const Box seen = widened(mapped(to_cells, frame), margin, margin);
+      const Box seen = widened(strip ? mapped(down, *strip) : mapped(to_cells, frame), margin, margin);
       for (size_t k = 0; k < 2; ++k) {
         cells[k] = std::max(cells[k], std::floor(seen[k] / kBlock) * kBlock);
         cells[k + 2] = std::min(cells[k + 2], std::ceil(seen[k + 2] / kBlock) * kBlock);
@@ -733,7 +719,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
       CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
       w[PICTURE_SIZE] = job.width | job.height << 16;
-      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
+      at.kept = store.later(std::move(job), resources), what |= PICTURE_KEPT;
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
@@ -782,8 +768,12 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     const double s = std::min(1., wide);
     if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
     const double rx = reach_of(job.along, false) + reach_of(job.across, false), ry = reach_of(job.along, true) + reach_of(job.across, true);
-    const Box own = widened(mapped(m, *box), rx + 1, ry + 1);
+    const Box own = widened(mapped(m, box), rx + 1, ry + 1);
     Box cells{std::floor(std::max(own[0], -rx)), std::floor(std::max(own[1], -ry)), std::ceil(std::min(own[2], width + rx)), std::ceil(std::min(own[3], height + ry))};
+    if (strip) {
+      const Box read = widened(mapped(m, *strip), rx + 1, ry + 1);
+      for (size_t k = 0; k < 2; ++k) cells[k] = std::max(cells[k], std::floor(read[k])), cells[k + 2] = std::min(cells[k + 2], std::ceil(read[k + 2]));
+    }
     if (cells[0] < cells[2] && cells[1] < cells[3]) {
       job.to[4] -= cells[0], job.to[5] -= cells[1];
       if (cells[2] - cells[0] > 65535 || cells[3] - cells[1] > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 65535 pixels a side");
@@ -801,20 +791,150 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       shows(cells);
     }
   }
-  if (!at.kept && !at.narrow) return everywhere();
+  return at;
+}
+
+// A corner of a convex piece of the picture's space, and the piece's part where f >= 0, for f a x + b y + c.
+using Corners = std::vector<scene::Vec2d>;
+Corners cut(const Corners& from, double a, double b, double c) {
+  Corners out;
+  const auto at = [&](const scene::Vec2d& p) { return a * p[0] + b * p[1] + c; };
+  for (size_t i = 0; i < from.size(); ++i) {
+    const scene::Vec2d &p = from[i], &q = from[(i + 1) % from.size()];
+    const double f = at(p), g = at(q);
+    if (f >= 0) out.push_back(p);
+    if ((f >= 0) != (g >= 0)) out.push_back({p[0] + (q[0] - p[0]) * f / (f - g), p[1] + (q[1] - p[1]) * f / (f - g)});
+  }
+  return out;
+}
+Box box_of(const Corners& of) {
+  Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  for (const auto& p : of) b = {std::min(b[0], p[0]), std::min(b[1], p[1]), std::max(b[2], p[0]), std::max(b[3], p[1])};
+  return b;
+}
+
+// The places of a picture whose blur grows (paint_layout.h GROWN_*), behind those of `pictures`; false: nothing of it is in the frame.
+// The steps' widths are powers of the square root of two in the picture's own units, whatever the blur and the frame, so that one that
+// grows more, or is looked at from nearer, is of the same pictures. Of each only the strip is made that is read.
+bool place_grown(const Blurred& of, std::vector<PlacedPicture>& pictures, Box& reach) {
+  const ir::Growth& g = of.soft.growth;
+  const auto& sigma = of.soft.sigma;
+  const double wide = std::max(sigma[0], sigma[1]);
+  const std::array<double, 2> one{sigma[0] / wide, sigma[1] / wide};
+  const double px = widths(of.m[0] * one[0], of.m[1] * one[0], of.m[2] * one[1], of.m[3] * one[1])[0];  // of a width of 1
+  const Box shown = ir::soft_box(of.box, sigma, g), f = widened(of.frame, 1, 1);
+  Corners seen;
+  for (const auto& [x, y] : {std::array{f[0], f[1]}, {f[2], f[1]}, {f[2], f[3]}, {f[0], f[3]}})
+    seen.push_back({of.back[0] * x + of.back[2] * y + of.back[4], of.back[1] * x + of.back[3] * y + of.back[5]});
+  seen = cut(cut(cut(cut(seen, 1, 0, -shown[0]), -1, 0, shown[2]), 0, 1, -shown[1]), 0, -1, shown[3]);
+  // Past the horizon there is nothing, and at it a blur so wide that nothing is left: neither asks for a picture.
+  constexpr double kLeast = 1e-6;
+  seen = cut(seen, g.horizon[0], g.horizon[1], 1 - kLeast);
+  if (seen.empty() || !(px > 0)) return false;
+  const bool even = std::min(one[0], one[1]) * kUneven >= 1;
+  // One with no grid of its own (place_blurred) is no wider than its taps go.
+  const double most_ever = std::min(ir::kSoftFar * 4 * std::max({of.box[2] - of.box[0], of.box[3] - of.box[1], 1 / px}), even ? INFINITY : 900 / px);
+  double least = INFINITY, most = 0;
+  for (const auto& p : seen) least = std::min(least, wide * g.at(p[0], p[1])), most = std::max(most, wide * g.at(p[0], p[1]));
+  least = std::min(least, most_ever), most = std::min(most, most_ever);
+  const auto width_of = [](int k) { return std::ldexp(k & 1 ? std::numbers::sqrt2 : 1., k >> 1); };
+  // The first is no narrower than half a pixel: up to there the picture without a blur has a share.
+  constexpr double kCrisp = .5;
+  int first = int(std::ceil(2 * std::log2(kCrisp / px) - 1e-9));
+  const bool sharp = !of.net && least < width_of(first) * (1 + 1e-4);
+  if (least > width_of(first)) first = std::max(first, int(std::floor(2 * std::log2(least) - 1e-4)));
+  const int last = std::clamp(int(std::ceil(2 * std::log2(std::max(most, width_of(first))) + 1e-4)), first, first + int(GROWN_MOST) - 2);
+
+  PlacedPicture head;
+  const size_t at = pictures.size();
+  pictures.push_back(head);
+  const auto add = [&](const std::array<double, 2>& s, double from, double upto) {  // read where it is wider than `from` and narrower than `upto`
+    const auto wider = [&](const Corners& c, double than, double sign) {  // wide (a + g p) - than (1 + h p)
+      return cut(c, sign * (wide * g.by[1] - than * g.horizon[0]), sign * (wide * g.by[2] - than * g.horizon[1]), sign * (wide * g.by[0] - than));
+    };
+    Corners strip = seen;
+    if (from > 0) strip = wider(strip, from * (1 - 1e-4), 1);
+    if (upto < INFINITY) strip = wider(strip, upto * (1 + 1e-4), -1);
+    PlacedPicture step;
+    uint32_t what = 0;
+    if (!strip.empty()) step = place_blurred(of, s, box_of(strip), what, reach);
+    step.place[PICTURE_WHAT] = what;
+    pictures.push_back(std::move(step));
+  };
+  if (sharp) add({0, 0}, 0, width_of(first));
+  for (int k = first; k <= last; ++k)
+    add({one[0] * width_of(k), one[1] * width_of(k)}, k > first ? width_of(k - 1) : 0, k < last ? width_of(k + 1) : INFINITY);
+
+  auto& w = pictures[at].place;
+  w[GROWN_COUNT] = uint32_t(pictures.size() - at - 1), w[GROWN_SHARP] = sharp;
+  // At pixel (x, y), whose centre lies half a pixel further.
+  const Affine2d& b = of.back;
+  const double by = wide / width_of(first), cx = .5 * (b[0] + b[2]) + b[4], cy = .5 * (b[1] + b[3]) + b[5];
+  const std::array<double, 3> over{by * (g.by[1] * b[0] + g.by[2] * b[1]), by * (g.by[1] * b[2] + g.by[2] * b[3]), by * g.over(cx, cy)};
+  const std::array<double, 3> under{g.horizon[0] * b[0] + g.horizon[1] * b[1], g.horizon[0] * b[2] + g.horizon[1] * b[3], g.under(cx, cy)};
+  for (size_t k = 0; k < 3; ++k) w[GROWN_OVER + k] = real(over[k]), w[GROWN_UNDER + k] = real(under[k]);
+  return std::ranges::any_of(std::span(pictures).subspan(at + 1), [](const PlacedPicture& p) { return p.kept || p.narrow; });
+}
+}  // namespace
+
+Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, const PlacedNet* net,
+                    std::shared_ptr<const LayerView> layer) {
+  in_range(d);
+  if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
+  if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
+  const scene::PictureUse& use = *d.picture;
+  if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
+  const scene::SoftPicture& soft = *use.soft;
+  const float a = d.color[3] * d.opacity;
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_PICTURE};
+  const auto nothing = [&] {  // it stays in the records, and paints nothing
+    p.color = {}, p.what = BLEND_PLUS << 4;
+    return p;
+  };
+  const auto everywhere = [&] {  // the inverse of nothing
+    if (!use.inverse) return nothing();
+    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = PAINT_BLENDS(uint32_t(d.blend));
+    return p;
+  };
+  if (a == 0) return nothing();
+  if (layer) {
+    if (!layer->shows()) return nothing();
+    return paint_layer(d, std::move(layer), pictures);
+  }
+  const auto box = store.box(*soft.content, resources);
+  if (!box) return everywhere();
+  const Affine2d m = after(px, use.place);  // the picture's space to pixels
+  const auto back = inverse(m);
+  if (!back) return nothing();
+  if (!std::ranges::all_of(m, [](double v) { return std::isfinite(v); })) return nothing();
+
+  const Blurred of{soft, *box, m, *back, width, height, net ? net->box : Box{0, 0, double(width), double(height)}, net, points, resources, store};
+  p.what |= (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);
+  for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+  Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  const size_t first = pictures.size();
+  if (soft.growth.even()) {
+    pictures.push_back(place_blurred(of, soft.sigma, std::nullopt, p.what, reach));
+    if (!pictures.back().kept && !pictures.back().narrow) return pictures.pop_back(), everywhere();
+  } else {
+    if (!place_grown(of, pictures, reach)) return pictures.resize(first), everywhere();
+    p.what |= PICTURE_GROWN | PAINT_RARE;
+  }
+  PlacedPicture& at = pictures[first];
   if (net) at.reach = {0, 0, width, height};
-  else at.reach = {int(std::clamp(std::floor(reach[0]), 0., frame[2])), int(std::clamp(std::floor(reach[1]), 0., frame[3])),
-              int(std::clamp(std::ceil(reach[2]), 0., frame[2])), int(std::clamp(std::ceil(reach[3]), 0., frame[3]))};
-  if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return nothing();
+  else at.reach = {int(std::clamp(std::floor(reach[0]), 0., of.frame[2])), int(std::clamp(std::floor(reach[1]), 0., of.frame[3])),
+              int(std::clamp(std::ceil(reach[2]), 0., of.frame[2])), int(std::clamp(std::ceil(reach[3]), 0., of.frame[3]))};
+  if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return pictures.resize(first), nothing();
   if (points) p.what |= PICTURE_POINTS;
-  if (w[PICTURE_READS] != 1 || points) p.what |= PAINT_RARE;
-  p.gradient = uint32_t(pictures.size());
-  pictures.push_back(std::move(at));
+  if (at.place[PICTURE_READS] != 1 || points) p.what |= PAINT_RARE;
+  p.gradient = uint32_t(first);
   return p;
 }
 
 std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store) {
   const scene::SoftPicture& soft = *use.soft;
+  if (!soft.growth.even()) throw std::invalid_argument("coverage2d: a form shaded by a picture whose blur grows is not drawn yet");
   auto box = store.box(*soft.content, resources);
   const auto back = inverse(use.place);
   if (nothing && !(box && ((*box)[2] > (*box)[0] || (*box)[3] > (*box)[1]))) box = {{0, 0, 1, 1}};  // cells in which nothing is

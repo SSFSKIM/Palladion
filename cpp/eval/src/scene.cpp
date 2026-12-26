@@ -3008,6 +3008,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;
   const auto& sigma = definition.node(use.node)[S::PropertyId::BlurSigma];
   g.sigma = {sigma[0] < 0 ? 0 : sigma[0], sigma[1] < 0 ? 0 : sigma[1]};
+  const auto &by = definition.node(use.node)[S::PropertyId::BlurGrowth], &horizon = definition.node(use.node)[S::PropertyId::BlurHorizon];
+  g.growth = {{by[0], by[1], by[2]}, {horizon[0], horizon[1]}};
   g.kind = EvaluatedPaint::Kind::Soft;
   return g;
 }

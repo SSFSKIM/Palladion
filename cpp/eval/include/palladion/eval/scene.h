@@ -85,6 +85,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
+#include "palladion/ir/soft_reach.h"
 
 namespace palladion::eval {
 
@@ -350,6 +351,7 @@ struct EvaluatedPaint {
   /// and is followed by that node's Content step and not by its source's. Its source may be none, which shows nothing.
   std::uint32_t shades = kNone;
   std::array<double, 2> sigma{};
+  ir::Growth growth;  // of it over a Soft
   double alpha = 1;  // what its source's fades leave of it
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;

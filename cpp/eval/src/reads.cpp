@@ -920,7 +920,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     const auto shows = [&](std::uint32_t at, const S::SoftPicture& soft, bool shades) {
       const std::uint32_t source = soft.source();
       for (S::PropertyId p : kImageProps) waits_for(s, prop(at, p));
-      waits_for(s, prop(at, S::PropertyId::BlurSigma));
+      for (S::PropertyId p : kBlurProps) waits_for(s, prop(at, p));
       waits_for(s, shown(shades ? at : source));
       picture(source, shades ? at : source);
       const std::int32_t common = common_above(i, source, up);

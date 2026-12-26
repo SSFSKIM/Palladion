@@ -123,20 +123,22 @@ void tell_image(const Paint& p, const PlacedPicture& picture, Teller& to) {
   });
 }
 
-// Of a blurred picture: where none of the cells that are read has anything.
-void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
-  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
-  const auto& w = picture.place;
-  const bool kept = p.what & PICTURE_KEPT, own = p.what & PICTURE_OWN && w[PICTURE_EXTENT];
-  if ((kept && !picture.alphas) || (own && !picture.own_alphas)) return;
+// Of a blurred picture: whether any of the cells that are read has something.
+struct ToldPicture {
+  const PlacedPicture& picture;
+  bool kept, own;
   std::array<double, 4> turn{};
-  std::array<double, 2> from{}, on{};
-  if (kept) {
-    for (size_t i = 0; i < 4; ++i) turn[i] = real(w[PICTURE_TURN + i]);
-    for (size_t i = 0; i < 2; ++i) from[i] = real(w[PICTURE_FROM + i]), on[i] = real(w[PICTURE_STEP + i]) * double(w[PICTURE_READS] - 1);
+  std::array<double, 2> from{}, on{}, corner;
+  ToldPicture(const PlacedPicture& p, uint32_t what) : picture(p), kept(what & PICTURE_KEPT), own(what & PICTURE_OWN && p.place[PICTURE_EXTENT]) {
+    const auto& w = p.place;
+    if (kept) {
+      for (size_t i = 0; i < 4; ++i) turn[i] = real(w[PICTURE_TURN + i]);
+      for (size_t i = 0; i < 2; ++i) from[i] = real(w[PICTURE_FROM + i]), on[i] = real(w[PICTURE_STEP + i]) * double(w[PICTURE_READS] - 1);
+    }
+    corner = {double(int32_t(w[PICTURE_CORNER])), double(int32_t(w[PICTURE_CORNER + 1]))};
   }
-  const std::array corner{double(int32_t(w[PICTURE_CORNER])), double(int32_t(w[PICTURE_CORNER + 1]))};
-  to.tell([&](const Pixels& q) {
+  bool known() const { return (!kept || picture.alphas) && (!own || picture.own_alphas); }
+  InTile operator()(const Pixels& q) const {
     uint8_t all = AlphaMap::kAllSeen;
     bool seen = false;
     if (kept) {  // three cells from the place on, and one more for its rounding
@@ -155,6 +157,38 @@ void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
       seen = seen || (!past && in & AlphaMap::kSeen), all = out ? 0 : all & in;
     }
     return !seen ? InTile::Nothing : all & AlphaMap::kAllSeen ? kNever : InTile::Some;
+  }
+};
+void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
+  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  const ToldPicture of(picture, p.what);
+  if (of.known()) to.tell(of);
+}
+
+// Of one whose blur grows: where none of the steps that are read has anything.
+void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
+  if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  const auto& head = at[0].place;
+  const int sharp = int(head[GROWN_SHARP]), last = int(head[GROWN_COUNT]) - 1;
+  std::vector<ToldPicture> steps;
+  for (int k = 0; k <= last; ++k)
+    if (!steps.emplace_back(at[size_t(1 + k)], at[size_t(1 + k)].place[PICTURE_WHAT]).known()) return;
+  to.tell([&](const Pixels& q) {
+    // The ratio of two straight lines is the most and the least at the corners, where the lower one is above 0 at all.
+    double least = INFINITY, most = 0;
+    for (const double x : {q[0], q[2]})
+      for (const double y : {q[1], q[3]}) {
+        const double over = real(head[GROWN_OVER]) * x + real(head[GROWN_OVER + 1]) * y + real(head[GROWN_OVER + 2]);
+        const double under = real(head[GROWN_UNDER]) * x + real(head[GROWN_UNDER + 1]) * y + real(head[GROWN_UNDER + 2]);
+        const double wide = under > 0 ? std::max(over / under, 0.) : INFINITY;
+        least = std::min(least, wide), most = std::max(most, wide);
+      }
+    if (most == INFINITY) least = 0;
+    const auto step = [&](double wide) { return wide > 0 ? int(std::clamp(sharp + std::floor(2 * std::log2(wide)), 0., double(last))) : 0; };
+    const int from = step(least * (1 - 1e-5)), upto = std::min(step(most * (1 + 1e-5)) + 1, last);
+    for (int k = from; k <= upto; ++k)
+      if (steps[size_t(k)](q) != InTile::Nothing) return InTile::Some;
+    return InTile::Nothing;
   });
 }
 
@@ -197,6 +231,7 @@ std::optional<PaintTiles> paint_tiles(const Paint& p, const Paints& of, std::arr
   Teller out{{box, {}}};
   out.to.words.resize(size_t(out.to.pitch()) * size_t(box[3] - box[1]));
   if (p.kind() == PAINT_IMAGE) tell_image(p, of.pictures[p.gradient], out);
+  else if (p.kind() == PAINT_PICTURE && p.what & PICTURE_GROWN) tell_grown(p, of.pictures.subspan(p.gradient), out);
   else if (p.kind() == PAINT_PICTURE) tell_picture(p, of.pictures[p.gradient], out);
   else tell_gradient(p, of.gradients[p.gradient], out);
   if (!out.any) return std::nullopt;

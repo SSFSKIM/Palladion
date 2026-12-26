@@ -39,10 +39,10 @@ Draw2 box(float x0, float y0, float x1, float y1, Vec4 color = {0, 0, 0, 1}) {
   return d;
 }
 Draw2 soft(std::vector<Draw2> content, std::array<double, 2> sigma, const scene::Affine2d& place, std::optional<Vec4> tint = {},
-           S::Interpolation light = S::Interpolation::Encoded, bool inverse = false) {
+           S::Interpolation light = S::Interpolation::Encoded, bool inverse = false, const ir::Growth& growth = {}) {
   Draw2 d = box(0, 0, 1, 1);
   if (!inverse) d.geometry = scene::GeometryRef::whole();
-  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(std::move(content)), sigma, light, tint.has_value()), place, tint, 1, inverse);
+  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(std::move(content)), sigma, light, tint.has_value(), false, growth), place, tint, 1, inverse);
   return d;
 }
 // A frame whose units are pixels, the origin in its middle, y up.
@@ -63,11 +63,17 @@ struct Case {
   std::array<double, 4> rect;
   std::array<double, 2> sigma;
   scene::Affine2d m;  // to the frame's units, y up
-  double at(double x, double y) const {  // of the frame
+  ir::Growth growth = {};
+  std::array<double, 2> back(double x, double y) const {
     const double det = m[0] * m[3] - m[1] * m[2], X = x - m[4], Y = y - m[5];
-    const double u = (m[3] * X - m[2] * Y) / det, v = (m[0] * Y - m[1] * X) / det;
+    return {(m[3] * X - m[2] * Y) / det, (m[0] * Y - m[1] * X) / det};
+  }
+  double at(double x, double y) const {  // of the frame
+    const auto [u, v] = back(x, y);
+    const double by = growth.at(u, v);
+    if (!std::isfinite(by)) return 0;
     const auto one = [](double a, double b, double t, double s) { return s > 0 ? cdf((b - t) / s) - cdf((a - t) / s) : double(t >= a && t < b); };
-    return one(rect[0], rect[2], u, sigma[0]) * one(rect[1], rect[3], v, sigma[1]);
+    return one(rect[0], rect[2], u, by * sigma[0]) * one(rect[1], rect[3], v, by * sigma[1]);
   }
   int fine = 8;  // points across a pixel
   double mean(int W, int H, int x, int y) const {
@@ -308,6 +314,132 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
 }
 
 // Shadows of a few things, wide and narrow, under all kinds of maps: the tiles where they show nothing are told.
+// The worst pixel of a blur that grows, in codes of 255, where it is `from` pixels wide and more, and where it is less.
+struct Grown {
+  double wide = 0, narrow = 0;
+};
+Overlay grown(const Case& c, int W, int H, SoftStore* store, bool over_scene = false) {
+  const auto& r = c.rect;
+  return draw({soft({box(float(r[0]), float(r[1]), float(r[2]), float(r[3]))}, c.sigma, c.m, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, false, c.growth)}, W, H, store, {}, over_scene);
+}
+Grown worst_grown(const Case& c, int W, int H, double px, SoftStore* store = nullptr) {
+  const Overlay got = grown(c, W, H, store);
+  Grown most;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const auto [u, v] = c.back(x + .5 - .5 * W, .5 * H - y - .5);
+      const double off = std::fabs(pixel(got, W, x, y)[3] - c.mean(W, H, x, y)) * 255;
+      double& to = std::max(c.sigma[0], c.sigma[1]) * c.growth.at(u, v) * px >= 1.5 ? most.wide : most.narrow;
+      to = std::max(to, off);
+    }
+  return most;
+}
+
+TEST(Soft, ABlurThatGrowsIsTheGaussianAsWideAsItIsThere) {
+  // A shadow 90 by 24 units, crisp at one end and up to a third of its length wide at the other; along it, across it, aslant, and
+  // of a floor that goes away from the eye.
+  SoftStore store;
+  const std::array<double, 4> rect{-45, -12, 45, 12};
+  for (const double most : {4., 12., 30.})
+    for (const double degrees : {0., 25.}) {
+      const double s = most / 90;
+      const Case along{rect, {1, 1}, turned(degrees, 2, 2, .37, -1.21), {{45 * s, s, 0}, {}}}, across{rect, {1, 1}, turned(degrees, 2, 2, .37, -1.21), {{12 * s, 0, s}, {}}},
+          aslant{rect, {1, .6}, turned(degrees, 2, 2, .37, -1.21), {{35 * s, .7 * s, -.5 * s}, {}}},
+          floor{rect, {1, 1}, turned(degrees, 2, 2, .37, -1.21), {{45 * s, s, 0}, {-.004, .003}}};
+      for (const auto& [name, c] : {std::pair{"along", along}, {"across", across}, {"aslant", aslant}, {"on a floor", floor}}) {
+        const Grown off = worst_grown(c, 256, 128, 2, &store);
+        EXPECT_LT(off.wide, 2.) << name << ", " << most << " at the end, " << degrees << " degrees";
+        EXPECT_LT(off.narrow, 26) << name << ", " << most << " at the end, " << degrees << " degrees";  // ANarrowBlurIsWithinWhatThePixelsAllow
+      }
+    }
+}
+
+TEST(Soft, WhereABlurThatGrowsIsNoneItIsTheContent) {
+  const Case c{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(17, 2, 2, .37, .21), {{0, .3, 0}, {}}};
+  const auto& r = c.rect;
+  Draw2 plain = box(float(r[0]), float(r[1]), float(r[2]), float(r[3]));
+  plain.transform = {float(c.m[0]), float(c.m[1]), float(c.m[2]), float(c.m[3]), float(c.m[4]), float(c.m[5])};
+  const Overlay got = grown(c, 128, 96, nullptr), want = draw({plain}, 128, 96);
+  int count = 0;
+  double off = 0;
+  for (int y = 0; y < 96; ++y)
+    for (int x = 0; x < 128; ++x)
+      if (c.back(x + .5 - 64, 47.5 - y)[0] < 0) ++count, off = std::max(off, std::fabs(double(pixel(got, 128, x, y)[3] - pixel(want, 128, x, y)[3])) * 255);
+  EXPECT_GT(count, 4000);
+  EXPECT_LT(off, .1);
+}
+
+TEST(Soft, ABlurOfOneWidthIsNoneThatGrows) {
+  const auto content = scene::make_picture_content({box(0, 0, 3, 2)});
+  const auto plain = scene::make_soft_picture(content, {3, 1.5}, S::Interpolation::Encoded, true).picture;
+  EXPECT_EQ(scene::make_soft_picture(content, {2, 1}, S::Interpolation::Encoded, true, false, {{1.5, 0, 0}, {}}).picture->hash, plain->hash);
+  EXPECT_EQ(scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true, false, {{1, 2, 0}, {}}).picture->hash, scene::make_soft_picture(content, {0, 0}, S::Interpolation::Encoded, true).picture->hash);
+  EXPECT_NE(scene::make_soft_picture(content, {3, 1.5}, S::Interpolation::Encoded, true, false, {{1, 0, 0}, {.1, 0}}).picture->hash, plain->hash);
+}
+
+TEST(Soft, ABlurThatGrowsStepsNoPixelInAPushOrAsItGrows) {
+  // 1% a frame: against the ideal, the error may not step by more than 2 codes where the blur is a pixel wide, as one of one width.
+  SoftStore store;
+  const auto step = [&](auto&& at) {
+    std::vector<double> before;
+    double most = 0;
+    for (int k = 0; k < 160; ++k) {
+      const Case c = at(std::pow(1.01, k));
+      const double px = std::hypot(c.m[0], c.m[1]);
+      const Overlay got = grown(c, 128, 96, &store);
+      std::vector<double> off;
+      for (int y = 0; y < 96; ++y)
+        for (int x = 0; x < 128; ++x) {
+          const auto [u, v] = c.back(x + .5 - 64, 47.5 - y);
+          off.push_back(c.growth.at(u, v) * px > 1. ? (pixel(got, 128, x, y)[3] - c.mean(128, 96, x, y)) * 255 : NAN);
+        }
+      for (size_t i = 0; i < before.size(); ++i)
+        if (!std::isnan(off[i] - before[i])) most = std::max(most, std::fabs(off[i] - before[i]));
+      before = std::move(off);
+    }
+    return most;
+  };
+  const std::array<double, 4> rect{-20.3, -9.1, 15.2, 11.4};
+  EXPECT_LT(step([&](double by) { return Case{rect, {1, 1}, turned(20, by, by, .37, .21), {{2, .1, 0}, {}}}; }), 2);
+  EXPECT_LT(step([&](double by) { return Case{rect, {1, 1}, turned(20, 2, 2, .37, .21), {{.5 * by, .025 * by, 0}, {}}}; }), 2);
+}
+
+TEST(Soft, OverASceneABlurThatGrowsIsReadAtTheSamples) {
+  constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
+  const Case c{{-45, -12, 45, 12}, {1, 1}, turned(25, 1, 1, .37, -1.21), {{9, .15, 0}, {}}};
+  const Overlay got = grown(c, 128, 96, nullptr, true);
+  double most = 0;
+  for (int y = 0; y < 96; ++y)
+    for (int x = 0; x < 128; ++x)
+      for (size_t j = 0; j < 4; ++j) {
+        const double px = x + .5 + double(kx[j]) - 64, py = 48 - y - .5 - double(ky[j]);
+        if (const auto [u, v] = c.back(px, py); c.growth.at(u, v) < 1.6) continue;
+        const double alpha = half(got.pixels[size_t(y) * 128 + size_t(x)][2 + j / 2] >> (16 * (j % 2)) & 0xffff);
+        most = std::max(most, std::fabs(alpha - c.at(px, py)) * 255);
+      }
+  EXPECT_LT(most, 2);
+}
+
+TEST(Soft, OfABlurThatGrowsLittleIsMade) {
+  // A figure's shadow of 900 by 200 pixels, crisp at the foot and 100 wide at the head.
+  SoftStore store;
+  for (const double size : {1., 2.}) {
+    const Draw2 d = soft({box(0, -100, 900, 100)}, {1, 1}, {size, 0, 0, size, -450 * size, 0}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, false, {{0, 1. / 9, 0}, {}});
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(d, {1, 0, 0, -1, 960 * size, 540 * size}, int(1920 * size), int(1080 * size), {}, store, placed);
+    ASSERT_TRUE(p.what & PICTURE_GROWN);
+    ASSERT_EQ(placed.size(), 1 + placed[0].place[GROWN_COUNT]);
+    size_t cells = 0;
+    for (const PlacedPicture& at : placed)
+      for (const auto& of : {at.kept, at.narrow})
+        if (of) cells += size_t(of->width) * of->height;
+    EXPECT_LT(cells, 260000) << size;
+    EXPECT_LT(placed.size(), 21) << size;
+    RecordProperty("cells" + std::to_string(int(size)), int(cells));
+    printf("at %g: %zu cells in %zu steps\n", size, cells, placed.size() - 1);
+  }
+}
+
 TEST(Soft, TilesAreToldWhereItShowsNothing) {
   std::mt19937 rng(5);
   const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
@@ -322,7 +454,8 @@ TEST(Soft, TilesAreToldWhereItShowsNothing) {
     const double wide = k % 3 ? within(1, 8) : within(.2, 1.3);  // in the end, of pixels: kept, mixed and narrow ones
     const double size = std::exp2(within(-1, 1.5));
     const Draw2 d = soft(std::move(things), {wide / size, wide / size * (k % 5 ? 1 : .4)}, turned(k % 2 ? within(0, 360) : 0, size, k % 7 == 1 ? .1 * size : size, within(-60, 60), within(-40, 40)),
-                         k % 4 ? std::optional(Vec4{0, 0, 0, .5f}) : std::nullopt);
+                         k % 4 ? std::optional(Vec4{0, 0, 0, .5f}) : std::nullopt, S::Interpolation::Encoded, false,
+                         k % 4 != 2 ? ir::Growth{} : ir::Growth{{within(-.5, 1), within(-.02, .02), within(-.02, .02)}, {within(-.01, .01), within(-.01, .01)}});
     std::vector<PlacedPicture> placed;
     const Paint p = paint_picture(d, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
     store.look(p, placed);

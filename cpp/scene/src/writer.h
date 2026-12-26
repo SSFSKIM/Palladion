@@ -78,6 +78,7 @@ struct KeptPicture {
   std::uint64_t made_at = 0;                      // the scene's advance
   struct Blurred {
     std::array<double, 2> sigma{};
+    ir::Growth growth;
     S::Interpolation light = S::Interpolation::Encoded;
     bool tinted = false, inverse = false;
     SoftPaint paint;

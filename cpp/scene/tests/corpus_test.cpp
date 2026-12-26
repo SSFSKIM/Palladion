@@ -775,6 +775,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.whole_picture(ink, s.soft_picture(dot, {0.05, 0}));
     const auto blur = s.soft_picture(ink, {0, 0});
     s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
+    s.tween(blur, P::BlurGrowth, span(4, 6), constant({1, 0, 0}), constant({0.5, 0.25, -0.5})), s.base(blur, P::BlurHorizon, constant({0.125, 0}));
     s.whole_picture(badge, blur);
     s.tween(blur, P::Scale, span(5, 3), constant({1, 1, 1}), constant({1.5, 1.25, 1}));  // while nothing else of it moves
     s.tween(blur, P::Angle, span(15, 3), constant({0}), constant({0.5}));

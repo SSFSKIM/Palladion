@@ -44,6 +44,7 @@
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
+#include "palladion/ir/soft_reach.h"
 #include "palladion/scene/frame_block.h"
 
 namespace palladion::eval { struct RowWork; }
@@ -156,10 +157,11 @@ struct PictureContent;
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
 /// space, 0 for none. `light`: the values whose mean a blur takes, Encoded or Linear. `alpha`: it is wanted for its
 /// alpha alone; the colours that cannot be seen in it are then black and the light Encoded, so that contents that
-/// differ in colour share one picture.
+/// differ in colour share one picture. `growth`: how `sigma` grows over the content's space; one that does not is in `sigma`.
 struct SoftPicture {
   std::shared_ptr<const PictureContent> content;
   std::array<double, 2> sigma{};
+  ir::Growth growth;
   schema::Interpolation light = schema::Interpolation::Encoded;
   bool alpha = false;
   Hash hash;

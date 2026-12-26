@@ -182,7 +182,7 @@ bool finite_draws(std::span<const Draw2> draws) {
     if (d.picture) {
       const PictureUse& u = *d.picture;
       if (!std::all_of(u.place.begin(), u.place.end(), within)) return false;
-      if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !finite_draws(u.soft->content->draws))) return false;
+      if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !std::ranges::all_of(u.soft->growth.by, within) || !std::ranges::all_of(u.soft->growth.horizon, within) || !finite_draws(u.soft->content->draws))) return false;
     }
     if (d.field) {
       const FieldUse& f = *d.field;
@@ -1219,17 +1219,17 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's
-    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse), place, tint, fade, g.inverse);
+    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse, g.growth), place, tint, fade, g.inverse);
     return;
   }
   const auto same = [&](const KeptPicture::Blurred& b) {
-    return b.sigma == g.sigma && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
+    return b.sigma == g.sigma && b.growth == g.growth && b.light == g.interpolation && b.tinted == g.tinted && b.inverse == g.inverse;
   };
   auto it = std::find_if(kept->blurred.begin(), kept->blurred.end(), same);
   if (it == kept->blurred.end()) {
     if (kept->blurred.size() >= KeptPicture::kBlurred) kept->blurred.erase(kept->blurred.begin());
     kept->blurred.push_back(
-        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse)});
+        {g.sigma, g.growth, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse, g.growth)});
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);

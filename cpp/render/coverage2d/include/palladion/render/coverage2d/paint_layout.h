@@ -68,6 +68,7 @@
 #define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
 #define PICTURE_KEPT 0x80000u     // the kept picture counts, and
 #define PICTURE_OWN 0x100000u     // the one on the frame's own pixels: by PICTURE_SHARE, if both do
+#define PICTURE_GROWN PAINT_PLACED  // its blur grows: neither of these; its place is GROWN_*'s, and those of its steps follow
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -190,6 +191,19 @@
 #define PICTURE_PER 23     // 1 / the sum of the reads' weights: of the one that lies s from the middle, clamp(HALF - |s|, 0, FLAT)
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
+#define PICTURE_WHAT 26    // whole: of a step of a blur that grows, its own PICTURE_KEPT and PICTURE_OWN
+
+// Of a picture whose blur grows (PICTURE_GROWN): the same picture under several blurs, each sqrt(2) times as wide as the one
+// before, whose places follow this one. At a pixel the blur is q = (a x + b y + c) / (a' x + b' y + c') times as wide as the
+// first of them; the two that q lies between are read, and mixed by the logarithm of the width. Below the first, where
+// GROWN_SHARP is 1, lies the picture without a blur, whose place then comes before it: that is mixed by the square. Binary32
+// unless said.
+#define GROWN_OVER 4       // a, b, c
+#define GROWN_COUNT 7      // whole: the places after this one
+#define GROWN_UNDER 8      // a', b', c'; no colour where it is not above 0
+#define GROWN_SHARP 11     // whole
+#define GROWN_MOST 48u     // of them
+#define GROWN_BEND 0.34f   // of a stretch from 1 to 2, at 1 + x, the logarithm to the base 2 is near x (1 + GROWN_BEND (1 - x))
 
 // A field's, one for each of its sets, that follow each other, and in the first what the whole has. A cell is a word: the
 // distance in its low half, the softness in the high one. PICTURE_FROM, PICTURE_TURN and PICTURE_SIZE are as a blurred

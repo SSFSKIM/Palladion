@@ -32,7 +32,7 @@ uint4 softAt(uint at, float3 along) {
     return uint4(clamp(v, float4(0.0f), float4(1.0f)) * 16777216.0f + 0.5f);
 }
 uint4 leanAt(Row row, uint2 p) {
-    if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false>(g.places, row, p, float2(p));
+    if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false, false>(g.places, row, p, float2(p));
     return gradientAt<false, false>(g.paints, g.places, row, float2(p));
 }
 // Whether its points, four pixels apart, show all it has: of a gradient a place at which it bends always is seen by the third

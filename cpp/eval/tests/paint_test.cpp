@@ -419,6 +419,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
   says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
+  says("whose blur grows", [&](Pkg& s, const Made& m) { s.base(flat(s, m, m.user).picture, P::BlurGrowth, constant({0, 1, 0})); });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
   says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
@@ -831,7 +832,9 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   s.base(left, P::LayerOpacity, constant({0.5}));
   s.base(stage, P::Opacity, constant({0.25}));
   s.base(right, P::Angle, constant({std::acos(-1.0) / 2}));
-  s.paint_with(user, true, s.soft_picture(of, {0.5, 0}), S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
+  const auto blur = s.soft_picture(of, {0.5, 0});
+  s.base(blur, P::BlurGrowth, constant({0.5, 2, -1})), s.base(blur, P::BlurHorizon, constant({0, 0.25}));
+  s.paint_with(user, true, blur, S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
   s.t().root = s.frames(1);
   const auto b = build(s);
   ASSERT_TRUE(b);
@@ -842,6 +845,7 @@ TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
   EXPECT_EQ(p.source, of);
   EXPECT_EQ(p.alpha, 0.25);
   EXPECT_EQ(p.sigma, (std::array<double, 2>{0.5, 0}));
+  EXPECT_EQ(p.growth, (ir::Growth{{0.5, 2, -1}, {0, 0.25}}));
   // (1, 1) of the source is (5, 5) on the stage, which the user, turned a quarter, has at (5, -5); then ten to the right.
   const auto x = at(p.place, 1, 1);
   EXPECT_NEAR(x[0], 15, 1e-12);

@@ -1224,11 +1224,15 @@ class RadialGradient(_Gradient):
 
 class SoftPicture(_Paint):
     """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture).
-    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints."""
+    Its translation, angle and scale move it from where its source lies, in the coordinates of what it paints.
+    `blur_growth` (a, gx, gy) and `blur_horizon` (hx, hy) make the blur grow: at a place of the source's own space it is
+    `blur_sigma` times (a + gx x + gy y) / (1 + hx x + hy y)."""
 
     KIND = fb.NodeKind.SoftPicture
     NAMES = ("source",)
     blur_sigma = Prop(P.BlurSigma, 2)
+    blur_growth = Prop(P.BlurGrowth, 3)
+    blur_horizon = Prop(P.BlurHorizon, 2)
 
     def __init__(self, source: Node, *children: Node, tinted: bool = False, inverse: bool = False, mix: str = "srgb",
                  **kw):

@@ -144,6 +144,18 @@ class PaintScenes {
     if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(int(schema::BlendMode::MAX)));
     return d;
   }
+  // One of six of the blurs grows, one way or in perspective; told apart from the rest, so that the scenes are the ones they were.
+  bool pick_growing() { return growing_() % 6 == 0; }
+  scene::SoftPaint growing(const scene::SoftPaint& even, float half_width) {
+    const auto one = [&] { return double(growing_() % 2001) / 1000 - 1; };
+    const double by = 1.5 / half_width;
+    ir::Growth g{{one(), by * one(), by * one()}, {0, 0}};
+    if (growing_() % 2) g.horizon = {.6 / half_width * one(), .6 / half_width * one()};
+    scene::SoftPaint out = even;
+    const scene::SoftPicture& p = *even.picture;
+    out.picture = scene::make_soft_picture(p.content, p.sigma, p.light, p.alpha, false, g).picture;
+    return out;
+  }
   // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
   // the frame, round, oblong or along one axis alone, in either light, its own colours, a tint or an inverse, turned,
   // sheared and squeezed.
@@ -156,8 +168,9 @@ class PaintScenes {
     }
     const bool tinted = pick(2), inverse = tinted && !pick(4);
     const double sigma = half_width * std::exp2(-9 * unit()), other = !pick(4) ? 0 : pick(2) ? sigma : sigma * std::exp2(signed_(5));
-    const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
+    const auto even = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
                                                pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, tinted);
+    const auto soft = pick_growing() ? growing(even, half_width) : even;
     const double turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .5 + unit() : unit() * .02;
     if (!inverse && !pick(3)) d.geometry = scene::GeometryRef::whole(), d.stroke.reset();
     d.gradient = nullptr;
@@ -306,7 +319,7 @@ class PaintScenes {
         soften(by, half_width, 1);
         entity_ = entities;
         auto shown = std::make_shared<scene::PictureUse>(*by.picture);
-        if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        if (!shown->tinted || shown->inverse || !shown->soft->growth.even()) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
         const double a = unit() * 6, g = std::exp2(signed_(1));
         const bool lies = pick(2), inverse = !pick(3);
         if (inverse && !pick(4)) shown->soft = scene::make_soft_picture(scene::make_picture_content({}), shown->soft->sigma, schema::Interpolation::Encoded, true).picture;  // of nothing
@@ -610,7 +623,7 @@ class PaintScenes {
   double unit() { return double(rng_() >> 8) * 0x1p-24; }
   double signed_(double k) { return k * (2 * unit() - 1); }
   scene::Vec4 colour(bool opaque) { return {float(unit()), float(unit()), float(unit()), opaque ? 1 : float(unit())}; }
-  std::mt19937 rng_;
+  std::mt19937 rng_, growing_{20261227};
   std::vector<std::shared_ptr<const scene::StopList>> lists_;
   uint32_t entity_ = 0;
   bool images_ = false;

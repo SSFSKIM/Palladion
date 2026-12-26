@@ -353,10 +353,9 @@ struct Cells {
     }
 };
 
-// A blurred picture as the draw's paint, `p` the pixel's place at rest or the pixel. Without RARE (PAINT_RARE) one of one read.
-uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) {
-    uint4* place = places + row.at();
-    const uint what = row.what();
+// What a blurred picture holds at a pixel, in its own light, `p` the pixel's place at rest or the pixel; an alpha alone in the
+// fourth. Without RARE (PAINT_RARE) one of one read.
+float4 pictureRead<let RARE : bool>(uint4* place, uint what, uint2 pixel, float2 p) {
     const bool colour = (what & PICTURE_COLOUR) != 0u;
     float4 c = float4(0.0f);
     if ((what & PICTURE_KEPT) != 0u) {
@@ -400,6 +399,59 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) 
         }
         c = (what & PICTURE_KEPT) == 0u ? own : share * c + (1.0f - share) * own;
     }
+    return c;
+}
+
+// Of a picture whose blur grows (paint_layout.h GROWN_*): the step that a pixel reads and how much of the next one, below 0
+// where there is none.
+struct Between {
+    uint step;
+    float next;
+    __init(uint4* head, float2 p) {
+        step = 0u;
+        next = -1.0f;
+        const float4 above = asfloat(head[GROWN_OVER / 4]), below = asfloat(head[GROWN_UNDER / 4]);
+        const float over = (above.x * p.x + above.y * p.y) + above.z, under = (below.x * p.x + below.y * p.y) + below.z;
+        if (under > 0.0f) {
+            const float q = clamp(max(over, 0.0f) * inverse(under), 0.0f, 1073741824.0f), square = q * q;
+            const uint sharp = head[GROWN_SHARP / 4][GROWN_SHARP % 4], last = head[GROWN_COUNT / 4][GROWN_COUNT % 4] - 1u;
+            next = 0.0f;
+            if (square < 1.0f) {
+                if (sharp != 0u && last != 0u) next = square;
+            } else {
+                const uint bits = asuint(square), at = sharp + (bits >> 23) - 127u;
+                const float x = asfloat((bits & 0x7FFFFFu) | 0x3F800000u) - 1.0f;
+                step = min(at, last);
+                if (at < last) next = x * (1.0f + GROWN_BEND * (1.0f - x));
+            }
+        }
+    }
+};
+// A blurred picture as the draw's paint. Without GROWN one whose blur does not grow.
+uint4 pictureAt<let RARE : bool, let GROWN : bool>(uint4* places, Row row, uint2 pixel, float2 p) {
+    uint4* place = places + row.at();
+    uint what = row.what();
+    const bool colour = (what & PICTURE_COLOUR) != 0u;
+    float4 c = float4(0.0f);
+    if (GROWN) {
+        const bool grown = (what & PICTURE_GROWN) != 0u;
+        float next = 0.0f;
+        uint reads = 1u;
+        if (grown) {
+            const Between b = Between(place, p);
+            next = b.next;
+            reads = next < 0.0f ? 0u : next > 0.0f ? 2u : 1u;
+            place += (1u + b.step) * (PICTURE_WORDS / 4u);
+            what &= ~PICTURE_GROWN;
+        }
+        [loop] for (uint k = 0u; k < reads; ++k) {
+            const float4 one = pictureRead<RARE>(place, grown ? what | place[PICTURE_WHAT / 4][PICTURE_WHAT % 4] : what, pixel, p);
+            c = k == 0u ? one : (1.0f - next) * c + next * one;
+            place += PICTURE_WORDS / 4u;
+        }
+    } else {
+        c = pictureRead<RARE>(place, what, pixel, p);
+    }
     const float4 tint = asfloat(row.color);
     if (!colour) {
         const float alpha = clamp(c.w * kWhole, 0.0f, 1.0f);
@@ -410,11 +462,9 @@ uint4 pictureAt<let RARE : bool>(uint4* places, Row row, uint2 pixel, float2 p) 
     return fixed4Of(c * tint);
 }
 
-// What it paints with at the four positions of a pixel's 3D samples, with the draw's opacity.
-uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
+// Its alphas at the four positions of a pixel's 3D samples.
+float4 alphasRead(uint4* place, uint what, uint2 pixel, float2 p) {
     static const float kx[4] = POINTS_X, ky[4] = POINTS_Y;
-    uint4* place = places + row.at();
-    const uint what = row.what();
     const bool colour = (what & PICTURE_COLOUR) != 0u;
     float4 a = float4(0.0f);
     if ((what & PICTURE_KEPT) != 0u) {
@@ -440,6 +490,25 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
         float4 own = float4(0.0f);
         if (all(at < size)) own = Cells(rest.zw, size.x, true).colourAt(at);
         a = (what & PICTURE_KEPT) == 0u ? own : share * a + (1.0f - share) * own;
+    }
+    return a;
+}
+// What it paints with there, with the draw's opacity.
+uint4 alphasAt<let GROWN : bool>(uint4* places, Row row, uint2 pixel, float2 p) {
+    uint4* place = places + row.at();
+    const uint what = row.what();
+    float4 a = float4(0.0f);
+    if (GROWN && (what & PICTURE_GROWN) != 0u) {
+        const Between b = Between(place, p);
+        const uint reads = b.next < 0.0f ? 0u : b.next > 0.0f ? 2u : 1u;
+        place += (1u + b.step) * (PICTURE_WORDS / 4u);
+        [loop] for (uint k = 0u; k < reads; ++k) {
+            const float4 one = alphasRead(place, (what & ~PICTURE_GROWN) | place[PICTURE_WHAT / 4][PICTURE_WHAT % 4], pixel, p);
+            a = k == 0u ? one : (1.0f - b.next) * a + b.next * one;
+            place += PICTURE_WORDS / 4u;
+        }
+    } else {
+        a = alphasRead(place, what, pixel, p);
     }
     a = clamp(a * kWhole, float4(0.0f), float4(1.0f));
     if ((what & PICTURE_INVERSE) != 0u) a = 1.0f - a;
@@ -605,7 +674,7 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
             if ((of.what() & PAINT_BENT) == 0u) q = { float2(pixel), float4(1.0f, 0.0f, 0.0f, 1.0f) };
         }
     }
-    if (read == PAINT_PICTURE) r.color = pictureAt<RARE>(places, of, pixel, q.at);
+    if (read == PAINT_PICTURE) r.color = pictureAt<RARE, DRAWN>(places, of, pixel, q.at);
     else if (DRAWN && read == PAINT_FIELD) r.color = fieldAt(table, places, of, q);
     else if (RARE && read == PAINT_IMAGE) r.color = imageAt(places + of.at(), asfloat(of.color), fineOf(q.at));
     else if (RARE && read == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, of, pixel));
@@ -617,7 +686,7 @@ Drawn drawnBy<let RARE : bool, let DRAWN : bool>(uint* table, uint4* places, uin
     }
     if ((what & PAINT_NOT_PLAIN) != 0u) {
         uint4 alpha = uint4(r.color.w);
-        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(places, row, pixel, p.at);
+        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt<DRAWN>(places, row, pixel, p.at);
         r.keep = BLEND_KEEPS(r.mode) ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
     }
     return r;

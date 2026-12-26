@@ -690,6 +690,44 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, float x, float 
       out[i] = what & PICTURE_KEPT ? share * out[i] + (1.f - share) * own : own;
     }
   }
+  return out;
+}
+
+// Of a picture whose blur grows: the step that a pixel reads, and how much of the next one. None: it is past the horizon.
+struct Between {
+  uint32_t step = 0;
+  float next = 0;
+  bool any = false;
+};
+Between between(std::span<const uint32_t> head, float x, float y) {
+  const auto real = [&](size_t at) { return std::bit_cast<float>(head[at]); };
+  const float over = (real(GROWN_OVER) * x + real(GROWN_OVER + 1) * y) + real(GROWN_OVER + 2);
+  const float under = (real(GROWN_UNDER) * x + real(GROWN_UNDER + 1) * y) + real(GROWN_UNDER + 2);
+  if (!(under > 0.f)) return {};
+  const float q = std::clamp(std::max(over, 0.f) * inverse(under), 0.f, 0x1p30f), square = q * q;
+  const uint32_t sharp = head[GROWN_SHARP], last = head[GROWN_COUNT] - 1;
+  if (square < 1.f) return {0, sharp && last ? square : 0.f, true};
+  // The steps' squares are the powers of two, so the exponent says which, and the rest how far from it.
+  const uint32_t bits = std::bit_cast<uint32_t>(square), step = sharp + (bits >> 23) - 127;
+  const float x1 = std::bit_cast<float>((bits & 0x7fffffu) | 0x3f800000u) - 1.f;
+  if (step >= last) return {last, 0, true};
+  return {step, x1 * (1.f + GROWN_BEND * (1.f - x1)), true};
+}
+
+// `one` gives a step's values by its place and its bits.
+std::array<float, 4> shown(std::span<const PlacedPicture> at, uint32_t what, float x, float y, auto&& one) {
+  std::array<float, 4> out{};
+  if (what & PICTURE_GROWN) {
+    const Between of = between(at[0].place, x, y);
+    const auto step = [&](uint32_t k) { return one(at[1 + k], (what & ~PICTURE_GROWN) | at[1 + k].place[PICTURE_WHAT]); };
+    if (of.any) out = step(of.step);
+    if (of.next > 0.f) {
+      const auto more = step(of.step + 1);
+      for (size_t i = 0; i < 4; ++i) out[i] = (1.f - of.next) * out[i] + of.next * more[i];
+    }
+  } else {
+    out = one(at[0], what);
+  }
   for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
@@ -737,7 +775,6 @@ std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, floa
       out[j] = what & PICTURE_KEPT ? share * out[j] + (1.f - share) * own : own;
     }
   }
-  for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
   return out;
 }
 
@@ -824,8 +861,7 @@ static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestP
   C4 c;
   const auto [x, y, turn] = at_rest;
   if (p.kind() == PAINT_PICTURE) {
-    const PlacedPicture& at = of.pictures[p.gradient];
-    auto v = read(at, p.what, x, y);
+    auto v = shown(of.pictures.subspan(p.gradient), p.what, x, y, [&](const PlacedPicture& at, uint32_t what) { return read(at, what, x, y); });
     if (p.what & PICTURE_INVERSE) v[3] = 1.f - v[3];
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
@@ -867,7 +903,7 @@ std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int 
   const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
   if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
   const auto [x, y, turn] = place_of(p, of, px, py);
-  auto r = alphas(of.pictures[p.gradient], p.what, x, y);
+  auto r = shown(of.pictures.subspan(p.gradient), p.what, x, y, [&](const PlacedPicture& at, uint32_t what) { return alphas(at, what, x, y); });
   for (float& v : r) v = rest(fixed((p.what & PICTURE_INVERSE ? 1.f - v : v) * p.color[3]));
   return r;
 }
