@@ -78,6 +78,7 @@ class BaseValues {
   /// The value of `property`, to be written: its unset value when first asked for. Another property's reference does
   /// not outlive this, unless room was reserved.
   ValueSource& set(std::size_t property);
+  bool states(std::size_t property) const { return at_[property] != 0; }
   void reserve(std::size_t n) { set_.reserve(n); }
   std::size_t bytes() const { return set_.capacity() * sizeof(ValueSource); }  // of heap
 
@@ -495,7 +496,7 @@ struct NodePrep : SourcePrep {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
-    /// surface's property.
+    /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
@@ -553,6 +554,8 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Of a surface: it lets light through where its shader or a copy's row says so, which no ray asks, so it throws no shadow.
+  bool lets_through = false;
   /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
   struct LinesPrep {
     std::uint32_t u = 0, v = 0;
@@ -752,11 +755,17 @@ struct NodePrep : SourcePrep {
   S::LineCap cap = S::LineCap::Butt;
   double miter_limit = 4.0;
   bool double_sided = false;
+  bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
+  std::uint32_t body_with = kNone;     // of another of them, that first one
+  std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
+  S::CutterShape cutter = S::CutterShape::HalfSpace;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  std::int32_t stands_in = -1;  // a Ball's, a node; or -1
+  bool houses = false;          // some Ball stands in the node
   FillSurfaces surfaces;  // a Fill's
   struct SkyImage {
     ir::Hash image;
@@ -772,6 +781,9 @@ struct NodePrep : SourcePrep {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
     float core = 0, height = 0;
+    std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
+    bool boxed = false;
+    std::array<float, 3> low{}, high{};
   } density;  // a Density's
 
   bool draws_2d() const {
@@ -1108,6 +1120,21 @@ inline ir::Hash footage_picture(std::span<const NodePrep> nodes, std::uint32_t n
 
 struct TimeSpan;  // own_time.h
 
+/// What the scene's lamps light and what stands in their way (package.fbs Light.lights, casts and stands_in), found once. The
+/// nodes that no set tells apart are of one sort; a scene without sets has none of it.
+struct LampReach {
+  struct Of {
+    std::int32_t lights = -1, casts = -1;  // of `sets`; or everything
+  };
+  std::vector<std::vector<bool>> sets;    // by node
+  std::vector<Of> of;                     // by node: a lamp's
+  std::vector<std::uint32_t> sort;        // by node; empty where every lamp has to do with everything
+  std::vector<std::uint32_t> first;       // one node of each sort
+  bool lights(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].lights, s); }
+  bool casts(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].casts, s); }
+  bool holds(std::int32_t set, std::uint32_t s) const { return set < 0 || sets[std::size_t(set)][first[s]]; }
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -1118,6 +1145,7 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
+  LampReach lamp_reach;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1157,6 +1185,7 @@ struct SceneEvaluator::Impl {
     S::PropertyId property = S::PropertyId::Translation;
     bool morph = false;  // a Morph path source: `node` alone names it
     S::ClipContent kind = S::ClipContent::Spring;  // else the clip's: a Spring or a StepClip (C3 AD13)
+    bool planned = false;  // a StepClip that the plan of names writes: 1 until then, and no node is masked by it
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
@@ -1209,7 +1238,7 @@ struct SceneEvaluator::Impl {
   /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
   /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.
-  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false, std::span<const std::uint32_t> placed = {}) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
@@ -1247,11 +1276,12 @@ struct SceneEvaluator::Impl {
   std::int32_t sky_picture = -1;
   /// Whether the camera sees it, wherever it is visible.
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
-  /// It has a Density, which none holds either.
+  /// It has a Density, or a Cutter, which none holds either.
   bool densities = false;
+  bool cutters = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !cutters && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1317,6 +1347,11 @@ struct SceneEvaluator::Impl {
   /// nodes_at takes it.
   std::shared_ptr<const EvaluatedScene> steps_at(std::int64_t t, const Activation& activation, std::vector<std::uint32_t> from,
                                                  std::uint32_t domain = 0) const;
+  /// The steps of `order`, ascending, that `from` (positions in ReadGraph::order) are and wait for: what steps_at runs, for
+  /// one that asks for the same ones at many instants.
+  std::vector<std::uint32_t> steps_of(std::vector<std::uint32_t> from) const;
+  std::shared_ptr<const EvaluatedScene> run_at(std::int64_t t, const Activation& activation, std::span<const std::uint32_t> steps,
+                                               std::uint32_t domain = 0) const;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {

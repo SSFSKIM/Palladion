@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
-#include <random>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,6 +21,7 @@
 
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/daemon/lint/motion.h"
 #include "palladion/daemon/lint/storyboard.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
@@ -88,9 +88,6 @@ bool drop_present_renderers() {
 }
 
 Gpu& gpu() {
-  if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
-    throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which has no pick and no encode "
-                   "of its own yet: unset the variable for this command");
   static Gpu& g = present_gpu();
   static std::mutex making;
   const std::lock_guard l(making);
@@ -218,6 +215,14 @@ void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   settings.view_transform = view;
 }
 
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string asked = s && s->moving_places() ? s->moving_places()->str() : "";
+  if (asked.empty()) return;
+  const ir::MovingPlacesName* const named = ir::moving_places_of(asked);
+  if (!named) throw JobError("no moving places \"" + asked.substr(0, 40) + "\": " + std::string(ir::kMovingPlacesNames));
+  settings.moving_places = named->id;
+}
+
 ir::OutputTransform output_name(const W::RenderSettings* s) {
   const std::string output = s && s->output_transform() ? s->output_transform()->str() : "";
   if (output.empty()) return ir::OutputTransform::Srgb;
@@ -236,7 +241,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool open
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
       name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
-        set_shutter(p, s), set_look(p, s);
+        set_shutter(p, s), set_look(p, s), set_moving_places(p, s);
         if (opening) eval::choose_shutter(p, 1, 0);
       });
   if (!preset) throw JobError("preset " + name + ": " + error);
@@ -406,10 +411,6 @@ std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg) {
   return rate ? std::array<std::int64_t, 2>{rate->num(), rate->den()} : std::array<std::int64_t, 2>{0, 0};
 }
 
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& settings, const char* job) {
-  return video_format(rate_of(pkg), settings, job);
-}
-
 media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& settings, const char* job) {
   if (rate[0] <= 0 || rate[1] <= 0 || rate[0] > 0xFFFFFFFFll || rate[1] > 0xFFFFFFFFll)
     throw JobError(std::string(job) + ": the package's frame rate is not one a stream can carry");
@@ -421,23 +422,19 @@ media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::
   return format;
 }
 
-// The way out when an encode finds the device holding an open encoder it cannot end. Every later
+// The way out when a video finds the device holding an open encoder it cannot end. Every later
 // job on this device would be refused, and the daemon is crash-only: it ends, with the jobs beside
-// this one, and their clients start a fresh one. `last_words` runs first (a temporary to remove), since no
-// unwinding will, and nothing here touches the device, which may never answer.
+// this one, and their clients start a fresh one. Nothing here touches the device, which may never answer.
 // _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
 // socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
-[[noreturn]] void end_daemon_on_open_encoder(const std::function<void()>& last_words, const char* what,
-                                             const char* detail) {
-  if (last_words) last_words();
+[[noreturn]] void end_daemon_on_open_encoder(const char* what, const char* detail) {
   if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
   else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
   std::fflush(stderr);
   std::_Exit(EXIT_FAILURE);
 }
 
-SinkFeed::SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words)
-    : g_(g), format_(format), last_words_(std::move(last_words)) {}
+SinkFeed::SinkFeed(Gpu& g, const media::VideoFormat& format) : g_(g), format_(format) {}
 
 void SinkFeed::release() {
   if (upload_) g_.device->destroy(upload_);
@@ -472,8 +469,7 @@ void SinkFeed::feed(media::FrameSink& sink, const dl::FrameResult& f, const char
   // Null only while another encoder is open on the device: jobs of its lane run one at a time, so one
   // was left open (a submit that threw before ending it, say).
   if (!enc)
-    end_daemon_on_open_encoder(last_words_, "the device refused an encode's command encoder (one was left open)",
-                               nullptr);
+    end_daemon_on_open_encoder("the device refused a video's command encoder (one was left open)", nullptr);
   bool ok = false;
   try {
     ok = sink.record(*enc, *target);
@@ -484,9 +480,9 @@ void SinkFeed::feed(media::FrameSink& sink, const dl::FrameResult& f, const char
     try {
       g_.device->submit(enc);
     } catch (const std::exception& e) {
-      end_daemon_on_open_encoder(last_words_, "an encode's open encoder could not be submitted", e.what());
+      end_daemon_on_open_encoder("a video's open encoder could not be submitted", e.what());
     } catch (...) {
-      end_daemon_on_open_encoder(last_words_, "an encode's open encoder could not be submitted", nullptr);
+      end_daemon_on_open_encoder("a video's open encoder could not be submitted", nullptr);
     }
     throw;
   }
@@ -1044,8 +1040,12 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   const bool named = r.frames() && r.frames()->size();
   std::int64_t first = 0, last = open_now[0]->frame_count() - 1;  // of the even cells
   std::uint64_t asked = 0;
+  // The cells that stay empty before a part that begins a row.
+  const auto to_row = [across = std::uint64_t(std::max(1u, r.columns()))](const W::SheetPart& p, std::uint64_t at) {
+    return p.new_row() ? (across - at % across) % across : 0;
+  };
   if (parts) {
-    for (const W::SheetPart* p : *parts) asked += mixes(*p) ? p->mixed()->size() : p->frames()->size();
+    for (const W::SheetPart* p : *parts) asked += to_row(*p, asked) + (mixes(*p) ? p->mixed()->size() : p->frames()->size());
   } else {
     const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
     if (ranged) first = r.first_frame();
@@ -1065,6 +1065,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   std::optional<SheetGrid> grid;
   std::vector<std::uint8_t> sheet;
   std::vector<std::int64_t> frames;  // each cell's, of the packages so far
+  std::uint32_t empty = 0;           // cells before those of the part at hand
   std::string cells_json;
   std::uint64_t rendered = 0, cached = 0;
   std::uint32_t errors = 0;  // of the packages closed
@@ -1106,7 +1107,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       return eval::FrameGrid::seconds(open_now[package(i)]->evaluator().grid().frame_start(shown[i]));
     };
     const auto* labels = part ? part->labels() : nullptr;
-    const std::uint32_t before = std::uint32_t(frames.size());
+    if (part) empty += std::uint32_t(to_row(*part, frames.size() + empty));
+    const std::uint32_t before = std::uint32_t(frames.size()) + empty;
     std::uint32_t index = 0;
     const auto deliver = [&](const Picture& f) {
       const std::uint32_t cell = before + index;
@@ -1118,7 +1120,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       });
       if (grid->strip)
         draw_caption(labels ? labels->Get(index)->str()
-                            : caption_text(r.first_cell() + cell, shown[index], seconds(index)),
+                            : caption_text(r.first_cell() + cell - empty, shown[index], seconds(index)),
                      sheet, grid->width, grid->x(cell), grid->y(cell) + grid->cell_h, cw);
       ++index;
     };
@@ -1160,188 +1162,6 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   b.add_backend_errors(errors + path->errors());
   b.add_rendered(rendered);
   b.add_cached(cached);
-  return reply_of(fbb, b.Finish());
-}
-
-// ------------------------------------------------------------------ encode
-
-// A name beside `out` for the stream while it is written, keeping `out`'s extension (ffmpeg
-// takes the container from it), never one another writer holds.
-fs::path temporary_beside(const fs::path& out) {
-  std::random_device rd;
-  char b[20];
-  std::snprintf(b, sizeof b, "%08x%08x", rd(), rd());
-  return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
-}
-
-JobReply encode_job(const JobRequest& q) {
-  const auto job_start = std::chrono::steady_clock::now();
-  const W::EncodeRequest& r = request<W::EncodeRequest>(q);
-  const std::uint64_t calls = typeset_calls_on_this_thread();
-  ir::Diagnostics d;
-  flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (!pkg) {
-    const auto oc = outcome(fbb, false, d);
-    W::EncodeReplyBuilder b(fbb);
-    b.add_outcome(oc);
-    b.add_job_seconds(seconds_since(job_start));
-    return reply_of(fbb, b.Finish());
-  }
-  require_frames(*pkg, "encode");
-  const fs::path out = resolve(q, r.out(), "output file");
-  const std::string sink_kind = r.sink() && r.sink()->size() ? r.sink()->str() : "hardware";
-  if (sink_kind != "hardware" && sink_kind != "readback" && sink_kind != "nv12")
-    throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
-  require_drawable(r.settings(), *pkg);
-  Gpu& g = gpu();
-  const std::lock_guard alone(g.use);
-  const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
-  const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");
-  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
-  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
-  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
-
-  std::error_code ec;
-  fs::create_directories(out.parent_path(), ec);
-  const fs::path tmp = temporary_beside(out);
-  // The temporary goes on every exit but the publishing rename (which disarms this), however the
-  // job leaves: declared before the sink and the NV12 stream, it is removed after both are gone.
-  struct RemoveTemporary {
-    const fs::path& path;
-    bool armed = true;
-    ~RemoveTemporary() {
-      std::error_code e;
-      if (armed) fs::remove(path, e);
-    }
-  } remove_tmp{tmp};
-  std::string error;
-  std::unique_ptr<media::FrameSink> sink;
-  std::unique_ptr<std::ofstream> nv12;
-  if (sink_kind == "hardware") {
-    media::HardwareSinkOptions o;
-    o.format = format;
-    o.output = tmp.string();
-    sink = media::createHardwareSink(*g.device, o, &error);
-  } else if (sink_kind == "readback") {
-    media::ReadbackSinkOptions o;
-    o.format = format;
-    o.output = tmp.string();
-    o.layout = media::FrameLayout::Rgba8;
-    sink = media::createReadbackSink(*g.device, o, &error);
-  } else {
-    // The GPU conversion's NV12 itself, frames concatenated: the sources decode-and-compare
-    // judges a decoded stream against (FD15).
-    nv12 = std::make_unique<std::ofstream>(tmp, std::ios::binary | std::ios::trunc);
-    if (!*nv12) throw JobError("encode: cannot write " + tmp.string());
-    media::RawSinkOptions o;
-    o.format = format;
-    o.layout = media::FrameLayout::Nv12;
-    o.deliver = [&nv12](std::uint64_t, std::span<const std::uint8_t> bytes) {
-      nv12->write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    };
-    sink = media::createRawSink(*g.device, o, &error);
-  }
-  if (sink && detail::encode_sink_wrapper()) sink = detail::encode_sink_wrapper()(std::move(sink));
-  if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
-
-  SinkFeed feed(g, format, [&tmp] {
-    std::error_code e;
-    fs::remove(tmp, e);
-  });
-  const std::uint64_t cpu_bytes = media::frameBytesReadOnCpu();
-  const std::uint64_t host_barriers = g.device->syncCounters().hostBarriers;
-  std::string listing;
-  dl::RenderStats stats;
-  dl::RenderOptions opts = render_options(g, errors, epoch, cache);
-  opts.cache_write = r.cache_write();  // reads whenever the cache is on; writes only on request
-  std::uint64_t readbacks = 0;
-  try {
-    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      feed.feed(*sink, f, "encode");
-      if (f.source == dl::FrameSource::Rendered && opts.cache && opts.cache_write) ++readbacks;  // read for its entry
-      if (!listing.empty()) listing += ",\n";
-      listing += "    {\"frame\": " + std::to_string(f.frame) + ", \"render_key\": \"" + f.render_key.hex() +
-                 "\", \"source\": \"" + source_name(f.source, f.repeats) + "\"}";
-    }, opts);
-  } catch (const render::frame::Refused& e) {
-    sink.reset();
-    feed.release();
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(std::string("the renderer refused a frame: ") + e.what());
-  } catch (const std::runtime_error& e) {
-    sink.reset();
-    feed.release();
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(e.what());
-  }
-  bool finished = sink->finish();
-  const media::SinkStats ss = sink->stats();
-  std::string sink_error = sink->error();
-  sink.reset();
-  feed.release();
-  if (nv12) {
-    nv12->close();
-    if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
-  }
-  if (!finished) {
-    // A final drain that failed on the GPU leaves the renderers as any backend error does.
-    if (drop_renderers_on_backend_errors(g, errors))
-      throw JobError("encode: the " + sink_kind + " sink failed (" + sink_error + ") and the GPU backend reported " +
-                     std::to_string(backend_errors(g) - errors) +
-                     " error(s) during this job (see palladiond's log); nothing was published");
-    throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
-  }
-  refuse_on_backend_errors(g, errors, "encode");
-  report_store_errors(stats, d);
-  tell_shadows(q, known_facts(*pkg), false, d);
-  report_loose(*pkg, stats.loose, d);
-  // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
-  // new sidecar is written last, so a sidecar never describes another stream.
-  const fs::path sidecar(out.string() + ".json");
-  fs::remove(sidecar, ec);
-  if (ec) {
-    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
-  }
-  fs::rename(tmp, out, ec);
-  if (ec) throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
-  remove_tmp.armed = false;
-  write(sidecar,
-        "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
-            std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +
-            format.rate.str() + "\",\n  \"preset_key\": \"" + delegate.preset().key.hex() +
-            "\",\n  \"render_epoch\": \"" + epoch.hex() + "\",\n  \"frames\": [\n" + listing + "\n  ]\n}\n");
-  const auto oc = outcome(fbb, true, d);
-  const auto o = fbb.CreateString(out.string());
-  const auto sk = fbb.CreateString(sink_kind);
-  const auto ep = fbb.CreateString(epoch.hex());
-  const auto pk = fbb.CreateString(delegate.preset().key.hex());
-  const auto dev = fbb.CreateString(device_name(*g.device));
-  W::EncodeReplyBuilder b(fbb);
-  b.add_outcome(oc);
-  b.add_job_seconds(seconds_since(job_start));
-  b.add_out(o);
-  b.add_sink(sk);
-  b.add_frames(stats.frames);
-  b.add_rendered(stats.rendered);
-  b.add_reused(stats.reused);
-  b.add_cached(stats.cached);
-  b.add_width(format.width);
-  b.add_height(format.height);
-  b.add_rate_num(format.rate.num);
-  b.add_rate_den(format.rate.den);
-  b.add_bitstream_bytes(ss.bitstreamBytes);
-  b.add_sink_cpu_frame_bytes(ss.cpuFrameBytes);
-  b.add_frame_bytes_read_on_cpu(media::frameBytesReadOnCpu() - cpu_bytes);
-  b.add_host_barriers(g.device->syncCounters().hostBarriers - host_barriers);
-  b.add_readbacks(readbacks);
-  b.add_cache_readback_bytes(stats.readback_bytes);
-  b.add_render_epoch(ep);
-  b.add_preset_key(pk);
-  b.add_device(dev);
-  b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
-  b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
 }
 
@@ -1534,6 +1354,32 @@ JobReply storyboard_job(const JobRequest& q) {
   b.add_page(lint::kStoryboardPage);
   b.add_job_seconds(seconds_since(job_start));
   return reply_of(fbb, b.Finish());
+}
+
+JobReply motion_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::MotionRequest& r = request<W::MotionRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  lint::Motion motion;
+  if (pkg) {
+    require_frames(*pkg, "motion");
+    const std::int64_t frames = pkg->frame_count(), last = r.last_frame() == -1 ? frames - 1 : r.last_frame();
+    if (r.first_frame() < 0 || last < r.first_frame() || last >= frames)
+      throw JobError("frames " + std::to_string(r.first_frame()) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                     std::to_string(frames) + " frames");
+    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator(), r.first_frame(), last);
+  }
+  std::vector<std::int64_t> frames;
+  std::vector<float> picture, part;
+  std::vector<std::int32_t> which;
+  for (const lint::Motion::Step& s : motion.steps)
+    frames.push_back(s.frame), picture.push_back(s.picture), part.push_back(s.part), which.push_back(s.which);
+  std::vector<flatbuffers::Offset<W::MotionPart>> parts;
+  for (const lint::Motion::Part& p : motion.parts) parts.push_back(W::CreateMotionPartDirect(fbb, p.name.c_str(), p.where.c_str()));
+  const auto oc = outcome(fbb, pkg != nullptr, d);
+  return reply_of(fbb, W::CreateMotionReplyDirect(fbb, oc, &frames, &picture, &part, &which, &parts, seconds_since(job_start)));
 }
 
 JobReply dump_job(const JobRequest& q) {
@@ -1775,8 +1621,8 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 }  // namespace
 
 // Lane::Processor is said of what opens no device; the rest need it. `keys` and `chunk_plan` draw nothing, but a render epoch
-// holds what the device says of itself. What an author waits for is Lane::Picture; `render` and `encode` may be a whole
-// video, so they take turns with the masters.
+// holds what the device says of itself. What an author waits for is Lane::Picture; `render` may be a whole video, so
+// it takes turns with the masters.
 void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
   registry.pictures_beside(loop_beside);
@@ -1789,11 +1635,10 @@ void register_jobs(JobRegistry& registry) {
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
+  registry.add_flatbuffer<W::MotionRequest>("motion", Replay::Yes, motion_job, Lane::Processor);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, painted<W::PickRequest, pick_job>, Lane::Picture);
   registry.add_flatbuffer<W::MeterRequest>("meter", Replay::Yes, meter_job, Lane::Picture);
-  // No: a hardware encoder's bytes are not fixed by the request.
-  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);
   registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<W::FrameRequest, frame_job>, Lane::Picture);
 }

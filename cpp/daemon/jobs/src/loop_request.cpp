@@ -120,11 +120,6 @@ LoopGpu& loop_gpu() {
   if (device->errorCount())
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
-#ifdef __APPLE__
-  g.keeps = true;  // the system does
-#else
-  g.keeps = !o.pipelineCache.empty();
-#endif
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
@@ -428,6 +423,7 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (what_ == For::Openings) eval::choose_shutter(*p.settings, 1, 0);
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
+      set_moving_places(*p.settings, settings);
       set_output(*p.settings, settings);
     });
   } catch (const std::runtime_error& e) {

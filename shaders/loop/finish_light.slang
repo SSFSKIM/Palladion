@@ -44,10 +44,14 @@ struct LightPush {
 #define gLight (*(LightParams*)gPush.p)
 static const uint GLASS = 4u, GLASS_MOVES = 8u, ABOVE = 16u, GLASS_DISPLAY = 32u;  // above: overlayOver's
 
-// What compose_step.slang asks of its kernel. Its own look and its background are not used here.
+// What compose_step.slang asks of its kernel: its look is this one, of light that is exposed, which it gives back as light that isn't.
+// Its background is not used here.
 struct Unused { float* tables; uint flags; };
 static const Unused g = { nullptr, 0u };
-float3 ocioViewTransform(uint view, float3 x) { return x; }
+float3 viewLight(uint view, float3 x) { return x; }
+#define OWN_LOOK
+float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
+float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
 
@@ -56,6 +60,15 @@ float3 ocioViewTransform(uint view, float3 x) { return x; }
 struct Light {
     float3 all, seen;
     bool plain;  // the two are one
+}
+float most(float3 v) { return max(max(v.x, v.y), v.z); }
+// Of a pixel's places the most that a channel of them can show (most of O), and can be lit (most of S), by their shares.
+float2 mostOf(Places p, float4 q) {
+    float2 sum = float2(most(p.at[0].ow.xyz), most(p.at[0].s.xyz));
+    if (!p.apart) return sum;
+    sum *= q[0];
+    [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * float2(most(p.at[j].ow.xyz), most(p.at[j].s.xyz));
+    return sum;
 }
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
 Light lightAt(uint2 at, uint2 xy, bool inFrame) {
@@ -67,21 +80,18 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame) {
         to.plain = false;
         return to;
     }
-    float4 ow;
-    float3 s;
+    const float4 shares = sampleShares(ov);
+    Places places;
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        contribution(whole, at, ov, ow, s);
-    } else contribution(solidView(), at, ov, ow, s);
-    float3 B = ow.xyz;
-    if (ow.w > 0.0) {
-        const float3 light = s / ow.w * gLight.exposure;
-        const float most = max(max(light.x, light.y), light.z) * LOOK_MOST;
-        // What can't glow is most of a frame.
-        if (most * ow.w + max(max(B.x, B.y), B.z) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return to;
-        B += ow.w * lookLight(gLight.flags >> 8, light) / gLight.exposure;
-    }
+        places = contribution(whole, at, shares);
+    } else places = contribution(solidView(), at, shares);
+    const float2 bright = mostOf(places, shares);
+    // What can't glow is most of a frame.
+    if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return to;
+    const Held held = { places };
+    const float3 B = pixelPicture(held, shares, 1.0, places.apart ? meanOf(held, shares, 1.0) : onlyOf(places.at[0]));
     to.plain = ov.a == 0.0 && all(ov.o == 0.0);
     const bool above = (gLight.flags & ABOVE) != 0u;
     to.all = (to.plain ? B : overlayOver(ov.o, ov.a, B, above)) * gLight.exposure;
@@ -150,15 +160,12 @@ float2 layerAt(float2 at) {
 }
 // What of the light behind it the layer lets through at a pixel; and its own light's part of all that the pixel gives.
 float through(int3 on) { return 1.0 - ((gLight.flags & GLASS_DISPLAY) != 0u ? gLight.glassDisplay.Load(on).w : gLight.glassLight.Load(on).w); }
-float most(float3 v) { return max(max(v.x, v.y), v.z); }
 float layerPart(uint2 at) {
     const int3 on = int3(at, 0);
     float own = most(gLight.glassLight.Load(on).xyz);
     if ((gLight.flags & GLASS_DISPLAY) != 0u) own += most(gLight.glassDisplay.Load(on).xyz);
-    float4 ow;
-    float3 s;
-    contribution(solidView(), at, unpackOverlay(uint4(0u)), ow, s);
-    const float behind = max(through(on), 0.0) * (most(s) + most(ow.xyz));
+    const float2 bright = mostOf(contribution(solidView(), at), float4(0.25));
+    const float behind = max(through(on), 0.0) * (bright.x + bright.y);
     return own > 0.0 ? own / (own + behind) : 0.0;
 }
 

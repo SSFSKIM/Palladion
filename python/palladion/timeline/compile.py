@@ -160,6 +160,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.mobject import cuts
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import sheet
@@ -186,6 +187,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 trails.bind_boxes(core.root)
             gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            if at is None:
+                cuts.check(compiler)
             tokens.settle(scene, compiler)
             core._claims = [(c, tuple((n, *of) for x, *of in about for n in nodes_of(x))) for c, about in scene._claims]
             out = core.to_wire()

@@ -65,5 +65,15 @@
 # 68: a node worked out at the opening of the film's frame (Node.at_opening).
 # 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
 #     of its own (Table.sample_time).
-version = 69
-fingerprint = "19c96c9ef2e879b63de06fa861e95ca65c8ea3530d242b1af91218dd456fcbb7"
+# 70: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+version = 73
+fingerprint = "2bbad7df34d44c515d1562426d014d7b02fc56f3bf04e5867abf868bca591d2e"

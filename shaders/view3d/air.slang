@@ -4,9 +4,13 @@
 // included, that is exact for any stack of them in any order, since what lies between two of them cancels out. So nothing
 // of the air has a place in the order of the surfaces, and none of their walks knows of it.
 //
-// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them.
+// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them. A
+// layer may also be a body that a kernel has walked through (body.slang): what of it lies before s is read. Whoever
+// includes this says where the view's table has them: `BodyAt* viewBodies()`.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "developed.slang"
+#include "body.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
@@ -16,10 +20,10 @@ struct AirHead {
     uint perspective;
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
-    uint pad0;
+    uint bodies;            // the word of the view's table from which on it has its bodies' products
 };
 struct AirLayer {
-    float3 colour;
+    float3 colour;  // light, but of an AIR_SHOWN one
     uint kind;      // and AIR_* above it
     float gain;     // from the sum over its shape to what it adds, or to its optical depth
     float a, b;
@@ -31,10 +35,134 @@ struct AirRow {
     float3 p; float at;
     float3 px; float inv;  // 1 / at; 0 where the lines of sight are parallel
     float3 py; float pad0;
-    float3 d; float pad1;
+    float3 d; float pad1;  // of a body, BodyWay's
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
-static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u;  // from the cone on: light alone
+static const uint AIR_BALL = 0u, AIR_HALO = 1u, AIR_HAZE = 2u, AIR_CONE = 3u, AIR_SHAFT = 4u, AIR_BODY = 5u;  // a cone and a shaft: light alone
+// Of a body the layer's numbers are others: `colour` the least distance, its range's step and where all of it ends, `gain` the
+// texels a pixel, and as words `a` which of the view's bodies it is, `b` its tiles in a row and in all, `start` its last texel.
+BodyTexels airBody(AirLayer l) {
+    const uint b = asuint(l.b), last = asuint(l.start);
+    BodyTexels o;
+    o.body = viewBodies()[asuint(l.a)];
+    o.scale = l.gain, o.across = b & 0xfffu, o.tiles = b >> 12, o.last = int2(last & 0xffffu, last >> 16);
+    o.range.least = l.colour.x, o.range.per = l.colour.y, o.far = l.colour.z;
+    return o;
+}
+// A step of the shutter may read the walk of another one (air.h, BodyArea::way): its places and distances to that one's.
+struct BodyWay {
+    float4 row[3];
+    float middle;     // how far away its middle is; 0: the walk is this step's own
+    float near, far;  // where the slabs begin and end that it is read by, as thick as each other to the eye (in 1 / s)
+    uint slabs;       // 1: all of it by one place
+    uint turn;        // which step of a shutter of many this is, from 1 on; 0: of a few
+    __init(AirRow r) {
+        row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0);
+        middle = r.d.x, near = r.d.y, far = r.d.z, slabs = uint(r.pad1) & 15u, turn = uint(r.pad1) >> 4;
+    }
+};
+// A line of sight of the view in such a walk: the place it reads, in px, and its distances there and back. Of a body that is thick
+// for how the two views differ, the lines of the one cross many of the other: each slab is read at its own middle's place.
+struct BodySeen {
+    BodyTexels body;
+    float2 place;
+    float add, times;       // the walk's distance from the view's
+    uint slabs;
+    bool deep, one;         // one: a slab is read by one texel, `by` of the way between the four nearest, which the steps spread evenly
+    float2 by;
+    float2 ends;            // of the slabs: 1 / s, or s where the lines are parallel
+    float3 per, rest;       // the way: rest + s per
+    float2 first, inScale;  // to px
+    float there(float s) { return add + times * s; }
+    float back(float s) { return times > 0.0 ? (s - add) / times : s; }
+    float edge(float k) { const float u = lerp(ends.x, ends.y, k / float(slabs)); return deep ? 1.0 / u : u; }
+    float2 placeOf(float s) { const float3 h = rest + s * per; return ((deep ? h.xy / max(h.z, 1e-20) : h.xy) - first) * inScale; }
+    // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning.
+    float4 grows(uint k, float s, float4 grown, out float4 was, out float share) {
+        const float from = k == 0u ? 0.0 : there(edge(float(k)));
+        const float2 at = placeOf(edge(float(k) + 0.5));
+        const float to = there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s);
+        const float2 f = frac(at * body.scale - 0.5);
+        float4 now = float4(0);
+        was = float4(0);
+        for (uint t = 0u; t < (one ? 1u : 4u); ++t) {
+            const float2 corner = float2(t & 1u, t >> 1), of = lerp(1.0 - f, f, corner);
+            float4 first, second;
+            body.between(at, one ? by : corner, from, to, first, second);
+            const float weighs = one ? 1.0 : of.x * of.y;
+            was += weighs * first, now += weighs * second;
+        }
+        share = (1.0 - grown.a) / max(1.0 - was.a, 1.0 / 32.0);  // what a walk had behind more than that it knows too roughly
+        return grown + share * max(now - was, 0.0);
+    }
+    float4 before(float s) {
+        if (slabs < 2u) return body.before(place, there(s));
+        float4 grown = float4(0), was;
+        float share;
+        for (uint k = 0u; k < slabs && (k == 0u || s > edge(float(k))) && grown.a < 0.999; ++k) grown = grows(k, s, grown, was, share);
+        return grown;
+    }
+    float2 around(float2 much) {
+        if (slabs < 2u) {
+            const float2 at = body.around(place, much);
+            return float2(back(at.x), back(at.y));
+        }
+        float2 at = float2(back(body.far));
+        bool2 met = bool2(false);
+        float4 grown = float4(0), was;
+        float share;
+        for (uint k = 0u; k < slabs && !all(met); ++k) {
+            const float4 now = grows(k, 1e30, grown, was, share);
+            const bool2 here = bodySeen(now) > much && !met;
+            if (any(here)) {
+                const float2 of = body.around(placeOf(edge(float(k) + 0.5)), bodySeen(was) + (much - bodySeen(grown)) / max(share, 1e-6));
+                at = select(here, float2(back(of.x), back(of.y)), at), met = met || here;
+            }
+            grown = now;
+        }
+        return at;
+    }
+};
+// Where a pixel stands between texels in one step of the shutter: evenly spread in both directions over the steps, and over any four or eight that begin together,
+// and from pixel to pixel its beginning is as far from its neighbours' as it can be (Jimenez).
+float2 airTurn(float2 place, uint turn) {
+    const float2 at = floor(place);
+    const float2 from = frac(52.9829189 * frac(float2(dot(at, float2(0.06711056, 0.00583715)), dot(at + 47.0, float2(0.00583715, 0.06711056)))));
+    return frac(from + float(reversebits(turn - 1u) >> 8) * (1.0 / 16777216.0) * float2(1.0, 3.0));
+}
+BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
+    BodySeen o;
+    o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
+    o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
+    const BodyWay way = BodyWay(r);
+    if (!(way.middle > 0.0)) return o;
+    const bool deep = air->perspective != 0u;
+    // h = (s q, s, 1), or (q, s, 1) where the lines are parallel.
+    float3 per, rest;
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+        const float side = dot(way.row[k].xy, q);
+        per[k] = way.row[k].z + (deep ? side : 0.0), rest[k] = way.row[k].w + (deep ? 0.0 : side);
+    }
+    o.add = rest.z, o.times = per.z;
+    if (way.slabs > 1u) {
+        o.slabs = way.slabs, o.deep = deep, o.ends = deep ? 1.0 / float2(way.near, way.far) : float2(way.near, way.far);
+        o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
+        if (way.turn != 0u) o.one = true, o.by = airTurn(place, way.turn);
+        return o;
+    }
+    float s = way.middle;
+    for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
+        const float3 h = rest + s * per;
+        const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
+        o.place = (to - air->first) / air->scale;
+        if (k == 0u) {
+            const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
+            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * way.middle);
+        }
+    }
+    return o;
+}
+float airDepthOf(float cover) { return min(-log(max(1.0 - cover, 1e-35)), 80.0); }
 
 // What a lit surface is seen through.
 struct Air {
@@ -208,7 +336,6 @@ uint airTile(AirHead* air, float2 place) {
 }
 uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
 
-float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 // What lies there in all.
 struct AirSum {
     float3 light; float weight;  // of what covers: the scene light that it sends, and how much of the pixel that has;
@@ -247,16 +374,23 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
             float amount, gone = 0.0;
             float2 at = float2(0);
-            if ((l.kind & AIR_KIND) >= AIR_CONE) {
+            float3 sent;  // its light, and of what covers as much as that
+            if ((l.kind & AIR_KIND) == AIR_BODY) {
+                const BodySeen body = bodySeenFrom(air, l, line, place, q);
+                const float4 grown = body.before(s);
+                if (!any(grown > 0.0)) continue;
+                gone = grown.a, sent = grown.rgb, amount = covers ? airDepthOf(gone) : 1.0;
+                if (asks) at = body.around(float2(0.2113249, 0.7886751) * bodySeen(grown));
+            } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;
-                amount = r.amount, at = r.at;
+                amount = r.amount, at = r.at, sent = amount * l.colour;
             } else {
                 AirRun r;
                 if (!airRun(l, line, q, s, half_, r)) continue;
                 amount = min(r.run(s) - r.run(0.0), covers ? 80.0 : 1e30);
                 if (!(amount > 0.0)) continue;
-                gone = 1.0 - exp(-amount);
+                gone = 1.0 - exp(-amount), sent = (covers ? gone : amount) * l.colour;
                 if (asks)
                     at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
                                 : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
@@ -265,10 +399,16 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             for (uint v = 0; v < coverWords; ++v)
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
-                    AirRun c;
-                    if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
-                    const float from = c.run(0.0);
-                    const float2 more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    float2 more;
+                    if ((layer[j].kind & AIR_KIND) == AIR_BODY) {
+                        const BodySeen body = bodySeenFrom(air, layer[j], row[j], place, q);
+                        more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
+                    } else {
+                        AirRun c;
+                        if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
+                        const float from = c.run(0.0);
+                        more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    }
                     before += more;
                     if ((layer[j].kind & AIR_SHOWN) != 0u) plain += more;
                 }
@@ -277,14 +417,14 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             if (covers) {
                 const float share = gone * seen;
                 all += amount, sum += share;
-                if (shown) o.plain += share * l.colour;
-                else o.light += share * l.colour, lit += share, mistOpen += share * open * airLuminance(l.colour);
-            } else if (shown) o.hides *= 1.0 - saturate(amount * seen * l.colour);
-            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * airLuminance(l.colour);
+                if (shown) o.plain += seen * sent;
+                else o.light += seen * sent, lit += share, mistOpen += seen * open * lightLuminance(sent);
+            } else if (shown) o.hides *= 1.0 - saturate(seen * sent);
+            else o.adds += seen * sent, addsOpen += seen * open * lightLuminance(sent);
         }
-    const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
+    const float through = exp(-all), right = all > 1e-4 ? (1.0 - through) / max(sum, 1e-20) : 1.0;  // a body may shine and cover nothing
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
-    o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
+    o.open = saturate((right * mistOpen + addsOpen) / max(lightLuminance(o.light + o.adds), 1e-20));
     return o;
 }
 // What a lit surface there is seen through.
@@ -300,7 +440,7 @@ Air airOver(AirSum a) {
         o.shown *= rest, o.leftWeight *= rest;
     }
     if (any(a.hides < 1.0)) {
-        const float rest = airLuminance(a.hides);  // a pixel's share is one number
+        const float rest = dot(a.hides, float3(0.2126, 0.7152, 0.0722));  // a pixel's share is one number, by how bright shown light is
         o.shown = 1.0 - (1.0 - o.shown) * a.hides;
         o.light *= a.hides, o.weight *= rest, o.left *= a.hides, o.leftWeight *= rest;
     }
@@ -350,7 +490,7 @@ bool airMixes(AirSum a) {
 }
 float3 airOnLit(AirHead* air, AirSum a, float3 light) {
     const float3 sent = a.light + a.adds, own = a.left * light;
-    const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
+    const float W = a.left + a.weight, y = lightLuminance(sent), mine = lightLuminance(own);
     const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
     return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
 }

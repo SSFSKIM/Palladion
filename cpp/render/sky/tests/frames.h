@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -17,6 +18,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 
 namespace palladion::render::sky::test {
@@ -26,7 +28,8 @@ struct FramesAsk {
   std::string group{};  // for all the kinds; the engine's own where empty; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
-  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
+  std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
   std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
 };
@@ -57,6 +60,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
+    for (auto& line : preset.class_preferences)
+      if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
     for (auto& line : preset.class_preferences)
       if (!ask.group.empty() && (line->node == kSkyLight || (!many && (line->node == kSkyNow || line->node == kKeyLight)))) line->implementations = {ask.group};
   }, parts);

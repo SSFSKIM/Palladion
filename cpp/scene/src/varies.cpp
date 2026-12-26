@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -483,10 +484,25 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // Surfaces that bound one body together have its cut faces from all of them, by the first.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+    if (const std::uint32_t first = e_.nodes[i].body_with; first != eval::kNone) {
+      auto& all = bodies[first];
+      if (all.empty()) all.push_back(first);
+      all.push_back(i);
+    }
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   ChangesByTime found = times_.found();
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
+    for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    if (!own_cuts.empty() && !bodies.empty()) {
+      const std::uint32_t with = e_.nodes[nodes[n]].body_with;
+      if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
+        for (const std::uint32_t other : body->second) stack.insert(stack.end(), own[other].begin(), own[other].end());
+    }
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();
@@ -588,9 +604,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
-  if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
+  // A plan's samples may be of a part of its clip (resources.fbs BakedTrackData.first), outside of which it holds. That
+  // some of them hold until the next (jumps) is left out: such a frame counts as one that moves.
+  if (!v || ce.baked->step() != F || dims == 0 || v->size() == 0 || v->size() % dims != 0) return false;
+  const std::int64_t first = ce.baked->first(), last = first + std::int64_t(v->size() / dims) - 1;
+  if (first < 0 || last > n) return false;
   if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
-  const double* x = v->data();
+  const double* x = v->data() - first * std::int64_t(dims);
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
   auto differs = [&](std::int64_t i) {
@@ -600,13 +620,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
         return true;
     return false;
   };
-  for (std::int64_t i = 0; i < n;) {
+  for (std::int64_t i = first; i < last;) {
     if (!differs(i)) {
       ++i;
       continue;
     }
     std::int64_t j = i + 1;
-    while (j < n && differs(j)) ++j;
+    while (j < last && differs(j)) ++j;
     if (ce.copies) {
       stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
     } else {

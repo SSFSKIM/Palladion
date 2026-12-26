@@ -18,6 +18,7 @@
 #include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
+#include "table_build.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
@@ -260,6 +261,189 @@ TEST(ShaderStage, AFieldOfParamsThatTwoTypesShareIsReadByEither) {
     EXPECT_TRUE(build(f, d)) << said(d);
     EXPECT_EQ(said(d), "");
   }
+}
+
+TEST(ShaderStage, AFaultThatOnlyTheMiddleOfAnAnimationHasIsFound) {
+  // As a film had it: at both ends of `melt` the bar is not drawn or its light is a number, and between them a power is taken of a
+  // light that is below 0 outside the bar. The change takes one second of a hundred.
+  const std::string text = R"(import palladion.shader;
+struct Bar : IFrameEffect {
+    struct Params { float melt; float t; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        if (p.melt >= 1.0) return c;
+        const float2 r = at.position / float2(4.0, 1.2);
+        const float clean = smoothstep(0.05, 0.6, p.melt);
+        const float lit = lerp(0.5, 0.62 + 0.25 * (1.0 - r.y * r.y), clean);
+        return float4(c.rgb + pow(lit, 5.0) * (1.0 + 0.1 * sin(p.t)) * smoothstep(1.2, 1.0, abs(r.y)), c.a);
+    }
+};
+)";
+  const auto of = [](const std::string& source) {
+    Film f;
+    et::Package& s = f.s;
+    const std::uint32_t bar = s.shader(At::FrameEffect, "Bar", source);
+    const std::uint32_t melt = s.shader_value(bar, "melt", {0});
+    const std::uint32_t t = s.shader_value(bar, "t", {0});
+    s.pkg->composition->nodes[t]->properties.clear();
+    s.base(t, P::ShaderElement, et::expr({s.b.time().id, s.b.constant(0.0).id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+    const std::uint32_t second = s.frames(24);
+    s.t().root = s.par({s.seq({s.frames(1010), second}), s.frames(2400)});
+    s.tween(melt, P::ShaderElement, second, et::constant({0, 0, 0, 0}), et::constant({1, 0, 0, 0}));
+    s.pkg->composition->effects = {bar};
+    return f;
+  };
+  const std::string told = refused(of(text));
+  EXPECT_NE(told.find("SHADER_SOURCE look.slang:9 \"Bar\" returns what is no number (NaN), from pow of a negative number"), told.npos) << told;
+  std::string mended = text;
+  mended.replace(mended.find("pow(lit"), 7, "pow(max(lit, 0.0)");
+  Film f = of(mended);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+}
+
+TEST(ShaderStage, WhatACopyGivesByItsRowIsTriedAsTheRowsHaveIt) {
+  // A way that no row has as 0, but one that no copy is shown for.
+  const std::string text = R"(import palladion.shader;
+struct Card : ISurfaceMaterial {
+    struct Params { float3 face; float share; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(0.5 + 0.5 * normalize(p.face), 0.0, sqrt(p.share - 0.1)); }
+};
+)";
+  const auto of = [&](std::vector<float> faces, std::vector<float> shares) {
+    et::Rows s;
+    s.camera();
+    const auto rows = std::uint32_t(shares.size());
+    const std::uint32_t table = s.table(rows);
+    std::vector<float> shown(rows, 1);
+    shown[1] = 0;
+    std::vector<double> places(3 * rows, 1);
+    s.constants(table, "face", S::ColumnKind::Number, 3, faces), s.constants(table, "share", S::ColumnKind::Number, 1, shares), s.constants(table, "shown", S::ColumnKind::Number, 1, shown);
+    s.column(table, "place", S::ColumnKind::Place, 3, S::ColumnSource::Constant).data = std::make_unique<S::ResourceRef>(s.ref(et::numbers({}, places)));
+    S::CopiesT c;
+    c.table = table, c.place = 3, c.shown = 2;
+    S::NodeKindUnion kind;
+    kind.Set(std::move(c));
+    const std::uint32_t copies = s.add(std::move(kind), 0, "Copies"), shader = s.shader(At::SurfaceMaterial, "Card", text), zero = s.b.constant(0).id;
+    std::vector<std::uint32_t> way;
+    for (std::uint32_t x = 0; x < 3; ++x) way.push_back(s.b.column(s.reads(table, 0, x)).id);
+    way.push_back(zero);
+    const auto by_row = [&](std::uint32_t value, const std::vector<std::uint32_t>& of) { s.pkg->composition->nodes[value]->properties.clear(), s.base(value, P::ShaderElement, et::expr(of)); };
+    by_row(s.shader_value(shader, "face", {0, 0, 0}), way), by_row(s.shader_value(shader, "share", {0}), {s.b.column(s.reads(table, 1)).id, zero, zero, zero});
+    s.pkg->composition->nodes[s.mesh(copies)]->kind.AsSurface()->shader = shader;
+    ir::Diagnostics d;
+    const bool ok = jobs::build_package(s.wire(), d).has_value();
+    EXPECT_EQ(ok, !d.has_errors()) << said(d);
+    return ok ? std::string() : said(d);
+  };
+  std::vector<float> faces, shares;
+  for (int k = 0; k < 40; ++k) faces.insert(faces.end(), {k == 1 ? 0.f : 1.f, k == 1 ? 0.f : float(k), 0}), shares.push_back(0.2f + 0.02f * float(k));
+  EXPECT_EQ(of(faces, shares), "");
+  shares.back() = 0.05f;  // the last row's own fault is found
+  const std::string told = of(faces, shares);
+  EXPECT_NE(told.find("look.slang:5 \"Card\""), told.npos) << told;
+}
+
+TEST(ShaderStage, ATableIsTriedWithItsOwnNumbers) {
+  // Times that grow by at least a tenth: a shader that divides by the way from one to the next is right with them, and would
+  // not be with any between their least and their greatest.
+  const std::string text = R"(import palladion.shader;
+struct Between : IFrameEffect {
+    struct Params { float t; Tex2D table; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int k = clamp(int(at.uv.x * 299.0), 0, 298);
+        const float2 a = p.table.Load(int3(k, 0, 0)).xy, b = p.table.Load(int3(k + 1, 0, 0)).xy;
+        return float4(c.rgb * lerp(a.y, b.y, (at.uv.x - a.x) / sqrt(b.x - a.x)), c.a);
+    }
+};
+)";
+  const auto of = [](const std::string& source, std::vector<float> times, bool color = false, bool sampled = false) {
+    Film f;
+    et::Package& s = f.s;
+    std::vector<float> numbers;
+    for (const float t : times) numbers.push_back(t), numbers.push_back(std::sin(t));
+    const std::uint32_t grid = s.grid({et::axis(std::uint32_t(times.size()), 0, 1), et::axis(1, 0, 1)}, sampled ? 100 : 0);
+    s.grid_column(grid, "numbers", 2, sampled ? std::vector<std::uint8_t>{} : et::column_data(numbers));
+    if (sampled) s.grid_samples(grid, 1, {et::column_data(numbers)});
+    std::string marked = source;
+    if (color) marked.replace(marked.find("Tex2D table"), 5, "[Color] Tex2D");
+    const std::uint32_t e = s.shader(At::FrameEffect, "Between", marked);
+    s.shader_value(e, "t", {0.5});
+    s.shader_grid(e, "table", grid, 0);
+    s.pkg->composition->effects = {e};
+    return f;
+  };
+  std::vector<float> times;
+  for (int k = 0; k < 300; ++k) times.push_back(float(k) * 0.1f + (k % 3 ? 0.03f : 0));
+  Film f = of(text, times);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+  std::swap(times[150], times[151]);
+  for (int k = 120; k < 180; ++k) times[std::size_t(k)] = 1;
+  EXPECT_NE(refused(of(text, times)).find("look.slang:7 \"Between\" "), std::string::npos) << refused(of(text, times));
+  EXPECT_NE(refused(of(text, times, true)).find("marked [Color], a table of numbers"), std::string::npos) << refused(of(text, times, true));
+  EXPECT_NE(refused(of(text, times, false, true)).find("a Field2 reads those"), std::string::npos) << refused(of(text, times, false, true));
+  // A mean of floats of 32 bits, which some devices do not take.
+  std::string mean = text;
+  mean.replace(mean.find("p.table.Load(int3(k + 1, 0, 0))"), 31, "p.table.SampleLevel(p.smp, at.uv, 0.0)");
+  EXPECT_NE(refused(of(mean, times)).find("read them with Load"), std::string::npos) << refused(of(mean, times));
+}
+
+TEST(ShaderStage, ATableOfAnyLengthIsTriedWithNumbersThatBelongTogether) {
+  // Times that rise from texel to texel and from row to row, in a table too long to be sent; and ways of length 1, in one that
+  // only a texture's shader reads. Each is right for its shader, which gives no number for any others.
+  const std::string text = R"(import palladion.shader;
+struct Rising : IFrameEffect {
+    struct Params { Tex2D times; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int2 k = min(int2(at.uv * float2(1400.0, 1000.0)), int2(1398, 998));
+        const float here = p.times.Load(int3(k, 0)).x;
+        return float4(c.rgb * (sqrt(p.times.Load(int3(k + int2(1, 0), 0)).x - here) + sqrt(p.times.Load(int3(k + int2(0, 1), 0)).x - here)), c.a);
+    }
+};
+)", ways = R"(import palladion.shader;
+struct Slopes : IDataTexel {
+    struct Params { Tex2D ways; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const float2 w = p.ways.Load(int3(int2(xy), 0)).xy;
+        return sqrt(0.001 - abs(dot(w, w) - 1.0));
+    }
+};
+struct Shows : IFrameEffect {
+    struct Params { Tex2D slopes; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(c.rgb * p.slopes.Load(int3(at.pixel % 128, 0)).x, c.a); }
+};
+)";
+  const auto rising = [&](std::uint32_t broken) {
+    Film f;
+    et::Package& s = f.s;
+    std::vector<float> times;
+    for (std::uint32_t y = 0; y < 1000; ++y)
+      for (std::uint32_t x = 0; x < 1400; ++x) times.push_back(y < broken ? float(y) + float(x) : -float(x));
+    const std::uint32_t grid = s.grid({et::axis(1400, 0, 1), et::axis(1000, 0, 1)});
+    s.grid_column(grid, "times", 1, et::column_data(times));
+    const std::uint32_t e = s.shader(At::FrameEffect, "Rising", text);
+    s.shader_grid(e, "times", grid, 0);
+    s.pkg->composition->effects = {e};
+    return f;
+  };
+  Film f = rising(1000);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+  EXPECT_NE(refused(rising(0)).find("look.slang:7 \"Rising\" "), std::string::npos) << refused(rising(0));
+  Film g;
+  et::Package& s = g.s;
+  std::vector<float> all;
+  for (int k = 0; k < 128 * 128; ++k) all.push_back(float(std::cos(0.37 * k))), all.push_back(float(std::sin(0.37 * k)));
+  const std::uint32_t grid = s.grid({et::axis(128, 0, 1), et::axis(128, 0, 1)});
+  s.grid_column(grid, "ways", 2, et::column_data(all));
+  const std::uint32_t slopes = s.shader(At::DataTexel, "Slopes", ways), shows = s.shader(At::FrameEffect, "Shows", ways);
+  s.shader_grid(slopes, "ways", grid, 0);
+  s.shader_texture(shows, "slopes", {}, slopes);
+  s.pkg->composition->effects = {shows};
+  ir::Diagnostics more;
+  EXPECT_TRUE(build(g, more)) << said(more);
 }
 
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {

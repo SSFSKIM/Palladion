@@ -43,6 +43,8 @@ Light arrives once: no surface lights another *(for speed; the fill and the kept
 - It multiplies the surface's own value: base colour by its colour, decoded from sRGB; opacity by its alpha only where the map says `alpha`; emission; roughness by its G; metalness by its B. An occlusion image takes `strength · (1 − R)` off the light from all round alone, and off no lamp's. A cut-out's alpha is filtered first and then held against its limit.
 - *A normal image:* each texel is decoded to −1 to 1 and made unit, then filtered; its x and y are multiplied by `strength` along the image's own u and v ways as its placing turns them (the direction alone, not the scale), and the whole is made unit. Its frame at a point: up is the interpolated normal in the world, unit; along is the interpolated tangent in the world made perpendicular to up, unit; the third is `cross(up, along)` times the tangent's `w`, its sign turned where the object's matrix mirrors. It is turned about for a back face after the lean. A mesh without tangents gets them from u and v, by MikkTSpace as glTF says. On a formula surface along is the way in which the point moves with `s`, made perpendicular to up, and the third lies on the side to which it moves with `t`, `s` and `t` going 0 to 1 over the domain: a range given backwards turns it.
 
+**A surface that wears a shader of the package** has a page of its own: [Materials written as shaders, exactly](2026-12-25-materials-exactly.md).
+
 **Lines on a formula surface** (`SurfaceLines`; readings by `exact-3d`, confirmed by `3d-light`, 2026-12-25). Ink in the surface and not a thing over it.
 - The `n` lines of a family stand at `k / (n − 1)` of the range they are counted over, both ends included, a single one at its start. The surface's own domain is that range from `TrimStart` to `TrimEnd`.
 - Their width is the same everywhere in the picture, `width` units of the frame, whatever the depth and the slant: a point is in a line where its share of the range differs from the line's by at most half the width times the length of the share's gradient across the picture there. So a line lies wholly in its surface, and one at the domain's end shows half its width. No `StrokeScale` acts on it. In a mirror the length of the whole path stands for the depth.
@@ -134,8 +136,8 @@ The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable 
 
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
-- Of a lamp's light: scene-referred surfaces with `casts_shadows` that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
-- Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
+- Of every light's, a lamp's, the sky's and the fill's: scene-referred surfaces with `casts_shadows`, but no card. A surface without it keeps no light out. It is lit and seen, in mirrors too. (In `c5/casts-one-meaning` from 2026-12-25; engines before it had an opaque one in the sky's and the fill's way whatever it says.)
+- Of a lamp's light only those of them that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 - A clear thing that bends light has a rule of its own: "Clear things that bend light", below.
@@ -339,7 +341,7 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 
 - *A scene-referred card is paper:* roughness 1, no metal, no emission, always two-sided. `g` is its plane's +Z turned to the side that the viewer sees, a mirroring transform counted in, so from behind it is lit by what stands on the viewer's side and nothing comes through; the drawing is then the same one mirrored, in the same paint order.
 - *Its drawings make one picture:* they mix among themselves as they do flat ([the 2D page](2026-12-24-2d-picture-definition.md), groups, blend modes and gradients included), in encoded values. The colour without its alpha, decoded to linear light, is the paper's `c`; it is lit once and laid on what is behind as light, with that alpha. *(Until `c12/card-pictures` is switched on the engine lights each path by itself and mixes them in paint order as light; the exact renderer can draw that rule too, by a named switch.)*
-- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
+- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the exception above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
 

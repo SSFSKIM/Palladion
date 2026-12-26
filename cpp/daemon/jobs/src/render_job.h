@@ -69,8 +69,7 @@ struct LoopRefusal : JobError {
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
 };
 
-/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is loop_request.cpp's.
+/// The present renderer's device, created by the first job that needs it. The frame loop's is loop_request.cpp's.
 Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
 /// nothing. False where it keeps none.
@@ -111,6 +110,8 @@ inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of where what moves is developed place by place, where the request says it.
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// `opening`: with one step, whatever shutter the request has.
@@ -186,8 +187,7 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+/// The format of a video of `rate` at the settings' output size. JobError when no stream can carry it.
 media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
 /// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
 std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
@@ -196,8 +196,7 @@ std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 /// uploaded first.
 class SinkFeed {
  public:
-  /// `last_words` runs before the process ends, should the device be left with an open encoder nothing can end.
-  SinkFeed(Gpu& g, const media::VideoFormat& format, std::function<void()> last_words = {});
+  SinkFeed(Gpu& g, const media::VideoFormat& format);
   ~SinkFeed() { release(); }
   SinkFeed(const SinkFeed&) = delete;
   SinkFeed& operator=(const SinkFeed&) = delete;
@@ -209,7 +208,6 @@ class SinkFeed {
  private:
   Gpu& g_;
   media::VideoFormat format_;
-  std::function<void()> last_words_;
   rhi::Texture* upload_ = nullptr;
   std::optional<ir::Hash> upload_holds_;  // the render key of the frame in `upload_`
 };

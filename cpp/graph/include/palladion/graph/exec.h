@@ -210,7 +210,7 @@ struct PlanContext {
 /// The readback slots one judged point names (its judge's `words`).
 inline constexpr std::size_t kMaxReadbacksPerPoint = 8;
 /// The capacities one fragment names (a Judgement's entries: each reported once, at its largest demand).
-inline constexpr std::size_t kMaxCapacitiesPerFragment = 8;
+inline constexpr std::size_t kMaxCapacitiesPerFragment = 10;
 
 /// A repetition axis. A maximal run of consecutive pass templates with the same axis repeats as a whole (for each band:
 /// every template of the run, in order), so a loop body keeps its order.
@@ -1164,15 +1164,16 @@ class Pipelines {
   /// Has those of `wanted` that are not made yet made before any other, each on a thread of its own as far as the host has
   /// processors, and calls `then` once none of them is outstanding: here and now where none is, otherwise on the thread
   /// that made the last. It gets the refusal of the first of `wanted` that was refused, by name, or nothing. It throws
-  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first.
-  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then) const;
+  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first. `edit`: somebody
+  /// sits before the frame. Then they go before other frames' too, and until they are there none is begun for a later one.
+  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then, bool edit = false) const;
   /// The same, waited for: "" or the refusal.
   std::string await(std::span<gpu::Pipeline* const> wanted) const;
   /// All of the set's, asked for and waited for like a frame's own: it ends however long others draw.
   std::string await_all() const;
-  /// Has those of `wanted` made that a frame will ask for later, beside those that one waits for now: each on a thread of
-  /// its own as far as the host has processors, whatever `idle` says. A film's frames so don't meet its slow ones
-  /// one after another. It waits for nothing and tells nobody.
+  /// Has those of `wanted` made that a frame will ask for later, beside those that one waits for now, on a quarter of the
+  /// host's processors and whatever `idle` says; none is begun while an edit's frame waits (first). A film's frames so
+  /// don't meet its slow ones one after another. It waits for nothing and tells nobody.
   void later(std::span<gpu::Pipeline* const> wanted) const;
   /// `then`, as `first` calls it, once none of the set's is outstanding. It asks for none, so it is for who only wants to
   /// hear of it: where frames are drawn without end that may never be (`idle`). Who needs all of them takes await_all.

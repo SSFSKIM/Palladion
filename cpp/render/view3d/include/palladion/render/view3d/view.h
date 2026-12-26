@@ -79,7 +79,7 @@ struct Residence {
   // In the order of the meshes' names, so that frames which draw the same ones in another order or number read the same
   // set; then what else they read, and then what is kept of the scene. Null: it reads nothing.
   std::shared_ptr<const loop::ResidentSet> residents;
-  std::size_t first_also = 0;          // the meshes' number: where `also`'s contents begin
+  std::size_t first_also = 0, also = 0;  // the meshes' number, where `also`'s contents begin, and how many those are
   std::vector<std::uint32_t> meshes;   // per DrawSet::meshes: its place in `residents`
   // Where each texture of `residents` is, by how it is read (ResidentKey::layout) and its content.
   std::map<std::pair<std::string, ir::Hash>, std::uint32_t> textures;
@@ -148,6 +148,8 @@ struct FrameData final {
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  /// The sampler that mixes the four texels round a place, and stops at the edge.
+  std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
@@ -166,7 +168,7 @@ struct FrameData final {
             const std::function<std::shared_ptr<const Residence>(const scene::Scene3&, std::uint32_t steps3d)>&, const loop::ResidentStore&,
             std::shared_ptr<const CardPictures> = nullptr);
   ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
-  const loop::ResidentStore* store_;  // of the images' samplers
+  const loop::ResidentStore* store_;  // of the samplers
   std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
   struct Image {
     std::uint32_t entry, place, bits;
@@ -206,6 +208,21 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
   if (sort != device_tail_sort(cls)) id += sort == TailSort::Parallel ? ".parallel" : ".serial";
   return id;
 }
+/// engine.view3d for a sharp frame, a view of one step of the exposure, whose picture's edges are cleaned: where it differs
+/// visibly from one pixel to the next, a pixel has the light of each surface by its area, and not by what four samples see
+/// (src/edge_step.h). The same view and product otherwise, over the same inputs, and a parameter more: the look, as
+/// engine.composite has it, since a viewer sees the light through it. lit.h has the same of engine.lit3d. On vulkan_core alone.
+inline constexpr char kClean[] = "engine.view3d.clean";
+void register_clean_kind(graph::Registry&);
+/// From how much on a difference counts, in OKLab times 100, where 2 can just be seen: the preset's choice, by the group that
+/// it names for the kind. The first where it names none; 2 cleans every edge there is to see, and 0 none: such a frame is
+/// better asked of the plain kinds.
+inline constexpr float kEdgeContrasts[] = {16, 8, 32, 2, 0};
+std::string edge_group(float contrast);  // "areas.16", and "samples" for 0
+float edge_contrast(const graph::ResolvedPreset&, bool lit);  // 0 too where the class has no such kind
+/// What such a view reads beside the scene's own: a table, and which triangles lie beside each in its mesh. For FrameData's
+/// `also`, after all else in it.
+std::vector<loop::ResidentRequest> edge_requests(const scene::Scene3&, const ResourceFn&);
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
 bool reads_view(std::string_view kind);
 
@@ -220,6 +237,8 @@ enum class Layers { TileMemory, Lists };
 // First in each group: .opaque, eligible only when neither meshes nor
 // glyphs can build a list. The general member still accepts every view, and
 // with `cards` (Vulkan alone) those whose cards are read as pictures.
+/// kClean and its implementation, for vulkan_core; before register_lit_kind, which then has the same of engine.lit3d.
+void register_clean(graph::Registry&, ViewStorage storage = ViewStorage::Stored, bool cards = true);
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame, bool cards = false,
                      Layers layers = Layers::Lists);
