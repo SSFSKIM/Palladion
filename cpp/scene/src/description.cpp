@@ -267,9 +267,23 @@ bool says_numbers(schema::SurfaceMapKind k) {
   using K = schema::SurfaceMapKind;
   return k != K::Color && k != K::Emission && k != K::Sheen;
 }
-std::uint32_t map_of(const FrameDescription& d, const SurfaceMap& m) {
-  const auto at = std::ranges::find_if(d.maps, [&](const ViewMap& v) { return v.image == m.image && v.numbers == says_numbers(m.kind); });
-  if (at == d.maps.end()) throw std::invalid_argument("a surface shows a view that nobody has placed (render/source/views.h)");
+void each_texture(const FrameDescription& d, const std::function<void(const ShaderCall::Texture&)>& take) {
+  const auto visit = [&](auto&& self, const ShaderCall& c) -> void {
+    for (const ShaderCall::Texture& t : c.textures) {
+      take(t);
+      if (t.made) self(self, *t.made);
+    }
+  };
+  if (d.scene3)
+    for (const auto& all : {material_calls(*d.scene3), space_calls(*d.scene3)})
+      for (const auto& c : all) visit(visit, *c);
+  for (const auto& c : paint_calls(d)) visit(visit, *c);
+  for (const auto& c : d.effects) visit(visit, *c);
+}
+std::uint32_t map_of(const FrameDescription& d, const SurfaceMap& m) { return map_of(d, m.image, says_numbers(m.kind)); }
+std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers) {
+  const auto at = std::ranges::find_if(d.maps, [&](const ViewMap& v) { return v.image == image && v.numbers == numbers; });
+  if (at == d.maps.end()) throw std::invalid_argument("a surface or a shader shows a view that nobody has placed (render/source/views.h)");
   return std::uint32_t(at - d.maps.begin());
 }
 

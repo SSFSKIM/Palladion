@@ -14,6 +14,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/pictures/map.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/shaders.h"
@@ -30,7 +31,7 @@ constexpr gpu::Format kFormats[kTexels] = {gpu::Format::R16Float,  gpu::Format::
                                            gpu::Format::RGBA32Float, gpu::Format::R32Uint, gpu::Format::RG32Uint,   gpu::Format::RGBA32Uint};
 std::string texel_form(std::size_t f) { return std::string(package_texel_kind(S::TexelFormat(f))) + ".v1"; }
 std::vector<std::string> texel_forms() {
-  std::vector<std::string> all;
+  std::vector<std::string> all{pictures::kMapForm};  // and the map of a view
   for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
   return all;
 }
@@ -420,7 +421,7 @@ void record_paint(RecordContext& c, const Impl& im) {
 
 void register_kinds(Registry& r) {
   std::string error;
-  regions::add_package_picture(r);
+  regions::add_package_picture(r), pictures::ensure_map_form(r);
   for (std::size_t f = 0; f < kTexels; ++f) {
     Component c;
     c.name = "texels";
@@ -572,7 +573,7 @@ Held held_of(const scene::FrameDescription& d, const Package& package) {
     if (at < 0) return;
     each_picture(*c, *package.shaders()[std::size_t(at)].row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.sample) samples.emplace(t.sample->hash, t.sample);
-      else if (!t.made) all[color ? 0 : 1].insert(t.image);
+      else if (!t.made && !t.view) all[color ? 0 : 1].insert(t.image);
     });
   });
   Held out{{all[0].begin(), all[0].end()}, {all[1].begin(), all[1].end()}, {}};
@@ -607,7 +608,7 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     call.words.resize(call.words.size() + call.words.size() % 2);
     call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
-      if (t.made) return call.images.push_back(-1);
+      if (t.made || t.view) return call.images.push_back(-1);
       if (!residents_) throw std::invalid_argument("a frame's pictures were not asked for");
       call.images.push_back(residents_->place(first + held.place(t, color)));
     });

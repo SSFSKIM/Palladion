@@ -1066,6 +1066,8 @@ struct ShaderCall {
     Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
     std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
+    std::shared_ptr<const ViewUse> view;  // `image` is then its name. How it is drawn, FrameDescription::maps says; in no hash,
+    bool numbers = false;                 // as is whether the field takes it by the numbers that its colours are encoded to
   };
   struct Sampler {
     bool smooth = true;
@@ -1177,6 +1179,10 @@ struct FrameDescription {
 };
 /// Which of them a surface's image is. Throws std::invalid_argument where nobody has set it.
 std::uint32_t map_of(const FrameDescription&, const SurfaceMap&);
+/// And a shader's texture (ShaderCall::Texture), by its name and whether it is taken as numbers.
+std::uint32_t map_of(const FrameDescription&, const Hash& image, bool numbers);
+/// Calls `take` with every texture that a shader of the frame reads, and those that others make for it, some more than once.
+void each_texture(const FrameDescription&, const std::function<void(const ShaderCall::Texture&)>& take);
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 

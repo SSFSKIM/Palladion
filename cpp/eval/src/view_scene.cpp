@@ -83,7 +83,12 @@ struct Tree {
 };
 
 std::vector<char> showing(const Tree& t, std::uint32_t footage) {
-  std::vector<char> out(t.count, 0), soft(t.count, 0);
+  std::vector<char> out(t.count, 0), soft(t.count, 0), wears(t.count, 0);  // wears: a shader that reads it
+  for (std::uint32_t i = 0; i < t.count; ++i)
+    for (const std::uint32_t s : shaders_worn(t.comp, i)) {
+      const auto read = fields_of(t.comp, s);
+      wears[i] = wears[i] || std::ranges::find(read, footage) != read.end();
+    }
   for (bool more = true; more;) {
     more = false;
     const auto mark = [&](std::uint32_t i) {
@@ -92,6 +97,7 @@ std::vector<char> showing(const Tree& t, std::uint32_t footage) {
     };
     for (std::uint32_t i = 0; i < t.count; ++i) {
       const S::Node& n = t.node(i);
+      if (wears[i]) mark(i);
       each_use(n, [&](std::uint32_t d) {
         if (d >= t.count) return;
         const S::ImagePaint* image = t.node(d).kind_as_ImagePaint();
@@ -682,9 +688,6 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       }
     } else if (shows && (!flat(n.kind_type()) || t.embedding[at] != S::Embedding::Screen)) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view and is a flat drawing in 3D; one on the screen or on a surface is drawn so far");
     else if (shows && t.leans[at]) fail(ir::code("VIEW_UNSUPPORTED"), "it shows a view in a layer on a plane of its own (WorldLayer.plane), where drawings of one colour are drawn so far; an upright layer shows it, and so does a surface in 3D");
-    if (const S::Shader* s = n.kind_as_Shader(); s && s->textures())
-      for (const S::ShaderTexture* x : *s->textures())
-        if (!x->image() && view_of(*comp, x->node())) fail(ir::code("VIEW_UNSUPPORTED"), "a shader reads a view; one that a drawing on the screen is painted with is drawn so far");
     if (const S::SoftPicture* s = n.kind_as_SoftPicture(); s && s->source() < count) {
       std::vector<char> in(count, 0);
       t.under(s->source(), in, 1);

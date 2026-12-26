@@ -677,8 +677,10 @@ class Writer {
     std::int64_t frame = 0;
     std::shared_ptr<const ViewUse> view;
   };
-  std::vector<Shown> footage_;
+  mutable std::vector<Shown> footage_;  // a view is described as something first shows it
   void describe_view(Shown& s) const;
+  /// What the view of Footage node `node` shows at the opening.
+  std::shared_ptr<const ViewUse> view_of(std::uint32_t node) const;
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();
   /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.

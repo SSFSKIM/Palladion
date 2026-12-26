@@ -122,7 +122,7 @@ double seen_at(const scene::FrameDescription& d, const scene::Draw3& draw, const
   return std::isfinite(out) ? out : 0;
 }
 
-/// Puts the maps of the views that surfaces show among what is shown.
+/// Puts the maps of the views that surfaces and shaders show among what is shown.
 void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, const OnSurfaces& on) {
   const scene::FrameDescription& d = *out.frame;
   struct Of {
@@ -142,6 +142,12 @@ void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, con
           const double at = seen_at(d, draw, m, height, on);
           o.most = std::max(o.most, at), o.unknown = o.unknown || !(at > 0);
         }
+  // How large a shader shows it nobody knows, so it is as large as the frame.
+  scene::each_texture(d, [&](const scene::ShaderCall::Texture& t) {
+    if (!t.view) return;
+    Of& o = all[t.image];
+    o.view = t.view, o.as[t.numbers] = o.unknown = true;
+  });
   if (all.empty()) return;
   auto frame = std::make_shared<scene::FrameDescription>(d);
   for (const auto& [image, o] : all) {

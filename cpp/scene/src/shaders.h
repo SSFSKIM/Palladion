@@ -81,11 +81,14 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
 /// A component of a node's property at the instant asked about.
 using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId property, std::uint32_t component)>;
 
+/// What a Footage node that is a view shows then. Without one a call names it by its moment, which is enough to try a shader.
+using ViewAt = std::function<std::shared_ptr<const ViewUse>(std::uint32_t node)>;
+
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
-std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite, const ViewAt& view = {});
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const ViewAt& view = {});
 
 }  // namespace palladion::scene::detail

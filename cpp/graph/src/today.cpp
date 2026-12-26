@@ -197,9 +197,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<NodeRef> shown_views;
   for (std::uint32_t context = 1; const GraftedView& v : roots.views) shown_views.push_back(b.graft(*v.graph, context, v.extent)), context += v.contexts;
   std::vector<Input> surfaces = formula_surfaces(b, s3);
+  std::vector<NodeRef> maps;
   if (!d.maps.empty()) {
     if (!roots.maps) throw std::invalid_argument("views on surfaces: who made this frame's graph makes no maps of them");
-    for (const NodeRef n : roots.maps(b, shown_views)) surfaces.push_back(Input::of(n));
+    maps = roots.maps(b, shown_views);
+    for (const NodeRef n : maps) surfaces.push_back(Input::of(n));
   }
   if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
@@ -215,6 +217,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     std::vector<Input> all;
     for (const scene::ShaderCall::Texture& t : c.textures)
       if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
+      else if (t.view) all.push_back(Input::of(maps.at(scene::map_of(d, t.image, t.numbers))));
     return all;
   };
   // What they paint draws of the overlay with.

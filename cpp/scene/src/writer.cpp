@@ -267,7 +267,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     }
     footage_moved();
     tier1_opening(sc);
-    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
+    if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_, [&](std::uint32_t n) { return view_of(n); });
     if (e_.finish >= 0) finish_ = eval::finish_at([&](S::PropertyId id, std::size_t x) { return sc.node(std::uint32_t(e_.finish))[id][x]; }, e_.grid.frame_start(ctx_.frame), &finish_fault_);
     gather(0, sc);
     ctx_.counts->sections_ns +=
@@ -1143,7 +1143,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
     return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
-  });
+  }, [&](std::uint32_t f) { return view_of(f); });
 }
 
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
@@ -1330,6 +1330,13 @@ void Writer::describe_view(Shown& s) const {
   const auto& size = prep(s.node).footage->size;
   s.picture = frame->digest;
   s.view = std::make_shared<const ViewUse>(ViewUse{std::move(frame), {f32(size[0]), f32(size[1])}});
+}
+
+std::shared_ptr<const ViewUse> Writer::view_of(std::uint32_t node) const {
+  const auto s = std::ranges::find(footage_, node, &Shown::node);
+  if (s == footage_.end()) return nullptr;
+  if (!s->view) describe_view(*s);
+  return s->view;
 }
 
 void Writer::footage_moved() {
@@ -3889,7 +3896,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     if (!(a.amount > 0)) return std::nullopt;
     a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
       return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
-    });
+    }, [&](std::uint32_t f) { return view_of(f); });
     return a;
   }
   if (a.kind == Density::Kind::Cloud) {
