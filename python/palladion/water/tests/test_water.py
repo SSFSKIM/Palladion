@@ -244,7 +244,7 @@ def test_things_stand_in_the_light_of_the_sky_over_water_unless_it_says_otherwis
     plain.add(pl.Sphere())
     plain.wait(.1)
     plain.to_wire()
-    assert not plain.sky.node.casts_shadows
+    assert plain.sky.node.casts_shadows
 
 
 def test_a_sea_that_a_play_brings_in_has_its_sky_and_the_camera_is_left_as_it_was():
