@@ -36,6 +36,7 @@ FABRICS = {
 # as eight do. The rest is cut and left so.
 HEMS = {"silk": .008, "chiffon": .005, "nylon": .025, "cotton": .02, "linen": .025, "wool": .03, "denim": .02, "canvas": .04}
 _HEM = (3., 8.)
+_PATCH = (4., 14.)  # the same where a corner or a place is held: every sail, sheet and flag is sewn up there
 _MOST, _LEAST = 50_000, 3_000  # points of a cloth whose spacing nobody says
 _DRAFT = 4_500  # of a draft: its large shapes then go as the final's do, at a fraction of the time (the cloth study)
 
@@ -147,11 +148,11 @@ class Pin(Mobject):
 class Cloth(SurfaceHandle):
     """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole))`.
 
-    `width` and `height` stand up with their front to the viewer, `width` and `depth` lie; or give a closed flat shape, or a mesh,
-    as its cut. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
+    `width` and `height` stand up with their front to the viewer, `width` and `depth` lie; or give a closed flat shape as its
+    cut, with holes if it has some: `P.Annulus(.15, .9)` is a skirt. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
 
-    `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; with what it is held to and goes
-    along with, `(P.LEFT, pole)`; or a list of these. `cloth.pin(place, to=yard)` does the same later in the script,
+    `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it, counted where the cloth lies then; with
+    what it is held to and goes along with, `(P.LEFT, pole)`; or a list of these. A corner and a place are a small patch, sewn up as a sail's is. `cloth.pin(place, to=yard)` does the same later in the script,
     and `cloth.release(...)` lets go, at that line of the story.
 
     `touches` is what it lies on, meets and can't go through, one or a list: solids, meshes, surfaces and groups of them, as the scene moves
@@ -165,15 +166,13 @@ class Cloth(SurfaceHandle):
     an edge from fraying into small folds; left out, as such a fabric is sewn, and 0 is an edge cut with scissors. `spacing` is how far apart its points lie, metres; left out, it comes from
     how fine the fabric folds. The colours and materials are `Mesh`'s."""
 
-    def __init__(self, cut_out=None, *, width=None, height=None, depth=None, fabric="cotton", pinned=None, touches=None, worn_by=None,
+    def __init__(self, cut_out=None, *, width=None, height=None, depth=None, fabric="cotton", pinned=None, touches=None,
                  inertia: float = 1, settle: float | None = None, hem: float | None = None, spacing: float | None = None, color=None, opacity=None,
                  roughness=.8, metalness=0.0, normal=None, occlusion=None, material=None, key: str | None = None):
         from palladion.theme.colors import WHITE
 
         bakes.made = True
         what = type(self).__name__
-        if worn_by is not None:
-            raise NotImplementedError(f"P.{what}(worn_by=...): cloth that somebody wears is not worked out yet; touches= lays it over things")
         touched = _nodes(touches) or ()
         if not all(isinstance(t, Node) for t in touched):
             _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
@@ -193,13 +192,13 @@ class Cloth(SurfaceHandle):
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
         node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle),
-                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched), draft=draft)
+                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched), draft=draft, faces=faces, area=_area(pattern, faces))
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
-        self._spaced = float(np.sqrt(2 / 3**.5 * _area(pattern, faces) / len(faces) * 2))
+        self._spaced = float(np.sqrt(2 / 3**.5 * node.cloth.area / len(faces) * 2))
         self.pins: list[Pin] = []
         for place, to in _pins(pinned):
             self.pin(place, to=to)
@@ -213,7 +212,10 @@ class Cloth(SurfaceHandle):
         if (state := at_line.script()) is not None and state.holds(self) is not None:
             raise NotImplementedError("Cloth.pin after a play: what takes hold of a cloth in the middle of the story is not worked out yet. Pin it before the "
                                       "first play, and release it when it should be free")
-        pin = Pin(self, self._held_at(place), node, slack)
+        points, patch = self._held_at(place)
+        pin = Pin(self, points, node, slack)
+        if patch:
+            self._sew_up(points, patch)
         self.node.cloth.pins.append(pin.node)
         self.pins.append(pin)
         return pin
@@ -227,7 +229,7 @@ class Cloth(SurfaceHandle):
             if isinstance(w, Pin):
                 pins.append(w)
                 continue
-            at = self._held_at(w)
+            at, _ = self._held_at(w)
             mine = [p for p in self.pins if np.isin(p.node.points, at).any()]
             if not mine:
                 _refuse(f"Cloth.release({w!r}): nothing holds it there")
@@ -243,8 +245,8 @@ class Cloth(SurfaceHandle):
         super()._copied()
         self.node.cloth = replace(self.node.cloth, pins=[p.node for p in self.pins])
 
-    def _held_at(self, place) -> np.ndarray:
-        """The points of an edge, a corner (a direction, P.LEFT + P.OUT) or a place."""
+    def _held_at(self, place) -> tuple[np.ndarray, float]:
+        """The points of an edge, a corner (a direction, P.LEFT + P.OUT) or a place, and of the last two how far the patch reaches."""
         start = self.node.cloth.start
         at = np.asarray([fold(v) for v in place], dtype=object)
         if at.shape == (2,):
@@ -253,22 +255,35 @@ class Cloth(SurfaceHandle):
             _refuse(f"Cloth.pin({place!r}): an edge or a corner, P.LEFT or P.LEFT + P.OUT, or a place, three numbers")
         at = at.astype(float)
         low, high = start.min(0), start.max(0)
-        if np.isin(at, (-1., 0., 1.)).all() and at.any():
-            hold = np.ones(len(start), bool)
-            for k in np.flatnonzero(at):
-                if high[k] - low[k] < 1e-6:
-                    _refuse(f"Cloth.pin({place!r}): it has no such edge, for it is flat that way. A cloth that stands goes from P.IN to P.OUT, one that lies from P.DOWN to P.UP")
-                side = high[k] if at[k] > 0 else low[k]
-                hold &= np.abs(start[:, k] - side) < .3 * self._spaced
-            points = np.flatnonzero(hold)
-        else:
-            off = np.sqrt(((self._standing() - at) ** 2).sum(1))
-            points = np.flatnonzero(off <= max(1.05 * self._spaced, off.min() * 1.001))
-            if off.min() > 2 * self._spaced:
-                _refuse(f"Cloth.pin({place!r}): the cloth is {off.min():.3g} m away from there")
-        if not len(points):
-            _refuse(f"Cloth.pin({place!r}): it has no point there")
-        return points
+        patch = max(1.05 * self._spaced, .02 * math.sqrt(self.node.cloth.area))
+        flat = high - low < 1e-6
+        named = np.isin(at, (-1., 0., 1.)).all() and at.any()
+        if named and not flat[at != 0].any():
+            axes = np.flatnonzero(at)
+            side = np.where(at > 0, high, low)
+            hold = (np.abs(start - side)[:, axes] < .3 * self._spaced).all(1)
+            if len(axes) == 1:
+                return np.flatnonzero(hold), 0.
+            off = np.sqrt((((start - side) / np.where(flat, 1, high - low))[:, axes] ** 2).sum(1))  # a cut may have no point just there
+            middle = start[int(np.argmin(np.where(hold, -1, off)))]
+            return np.flatnonzero(((start - middle) ** 2).sum(1) <= patch**2), patch
+        off = np.sqrt(((self._standing() - at) ** 2).sum(1))
+        if off.min() > 2 * self._spaced:
+            if named:
+                _refuse(f"Cloth.pin({place!r}): it has no such edge, for it is flat that way, and as a place that is {off.min():.3g} m away from it. "
+                        "A cloth that stands goes from P.IN to P.OUT, one that lies from P.DOWN to P.UP")
+            _refuse(f"Cloth.pin({place!r}): the cloth is {off.min():.3g} m away from there")
+        return np.flatnonzero(off <= max(patch, off.min() * 1.001)), patch
+
+    def _sew_up(self, points: np.ndarray, patch: float) -> None:
+        """More layers where a corner or a place is held, that run out into the cloth."""
+        from scipy.spatial import cKDTree
+
+        cloth = self.node.cloth
+        far = cKDTree(cloth.start[points]).query(cloth.start[cloth.faces].mean(1))[0]
+        share = np.clip(2 - far / (1.5 * patch), 0, 1)[:, None]
+        sewn = 1 + share * (np.array(_PATCH) - 1)
+        cloth.layers = sewn if cloth.layers is None else np.maximum(cloth.layers, sewn)
 
     def _standing(self) -> np.ndarray:
         """Its points at the start, where they stand in the scene now."""
@@ -337,6 +352,50 @@ def _hemmed(pattern: np.ndarray, faces: np.ndarray, hem: float) -> np.ndarray | 
     return 1 + part[:, None] * (np.array(_HEM) - 1)
 
 
+def _outlines(what: str, shape) -> list[np.ndarray]:
+    """The closed lines of a flat shape, each a row of places near enough to each other that a curve is one."""
+    if hasattr(shape, "get_subpaths") and not hasattr(shape, "get_vertices"):
+        t = (np.arange(24) / 24)[:, None]
+        rims = []
+        for path in shape.get_subpaths():
+            curves = np.asarray(path, float).reshape(-1, 4, 3)
+            a, b, c, d = (curves[:, None, k] for k in range(4))
+            along = a * (1 - t) ** 3 + 3 * b * t * (1 - t) ** 2 + 3 * c * t**2 * (1 - t) + d * t**3
+            straight = (np.linalg.norm(b - a, axis=-1) + np.linalg.norm(c - b, axis=-1) + np.linalg.norm(d - c, axis=-1) < np.linalg.norm(d - a, axis=-1) * (1 + 1e-9))[:, 0]
+            rims.append(np.concatenate([p[:1] if s else p for p, s in zip(along, straight, strict=True)]))
+    else:
+        try:
+            points = np.asarray(shape.get_vertices() if hasattr(shape, "get_vertices") else shape, float)
+        except (TypeError, ValueError):
+            points = np.zeros(0)
+        if points.ndim != 2 or points.shape[1] not in (2, 3):
+            _refuse(f"P.{what}(shape): a closed flat shape, as P.Polygon, P.Circle or P.Annulus, or its corners, three at least")
+        rims = [np.pad(points, ((0, 0), (0, 3 - points.shape[1])))]
+    if not rims or min(map(len, rims)) < 3:
+        _refuse(f"P.{what}(shape): a closed flat shape, as P.Polygon, P.Circle or P.Annulus, or its corners, three at least")
+    return rims
+
+
+def _spaced(rim: np.ndarray, spacing: float) -> np.ndarray:
+    """A line whose places lie closer than the cloth's points will, as a curve's do, with as many as those; its corners stay."""
+    ahead = np.roll(rim, -1, 0) - rim
+    long = np.linalg.norm(ahead, axis=1)
+    if long.min() >= .7 * spacing:
+        return rim
+    way = ahead / np.maximum(long, 1e-300)[:, None]
+    corner = np.flatnonzero((way * np.roll(way, 1, 0)).sum(1) < .9)  # turns by more than 25 degrees
+    if not len(corner):
+        corner = np.zeros(1, int)
+    out = []
+    for a, b in zip(corner, [*corner[1:], corner[0] + len(rim)], strict=True):
+        piece = rim[np.arange(a, b + 1) % len(rim)]
+        gone = np.append(0, np.cumsum(np.linalg.norm(np.diff(piece, axis=0), axis=1)))
+        n = max(1 if len(corner) > 2 else 3, round(gone[-1] / spacing))
+        s = np.arange(n) / n * gone[-1]
+        out.append(np.stack([np.interp(s, gone, piece[:, k]) for k in range(2)], 1))
+    return np.concatenate(out)
+
+
 def _area(pattern: np.ndarray, faces: np.ndarray) -> float:
     a = pattern[faces[:, 1]] - pattern[faces[:, 0]]
     b = pattern[faces[:, 2]] - pattern[faces[:, 0]]
@@ -361,16 +420,17 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
         if hasattr(shape, "node") and isinstance(shape.node, Surface) and shape.node.mesh is not None:
             at, faces = shape.node.mesh[0].reshape(-1, 3).astype(float), triangles(shape.node.mesh[1].reshape(-1, 3), len(shape.node.mesh[0]) // 3).astype(np.int64)
             raise NotImplementedError(f"P.{what}(mesh): a mesh as the cut, {len(at)} points and {len(faces)} triangles, is not laid out flat yet; give a closed flat shape")
-        points = np.asarray(shape.get_vertices() if hasattr(shape, "get_vertices") else shape, float)
-        if points.ndim != 2 or points.shape[1] not in (2, 3) or len(points) < 3:
-            _refuse(f"P.{what}(shape): a closed flat shape, as P.Polygon, or its corners, three at least")
-        points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
+        rims = _outlines(what, shape)
+        points = np.concatenate(rims)
         flat = np.flatnonzero(np.ptp(points, axis=0) < 1e-6)
         if len(flat) != 1:
             _refuse(f"P.{what}(shape): it has to lie in one of the scene's planes, and is turned by turning the cloth")
         axes, middle = [k for k in range(3) if k != flat[0]], points[0]
-        rims = [points[:, axes]]
-    area = abs(sum(float(np.sum(r[:, 0] * np.roll(r[:, 1], -1) - np.roll(r[:, 0], -1) * r[:, 1])) for r in rims)) / 2
+        rims = [r[:, axes] for r in rims]
+    areas = [abs(float(np.sum(r[:, 0] * np.roll(r[:, 1], -1) - np.roll(r[:, 0], -1) * r[:, 1]))) / 2 for r in rims]
+    area = 2 * max(areas) - sum(areas)  # one outline, and holes in it
+    if not area > 0:
+        _refuse(f"P.{what}(shape): one closed outline, and holes in it if there are some, that encloses some cloth")
     if spacing is None:
         each = 2 / 3**.5 * area
         spacing = min(max(.6 * fabric.fold, math.sqrt(each / _MOST)), math.sqrt(each / _LEAST))
@@ -379,6 +439,8 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
     draft = invocation.draft() and 2 / 3**.5 * area / spacing**2 > 1.2 * _DRAFT
     if draft:
         spacing = math.sqrt(2 / 3**.5 * area / _DRAFT)
+    if shape is not None:
+        rims = [_spaced(r, spacing) for r in rims]
     pattern, faces = cut.cut(rims, spacing)
     start = np.zeros((len(pattern), 3))
     start[:, axes] = pattern

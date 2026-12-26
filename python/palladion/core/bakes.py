@@ -71,6 +71,8 @@ class Cloth:
     pins: list[Pin] = field(default_factory=list)
     draft: bool = False  # its points lie further apart than its fabric asks, for a quick look
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
+    faces: np.ndarray | None = None  # n x 3, of the author's points
+    area: float = 0.0  # m2
 
 
 class Bake(Tracker):

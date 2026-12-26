@@ -81,9 +81,11 @@ void clothPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
 [numthreads(1, 1, 1)]
 void clothArgs() {
     const uint o = 4 * P.which, all = P.which == 0 ? G.count[0] : G.count[7];
-    G.turns[o] = P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
+    // What the step goes on to after something ran over or strayed is no cloth, and says nothing of how long a list has to be.
+    const bool over = G.count[1] > G.maxPairs || G.count[2] > G.maxHits || (G.count[3] != 0 && G.subs > 1);  // periods of one step are taken as they come
+    G.turns[o] = over ? 0 : P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
     G.turns[o + 1] = 1, G.turns[o + 2] = 1;
-    G.count[1 + P.which] = max(G.count[1 + P.which], all);
+    if (!over) G.count[1 + P.which] = max(G.count[1 + P.which], all);
     G.count[P.which == 0 ? 7 : 0] = 0;
 }
 
@@ -290,14 +292,20 @@ void clothTouch(uint i : SV_DispatchThreadID) {
         if (dist < 1e-9) return;
         n = d / dist;
     }
-    float roll = 0;
-    for (int j = 0; j < 4; j++)
-        if (id[j] >= G.cloth) roll = max(roll, length(v[j]));
-    const float room = max(0, length(d) - roll * G.dt);
+    const float room = length(d);
     if (room < 2 * G.gap) {
-        const uint r = uint(room / (G.gap * 1e-6));
+        const uint r = uint(room / (G.gap * 1e-6)) + 8;  // nothing is ever held for good
+        const float near = 2 - room / G.gap;
+        float3 goes = 0;
+        bool body = false;
         for (int j = 0; j < 4; j++)
-            if (id[j] < G.cloth) InterlockedMin(G.room[id[j]], r);
+            if (id[j] >= G.cloth) goes += abs(c[j]) * v[j], body = true;
+        const int4 ride = int4(int3(round(clamp(goes, -200, 200) / kRide * near)), int(near * 1000));
+        for (int j = 0; j < 4; j++)
+            if (id[j] < G.cloth) {
+                InterlockedMin(G.room[id[j]], r);
+                if (body && any(goes != 0)) for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[4 * id[j] + e], ride[e]);
+            }
     }
     // A point's share is by all the pairs about to push it, so that they don't all push with full force in the step they meet.
     if (dist < 1.25 * G.gap)

@@ -90,6 +90,55 @@ float3 blows(float3 x) {
     }
     return all;
 }
+// How the layers of a cloth share the wind. What lies in the lee of other cloth close by gets little of it, and all of them together no
+// more than one sheet as large as they look from where the wind comes. So each cube of space is told how much cloth lies in it and which
+// way that faces, shared out to the eight cubes round each point, and a point in it feels one part in as many as there are layers.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothCrowd(uint v : SV_DispatchThreadID) {
+    if (v >= G.cloth) return;
+    float3 n = 0;
+    float area = 0;
+    for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
+        const uint q = G.fgat[j];
+        const float3 a = placeOf(G.faces[3 * q]), m = cross(placeOf(G.faces[3 * q + 1]) - a, placeOf(G.faces[3 * q + 2]) - a);
+        n += m, area += length(m) / 6;
+    }
+    const float s = length(n);
+    if (s < 1e-20) return;
+    n /= s;
+    const float3 goes = clamp(of(now()[v].v), -300, 300) * .1;
+    const float k = min(area / (G.crowded * G.crowded), 1.) * 1e6, d[12] = { n.x * n.x, n.y * n.y, n.z * n.z, n.x * n.y, n.x * n.z, n.y * n.z, n.x, n.y, n.z, goes.x, goes.y, goes.z };
+    const float3 at = placeOf(v) / G.crowded, f = at - floor(at);
+    for (int i = 0; i < 8; i++) {
+        const int3 o = int3(i & 1, i >> 1 & 1, i >> 2 & 1);
+        const float w = (o.x != 0 ? f.x : 1 - f.x) * (o.y != 0 ? f.y : 1 - f.y) * (o.z != 0 ? f.z : 1 - f.z) * k;
+        const uint c = cube(int3(floor(at)) + o);
+        for (uint j = 0; j < 12; j++) InterlockedAdd(G.crowd[c + j], int(round(w * d[j])));
+    }
+}
+// How many layers a wind along r meets here. One flat sheet counts as one at the most, wherever it lies among the cubes.
+struct Crowd {
+    float d[12];
+    float3 goes() { return float3(d[9], d[10], d[11]) * (10 / max(d[0] + d[1] + d[2], 1e-9)); }
+    float3 faces() { return float3(d[6], d[7], d[8]) / max(d[0] + d[1] + d[2], 1e-9); }  // which way all of it faces: short where it is folded
+    float layers(float3 r) {
+        const float s = r.x * r.x * d[0] + r.y * r.y * d[1] + r.z * r.z * d[2] + 2 * (r.x * r.y * d[3] + r.x * r.z * d[4] + r.y * r.z * d[5]);
+        return sqrt(max(0, s * (d[0] + d[1] + d[2])) / max(dot(r, r), 1e-20));
+    }
+};
+Crowd crowdAt(float3 x) {
+    const float3 at = x / G.crowded, f = at - floor(at);
+    Crowd o;
+    for (uint j = 0; j < 12; j++) o.d[j] = 0;
+    for (int i = 0; i < 8; i++) {
+        const int3 q = int3(i & 1, i >> 1 & 1, i >> 2 & 1);
+        const float w = (q.x != 0 ? f.x : 1 - f.x) * (q.y != 0 ? f.y : 1 - f.y) * (q.z != 0 ? f.z : 1 - f.z) * 1e-6;
+        const uint c = cube(int3(floor(at)) + q);
+        for (uint j = 0; j < 12; j++) o.d[j] += w * float(G.crowd[c + j]);
+    }
+    return o;
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothFeel(uint v : SV_DispatchThreadID) {
@@ -111,13 +160,17 @@ void clothFeel(uint v : SV_DispatchThreadID) {
     float3 pull = rx * down.x + ry * down.y + rz * down.z - more / T - cross(spin, going) - cross(spun / T, x) - cross(spin, cross(spin, x));
     const float3 c = -T * spin, cv = cross(c, sv);  // Coriolis as the turn that it is, which gives no speed
     pull += 2 / (1 + dot(c, c)) / T * (cv + cross(c, cv));
+    // Air can't follow a wave that is short: what meets the cloth as it goes in the large presses on the way that it faces in the
+    // large, and what a piece does beside that it feels as it faces itself.
+    const Crowd crowd = crowdAt(x);
+    const float3 whole = crowd.faces(), meets = air - crowd.goes();
     for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
         const uint q = G.fgat[j], a = G.faces[3 * q], b = G.faces[3 * q + 1], d = G.faces[3 * q + 2];
         const float3 n2 = cross(placeOf(b) - placeOf(a), placeOf(d) - placeOf(a));
         const float A = length(n2) * .5;
         const float3 n = n2 / max(2 * A, 1e-20), r = air - (of(S[a].v) + of(S[b].v) + of(S[d].v)) / 3;
-        const float s = length(r), rn = dot(r, n);
-        f += (A / 3) * (G.airN * s * rn * n + G.airT * s * (r - rn * n));
+        const float s = length(r), blown = dot(meets, lerp(n, whole, G.even)), own = dot(meets - r, n), rn = dot(r, n);
+        f += (A / 3 / max(1, crowd.layers(r))) * s * (((G.lean + G.stand * min(abs(blown) / max(s, 1e-9), 1)) * blown - G.airN * own) * n + G.airT * (r - rn * n));
     }
     const float w = G.w[v];
     G.push[v] = to(pull + f * w);

@@ -46,7 +46,7 @@ void Card::admit() {
   gpu::Reservation need = device_.need(g);
   // The records, what is written from here and what comes back, of the submissions under way and of the one being recorded.
   const auto room = [](std::uint64_t bytes) { return (bytes + 65535) / 65536 * 65536 + 65536; };
-  need.stream += (kUnderWay + 1) * room(sizes_.record) + room(sizes_.kept), need.readback += (kUnderWay + 1) * room(sizes_.back);
+  need.stream += (kUnderWay + 1) * room(sizes_.record) + room(sizes_.from), need.readback += (kUnderWay + 1) * room(sizes_.back);
   gpu::Admission a = device_.admit(device_.frameBudget(), need);
   for (int i = 0; !a.frame && i < 200; ++i) {  // others' frames end
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -77,11 +77,15 @@ void Card::load() {
   passes_.push_back(std::move(p));
 }
 void Card::write(std::uint64_t at, std::span<const std::uint8_t> bytes) {
-  if (bytes.empty()) return;
-  Pass p;
-  p.kind = Pass::Kind::Write, p.at = at, p.size = bytes.size(), p.from = written_, p.bytes.assign(bytes.begin(), bytes.end());
-  written_ += (bytes.size() + 15) / 16 * 16;
-  passes_.push_back(std::move(p));
+  while (!bytes.empty()) {
+    if (written_ + 16 > sizes_.from) flush();
+    const std::span<const std::uint8_t> now = bytes.first(std::min<std::uint64_t>(bytes.size(), (sizes_.from - written_) / 16 * 16));
+    Pass p;
+    p.kind = Pass::Kind::Write, p.at = at, p.size = now.size(), p.from = written_, p.bytes.assign(now.begin(), now.end());
+    written_ += (now.size() + 15) / 16 * 16;
+    passes_.push_back(std::move(p));
+    at += now.size(), bytes = bytes.subspan(now.size());
+  }
 }
 void Card::read(std::uint64_t at, std::uint64_t bytes) {
   if (bytes == 0) return;
@@ -118,9 +122,9 @@ void Card::flush() {
   std::uint32_t rec = 0, from = 0, back = 0;
   if (runs) s = slot(gpu::Memory::Stream, kRecord, sizes_.record), s.recorded = true, rec = add(s);
   if (written_) {
-    from = add(slot(gpu::Memory::Stream, kFrom, sizes_.kept));
+    from = add(slot(gpu::Memory::Stream, kFrom, sizes_.from));
     wait(0);  // who read it before has done
-    const gpu::Frame::StreamAnswer at = frame_->stream(kFrom, sizes_.kept);
+    const gpu::Frame::StreamAnswer at = frame_->stream(kFrom, sizes_.from);
     if (at.bytes.empty()) throw std::runtime_error("the card has no room for a solver's state");
     for (const Pass& p : passes_)
       if (p.kind == Pass::Kind::Write) std::memcpy(at.bytes.data() + p.from, p.bytes.data(), p.bytes.size());

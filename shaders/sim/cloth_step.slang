@@ -29,7 +29,8 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         const float3 nu = Fu / lu, nv = Fv / lv;
         const float eu = lu - 1, ev = lv - 1, sh = dot(nu, nv);
         const float ku = eu < 0 ? G.kWarp * G.squeeze : G.kWarp, kv = ev < 0 ? G.kWeft * G.squeeze : G.kWeft;
-        const float3 pu = nu * ku * (eu + G.damp * dot(nu, Gu)), pv = nv * kv * (ev + G.damp * dot(nv, Gv));
+        // A weave stretches easily until its threads lie straight, and then two and a half times as hard.
+        const float3 pu = nu * ku * (eu + 1.5 * max(0, eu - .02) + G.damp * dot(nu, Gu)), pv = nv * kv * (ev + 1.5 * max(0, ev - .02) + G.damp * dot(nv, Gv));
         const float ss = G.kShear * (sh + G.damp * (dot(Gu, nv) + dot(Gv, nu)));
         const float3 Pu = pu + ss * (nv - sh * nu), Pv = pv + ss * (nu - sh * nv);
         gf[2 * i] = -f.area * (Pu * f.inv[0] + Pv * f.inv[1]), gf[2 * i + 1] = -f.area * (Pu * f.inv[2] + Pv * f.inv[3]);
@@ -68,15 +69,20 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
             const float far = length(d);
             if (r.far >= 0 && far > r.far) sv = (a + d * (r.far / far) - su) / G.dt;
         }
-        // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet.
+        // No point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet. Beside a
+        // body that moves that is seen from the body, or it would run over what it is about to push.
         const uint r = G.room[v];
         if (r != ~0u) {
             const float far = .45 * (r * (G.gap * 1e-6)), go = G.dt * length(sv);
-            if (go > far) sv *= far / go;
+            if (G.ride[4 * v + 3] > 0) {
+                const float3 ride = float3(G.ride[4 * v], G.ride[4 * v + 1], G.ride[4 * v + 2]) * (1000 * kRide / float(G.ride[4 * v + 3]));
+                const float past = G.dt * length(sv - ride);
+                if (past > far) sv = ride + (sv - ride) * (far / past);
+            } else if (go > far) sv *= far / go;
         }
     }
     G.room[v] = ~0u, G.many[v] = uint(G.F[4 * v + 3]);
-    for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0;
+    for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0, G.ride[4 * v + k] = 0;
     su += G.dt * sv;
     State s;
     s.u = to(su), s.v = to(sv);
@@ -87,6 +93,6 @@ void clothMove(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const float3 gone = su - of(G.from[v]);
     const float off = length(gone - of(G.way[v]) * (G.dt * (P.sub + 1)));
     if (off > G.loose[2 * v + 1]) G.loose[2 * v + 1] = off;
-    if (w > 0 && off > .5 * G.gap + G.loose[2 * v]) G.count[3] = 1;
+    if (w > 0 && off > .5 * G.gap + G.loose[2 * v] && G.count[1] <= G.maxPairs && G.count[2] <= G.maxHits) G.count[3] = 1;
     if (P.sub + 1 == G.subs) G.way[v] = to(gone / (G.dt * G.subs));
 }
