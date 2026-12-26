@@ -7,7 +7,7 @@
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
 //   csShadedBlocks, csShadedBlocks10, csShadedBlocksWide  the linear planes where the kernel shades too (FUSED_SHADED). The bytes that go to
 //                  memory of the host keep the wide groups, whose neighbouring words it takes together.
-//   csSquareBlocks, csSquareBlocks10  the linear planes over a stored view, in the same squares.
+//   csSquareBlocks, csSquareBlocks10  the linear planes over a stored view, in the same squares (fused_squares.slang).
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 import palladion.gpu.push;
 struct FusedBytesPush {
@@ -57,6 +57,7 @@ uint3 fusedBlock(uint2 t) {
 // A linear plane's chunks start at an even pair (its cut's finest chunk), so a group writes one cell whole.
 uint cellOf(uint2 group) { return (low(g.chunk) / 2u + group.y) * ((even().x + 127u) / 128u) + group.x; }
 
+#ifndef FUSED_SQUARES
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
@@ -129,8 +130,9 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     nv12Word(picture, source(), videoRows(), g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
 }
+#endif
 
-#if defined(FUSED_SHADED) || !defined(FUSED_RASTER)
+#if defined(FUSED_SHADED) || defined(FUSED_SQUARES)
 // The block of a thread of a group, once the group has its square: 4x2 texels, in the chunk's own row pairs.
 bool blockOf(uint2 group, uint lane, out uint2 t) {
     t = uint2(SQUARE / 4u * group.x + lane % (SQUARE / 4u), SQUARE / 2u * group.y + lane / (SQUARE / 4u));
@@ -163,7 +165,7 @@ void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
 }
-#ifndef FUSED_RASTER
+#ifdef FUSED_SQUARES
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csSquareBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
