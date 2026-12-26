@@ -163,8 +163,8 @@ struct PosedMoved {
   U flags, count;
   Address tiles;  // csMovedUnder's
   Address copies;
+  Address bent;  // a ChangingShape for each of ShutterData::changing (put_bent), or null
   Address k, s, more, near, motion;
-  Address bent = 0;  // a ChangingShape for each of ShutterData::changing (put_bent)
 };
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {
@@ -281,6 +281,6 @@ void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
-graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
+graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0, bool lined = false);
 const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
 }  // namespace palladion::render::view3d

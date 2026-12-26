@@ -642,8 +642,8 @@ def test_a_field_stands_wherever_a_formula_does(pld_ir, tmp_path):  # noqa: F811
 
 
 def test_its_heights_make_a_mesh_as_its_words_say(pld_ir, tmp_path):  # noqa: F811
-    """The docstring's own lines, over a hill: every face looks up, and the scene builds. A surface's formula that reads the
-    field from point to point is refused by the build, which names the mesh."""
+    """The docstring's own lines, over a hill: every face looks up, and the scene builds. A surface's formula reads the
+    field from point to point, too."""
     relief = P.Field(np.fromfunction(lambda i, j: 900 - (i - 9) ** 2 - (j - 18) ** 2, (19, 37)), y=(-90, 90), x=(-180, 180))
     words = P.Field.__doc__
     lines = words[words.index("        x, y = np.meshgrid"):words.index("    What changes with time")]
@@ -662,9 +662,8 @@ def test_its_heights_make_a_mesh_as_its_words_say(pld_ir, tmp_path):  # noqa: F8
     s.add(P.ParametricSurface(lambda u, v: (u, v, relief(u, v)), u_range=(-1, 1), v_range=(-1, 1)))
     s.wait(.5)
     wire.write_bytes(s.to_wire())
-    built = subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], capture_output=True, text=True)
-    opened = subprocess.run([pld_ir, "evaluate", tmp_path / "land.pldn"], capture_output=True, text=True)
-    assert "give the heights as a mesh" in built.stdout + built.stderr + opened.stdout + opened.stderr
+    subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], check=True, capture_output=True)
+    subprocess.run([pld_ir, "evaluate", tmp_path / "land.pldn"], check=True, capture_output=True)
 
 
 def test_too_few_moments_for_the_velocity_are_said_once():
