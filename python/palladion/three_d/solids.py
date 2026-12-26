@@ -23,7 +23,7 @@ from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
 from palladion.mobject.frame import Frame, Hull, add, direction_turn, is_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
-from palladion.mobject.values import as_point, fold, is_expr, point
+from palladion.mobject.values import as_middle, as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
@@ -178,7 +178,7 @@ class Sphere(Solid):
     def __init__(self, center=C.ORIGIN, radius=1, *, resolution=None, **kwargs):
         r = _size(radius, type(self).__name__, "radius")
         super().__init__(shapes.sphere(_even(_sides(resolution, r, type(self).__name__))),
-                         place=as_point(center, "center"), size=(r, r, r), **kwargs)
+                         place=as_middle(center, type(self).__name__), size=(r, r, r), **kwargs)
 
     def _deep(self, x, y, z):
         return depth.ball(x, y, z, self._made[2][0])

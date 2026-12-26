@@ -341,7 +341,7 @@ def _goes_along(leaf, subject) -> bool:
     if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
         return True
     return item.mobject is subject and all(
-        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate", "turn_to") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
         for name, _, kw in item._calls)
 
 
@@ -636,6 +636,7 @@ class ScriptState:
         self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
+        self.turned: dict[int, list] = {}  # id(real) -> what turned its node (`mobject.turn_to`)
         self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
@@ -2072,8 +2073,9 @@ class ScriptState:
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
             return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            if (pairs := self._pairs(leaf.item)) is not None:
-                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            worn = self._worn(leaf.item)
+            if (pairs := self._pairs(leaf.item, worn)) is not None:
+                self._edited(leaf.item, worn, pairs)
             else:
                 self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
@@ -2097,13 +2099,13 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
-    def _pairs(self, item) -> list | None:
+    def _pairs(self, item, worn) -> list | None:
         """`_member_by_member`, unless an earlier change of shape gave the object other parts than the script's."""
         from palladion.mobject.membership import reachable
 
         if any(id(x) in self._inside or id(x) in self.worn for x in reachable([item.mobjects[0]])):
             return None
-        return _member_by_member(item, self._worn(item))
+        return _member_by_member(item, worn)
 
     @staticmethod
     def _goes_by_a_value(item):
@@ -2242,6 +2244,8 @@ class ScriptState:
             target = self.state(item.target_mobject)
             if numbers := _following(target):
                 raise _ShadowUnavailable(numbers[0]._copy_refusal())
+            if getattr(item, "_stays_there", False):  # wherever the plays before it have left the object
+                target = target.copy().move_to(self.state(item.mobject).get_center())
         return target
 
     def _drew(self, item, h, shapes: list, whole: bool) -> None:
