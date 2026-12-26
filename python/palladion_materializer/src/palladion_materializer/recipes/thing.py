@@ -75,7 +75,9 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
     got, strayed = thin.fewer(g, its, new, own, most) if many else (new, 0.0)
     anew: dict[int | None, list[int]] = {}
     for i, p in enumerate(its):
-        if not own[i] and len(got[i]):
+        if not len(got[i]):  # left out below
+            continue
+        if not own[i]:
             anew.setdefault(p.material, []).append(i)
         elif many or len(new[i]) != len(p.drawn.faces) or turned[i].any() or patch[i].any():
             thin.mended(g, p, got[i], turned[i] if not many else np.zeros(len(got[i]), bool))
@@ -84,12 +86,28 @@ def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any]) -> dict[st
                        ask["relief"] and many, np.radians(float(ask["crease"])))
     if any(not len(f) for f in got):  # a primitive of nothing is no primitive
         gone = {id(p.drawn.primitive) for p, f in zip(its, got) if not len(f)}
-        for mesh in g.doc["meshes"]:
-            mesh["primitives"] = [q for q in mesh["primitives"] if id(q) not in gone] or mesh["primitives"]
+        _without(g, gone)
     thin.pictures_within(g, limits["picture"])
     if many:
         said["thinned"] = f"{count} triangles to {sum(len(f) * p.times for f, p in zip(got, its))}, straying {strayed / _size(its) * 100:.2g} % of its size"
     return said
+
+
+def _without(g: Glb, gone: set[int]) -> None:
+    """Leaves primitives out, and a mesh that has no other with them; its node stays, since something may hang from it."""
+    meshes, at = [], {}
+    for i, mesh in enumerate(g.doc["meshes"]):
+        if left := [q for q in mesh["primitives"] if id(q) not in gone]:
+            at[i] = len(meshes)
+            meshes.append({**mesh, "primitives": left})
+    g.doc["meshes"] = meshes
+    for node in g.doc["nodes"]:
+        if "mesh" in node:
+            if node["mesh"] in at:
+                node["mesh"] = at[node["mesh"]]
+            else:
+                for k in ("mesh", "skin", "weights"):
+                    node.pop(k, None)
 
 
 def _size(its: list) -> float:

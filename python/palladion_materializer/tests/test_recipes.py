@@ -562,3 +562,24 @@ def test_the_table_says_what_the_recipe_takes_and_loads_nothing_heavy():
     assert set(DEFAULT["thing"].parameters) == set(thing.DEFAULTS)
     code = "import sys, palladion_materializer.formats, palladion_materializer.formats.recipes; print([m for m in ('numpy', 'scipy', 'PIL', 'embreex', 'xatlas', 'wasmtime') if m in sys.modules])"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
+def test_a_primitive_that_is_nothing_but_specks_goes_whole(tmp_path):
+    (p, f, uv), (q, h) = ball(), box((3, 0, 0), (3.004, .004, .004))
+    source = file(tmp_path / "a.glb", {"points": p, "faces": f, "uv": uv, "name": "a", "material": 0}, {"points": q, "faces": h, "name": "a", "material": 1},
+                  materials=[{"name": "x"}, {"name": "y"}])
+    for most in (60_000, 2_000):
+        _, g = made(tmp_path / str(most), source, limits(most))
+        assert np.ptp(np.concatenate([d.points for d in g.drawn() if len(d.faces)]), axis=0).max() < 2.1
+
+
+def test_a_sparse_table_is_its_rows_with_those_it_names_in_their_place():
+    g = Glb({"accessors": [], "bufferViews": []}, b"")
+    g.put(np.zeros((4, 3), "f4"))
+    at, by = g.hold(np.array([1, 3], "<u2").tobytes()), g.hold(np.array([[1, 2, 3], [4, 5, 6]], "<f4").tobytes())
+    sparse = {"count": 2, "indices": {"bufferView": at, "componentType": 5123}, "values": {"bufferView": by}}
+    g.doc["accessors"] += [{"componentType": 5126, "type": "VEC3", "count": 4, "sparse": sparse},
+                           {"componentType": 5126, "type": "VEC3", "count": 3, "sparse": sparse}]
+    assert g.table(1).tolist() == [[0, 0, 0], [1, 2, 3], [0, 0, 0], [4, 5, 6]]
+    with pytest.raises(Exception, match="names a row"):
+        g.table(2)

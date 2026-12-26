@@ -34,7 +34,7 @@ STYLE = {
 }
 ASPECT = {"person": [7, 12], "creature": [5, 4], "thing": [5, 4]}
 #: How wide, deep and high each kind of body is, until somebody says.
-BODIES = {"four-legged": (.45, 1.4, 1.0), "bird": (.4, .8, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
+BODIES = {"four-legged": (.35, 1.4, 1.0), "bird": (.4, .8, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
 
 
 def room(kind: str, body: str | None) -> tuple:

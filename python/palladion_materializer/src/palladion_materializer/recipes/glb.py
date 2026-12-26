@@ -104,18 +104,32 @@ class Glb:
 
     def table(self, i: int) -> np.ndarray:
         a = self.doc["accessors"][i]
-        if "sparse" in a or "bufferView" not in a:
-            raise Unread(f"accessor {i} is sparse")
         kind, wide, count = np.dtype(_TYPES[a["componentType"]]).newbyteorder("<"), _WIDE[a["type"]], a["count"]
-        raw = self.view(a["bufferView"])
-        step = self.doc["bufferViews"][a["bufferView"]].get("byteStride") or kind.itemsize * wide
-        at = a.get("byteOffset", 0)
-        if at < 0 or count < 0 or step < kind.itemsize * wide or (count and at + step * (count - 1) + kind.itemsize * wide > len(raw)):
-            raise Unread(f"accessor {i} lies outside its view")
-        out = np.ndarray((count, wide), kind, raw, at, (step, kind.itemsize))
+        if "bufferView" in a:
+            out = self._rows(a["bufferView"], a.get("byteOffset", 0), kind, wide, count, f"accessor {i}")
+        elif not 0 <= count <= MOST:  # rows of nothing cost no byte of the file
+            raise Unread(f"accessor {i} has {count} rows")
+        else:
+            out = np.zeros((count, wide), kind)
+        if s := a.get("sparse"):  # most of a shape key's points don't move, and it names those that do
+            some = s["count"]
+            at = self._rows(s["indices"]["bufferView"], s["indices"].get("byteOffset", 0),
+                            np.dtype(_TYPES[s["indices"]["componentType"]]).newbyteorder("<"), 1, some, f"accessor {i}")[:, 0].astype(np.int64)
+            by = self._rows(s["values"]["bufferView"], s["values"].get("byteOffset", 0), kind, wide, some, f"accessor {i}")
+            if len(at) and not (0 <= at.min() and at.max() < count):
+                raise Unread(f"accessor {i} names a row that it hasn't")
+            out = out.copy()
+            out[at] = by
         if a.get("normalized") and kind.kind in "iu":
             out = np.maximum(out / np.iinfo(kind).max, -1.0)
         return out
+
+    def _rows(self, view: int, at: int, kind: np.dtype, wide: int, count: int, what: str) -> np.ndarray:
+        raw = self.view(view)
+        step = self.doc["bufferViews"][view].get("byteStride") or kind.itemsize * wide
+        if at < 0 or count < 0 or step < kind.itemsize * wide or (count and at + step * (count - 1) + kind.itemsize * wide > len(raw)):
+            raise Unread(f"{what} lies outside its view")
+        return np.ndarray((count, wide), kind, raw, at, (step, kind.itemsize))
 
     def put(self, table: np.ndarray, *, corners: bool = False) -> int:
         """A new table of the file, a row a point (or a number a corner): its accessor."""
