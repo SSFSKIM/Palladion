@@ -23,6 +23,7 @@ struct Push {
     uint4* others;      // Surfaces::rest
     uint* shares;       // what arrives: engine.lamp_shares' two
     uint* rest;
+    uint sharesRoom, pad;  // records of `shares`; 0: all of the light arrives
     DescriptorHandle<Texture2D<uint>> firstShares;
     DescriptorHandle<RWTexture2D<uint>> first;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -30,7 +31,6 @@ struct Push {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<float4>> pictures;
     DescriptorHandle<SamplerState> linear;
-    uint sharesRoom, pad;  // records of `shares`; 0: all of the light arrives
 };
 [[vk::push_constant]] ConstantBuffer<Push> gClouds;
 
@@ -125,6 +125,8 @@ struct ManyPush {
     uint2* shares;      // engine.many_lamps' `rest`
     uint2* rest;
     ManyTile* tables;   // the copy
+    uint sharesRoom, across;    // records of `shares`, or kNoShares; the tables' tiles in a row
+    uint alone, aloneRoom;      // bytes from the tables to their own records, and how many there is room for
     DescriptorHandle<Texture2D<uint2>> firstShares;
     DescriptorHandle<RWTexture2D<uint2>> first;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -132,8 +134,6 @@ struct ManyPush {
     DescriptorHandle<Texture2D<uint>> more;
     DescriptorHandle<Texture2D<float4>> pictures;
     DescriptorHandle<SamplerState> linear;
-    uint sharesRoom, across;    // records of `shares`, or kNoShares; the tables' tiles in a row
-    uint alone, aloneRoom;      // bytes from the tables to their own records, and how many there is room for
 };
 [[vk::push_constant]] ConstantBuffer<ManyPush> gMany;
 static const uint kNoShares = ~0u;  // nothing else is in any lamp's way: `tables` holds nothing yet
