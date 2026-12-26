@@ -174,7 +174,7 @@ const char* kUsageText =
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "       [--edges samples|areas|every] the edges of solids where a frame is sharp: by four samples a pixel (the default), by how\n"
-    "       much of the pixel each surface has where the edge can be seen, or so at every edge (a master preset's still; slower); on Linux\n"
+    "       much of the pixel each surface has where the edge can be seen, or so at every edge (slower); on Linux\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
@@ -199,7 +199,7 @@ struct Args {
   std::string output_transform;  // master, chunks; empty: sRGB
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
-  std::string edges;          // empty: a picture's or a video's (jobs.fbs)
+  std::string edges;          // empty: by samples (jobs.fbs)
   std::string light;  // "full", as when empty, or "quick"
   bool all_light = false;
   std::uint32_t light_samples = 0;  // 0: not given

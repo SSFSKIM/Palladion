@@ -1,7 +1,7 @@
 // What a tile of a blurred frame is drawn by, decided from what is known of it before its picture is drawn. Only numbers go
 // in, so that a test compiles this very text for a processor (cpp/render/view3d/tests/tile_class_test.cpp).
 //
-// The kinds of tile. One view of the frame, at some instant of the shutter, is enough for the first three.
+// The kinds of tile. Where light can change without motion, even a STILL tile can read both views.
 static const uint STILL = 0u;        // nothing it shows moves: the view's samples as they are
 static const uint ALONG = 1u;        // all it shows moves as one: the view read along that one way
 static const uint ALONG_GLASS = 2u;  // the same with something transparent, which moves so too
@@ -33,7 +33,9 @@ static const float kHolds = 0.125, kAlike = 1.0;
 static const float kFarthest = 500.0;
 // Whether one view is enough for a tile: kHeld, kOne or 0. Of all that its reads meet in it at every moment of the shutter:
 // the longest motion and how far two of them are apart, px over all of it; and whether a read goes past the view's edge.
-uint enoughIn(float longest, float apart, bool leaves) {
+uint enoughIn(float longest, float apart, bool leaves, bool changing = false) {
+    // A deforming surface can turn towards a lamp without travelling on screen.
+    if (changing) return 0u;
     if (longest < kHolds) return kHeld;
     return !leaves && apart < kAlike && longest <= kFarthest ? kOne : 0u;
 }
