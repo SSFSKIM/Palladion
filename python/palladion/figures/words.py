@@ -95,7 +95,8 @@ class Follows:
         if hasattr(self.of, "_looked_at"):  # a whole figure is met by its head, and goes on being so wherever that goes
             self.of = self.of._looked_at()
         if hasattr(self.of, "_stays"):
-            self.of.figure._part(self.of.name, True)  # at hand should the two look at each other
+            for still in ("looks", True):  # at hand should the two look at each other
+                self.of.figure._part(self.of.name, still)
 
     def __call__(self, t):
         from palladion import expr as X

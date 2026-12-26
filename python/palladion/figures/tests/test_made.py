@@ -173,3 +173,16 @@ def test_a_hook_that_is_level_stays_so():
         F = f.plain
         S = F.rig(F.said(dict(F.pose({"swing": .7, "hook": {"at": (.3, -.6, .5)}}).items()), 1), 1)
         assert (S.matrix("hook")[0, 2, 2] > 1 - 1e-6) == level and np.allclose(S.matrix("hook")[0, :3, 3], (.3, -.6, .5), atol=1e-3)
+
+
+def test_two_look_at_each_other_who_are_told_each_other_whole(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=FPS)
+
+    def bot(name):
+        return P.Figure.made(name, {"post": (0, 0, 0), "top": ("post", (0, 0, 1))}, parts={"top": P.Box(.3, .3, .3).move_to((0, 0, 1.1))}, body={"head": [("top", 1.0)]}, eyes={"left": ("top", .05, -.15, 1.1), "right": ("top", -.05, -.15, 1.1), "reach": (1, 1, 1)})
+    a, b = bot("a"), bot("b").shift((1, -1, .4))
+    s.add(a, b)
+    s.play(P.Act(a, {.6: {"gaze": b}}), P.Act(b, {.6: {"gaze": a}}))
+    values(s, tmp_path, pld_ir)
+    x = a.plain
+    assert ("gaze", "at") not in a.get_pose() and x.sees
