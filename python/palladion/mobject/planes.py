@@ -85,6 +85,10 @@ def _sides(h, word: str, *sides) -> list:
     """The middles of these sides of the box of `h`, in numbers, as it is on the first frame."""
     from palladion.three_d.facing import starts
 
+    from .layer import Layer
+
+    if isinstance(h, Layer) and h.clip is not None:  # what shows of it, not what it holds
+        h = h.clip
     out = [starts(h.get_critical_point(np.array([*d, 0.0]))[:2]) for d in sides]
     if any(p is None or not np.isfinite(p).all() for p in out):
         raise ValueError(f"{word}: {h!r} is put there by the edges of its drawing, and the script does not know where they are on the first "
@@ -318,7 +322,8 @@ def turned(h, angle, axis, about_point, about_edge) -> tuple:
     axis = np.asarray(axis, float) / np.linalg.norm(axis)
     about = about_point
     if about is None and (about_edge is not None or said is None or said.turns is None):
-        about = real.get_critical_point(np.zeros(3) if about_edge is None else np.asarray(about_edge, float))
+        about = said.foot if about_edge is None and said is not None else _sides(
+            real, word, (0, 0) if about_edge is None else np.asarray(about_edge, float)[:2])[0]
     if about is not None:
         about = starts(tuple(about)[:2])
         if about is None or not np.isfinite(about).all():
