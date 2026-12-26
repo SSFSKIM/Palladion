@@ -1272,7 +1272,11 @@ class Materializer:
         finally:
             self.ledger.release(row.id)
         now = self.ledger.get(row.id)
-        if conflict and now.state == L.LOCKED and (current is None or current["blob"] != blob):
+        if conflict and now.state == L.LOCKED:  # somebody bound it meanwhile, here or elsewhere
+            held, digest = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
+            if held is not None and held["blob"] == blob:
+                return (self._name(asset, held, digest, by, lock) if held["approval"]["by"] == ON_DELIVERY else
+                        Outcome(asset, "locked", tier=now.tier, attempt=now.client_request_id, blob=blob))
             return self._adopt_named(now, by, lock, base)
         return self._outcome(now, note)
 
