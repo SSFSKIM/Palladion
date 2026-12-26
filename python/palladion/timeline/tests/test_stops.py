@@ -524,7 +524,8 @@ def test_an_updater_writes_stops_at_moments(pld_ir, first) -> None:
     go = P.Wait(1)
     x = P.stops({0 if first == "0" else go.start: 0, go.end: 3})
     s.add(set_ := P.Dot(key="set").add_updater(lambda m: m.move_to([x, 0, 0])),
-          grows := P.Dot(P.UP, key="grows").add_updater(lambda m, dt: m.shift([x * dt, 0, 0])))
+          grows := P.Dot(P.UP, key="grows").add_updater(lambda m, dt: m.shift([x * dt, 0, 0])),
+          P.Dot(P.DOWN).add_updater(lambda m, dt: m.set_opacity(.5)))  # one that writes numbers alone, beside them
     s.wait(.5)
     s.play(go)
     s.wait(.5)

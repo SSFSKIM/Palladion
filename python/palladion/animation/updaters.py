@@ -1716,7 +1716,7 @@ def _stops_in(roots) -> list:
 
     if not X.moments_made:
         return []
-    out, done, stack = [], set(), [(r, False) for r in roots]
+    out, done, stack = [], set(), [(r, False) for r in roots if isinstance(r, X.Expr)]
     while stack:
         x, ready = stack.pop()
         if ready:
