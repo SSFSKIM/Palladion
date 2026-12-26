@@ -570,7 +570,7 @@ bool fromCell(uint j, Corners all, float3 flat, float tolerance, out FromKey o) 
         const KeyPatch v = at[k];
         if (v.flat == 0u) return false;
         // Where the view shows another thing the light of this one isn't known; and one a pixel behind another is another.
-        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > .5 || (g.frame->fine == 3.0 && countbits(v.flat >> 16) < 8u) || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
+        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > .5 || (g.frame->fine >= 3.0 && countbits(v.flat >> 16) < (g.frame->fine == 5.0 ? 12u : 8u)) || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
         patchAt(v, px - float2(low * kCell) - .5 * float(kCell - 1u), o.light, o.opens);
         if (g.frame->fine == 2.0) o.light = aroundOf(v.light);
         o.found = 1.0, o.even = true;
@@ -714,7 +714,7 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
         }
         // The two tell of one light, which stands still: where one alone tells of it at once, that is enough.
         const bool first = a.found > .2, second = b.found > .2;
-        if (Quick && ((g.frame->fine == 1.0 && (a.unknown || b.unknown)) || (g.frame->fine == 4.0 && first && second && any(abs(a.light - b.light) > .1)))) {
+        if (Quick && ((g.frame->fine == 6.0 && (a.unknown || b.unknown)) || (g.frame->fine == 4.0 && first && second && any(abs(a.light - b.light) > .1)))) {
             o.light = kWaits, o.unknown = true;
             return o;
         }
@@ -897,8 +897,8 @@ void look<let Quick : bool>(uint2 what) {
         leave(false, what);
         return;
     }
-    setProduct(int2(px), s.index, t.light, t.opens);
-    if (t.light.x >= 0.0) return;
+    setProduct(int2(px), s.index, g.frame->fine == 8.0 && t.light.x < 0.0 ? float4(9.0) : t.light, t.opens);
+    if (t.light.x >= 0.0 || g.frame->fine == 8.0) return;
     // Its tile asks. The first to say so lists it, by a mark in one of its edges, which the asking writes.
     const uint2 tile = px / 8u;
     uint before;
