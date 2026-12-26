@@ -71,12 +71,11 @@ TEST(Package, Film) {
 
   const source::Brought brought = source::brought_by(scene);
   source::Parts parts;
-  parts.lit = true, parts.rays = true, parts.two_views = steps > 1, parts.rows = brought.rows, parts.overlay = coverage2d::kGroup;
+  parts.lit = true, parts.rays = true, parts.light_keys = keys, parts.two_views = steps > 1, parts.rows = brought.rows, parts.overlay = coverage2d::kGroup;
   auto registry = source::make_registry(dev->deviceClass(), parts);
   registry = source::add_kernels(*registry, brought.formulas);
   if (brought.finish) registry = source::add_finish(*registry);
   if (brought.shaders) registry = source::add_shaders(*registry, brought.shaders);
-  if (keys) registry = source::add_light_keys(*registry);
   ASSERT_TRUE(registry);
   const auto preset = source::make_preset("master-1080p", *registry, *dev, [&](schema::PresetT& p) {
     p.settings->output_width = width, p.settings->output_height = height, p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;

@@ -52,7 +52,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
+  parts.lit = true, parts.light_keys = ask.keys, parts.two_views = ask.film, parts.rows = workers->brought.rows;
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
@@ -79,11 +79,6 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   }
   if (const auto shaders = workers->brought.shaders) {
     job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset("preview", *job.registry, device, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
-  }
-  if (ask.keys) {
-    job.registry = source::add_light_keys(*job.registry);
     job.preset = source::make_preset("preview", *job.registry, device, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
   }
