@@ -335,7 +335,7 @@ class Cut:
             if (mark := self.state.unknown.get(id(h))) and own & mark.fields.get(word, set()):
                 raise _UNKNOWN
             return _components(self.state.inner(h, t.node).base("value"))[t.component]
-        if t.channel == "property" and isinstance(t.node, Tracker):
+        if t.channel == "property" and isinstance(t.node, Tracker) and id(t.node) not in self.handles:
             held, = self.state.resolve_controls((X.read(replace(t, captured=False)),), self.writing)
             if isinstance(held, X.Expr) and held.has_time:
                 raise _UNKNOWN
