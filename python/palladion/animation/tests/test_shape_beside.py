@@ -454,7 +454,7 @@ def two(accent):
     a = sq(0., color=P.RED, fill_opacity=1)
     t = P.Transform(a, ci(0., color=P.BLUE, fill_opacity=1), rate_func=linear)
     u = P.Transform(a, P.Triangle(color=P.GREEN, fill_opacity=1), rate_func=linear)
-    return a, t, u, P.Indicate(a, run_time=.6, rate_func=lambda p: 4 * p * (1 - p)) if accent else None
+    return a, t, u, P.Indicate(a, 1, run_time=.6, rate_func=lambda p: 4 * p * (1 - p)) if accent else None
 
 
 @pytest.mark.parametrize("second, begins", ((.7, .5), (.5, .8), (.3, .1), (1., .7), (1.2, .6)))
@@ -506,3 +506,88 @@ def test_two_paints_that_overlap_are_one_on_a_part_with_no_partner_too(film) -> 
     for f in range(5, last(ev) + 1):
         r = min((f - 5) / 6, 1.)
         assert np.allclose(fills(ev, f)[:, :3], (1 - r) * then + r * np.array(rgb(P.YELLOW)), atol=1e-6), f
+
+
+# -- what a change begins in ------------------------------------------------------------------------
+@pytest.mark.parametrize("over", (lambda a: P.Indicate(a), lambda a: P.Wiggle(a), lambda a: P.GrowFromCenter(a), lambda a: a.animate(
+    rate_func=P.there_and_back).shift(P.UP)), ids=("indicate", "wiggle", "grow", "there and back"))
+def test_a_change_that_begins_in_a_pose_of_the_moment_is_refused(film, over) -> None:
+    """The outlines are taken in it: what comes out would be off by as much when it is over. Together they are right."""
+    for later in (.4, 0.):
+        s, a, to = P.Scene(fps=10), sq(0.), ci(2.)
+        t = over(a)
+        s.play(t, P.Transform(a, to).at(t.start + later))
+        if later:
+            with pytest.raises((DiagnosticError, SceneInvalid), match="for a moment"):
+                s.to_wire()
+        else:
+            ev = film(s)
+            assert np.allclose(boxes(ev, last(ev), a), [box(to.points)], atol=1e-5)
+
+
+@pytest.mark.parametrize("also", (lambda h: P.Rotate(h, P.PI / 2), lambda h: h.animate.scale(2)), ids=("turn", "size"))
+def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_part_is_right(film, also) -> None:
+    s, a = P.Scene(fps=10), sq(0., s=.5)
+    s.play(P.Transform(a, sq(0., 2., s=.5), lag_ratio=.4), also(a))
+    assert np.allclose(a.get_center(), [0, 2, 0])
+    ev = film(s)
+    x0, y0, x1, y1 = boxes(ev, last(ev), a)[0]
+    assert np.allclose([x0 + x1, y0 + y1], [0, 4], atol=1e-6)
+
+    s, h = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.))
+    s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
+    with pytest.raises((DiagnosticError, SceneInvalid), match="Leave out lag_ratio"):
+        s.to_wire()
+
+
+def test_an_outline_is_drawn_as_the_last_change_left_it() -> None:
+    from palladion.core import scene as core
+
+    def line(y, **kw):
+        return P.Line(P.LEFT, P.RIGHT, stroke_width=20, **kw).shift((0, y, 0))
+
+    a, b, c = line(0), line(1, cap_style="round"), line(-1)
+    s = P.Scene(fps=10)
+    s.add(a, c)
+    s.play(P.Transform(a, b))
+    s.play(P.Transform(c, a))
+    s.play(P.Transform(a, P.Square(fill_opacity=1, stroke_width=0)))
+    looks = {}
+
+    def keep(*_) -> None:
+        looks.update((k, [d.look and d.look[2] for d in h.node.drawings]) for k, h in (("a", a), ("c", c)))
+
+    core.WRITTEN_CHECKS.append(keep)
+    try:
+        s.to_wire()
+    finally:
+        core.WRITTEN_CHECKS.remove(keep)
+    assert looks == {"a": [b.node.cap, b.node.cap], "c": [b.node.cap]}
+
+
+@pytest.mark.parametrize("bright", ((1., .3), (.3, 1.), (.5, .5)))
+def test_parts_of_another_brightness_are_refused_or_drawn_as_they_are(film, bright) -> None:
+    def to():
+        b, c = sq(-1.), sq(1.)
+        b.set_brightness(bright[0]), c.set_brightness(bright[1])
+        return P.VGroup(b, c)
+
+    def lit(ev, *of) -> list:
+        at, out = ev.frames[last(ev)], []
+        for i, *_ in ink(ev, last(ev), *of):
+            v = 1.
+            while i >= 0:
+                v, i = v * float.fromhex(at[str(ev.nodes[i]["id"])]["properties"]["brightness"][0]), ev.nodes[i]["parent"]
+            out.append(v)
+        return out
+
+    s, a = P.Scene(fps=10), sq(0.)
+    s.play(P.Transform(a, to()), run_time=.3)
+    if bright[0] == bright[1]:
+        assert np.allclose(lit(film(s), a), bright)
+    else:
+        with pytest.raises((DiagnosticError, SceneInvalid), match="differ in brightness"):
+            s.to_wire()
+    s, b = P.Scene(fps=10), to()
+    s.play(P.ReplacementTransform(sq(0.), b), run_time=.3)
+    assert np.allclose(lit(film(s), b), bright)
