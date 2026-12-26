@@ -12,8 +12,6 @@
 
 #include "palladion/eval/fields.h"
 
-#include "expr_line.h"
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -657,8 +655,8 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   Err o;
   o.v = ((std::fabs(X.v) + EX.v) * EY.v + (std::fabs(Y.v) + EY.v) * EX.v) / (gx * gx + gy * gy) +
         inverse_trig_error(r.v);
-  // The cut along the negative x axis: y may change sign where x may be negative.
-  if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
+  // The cut along the negative x axis: y may change sign where x may be negative, and -0 has none in f32 (f32.h).
+  if ((EY.v > 0 || std::signbit(Y.v)) && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
   // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
   // joint terms and roundings at the f32 operands' magnitudes included. f32 forms
   // s from two squares, each of which may be flushed to zero (or held subnormal)
@@ -1662,54 +1660,6 @@ constexpr bool in_id_order() {
 static_assert(in_id_order(), "the operation table is in op-id order with no gap");
 
 }  // namespace
-
-void sine_knots(bool is_sin, const double* x, const double* dx, double* v, double* d, std::size_t n) {
-  for (std::size_t i = 0; i < n; ++i) {
-    v[i] = is_sin ? lsin(x[i]) : lcos(x[i]);
-    d[i] = dx[i] == 0 ? 0 : (is_sin ? lcos(x[i]) : -lsin(x[i])) * dx[i];
-  }
-}
-
-void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n, double* other,
-                std::size_t stride) {
-  // The value's rule is trig(a, is_sin) and the slope's factor trig(a, !is_sin), negated for cos.
-  // The ends' sines and cosines are kept from box to box: a box starts where the last one ended.
-  double from = Interval::kNaN, from_s = 0, from_c = 0;
-  auto end = [&](double x, double& s, double& c) {
-    if (x == from) {  // of either zero: their sines are zeros, which no rule tells apart
-      s = from_s, c = from_c;
-    } else {
-      s = lsin(x), c = lcos(x);
-      from = x, from_s = s, from_c = c;
-    }
-  };
-  for (std::size_t i = 0; i < n; ++i) {
-    const double lo = a.lo[i], hi = a.hi[i];
-    Interval s, c;
-    if (lo < hi && hi - lo < 2 * kPi && std::max(std::fabs(lo), std::fabs(hi)) < 0x1p40) {
-      double s0, c0, s1, c1;
-      end(lo, s0, c0);
-      end(hi, s1, c1);
-      auto ends = [](double p, double q) {
-        return Interval::of(std::max(down(std::min(p, q)), -1.0), std::min(up(std::max(p, q)), 1.0));
-      };
-      s = ends(s0, s1), c = ends(c0, c1);
-      if (hits(lo, hi, kPi / 2, 2 * kPi)) s.hi = 1;
-      if (hits(lo, hi, -kPi / 2, 2 * kPi)) s.lo = -1;
-      if (hits(lo, hi, 0.0, 2 * kPi)) c.hi = 1;
-      if (hits(lo, hi, kPi, 2 * kPi)) c.lo = -1;
-    } else {
-      s = trig(Interval::of(lo, hi), true), c = trig(Interval::of(lo, hi), false);
-    }
-    const Interval& v = is_sin ? s : c;
-    const Interval k = is_sin ? c : Interval::of(-s.hi, -s.lo);
-    if (other) other[i] = (is_sin ? c : s).lo, other[stride + i] = (is_sin ? c : s).hi;
-    const double dlo = a.dlo[i], dhi = a.dhi[i];
-    out.lo[i] = v.lo, out.hi[i] = v.hi;
-    out.dlo[i] = std::min(std::min(k.lo * dlo, k.lo * dhi), std::min(k.hi * dlo, k.hi * dhi));
-    out.dhi[i] = std::max(std::max(k.lo * dlo, k.lo * dhi), std::max(k.hi * dlo, k.hi * dhi));
-  }
-}
 
 std::span<const OpRow> op_table() { return kTable; }
 

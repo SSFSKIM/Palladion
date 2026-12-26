@@ -1762,6 +1762,11 @@ public:
     void settleBuild(const char* call) const;
 
     bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
+    // Refuses a push that holds null where the pipeline's entries read a pointer (ShaderEntry::pointers). Of a call that
+    // check() passed and that records something. A pipeline whose block's size is not known (kPushBytesUnknown) may be
+    // pushed too few bytes to hold a pointer: that is refused too, and only the bytes pushed are read.
+    bool pointers(const Pipeline&, const void* push, uint32_t pushBytes, const char* call);
+    bool isUse(uint32_t use, const char* call) const;  // refuses one past the pass's
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -2207,7 +2212,6 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) override;
-    bool savePipelines() override { return backend_->savePipelines(); }
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
@@ -2243,10 +2247,17 @@ public:
         return "a texture of " + std::to_string(bytes) + " bytes is larger than " + std::to_string(border) +
                ", a border no texture may lie across on this device (DeviceLimits::textureBorder)";
     }
-    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does.
+    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does. Of a
+    // frame's texture its bytes are asked here, and what the backend places, which can be more, where it is placed
+    // (FrameImpl::allocBlock).
     std::string textureRefusal(const TextureDesc& d) const {
         std::string why = msaaRefusal(facts_, d);
         return why.empty() ? borderRefusal(textureBytes(d)) : why;
+    }
+    // The same of a texture in memory of its own (a resident one, a product's, a surface's), at the backend's size too.
+    std::string ownTextureRefusal(const TextureDesc& d) const {
+        std::string why = textureRefusal(d);
+        return why.empty() && facts_.limits.textureBorder ? borderRefusal(backend_->footprint(d).bytes) : why;
     }
     // The first frame-local texture of the graph that this device does not make (textureRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
@@ -5683,7 +5694,7 @@ void RecordingImpl::drop() {
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    if (!open || !r.live() || !isUse(use, "address") || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
@@ -5692,7 +5703,7 @@ uint64_t PassImpl::address(uint32_t use) const {
 std::span<std::byte> PassImpl::stream(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return {};
+    if (!open || !r.live() || !isUse(use, "stream")) return {};
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     const SlotDecl& sd = r.graph->slots[slot];
     std::byte* cpu = r.slots[slot].cpu;
@@ -5703,7 +5714,7 @@ std::span<std::byte> PassImpl::stream(uint32_t use) const {
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return 0;
+    if (!open || !r.live() || !isUse(use, "handle")) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
         if (pd.kind != PassKind::Compute || !list->nat) return 0;
@@ -5743,7 +5754,7 @@ void* PassImpl::native() {
 Location PassImpl::location(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
+    if (!open || !r.live() || !isUse(use, "location") || (pd.flags & kPassNoAddress)) return {};
     const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
     return {sb.buffer, sb.offset};
 }
@@ -5781,6 +5792,33 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> in
         return true;
     }
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+    return false;
+}
+
+bool PassImpl::pointers(const Pipeline& p, const void* push, uint32_t pushBytes, const char* call) {
+    for (const PushPointer& f : p.pushPointers()) {
+        const bool ends = f.offset + sizeof(uint64_t) > pushBytes;
+        uint64_t v = 0;
+        if (!ends) std::memcpy(&v, static_cast<const std::byte*>(push) + f.offset, sizeof v);
+        if (v) continue;  // a pointer
+        RecordingImpl& r = *list->rec;
+        std::string why = std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() + "'";
+        why += ends ? ": a push of " + std::to_string(pushBytes) + " bytes ends before pointer " + f.name
+                    : " is pushed a null pointer in " + f.name;
+        why += ", at byte " + std::to_string(f.offset) + ", which its entry reads";
+        r.refuseOnRecorder(std::move(why), true);
+        return false;
+    }
+    return true;
+}
+
+bool PassImpl::isUse(uint32_t use, const char* call) const {
+    RecordingImpl& r = *list->rec;
+    const uint32_t n = r.graph->passes[pass].useCount;
+    if (use < n) return true;
+    std::string why = std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
+                      std::to_string(n);
+    r.refuseOnRecorder(std::move(why), true);
     return false;
 }
 
@@ -5887,23 +5925,24 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
-    if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch")) return;
+    if (x && y && z && pointers(*p, push, pushBytes, "dispatch") && list->nat) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") ||
+        !pointers(*p, push, pushBytes, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
-    if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
+    if (!check(p, pushBytes, {}, "draw") || !vertices || !instances || !pointers(*p, push, pushBytes, "draw") || !list->nat) return;
+    list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, pushBytes, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
 }
 // Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
@@ -5929,7 +5968,7 @@ void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
               std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " +
               std::to_string(pd.tileWidth * pd.tileHeight);
     if (!why.empty()) return r.refuseOnRecorder("tile: pass " + r.passName(pass) + ": " + why, true);
-    if (list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
+    if (pointers(*p, push, pushBytes, "tile") && list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
 // and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
@@ -5987,7 +6026,7 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
         r.refuseOnRecorder("drawIndexed: pass " + r.passName(pass) + ": " + why, true);
         return;
     }
-    if (indices && instances && list->nat)
+    if (indices && instances && pointers(*p, push, pushBytes, "drawIndexed") && list->nat)
         list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
@@ -9649,7 +9688,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
-        if (std::string m = textureRefusal(t); !m.empty())  // a texture this device makes none of
+        if (std::string m = ownTextureRefusal(t); !m.empty())  // a texture this device makes none of
             return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
@@ -9917,7 +9956,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
             return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
     for (const ComponentDesc& c : p->comps_)  // a texture this device makes none of
-        if (std::string m = c.kind == SlotKind::Texture ? textureRefusal(c.texture) : std::string(); !m.empty())
+        if (std::string m = c.kind == SlotKind::Texture ? ownTextureRefusal(c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
@@ -9961,7 +10000,7 @@ detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std
     // A plane this device makes no texture of: refused by name to the caller, for good (nothing to wait for). Nothing is
     // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
     for (size_t i = 0; i < planes.size(); ++i)
-        if (std::string m = planes[i].kind == SlotKind::Texture ? textureRefusal(planes[i].texture) : std::string();
+        if (std::string m = planes[i].kind == SlotKind::Texture ? ownTextureRefusal(planes[i].texture) : std::string();
             !m.empty()) {
             out.refused = TA::never();
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
@@ -10090,6 +10129,17 @@ std::string lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::st
 }
 }  // namespace
 
+// The pointers that a pipeline of these entries is not pushed null, by offset, each once.
+static PushPointers pointersOf(const ShaderModule& m, std::initializer_list<std::string_view> entries) {
+    PushPointers out;
+    for (const std::string_view e : entries)
+        if (const PushPointers* some = pushPointersOf(m, e)) out.insert(out.end(), some->begin(), some->end());
+    std::ranges::stable_sort(out, {}, &PushPointer::offset);
+    const auto same = std::ranges::unique(out, {}, &PushPointer::offset);
+    out.erase(same.begin(), same.end());
+    return out;
+}
+
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
     std::string error;
     std::shared_ptr<Pipeline> p;
@@ -10108,7 +10158,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         p = backend_->computePipeline(desc, error);
     }
     if (!p && !desc.ahead) raise(layerIncident(LayerRule::Pipeline, error));
-    else if (p) detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    else if (p) detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
     return p;
 }
 
@@ -10135,7 +10185,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->renderPipeline(desc, error);
         if (p)
-            detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
+            detail::setPush(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f),
+                            pointersOf(*desc.module, {desc.vertex, desc.fragment}));
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
     return p;
@@ -10158,7 +10209,10 @@ std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc)
         p = backend_->tilePipeline(desc, error);
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
-    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry)), detail::setTileShape(*p, desc.colors, desc.samples);
+    else {
+        detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
+        detail::setTileShape(*p, desc.colors, desc.samples);
+    }
     return p;
 }
 
@@ -10569,7 +10623,10 @@ bool deviceLockHeld(Device& d) {
     return !free;
 }
 
-void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
+void setPush(Pipeline& p, uint32_t bytes, PushPointers pointers) {
+    p.pushBytes_ = bytes;
+    p.pushPointers_ = std::move(pointers);
+}
 void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples) { p.tile_ = {std::move(colors), samples}; }
 
 }  // namespace palladion::gpu::detail

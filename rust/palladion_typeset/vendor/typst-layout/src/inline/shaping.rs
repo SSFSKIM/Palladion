@@ -18,7 +18,7 @@ use typst_library::text::{
     ShiftSettings, TextEdgeBounds, TextElem, TextItem, families, features,
     is_default_ignorable, language, variant,
 };
-use typst_utils::SliceExt;
+use typst_utils::{Numeric, SliceExt};
 use unicode_bidi::{BidiInfo, Level as BidiLevel};
 use unicode_script::{Script, UnicodeScript};
 
@@ -1286,13 +1286,25 @@ fn track_and_space(ctx: &mut ShapingContext) {
             glyph.x_advance = spacing.relative_to(glyph.x_advance);
         }
 
-        if glyphs
-            .peek()
-            .is_some_and(|next| glyph.range.start != next.range.start)
+        // Palladion: after the run's last cluster too, since what follows it in another style or script stands as far
+        // off (`line` takes it from the letter a line ends with), and not between letters that are joined.
+        if !tracking.is_zero()
+            && glyphs.peek().is_none_or(|next| glyph.range.start != next.range.start)
+            && !is_joined(glyph.c)
         {
             glyph.x_advance += tracking;
         }
     }
+}
+
+/// Palladion: whether the letters of `c`'s script are joined, so that a space between them would break the word.
+pub fn is_joined(c: char) -> bool {
+    use Script::*;
+    // The tatweel, which draws the join out, is of no one script.
+    c == '\u{640}' || matches!(
+        c.script(),
+        Arabic | Syriac | Mongolian | Nko | Mandaic | Manichaean | Phags_Pa | Adlam | Hanifi_Rohingya
+    )
 }
 
 /// Calculate stretchability and shrinkability of each glyph,

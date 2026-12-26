@@ -104,7 +104,7 @@ TEST(SceneShaders, AFrameWithKeptLayersIsNamedByItsEffectsToo) {
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
+  Worker w(o, {.layer_least = 0});
   for (const std::int64_t at : {8, 16, 30}) {
     const auto out = w.describe(at, {1}, d, true);
     ASSERT_TRUE(out) << messages(d);
@@ -136,6 +136,25 @@ TEST(SceneShaders, AFrameHoldsEachEffectsValuesInTheOrderOfItsFields) {
   const ShaderCall& blur = *at[30]->effects.at(1);
   EXPECT_NEAR(blur.reach, 0.9, 1e-6);
   EXPECT_EQ(blur.reach_unit, S::ReachUnit::Frame);
+}
+
+TEST(SceneShaders, AnArrayGivenWholeIsHandedOnNumberByNumber) {
+  Film f = film();
+  const E grown = read(f.s, f.radius, C::Property, 0, P::ShaderElement) * 10.0;
+  const auto v = f.s.shader_value(f.tint, "steps", {0, 0, 0});
+  f.s.pkg->composition->nodes[v]->properties.clear();
+  f.s.base(v, P::ShaderElement, expr({f.s.b.constant(4.0).id, grown.id, f.s.b.constant(-2.0).id, f.s.b.constant(0.0).id}));
+  auto of = types();
+  of["Tint"].push_back(shader_field("steps", T::Int, 1, 3));
+  const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, of); });
+  ASSERT_TRUE(b);
+  const auto at = frames(*b);
+  const auto steps = [&](std::size_t k) {
+    const auto& all = at.at(k)->effects.at(0)->values;
+    return std::vector<std::int32_t>{std::int32_t(all.at(6)), std::int32_t(all.at(7)), std::int32_t(all.at(8))};
+  };
+  EXPECT_EQ(steps(0), (std::vector<std::int32_t>{4, 0, -2}));
+  EXPECT_EQ(steps(30), (std::vector<std::int32_t>{4, 3, -2}));
 }
 
 TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {

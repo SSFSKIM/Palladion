@@ -231,3 +231,57 @@ fn a_raised_character_stands_on_the_line_it_is_in() {
     let (raised, plain) = (line("ac²d"), line("acbd"));
     assert!(near(raised.ink[1], plain.ink[1]) && near(raised.ink[3], plain.ink[3]), "{:?} {:?}", raised.ink, plain.ink);
 }
+
+#[test]
+fn letters_are_set_apart_by_the_same_space_whatever_stands_between_them() {
+    let text = "AV office To";
+    let count = |at: u32| text[..at as usize].chars().count() as f32;
+    let plain = set(&format!("{NOTO}; font-feature-settings: \"liga\" 0, \"clig\" 0, \"calt\" 0"), text);
+    let of = |more: &str| set(&format!("{NOTO}; letter-spacing: 0.05{more}"), text);
+    let wide = of("");
+    assert_eq!(wide.items.len(), 10, "no two letters are one glyph");
+    for (w, p) in wide.items.iter().zip(&plain.items) {
+        assert!(near(x(w), x(p) + 0.05 * count(w.source.0)), "{:?}: {} {}", w.source, x(w), x(p)); // and A and V are kerned
+        assert!(near(w.advance, p.advance), "a letter is as wide as it is: {} {}", w.advance, p.advance);
+    }
+    assert!(near(wide.width, plain.width + 0.05 * 11.0), "{} {}", wide.width, plain.width);
+    // Runs in a style of their own part nothing more (but T and o, which are kerned within one), and letters of a larger
+    // one stand further apart.
+    let parted = of("; text-runs: \"\" 4 6, \"\" 8 9");
+    assert!(wide.items.iter().zip(&parted.items).all(|(a, b)| near(x(a), x(b))) && near(wide.width, parted.width));
+    let (large, one) = (of("; text-runs: \"font-size: 2\" 3 9"), set(&format!("{NOTO}; letter-spacing: 0.05"), "office"));
+    for k in 1..6 {
+        assert!(near(x(&large.items[2 + k]) - x(&large.items[2]), 2.0 * x(&one.items[k])), "{k}");
+    }
+    // A run may say its own, and a feature that is asked for stays.
+    let own = of("; text-runs: \"letter-spacing: 0\" 3 9");
+    assert_eq!(own.items.len(), set(NOTO, "office").items.len() + 4);
+    assert_eq!(set(&format!("{NOTO}; letter-spacing: 0.05; font-feature-settings: \"liga\""), "office").items.len(), set(NOTO, "office").items.len());
+    assert_eq!(set(&format!("{NOTO}; letter-spacing: 0"), text).items.iter().map(x).collect::<Vec<_>>(), set(NOTO, text).items.iter().map(x).collect::<Vec<_>>());
+    assert!(refused(&format!("{NOTO}; letter-spacing: -1"), text).contains("above -1"));
+    assert!(refused(&format!("{NOTO}; letter-spacing: 5pt"), text).contains("a number of em"));
+}
+
+#[test]
+fn spaced_letters_break_and_line_up_by_their_own_ends() {
+    let font = format!("{NOTO}; letter-spacing: 0.2");
+    let text = "one two three\nfour";
+    let c = set(&font, text);
+    // It fits the width it has, and not a hair less; and each line is as wide as it is alone.
+    let whole = wrapped(&font, text, Some(c.width));
+    assert_eq!(letters(&whole).iter().map(|i| (x(i), y(i))).collect::<Vec<_>>(), letters(&c).iter().map(|i| (x(i), y(i))).collect::<Vec<_>>());
+    let broken = wrapped(&font, text, Some(c.width - 0.01));
+    assert!(near(broken.width, set(&font, "one two").width), "{} {}", broken.width, set(&font, "one two").width);
+    let alone = wrapped(&font, text, Some(set(&font, "one two").width));
+    assert!(near(alone.width, broken.width));
+    // Centred and at the right, a line ends where its last letter does.
+    for (side, share) in [("center", 0.5), ("right", 1.0)] {
+        let c = set(&format!("{font}; text-align: {side}"), "wide line\nno");
+        let line = set(&font, "no").width;
+        assert!(near(x(&c.items[8]), share * (c.width - line)), "{side}: {} {} {line}", x(&c.items[8]), c.width);
+    }
+    // A line under words ends with the last of them.
+    let under = |font: &str, text: &str| set(&format!("{font}; text-decoration: \"underline\" 0 3"), text).items.last().unwrap().ink;
+    let (inner, alone) = (under(&font, "one two"), under(&font, "one"));
+    assert!(near(inner[2], alone[2]) && near(inner[0], alone[0]), "{inner:?} {alone:?}");
+}

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.named_order import said
 
 WHOLE = 0.0, 1.0  # a leaf's part of the time of the group whose clock it is on
 _LISTED = "foreground", None  # the order of what is in front, by which each change of it is taken in turn
@@ -322,6 +323,7 @@ class Facts:
         self.holder[id(old)] = self.taken[id(old)] = new
         self.took[id(new)] = old
         self.front = [new if h is old else h for h in self.front]
+        self._give_order(_drawn(old), _drawn(new))
         for m in _drawn(new) if swap.z is not None else ():
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):
                 continue  # it was given one of its own
@@ -330,6 +332,15 @@ class Facts:
                 self.unknown["z_index", id(m)] = swap.unknown
             elif not self._agree(own_z(self.state.state(m)), swap.z):
                 self._have(m, "z_index", swap.z)
+
+    def _give_order(self, old: list, new: list) -> None:
+        """What takes another's place lies where it was told to, unless told itself (`named_order`)."""
+        def its(h):
+            return None if h.node is None else said(self.state.state(h).node)
+
+        for m, to in zip(new, old if len(old) == len(new) else (old[0] for _ in new)):
+            if m.node is not None and (word := its(to)) is not None and its(m) is None:
+                self._have(m, "beside", word)
 
     @staticmethod
     def _agree(x, y) -> bool:
@@ -383,14 +394,14 @@ class Facts:
             return x < y if apart or tie is (x < y) else None
         if (listed := order.listed(a.place, b.place)) is not None:
             return listed
-        for by in (order, *((order.by_words(),) if order.has_words else ())):
+        for by in filter(None, (order, order.kept())):
             for one, other, sooner in ((a, b, True), (b, a, False)):
                 p, q = (id(one.place), one.edge or "end"), (id(other.place), other.edge or "start")
                 least = order.core.frame if by._least_after(p, q, order.core.frame) else 0 if by._least_after(
                     p, q, 0) and self._ends_first(one, other, one.turn[1] < other.turn[1]) else None
                 if least is not None:
                     if by is not order:
-                        self.state.word_order.setdefault((*p, *q), (one.place, other.place, least))
+                        order.assume(one.place, p[1], other.place, q[1], least)
                     return sooner
         return None
 

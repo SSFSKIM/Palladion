@@ -8,7 +8,7 @@ one hold before them all. Neither the author nor the drawing asked for either.
 
 "As soon as what precedes it ends" is the least placement that meets the timing's requirements:
 every time as early as any of them allows (of two that meet them, the earlier of each time does
-too, so one is least everywhere). `_least` finds it by longest paths. A group is held in it
+too, so one is least everywhere). `Times.least` finds it by longest paths. A group is held in it
 exactly where a pin needs the hold, and no earlier than it must be.
 
 `settle` keeps the lengths the solve gave the elastic actions, which fill the time before a pin
@@ -56,71 +56,122 @@ def could_hold(c) -> bool:
                 or any(iv.group != T.LEAF and not iv.children for iv in c.core.intervals())) and bool(_followed(c))
 
 
-def _least(c, lengths=None) -> dict:
-    """The least placement: `id(interval) -> (start, end)` in frames, as early as the timing's
-    requirements allow (the ones `eval/timing.cpp` builds, rounded inward to frames as there).
-    `lengths`: the frames an action keeps, `id(interval) -> frames`; every other lasts what its
-    bounds allow. The solve has answered, so the requirements can be met."""
-    f = c.core.frame
-    at = [0]  # the frame of each time; time 0 is the scene's start
-    times: dict = {}  # id(interval) -> the times of its start and its end, one time where the tree joins two
-    needs: list = []  # (a, b, n): time b is at least n frames after time a
+class Circle(Exception):
+    """Requirements that put one another later without end: `needs`, those round the circle, and `by`, how many
+    frames once round adds."""
 
-    def new(frame: int = 0) -> int:
-        at.append(frame)
-        return len(at) - 1
+    def __init__(self, needs):
+        self.needs, self.by = needs, sum(n for *_, n in needs)
 
-    def place(iv, start: int) -> int:
-        ends, now = [], start
-        for x in iv.children:
-            now = place(x, now if iv.group == T.SEQUENTIAL else start)
-            ends.append(now)
-        end = new()
-        times[id(iv)] = (start, end)
-        needs.extend((x, end, 0) for x in (ends[-1:] if iv.group == T.SEQUENTIAL else ends))
-        lo, hi = max(-(-iv.min // f), 0), None if iv.max == T.INT64_MAX else iv.max // f
-        if lengths is not None and id(iv) in lengths:
-            lo = hi = lengths[id(iv)]
-        needs.append((start, end, lo))
-        if hi is not None:
-            needs.append((end, start, -hi))
-        return end
 
-    intervals = c.core.intervals()
-    members = {id(x) for iv in intervals for x in iv.children}
-    for iv in intervals:
-        if id(iv) not in members:
-            place(iv, 0 if iv is c.core.timeline else new())
+class Times:
+    """The timing's requirements between frames (the ones `eval/timing.cpp` builds, rounded inward as there), but for
+    those of the constraints `without`. `lengths`: the frames an action keeps, `id(interval) -> frames`; every other
+    lasts what its bounds allow."""
 
-    cues: dict = {}
+    def __init__(self, c, lengths=None, without=()):
+        self.frame = f = c.core.frame
+        self.known = 1  # how many times there are; time 0 is the scene's start
+        self.of: dict = {}  # id(interval) -> the times of its start and its end, one time where the tree joins two
+        self.cues: dict = {}
+        self.needs: list = []  # (a, b, n): time b is at least n frames after time a
 
-    def time_of(p) -> int:
+        def new() -> int:
+            self.known += 1
+            return self.known - 1
+
+        def place(iv, start: int) -> int:
+            ends, now = [], start
+            for x in iv.children:
+                now = place(x, now if iv.group == T.SEQUENTIAL else start)
+                ends.append(now)
+            end = new()
+            self.of[id(iv)] = (start, end)
+            self.needs.extend((x, end, 0) for x in (ends[-1:] if iv.group == T.SEQUENTIAL else ends))
+            lo, hi = max(-(-iv.min // f), 0), None if iv.max == T.INT64_MAX else iv.max // f
+            if lengths is not None and id(iv) in lengths:
+                lo = hi = lengths[id(iv)]
+            self.needs.append((start, end, lo))
+            if hi is not None:
+                self.needs.append((end, start, -hi))
+            return end
+
+        intervals = c.core.intervals()
+        members = {id(x) for iv in intervals for x in iv.children}
+        for iv in intervals:
+            if id(iv) not in members:
+                place(iv, 0 if iv is c.core.timeline else new())
+        without = {id(x) for x in without}
+        for x in c.core.constraints():
+            a, b = self.time(x.a), self.time(x.b)
+            if id(x) in without:
+                continue
+            if x.lo != T.INT64_MIN:
+                self.needs.append((a, b, -(-x.lo // f)))
+            if x.hi != T.INT64_MAX:
+                self.needs.append((b, a, -(x.hi // f)))
+
+    def time(self, p) -> int:
+        """The time that a point of the table is."""
         if p.target is None:
             return 0
-        if isinstance(p.target, T.Cue):
-            if id(p.target) not in cues:
-                frame = (2 * p.target.time + f) // (2 * f)
-                cues[id(p.target)] = new(frame)
-            return cues[id(p.target)]
-        return times[id(p.target)][0 if p.kind == _START else 1]
+        if not isinstance(p.target, T.Cue):
+            return self.of[id(p.target)][0 if p.kind == _START else 1]
+        if id(p.target) not in self.cues:
+            self.cues[id(p.target)] = k = self.known
+            self.known += 1
+            frame = (2 * p.target.time + self.frame) // (2 * self.frame)
+            self.needs += (0, k, frame), (k, 0, -frame)
+        return self.cues[id(p.target)]
 
-    for x in c.core.constraints():
-        a, b = time_of(x.a), time_of(x.b)
-        if x.lo != T.INT64_MIN:
-            needs.append((a, b, -(-x.lo // f)))
-        if x.hi != T.INT64_MAX:
-            needs.append((b, a, -(x.hi // f)))
-    # Longest paths by sweeps: the tree's order settles what follows forwards in one, the
-    # opposite order what a pinned end pushes back.
-    moved = True
-    while moved:
-        moved = False
-        for a, b, n in needs:
-            if at[a] + n > at[b]:
-                at[b] = at[a] + n
-                moved = True
-        needs.reverse()
-    return {k: (at[a], at[b]) for k, (a, b) in times.items()}
+    def least(self, more=()) -> list:
+        """The least placement: the frame of each time, as early as these requirements and `more` allow. Raises
+        `Circle` where nothing meets them."""
+        needs = [*self.needs, *more]
+        at, by = [0] * self.known, [None] * self.known  # by which requirement each came to where it is
+        sweeps, look = 0, 8
+        # Longest paths by sweeps: the tree's order settles what follows forwards in one, the
+        # opposite order what a pinned end pushes back.
+        moved = True
+        while moved:
+            moved = False
+            for need in needs:
+                a, b, n = need
+                if at[a] + n > at[b]:
+                    at[b], by[b] = at[a] + n, need
+                    moved = True
+            needs.reverse()
+            sweeps += 1
+            if sweeps == look:
+                look *= 2
+                _look_for_circle(by)
+        return at
+
+    def spans(self, at) -> dict:
+        """`id(interval) -> (start, end)` in frames."""
+        return {k: (at[a], at[b]) for k, (a, b) in self.of.items()}
+
+
+def _look_for_circle(by) -> None:
+    seen = [0] * len(by)
+    for k in range(len(by)):
+        path = k
+        while by[path] is not None and not seen[path]:
+            seen[path] = k + 1
+            path = by[path][0]
+        if by[path] is not None and seen[path] == k + 1:
+            round_, t = [], path
+            while not round_ or t != path:
+                round_.append(by[t])
+                t = by[t][0]
+            raise Circle(round_)
+
+
+def _least(c, lengths=None) -> dict:
+    """The least placement of the compile's table, `id(interval) -> (start, end)`; the solve has answered, so
+    there is one."""
+    times = Times(c, lengths)
+    return times.spans(times.least())
 
 
 def settle(c, got):

@@ -217,7 +217,7 @@ def member_scaled_in_a_turned_owner(s):
 # Which read sites each case reaches (function names, file relative to `palladion/`): the
 # audit's file:line table rests on these.
 SITES = {
-    "mobject/animate.py:_box": "follower_next_to",
+    "mobject/animate.py:_edited_box": "follower_next_to",
     "mobject/animate.py:_turned_box": "animate_turned_then_placed",
     "mobject/animate.py:_scene_groups": "animate_put_start_and_end_on",
     "morph/morphing.py:_end_node": "transform_into_more_members",
@@ -226,7 +226,7 @@ SITES = {
     "animation/movement.py:_path_point": "move_along_path",
     "animation/_warp.py:depth": "warp_reading_depth",
     "mobject/lowering.py:_world_linear": "member_scaled_in_a_turned_owner",
-    "mobject/lowering.py:frame_t": "member_scaled_in_a_turned_owner",
+    "mobject/lowering.py:_frame_place": "member_scaled_in_a_turned_owner",
 }
 
 
