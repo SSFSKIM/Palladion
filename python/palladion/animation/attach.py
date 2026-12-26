@@ -11,7 +11,8 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from ._base import ManimAnimation
 
-FIRST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # what goes along from the film's start -> (with what, how that lay, the line)
+# What draws and goes along from the film's start -> (what was named to, if that is still there; with what; how that lay; the line).
+FIRST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class AttachRefused(DiagnosticError, NotImplementedError):
@@ -35,13 +36,26 @@ class Attach(ManimAnimation):
 def holder(h):
     """The object by whose place, turn and size one goes that goes along with `h`: `h`, or of a group the first that draws; None
     where nothing does."""
+    return next(tops(h), None)
+
+
+def tops(h):
+    """What draws `h`: itself, or of a group each that does by itself."""
     stack = [h]
     while stack:
         x = stack.pop()
         if x.node is not None:
-            return x
-        stack += reversed(x._submobjects)
-    return None
+            yield x
+        else:
+            stack += reversed(x._submobjects)
+
+
+def before_the_film(h, to, site) -> None:
+    """`h.attach_to(to)`, or `h.detach()` (None), before the first play: each that draws `h` has it, whoever holds that by then."""
+    for x in tops(h):
+        FIRST.pop(x, None)
+        if to is not None:
+            FIRST[x] = weakref.ref(h), to, place(holder(to)), site
 
 
 def place(h) -> list:
@@ -55,13 +69,13 @@ def place(h) -> list:
 
 
 def from_the_start(h) -> tuple | None:
-    """`(what `h` goes along with from the film's start, the line that says so)`."""
+    """`(what `h`, which draws, goes along with from the film's start, the line that says so)`."""
     if (got := FIRST.get(h)) is None:
         return None
-    to, was, site = got
+    named, to, was, site = got
     now = place(holder(to))
     if len(now) != len(was) or any(None not in (a, b) and abs(a - b) > 1e-9 for a, b in zip(was, now)):
-        raise AttachRefused(f"{h!r}.attach_to({to!r}) is written before the first play, and the second was moved, turned or sized "
+        raise AttachRefused(f"{h if named() is None else named()!r}.attach_to({to!r}) is written before the first play, and the second was moved, turned or sized "
                             "after that, before it too: the two go along from the film's start. Write that line once both stand "
                             "in their places", site)
     return to, site

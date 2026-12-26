@@ -1380,39 +1380,54 @@ class Shapes:
         return *(tuple(way.read("value", i, captured=captured) for i in range(2)) for captured in (False, True)), known[1] is not None
 
     def beside_the_way(self, item, its: set, node, over: bool) -> tuple | None:
-        """`(how far the change of shape `item` takes the middle of `its`; how much of that no way of `node` goes, or None for
-        nothing; the shares of it at a progress of the item; its clock; whether it takes no time)`. `its`: the ids of the nodes of
-        something that `item` changes or (`over`) puts in another's place, and `node` one of them. None: it draws nothing of that."""
+        """`(how far the change of shape `item` takes the middle of `its`; what of that no way of `node` goes, `(how far, the shares
+        of it at a progress of the item)` for each that has a progress of its own; its clock; whether it takes no time)`. `its`: the
+        ids of the nodes of something that `item` changes or (`over`) puts in another's place, and `node` one of them. None: it draws
+        nothing of that."""
         c, role = self.compiler, "target" if over else "source"
         shapes = [s for s in self.all if s.item is item]
         pairs = [p for s in shapes for p in s.pairs if (n := leaf_of(getattr(p, role))) is not None and id(n) in its]
+        shares = None
         if pairs:
             shape = pairs[len(pairs) // 2].shape
-            clock, brief, index = shape.clock, self._brief(shape), pairs[len(pairs) // 2].index
+            clock, brief = shape.clock, self._brief(shape)
             sides = [{id(n): (e.handle, n) for p in pairs if not ((e := getattr(p, end)).faded or e.point)
                       and (n := leaf_of(e)) is not None} for end in ("source", "target")]
             whole = len(shapes) == 1 and len(pairs) == len(shape.pairs)
             way = shape.way if shape.way is not None and any(x is n for x in _above(node) for n in shape.nodes) else None
 
-            def share(p):
-                return shape.shares(p, index)[2:]
+            shares = [lambda p, pair=pair: pair.shape.shares(p, pair.index)[2:] for pair in (
+                pairs if any(p.shape.staggered for p in pairs) else pairs[len(pairs) // 2:][:1])]
         else:
             ((source, target),) = self.compiler.lens.swaps(item)
             clock, whole, way = c.clock(item), False, None
             brief = (got := c._solved_pair(clock.interval, clock.interval)) is not None and got[0][0] == got[0][1]
             sides = [{id(m.handle.node): (m.handle, m.handle.node) for m in self._leaves(item, h)} for h in (source, target)]
 
-            def share(p):
-                return item.alpha(p), 0.0
+            shares = [lambda p: (item.alpha(p), 0.0)]
         if not all(sides):
-            return None if way is None else (way, None, share, clock, brief)
+            return None if way is None else (way, (), clock, brief)
         if whole and way is not None:
-            return way, None, share, clock, brief
+            return way, (), clock, brief
         far, *_ = self._far([side.values() for side in sides], item, lambda: self._instant_of(clock.interval, item))
         beyond = far if way is None else tuple(a - b for a, b in zip(far, way, strict=True))
-        if all(not isinstance(x, Expr) and abs(x) < NOWHERE for x in beyond):
-            beyond = None
-        return far, beyond, share, clock, brief
+        if len(shares) == 1:
+            nowhere = all(not isinstance(x, Expr) and abs(x) < NOWHERE for x in beyond)
+            return far, () if nowhere else [(beyond, shares[0])], clock, brief
+        # Each pair takes its part of the way in its own time: how far it goes itself, where that is known here.
+        parts, most = [self._goes_itself(p, item) for p in pairs], 16
+        parts = [(0.0, 0.0)] * len(pairs) if None in parts else parts
+        rest = [x - sum(part[k] for part in parts) / len(parts) for k, x in enumerate(beyond)]
+        parts = [tuple((part[k] + rest[k]) / len(parts) for k in range(2)) for part in parts]
+        lots = [range(k * len(parts) // most, (k + 1) * len(parts) // most) for k in range(most)] if len(parts) > most else [
+            range(k, k + 1) for k in range(len(parts))]
+        return far, [(tuple(sum(parts[i][k] for i in lot) for k in range(2)), shares[lot[len(lot) // 2]]) for lot in lots], clock, brief
+
+    def _goes_itself(self, pair: Pair, item) -> tuple | None:
+        """How far the middle of what `pair` draws goes by `item`, in numbers; None where that is not known here."""
+        its = [(e.handle, n) if not (e.faded or e.point) and (n := leaf_of(e)) is not None else None for e in (pair.source, pair.target)]
+        known = [None if x is None else self._middle_known([x], item, REACH) for x in its]
+        return None if None in known else tuple(float(b - a) for a, b in zip(*known, strict=True))
 
     def _leaves(self, item, handle) -> list:
         """What draws of `handle` as `item` finds it."""

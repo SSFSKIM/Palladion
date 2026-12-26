@@ -96,6 +96,19 @@ def regarded(handle) -> list | None:
     return state.facts.holds(handle) if handle.node is None else state.facts.members.given(handle, state.facts)
 
 
+def family_asked(handle) -> list | None:
+    """`handle.get_family()` where the author asks for it after such a play: `regarded`, at every depth."""
+    if (state := script()) is None or "_real" in vars(handle) or not state.facts.members.touches(handle) or _internal(
+            sys._getframe(2).f_code.co_filename):
+        return None
+    from .manim_math import remove_list_redundancies
+
+    def its(x) -> list:
+        return remove_list_redundancies([x, *(m for s in x.submobjects for m in its(s))])
+
+    return its(state.facts.members.name(handle, state.facts))
+
+
 def _family(h) -> list:
     """`h.get_family()` at this line: of what stands there now."""
     state = script()

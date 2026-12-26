@@ -150,8 +150,12 @@ class Facts:
         raise e
 
     def holds(self, h) -> list:
-        """What is in `h`, for the script to index and to go through."""
-        return [x for p in self.members.places(h, self)[0] for x in each(p.h)]
+        """What is in `h`, for the script to index and to go through: what an action on `h` reaches."""
+        return [x for m in self.members.acts(h, self) for x in each(m)]
+
+    def inside(self, h) -> list:
+        """What has a place in `h`, on the stage or off."""
+        return [x for m in self.members.members(h, self) for x in each(m)]
 
     def family(self, h) -> list:
         """`h.get_family()` of what `h` means and of what is in that now."""
@@ -203,7 +207,7 @@ class Facts:
             while (old := self.took.get(id(stands_for[-1]))) is not None and all(old is not h for h in stands_for):
                 stands_for.append(old)
             stack += [p for h in stands_for for p in (*(ref() for ref in h._parents.values()), self.members.within.get(id(h)))
-                      if p is not None and any(m is x for m in self.holds(p))]
+                      if p is not None and any(m is x for m in self.inside(p))]
         return False
 
     def drawn_in(self, h):
@@ -233,7 +237,7 @@ class Facts:
             if x.node is None and (its := members_now(x)):
                 stack += its
                 if self.members.touches(x):
-                    stack += self.holds(x)
+                    stack += self.inside(x)
             elif id(x) in self.here:
                 return True
             elif (up := owner_of(x)) is not None and id(x) not in self.seen:

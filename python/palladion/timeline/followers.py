@@ -103,8 +103,6 @@ class Followers:
                 for m in {id(m): m for s, _ in c.went for m in _family(s).values() if m.node is not None}.values():
                     self.gone.setdefault(id(m.node), []).append(c)
         for n in self._nodes():
-            if any(id(x) in self.gone for x in _above(n)):
-                continue  # it is a part of what goes
             new = {}
             for r in _read_targets(self._exprs(n)):
                 if not r.captured and self._concerns(r):
@@ -165,6 +163,11 @@ class Followers:
                     if self.members.name(h, _Since(self.members, len(self.members.moments), n)) is not h:
                         break  # it stays with the place of what it took over
                     self._refuse_itself(n, r, h, change)
+                if not boxes:
+                    raise FollowRefused(
+                        f"{n.key or n.type_name} follows {which(h)}, out of which {_said(change.item)} takes the last of what it "
+                        "draws, so that it has no box from there on. Take what follows it off with that, or have it follow something "
+                        "else", change, n)
                 now = reduce(X.minimum if r.component < 3 else X.maximum, (b.edge(r) for b in boxes))
             if now is not out:
                 out = self._over(change, out, now) if change is not None else now
@@ -212,6 +215,11 @@ class Followers:
         self.members._refuse_part(h, lacks, when)
         for m in members_now(h):
             p = next((p for p in places if any(x is m for x in p.ever())), None)
+            if p is not None and p.beside is not None and self._both(p, when):
+                raise FollowRefused(
+                    f"{when.node.key or when.node.type_name} follows {which(h)}, which held {which(p.h)} until {which(p.beside)} took "
+                    "its place. The first is back, and the second is on the screen too, so either could be meant. Have it follow the "
+                    "one that you mean", when.change, when.node)
             if p is None or p.h is m:
                 its = self._stand(m, when)  # by its name: what came may be in the group already
             else:
@@ -222,6 +230,17 @@ class Followers:
         for i in list(out)[:1] if new else ():  # what had nothing to read a box of
             out[i] = [*out[i], *new]
         return out
+
+    def _both(self, p, when) -> bool:
+        """Whether the one that had taken the place `p`, which what it took it from has again, is on the screen after that too,
+        before anything else is put there."""
+        lens, item = self.compiler.lens, when.change.item
+        then = [k for x in (p.h, p.beside) if (k := self.members._next(x, when.k)) is not None]
+        until = self.members.moments[min(then)].changes[0].item if then else None
+        at = lens.moment(item)
+        return at.there(p.beside) and not at.leaves(p.beside) or any(
+            on is not None and on[0] is not item and lens.begun(on[0], item) is not True and (
+                until is None or on[0] is not until and not lens.begun(until, on[0])) for on, _ in self.compiler.on_screen(p.beside))
 
     def _whole(self, h, when) -> list[_Box]:
         """What the box of `h` is of then."""

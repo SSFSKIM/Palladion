@@ -44,12 +44,13 @@ class Along:
             state = self.state
             its = {id(x) for leaf in leaves for h in _operands(leaf.item) for x in reachable([h])}
             for h in [h for h in FIRST if h not in self.begun]:
-                to = FIRST[h][0]
+                to = FIRST[h][1]
                 if any(id(x) in its or id(x) in state.facts.pinned or id(x) in state.memo for x in reachable([h, to])):
                     from_the_start(h)
                     self.begun.add(h)
                     self._go(h, to)
         self._goes_with([], play)
+        self._driven([], play)
         for leaf in leaves:
             for target in (grows := vars(leaf.item).get("_grows") or (None, ()))[1]:
                 self._comes_in(grows[0], target, leaf.item)
@@ -109,12 +110,39 @@ class Along:
                 if by is not None and not any(self._lines.ways(t.node) for t in reachable([target]) if t.node is not None):
                     self._comes_in(by[0], target, item, by[1])
 
+    def _nodes(self, unit: list) -> set:
+        """The ids of the nodes of what `unit` may touch, and of what goes along with that."""
+        its = {id(x): x for leaf in unit for h in self.state._may_touch(leaf) for x in reachable([h])}
+        its |= {id(x): x for i in [self.writes(set(its))] for what, _ in self.goes for x in reachable(what) if id(x) in i}
+        return {id(x.node) for x in its.values() if x.node is not None}
+
+    def _driven(self, unit: list, item) -> set:
+        """What goes along with something that stands by a value which `unit`, or time, changes: to a place not known here. The ids
+        of that."""
+        out, moved = set(), self._nodes(unit) if self.all else set()
+        for h in self._in_turn():
+            if self._chain(h.to) & out or self.where(h.to) is None and self._led(h.to, moved):
+                for x in h.what:
+                    self._lost(x, item, f"moves what {h.to!r} follows, and that takes it along to a place that is not known here")
+                    out.add(id(x))
+        return out
+
+    def _lost(self, x, item, why: str) -> None:
+        for m in self._with(x):
+            self.state.mark_unknown(m, item, why)
+
+    def _with(self, x) -> list:
+        """`x`, which draws, and what came into it and has a place of its own here."""
+        out = [x]
+        for m in out:
+            out += [t for what, whole, by in self.came if by is None and whole is m
+                    for t in self._tops(what, now=False) if self._in(t) is m and all(t is not o for o in out)]
+        return out
+
     def _goes_with(self, unit: list, item) -> None:
         """What came into an object drawn as one goes with that, to a place not known here where that follows something that
         `unit`, or time, moves."""
-        its = {id(x): x for leaf in unit for h in self.state._may_touch(leaf) for x in reachable([h])}
-        its |= {id(x): x for i in [self.writes(set(its))] for what, _ in self.goes for x in reachable(what) if id(x) in i}
-        moved = {id(x.node) for x in its.values() if x.node is not None}
+        moved = self._nodes(unit) if self.came else set()
         for what, whole, goes_by in self.came:
             if self._led(whole if goes_by is None else goes_by, moved):
                 self.state.mark_unknown(what, item, f"moves what {whole!r} follows, in which it is since it came" if goes_by is None
@@ -141,6 +169,7 @@ class Along:
         self.state._answers.clear()
         self.state._standing.clear()
         self._goes_with(unit, unit[0].item)
+        driven = self._driven(unit, unit[0].item)
         for h in self._in_turn():
             now, was = self.where(h.to), h.at
             turned = h.turn is not None
@@ -160,11 +189,11 @@ class Along:
                 if turned and id(x) in self.fresh:
                     continue
                 stood = now is None and was is None and not any((chain | self._chain(x)) & ids for ids in took)
-                if stood or now is not None and self._same(now, was) and self._same(up, h.up[id(x)]):
+                if stood or id(x) in driven or now is not None and self._same(now, was) and self._same(up, h.up[id(x)]):
                     continue
-                if now is None or was is None or not self._carry(x, now, was, up, h.up[id(x)]):
-                    self.state.mark_unknown(x, unit[0].item, f"moves {h.to!r}, with which it goes along, to a place that is not "
-                                            "known here")
+                if now is None or was is None or not all(
+                        self._carry(m, now, was, *((up, h.up[id(x)]) if m is x else (None, None)), alone=m is not x) for m in self._with(x)):
+                    self._lost(x, unit[0].item, f"moves {h.to!r}, with which it goes along, to a place that is not known here")
         self.state._standing.clear()
         self.state._answers.clear()
 
@@ -309,8 +338,9 @@ class Along:
         """How what draws `x` stands, in numbers; None where nothing does, or that is not known."""
         return None if (up := self._in(x)) is None else self.where(up)
 
-    def _carry(self, x, now, was, up, over) -> bool:
-        """Has `x` stand where the map from `was` to `now` takes it, whatever became of what draws it, `up` before and `over` now."""
+    def _carry(self, x, now, was, up, over, alone: bool = False) -> bool:
+        """Has `x` stand where the map from `was` to `now` takes it, whatever became of what draws it, `up` before and `over` now.
+        `alone`: it stands here by itself, in the scene's coordinates."""
         from palladion.mobject.frame import edit
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import scene_affine
@@ -318,7 +348,7 @@ class Along:
         from .script_state import _placed
 
         state = self.state
-        if _placed(x) is not None or self._in(x) is not None and (up is None or over is None):
+        if _placed(x) is not None or not alone and self._in(x) is not None and (up is None or over is None):
             return False
         A, b = scene_affine(state.state(x)) or (np.identity(3), (0., 0., 0.))  # as the script has what draws it
         now, was, up, over, its = (np.identity(4) if m is None else np.vstack([np.asarray(m, float), [0., 0., 0., 1.]])

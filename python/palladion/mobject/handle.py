@@ -215,8 +215,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         Internal code reads `_submobjects`. A handle whose members are declared on demand
         (an equation) declares them here, asking its typeset provider; `members_now(h)` in
         `membership` reads what is there without declaring."""
-        if (now := at_line.regarded(self)) is not None:  # what stands there now
-            return _Members(self, now)
         members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
@@ -471,12 +469,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if at_line.plain_reads.HOOK[0] is not None and recurse and (its := at_line.family_asked(self)) is not None:
+            return its
         if not self._submobjects:
             return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
-        return [m for m in self.get_family() if m._has_own_points()]
+        its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
+        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:
@@ -642,10 +643,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         item = attach.attached(self, other)
         if (state := at_line.script()) is not None:  # it isn't in the film yet
             state._scene()._at_line(item, "detach" if other is None else "attach_to")
-        elif other is None:
-            attach.FIRST.pop(self, None)
         else:
-            attach.FIRST[self] = other, attach.place(attach.holder(other)), call_site()
+            attach.before_the_film(self, other, call_site())
         return self
 
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
@@ -810,13 +809,21 @@ class _Members(list):
     """A handle's members as a list whose every in-place edit is the handle's: the new
     member list goes through `handle.submobjects = ...` (validation, `_set_members`,
     the settlement of owners), and only then does this list take it (`_set_members`
-    writes it in place). Reads are a list's."""
+    writes it in place). A read finds what stands in the handle at that line, whatever has been played since the list
+    was taken (`at_line.regarded`)."""
 
-    __slots__ = ("_handle",)
+    __slots__ = ("_handle", "_stands")  # whether it has what stands there at a line, and not what the handle was given
 
     def __init__(self, handle: Mobject, members) -> None:
         super().__init__(members)
-        self._handle = handle
+        self._handle, self._stands = handle, False
+
+    def _now(self) -> _Members:
+        its = at_line.regarded(self._handle)
+        if self._stands or its is not None:
+            list.__setitem__(self, slice(None), self._handle._submobjects if its is None else its)
+            self._stands = its is not None
+        return self
 
     def _edit(self, change):
         with at_line.regrouping(self._handle):
@@ -867,6 +874,20 @@ class _Members(list):
     def __reduce_ex__(self, protocol):
         return (list, (list(self),))  # pickled or copied, it is a plain list
 
+
+def _read(name: str):
+    read = getattr(list, name)
+
+    def ask(self, *args):
+        return read(self._now(), *args)
+
+    ask.__name__ = name
+    return ask
+
+
+for _name in ("__iter__", "__reversed__", "__len__", "__getitem__", "__contains__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__",
+              "__ge__", "__repr__", "__add__", "__mul__", "__rmul__", "index", "count", "copy"):
+    setattr(_Members, _name, _read(_name))
 
 # Counts the changes of any handle's members through `_set_members`: each change bumps it at least
 # once before and once after (an early raise may leave one bump, which only invalidates). A read that

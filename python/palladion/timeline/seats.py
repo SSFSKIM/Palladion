@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion import expr as X
+from palladion.animation.attach import FIRST
 from palladion.core import Group, Node, Tracker
 from palladion.core.properties import PLACING, linear_part
 from palladion.ir.diagnostics import DiagnosticError
@@ -24,7 +25,7 @@ from palladion.mobject.frame import is_live, matrix_quaternion
 from palladion.mobject.membership import CARRIER, SEAT, _is_root, register_owner
 from palladion.mobject.values import fold, is_expr
 
-from .members import _family, _said, which
+from .members import WhichOne, _family, _said, which
 
 
 class SeatRefused(DiagnosticError, NotImplementedError):
@@ -116,17 +117,22 @@ class Seats:
 
     def _reached(self, owner, item, target) -> str | None:
         """What reaches `owner`, or what holds it, once `item` has begun, without reaching `target` too by another name."""
+        from palladion.animation.follows import Follows
+
         from .animation import Animation
         from .lens import _operands
 
         lens = self.compiler.lens
         above = _above(owner.node)
+        if self._goes_along(above, item):
+            return f"{which(owner)} goes along with something"
         mine = {id(n) for n in _tops(target)}
         reach = {}  # what each reaches: whether the owner, whether the target beside it
 
         def its(play) -> tuple[bool, bool]:
             if id(play) not in reach:
-                got = [h for x in _operands(play) for h in lens.family(play, x, but=above) if h.node is not None]
+                its = _operands(play) if (held := vars(play).get("_attach")) is None else held[:1]
+                got = [h for x in its for h in lens.family(play, x, but=above) if h.node is not None]
                 reach[id(play)] = any(id(h.node) in above for h in got), any(id(h.node) in mine for h in got)
             return reach[id(play)]
 
@@ -137,9 +143,33 @@ class Seats:
                 return f"{_said(play)} reaches {which(owner)}"
         if any(n.isolate for n in above.values()):
             return f"{which(owner)} is drawn as one picture"
-        if any(is_expr(fold(c)) for n in above.values() for prop in PLACING for c in _components(n.base(prop))):
+        if any(is_expr(fold(c)) for n in above.values() for prop in PLACING for c in _components(n.base(prop))) or any(
+                id(n) in above and prop in PLACING for play in plays if isinstance(play, Follows) for _, n, prop, *_ in play._sets):
             return f"{which(owner)} follows something"
+        if any(vars(o).get("_updaters") for n in above.values() if (o := getattr(n, "_palladion_owner", None)) is not None):
+            return f"an updater may move {which(owner)}"
         return None
+
+    def _goes_along(self, above: dict, item) -> bool:
+        """Whether what draws the nodes `above` goes along with something as `item` begins (`attach_to`): then that moves it."""
+        lens, since = self.compiler.lens, {}
+
+        def reached(h, play) -> list:
+            try:
+                its = [*lens.family(play, h), *lens.family(item, h)]
+            except WhichOne:  # an action by that name says so
+                its = h.get_family()
+            return [i for i in {id(m.node) for m in its if m.node is not None} if i in above]
+
+        for o in (getattr(n, "_palladion_owner", None) for n in above.values()):
+            if o is not None and o in FIRST:
+                since[id(o.node)] = None, True
+        for play in self.compiler.items:
+            if (held := vars(play).get("_attach")) is not None and lens.begun(play, item):
+                for i in reached(held[0], play):
+                    if i not in since or since[i][0] is None or lens.begun(since[i][0], play):
+                        since[i] = play, held[1] is not None
+        return any(on for _, on in since.values())
 
     def _refuse(self, owner, item, target, tops, reached: str) -> None:
         from palladion.mobject.embed import InWorld
@@ -169,7 +199,7 @@ class Seats:
                 continue
             self._refuse_follower(seat, path)
             own = [_known(self.compiler, n, seat.item) for n in path]
-            if any(v["scale"] is not None and 0.0 in v["scale"] for v in own):
+            if any(v["scale"] is not None and 0.0 in v["scale"] for v in own) or flat_then(self.compiler, path, seat.item):
                 raise SeatRefused("MANIM_FORM_UNSUPPORTED",
                                   f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which has no size then: do "
                                   "that once it has one", *seat.item.site[:2])
@@ -263,6 +293,62 @@ def _known(compiler, n: Node, item) -> dict:
     if (time := getattr(n, CARRIER, None)) is not None and (time.since is None or lens.begun(time.since, item) is not False):
         return dict.fromkeys(PLACING)
     return {prop: compiler.held(n, prop, at=item, later=lambda leaf: lens.begun(leaf, item) is None) for prop in PLACING}
+
+
+def flat_then(compiler, nodes: list[Node], item, late: bool = False) -> bool:
+    """Whether one of `nodes` has no size on the frame on which `item` begins, or ends (`late`), by numbers that its clips say
+    then: nothing can be taken back into it."""
+    iv = compiler.core.timeline if item is None else compiler.lens.interval(item)
+    if compiler._frames(need=False) is None or (got := compiler._solved_pair(iv, iv)) is None:
+        return False
+    return any(size is not None and abs(size) < 1e-9 for n in nodes if hasattr(type(n), "scale")
+               for size in _size_at(compiler, n, got[0][late]))
+
+
+def flat_between(compiler, nodes: list[Node], first: int, last: int) -> int | None:
+    """The first frame from `first` to `last` on which one of `nodes` has no size, by numbers that its clips say; None where there is
+    none known."""
+    for n in nodes:
+        for clip in n.clips("scale") if hasattr(type(n), "scale") else ():
+            if (got := compiler._solved_pair(clip.interval, clip.interval)) is None:
+                continue
+            a, b = max(first, got[0][0]), min(last, got[0][1])
+            some = [_size_at(compiler, n, a + (b - a) * k // 8) for k in range(9)] if a <= b else []
+            if any(None not in its and (min(its) < 1e-9 or max(its) * min(its) <= 0) for its in
+                   ([x[k] for x in some] for k in range(3)) if its):
+                frame = next((f for f in range(a, b + 1) if any(x is not None and abs(x) < 1e-9 for x in _size_at(compiler, n, f))), None)
+                if frame is not None:
+                    return frame
+    return None
+
+
+def _size_at(compiler, n: Node, frame: int) -> list:
+    """The `scale` of `n` as `frame` begins, each component a number or None where it isn't known."""
+    from .mapped import _numbers
+
+    now = [float(c) if isinstance(c, (int, float)) else None for c in map(fold, _components(n.base("scale")))]
+    spans = [(compiler._solved_pair(clip.interval, clip.interval), clip) for clip in n.clips("scale")]
+    for got, clip in sorted((x for x in spans if x[0] is not None), key=lambda x: x[0][0][0]):
+        first, end = got[0]
+        if first > frame or first == frame < end or clip.release and end <= frame:
+            continue
+        at, found = 1.0 if end <= frame else (frame - first) / (end - first), list(now)
+
+        def leaf(e, at=at, found=found):
+            if e.op == X.Op.Param and e.index == 0:
+                return at
+            k = e.index - 1 if e.op == X.Op.Param else e.owner.component if e.op == X.Op.Read and e.owner.node is n and \
+                e.owner.channel == "property" and n.property_names()[e.owner.property] == "scale" else len(found)
+            if k >= len(found) or found[k] is None:
+                raise LookupError
+            return found[k]
+
+        for k, e in enumerate(clip.expr):
+            try:
+                now[k] = float(_numbers([e], leaf)[0])
+            except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):
+                now[k] = None
+    return now
 
 
 def _jumps(compiler, n: Node, item) -> bool:

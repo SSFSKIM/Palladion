@@ -247,7 +247,7 @@ def _set_apart(state, groups: list):
         x is h for x in carriers) or any(id(m.node) in state._read for m in h.get_family())]
     if not held:
         return list
-    now = {id(h): [x for p in members.places(h, state.facts)[0] for x in (each(p.h) if p.given is None else [p.given])]
+    now = {id(h): [x for p, m in members.stand(h, state.facts) for x in (each(m) if p.given is None else [p.given])]
            if members.touches(h) else None for h in held}
     running = {id(x): (x, *_running(state, x)) for x in carriers}
     old = {id(h): object.__new__(type(h)) for h in held}

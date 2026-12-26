@@ -37,6 +37,7 @@ from .lens import _operands
 from .members import _said, each, which
 from .moves import Edit, _Anywhere
 from .seats import _tops as _all_tops
+from .seats import flat_between, flat_then
 
 
 @dataclass(eq=False, slots=True)
@@ -159,6 +160,11 @@ class Carriers:
                     self._ends(now, got.drawn, change.item, False)
             elif by is not got.by and got.since is not change.item and change.instead(got.by) is not None and not any(
                     c.went and c.instead(got.own) is not None for c in moment.changes):
+                if other := next((c for c in moment.changes if c is not change and id(got.by) in (c.over or {})), None):
+                    raise AttachRefused(
+                        f"{_said(other.item)} and {_said(change.item)} each put something in the place of {which(got.by)}, with which "
+                        f"{which(got.own)} goes along, and each goes its own way, so there is none for that to go. Replace it by a group "
+                        "of the two in one animation, or end that before (`x.detach()`)", change.item.site)
                 self._ends(now, got.drawn, change.item, late)
                 got.turned += [(change.item, got.its, False, True)] if late else []
                 self._begin(now, got.drawn, got.what, by, its, got.site, change.item, late).turned.append((change.item, its, True, False))
@@ -389,22 +395,27 @@ class Carriers:
                 c.current = item
                 if (got := c.shapes.beside_the_way(item, {id(x.node) for x in its}, time.by.node, over)) is None:
                     continue
-                far, beyond, share, clock, brief = got
+                far, beyond, clock, brief = got
                 if over:
                     time.jump = far
-                if beyond is None or brief and (over or passes):
+                if not beyond or brief and (over or passes):
                     continue
                 time.gone = time.gone or tuple(_none_yet(time.site) for _ in range(2 - self._flat(time.by.node)))
-                x, y = beyond
-                away = matmul3(inverse(_at(time.by.node, True)[0]), np.array([[x, -y, 0.0], [y, x, 0.0], [0.0, 0.0, 0.0]], dtype=object))
+                back, ways = inverse(_at(time.by.node, True)[0]), []
+                for (x, y), share in beyond:
+                    ways.append((matmul3(back, np.array([[x, -y, 0.0], [y, x, 0.0], [0.0, 0.0, 0.0]], dtype=object)), share))
 
-                def fn(p, *cur, rows, share=share, clock=clock, over=over, brief=brief):
-                    u, v = (1.0, 0.0) if brief else share(clock.progress(p))
-                    u = u - 1.0 if over else u
-                    return tuple(a + u * row[0] + v * row[1] for a, row in zip(cur, rows, strict=True))
+                def fn(p, *cur, rows, clock=clock, over=over, brief=brief):
+                    p, out = clock.progress(p), list(cur)
+                    for its, share in rows:
+                        u, v = (1.0, 0.0) if brief else share(p)
+                        u = u - 1.0 if over else u
+                        out = [a + u * row[0] + v * row[1] for a, row in zip(out, its, strict=True)]
+                    return tuple(out)
 
-                for held, rows in zip(time.gone, (away[:2], [away[2], (0.0, 0.0)])):
-                    held.progress("value", partial(fn, rows=rows), during=clock.interval, release=passes, site=item.site)
+                for held, pick in zip(time.gone, (lambda m: m[:2], lambda m: [m[2], (0.0, 0.0)])):
+                    held.progress("value", partial(fn, rows=[(pick(m), share) for m, share in ways]), during=clock.interval,
+                                  release=passes, site=item.site)
         c.current = None
 
     def write(self) -> None:
@@ -433,6 +444,7 @@ class Carriers:
         if not shaped and not any(is_expr(x) or x for t in (time, *chain) for x in t.jump) and not any(
                 c.changed(x, prop) or is_live(*_components(x.base(prop))) for x in nodes for prop in PLACING):
             return  # nothing moves it
+        self._refuse_flat(time, by, p)
         flat = self._flat(*nodes)
         begin, end = self._moment(time, time.since, time.late), None if time.until is None else self._moment(time, time.until, time.until_late)
         A, at = _at(p, True)
@@ -446,6 +458,27 @@ class Carriers:
                 self._put(time.node, self._point(time, stop, None, end), now, flat)
         if end is not None:
             self._put(time.node, end, _from(_at(p, True), _at(by, True, gone)), flat)
+
+    def _refuse_flat(self, time: Carried, by: Node, p: Node | None) -> None:
+        """What has no size has no place on it that another could keep."""
+        c = self.compiler
+
+        def flat(n, item, late=False) -> bool:
+            return flat_then(c, [x for x in _above(n) if not hasattr(x, CARRIER)], item, late)
+
+        if flat(by, time.since, time.late) or any(flat(by, item) for item, *_ in time.turned):
+            self._refuse(time.what, time.by, "that has no size at that moment, so nothing says how the one lies on the other. Write the "
+                         "line once it has one", time.site)
+        if p is not None and time.until is not None and flat(p, time.until, time.until_late):
+            self._refuse(time.what, time.by, f"it is let go in {which(getattr(p, '_palladion_owner', None) or time.what)}, which has no "
+                         "size at that moment. Let it go once that has one", time.site)
+        if p is not None and c._frames(need=False) is not None:
+            (a, b), (_, last) = (c._solved_pair(iv, iv)[0] for iv in (
+                c.core.timeline if time.since is None else c.lens.interval(time.since), c.core.timeline if time.until is None else
+                c.lens.interval(time.until)))
+            if (at := flat_between(c, [x for x in _above(p) if not hasattr(x, CARRIER)], b if time.late else a, last)) is not None:
+                self._refuse(time.what, time.by, f"what it is drawn in has no size on frame {at}, and is still to leave it where that is. "
+                             "End that before (`x.detach()`), or let it have a size there", time.site)
 
     def _flat(self, *nodes: Node) -> bool:
         """Whether nothing by which `nodes` stand is ever turned out of the plane."""

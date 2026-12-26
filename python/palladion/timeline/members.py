@@ -184,7 +184,8 @@ class Members:
                         goes(x, y)
                 elif a:
                     those = _family(s, lambda x: self.members(x, when))
-                    several.append((frozenset(_drawn(those)) - change.came, frozenset(those) - {id(s)} - change.came, t))
+                    drawn = frozenset(_drawn(those)) - change.came
+                    several.append((drawn, (frozenset(those) | self._around(those, drawn, when)) - {id(s)} - change.came, t))
 
             goes(self.name(source, when), target)
             change.several = tuple(several)
@@ -206,6 +207,19 @@ class Members:
         for i in ids:
             if k not in (at := self._of.setdefault(i, [])):
                 at.append(k)
+
+    def _around(self, those: dict, drawn: frozenset, when) -> set:
+        """The ids of the groups beside `those` that hold nothing but some of what goes (`drawn`): they go with it."""
+        out, stack = set(), list(those.values())
+        while stack:
+            for up in [ref() for ref in stack.pop()._parents.values()]:
+                if up is None or up.node is not None or id(up) in out or id(up) in those:
+                    continue
+                its = _family(up, lambda x: self.members(x, when))
+                if _drawn(its) < drawn:
+                    out.add(id(up))
+                    stack.append(up)
+        return out
 
     def grow(self, item, into, joins=(), before=None, leaves=()) -> None:
         """`joins` are in `into`, an object drawn as one, from where `item` begins, and `leaves` are not."""
@@ -310,7 +324,11 @@ class Members:
                                         for k in self._of.get(id(h), ()))
 
     def acts(self, h, when) -> list:
-        """What is in `h` for an action on all of it: refused where that is not known."""
+        """What is in `h` for whatever goes by all of it, an action, a loop or an index: refused where that is not known."""
+        return [m for _, m in self.stand(h, when)]
+
+    def stand(self, h, when) -> list[tuple]:
+        """`(a place in h, what stands there)` for each: where what gave a place away is back, that of the two that is there."""
         places, lacks = self.places(h, when)
         self._refuse_part(h, lacks, when)
         out = []
@@ -322,7 +340,7 @@ class Members:
                                 "back, and the second is still there, so either could be meant. Name the two apart from "
                                 "the group, or take one off first")
                 now = other
-            out.append(now)
+            out.append((p, now))
         return out
 
     def replaced(self, h, when) -> list | None:
