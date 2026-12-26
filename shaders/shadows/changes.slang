@@ -8,6 +8,7 @@
 //               neither all nor nothing, and the way to the lamp goes by the box that what moves lies in, or they move themselves
 //   csChanges   each of those: the share at every moment, by the same points of the lamp, so that a shadow that stands still has
 //               no change at all
+import palladion.gpu.push;
 #define MOVES
 #include "trace.slang"
 #include "arrives.slang"
@@ -20,7 +21,7 @@ struct Push {
     uint2* rest;         // what is written of pixels' other surfaces
     uint* shares;        // what arrives: engine.lamp_shares' two
     uint4* others;       // Surfaces::rest
-    uint* copies;
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
     DescriptorHandle<RWTexture2D<uint2>> first;
     DescriptorHandle<Texture2D<uint>> firstShares;
     DescriptorHandle<Texture2D<uint2>> k;

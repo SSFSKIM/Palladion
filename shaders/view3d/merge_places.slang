@@ -11,6 +11,7 @@
 // VIEW_THROUGH: of a view's see-through fragments.
 import palladion.shader;
 import palladion.graph.material_points;
+import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
@@ -36,9 +37,9 @@ struct Merge {
     ThroughEntry* entries; // VIEW_THROUGH
     uint room;             // places
     uint slots;            // a power of two
-    Earlier* earlier;
-    Place* middle;
-    Place* copies;
+    [MayBeNull] Earlier* earlier;  // `count` of them
+    [MayBeNull] Place* middle;     // where a frame's marks are lit at the middle of its shutter
+    [MayBeNull] Place* copies;     // and copies are among them
     uint count, stride, steps, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Merge> g;
