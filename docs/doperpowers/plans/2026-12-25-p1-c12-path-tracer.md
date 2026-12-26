@@ -63,7 +63,9 @@ Copies that have a colour, a finish or a glow of their own are met with it, by t
 
 **How many samples** an author never states: a picture is made until it is good enough. (Built 2026-12-26, for the 53rd.)
 - *The measure* is by how many of 255 codes a place of 8x8 pixels is off, as the picture shows it: the spread of each pixel's samples, as a step of brightness through the look and sRGB's curve, and the root of the mean square over the place. It is 0 where a pixel is fully lit or dark in any case. Samples that lie evenly are off by less than this says of samples at random, so nine tenths of it is what is stated.
-- *How far that is true:* MEASURED
+- *How far that is true*, held against pictures of 12 to 230 thousand samples a pixel, 640x360: samples that lie evenly are off by .78 to .84 of what as many at random would be in `gearbox` and `diorama`, by .97 to .99 of it in `classroom`. So what is stated is about a tenth too much in the first two and a tenth too little in the third. Which it will be for a scene isn't known beforehand.
+- *In scenes the number wasn't set on*, asked for 2 codes: at the line that one place in a thousand passes, `mathematics_in_space` was off by 2.0 and .8 where 1.4 and 1.5 were stated, `expr_surface` by 1.0 (1.0), `moving` by 2.4 (2.3). Their references state .5 themselves. A place is 64 pixels, so single ones lie to both sides of what is stated: up to 1.4 times it at that line.
+- *Lone bright dots:* light that one path in many thousands finds stands as a dot of one pixel. A pixel whose light fewer than four of its samples brought is shown no brighter than the brightest beside it that isn't one (`traced_show.slang`); the sum keeps it. In `moving` the worst place went from 7.4 to 2.7 codes. It leaves out that light until more samples find it.
 - *Where samples go:* to the places that are furthest off, each as many as bring it down to one level, the same for all, and as low as a node's samples reach (found exactly, by counting places). No place gets more at once than it had, and none less than a quarter of what a place beside it needs, which may have met what it has not yet. So a picture on its way is equally good everywhere.
 - *When it ends:* when no place but one in a thousand is off by more than was asked for. The picture is the sum after the first that is so: two are always on their way, or the card would wait. The bytes hang on the sums alone, wherever a frame was stopped and whatever came between.
 - *2 codes where nothing is said.* By eye, in a crop of `gearbox` at its own size, grain is barely found at 2.3 and plain at 5. A picture of a 2-code grain costs four times one of 4.
@@ -75,7 +77,9 @@ Copies that have a colour, a finish or a glow of their own are met with it, by t
 3. The shutter, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; a moving label over them without blur alone (see what is refused); the pictures go to the owner through Palladion-advisor.
 4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
 
-**Times on an L4** (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):
+**Times of the form that states its error:** not measured alone yet. Beside others' work on an L4 (2,025 MHz, 65 to 67 W), 1920x1080, one still: `gearbox` 2.2 s for 4 codes and 7.5 s for 2 (162 and 550 samples a pixel in the mean), `diorama` 1.7 s and 5.1 s (251 and 785), `classroom` 25 s and 114 s (3,001 and 13,163). A first picture on a machine whose shader cache is empty waits about 45 s more for the kernels.
+
+**Times on an L4 of the form before it**, every pixel with as many samples (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):
 
 | Sums a part | classroom | gearbox | diorama |
 |---|---|---|---|
