@@ -19,7 +19,7 @@ def seen(pld_ir, scene) -> list:
     whole = Evaluated(pld_ir.exe, scene, pld_ir.tmp)
     out = [whole]
     for i, n in enumerate(whole.nodes):
-        if n["kind_type"] == "Footage":
+        if n["kind"]["type"] == "Footage" and "view" in n["kind"]["value"]:
             said = subprocess.run([pld_ir.exe, "evaluate", str(whole.package), "--view", str(i)], capture_output=True, text=True)
             assert said.returncode == 0, said.stderr
             one = copy.copy(whole)
