@@ -62,6 +62,7 @@ class FrameData {
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
+  std::uint32_t made_inputs() const { return inputs_; }  // the textures those are of
   std::uint32_t value_words() const { return value_words_; }
   const std::vector<Wear>& wears() const { return wears_; }    // of looks(); nothing for one that is drawn once
   const std::vector<Field>& fields() const { return fields_; }
@@ -78,6 +79,7 @@ class FrameData {
   std::vector<Call> calls_;
   std::vector<Look> looks_;
   std::vector<Made> made_;
+  std::uint32_t inputs_ = 0;
   std::uint32_t value_words_ = 0;
   bool painted_ = false, copied_ = false;
   std::vector<Wear> wears_;

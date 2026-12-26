@@ -36,6 +36,7 @@
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/layers.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -91,6 +92,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   rows::register_kind(r);
   shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
+  view3d::register_lines_kind(r), view3d::register_lines(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_bodies(r);

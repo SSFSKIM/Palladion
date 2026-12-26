@@ -130,7 +130,7 @@ _PART = {"roughness": ("metal_rough", 1, 1), "metalness": ("metal_rough", 2, 2),
 
 
 def _map(node, kind: str):
-    return next((m for m in node.maps if m.kind == kind), None)
+    return next((m for m in getattr(node, "maps", ()) if m.kind == kind), None)  # a line has none
 
 
 def worn(node, kind: str):
@@ -275,7 +275,7 @@ def uncover(node, who: str, start, end) -> None:
 
 def wear(handle, image: ImagePaint) -> None:
     """`handle.set_color(image)`, where `handle` is one surface."""
-    handle.node.base_color, handle.node.color_by = (1.0, 1.0, 1.0), None
+    handle.node.base_color, handle.node.color_by, handle.node.color_scale = (1.0, 1.0, 1.0), None, None
     handle._style.pop("material_color", None)
     lay(handle.node, type(handle).__name__, image, "color", closes=getattr(handle, "_closes", (False, False)))
     tidy(handle.node)

@@ -22,7 +22,7 @@ namespace {
 
 constexpr std::string_view kExact[] = {"sqrt",      "fabs",  "floor", "floorf", "ceil",     "nearbyint", "fmod",
                                        "fma",       "nextafter", "nextafterf", "frexp", "ldexp", "copysign",  "lround", "sqrtf", "round"};
-constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "tan", "asin",  "acos",
+constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "__sincosf_stret", "tan", "asin",  "acos",
                                          "atan", "atan2", "sinh",          "cosh", "tanh", "exp",
                                          "exp2", "expm1", "log", "log1p",  "pow",           "hypot",
                                          "cbrt", "sinf", "cosf", "__sincosf_stret", "expf", "powf"};

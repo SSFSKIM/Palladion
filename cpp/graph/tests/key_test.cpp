@@ -38,7 +38,15 @@ void register_surface_kind(Registry& r) {
   ParamDecl surfaces;
   surfaces.name = "surfaces";
   surfaces.type = ParamType::Hash;
-  surface.params = {surfaces};
+  ParamDecl textured;
+  textured.name = "textured";
+  textured.type = ParamType::Bool;
+  textured.shape = true;
+  surface.params = {surfaces, textured};
+  PortDecl fields;
+  fields.name = "fields";
+  fields.list = true;
+  surface.inputs = {fields};
   surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   surface.reuse = Reuse::Shared;
   std::string error;

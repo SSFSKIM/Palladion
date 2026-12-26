@@ -346,7 +346,18 @@ class Gatherer {
     return std::make_shared<const Pressed>(Pressed{held, paint.place, paint.wrap_u, paint.wrap_v, map.uv_set});
   }
 
-  V3 palette(const NodePrep::ColorByPrep& by, double value) const {
+  /// What a ColorScale's colours on a surface follow at the moment: its range, and what is there where it has none.
+  static std::vector<double> scale_now(const NodePrep& p, const EvaluatedNode& n) {
+    if (!p.color_by || !p.color_by->scale || !n.paints || n.paints->shader.empty()) return {};
+    const auto& range = n.paints->shader[0];
+    return {range[0], range[1], n[P::BaseColor][0], n[P::BaseColor][1], n[P::BaseColor][2]};
+  }
+
+  V3 palette(const NodePrep::ColorByPrep& by, double value, const std::vector<double>& scale) const {
+    if (by.scale && scale.size() == 5) {
+      const auto c = by.scale->colour(value, scale[0], scale[1]);
+      return c[3] > 0 ? V3{float(decoded(float(c[0]))), float(decoded(float(c[1]))), float(decoded(float(c[2])))} : V3{float(scale[2]), float(scale[3]), float(scale[4])};
+    }
     const auto& s = by.stops;
     if (s.empty()) return {1, 1, 1};
     const double at = by.high > by.low ? std::clamp((value - by.low) / double(by.high - by.low), 0., 1.) : value > by.high ? 1 : 0;
@@ -358,9 +369,10 @@ class Gatherer {
     return mix(light(s[k - 1].second), light(s[k].second), float((at - double(s[k - 1].first)) / double(s[k].first - s[k - 1].first)));
   }
 
-  Shape* mesh(std::uint32_t i, const NodePrep& p) {
+  Shape* mesh(std::uint32_t i, const NodePrep& p, const EvaluatedNode& n) {
     const auto key = std::pair{p.geometry.resource, p.color_by ? i : ~0u};
-    if (const auto it = meshes_.find(key); it != meshes_.end()) return it->second;
+    const auto scale = scale_now(p, n);
+    if (const auto it = meshes_.find(key); it != meshes_.end() && it->second.first == scale) return it->second.second;
     auto shape = std::make_unique<Shape>();
     const S::MeshData& m = *p.mesh;
     if (const auto* v = m.positions())
@@ -368,31 +380,34 @@ class Gatherer {
     if (const auto* t = m.indices())
       for (std::uint32_t k = 0; k + 2 < t->size(); k += 3)
         if (std::max({(*t)[k], (*t)[k + 1], (*t)[k + 2]}) < shape->points.size()) shape->triangles.push_back({(*t)[k], (*t)[k + 1], (*t)[k + 2]});
-    const std::size_t n = shape->points.size();
-    if (const auto* c = m.colors(); c && n && c->size() >= 3 * n) {
-      const std::uint32_t wide = c->size() >= 4 * n ? 4 : 3;
-      for (std::uint32_t k = 0; k < n; ++k) shape->colors.push_back({(*c)[k * wide], (*c)[k * wide + 1], (*c)[k * wide + 2]});
+    const std::size_t corners = shape->points.size();
+    if (const auto* c = m.colors(); c && corners && c->size() >= 3 * corners) {
+      const std::uint32_t wide = c->size() >= 4 * corners ? 4 : 3;
+      for (std::uint32_t k = 0; k < corners; ++k) shape->colors.push_back({(*c)[k * wide], (*c)[k * wide + 1], (*c)[k * wide + 2]});
     }
     if (p.color_by) {
       shape->colors.clear();
       const std::size_t of = std::size_t(p.color_by->value);
-      for (std::uint32_t k = 0; k < n; ++k)
-        shape->colors.push_back(palette(*p.color_by, of < 3 ? double(shape->points[k][int(of)]) : m.values() && k < m.values()->size() ? (*m.values())[k] : 0));
+      for (std::uint32_t k = 0; k < corners; ++k)
+        shape->colors.push_back(palette(*p.color_by, of < 3 ? double(shape->points[k][int(of)]) : m.values() && k < m.values()->size() ? (*m.values())[k] : 0, scale));
     }
     if (!p.maps.empty()) {
       const std::array sets{m.uvs(), m.uvs2()};
       for (std::size_t s = 0; s < 2; ++s)
-        if (sets[s] && sets[s]->size() == 2 * n)
-          for (std::uint32_t k = 0; k < n; ++k) shape->uvs[s].push_back({float((*sets[s])[2 * k]), float((*sets[s])[2 * k + 1])});
+        if (sets[s] && sets[s]->size() == 2 * corners)
+          for (std::uint32_t k = 0; k < corners; ++k) shape->uvs[s].push_back({float((*sets[s])[2 * k]), float((*sets[s])[2 * k + 1])});
     }
     fresh_.push_back(shape.get());
     shapes_.push_back(std::move(shape));
-    return meshes_[key] = shapes_.back().get();
+    meshes_[key] = {scale, shapes_.back().get()};
+    return shapes_.back().get();
   }
 
   Shape* formula(std::uint32_t i, const NodePrep& p, const EvaluatedScene& now) {
     std::vector<double> inputs = evaluator_.surface_inputs(i, now);
     if (p.color_by && p.color_by->formula) inputs.push_back(FrameGrid::seconds(now.time));
+    const auto scale = scale_now(p, now.nodes[i]);
+    inputs.insert(inputs.end(), scale.begin(), scale.end());
     auto& [before, shape] = formulas_[i];
     if (shape && before == inputs) return shape;
     before = std::move(inputs);
@@ -415,7 +430,7 @@ class Gatherer {
           const std::size_t of = std::size_t(p.color_by->value);
           double number = of < 3 ? at[of] : 0;
           if (p.color_by->formula) p.color_by->formula->evaluate(point, std::span<double>(&number, 1));
-          made->colors[j] = palette(*p.color_by, number);
+          made->colors[j] = palette(*p.color_by, number, scale);
         }
         if (!p.maps.empty()) made->uvs[0][j] = {float(s), float(t)};
       }
@@ -478,7 +493,7 @@ class Gatherer {
       const NodePrep& p = e_.nodes[i];
       const EvaluatedNode& n = now.nodes[i];
       if (!n.visible || !opacity_shows(n.opacity)) continue;
-      Shape* shape = p.surface ? formula(i, p, now) : p.mesh ? mesh(i, p) : nullptr;
+      Shape* shape = p.surface ? formula(i, p, now) : p.mesh ? mesh(i, p, n) : nullptr;
       if (!shape) continue;
       out.looks.push_back(look(i, p, n));
       const std::uint32_t l = std::uint32_t(out.looks.size() - 1);
@@ -559,7 +574,7 @@ class Gatherer {
   std::vector<float> strong_;  // by node: the most that it shone so far
   std::vector<std::unique_ptr<Shape>> shapes_;  // all of them stay: an instant's bodies name them
   std::vector<Shape*> fresh_;
-  std::map<std::pair<ir::Hash, std::uint32_t>, Shape*> meshes_;
+  std::map<std::pair<ir::Hash, std::uint32_t>, std::pair<std::vector<double>, Shape*>> meshes_;  // with what a scale on it follows (scale_now)
   std::map<std::uint32_t, std::pair<std::vector<double>, Shape*>> formulas_;
   std::map<std::pair<ir::Hash, bool>, std::shared_ptr<const Picture>> pictures_;
   std::map<std::uint32_t, std::vector<std::shared_ptr<const Pressed>>> pressed_;

@@ -1003,8 +1003,8 @@ TEST(CurveTrim, AReadOfARefusedTrimSeesTheWarpsSegmentsTrimmed) {
   EXPECT_EQ(sc.nodes[r.reader].properties[std::size_t(P::Translation)][1], max_y);
 }
 
-TEST(CurveTrim, AMorphOfACurveWhosePartialTrimIsUnderAWarpIsRefusedByName) {
-  // The morph's bake takes its source at the morph's instant, under the held warp: its own report.
+TEST(CurveTrim, AnOutlineFromACurveWhosePartialTrimIsUnderAWarpIsRefusedByName) {
+  // The bake takes the curve at the change's start, under the held warp: its own report.
   Package s;
   const auto iv = s.frames(5), later = s.frames(10);
   s.t().root = s.seq({iv, later, s.frames(2)});
@@ -1013,15 +1013,7 @@ TEST(CurveTrim, AMorphOfACurveWhosePartialTrimIsUnderAWarpIsRefusedByName) {
   s.base(plot, P::TrimEnd, constant({0.5}));
   warp(s, plot, iv, s.b.param(1) + s.b.param(0) * 0.5 * s.b.param(2), s.b.param(2));
   const auto square = s.path(0, unit_square());
-  S::MorphT m;
-  m.source = plot;
-  m.target = square;
-  m.interval = later;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  s.add(std::move(k), 0, "Morph");
+  s.mixture(0, plot, square, later);
   ir::Diagnostics d;
   EXPECT_FALSE(ir::build_package(s.wire(), d));
   EXPECT_NE(messages(d).find("PLOT_TRIM_UNDER_WARP"), std::string::npos) << messages(d);
