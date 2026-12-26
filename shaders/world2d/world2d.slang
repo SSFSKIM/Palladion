@@ -173,10 +173,10 @@ struct Laid {
         even = false, mean = 0.0f;
     }
     // One read of a layer, for `many` parts from `from` on. The factors of one that multiplies are a colour for all parts and
-    // a grey for each.
-    [mutating] void layPart(float4 v, bool multiplies, uint from, uint many, inout float3 factors) {
-        const float3 factor = min(v.xyz + (1.0f - v.w), 1.0f);  // one that brightens does it where nothing moves otherwise
-        const float lets = multiplies ? (1.0f / 3.0f) * (factor.x + factor.y + factor.z) : 1.0f - v.w;
+    // a grey for each. `most`: what the layer multiplies by at most; the parts are held as shares of it.
+    [mutating] void layPart(float4 v, bool multiplies, uint from, uint many, float most, inout float3 factors) {
+        const float3 factor = v.xyz + (1.0f - v.w);
+        const float lets = multiplies ? min((1.0f / 3.0f) * (factor.x + factor.y + factor.z) / most, 1.0f) : 1.0f - v.w;
         float before = 0.0f, after = 0.0f;  // in 65535ths
         for (uint i = from & ~1u; i < from + many; i += 2u) {
             const uint word = sPart[128u * i + lane];
@@ -191,8 +191,8 @@ struct Laid {
         else light += (1.0f / float(kParts)) * before * left * v.xyz;
         mean += (1.0f / float(kParts)) * after;
     }
-    [mutating] void close(bool multiplies, float3 factors) {
-        if (multiplies) left *= factors * (3.0f / max(factors.x + factors.y + factors.z, 1e-9f));
+    [mutating] void close(bool multiplies, float most, float3 factors) {
+        if (multiplies) left *= most * factors * (3.0f / max(factors.x + factors.y + factors.z, 1e-9f));
     }
 };
 
@@ -262,7 +262,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
             const bool fine = (of.is & SEEN_FINE) != 0u, apart = fine && several;  // the same in the tile
-            const float grain = asfloat(L[WORLD_SHARE / 4].y);
+            const float grain = asfloat(L[WORLD_SHARE / 4].y), most = multiplies ? max(asfloat(L[WORLD_FLAGS / 4].w) * decode1(asfloat(L[WORLD_MOST / 4].w)), 1.0f) : 1.0f;
             if (!SHARES || !of.shares()) {
                 if (open) {
                     // Alone, along its own way: a picture itself in a few reads, and the lens's copies by the card's filter.
@@ -286,10 +286,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
                                 v += (1.0f / float(reads)) * togetherAlong(top, mask, 0.5f * (from + to), to - from);
                                 from = to;
                             }
-                        if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, factors);
+                        if (apart) s.layPart(v, multiplies, i * kParts / parts, kParts / parts, most, factors);
                         else mean += v * (1.0f / float(parts));
                     }
-                    if (apart) s.close(multiplies, factors);
+                    if (apart) s.close(multiplies, most, factors);
                     else s.lay(mean, multiplies);
                 }
             } else {
@@ -326,10 +326,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let SHARES :
                             v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
                             before = after;
                         }
-                        s.layPart(v, multiplies, (n * each + i) * kParts / parts, kParts / parts, factors);
+                        s.layPart(v, multiplies, (n * each + i) * kParts / parts, kParts / parts, most, factors);
                     }
                 }
-                if (opened) s.close(multiplies, factors);
+                if (opened) s.close(multiplies, most, factors);
                 else if (open) s.lay(mean, multiplies);
             }
         }
