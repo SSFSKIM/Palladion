@@ -282,11 +282,11 @@ class NamedOrder:
         return id(n) in (self.here if here is None else here)
 
     def _followed(self, n: Node, seen=()) -> list:
-        """The nodes that have taken the place of `n`, one after another, by now."""
-        then = self.meanwhile[id(n)][1] if id(n) in self.meanwhile and not self._there(n) else self.now.get(id(n))
-        if then is None or any(n is x for x in seen):
+        if id(n) in self.meanwhile and not self._there(n):
+            return self.meanwhile[id(n)][1]
+        if id(n) not in self.now or any(n is x for x in seen):
             return [n]
-        return [x for m in then for x in self._followed(m, (*seen, n))]
+        return [x for m in self.now[id(n)] for x in self._followed(m, (*seen, n))]
 
     def _host(self, o: _Ordered) -> Node:
         return self._end([x for x in o.its if self._there(x)] or o.its, o)
