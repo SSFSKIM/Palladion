@@ -449,17 +449,30 @@ class Scene:
         if self._default_lamps is not None:
             return self._default_lamps
         order = lighting.preorder(self.root) if order is None else list(order)
-        camera = None if self.default_camera is None else self.default_camera(order)
+        (_, own), *rooms = lighting.rooms(order)
+        camera = None if self.default_camera is None else self.default_camera(own)
         if camera is not None:
-            order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+            own = [*own, (camera, 0)]
+        lamps = lighting.default_lamps(own, self.fill_light) if self.default_lights else []
+        for space, nodes in rooms if self.default_lights else ():
+            for lamp in lighting.default_lamps(nodes, self.fill_light):
+                lamp._stands_on = space  # a node of its own, `_emit` puts it there
+                lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
         if self._fills is not None:
             return self._fills.get(id(lamp))
-        return lighting.surfaces(lighting.preorder(self.root)) if lamp.automatic else None
+        return self._surfaces_about([lamp]).get(id(lamp)) if lamp.automatic else None
+
+    def _surfaces_about(self, fills: list, order=None) -> dict:
+        """By fill, what it reads of the surfaces that stand where it does."""
+        if not fills:
+            return {}
+        rooms = {id(n): nodes for n, nodes in lighting.rooms(lighting.preorder(self.root) if order is None else order)}
+        reads = {k: lighting.surfaces(rooms[k]) for k in {id(_stands_in(f)) for f in fills}}
+        return {id(f): reads[id(_stands_in(f))] for f in fills}
 
     def settle_light(self) -> None:
         """Decides both on the tree as it stands: called before a compile of one frame takes the rest out of it, the
@@ -467,8 +480,7 @@ class Scene:
         order = lighting.preorder(self.root)
         self._default_lamps = self._lamps_to_write(order)
         fills = [n for n in (*(n for n, _ in order), *self._default_lamps) if isinstance(n, N.Light) and n.automatic]
-        reads = lighting.surfaces(order) if fills else None
-        self._fills = {id(n): reads for n in fills}
+        self._fills = self._surfaces_about(fills, order)
 
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
@@ -871,6 +883,11 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+def _stands_in(lamp: N.Light) -> N.Node | None:
+    """The Space that a lamp stands in, one that the scene adds too, or None for the scene itself."""
+    return vars(lamp).get("_stands_on") or lighting.room_of(lamp)
+
+
 def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
     """Serialize one projected layout tree for measurement, not publication.
 
@@ -925,10 +942,16 @@ class _Emitter:
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
-    @property
-    def sky(self) -> N.Light | None:
-        """The light whose picture stands behind the scene."""
-        return next((n for n in self.nodes if isinstance(n, N.Light) and n.picture is not None and not n.unseen), None)
+    def sky(self, n: N.Node) -> N.Light | None:
+        """The light whose picture stands behind `n`."""
+        skies = [x for x in self.nodes if isinstance(x, N.Light) and x.picture is not None and not x.unseen]
+        return next((x for x in skies if lighting.room_of(x) is lighting.room_of(n)), None) if skies else None
+
+    def _own_camera(self) -> N.Camera | None:
+        """The scene's camera, where the package must name it: one that stands in a Space comes before it."""
+        cameras = [x for x in self.nodes if isinstance(x, N.Camera)]
+        own = next((x for x in cameras if lighting.room_of(x) is None), None)
+        return own if own is not None and own is not cameras[0] else None
 
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
@@ -1368,7 +1391,15 @@ class _Emitter:
         if isinstance(n, N.GradientStop):
             fb.GradientStopStart(b)
             return fb.NodeKind.GradientStop, fb.GradientStopEnd(b)
+        space = None
+        if isinstance(n, N.Group) and n.space is not None:
+            fb.SpaceStart(b)
+            if n.space.background is not None:
+                fb.SpaceAddBackground(b, fb.CreateVec3(b, *map(float, n.space.background)))
+            space = fb.SpaceEnd(b)
         fb.GroupStart(b)
+        if space is not None:
+            fb.GroupAddSpace(b, space)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
     def things(self, n: N.Light, what: str, *lists) -> int:
@@ -1622,8 +1653,8 @@ class _Emitter:
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
-            sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
-            stated = n.over(self.s.background, sky)
+            sky, space = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky(n), lighting.room_of(n)
+            stated = n.over(self.s.background if space is None or space.space.background is None else space.space.background, sky)
             domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit and sky is None else domain
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
@@ -1874,7 +1905,8 @@ class _Emitter:
             stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
-            order.append((lamp, 0))
+            space = vars(lamp).get("_stands_on")
+            order.append((lamp, 0 if space is None else self.node_index[id(space)]))
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
@@ -2079,8 +2111,8 @@ class _Emitter:
             fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
-        if s.camera is not None:
-            fb.CompositionAddCamera(b, self.node_index[id(s.camera)])
+        if (camera := s.camera or self._own_camera()) is not None:
+            fb.CompositionAddCamera(b, self.node_index[id(camera)])
         if s.look not in (None, "film"):  # which a wire that states none reads as
             fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)

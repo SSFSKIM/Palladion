@@ -691,7 +691,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     return up < std::int32_t(i) ? up : -1;
   };
   std::vector<char> card(count, 0);
-  std::optional<std::uint32_t> solid;  // the first node with 3D content
+  const std::vector<std::uint32_t> space = spaces_of(*comp);
+  std::map<std::uint32_t, std::uint32_t> solid;  // by Space, or the scene itself: its first node with 3D content
   std::set<std::uint32_t> warped;
   if (const auto* tracks = comp->tracks())
     for (const schema::Track* tr : *tracks)
@@ -704,7 +705,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = parent(i);
     card[i] = n.embedding() == schema::Embedding::Inherit ? up >= 0 && card[std::size_t(up)]
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
-    if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
+    if (kind(i) == K::Surface || (card[i] && draws(i))) solid.emplace(space[i], i);
   }
   // Per node: a node with 3D content at or below it, or -1; its clip and its mask; whether it shows as one with its
   // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
@@ -796,7 +797,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   }
   const std::vector<Ordered> ordered = ordered_nodes(*comp);
   // One that may stand beside another is inside no more than that one's place is, and what lies in it by itself or it.
-  for (bool again = solid && !ordered.empty(); again;) {
+  for (bool again = !solid.empty() && !ordered.empty(); again;) {
     again = false;
     for (const Ordered& o : ordered)
       for (const Ordered::Entry& e : o.by)
@@ -1077,9 +1078,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     else if (solid_in[i] >= 0)
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
              what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
-    else if (solid && n.blend() != schema::BlendMode::Plus && !inside[i])
+    else if (solid.contains(space[i]) && n.blend() != schema::BlendMode::Plus && !inside[i])
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
-             what + "in a scene with 3D content, " + name(*solid) +
+             what + "in a scene with 3D content, " + name(solid.at(space[i])) +
                  ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");
   }
   return ok;
@@ -1142,6 +1143,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   std::vector<std::int64_t> layer(count, -1), solid_in(count, -1), layer_in(count, -1), lines_in(count, -1);
   std::vector<char> clipped(count, 0);
   std::optional<std::uint32_t> solid, camera;
+  const std::vector<std::uint32_t> space = spaces_of(*comp);
   if (const std::int32_t c = scene_camera(*comp); c >= 0) camera = std::uint32_t(c);
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
@@ -1150,7 +1152,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (kind(i) == K::Surface || (card[i] && kind(i) != K::Group && shows_in_2d(kind(i)))) {
       solid_in[i] = i;
-      if (!solid) solid = i;
+      if (!solid && space[i] == kWorldFrame) solid = i;
     }
     if (const schema::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == schema::PathSource::LatticeLines) lines_in[i] = i;
     if (up >= 0 && (n.part() == schema::Part::Clip || n.part() == schema::Part::Mask)) clipped[std::size_t(up)] = 1;

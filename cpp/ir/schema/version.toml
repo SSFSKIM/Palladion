@@ -70,5 +70,6 @@
 #     SoundClip.from, duration, levels (SoundLevel) and with_picture.
 # 70: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
-version = 70
-fingerprint = "48c69d469de69c23088638926f0fe8514f4231734f65d277fd8a3a6299c1081d"
+# 71: a place beside the scene that only views show: Group.space (Space).
+version = 71
+fingerprint = "ea3a6d81463878d718d6fabdf47b4538fc8ec452b082ba607a3ead0f94e4b0a5"

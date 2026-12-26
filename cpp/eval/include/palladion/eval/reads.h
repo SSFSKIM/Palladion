@@ -339,11 +339,26 @@ inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t
 inline bool lie_apart(const schema::Composition& comp, std::uint32_t a, std::uint32_t b) {
   return layer_holding(comp, a) != layer_holding(comp, b) || layout_space(comp, a) != layout_space(comp, b);
 }
-/// The Camera node a frame is seen by, the one that Composition.camera names or the first, or -1.
+/// By node, the Space that it lies in or is (package.fbs Space), 0xFFFFFFFF for the scene itself.
+inline std::vector<std::uint32_t> spaces_of(const schema::Composition& comp) {
+  std::vector<std::uint32_t> out(comp.nodes() ? comp.nodes()->size() : 0, 0xFFFFFFFFu);
+  for (std::uint32_t i = 0; i < out.size(); ++i) {
+    const std::int32_t up = comp.nodes()->Get(i)->parent();
+    if (up >= 0 && std::uint32_t(up) < i) out[i] = out[std::size_t(up)];
+    if (const schema::Group* g = comp.nodes()->Get(i)->kind_as_Group(); g && g->space() && out[i] == 0xFFFFFFFFu) out[i] = i;
+  }
+  return out;
+}
+/// The Camera node a frame is seen by, the one that Composition.camera names or the first that stands in no Space, or -1.
 inline std::int32_t scene_camera(const schema::Composition& comp) {
   if (comp.camera() != 0xFFFFFFFFu) return comp.nodes() && comp.camera() < comp.nodes()->size() ? std::int32_t(comp.camera()) : -1;
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
-    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) return std::int32_t(i);
+    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) {
+      std::int32_t m = std::int32_t(i);
+      for (; m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+        if (const schema::Group* g = comp.nodes()->Get(std::uint32_t(m))->kind_as_Group(); g && g->space()) break;
+      if (m < 0) return std::int32_t(i);
+    }
   return -1;
 }
 /// What something is seen by: a Camera and the group whose transform is its in the frame, 0xFFFFFFFF where there is none, and

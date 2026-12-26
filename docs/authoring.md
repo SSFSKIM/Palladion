@@ -651,6 +651,16 @@ P.run(scene)
 - **Another moment:** `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `trim`, `speed`, `loop`, `delay` and `time` are as for [a video](#your-own-video). `view.animate.set(speed=0)` holds the picture that it has then.
 - In an HDR video (`--output-transform PQ`) a view goes up to white and no further, as a picture on an ordinary screen does, and the render says which views that may show on.
 - `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
+- **A set beside the scene:** what stands on a `P.Stage` is in no picture but its views', with its own light, sky and background. It is for the inside of a thing, a second case, the same machine by night:
+
+  ```python
+  cell = P.Stage(membrane, pores, background="#101a24")
+  inside = P.View(cell, width=5).to_corner(P.UR)
+  scene.add(leaf, inside, P.Line(leaf, inside))
+  scene.play(pores.animate.shift(P.UP), cell.camera.animate.orbit(40 * P.DEGREES))
+  ```
+
+  Its things are played as any are, and `cell.add(x)` puts another there. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
 ### A generated shot
@@ -1128,7 +1138,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
-| magnify a part, show a second camera's picture, compare two moments | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`: [above](#a-picture-in-the-picture) |
+| magnify a part, show a second camera's picture, compare two moments, look inside a thing | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`, `P.View(P.Stage(...))`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

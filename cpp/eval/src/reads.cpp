@@ -255,8 +255,13 @@ Eye asked_of(const S::Composition& comp, std::uint32_t through) {
   const S::View* v = f ? f->view() : nullptr;
   if (!v) return out;
   const bool own = v->camera() != kNone && v->camera() != out.camera;
+  // A Space has no camera's group: its views see it where it stands, or by their own frame.
+  const std::uint32_t group = out.group;
+  if (const S::Things* sees = v->sees(); sees && sees->only() && sees->only()->size())
+    for (std::int32_t m = std::int32_t(sees->only()->Get(0)); m >= 0 && std::uint32_t(m) < comp.nodes()->size(); m = comp.nodes()->Get(std::uint32_t(m))->parent())
+      if (const S::Group* g = comp.nodes()->Get(std::uint32_t(m))->kind_as_Group(); g && g->space()) out.group = kNone;
   // In the scene of a view whose frame this one shares, that frame's own numbers are the view group's (view_scene.h).
-  if (v->frame() != kNone) out.group = comp.laid_for() && v->frame() == out.group ? comp.view_group() : v->frame();
+  if (v->frame() != kNone) out.group = comp.laid_for() && v->frame() == group ? comp.view_group() : v->frame();
   else if (own) out.group = kNone;
   if (own) out.camera = v->camera();
   if (v->size()) out.height = v->size()->y();

@@ -1842,10 +1842,74 @@ class Group(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
+    # Group
+    def Space(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Space()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def GroupStart(builder):
-    builder.StartObject(0)
+    builder.StartObject(1)
+
+def GroupAddSpace(builder, space):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(space), 0)
 
 def GroupEnd(builder):
+    return builder.EndObject()
+
+
+
+# A place beside the scene: what the group holds is worked out as all else is, and is not in the scene's own picture, nor
+# does a lamp, a sky or a solid of it reach there. Views show it (View.sees): in the picture of one that does, there is the
+# group and nothing outside it.
+#
+# Its group states Visible as a constant 0 and nothing else, no transform, no blend and no time of its own, so what it
+# holds stands where the scene's coordinates have it. It is a child of the root or a root, and holds no Space, no layer in
+# the world and no Camera that the scene is seen by. Refused by name (SPACE_INVALID).
+class Space(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Space()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSpace(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SpaceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Space
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # What lies behind it, as Composition.background; absent: the scene's.
+    # Space
+    def Background(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def SpaceStart(builder):
+    builder.StartObject(1)
+
+def SpaceAddBackground(builder, background):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(background), 0)
+
+def SpaceEnd(builder):
     return builder.EndObject()
 
 
@@ -8566,6 +8630,9 @@ def FootageEnd(builder):
 # What it leaves out gives it no light, no shadow and no reflection either: whatever shows it, also through other views;
 # what is not in `sees`; and what is not in `sees.only` of these: what is fixed to the scene's frame, so not under the
 # view group where there is one, and with a camera of its own every flat drawing, which was laid out for the scene's.
+#
+# What is in a Space is seen where `sees.only` names it, its Space or something in it, and then nothing outside that Space
+# is. `frame` is then where all of it stands in the frame, in place of the view group, and lies beside its Space.
 #
 # Refused by name so far (VIEW_UNSUPPORTED): `shot`, `light` and `given`.
 class View(object):

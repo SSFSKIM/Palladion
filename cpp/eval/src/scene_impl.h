@@ -507,6 +507,7 @@ struct NodePrep : SourcePrep {
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
+  bool beside = false;  // in a Space (package.fbs), so in no picture of this scene: a view that sees it has it as a plain Group
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <numbers>
 #include <numeric>
 #include <string>
@@ -99,7 +100,11 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;  // the first of each
+  struct First {
+    std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;
+  };
+  std::map<std::uint32_t, First> firsts;  // of each, by the Space it stands in or the scene itself
+  const std::vector<std::uint32_t> space = pkg.composition() ? spaces_of(*pkg.composition()) : std::vector<std::uint32_t>{};
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -132,6 +137,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!l) return;
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
+    auto& [environment, sky, fill, pictured] = firsts[space[i]];
     if (kind == K::Directional) {
       if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong(kLight, "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {

@@ -1075,6 +1075,16 @@ class Node:
 
 class Group(Node):
     KIND = fb.NodeKind.Group
+    # Of a place beside the scene, which only views show (package.fbs Space): `Space`. None for any other group.
+    space = None
+
+
+class Space:
+    """What makes a group a place beside the scene. `background`: what lies behind it, sRGB, or None for the scene's.
+    `camera`: the node that it is first seen by, where there is one: the default lamps stand by it."""
+
+    def __init__(self, background=None, camera=None):
+        self.background, self.camera = background, camera
 
 
 class _Shape(Node):

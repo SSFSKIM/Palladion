@@ -47,8 +47,9 @@ struct Tree {
   std::vector<S::Embedding> embedding;
   std::vector<char> in_group;  // under the view group
   std::vector<char> stands;    // in a layer that may stand in the world
+  std::vector<std::uint32_t> space;  // the Space it lies in or is
 
-  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count) {
+  explicit Tree(const S::Composition& c) : comp(c), count(c.nodes() ? c.nodes()->size() : 0), children(count), embedding(count), in_group(count), stands(count), space(spaces_of(c)) {
     for (std::uint32_t i = 0; i < count; ++i) {
       const S::Node& n = node(i);
       const std::int32_t up = n.parent();
@@ -60,6 +61,11 @@ struct Tree {
     }
   }
   const S::Node& node(std::uint32_t i) const { return *comp.nodes()->Get(i); }
+  /// The Space that a view sees, or none; of a view that passes check_views, one that names anything of it.
+  std::uint32_t space_of(const S::View& v) const {
+    const S::Things* sees = v.sees();
+    return sees && sees->only() && sees->only()->size() ? space[sees->only()->Get(0)] : kNone;
+  }
   /// `to`, for `i` and all below it.
   void under(std::uint32_t i, std::vector<char>& in, char to) const {
     std::vector<std::uint32_t> stack{i};
@@ -106,11 +112,14 @@ std::vector<char> seen_by_view(const Tree& t, const S::View& v) {
   const bool named = sees && sees->only();
   std::vector<char> out(t.count, named ? 0 : 1);
   if (named)
-    for (const std::uint32_t i : *sees->only()) t.under(i, out, 1);
+    for (const std::uint32_t i : *sees->only()) {
+      t.under(i, out, 1);
+      for (std::uint32_t k = i; t.space[i] == kNone && k < t.count; ++k) out[k] = out[k] && t.space[k] == kNone;  // the root holds them, and none is seen unnamed
+    }
   if (!named) {
     const bool own = v.camera() != kNone && v.camera() != eye_of(t.comp).camera, grouped = t.comp.view_group() != kNone;
     for (std::uint32_t i = 0; i < t.count; ++i)
-      if (flat(t.node(i).kind_type()) && t.embedding[i] == S::Embedding::Screen && !t.stands[i] && (own || (grouped && !t.in_group[i]))) out[i] = 0;
+      if (t.space[i] != kNone || (flat(t.node(i).kind_type()) && t.embedding[i] == S::Embedding::Screen && !t.stands[i] && (own || (grouped && !t.in_group[i])))) out[i] = 0;
   }
   if (sees && sees->but())
     for (const std::uint32_t i : *sees->but()) t.under(i, out, 0);
@@ -176,7 +185,9 @@ class Hiding {
   void node(std::uint32_t i) {
     const S::Node& n = t_.node(i);
     if (n.part() != S::Part::Content || is_definition(n.kind_type()) || !all_[i]) return;
-    if (!any_[i] && !held_[i]) return still(i, {P::Visible});
+    if (const S::Group* g = n.kind_as_Group(); g && g->space()) {  // hidden as it is, but for the one that is seen
+      if (!any_[i]) return;
+    } else if (!any_[i] && !held_[i]) return still(i, {P::Visible});
     if (draws(n) && !seen_[i]) {
       if (flat(n.kind_type())) {
         still(i, {P::FillOpacity, P::StrokeOpacity});
@@ -246,6 +257,46 @@ void trade(S::CompositionT& to, std::uint32_t a, std::uint32_t b) {
     if (r->channel == S::ReadChannel::Property && of_frame(r->property)) r->node = other(r->node);
 }
 
+/// The Spaces (package.fbs Space): each a group of its own at the root, hidden and nothing else.
+bool check_spaces(const Tree& t, ir::Diagnostics& d) {
+  bool ok = true;
+  const auto fail = [&](std::uint32_t i, const std::string& why) {
+    const S::Node& n = t.node(i);
+    ir::Diagnostic& x = d.add(ir::code("SPACE_INVALID"), "node " + std::to_string(i) + " (" + S::EnumNameNodeKind(n.kind_type()) + "): " + why);
+    x.node_id = n.id();
+    if (const S::Provenance* from = n.provenance()) {
+      if (from->file()) x.file = from->file()->str();
+      x.line = from->line();
+    }
+    ok = false;
+  };
+  std::vector<char> tracked(t.count, 0);
+  if (const auto* tracks = t.comp.tracks())
+    for (const S::Track* x : *tracks)
+      if (x->node() < t.count) tracked[x->node()] = 1;
+  for (std::uint32_t i = 0; i < t.count; ++i) {
+    if (t.space[i] == kNone) continue;
+    const S::Node& n = t.node(i);
+    if (n.world()) fail(i, "it lies in a Space and stands at a distance before the camera, which is told by the scene's own; give it its place in the Space");
+    if (n.kind_as_FrameFinish() || i == t.comp.view_group() || i == t.comp.camera()) fail(i, "it lies in a Space, and belongs to the scene's own picture");
+    const S::Group* g = n.kind_as_Group();
+    if (!g || !g->space()) continue;
+    if (t.space[i] != i) {
+      fail(i, "it is a Space in another, node " + std::to_string(t.space[i]));
+      continue;
+    }
+    if (n.parent() >= 0 && (t.node(std::uint32_t(n.parent())).parent() >= 0 || !t.node(std::uint32_t(n.parent())).kind_as_Group() || std::uint32_t(n.parent()) == t.comp.view_group()))
+      fail(i, "it is a Space under node " + std::to_string(n.parent()) + ", and stands at the root of the scene");
+    const auto* own = n.properties();
+    const S::Constant* zero = own && own->size() == 1 && own->Get(0)->id() == P::Visible ? own->Get(0)->value_as_Constant() : nullptr;
+    if (!zero || !zero->values() || zero->values()->size() != 1 || zero->values()->Get(0) != 0 || tracked[i])
+      fail(i, "it is a Space, which states that it is hidden (Visible, a constant 0) and nothing else");
+    if (n.layout_item() || n.avoid() || n.blend() != S::BlendMode::Normal || n.part() != S::Part::Content || n.isolate() || n.order_by() || n.shown_frame() || n.own_time())
+      fail(i, "it is a Space, which is hidden and has nothing of its own: no layout, blend, order or time");
+  }
+  return ok;
+}
+
 }  // namespace
 
 const S::View* view_of(const S::Composition& comp, std::uint32_t node) {
@@ -265,7 +316,8 @@ std::vector<std::uint32_t> views_shown(const S::Composition& comp, std::optional
     if (view_of(comp, i)) out.push_back(i);
   if (out.empty()) return out;
   const Tree t(comp);
-  const std::vector<char> seen = of ? seen_of(t, *of) : std::vector<char>(count, 1);
+  std::vector<char> seen = of ? seen_of(t, *of) : std::vector<char>(count, 1);
+  for (std::uint32_t i = 0; !of && i < count; ++i) seen[i] = t.space[i] == kNone;
   std::erase_if(out, [&](std::uint32_t v) {
     const std::vector<char> by = showing(t, v);
     for (std::uint32_t i = 0; i < count; ++i)
@@ -299,8 +351,9 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     for (const S::Read* r : *reads)
       if (r->channel() == S::ReadChannel::Seen && r->frame() != kNone && !view_of(*comp, r->frame()))
         d.add(ir::code("VIEW_INVALID"), "Composition.reads: where a thing is seen is read through node " + std::to_string(r->frame()) + ", which is no view"), ok = false;
-  if (!any || !ok) return ok;
   const Tree t(*comp);
+  ok = check_spaces(t, d) && ok;
+  if (!any || !ok) return ok;
   std::vector<char> image(count, 0);  // by definition: it shows a view
   for (at = 0; at < count; ++at) {
     if (const S::ImagePaint* i = t.node(at).kind_as_ImagePaint()) {
@@ -319,13 +372,28 @@ bool check_views(const S::ScenePackage& pkg, ir::Diagnostics& d) {
           if (list->Get(k) >= count) fail(ir::code("VIEW_INVALID"), "its view names node " + std::to_string(list->Get(k)) + ", which does not exist");
       }
     }
+    if (!ok) continue;
+    const std::uint32_t room = t.space_of(*v);
+    if (const S::Things* sees = v->sees(); sees && sees->only())
+      for (const std::uint32_t k : *sees->only())
+        if (t.space[k] != room) {
+          fail(ir::code("VIEW_INVALID"), "its view is to see node " + std::to_string(sees->only()->Get(0)) + " and node " + std::to_string(k) + ", which do not stand in one Space");
+          break;
+        }
     if (v->camera() != kNone && (v->camera() >= count || !t.node(v->camera()).kind_as_Camera())) fail(ir::code("VIEW_INVALID"), "its view's camera, node " + std::to_string(v->camera()) + ", is no Camera");
     if (const std::uint32_t f = v->frame(); f != kNone) {
-      const std::int32_t beside = comp->view_group() < count ? t.node(comp->view_group()).parent() : -1;
+      const std::uint32_t beside_it = room != kNone ? room : comp->view_group();
+      const std::int32_t beside = beside_it < count ? t.node(beside_it).parent() : -1;
       if (f >= count || f == comp->view_group() || !t.node(f).kind_as_Group() || (t.node(f).parent() >= 0 && t.node(f).parent() != beside) || !t.children[f].empty() || t.node(f).layout_item() || t.node(f).avoid() || t.node(f).world() ||
           t.node(f).order_by() || t.node(f).part() != S::Part::Content)
-        fail(ir::code("VIEW_INVALID"), "its view's frame, node " + std::to_string(f) + ", is not a group beside the scene's view group with nothing in it");
-      else if (comp->view_group() == kNone)
+        fail(ir::code("VIEW_INVALID"), "its view's frame, node " + std::to_string(f) + ", is not a group beside the scene's view group, or beside the Space that it sees, with nothing in it");
+      else if (room != kNone) {
+        for (std::uint32_t k = room; k < count; ++k)
+          if (t.space[k] == room && draws(t.node(k)) && (!flat(t.node(k).kind_type()) || t.embedding[k] != S::Embedding::Screen)) {
+            fail(ir::code("VIEW_UNSUPPORTED"), "its view has a frame of its own, which moves flat drawings, and sees node " + std::to_string(k) + " (" + S::EnumNameNodeKind(t.node(k).kind_type()) + ") in 3D; move the view's camera");
+            break;
+          }
+      } else if (comp->view_group() == kNone)
         fail(ir::code("VIEW_INVALID"), "its view has a frame of its own and the scene has no group that its drawings lie in as their camera moves (Composition.view_group), so there is nothing that it could show elsewhere");
       if (const auto* reads = comp->reads())
         for (const S::Read* r : *reads)
@@ -370,7 +438,7 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   const std::unique_ptr<S::ScenePackageT> made(pkg.UnPack());
   S::CompositionT& to = *made->composition;
 
-  const std::uint32_t camera = eye_of(comp).camera, group = comp.view_group();
+  const std::uint32_t camera = eye_of(comp).camera, room = t.space_of(v), group = room != kNone ? v.frame() != kNone ? room : kNone : comp.view_group();
   const bool own = v.camera() != kNone && v.camera() != camera;
   std::uint32_t frame = v.frame();
   if (!Hiding(t, seen, to, d).run()) return std::nullopt;
@@ -380,6 +448,17 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
     to.nodes.back()->kind.Set(S::GroupT{});
     to.nodes.back()->parent = to.nodes[group]->parent;
   }
+  if (room != kNone) {  // it is an ordinary group there, with its background, whatever is seen in it
+    to.nodes[room]->properties.clear();
+    auto& space = to.nodes[room]->kind.AsGroup()->space;
+    if (space->background) to.background = std::make_unique<S::Vec3>(*space->background), to.background_of = kNone;
+    space = nullptr;
+    to.view_group = group;
+    for (auto& r : to.reads)  // of what the frame moves: where the Space has it, which is where the scene has it
+      if (group != kNone && r->frame == kNone && r->node < t.count && t.space[r->node] == room &&
+          (r->channel == S::ReadChannel::World || r->channel == S::ReadChannel::AnchorBox || r->channel == S::ReadChannel::PointsBox))
+        r->frame = room;
+  }
   to.laid_for = std::make_unique<S::EyeT>();  // always: by it such a scene is known (check_finish)
   to.laid_for->camera = camera, to.laid_for->group = group, to.laid_for->height = comp.frame_size() ? comp.frame_size()->y() : 0;
   if (own) to.camera = v.camera();
@@ -387,6 +466,8 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   const auto [w, h] = view_size(comp, v);
   to.frame_size = std::make_unique<S::Vec2>(w, h);
   to.effects.clear();
+  for (std::uint32_t i = 0; i < t.count; ++i)  // a scene has one sky's picture: that which is seen
+    if (S::LightT* l = to.nodes[i]->kind.AsLight(); l && !seen[i]) l->picture = nullptr, l->caps.clear(), l->unseen = false;
   to.finish = kNone;  // the node stays, with its values, which something may read
 
   flatbuffers::FlatBufferBuilder fbb;
