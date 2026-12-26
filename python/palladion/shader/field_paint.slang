@@ -20,7 +20,7 @@ struct FieldColours2 : IPaint {
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
-        const Numbers2 n = { p.numbers, p.shown, 0, p.end > 0.0 };
+        const Numbers2 n = { p.numbers, p.shown, 0, p.end > 0.0, false };
         const float2 by = float2(p.x.y - p.x.x, p.y.y - p.y.x) / p.numbers.step;
         const float2 q = (float2(p.x.x, p.y.x) - p.numbers.first) / p.numbers.step + at.box * by;
         return c.at(n, n.coarser(p.numbers4, p.shown4), n.coarser(p.numbers16, p.shown16), q, at.boxX * by, at.boxY * by, 1.0, at.step);
@@ -46,7 +46,7 @@ struct FieldColours1 : IPaint {
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
-        const Numbers1 n = { p.numbers, p.shown, p.end.x > 0.0 };
+        const Numbers1 n = { p.numbers, p.shown, p.end.x > 0.0, false };
         const bool up = p.upright > 0.0;
         const float2 part = up ? p.y : p.x;
         const float3 along = up ? float3(at.box.y, at.boxX.y, at.boxY.y) : float3(at.box.x, at.boxX.x, at.boxY.x);

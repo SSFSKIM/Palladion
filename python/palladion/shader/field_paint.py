@@ -14,7 +14,7 @@ from palladion.plot.regions import at_script
 from palladion.theme.colors import color
 from palladion.theme.palettes import DEFAULT_PALETTE, mixed, palette_stops
 
-from .coarser import coarser
+from .coarser import coarser, settled
 from .effects import ShaderPaint, ShaderSampler
 
 _FILE = Path(__file__).with_name("field_paint.slang")
@@ -41,7 +41,7 @@ class FieldPaint(ShaderPaint):
     own places, each in one colour. A colour of the palette that lets light through does so here.
 
     `shown=field["there"]`: a column that is 1 where there is a number and 0 where there is none; what lies below is seen there, or the
-    colour `missing`. All but the field, the palette and `shown` can be set and animated: `paint.animate.set(color_range=(0, 5))`."""
+    colour `missing`. A number that is there at one moment and not at the next goes out in its own colour. All but the field, the palette and `shown` can be set and animated: `paint.animate.set(color_range=(0, 5))`."""
 
     def __init__(self, field, *, palette=DEFAULT_PALETTE, color_range=None, steps: float = 0, lines: float = 0, shown=None, missing=None,
                  line_color="#ffffff", line_opacity: float = .5, line_width: float = 1.5, x=None, y=None, key: str | None = None):
@@ -71,6 +71,10 @@ class FieldPaint(ShaderPaint):
         whole = {n: _ends(node.axes[names.index(n)]) if n in names else (0.0, 1.0) for n in "xy"}
         part = {n: self._two(n, whole[n] if said[n] is None else said[n]) for n in "xy"}
         grids = {"numbers": field, "shown": field if shown is None else shown}
+        if gaps is not None and own.kind != "whole" and node.columns[gaps.index].values is None:
+            whole_field = settled(whole_field, column, gaps)
+            grids = {n: whole_field[n] for n in grids}
+            column, gaps = (whole_field.node.column(n) for n in grids)
         for by in (4, 16):  # a class has no mean
             less = None if own.kind == "whole" else coarser(whole_field, column, gaps, by)
             grids[f"numbers{by}"] = grids["numbers"] if less is None else less["numbers"]

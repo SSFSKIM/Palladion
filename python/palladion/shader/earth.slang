@@ -256,7 +256,7 @@ struct EarthNumbers : IPaint {
         from.x -= turn * floor(from.x / turn + 0.5 * cell.x / turn);
         const float2 q = from / cell;
         const bool round_ = float(count.x) * abs(cell.x) > 359.9;
-        const Numbers2 n = { p.numbers, p.shown, round_ ? int(round(360.0 / abs(cell.x))) : 0, bool2(true) };
+        const Numbers2 n = { p.numbers, p.shown, round_ ? int(round(360.0 / abs(cell.x))) : 0, bool2(true), false };
         // It goes half a cell beyond its outer samples.
         const bool off = q.y < -0.51 || q.y > float(count.y) - 0.49 || (!round_ && (q.x < -0.51 || q.x > float(count.x) - 0.49));
         // The part of it that is asked for; an end that is the field's own is no end.

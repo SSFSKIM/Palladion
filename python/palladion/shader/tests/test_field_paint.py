@@ -101,6 +101,7 @@ def test_coarser_copies_are_means_of_what_is_there_and_go_with_the_field() -> No
     axes = less.node.axes
     assert [a.count for a in axes] == [33, 23] and axes[0].past == "repeat" and less.node.flow == "flow"
     assert [a.count for a in paint._on[0]["numbers16"].of.node.axes] == [9, 6]
+    assert np.ptp(less.node.samples[0].values["flow"]) == pytest.approx(0)
     assert less.node.samples[0].values["numbers"].reshape(3, -1).mean(1) == pytest.approx(v.mean((1, 2)), rel=1e-6)
     assert less["numbers"](65, 44.5) == pytest.approx(less["numbers"](65, 44.5, at=.5))  # at its field's moment
     assert axes[0].first + axes[0].step * (axes[0].count - 1) / 2 == pytest.approx(129 / 2)
@@ -110,6 +111,19 @@ def test_coarser_copies_are_means_of_what_is_there_and_go_with_the_field() -> No
     assert np.abs(got).max() < 5 and not got[:, :10].any() and less.node.columns[1].values.reshape(23, 33)[:, :10].max() == 0
     small = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)))
     assert small._on[0]["numbers4"] is small._on[0]["numbers"]
+
+
+def test_a_number_that_goes_and_comes_keeps_its_colour() -> None:
+    there = np.ones((4, 90, 90), bool)
+    there[1], there[2:, :, 45:] = False, False
+    heat = np.where(there, 300., 0.)
+    field = P.Field.from_samples(1, dict(heat=heat, there=there), y=(0, 89), x=(0, 89), time=0)
+    grids = P.FieldPaint(field["heat"], shown=field["there"])._on[0]
+    for at in (0, .25, .75, 1.25, 2.5, 3):
+        for x in (20, 70):
+            full, much = (grids[n](x, 50, at=at) for n in ("numbers", "shown"))
+            part, less = (grids[n](x, 50, at=at) for n in ("numbers4", "shown4"))
+            assert full == pytest.approx(300) and less == pytest.approx(much) and part == pytest.approx(300 * much)
 
 
 @needs_daemon

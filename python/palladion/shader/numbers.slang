@@ -11,11 +11,13 @@ interface INumbers {
     bool inside(int2 at);                // whether the grid has it, or has it again
     bool one();                          // of a single axis
     float2 size();                       // so many samples along each
+    bool summed();                       // each number is by how much of it is there already, as in a coarser copy
 }
 struct Numbers2 : INumbers {
     Field2<float> numbers, shown;
     int around;    // after so many columns the first comes again, whatever the field says of its ends: 0 leaves it to the field
     bool2 end;     // the axes that just end
+    bool less;
     float2 sample(int2 at, bool holes) {
         const int2 i = around > 0 ? int2(at.x - around * int(floor(float(at.x) / float(around))), at.y) : at;
         return float2(numbers.sample(i), holes ? shown.sample(i) : 1.0);
@@ -23,19 +25,21 @@ struct Numbers2 : INumbers {
     bool inside(int2 at) { return (!end.x || around > 0 || (at.x >= 0 && at.x < numbers.count.x)) && (!end.y || (at.y >= 0 && at.y < numbers.count.y)); }
     bool one() { return false; }
     float2 size() { return float2(numbers.count); }
+    bool summed() { return less; }
     // The same place's numbers in a coarser copy.
-    This coarser(Field2<float> less, Field2<float> there) {
-        return { less, there, around > 0 ? int(round(float(around) * float(less.count.x) / float(numbers.count.x))) : 0, end };
+    This coarser(Field2<float> of, Field2<float> there) {
+        return { of, there, around > 0 ? int(round(float(around) * float(of.count.x) / float(numbers.count.x))) : 0, end, any(of.count != numbers.count) };
     }
 }
 struct Numbers1 : INumbers {
     Field1<float> numbers, shown;
-    bool end;
+    bool end, less;
     float2 sample(int2 at, bool holes) { return float2(numbers.sample(at.x), holes ? shown.sample(at.x) : 1.0); }
     bool inside(int2 at) { return !end || (at.x >= 0 && at.x < numbers.count); }
     bool one() { return true; }
     float2 size() { return float2(float(numbers.count), 1.0); }
-    This coarser(Field1<float> less, Field1<float> there) { return { less, there, end }; }
+    bool summed() { return less; }
+    This coarser(Field1<float> of, Field1<float> there) { return { of, there, end, of.count != numbers.count }; }
 }
 
 struct NumberColours {
@@ -118,12 +122,15 @@ struct NumberColours {
     }
 
     // Between four samples: the number by how much of it is there, and that; one that isn't there counts for nothing, whatever stands in its place.
-    static float2 weighed(float2 v) { return float2(v.y > 0.0 ? v.x * v.y : 0.0, v.y); }
+    static float2 weighed<N : INumbers>(N n, int2 at, bool holes) {
+        const float2 v = n.sample(at, holes);
+        return n.summed() ? v : float2(v.y > 0.0 ? v.x * v.y : 0.0, v.y);
+    }
     static float2 mixed<N : INumbers>(N n, float2 at, bool holes) {
         const float2 low = floor(at), t = at - low;
         const int2 i = int2(low);
-        const float2 a = lerp(weighed(n.sample(i, holes)), weighed(n.sample(i + int2(1, 0), holes)), t.x);
-        return n.one() ? a : lerp(a, lerp(weighed(n.sample(i + int2(0, 1), holes)), weighed(n.sample(i + int2(1, 1), holes)), t.x), t.y);
+        const float2 a = lerp(weighed(n, i, holes), weighed(n, i + int2(1, 0), holes), t.x);
+        return n.one() ? a : lerp(a, lerp(weighed(n, i + int2(0, 1), holes), weighed(n, i + int2(1, 1), holes), t.x), t.y);
     }
 
     // So many looks along a side of a pixel that is `long` cells: one a cell, and two for how the numbers change.
