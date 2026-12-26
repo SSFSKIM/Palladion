@@ -512,11 +512,8 @@ inline std::vector<const schema::PaintUse*> paint_uses_under(const schema::Compo
 inline std::vector<std::uint32_t> shaders_worn(const schema::Composition& comp, std::uint32_t i) {
   const schema::Node& n = *comp.nodes()->Get(i);
   std::vector<std::uint32_t> out;
-  if (n.kind_as_Surface()) {
-    for (const std::uint32_t shader : {material_of(n), matter_of(comp, n)})
-      if (shader != 0xFFFFFFFFu && std::find(out.begin(), out.end(), shader) == out.end()) out.push_back(shader);
-    return out;
-  }
+  for (const std::uint32_t shader : {material_of(n), matter_of(comp, n)})
+    if (shader != 0xFFFFFFFFu && std::find(out.begin(), out.end(), shader) == out.end()) out.push_back(shader);
   if (n.kind_as_Path2D())
     for (const schema::PaintUse* use : paint_uses_under(comp, i))
       if (use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_Shader() && std::find(out.begin(), out.end(), use->node()) == out.end()) out.push_back(use->node());
