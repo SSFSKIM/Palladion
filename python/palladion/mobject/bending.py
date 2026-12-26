@@ -29,7 +29,7 @@ from palladion.core import Light, Node, PLACING, Surface
 from palladion.core import meshes, shapes
 from palladion.core.lighting import _grid, _Start, _Unknown
 from palladion.core.nodes import Density
-from palladion.core.tables import ColumnTarget, Copies
+from palladion.core.tables import Copies
 from palladion.expr import Expr, Op, call_site
 from palladion.ir import schema_fb as fb
 
@@ -243,12 +243,12 @@ def place(compiler) -> None:
 
 
 class OfCopy(GroupNode):
-    """Stands for one copy of `copies`, that of `row`, in what is said of where it is: its translation is that place in the space
+    """Stands for one of the `copies` in what is said of where it is: its translation is that place in the space
     of the copies. It is in no tree, and `place` puts in its stead what it is, bent or not."""
 
-    def __init__(self, copies: Copies, row, at):
+    def __init__(self, copies: Copies, at):
         super().__init__()
-        self.copies, self.row, self.translation = copies, row, tuple(at)
+        self.copies, self.translation = copies, tuple(at)
         OF_COPIES[0] = True
 
 
@@ -389,8 +389,7 @@ class _Placing:
         self.rest: dict[int, Node] = {}  # by a node, what stands where it would unbent
         self.formulas: list = []
         self.shapes: set[int] = set()  # and those that have their shape there too
-        self.more: dict = {}  # by a table, how many columns it will have
-        self.moved: dict = {}  # by a Copies, the column of its table that its places bent are
+        self.copied: dict[int, tuple] = {}  # by a Copies, the acts that its copies ride by
 
     def _say(self, h, b: Bend) -> None:
         from .collection import Group as Collection
@@ -437,7 +436,7 @@ class _Placing:
                     if (site := n.__dict__.get("read_before_bent")) is not None:
                         _tell_read(site)
                     copies.append((n, acts))
-                    self._name(n)
+                    self.copied[id(n)] = acts
                     self.bends.setdefault(id(n.table), acts)
                 continue
             if isinstance(n, Surface) and acts:
@@ -454,11 +453,6 @@ class _Placing:
         for n, acts in copies:
             self._copies(n, acts)
         self._ride(wrapped)
-
-    def _name(self, n: Copies) -> None:
-        """Which column of its table will say where a copy of `n` has gone (`_copies`), for who asks where one is (`OfCopy`)."""
-        self.moved[id(n)] = self.more.get(id(n.table), len(n.table.columns))
-        self.more[id(n.table)] = self.moved[id(n)] + 2
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -587,10 +581,9 @@ class _Placing:
                     return None
                 r = e.owner
                 if isinstance(r.node, OfCopy):
-                    of, at = r.node, self.moved.get(id(r.node.copies))
-                    if at is None or mine == self.bends.get(id(of.copies), ()):
-                        return of.base("translation")[r.component]
-                    return Expr(Op.Column, X.Type.F64, (X.lift(of.row),), 0.0, 0, ColumnTarget(of.copies.table, at, r.component))
+                    of, at = r.node.copies, r.node.base("translation")
+                    acts = tuple(k for k in self.copied.get(id(of), ()) if k not in mine)
+                    return X.substitute((self._with_slope(of, acts)[0][r.component],), dict(enumerate(at)))[0] if acts else at[r.component]
                 box = r.channel in ("points_box", "anchor_box")
                 if not box and r.channel != "world" or (theirs := self.bends.get(id(r.node), ())) == ():
                     return None

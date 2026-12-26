@@ -50,7 +50,7 @@ class Copy:
         row, real = copies.rows[self._number], vars(copies).get("_real", copies)
         place = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
         if bent:
-            one = bending.OfCopy(real.node, row._at, place)
+            one = bending.OfCopy(real.node, place)
             place = [one.read("translation", k) for k in range(3)]
         else:
             real.node.__dict__.setdefault("read_before_bent", call_site())

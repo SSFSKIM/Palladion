@@ -216,25 +216,16 @@ def test_one_copy_is_seen_where_it_has_gone(monkeypatch) -> None:
     a, b = P.Group(one), P.Group(other)
     a.bent_by(lambda x, y, z: (x, y, z + 3))
     b.bent_by(lambda x, y, z: (x, y, z + 5))
+    there = [scene.camera.label(P.Square(side_length=.1), at=(1, 2, .5 + up)) for up in (3, 5, 0)]
     dot = P.Sphere(radius=.1)
     dot.always.move_to(one[1].get_center())
-    scene.add(a, b, still, *balls, dot)
+    scene.add(a, b, still, *balls, *there, dot)
     nodes = written(scene, monkeypatch)
-    names = [c.name for c in rows.table.columns]
-
-    def asked(ball) -> set:
-        seen, stack, out = set(), list(ball.node.stated_properties()["translation"]), set()
-        while stack:
-            for e in bending._reads([v for v in [stack.pop()] if isinstance(v, X.Expr)]):
-                if e.op == Op.Column:
-                    out.add(e.owner.column)
-                elif id(e.owner.node) not in seen:
-                    seen.add(id(e.owner.node))
-                    stack += [v for k in e.owner.node.stated_properties().values() for v in (k if isinstance(k, tuple) else (k,))]
-        return out
-
-    where = {id(n): names.index(n.by["place"]) for n in nodes if isinstance(n, Copies)}
-    assert asked(balls[0]) == asked(dot) == {where[id(one.node)]} != asked(balls[1]) == {where[id(other.node)]} and asked(balls[2]) == set()
+    assert not any(e.op == Op.Column for n in nodes for v in n.stated_properties().values() if isinstance(v, tuple) for e in bending._reads(v))
+    place = lambda h: [float(At().at_start(X.lift(v))) for v in h.node.stated_properties()["translation"]]  # noqa: E731
+    assert np.allclose(place(dot), (1, 2, 3.5))
+    for ball, at in zip(balls, there, strict=True):
+        assert np.allclose(place(ball), place(at), atol=1e-9)
 
 
 def test_a_copy_that_nothing_bends_is_read_as_before() -> None:
