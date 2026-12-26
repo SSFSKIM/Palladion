@@ -591,3 +591,27 @@ def test_parts_of_another_brightness_are_refused_or_drawn_as_they_are(film, brig
     s, b = P.Scene(fps=10), to()
     s.play(P.ReplacementTransform(sq(0.), b), run_time=.3)
     assert np.allclose(lit(film(s), b), bright)
+
+
+@pytest.mark.parametrize("to", (lambda: ci(0.), lambda: P.VGroup(ci(0.), ci(1.))), ids=("one", "two"))
+def test_what_became_a_group_is_replaced(film, to) -> None:
+    s, a, b = P.Scene(fps=10), sq(0.), to()
+    s.add(a)
+    s.play(P.Transform(a, P.VGroup(sq(0.), sq(2.))), run_time=.3)
+    s.play(P.ReplacementTransform(a, b), run_time=.3)
+    ev = film(s)
+    assert np.allclose(boxes(ev, last(ev)), sorted(box(m.points) for m in b.family_members_with_points()), atol=1e-5)
+
+
+def test_what_lies_about_a_target_begins_where_that_will_stand(film) -> None:
+    """After a change whose end only the build knows: the way of the replacement is a value then."""
+    s, a, b = P.Scene(fps=10), sq(0.), ci(-1., 1.)
+    s.add(a)
+    s.play(P.Transform(a, ci(2.)), run_time=.3)
+    r = P.ReplacementTransform(a, b, run_time=.6, rate_func=linear)
+    s.play(r, P.Circumscribe(b, run_time=1., fade_out=True).at(r.start + .3))
+    ev, seen = film(s), []
+    for f in range(8, 12):
+        its = {i for i, *_ in ink(ev, f, a, b)}
+        seen += [box(p) for i, p, _ in ink(ev, f) if i not in its]
+    assert np.allclose(seen[-1], [-1.6, .4, -.4, 1.6], atol=1e-5)  # drawn out by then
