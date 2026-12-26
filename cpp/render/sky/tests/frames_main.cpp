@@ -74,7 +74,7 @@ int main(int argc, char** argv) try {
     std::string seen;
     if (desc && desc->around)
       for (const auto& key : desc->around->keys) seen += (seen.empty() ? "\"" : ",\"") + key.seen->digest.hex().substr(0, 8) + "\"", ++keys[key.seen->digest.hex()];
-    std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(),
+    std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"own_mb\":%.0f,\"shared_mb\":%.0f,\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(), double(made.takes[k].first) / 1e6, double(made.takes[k].second) / 1e6,
                 desc && desc->around ? desc->around->weight : 0.f, seen.c_str());
   }
   std::string again;

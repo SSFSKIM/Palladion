@@ -40,6 +40,7 @@ struct FramesMade {
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
   std::uint64_t taken = 0;        // the most that the frame budget had lent
   std::uint32_t again = 0;        // frames drawn again
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> takes;  // each as last made: bytes of its own, and of the queue's memory
   std::vector<std::uint32_t> again_at;  // and which, by their place in the list
 };
 
@@ -71,6 +72,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (begun++ == ask.overflow)
         for (const graph::CapacityId& id : capacities) c.demands[id] = 1;
     };
+  out.takes.resize(frames.size());
   options.onInstance = [&](loop::JobId, std::uint32_t at, bool again, const graph::Instance& i) {
     std::uint32_t lit = 0;
     std::uint64_t room = 0, shared = 0;
@@ -82,6 +84,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     const std::lock_guard lock(m);
     out.key_lights += lit, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
     out.least = std::min(out.least, room + shared);
+    if (at < out.takes.size()) out.takes[at] = {room, shared};
     out.again += again;
     if (again) out.again_at.push_back(at);
     capacities = i.capacities;
