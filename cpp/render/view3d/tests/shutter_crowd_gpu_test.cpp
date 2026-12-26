@@ -110,9 +110,10 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     out.resize(std::size_t(c.shot.width) * c.shot.height * 4);
   }
   /// The frame of 64 steps with nine pixels for each one: each reads a picture over an area of its own size, so one of the frame's
-  /// has nearly the mean over its area and no more.
+  /// has nearly the mean over its area and no more. In codes of 255, and not rounded to them: two pictures that are each rounded are
+  /// .41 of a code apart by that alone, and less where they are made alike, as the eight steps are to this one.
   static constexpr U kFine = 3;
-  void truth(const Case& c, bool copies, std::vector<std::uint8_t>& out) {
+  void truth(const Case& c, bool copies, std::vector<float>& out) {
     std::vector<std::uint8_t> fine;
     ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, c.shot.moves || c.shutter.way != 0 ? 64 : 1, copies, fine, kFine));
     const std::size_t w = c.shot.width, h = c.shot.height;
@@ -122,19 +123,20 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         for (std::size_t k = 0; k < 3; ++k) {
           double sum = 0;
           for (std::size_t q = 0; q < kFine * kFine; ++q) sum += linear_of(fine[((y * kFine + q / kFine) * w * kFine + x * kFine + q % kFine) * 4 + k] / 255.);
-          out[(y * w + x) * 4 + k] = std::uint8_t(std::lround(255 * encoded(sum / (kFine * kFine))));
+          out[(y * w + x) * 4 + k] = float(255 * encoded(sum / (kFine * kFine)));
         }
   }
   struct Off { double mean = 0, worst = 0, share = 0; };
   /// `only`: of the pixels where two others are within `near` of each other.
-  static Off off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, const std::vector<std::uint8_t>* only = nullptr, const std::vector<std::uint8_t>* its = nullptr, int near = 2) {
+  template <class P>
+  static Off off(const P& a, const std::vector<float>& b, const std::vector<std::uint8_t>* only = nullptr, const std::vector<float>* its = nullptr, float near = 2) {
     Off o;
     std::size_t n = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
       if (i % 4 == 3) continue;
       if (only) {
         bool apart = false;
-        for (std::size_t k = i / 4 * 4; k < i / 4 * 4 + 3; ++k) apart = apart || std::abs(int((*only)[k]) - int((*its)[k])) > near;
+        for (std::size_t k = i / 4 * 4; k < i / 4 * 4 + 3; ++k) apart = apart || std::abs(float((*only)[k]) - (*its)[k]) > near;
         if (apart) continue;
       }
       const double d = double(a[i]) - b[i];
@@ -143,13 +145,15 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
     o.mean = std::sqrt(o.mean / double(n)), o.share = double(n) / double(a.size() / 4 * 3);
     return o;
   }
-  static void keep(const char* name, const Shot& s, const std::vector<std::uint8_t>& p) {
+  template <class P>
+  static void keep(const std::string& name, const Shot& s, const P& p) {
     const char* const to = std::getenv("PLD_DUMP_DIR");
     if (!to) return;
     std::FILE* f = std::fopen((std::string(to) + "/" + name + ".ppm").c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
-    for (std::size_t i = 0; i < p.size(); i += 4) std::fwrite(&p[i], 1, 3, f);
+    for (std::size_t i = 0; i < p.size(); ++i)
+      if (i % 4 != 3) std::fputc(int(std::lround(float(p[i]))), f);
     std::fclose(f);
   }
 
@@ -179,13 +183,15 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
     ASSERT_TRUE(pl_) << why;
   }
   const bool still = !c.shot.moves;
-  std::vector<std::uint8_t> bare, exact, exact_bare, eight, one;
+  std::vector<std::uint8_t> bare, eight, one;
+  std::vector<float> exact, exact_bare;
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, one));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, bare));
   ASSERT_NO_FATAL_FAILURE(truth(c, true, exact));
   ASSERT_NO_FATAL_FAILURE(truth(c, false, exact_bare));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
-  for (const auto& [of, picture] : {std::pair{"one", &one}, {"exact", &exact}, {"eight", &eight}, {"bare", &bare}, {"exact_bare", &exact_bare}}) keep((std::string(c.name) + "-" + of).c_str(), c.shot, *picture);
+  const std::string name = c.name;
+  keep(name + "-one", c.shot, one), keep(name + "-exact", c.shot, exact), keep(name + "-eight", c.shot, eight), keep(name + "-bare", c.shot, bare), keep(name + "-exact_bare", c.shot, exact_bare);
   const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
   // Where the view without copies is what it should be, all of the rest is theirs.
   const Off own = off(one, exact, &bare, &exact_bare), its = off(eight, exact, &bare, &exact_bare);
