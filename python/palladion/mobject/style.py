@@ -944,8 +944,9 @@ class StyleMixin:
 
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",
-        "lighten", "overlay", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion", "hue". A line in space (`P.Curve3D`) hides what is behind it, "normal", or adds to it: light
-        as light, and a drawing as "screen" does, for "plus" too. One that holds its members as a drawing of its own (axes, an equation, a
+        "lighten", "overlay", "soft-light", "hard-light", "color-dodge", "color-burn", "difference", "exclusion", "hue",
+        "saturation", "color", "luminosity" or "plus-lighter", as design tools name them. A line in space (`P.Curve3D`) hides what is
+        behind it, "normal", or adds to it: light as light, and a drawing as "screen" does, for "plus" too. One that holds its members as a drawing of its own (axes, an equation, a
         `Layer`) blends as one picture; any other group blends each of its members. It holds for the whole scene."""
         if mode not in _BLENDS:
             raise ValueError(f"blend is one of {', '.join(map(repr, _BLENDS))}, not {mode!r}")

@@ -26,4 +26,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
            "Edge", "EdgePlace", "Form", "FormPiece", "FormCaster", "FormLamp", "FormPaint", "FormLight", "RestMesh",
-           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "Lines", "ColorScale", "Rig", "Bent", "BentSurface"]
+           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "Lines", "Rig", "Bent", "BentSurface", "ColorScale"]

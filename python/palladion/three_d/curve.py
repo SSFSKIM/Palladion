@@ -204,6 +204,7 @@ class Curve3D(LineHandle):
     # What goes along it (`flow/ways.py`) reads one of these: its formula and what that goes from and to, or its points in the
     # scene's numbers and whether it is closed.
     _curve = _through = None
+    _centre = None  # its points in the scene's numbers, close to each other, where it stands still: a camera's way (`pace.py`)
 
     def _rows_of(self, fn, t_range, samples, what: str):
         """The rows of a line by a function: numbers where it stands still, else a formula of the row. They are even in its
@@ -212,6 +213,7 @@ class Curve3D(LineHandle):
         t = _trace(fn, t_range, what)
         n = samples or max(t.pieces(None) * _CLOSER, PIECES)
         closed = t.closes(n)
+        self._centre = None if t.live else t.found
         if t.traced is None:
             line = _numbers(fn, np.linspace(*t.ends, n + 1))[:n + 1 - closed]
             self._through = line, closed
@@ -228,7 +230,7 @@ class Curve3D(LineHandle):
     def _rows_through(self, points, closed: bool, smooth: bool, what: str):
         """The rows of a line through points, each of those at an even share of it."""
         line, shares, given = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
-        self._through = line, closed
+        self._through, self._centre = (line, closed), np.vstack([line, line[:1]]) if closed else line
         if not closed:
             line, shares = fine(line, shares)
             return table_of(line, along=shares), False
@@ -261,6 +263,7 @@ class Curve3D(LineHandle):
                 _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
                         "functions (P.expr.sin, P.expr.where), not math's or an if")
             return self._tube_of(*_line_between(_numbers(fn, np.linspace(*t.ends, n + 1)), False, False, what)[:2], r, False, look)
+        self._centre = None if t.live else t.found
         away = _away(np.diff(t.found, axis=0)) if t.found is not None and len(t.found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(t.traced, None if t.ends is None else t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
         self._curve = t.traced, *t.span
