@@ -52,8 +52,9 @@ RestPlace restAt(uint* net, uint2 pixel) {
     // nearest. By its shares it would be a large one, though of another limb. And where the net has folded over, they may be held by
     // what lies under the border, of quite another place, or by what has folded over, which is the other side of a cloth.
     const bool held = most >= -NET_SLACK;
-    if (held ? next[NET_FOLDED % 4] != 0u : list.y > 1u) {
-        const uint folds = next[NET_FOLDED % 4], over = held ? k + 1u : 0u;
+    const uint folds = next[NET_FOLDED % 4] & NET_FOLDS;
+    if (held ? folds != 0u : list.y > 1u) {
+        const uint over = held ? k + 1u : 0u;
         const float2 first = placeIn(b, asfloat(triangles[best + 2u]), l1, l2);
         float near_ = held ? asfloat(0x21800000u) : 1.0e38f;
         k = list.y;
@@ -83,5 +84,10 @@ RestPlace restAt(uint* net, uint2 pixel) {
     RestPlace r;
     r.at = placeIn(b, c, l1, l2);
     r.turn = float4(a.x * c.xy + a.w * c.zw, a.y * c.xy + b.x * c.zw);
+    if ((next[NET_FOLDED % 4] & NET_SMOOTH) != 0u) {
+        uint4* turns = (uint4*)net + (next[NET_TRIANGLES % 4] / 4u - (best + 3u));
+        const float s1 = clamp(l1, 0.0f, 1.0f), s2 = clamp(l2, 0.0f, 1.0f - s1), s0 = (1.0f - s1) - s2;
+        r.turn = (s0 * asfloat(turns[0]) + s1 * asfloat(turns[1])) + s2 * asfloat(turns[2]);
+    }
     return r;
 }

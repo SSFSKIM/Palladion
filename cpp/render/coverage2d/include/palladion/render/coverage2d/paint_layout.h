@@ -127,9 +127,13 @@
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
 #define NET_SHIFT 6      // a cell is 1 << that many pixels wide
-#define NET_FOLDED 7     // where some of its triangles have folded over, which way round these go, else 0
+#define NET_FOLDED 7     // NET_FOLDS where some of its triangles have folded over: which way round these go; and NET_SMOOTH
 #define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
 #define NET_FOLDS_ON 2u
+#define NET_FOLDS 3u
+// How places at rest go by a pixel changes from corner to corner, and not at once from triangle to triangle: before the triangles, the last
+// one's first, lies for each corner of one that change by a pixel along x, then along y, the mean of what the triangles about it have.
+#define NET_SMOOTH 4u
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12
