@@ -240,7 +240,7 @@ def test_a_caption_fixed_to_the_frame_beside_solids(pld_ir):
     """No group tells what the camera moves there: it is left out by name, and shown where it is named."""
     s = P.Scene(fps=60)
     word = P.Dot((0, -3, 0), key="word").fix_in_frame()
-    s.add(P.Sphere(), word, P.PointLight(), P.View(width=3).to_corner(P.UR), P.View(only=word, width=3).to_corner(P.UL))
+    s.add(P.Sphere(), word, P.View(width=3).to_corner(P.UR), P.View(only=word, width=3).to_corner(P.UL))
     s.wait(1)
     comp = composition(s)
     at = next(i for i in range(comp.NodesLength()) if (comp.Nodes(i).Key() or b"").endswith(b"word"))
