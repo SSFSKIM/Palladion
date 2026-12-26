@@ -6,6 +6,7 @@
 #include <numbers>
 #include <utility>
 
+#include "palladion/scene/hashes.h"
 #include "readers.h"
 
 namespace palladion::scene::detail {
@@ -126,64 +127,75 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
   }
 }
 
-void AroundTimes::place_keys(const OpenedScene::Impl& o) {
-  for (Stretch& s : stretches_) s.keys = {s.first};
+namespace {
+double turned(const CameraPath::Camera& a, const CameraPath::Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); }
+double wider(const CameraPath::Camera& a, const CameraPath::Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; }
+}  // namespace
+
+CameraPath::CameraPath(const OpenedScene::Impl& o) : o_(o), scene_(o.resident) {
   if (o.e->camera < 0) return;
   const std::uint32_t node = std::uint32_t(o.e->camera);
-  const std::vector<std::uint32_t> steps = o.varies->placing(node);
-  camera_steps_ = steps.size();
-  if (steps.empty()) return;
+  steps_ = o.varies->placing(node);
+  if (steps_.empty()) return;
+  perspective_ = o.e->nodes[node].projection == S::Projection::Perspective;
+  scene_.waited = false;  // of the rest it holds another instant
+  for (const std::uint32_t s : steps_) reads_.insert(reads_.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
+  for (const std::uint32_t i : o.parts3.nodes)
+    if (const eval::Bounds& b = world_bounds(NodeRef{o.resident.nodes[i], i}, Reader::W9); !b.empty()) boxes_.push_back(b);
+}
 
-  const eval::FrameGrid& grid = o.evaluator->grid();
-  const bool perspective = o.e->nodes[node].projection == S::Projection::Perspective;
-  EvaluatedScene scene = o.resident;
-  scene.waited = false;  // of the rest it holds another instant
-  const Scene view(scene);
-  std::vector<std::uint32_t> reads;
-  for (const std::uint32_t s : steps) reads.insert(reads.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
-  const auto camera = [&](std::int64_t frame) {
-    const std::int64_t t = grid.frame_start(frame);
-    o.e->stand_at(scene, t);
-    for (const std::uint32_t r : reads)
-      if (r < scene.has_read.size()) scene.has_read[r] = 0;
-    scene.in_frame.clear();
-    for (const std::uint32_t s : steps) o.e->run_step(view, s, t, {});
-    const eval::EvaluatedNode& n = scene.nodes[node];
-    const eval::Mat4& m = world(NodeRef{n, node}, Reader::W9);
-    Camera c;
-    const auto axis = [&](int k) {
-      const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
-      const double l = length(v);
-      return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
-    };
-    c.at = {m[12], m[13], m[14]};
-    c.right = axis(0), c.up = axis(1), c.back = axis(2);
-    c.lens = perspective ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
-    return c;
+CameraPath::Camera CameraPath::at(std::int64_t frame) {
+  const std::uint32_t node = std::uint32_t(o_.e->camera);
+  const std::int64_t t = o_.evaluator->grid().frame_start(frame);
+  o_.e->stand_at(scene_, t);
+  for (const std::uint32_t r : reads_)
+    if (r < scene_.has_read.size()) scene_.has_read[r] = 0;
+  scene_.in_frame.clear();
+  const Scene view(scene_);
+  for (const std::uint32_t s : steps_) o_.e->run_step(view, s, t, {});
+  const eval::EvaluatedNode& n = scene_.nodes[node];
+  const eval::Mat4& m = world(NodeRef{n, node}, Reader::W9);
+  Camera c;
+  const auto axis = [&](int k) {
+    const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
+    const double l = length(v);
+    return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
   };
-  std::vector<eval::Bounds> boxes;
-  for (const std::uint32_t i : surfaces_)
-    if (const eval::Bounds& b = world_bounds(NodeRef{o.resident.nodes[i], i}, Reader::W9); !b.empty()) boxes.push_back(b);
+  c.at = {m[12], m[13], m[14]};
+  c.right = axis(0), c.up = axis(1), c.back = axis(2);
+  c.lens = perspective_ ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
+  return c;
+}
 
-  const double turn = std::cos(rules_.turn * std::numbers::pi / 180), jump = std::cos(rules_.turn / 2 * std::numbers::pi / 180);
-  const auto turned = [](const Camera& a, const Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); };
-  const auto wider = [](const Camera& a, const Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; };
+double CameraPath::far(const Camera& c) const { return std::max(distance(boxes_, c.at), 1e-9); }
+
+bool CameraPath::jumps(const Camera& a, const Camera& b, double far, const AroundRules& rules) {
+  return length(minus(a.at, b.at)) > rules.jump * far || turned(a, b) < std::cos(rules.turn / 2 * std::numbers::pi / 180) || wider(a, b) > rules.lens;
+}
+
+void AroundTimes::place_keys(const OpenedScene::Impl& o) {
+  for (Stretch& s : stretches_) s.keys = {s.first};
+  CameraPath path(o);
+  camera_steps_ = path.steps();
+  if (!path.goes()) return;
+  using Camera = CameraPath::Camera;
+  const double turn = std::cos(rules_.turn * std::numbers::pi / 180);
   std::vector<Camera> at;
   for (Stretch& s : stretches_) {
     if (!s.any) continue;
     at.clear();
-    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera(f));
+    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(path.at(f));
     const auto of = [&](std::int64_t f) -> const Camera& { return at[std::size_t(f - s.first)]; };
     const auto goes = [&](std::int64_t f) { return f >= s.first && f + 1 < s.end && !(of(f) == of(f + 1)); };
     const bool last = &s == &stretches_.back();
     std::int64_t key = s.first, last_cut = s.first - rules_.least;
-    double far = std::max(distance(boxes, of(key).at), 1e-9);
+    double far = path.far(of(key));
     bool held = true;  // the last key view stays, however near the next is
     const auto put = [&](std::int64_t f, bool stays) {
       if (f == key) return void(held = held || stays);
       if (stays && !held && f - key < rules_.least) s.keys.pop_back();
       s.keys.push_back(key = f), held = stays;
-      far = std::max(distance(boxes, of(f).at), 1e-9);
+      far = path.far(of(f));
     };
     const auto rests = [&](std::int64_t f) {  // from f on, for as long as is worth a key view, or for good
       std::int64_t to = f;
@@ -193,7 +205,7 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
     for (std::int64_t f = s.first; f < s.end; ++f) {
       if (goes(f) && f + 1 - last_cut >= rules_.least) {
         const Camera &a = of(f), &b = of(f + 1);
-        if (length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens) {
+        if (CameraPath::jumps(a, b, far, rules_)) {
           put(f, true), put(f + 1, true);
           last_cut = f + 1;
           continue;
@@ -236,6 +248,25 @@ float AroundTimes::loose(std::size_t stretch, std::int64_t frame, std::uint32_t 
   return float(std::clamp(double(near) * per_frame_ / rules_.loose, 0.0, 1.0));
 }
 
+namespace {
+/// A draw as rays and shadows meet it, whatever it looks like: another colour is no other key.
+Draw3 as_met(const Draw3& seen) {
+  Draw3 w = seen;
+  const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
+  w.material = {};
+  w.material.base_color[3] = alpha;
+  w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
+  // Of its images those that let light through, as Varies::changes_of takes them for its shape.
+  std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
+  if (w.copied && w.copied->looks) {
+    auto alike = std::make_shared<Copied>(*w.copied);
+    alike->looks = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
+    w.copied = std::move(alike);
+  }
+  return w;
+}
+}  // namespace
+
 std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still) {
   DescriptionBuilder b;
   View v;
@@ -248,22 +279,80 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   b.cutters(d.scene3->cutters);
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
     if (!still[i]) return;
-    Draw3 w = seen;
-    const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
-    w.material = {};
-    w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
-    // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
-    std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
-    if (w.copied && w.copied->looks) {
-      auto alike = std::make_shared<Copied>(*w.copied);
-      alike->looks = nullptr, alike->own.fill(eval::kNone), alike->params.clear();
-      w.copied = std::move(alike);
-    }
+    Draw3 w = as_met(seen);
     w.entity = 0;
     b.draw3(std::move(w));
   });
   return b.finish();
+}
+
+std::shared_ptr<const FrameDescription> for_light(const FrameDescription& d) {
+  const Scene3& from = *d.scene3;
+  DescriptionBuilder b;
+  View v;
+  v.frame_size = d.view->frame_size, v.middle = d.view->middle;
+  v.steps = d.view->steps;
+  for (CameraStep& c : v.steps) c.aperture = c.focus = 0;
+  b.view(std::move(v));
+  b.origin(from.origin);
+  b.cutters(from.cutters);
+  constexpr std::uint32_t kGone = ~0u;
+  std::vector<std::uint32_t> now(from.draw_count, kGone), was;
+  for (const Scene3::Placed& p : from.runs) {
+    bool any = false;
+    for (std::uint32_t k = 0; k < p.run->draws.size(); ++k) {
+      const Draw3& seen = p.run->draws[k];
+      if (seen.domain != S::RadiometricDomain::SceneReferred || shows_sky(seen)) continue;
+      now[p.first + k] = std::uint32_t(was.size()), was.push_back(p.first + k);
+      b.draw3(as_met(seen)), any = true;
+    }
+    if (any) b.close_run();
+  }
+  std::vector<std::uint32_t> lamps;
+  for (std::uint32_t k = 0; k < from.lamps.size(); ++k) {
+    if (!from.lamps[k].casts_shadows) continue;
+    lamps.push_back(k);
+    Lamp l = from.lamps[k];
+    for (LampValue& v : l.value.values) v.color = {1, 1, 1}, v.strength = v.specular = v.diffuse = 1;
+    l.named = 0;
+    std::vector<std::uint32_t> in;
+    for (const std::uint32_t at : l.stands_in)
+      if (now[at] != kGone) in.push_back(now[at]);
+    l.stands_in = std::move(in);
+    b.lamp(std::move(l));
+  }
+  if (!from.lamps_of.empty()) {
+    const std::uint64_t all = ir::all_lamps(lamps.size());
+    std::vector<ir::DrawLamps> rows;
+    std::vector<std::uint16_t> of;
+    for (const std::uint32_t at : was) {
+      const ir::DrawLamps had = from.lamps_at(at);
+      ir::DrawLamps r;
+      for (std::size_t k = 0; k < std::min(lamps.size(), ir::kMostLampBits); ++k)
+        r.lights |= (had.lights >> lamps[k] & 1) << k, r.casts |= (had.casts >> lamps[k] & 1) << k;
+      if (r == ir::DrawLamps{all, all}) {
+        of.push_back(0);
+        continue;
+      }
+      const auto row = std::ranges::find(rows, r);
+      of.push_back(std::uint16_t(row - rows.begin() + 1));
+      if (row == rows.end()) rows.push_back(r);
+    }
+    if (rows.empty()) of.clear();
+    b.draw_lamps(std::move(rows), std::move(of));
+  }
+  auto out = std::make_shared<FrameDescription>(*b.finish());
+  if (d.around && !was.empty()) {
+    auto a = std::make_shared<Around>(*d.around);
+    a->still.clear();
+    for (const std::uint32_t at : was) a->still.push_back(d.around->still[at]);
+    std::erase_if(a->moving, [&](const Around::Box& x) { return now[x.draw] == kGone; });
+    for (Around::Box& x : a->moving) x.draw = now[x.draw];
+    a->hash = around_hash(*a);
+    out->digest = digest_with(out->digest, *a);
+    out->around = std::move(a);
+  }
+  return out;
 }
 
 const AroundTimes& AroundCache::times(const OpenedScene::Impl& o) const {

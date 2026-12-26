@@ -140,8 +140,10 @@ struct FrameReach {
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order. `all`: for what follows all the light from thing to thing: a sky gives
-  /// all of its own, and there is no fill.
-  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
+  /// all of its own, and there is no fill. `dark`: lamps that are there at a step where they give no light too, as if they gave
+  /// a white one of strength 1: for who asks how much of a lamp arrives, and not of what.
+  LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false, std::span<const std::uint32_t> dark = {})
+      : e_(e), sent_on_(e.sent && !all), dark_(dark.begin(), dark.end()) {
     for (const std::uint32_t i : lights) {
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
       if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
@@ -189,7 +191,10 @@ class LightSteps {
       const double diffuse = part(n, P::LightDiffuse);
       v.strength = float(strength), v.specular = float(part(n, P::LightSpecular)), v.diffuse = float(diffuse);
       auto& mine = given[lamp++];
-      if (!n.visible || (v.specular == 0 && v.diffuse == 0) || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
+      const bool shines = n.visible && (v.specular != 0 || v.diffuse != 0) && (v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0);
+      if (!shines && n.visible && std::ranges::contains(dark_, i)) {
+        v.color = {1, 1, 1}, v.strength = v.specular = v.diffuse = 1;
+      } else if (!shines) {
         steps.push_back({});
         continue;
       }
@@ -205,7 +210,7 @@ class LightSteps {
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
-      mine = {color[0] * strength * diffuse, color[1] * strength * diffuse, color[2] * strength * diffuse};  // what a surface sends on is what its matte part got
+      if (shines) mine = {color[0] * strength * diffuse, color[1] * strength * diffuse, color[2] * strength * diffuse};  // what a surface sends on is what its matte part got
       if (sun) suns += ir::light_luminance(mine);
       steps.push_back(v);
     }
@@ -349,6 +354,7 @@ class LightSteps {
   };
   const SceneEvaluator::Impl& e_;
   const bool sent_on_;      // what surfaces send on is asked of what was measured
+  const std::vector<std::uint32_t> dark_;
   std::vector<Lamp> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills
   bool alone_ = true;       // they are all automatic fills

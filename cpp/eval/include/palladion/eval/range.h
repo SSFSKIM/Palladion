@@ -3,8 +3,8 @@
 // between two poses rather than at sampled frames. Owner: C3's V8; it answers for
 // agreement with scene.cpp, which defines every value it encloses.
 //
-// Build stage only: nothing under cpp/render/, and nothing on the frame path, includes
-// this header. A render evaluates instants (scene.h).
+// It works out no frame: a render evaluates instants (scene.h). What asks it besides the build is over.h, about spans of many
+// frames, and lint.
 //
 // What an answer means (binding):
 //
@@ -28,7 +28,7 @@
 //   would make, and reaches no Spring or Morph without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
-//   for a later stage's output: a Spring, a Morph; LAYOUT_UNSUPPORTED for geometry or
+//   for a later stage's output: a Spring and a StepClip without their bakes, a Morph; LAYOUT_UNSUPPORTED for geometry or
 //   content not enclosed yet), never
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
@@ -161,6 +161,11 @@ class RangeEvaluator {
   /// track applied, with the operation table's marks (may_jump, may_be_nan) carried.
   std::optional<Interval> property(std::uint32_t node, schema::PropertyId id, std::uint32_t component,
                                    std::int64_t t0, std::int64_t t1, ir::Diagnostics& diagnostics) const;
+
+  /// The matrix that places `node` in what holds it, `from`, or in the world where that is 0xFFFFFFFF, over [t0, t1): of
+  /// each number the values it takes (scene.h Mat4).
+  std::optional<std::array<Interval, 16>> placed(std::uint32_t node, std::uint32_t from, std::int64_t t0, std::int64_t t1,
+                                                 ir::Diagnostics& diagnostics) const;
 
   /// The PointsBox of `node`'s subtree over [t0, t1): what a box read of it takes (a
   /// trimmed path's trimmed points), in the header's coordinates (the view group's for a

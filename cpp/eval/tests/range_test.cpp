@@ -1735,16 +1735,17 @@ TEST(RangeRefusals, ATrimThatVariesIsRefusedAndAHeldOneIsExact) {
   }
 }
 
-TEST(RangeRefusals, ARotationTrackIsRefused) {
+TEST(RangeEvaluator, ATurnIsHeldAlongItsArc) {
   Package s;
   const auto a = s.path(0, unit_square());
-  const auto iv = s.frames(10);
-  s.t().root = iv;
+  const auto iv = s.frames(10), more = s.frames(10);
+  s.t().root = s.seq({iv, more});
   s.tween(a, P::Rotation, iv, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+  s.tween(a, P::Rotation, more, constant({0, 0, 1, 0}), constant({.6, 0, 0, .8}));
   Subject t(s);
   ASSERT_TRUE(t.ok());
-  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "Rotation track"})) << messages(d);
+  Tally tally;
+  t.check("a turn about z and one in space", tally, {a});
 }
 
 TEST(RangeEvaluator, AStepThatCapturesWhatItWritesTakesTheEvaluatorsValue) {
@@ -1845,7 +1846,7 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
     EXPECT_TRUE(found) << c.label << ":\n" << messages(d);
   }
   // A camera and a light hold no points: a box over them is its other nodes', and a
-  // camera's 3D turn (a Rotation track, not enclosed) does not stop it. A grid
+  // camera's 3D turn (a Rotation track) is nothing to it. A grid
   // container holds its child; an equation draws its typeset outlines.
   Package s;
   const auto g = s.group();

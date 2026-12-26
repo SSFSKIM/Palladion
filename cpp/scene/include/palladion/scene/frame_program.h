@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -44,6 +45,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
+#include "palladion/scene/light_scene.h"
 
 namespace palladion::eval { struct RowAsk; }
 
@@ -390,6 +392,11 @@ class Worker {
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
                                                    std::span<const ir::Hash> drawn = {});
+
+  /// What the light of the frame's one instant is found from (light_scene.h); none, with what describe() says, where it can't
+  /// be described. `dark`: the lamps, by node, that are to be in it where they give no light then.
+  std::optional<LightScene> describe_light(std::int64_t frame, const eval::Shutter& shutter, const std::vector<std::uint32_t>& dark,
+                                           ir::Diagnostics& diagnostics);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
