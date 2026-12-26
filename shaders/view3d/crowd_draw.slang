@@ -79,11 +79,11 @@ Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
         if (o.tint.w * wears()[o.what.x].most < kWeight || side < kLeast * kLeast * from.corner.z * from.corner.z) return o;
     } else {
         // Its light in its slice; in the coarse layer, which has none, over all of them.
-        const uint slices = head->slices, first = coarse ? 0 : instance, count = coarse ? slices : 1;
-        for (uint k = first; k < first + count; ++k) {
-            const CrowdSent sent = crowdSent(gPush.light, slices, asuint(words[5]), k);
-            o.by += sent.by / float(count), o.beside += sent.beside / float(count);
-        }
+        const uint copy = asuint(words[5]), slices = p1 - p0;
+        CrowdSent sent = crowdSent(gPush.light, head->poses, copy, p0);
+        if (slices == 1) sent = mixOf(sent, crowdSent(gPush.light, head->poses, copy, p1), lateShare(from, to));
+        else for (uint k = p0 + 1; k <= p1; ++k) sent = mixOf(sent, crowdSent(gPush.light, head->poses, copy, k), 1.0 / float(k - p0 + 1));
+        o.by = sent.by, o.beside = sent.beside;
     }
     const float2 size = float2(head->size);
     Swept all = sweptOver(head, from, to, 0.7 * (coarse ? float(head->coarse) : 1.0));
@@ -170,15 +170,22 @@ int seenAtOnce(float2 at, float nearest, float farthest, uint slice) {
     const float2 about = gPush.about[crowdSquare(gPush.head, uint2(hidingPixel(at)) / 8, slice)];
     return rasterDepth(farthest) > about.y ? 1 : rasterDepth(nearest) <= about.x ? 0 : -1;
 }
-float seen(float2 at, float distance, uint slice, float early) {
+// `slope`: how one over its distance goes from pixel to pixel, for what is solid is known at places of the pixel: a stroke that lies on a
+// floor lies on it at each of them.
+// `z0`, `z1`: how far it is as its slice opens and as it closes.
+float seen(float2 at, float z0, float z1, uint slice, Part part, float2 slope) {
     CrowdHead* head = gPush.head;
-    const float d = rasterDepth(distance);
-    if (!still()) {
+    float4 there;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) there[s] = head->depth.y * dot(slope, kCrowdPlaces[s] - 0.5);
+    if (!still()) {  // shutter_hides.slang has the slice's two halves at two places that lie across from one another
         const float2 then = gPush.then.Load(int3(hidingPixel(at) + int2(head->size * uint2(slice & 1, slice >> 1)), 0));
-        return (d > then.x ? early : 0.0) + (d > then.y ? 1.0 - early : 0.0);
+        // In either half of its stay at the pixel.
+        const float half = 0.25 * min(part.cover, 1.0);
+        const float2 its = float2(rasterDepth(lerp(z0, z1, part.when - half)), rasterDepth(lerp(z0, z1, part.when + half))) + ((slice & 1) == 0 ? there.xw : there.yz);
+        return (its.x > then.x ? part.early : 0.0) + (its.y > then.y ? 1.0 - part.early : 0.0);
     }
     float n = 0;
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) n += d > gPush.solids.Load(hidingPixel(at) + int2(head->margin), s) ? 0.25 : 0.0;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) n += rasterDepth(z0) + there[s] > gPush.solids.Load(hidingPixel(at) + int2(head->margin), s) ? 0.25 : 0.0;
     return n;
 }
 // The depth of what parts the crowd at a pixel.
@@ -225,7 +232,7 @@ Shown shown(Varying i, float2 at, bool hides) {
     r.own = c.a * i.tint.w;
     const float distance = lerp(z0, z1, s.when);
     if (known < 0) {
-        const float n = seen(at, distance, i.what.y, s.early);
+        const float n = seen(at, z0, z1, i.what.y, s, float2(mx.z, my.z));
         o *= n, r.touched *= n;
     }
     float parts = 0;

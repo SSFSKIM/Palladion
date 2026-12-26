@@ -33,7 +33,6 @@ static const uint kBoth = 4u;      // some of the frame's copies are light and s
 static const uint kParted = 8u;    // something among them lets others through
 static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 
-static const float2 kPlaces[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 static const uint kMomentOf[8] = { 0u, 2u, 1u, 3u, 2u, 0u, 3u, 1u };  // of a half's four, by the places in the first half and in the second
 uint2 tileAt(uint sample) { return uint2(sample & 3u, sample >> 2); }
 
@@ -53,14 +52,18 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     float* words = gDraw.copies + i * crowdStride(head->poses) + 9 * head->poses;
     const Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
     const float t = 0.5 * (float(sample >> 2) + (float(kMomentOf[sample]) + 0.5) / 4.0);  // of the slice
+    const Leaf now = { lerp(from.corner, to.corner, t), lerp(from.across, to.across, t), lerp(from.up, to.up, t) };
     Varying o;
     o.uv = float2((e & 1) != 0 ? 1.0 : 0.0, (e & 2) != 0 ? 1.0 : 0.0);
-    const float3 p = lerp(from.corner, to.corner, t) + lerp(from.across, to.across, t) * o.uv.x + lerp(from.up, to.up, t) * o.uv.y;
+    const float3 p = now.corner + now.across * o.uv.x + now.up * o.uv.y;
     const float2 size = float2(head->size), all = size * float2(4, 2);
-    const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
+    const float2 onto = p.xy * head->focal + p.z * (head->middle + 0.5 - kCrowdPlaces[sample & 3u] + size * float2(tileAt(sample)));  // px, times p.z
     o.at = float4((2.0 * onto / all - p.z) * float2(1, -1), head->depth.x * p.z + head->depth.y, p.z);
     o.tint = float3At(words), o.glow = float3At(words + 8);
-    const CrowdSent sent = crowdSent(gDraw.light, head->slices, asuint(words[5]), gDraw.slice);
+    // Its light goes as it does, but where it shows its other side in between: then that of the end which has the side that is seen.
+    const float mine = areaOf(now), a = areaOf(from), b = areaOf(to);
+    const uint copy = asuint(words[5]);
+    const CrowdSent sent = mixOf(crowdSent(gDraw.light, head->poses, copy, gDraw.slice), crowdSent(gDraw.light, head->poses, copy, gDraw.slice + 1), a * b >= 0.0 ? t : mine * b > 0.0 ? 1.0 : 0.0);
     o.by = sent.by, o.beside = sent.beside;
     o.what = uint2(asuint(words[4]) & ~kCrowdShown, sample);
     return o;
@@ -100,7 +103,7 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
     float cover[2] = { 0.0, 0.0 }, far[2] = { 0.0, 0.0 };
     [ForceUnroll] for (uint half = 0; half < 2u; ++half) {
         uint n = 0u;
-        float nearest = 0.0;
+        float deep = 0.0;
         [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
             const int2 at = px + int2(size * uint2(s, half));
             const float4 c = gSum.colour.Load(int3(at, 0));
@@ -109,9 +112,9 @@ void crowdCardsSum(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
             const uint k = parted && d < pane[slice & 1u] ? 1u : 0u;
             if ((gSum.flags & kBoth) != 0u && c.a > 1.5) shown[k] += c.rgb;
             else light[k] += c.rgb;
-            cover[k] += 1.0, far[k] += crowdDistance(head, d), ++n, nearest = max(nearest, d);
+            cover[k] += 1.0, far[k] += crowdDistance(head, d), ++n, deep += d;
         }
-        if (n >= 2u) solid[half] = max(solid[half], nearest);
+        if (n >= 2u) solid[half] = max(solid[half], deep / float(n));  // their mean: by the nearest they would hide what they pass through too soon
     }
     if (there) {
         [ForceUnroll] for (uint k = 0; k < 2u; ++k) {

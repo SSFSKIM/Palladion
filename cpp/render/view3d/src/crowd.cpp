@@ -280,7 +280,7 @@ CrowdNodes add_crowd_on(GraphBuilder& b, const scene::FrameDescription& d, U wid
                         const CrowdShares& shares) {
   if (CrowdPlan::of(d, width, height).slices == 1) return add_crowd(b, d, width, height, hides, surfaces, glass, shares);
   const NodeRef then = b.add(kCrowdHides, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(hides.margin), Value::u32(hides.step), Value::u32(2 * width), Value::u32((glass ? 3 : 2) * height)},
-                             {{graph::Input::of(need)}, glass ? std::vector{graph::Input::of(*glass)} : std::vector<graph::Input>{}});
+                             {{graph::Input::of(need)}, glass ? std::vector{graph::Input::of(*glass)} : std::vector<graph::Input>{}, {graph::Input::of(surfaces)}});
   CrowdNodes out = add_crowd(b, d, width, height, hides, then, glass ? std::optional(then) : std::nullopt, shares);
   out.hides = then;
   return out;
@@ -902,7 +902,7 @@ void register_crowd_kinds(Registry& r) {
   add(kCrowdList, {rows}, false);
   add(kCrowdLight, {list, shares}, false);
   add(kCrowdLow, {list, light}, true);
-  add(kCrowdHides, {port("need", false), port("glass", true)}, true);
+  add(kCrowdHides, {port("need", false), port("glass", true), port("surfaces", false)}, true);
   for (const bool both : {false, true})
     for (const bool parted : {false, true}) add(cards_kind(both, parted), {list, light, port("low", true), port("solids", true)}, true);
   for (const bool more : {false, true})

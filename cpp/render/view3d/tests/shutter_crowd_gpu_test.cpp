@@ -20,6 +20,7 @@ struct Case {
   double gate = 0;  // how far a panel in the middle of the copies goes to the right in the shutter; 0: there is none
   bool clear = false;  // it lets them through
   bool sharp = false;  // none goes to the coarse layer
+  float largest = 0;   // px: the longest side of an opaque one that is taken from the view; 0: what engine.crowd asks for
 };
 void PrintTo(const Case& c, std::ostream* to) { *to << c.name; }
 
@@ -98,7 +99,9 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
         producers.copies = Copies::of(producers.view, hides.margin, true);
         roots.copies = [this, d, c, hides](GraphBuilder& b) { return add_copies(b, *d, c.shot.width, c.shot.height, hides.margin, add_crowd_list(b, *d, hides)); };
       }
-      producers.crowd = Crowd::of(producers.view, hides);
+      auto crowd = std::make_shared<Crowd>(*Crowd::of(producers.view, hides));
+      if (c.largest > 0) crowd->head.largest = c.largest;
+      producers.crowd = std::move(crowd);
       roots.crowd = [this, d, c, hides](GraphBuilder& b, NodeRef surfaces, NodeRef need, std::optional<NodeRef> glass) {
         const CrowdNodes n = add_crowd_on(b, *d, c.shot.width, c.shot.height, hides, surfaces, need, glass);
         TodayRoots::Crowd to{{Input::of(n.list)}, {Input::of(n.crowd)}, {}, {}};
@@ -178,6 +181,7 @@ class CopiesOverAShutter : public ::testing::TestWithParam<Case> {
 
 TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
   Case c = GetParam();
+  if (const char* e = std::getenv("PLD_LARGEST")) c.largest = float(std::atof(e));
   c.shot.width = 256, c.shot.height = 144;
   c.shot.stand = {0, 0, 9};  // before the camera of the room
   flocked_.emplace(c.shot, meshes_);

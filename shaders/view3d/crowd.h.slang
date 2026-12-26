@@ -18,6 +18,8 @@ static const uint kCrowdLook = 12;     // words of a copy after its poses: what 
 static const uint kCrowdGrids = 5;     // each twice as wide as the one before (crowdCell)
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
 
+static const float2 kCrowdPlaces[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };  // of a pixel, the raster's four
+
 struct CrowdHead {
     uint draws, rows, slices, poses;   // rows: the room for copies, 64 a unit; poses: slices + 1, or 1 where nothing moves
     uint2 size, beside;                // of the picture; how many slices lie beside one another in the targets, and below
@@ -80,13 +82,13 @@ struct CrowdFound {                    // after the head
     uint4 lit;                         // a dispatch over the copies seen, 64 a group and 1024 groups a row
 };
 // What engine.crowd.light leaves: the most that any copy shows, a float, and three words of nothing; then for each copy that is
-// seen and each slice of the shutter three words of halves: what its colour is times to be the light that it sends, and what it
-// sends besides wherever it shows.
+// seen and each of its poses three words of halves: what its colour is times to be the light that it sends, and what it sends besides
+// wherever it shows.
 static const uint kCrowdLightHead = 4u, kCrowdLightEach = 3u;
-uint* crowdLightAt(uint* light, uint slices, uint copy, uint slice) { return light + kCrowdLightHead + kCrowdLightEach * (slices * copy + slice); }
+uint* crowdLightAt(uint* light, uint poses, uint copy, uint pose) { return light + kCrowdLightHead + kCrowdLightEach * (poses * copy + pose); }
 struct CrowdSent { float3 by, beside; };
-CrowdSent crowdSent(uint* light, uint slices, uint copy, uint slice) {
-    uint* at = crowdLightAt(light, slices, copy, slice);
+CrowdSent crowdSent(uint* light, uint poses, uint copy, uint pose) {
+    uint* at = crowdLightAt(light, poses, copy, pose);
     CrowdSent o;
     const float2 a = unpackHalf2(at[0]), b = unpackHalf2(at[1]), c = unpackHalf2(at[2]);
     o.by = float3(a, b.x), o.beside = float3(b.y, c);
@@ -189,4 +191,16 @@ Swept within(Swept s, float2 from, float side) {
     s.lo = max(s.lo, at - half), s.hi = min(s.hi, at + half);
     s.any = s.any && all(s.hi > s.lo);
     return s;
+}
+CrowdSent mixOf(CrowdSent a, CrowdSent b, float share) {
+    CrowdSent o = { lerp(a.by, b.by, share), lerp(a.beside, b.beside, share) };
+    return o;
+}
+// Which side of it is seen, as a sign, times about the area that it has in the picture.
+float areaOf(Leaf l) { return dot(cross(l.across, l.up), l.corner) / max(l.corner.z * l.corner.z * l.corner.z, 1e-9); }
+// The share that the light at the end `b` of a slice has in what a copy sends over it: that of a moment counts by the area which it has
+// then, and light and area go evenly from one end to the other; but where it shows its other side in between, each side has its own light.
+float lateShare(Leaf a, Leaf b) {
+    const float x = areaOf(a), y = areaOf(b), one = x * y >= 0.0 ? abs(2.0 * x + y) : x * x, two = x * y >= 0.0 ? abs(x + 2.0 * y) : y * y;
+    return one + two > 0.0 ? two / (one + two) : 0.5;
 }

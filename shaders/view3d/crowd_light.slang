@@ -1,6 +1,6 @@
-// The light that copies of flat pictures send (cpp's crowd.h): each copy's at its middle, which all of it takes, as it stands at
-// both ends of each slice of the shutter. So one that turns under a lamp goes from its one light to its other as it does in a
-// film, and does not keep that of one moment.
+// The light that copies of flat pictures send (cpp's crowd.h): each copy's at its middle, which all of it takes, at each of its
+// poses, between which it goes evenly. So one that turns under a lamp goes from its one light to its other as it does in a film,
+// and does not keep that of one moment.
 #define VIEW_LIT_THROUGH
 #include "scene_types.slang"
 #include "triangles.slang"
@@ -34,6 +34,23 @@ struct ComesToCopy : IArriving {
 }
 float largest(float3 v) { return max(max(v.x, v.y), max(v.z, 0.0)); }
 
+// What its colour is times to be the light that it sends as it stands so, and what it sends besides.
+void lightOf(Leaf l, float* look, float3 colour, uint thing, ComesToCopy comes, out float3 by, out float3 beside) {
+    CrowdHead* head = gPush.head;
+    const float3 middle = l.corner + 0.5 * (l.across + l.up);
+    float3 n = cross(l.across, l.up);
+    if (dot(n, middle) > 0) n = -n;  // the side that is seen
+    const float3 world = float3(dot(head->scene[0], float4(middle, 1)), dot(head->scene[1], float4(middle, 1)), dot(head->scene[2], float4(middle, 1)));
+    n = float3(dot(head->scene[0].xyz, n), dot(head->scene[1].xyz, n), dot(head->scene[2].xyz, n));
+    const float large = dot(n, n);
+    if (large > 0) n /= sqrt(large);
+    else n = float3(0, 0, 1);
+    StepUniforms* step = gPush.of->step;
+    const float3 toEye = step->camPos.w > 0.5 ? normalize(step->camPos.xyz - world) : step->camBack.xyz;
+    beside = litLight(lamps(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
+    by = (litLight(lamps(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside) / colour;
+}
+
 [numthreads(64, 1, 1)]
 void crowdLight(uint3 id : SV_DispatchThreadID) {
     const uint copy = id.x + 65536u * id.y;
@@ -52,30 +69,37 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
     float3 colour = lookTurnsAtPixel(flags) ? toLight(tint) : tint;
     colour = select(colour > 1e-3, colour, 1.0);
     const ComesToCopy comes = { copy };
+    const bool isShown = (which & kCrowdShown) != 0;
+    float weight[kCrowdPoses];
+    [ForceUnroll] for (uint k = 0; k < kCrowdPoses; ++k) by[k] = isShown ? 1.0 : 0.0, beside[k] = 0.0, weight[k] = 0.0;
+    // One that turns far within a slice, whose light may come and go between its poses, is asked in between too: a pose has the mean
+    // of what lies about it, by how near, so that a glint counts for as long as it lasts. Each side of it has its own light.
+    for (uint k = 0; !isShown && k < head.poses; ++k) {
+        const uint next = min(k + 1, head.poses - 1);
+        const Leaf a = leafAt(gPush.copies, head.poses, at, k), b = leafAt(gPush.copies, head.poses, at, next);
+        const float3 na = cross(a.across, a.up), nb = cross(b.across, b.up);
+        const float c = dot(na, nb) / max(sqrt(dot(na, na) * dot(nb, nb)), 1e-30);
+        const uint parts = c > 0.99 ? 1u : c > 0.9 ? 2u : 4u;
+        const bool same = areaOf(a) * areaOf(b) >= 0.0;
+        for (uint j = 0; j < parts; ++j) {
+            const float f = float(j) / float(parts);
+            const Leaf l = { lerp(a.corner, b.corner, f), lerp(a.across, b.across, f), lerp(a.up, b.up, f) };
+            float3 one, more;
+            lightOf(l, look, colour, thing, comes, one, more);
+            const float late = same ? f : areaOf(l) * areaOf(a) >= 0.0 ? 0.0 : 1.0;
+            by[k] += (1.0 - late) * one, beside[k] += (1.0 - late) * more, weight[k] += 1.0 - late;
+            by[next] += late * one, beside[next] += late * more, weight[next] += late;
+        }
+    }
     for (uint k = 0; k < head.poses; ++k) {
-        by[k] = 1.0, beside[k] = 0.0;
-        if ((which & kCrowdShown) != 0) continue;
-        const Leaf l = leafAt(gPush.copies, head.poses, at, k);
-        const float3 middle = l.corner + 0.5 * (l.across + l.up);
-        float3 n = cross(l.across, l.up);
-        if (dot(n, middle) > 0) n = -n;  // the side that is seen
-        const float3 world = float3(dot(head.scene[0], float4(middle, 1)), dot(head.scene[1], float4(middle, 1)), dot(head.scene[2], float4(middle, 1)));
-        n = float3(dot(head.scene[0].xyz, n), dot(head.scene[1].xyz, n), dot(head.scene[2].xyz, n));
-        const float large = dot(n, n);
-        if (large > 0) n /= sqrt(large);
-        else n = float3(0, 0, 1);
-        StepUniforms* step = gPush.of->step;
-        const float3 toEye = step->camPos.w > 0.5 ? normalize(step->camPos.xyz - world) : step->camBack.xyz;
-        beside[k] = litLight(lamps(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
-        by[k] = (litLight(lamps(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside[k]) / colour;
-        if ((flags & (kCrowdSame | kCrowdGlow)) == 0) beside[k] += gives;
+        if (weight[k] > 0.0) by[k] /= weight[k], beside[k] /= weight[k];
+        if (!isShown && (flags & (kCrowdSame | kCrowdGlow)) == 0) beside[k] += gives;
     }
     float most = 0;
-    for (uint s = 0; s < head.slices; ++s) {
-        const uint next = min(s + 1, head.poses - 1);
-        const float3 a = clamp(0.5 * (by[s] + by[next]), 0.0, 65504.0), b = clamp(0.5 * (beside[s] + beside[next]), 0.0, 65504.0);
+    for (uint k = 0; k < head.poses; ++k) {
+        const float3 a = clamp(by[k], 0.0, 65504.0), b = clamp(beside[k], 0.0, 65504.0);
         most = max(most, largest(a) * largest(tint) + largest(b));  // turned into light no channel of a colour is more than its largest
-        uint* to = crowdLightAt(gPush.light, head.slices, copy, s);
+        uint* to = crowdLightAt(gPush.light, head.poses, copy, k);
         to[0] = packHalf2(a.x, a.y), to[1] = packHalf2(a.z, b.x), to[2] = packHalf2(b.y, b.z);
     }
     if ((flags & (kCrowdSame | kCrowdGlow)) != 0) most += largest(gives);

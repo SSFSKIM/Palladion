@@ -17,7 +17,7 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-enum Port : U { Need, Layer };
+enum Port : U { Need, Layer, Seen };
 enum Param : U { View, Scene, Margin };
 enum Slot : U { Motions, Values, Refs };
 enum Pass : U { Views, Hides };
@@ -27,6 +27,16 @@ struct HidesPush {
   Address then = 0;
 };
 static_assert(sizeof(HidesPush) == 128);
+
+// shutter_hides.slang's.
+struct SolidsRef {
+  Address rest = 0;
+  std::array<float, 2> depth{};
+  SurfaceCamera camera{};
+  U pad[2]{};
+  Address k = 0, s = 0, more = 0;
+};
+static_assert(sizeof(SolidsRef) == 112);
 
 SlotRef need(U component) { return SlotRef::input(Need, 0, component); }
 SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
@@ -42,12 +52,13 @@ Fragment plan(const NodeShape& node) {
     p.name = name;
     p.uses = {{SlotRef::own(Refs), refs, cs}, {SlotRef::own(Motions), Read, cs}, {need(ViewLists), Read, cs}, {need(ViewNear), Read, cs}, {need(ViewMotion), Read, cs}};
     if (!node.inputs[Layer].empty()) p.uses.push_back({need(ViewGlass), Read, cs}), p.uses.push_back({SlotRef::input(Layer, 0, GlassNear), Read, cs});
+    for (U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Seen, 0, component), Read, cs});
     p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(pixel_fs)}}, dispatches};
     return p;
   };
   auto hides = pass("crowd.hides", Read, 1, 400'000);  // provisional
   hides.uses.insert(hides.uses.end(), {{SlotRef::own(Values), Read, cs}, {need(ViewKinds), Read, cs}, {out(HidesThen), Write, cs}, {out(HidesAbout), Write, cs}});
-  f.passes = {pass("crowd.hides.views", Write, 3, 0), std::move(hides)};
+  f.passes = {pass("crowd.hides.views", Write, 4, 0), std::move(hides)};
   return f;
 }
 
@@ -63,7 +74,7 @@ Sizes sizes(const SizeContext& c) {
   else if (scene::moving_steps(*f.description) != 3)
     s.error = "engine.crowd.hides takes one view in the middle of a shutter";
   if (!s.error.empty()) return s;
-  s.slots = {motion_bytes(*f.producers.shutter, 0), sizeof(Params), kViews * kGivenRef + sizeof(PosedRef)};
+  s.slots = {motion_bytes(*f.producers.shutter, 0), sizeof(Params), kViews * kGivenRef + sizeof(PosedRef) + sizeof(SolidsRef)};
   s.counts = {{"pixels", Address(f.width()) * f.height(), std::nullopt}};
   return s;
 }
@@ -96,6 +107,12 @@ void record(RecordContext& c) {
     p.posed = by.address(SlotRef::own(Motions)), p.shown = by.handle(need(ViewNear));
     if (!data.changing.empty()) p.ways = by.address(need(ViewLists)) + kAllThings * Address(tiles(f.width() + 2 * data.margin)) * tiles(f.height() + 2 * data.margin);
     put_record(*e, c.pipelines[Views], refs + kViews * kGivenRef, p);
+    const auto seen = [&](U component) { return SlotRef::input(Seen, 0, component); };
+    const auto& eye = camera_of(c.frame, q.step);
+    SolidsRef solids;
+    solids.rest = by.address(seen(SurfacesRest)), solids.depth = raster_depth(eye), solids.camera = surface_camera(eye, f.width(), f.height(), data.margin);
+    solids.k = by.handle(seen(SurfacesK)), solids.s = by.handle(seen(SurfacesS)), solids.more = by.handle(seen(SurfacesMore));
+    put_record(*e, c.pipelines[Views], refs + kViews * kGivenRef + sizeof(PosedRef), solids);
   } else {
     HidesPush p;
     p.lookup.params = by.address(SlotRef::own(Values)), p.lookup.views = refs;
@@ -114,7 +131,7 @@ void register_crowd_hides(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kCrowdHides;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kCrowdHidesForm, "", {{kShutterForm}, {kGlassForm}}};
+  i.forms = {kCrowdHidesForm, "", {{kShutterForm}, {kGlassForm}, {kSurfacesForm, kDrawnForm}}};
   const auto module = regions::shaders::shutter_posed_hides();
   i.exec.modules = {module};
   for (const char* entry : {"csRefs", "csHides"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("crowd.hides.") + entry});

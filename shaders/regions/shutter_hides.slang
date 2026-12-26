@@ -6,17 +6,48 @@
 // seen through, of the slices' middles, two in one.
 static const uint kSlices = 4u;
 
+namespace solid {
+#include "../view3d/surfaces.slang"
+}
+// The view's surfaces, behind the PosedRef: of a pixel what every one of its samples has, for things keep one depth a pixel. By
+// that alone something that crosses a slanted surface, or lies behind a fence, would be hidden by whole pixels.
+struct SolidsRef {
+    uint4* rest;
+    float2 depth;  // the raster's depth at a distance d: x + y / d
+    solid::SurfaceCamera camera;
+    uint2 pad;
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+};
+// The raster's depth at a place of the view of what the sample there shows, on that surface's own plane; 0 where it shows nothing.
+float solidAt(float2 at) {
+    SolidsRef* r = (SolidsRef*)((PosedRef*)(g.views + 2u) + 1u);
+    const int2 on = clamp(int2(floor(at)), int2(0), int2(g.p->size) - 1);
+    const uint sample = placeNear(at);
+    const uint2 first = r->k.Load(int3(on, 0));
+    const uint n = first.y >> 28;
+    if (n == 0u) return 0.0;
+    solid::Surface s = solid::unpackSurface(first, r->s.Load(int3(on, 0)), solid::kFirstSurface);
+    if ((s.samples >> sample & 1u) == 0u) {
+        const uint more = n > 1u ? r->more.Load(int3(on, 0)) : 0u;
+        uint i = 1u;
+        for (; i < n; ++i) {
+            const uint4 e = r->rest[more + i - 1u];
+            s = solid::unpackSurface(e.xy, e.zw, more + i - 1u);
+            if ((s.samples >> sample & 1u) != 0u) break;
+        }
+        if (i >= n) return 0.0;
+    }
+    const float3 across = r->camera.across, down = r->camera.down, way = r->camera.ahead + at.x * across + at.y * down;
+    const float2 off = float2(on) + s.place - at;
+    const float mine = dot(s.flat, way), its = dot(s.flat, way + off.x * across + off.y * down);
+    // One over the distance goes evenly on a plane. One that is seen from its edge keeps about what it has.
+    return r->depth.x + r->depth.y / s.depth * (its < -1e-6 * length(way) ? clamp(mine / its, 0.5, 2.0) : 1.0);
+}
 // The depth at the moment t of what the view shows of a thing at a place, z deep.
 float depthThen(PosedRef q, uint set, float2 at, float z, float t) {
     return posesIn(set) > 1u && !bends(set) ? goes(poseAt(rowsOf(q.posed), set, t), at, z).z : z;
-}
-// Of what lies behind something thin, which nobody has kept: that of the farthest thing in the tile.
-float farthest(uint tile) {
-    Things* list = (Things*)g.lists + slotOf(0, 0, 0, tile);
-    const uint n = min(list->n & 0xffu, kMost);
-    if (n == 0u) return 0.0;
-    const uint set = list->set[n - 1u];
-    return set == kNothing || bends(set) ? 0.0 : list->z[n - 1u];
 }
 float solidThen(uint tile, float2 x, float t, float2 here, inout Last last) {
     const ViewRef r = g.views[0];
@@ -24,13 +55,18 @@ float solidThen(uint tile, float2 x, float t, float2 here, inout Last last) {
     if ((g.kinds[tile] & (kOne | kHeld)) != 0u) {  // the view at the place that comes here, where a surface has all that is about it
         const float2 at = x - past(r, t) * here;
         const Shown s = shownAt<0>(r, q, int2(floor(at)));
-        if (s.set == kNothing) return 0.0;
-        if ((s.samples >> placeNear(at) & 1u) != 0u) return depthThen(q, s.set, at, s.z, t);
+        const float z = s.set == kNothing ? 0.0 : solidAt(at);
+        return z > 0.0 && s.has(at) ? depthThen(q, s.set, at, z, t) : z;
     }
     uint k = 0u;
     float hider;
     const Found f = seenAt(k, tile, x, t, true, last, hider);
-    return !f.any ? 0.0 : f.set == kThrough ? farthest(tile) : f.depth;
+    if (!f.any) return 0.0;
+    if (k != 0u) return f.depth;  // of the layer behind the view's surfaces
+    const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
+    const float z = solidAt(f.at);
+    // Of what a nearer thing leaves free nobody knows whose it is, and it stays as deep as the view has it.
+    return z <= 0.0 || !s.has(f.at) ? z : bends(s.set) ? f.depth + z - s.z : depthThen(q, s.set, f.at, z, t);
 }
 float glassThen(uint tile, float2 x, float t, float2 here, inout Last last) {
     const ViewRef r = g.views[0];
