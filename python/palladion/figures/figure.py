@@ -43,6 +43,9 @@ SINKS, COMES_UP, BOWS_FIRST = .11, .5, .22
 READIES, PRESSES, DRAWN, HOME = (.50, .10), (.15, .045), (.13, .028), (.04, .42)
 #: How far a head turns on its neck, in radians, and how much of the tilt it takes back that it would have by turning on a body that leans.
 TURNS, LEVEL = 1.3, .8
+#: Which way a left elbow goes out in the chest's own ways, behind it and down; the other way, for an arm that goes along that; and how far across the arm the first is, at which the second begins to
+#: count and counts wholly.
+ELBOW, ELBOW_BOTH = numpy.array([(.55, .50, -.75), (.55, -.10, -.80)]), (.5, .15)
 #: How far it nods down and up at most for a look; and from how far round to its back it gives up more and more to look there, and where it does wholly: as it
 #: walks, and as it stands and all of it can come round.
 NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.40, 2.90), (2.95, 3.14)
@@ -809,7 +812,7 @@ class Figure:
                     return at
 
                 elbow = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} elbow", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
-                F, elbow = self._at_ease(shoulder, wrist_at, F, np.einsum("nij,nj->ni", body, elbow), T.unit(body @ np.array([.55 * x, .50, -.75])), side, (1.0 - np.clip(along_with, 0.0, 1.0))[:, 0] if np.ndim(held) else 1.0)
+                F, elbow = self._at_ease(shoulder, wrist_at, F, np.einsum("nij,nj->ni", body, elbow), *(T.unit(body @ (v * (x, 1.0, 1.0))) for v in ELBOW), side, (1.0 - np.clip(along_with, 0.0, 1.0))[:, 0] if np.ndim(held) else 1.0)
                 R, to = F @ hand.frame.T, wrist_at(F)
             elif np.ndim(held):
                 to = to - np.einsum("nij,nj->ni", R, held)
@@ -826,7 +829,7 @@ class Figure:
                 if hand is None:
                     x, body = 1 if side == "left" else -1, S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
                     e = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} elbow", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
-                    elbow = np.einsum("nij,nj->ni", body, _else(e, T.unit(np.array([.55 * x, .50, -.75]))))
+                    elbow = _else(np.einsum("nij,nj->ni", body, e), _goes_out(*(T.unit(body @ (v * (x, 1.0, 1.0))) for v in ELBOW), T.unit(to - shoulder)))
                 self._put(out, self.card.side(self.card.body["elbow"], side), (shoulder + to) / 2 + T.unit(elbow) * .6, None, n)
             low = self.card.body.get("forearm" if kind == "hand" else "shin")
             if low is None:
@@ -836,9 +839,11 @@ class Figure:
             joint = "elbow" if kind == "hand" else "knee"
             way = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} {joint}", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
             x = 1 if side == "left" else -1
-            usual = np.array([.55 * x, .50, -.75]) if kind == "hand" else np.array([.10 * x, -1., 0])
+            usual = ELBOW[0] * (x, 1.0, 1.0) if kind == "hand" else np.array([.10 * x, -1., 0])
             about = S.matrix(p_ := self.card.body["chest" if kind == "hand" else "hips"])[:, :3, :3] @ self.rig.bones[p_]["rest"][:3, :3].T
             usual = T.unit(about @ usual)
+            if kind == "hand":
+                usual = _goes_out(usual, T.unit(about @ (ELBOW[1] * (x, 1.0, 1.0))), T.unit(to - shoulder))
             if kind == "foot":  # a knee goes over its foot as much as with the hips
                 usual = T.unit(usual + T.unit(R @ np.array([.10 * x, -1., 0])))
             way = _else(np.einsum("nij,nj->ni", about, way), usual) if hand is None else elbow
@@ -886,7 +891,7 @@ class Figure:
                 out[name] = 1, float(chain.long), LIMB_SWINGS
         return out
 
-    def _at_ease(self, shoulder, wrist_at, F, told, usual, side, gives=1.0):
+    def _at_ease(self, shoulder, wrist_at, F, told, usual, other, side, gives=1.0):
         """How a hand is held, and where its elbow goes out to, so that the wrist bends as a wrist does. The elbow goes round to where the lower arm comes
         in as the fingers go on, as far as a pose doesn't say where it is; and of what is still more than some 65 degrees a third is left, as far as the hand `gives`: one that has something in it would tip that."""
         c, B = self.card, self.rig.bones
@@ -902,6 +907,7 @@ class Figure:
             lean = np.arccos(np.clip((L1 ** 2 + far ** 2 - L2 ** 2) / (2 * L1 * far), -1, 1))[:, None]
             return T.unit(d * far[:, None] - (d * np.cos(lean) + up * np.sin(lean)) * L1), d
 
+        usual = _goes_out(usual, other, T.unit(wrist_at(F) - shoulder))
         way = _else(told, usual)
         v, d = lower(way)
         f = F[:, :, 0]
@@ -1110,21 +1116,23 @@ class Figure:
         """The limbs of its own that end in a hand which turns by itself, as a machine's arm does: poses say where its fingers and its palm go."""
         return frozenset(name for name, x in self.chains.items() if x.limb.ends == "hand")
 
-    def arm_at(self, S, side) -> tuple | None:
-        """Of a rig that stands so, for one moment: where a shoulder is, how long the upper and the lower arm, which way the elbow goes out by itself, and the middle and
-        the room of the head as a ball; None where the card names no such arm."""
+    def arm_at(self, S, side, to=None) -> tuple | None:
+        """Of a rig that stands so, for one moment: where a shoulder is, how long the upper and the lower arm, which way the elbow goes out by itself, with the hand somewhere near `to`, and the
+        middle and the room of the head as a ball; None where the card names no such arm."""
         body, rest = self.card.body, self.rig.bones
         if not {"arm", "hand", "chest"} <= set(body):
             return None
         arm, *low, hand = (self.card.side(body[k], side) for k in ("arm", *(["forearm"] if "forearm" in body else []), "hand"))
         way = np.array([rest[b]["rest"][:3, 3] for b in (arm, *low, hand)])
         long = np.linalg.norm(np.diff(way, axis=0), axis=1)
-        out = S.matrix(body["chest"])[0, :3, :3] @ rest[body["chest"]]["rest"][:3, :3].T @ np.array([.55 if side == "left" else -.55, .50, -.75])
+        about = S.matrix(body["chest"])[0, :3, :3] @ rest[body["chest"]]["rest"][:3, :3].T
+        out, other = (T.unit((about @ (v * (1.0 if side == "left" else -1.0, 1.0, 1.0)))[None]) for v in ELBOW)
+        out = (out if to is None else _goes_out(out, other, T.unit((np.asarray(to, float) - S.matrix(arm)[0, :3, 3])[None])))[0]
         head, much = (0.0, 0.0, 0.0), 0.0
         if self._room is not None:
             last, middle, size = self._room
             head, much = self._goes(S, last, middle)[0], float(min(size))
-        return S.matrix(arm)[0, :3, 3], float(long[0] if low else long[0] / 2), float(long[1] if low else long[0] / 2), T.unit(out), np.asarray(head, float), much
+        return S.matrix(arm)[0, :3, 3], float(long[0] if low else long[0] / 2), float(long[1] if low else long[0] / 2), out, np.asarray(head, float), much
 
     def reach_at(self, S, side) -> tuple | None:
         """Where a shoulder is of a rig that stands so, for one moment, and how far from it a wrist comes; None where the card names no arm."""
@@ -2033,6 +2041,14 @@ def _turn_to(a, b):
 
 def _spun(axis, by):
     return T.from_axis(np.broadcast_to(axis, (len(by), 3)), by)
+
+
+def _goes_out(usual, other, d):
+    """Which way an elbow goes out, across the arm's own way `d`: the usual one, and an `other` as far as that lies along the arm, for then it says nothing, and a little further on the elbow would be on
+    the arm's other side, in the body."""
+    a, b = (v - (v * d).sum(-1)[:, None] * d for v in (usual, other))
+    w = np.clip((ELBOW_BOTH[0] - np.sqrt((a * a).sum(-1) + 1e-12)) / (ELBOW_BOTH[0] - ELBOW_BOTH[1]), 0.0, 1.0)
+    return T.unit(a + (w * w * (3 - 2 * w))[:, None] * b)
 
 
 def _else(told, usual):

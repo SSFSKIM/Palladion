@@ -48,7 +48,9 @@ OUT_OF_REACH = 6.0
 ROUND, RAISED, EASY, IN_FACE = .35, .5, .5, 2.0
 #: Of what is aimed, about the line that is aimed, how many ways round are tried; what it costs that it doesn't stand as it was made to stand, on its side, where that shows; and that it is
 #: rolled at all, and how far once it has been aimed.
-ROLLED, STANDS, ROLLS_ROUND = 16, .8, (.25, .8)
+ROLLED, STANDS, ROLLS_ROUND = 16, 2.0, (.25, .8)
+#: The same of what is only carried, upright as it stood, about what is up: that it is turned at all, and how far.
+CARRIED_ROUND = .4, .15
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: How many turns of a hand are tried in one go.
