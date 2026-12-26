@@ -290,7 +290,7 @@ class Painted:
         if lies.way is None:
             points = self.shape.points
         elif self.hides is None:
-            points = (self.shape.points + self.shape.weights @ lies.moved) @ lies.M.T + lies.t
+            points = self._goes(lies)
         else:
             points = lies.there(self.hides(self.shape.points))
         out = np.zeros((size[1], size[0], 4))
@@ -301,6 +301,11 @@ class Painted:
             much = _stroke(all_along(self.shape.verbs, points), line[4] * float(np.sqrt(abs(np.linalg.det(lies.M)))), low, cell, size)[..., None] * line[3]
             out = out * (1 - much) + much * np.array([*line[:3], 1.0])
         return out
+
+    def _goes(self, lies: Lies) -> np.ndarray:
+        """Where its outline's points are."""
+        known = self.shape.weights.shape[1] == len(lies.moved)  # else more is done to it there than the outline was cut for
+        return (self.shape.points + self.shape.weights @ lies.moved) @ lies.M.T + lies.t if known else lies.there(self.shape.points)
 
     def _grid(self, count: np.ndarray) -> np.ndarray:
         """So many places aside and up in the middle of squares over all of it, rows upward."""

@@ -706,8 +706,10 @@ class Rig(Stages, Sees):
                 room = lambda h: to[1] + _far(l1 + l2, 0.0, less=h.x - to[0]) - h.y  # noqa: E731, B023
                 was = room(drawn[hip])
                 less, slack = room(now[hip]) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
-                free = 1.0 if (t := self._said.get((ankle, "reach"))) is None else 1.0 - t.node.read("value", 0)  # one that is put elsewhere doesn't stand here
-                down = down + free * X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
+                by = X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
+                if (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
+                    by = (1.0 - t.node.read("value", 0)) * by
+                down = down + by
         down = down * still
         out = {}
         for (hip, knee, ankle), alone, walk, to, l1, l2 in feet:

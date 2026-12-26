@@ -236,7 +236,7 @@ class Laid(Painted):
         out = super().on(lies, places, low, cell, size)
         if not self.inside:
             return out
-        points = (self.shape.points + self.shape.weights @ lies.moved) @ lies.M.T + lies.t
+        points = self._goes(lies)
         much = covered([(self.shape.verbs, points)], (*low, *(low + size * cell)), (int(size[1]), int(size[0])))[::-1, :, None]
         return out / np.maximum(out[..., 3:], 1e-6) * much * (out[..., 3:] > 1e-3)
 
