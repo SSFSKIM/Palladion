@@ -370,6 +370,9 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
                 if not step():
                     break
         spread()
+    for _ in range(4):  # what the last spreading has drawn out
+        if not split():
+            break
     for _ in range(6):
         if not turn(rng):
             break
@@ -385,19 +388,48 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
     return Even((share[..., None] * P0[F0[on]]).sum(1), F, on, share, piece, old_piece)
 
 
-def over_corners(e: Even, old_points: np.ndarray, old_faces: np.ndarray, values: np.ndarray, spacing: float) -> np.ndarray:
-    """What the old triangles have at their corners (m x 3 x k) at the new ones': each taken from the piece that the new triangle is of, so that at a
-    line the two sides keep their own."""
-    out = np.empty((len(e.faces), 3, values.shape[2]))
-    same = e.old_piece[e.on][e.faces] == e.piece[:, None]
-    f, share = e.on[e.faces], e.share[e.faces]
-    out[same] = (share[same][..., None] * values[f[same]]).sum(1)
-    for p in np.unique(e.piece[~same.all(1)]):
-        rows, cols = np.nonzero(~same & (e.piece == p)[:, None])
-        mine = np.flatnonzero(e.old_piece == p)
-        on, share = Onto(old_points, old_faces[mine], .5 * spacing)(e.points[e.faces[rows, cols]])
-        out[rows, cols] = (share[..., None] * values[mine[on]]).sum(1)
-    return out
+def welded(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The same with one point where several lie in one place, as a picture's border gives them twice; and which of the triangles are left."""
+    fine = 1e-6 * max(float(np.ptp(points, axis=0).max()), 1e-300)
+    _, first, one = np.unique(np.round(points / fine).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    F = one.reshape(-1)[faces]
+    keep = np.flatnonzero((F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0]))
+    keep = keep[np.sort(np.unique(np.sort(F[keep], 1), axis=0, return_index=True)[1])]
+    return points[first], F[keep], keep
+
+
+# What a triangle becomes where its first edge, its first two or all three are halved: of each new corner how much it is of the old three.
+_A, _B, _C = np.eye(3)
+_HALVED = {1: ((_A, (_A + _B) / 2, _C), ((_A + _B) / 2, _B, _C)),
+           2: (((_A + _B) / 2, _B, (_B + _C) / 2), (_A, (_A + _B) / 2, (_B + _C) / 2), (_A, (_B + _C) / 2, _C)),
+           3: ((_A, (_A + _B) / 2, (_C + _A) / 2), ((_A + _B) / 2, _B, (_B + _C) / 2), ((_C + _A) / 2, (_B + _C) / 2, _C), ((_A + _B) / 2, (_B + _C) / 2, (_C + _A) / 2))}
+
+
+def finer(points: np.ndarray, faces: np.ndarray, corners: np.ndarray, long: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The same shape with its edges halved until none is longer than `long`; `corners`, m x 3 x k, goes over as it is on the flat triangles."""
+    P, F, U = points, faces, corners
+    while True:
+        E, of, _ = edges_of(F, len(P))
+        halve = np.linalg.norm(P[E[:, 0]] - P[E[:, 1]], axis=1) > long
+        if not halve.any():
+            return P, F, U
+        middle = np.full(len(E), -1)
+        middle[halve] = len(P) + np.arange(int(halve.sum()))
+        P = np.concatenate([P, P[E[halve]].mean(1)])
+        marks = halve[of]
+        many = marks.sum(1)
+        turn = np.where(many == 1, marks.argmax(1), np.where(many == 2, ((~marks).argmax(1) + 1) % 3, 0))
+        at = (np.arange(3) + turn[:, None]) % 3
+        rows = np.arange(len(F))[:, None]
+        F, U, mid = F[rows, at], U[rows, at], middle[of][rows, at]
+        new, over = [F[many == 0]], [U[many == 0]]
+        for n, parts in _HALVED.items():
+            mine = many == n
+            for part in parts:
+                share = np.stack(part)
+                new.append(np.stack([F[mine, w.argmax()] if w.max() == 1 else mid[mine, {(0, 1): 0, (1, 2): 1, (0, 2): 2}[tuple(np.flatnonzero(w))]] for w in part], 1))
+                over.append(np.einsum("ck,mkx->mcx", share, U[mine]))
+        F, U = np.concatenate(new), np.concatenate(over)
 
 
 def stands_over(P: np.ndarray, F: np.ndarray, points: np.ndarray, way: np.ndarray, fine: float) -> tuple[np.ndarray, np.ndarray]:

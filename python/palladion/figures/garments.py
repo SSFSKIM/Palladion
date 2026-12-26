@@ -328,9 +328,9 @@ def garment(P: np.ndarray, F: np.ndarray, lining: np.ndarray, uv: np.ndarray, sp
         far[near] = .5 * off[near]
     if body is not None:
         Q, T, holds = body
-        on, share = Onto(Q, T, .01)(e.points)
-        off = np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - e.points, axis=1)
-        close = (off < FREE) & holds[on]
+        by, share = Onto(Q, T, .01)(e.points)
+        off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - e.points, axis=1)
+        close = (off < FREE) & holds[by]
         far[close] = np.minimum(far[close], np.maximum(off[close] - CLOSE, 0) * FREE / (FREE - CLOSE))
     held = np.flatnonzero(np.isfinite(far))
     return Garment(e.points, e.faces, flat, held, F[e.on[held]], e.share[held], far[held], rim[sewn], _area(e.points, e.faces), D, drawn_faces, uv, on, over)

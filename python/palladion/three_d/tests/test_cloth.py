@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.core import bakes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -267,6 +268,7 @@ def test_what_holds_it_is_an_edge_a_corner_or_a_place():
     (lambda: P.Cloth(width=10, height=10, spacing=.001), "two million points"),
     (lambda: P.Cloth([(0, 0, 0), (1, 0, 0), (0, 1, 1)]), "one of the scene's planes"),
     (lambda: P.Cloth([(0, 0), (1, 0), (0, 1)], width=2), "a cut has its own size"),
+    (lambda: P.Cloth(P.Sphere(), width=2), "a mesh has its own size"),
     (lambda: P.Cloth([(0, 0), (1, 0)]), "three at least"),
     (lambda: P.Cloth(width=1, height=1, hem=-1), "metres, a number not below 0"),
     (lambda: P.Cloth(width=1, height=1, inertia=2), "from 0 to 1"),
@@ -281,10 +283,41 @@ def test_what_cannot_be_is_refused_by_name(make, says):
         make()
 
 
-def test_what_no_solver_does_yet_says_so():
-    ball = P.Sphere()
-    with pytest.raises(NotImplementedError, match="yet"):
-        P.Cloth(ball)
+def test_a_mesh_as_the_cut_is_drawn_as_it_is_over_an_even_one():
+    ball = P.Sphere(radius=.5).shift(2 * P.OUT)
+    sack = P.Cloth(ball, spacing=.05)
+    said = sack.node.cloth
+    assert said.apart and said.pattern.shape == (len(said.faces), 3, 2) and said.layers is None
+    off = np.linalg.norm(said.start - (0, 0, 2), axis=1)
+    assert .47 < off.min() and off.max() < .505
+    edge = np.linalg.norm(said.start[said.faces] - said.start[np.roll(said.faces, 1, 1)], axis=2)
+    low, high = np.quantile(edge, (.01, .99))
+    assert .025 < low and high < .085 and edge.max() < .13  # whatever the ball's own at its poles are
+    assert np.bincount(np.unique(np.sort(np.concatenate([said.faces[:, k] for k in ((0, 1), (1, 2), (2, 0))]), 1), axis=0, return_inverse=True)[1].reshape(-1)).tolist() == [2] * (3 * len(said.faces) // 2)
+    drawn = sack.node.mesh[0].reshape(-1, 3)
+    assert np.abs(np.linalg.norm(drawn - (0, 0, 2), axis=1) - .5).max() < .01
+    assert P.Cloth(P.Torus(), spacing=.2).node.uvs is not None
+
+
+def test_a_formulas_surface_is_a_tube_that_may_be_held_by_its_rim():
+    tube = P.ParametricSurface(lambda u, v: (.3 * X.cos(u), .3 * X.sin(u), v), u_range=(0, 2 * np.pi), v_range=(0, 1))
+    sleeve = P.Cloth(tube, spacing=.04, fabric="silk", pinned=P.OUT)
+    said = sleeve.node.cloth
+    held = said.start[said.pins[0].points]
+    assert len(held) > 30 and (held[:, 2] > .98).all()
+    assert abs(said.area - .6 * np.pi) < .02
+    assert said.layers is not None  # its lower rim is hemmed
+
+
+def test_a_cut_has_its_edges_halved_until_they_are_short():
+    from palladion.three_d.even import finer
+
+    P0, F = np.array([(0., 0, 0), (1, 0, 0), (0, .1, 0), (1, .1, 0)]), np.array([(0, 1, 2), (1, 3, 2)])
+    at, faces, own = finer(P0, F, P0[F], .06)
+    assert np.allclose(at[faces], own)
+    q = at[faces]
+    assert np.linalg.norm(q - np.roll(q, 1, 1), axis=2).max() <= .06
+    assert np.isclose(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2].sum() / 2, .1)
 
 
 def test_what_it_touches_is_every_surface_of_what_is_named():

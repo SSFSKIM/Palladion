@@ -6,14 +6,13 @@ blows on it. An author says those; the folds come by themselves. Metres, kilogra
 from __future__ import annotations
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.core import Node, Surface, bakes, invocation, shapes
 from palladion.core.bakes import Fabric as FabricNumbers
-from palladion.core.meshes import triangles
 from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -149,7 +148,8 @@ class Cloth(SurfaceHandle):
     """Cloth, which hangs, flies and falls by itself: `P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole))`.
 
     `width` and `height` stand up with their front to the viewer, `width` and `depth` lie; or give a closed flat shape as its
-    cut, with holes if it has some: `P.Annulus(.15, .9)` is a skirt. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
+    cut, with holes if it has some: `P.Annulus(.15, .9)` is a skirt. A mesh, a solid or a surface makes cloth of that shape, unstrained as it stands
+    there: a tent, a sack, a jacket out of a file. It takes the place of it, so add the cloth and not the mesh. `fabric` is a name (silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper) or a `P.Fabric`.
 
     `pinned` says what holds it: an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it, counted where the cloth lies then; with
     what it is held to and goes along with, `(P.LEFT, pole)`; or a list of these. A corner and a place are a small patch, sewn up as a sail's is. `cloth.pin(place, to=yard)` does the same later in the script,
@@ -181,18 +181,28 @@ class Cloth(SurfaceHandle):
         if hem is not None and (is_expr(hem) or not (math.isfinite(hem) and hem >= 0)):
             _refuse(f"P.{what}(hem={hem!r}): metres, a number not below 0")
         self.fabric = fabric if isinstance(fabric, Fabric) else Fabric(fabric)
-        start, faces, pattern, draft = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
-        low = pattern.min(0)
-        size = np.maximum(pattern.max(0) - low, 1e-9)
-        uvs = (pattern - low) / size
-        held = shapes.constant(start, faces, normals="smooth", crease=None, uvs=uvs, colors=None)
-        still = dict(place=start, velocity=np.zeros_like(start), names=[], values=[])
+        made = None
+        if isinstance(node := getattr(cut_out, "node", None), Surface):
+            if width is not None or height is not None or depth is not None:
+                _refuse(f"P.{what}: a mesh has its own size; leave width=, height= and depth= out")
+            made = _sewn(what, cut_out, spacing, self.fabric)
+            start, faces, pattern, draft, area = made.start, made.faces, made.flat, made.draft, made.area
+            side, seam, over = math.sqrt(area), start, bakes.Over(made.on, made.over, shapes.constant(start, faces, normals="smooth", crease=None, uvs=None, colors=None))
+            drawn, held = made.drawn, shapes.constant(made.drawn, made.drawn_faces, normals="smooth", crease=None, uvs=made.uvs, colors=None)
+        else:
+            start, faces, pattern, draft = _cut(what, cut_out, width, height, depth, spacing, self.fabric)
+            low = pattern.min(0)
+            size = np.maximum(pattern.max(0) - low, 1e-9)
+            area, side, seam, over = _area(pattern, faces), size.min(), pattern, None
+            drawn, held = start, shapes.constant(start, faces, normals="smooth", crease=None, uvs=(pattern - low) / size, colors=None)
+        still = dict(place=drawn, velocity=np.zeros_like(drawn), names=[], values=[])
         shape = shapes.Shape(held, shapes.write_blocks([still], held, 1., exact=False), 1, True, ())
-        node = Surface(mesh=(start[held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
+        node = Surface(mesh=(drawn[held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
         node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle),
-                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched), draft=draft, faces=faces, area=_area(pattern, faces))
+                                 layers=_hemmed(seam, faces, min(HEMS.get(self.fabric.name, 0), side / 16) if hem is None else float(hem)), touches=tuple(touched), draft=draft, faces=faces, area=area,
+                                 apart=made is not None, over=over)
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
@@ -290,14 +300,19 @@ class Cloth(SurfaceHandle):
 
     def _standing(self) -> np.ndarray:
         """Its points at the start, where they stand in the scene now."""
-        from palladion.mobject.frame import map_points
-        from palladion.mobject.membership import to_scene
-
-        (at, off), = to_scene(self, map_points(self.node, self.node.cloth.start, None))
         try:
-            return np.asarray(at, float).reshape(-1, 3) + [0. if v is None else float(v) for v in off]
+            return _standing(self, self.node.cloth.start)
         except TypeError:
             _refuse("Cloth.pin: a place on it is asked for while the cloth itself follows something that moves; name an edge or a corner, P.LEFT")
+
+
+def _standing(thing: Mobject, points: np.ndarray) -> np.ndarray:
+    """Points of something where they are in the scene now; a TypeError where that changes as it plays."""
+    from palladion.mobject.frame import map_points
+    from palladion.mobject.membership import to_scene
+
+    (at, off), = to_scene(thing, map_points(thing.node, points, None))
+    return np.asarray(at, float).reshape(-1, 3) + [0. if v is None else float(v) for v in off]
 
 
 def _pins(pinned) -> list[tuple]:
@@ -345,8 +360,8 @@ def _hemmed(pattern: np.ndarray, faces: np.ndarray, hem: float, sewn: np.ndarray
     if sewn is not None and len(sewn):
         name = lambda e: np.sort(np.asarray(e, np.int64), 1) @ (len(pattern), 1)  # noqa: E731
         rims = rims[~np.isin(name(rims), name(sewn))]
-        if not len(rims):
-            return None
+    if not len(rims):  # shut all round, as a ball
+        return None
     a, b = (pattern[k] for k in rims.T)
     n = max(1, math.ceil(float(np.sqrt(((b - a) ** 2).sum(1)).max()) / (hem / 4)))
     rim = cKDTree((a[:, None] + (b - a)[:, None] * (np.arange(n) / n)[:, None]).reshape(-1, pattern.shape[1]))
@@ -421,10 +436,71 @@ def spaced_for(area: float, fabric: Fabric, spacing: float | None = None) -> tup
     return spacing, bool(draft)
 
 
-def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
-    """Its points in space, its triangles, its points in the plane of the cloth, warp along x, and whether it is a draft."""
+@dataclass
+class _Sewn:
+    """A mesh as cloth: what is worked out, of even triangles each laid flat by itself, and what is drawn over it, the mesh with its picture's coordinates."""
+
+    start: np.ndarray
+    faces: np.ndarray
+    flat: np.ndarray  # a corner
+    draft: bool
+    area: float
+    drawn: np.ndarray
+    drawn_faces: np.ndarray
+    uvs: np.ndarray | None  # a corner
+    on: np.ndarray
+    over: np.ndarray
+
+
+def _sewn(what: str, thing, spacing, fabric: Fabric) -> _Sewn:
+    """A mesh or a formula's surface, where it stands in the scene, is the shape that the cloth has unstrained."""
+    from .even import even, finer, laid_flat, stands_over, welded
+
+    _spacing_said(what, spacing)
+    node = thing.node
+    if node.mesh is not None:
+        faces, uvs = node.mesh[1].reshape(-1, 3).astype(np.int64), None if node.uvs is None else np.asarray(node.uvs, float).reshape(-1, 2)
+        points = np.asarray(node.mesh[0], float).reshape(-1, 3)
+    else:
+        nu, nv = node.samples
+        points, k = thing._points(), (np.arange(nu - 1)[:, None] * nv + np.arange(nv - 1)).reshape(-1)
+        if len(points) != nu * nv:
+            _refuse(f"P.{what}(surface): the formula has no place for some of its points")
+        faces = np.concatenate([np.stack([k, k + nv, k + nv + 1], 1), np.stack([k, k + nv + 1, k + 1], 1)])
+        uvs = np.stack(np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing="ij"), -1).reshape(-1, 2)
+    try:
+        points = _standing(thing, points)
+    except TypeError:
+        _refuse(f"P.{what}(mesh): it follows something that moves, so it has no one place where the cloth begins; give one that stands")
+    uvs = np.zeros((len(faces), 3, 2)) if uvs is None else uvs[faces]
+    P, F, left = welded(points, faces)
+    area = float(np.linalg.norm(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]), axis=1).sum() / 2)
+    if not area > 0:
+        _refuse(f"P.{what}(mesh): its triangles have no area")
+    spacing, draft = _spacing_for(what, area, fabric, spacing)
+    e = even(P, F, spacing)
+    D, T, uvs = finer(P, F, uvs[left], 1.5 * spacing)
+    way = np.zeros_like(D)
+    for k in range(3):
+        np.add.at(way, T[:, k], np.cross(D[T[:, 1]] - D[T[:, 0]], D[T[:, 2]] - D[T[:, 0]]))
+    flat = laid_flat(e.points, e.faces, np.tile((1e-3, 0., -1.), (len(e.faces), 1)))  # the warp hangs down, and lies along x where it can't
+    return _Sewn(e.points, e.faces, flat, draft, area, D, T, uvs, *stands_over(e.points, e.faces, D, way, .5 * spacing))
+
+
+def _spacing_said(what: str, spacing) -> None:
     if spacing is not None and not (isinstance(spacing, (int, float)) and math.isfinite(spacing) and spacing > 0):
         _refuse(f"P.{what}(spacing={spacing!r}): metres, a number above 0")
+
+
+def _spacing_for(what: str, area: float, fabric: Fabric, spacing) -> tuple[float, bool]:
+    if spacing is not None and 2 / 3**.5 * area / spacing**2 > 2_000_000:
+        _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
+    return spaced_for(area, fabric, spacing)
+
+
+def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    """Its points in space, its triangles, its points in the plane of the cloth, warp along x, and whether it is a draft."""
+    _spacing_said(what, spacing)
     if shape is None:
         said = {k: v for k, v in (("width", width), ("height", height), ("depth", depth)) if v is not None}
         if len(said) != 2 or any(is_expr(v) or not math.isfinite(v) or v <= 0 for v in said.values()):
@@ -436,9 +512,6 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
     else:
         if width is not None or height is not None or depth is not None:
             _refuse(f"P.{what}: a cut has its own size; leave width=, height= and depth= out")
-        if hasattr(shape, "node") and isinstance(shape.node, Surface) and shape.node.mesh is not None:
-            at, faces = shape.node.mesh[0].reshape(-1, 3).astype(float), triangles(shape.node.mesh[1].reshape(-1, 3), len(shape.node.mesh[0]) // 3).astype(np.int64)
-            raise NotImplementedError(f"P.{what}(mesh): a mesh as the cut, {len(at)} points and {len(faces)} triangles, is not laid out flat yet; give a closed flat shape")
         rims = _outlines(what, shape)
         points = np.concatenate(rims)
         flat = np.flatnonzero(np.ptp(points, axis=0) < 1e-6)
@@ -450,9 +523,7 @@ def _cut(what: str, shape, width, height, depth, spacing, fabric: Fabric) -> tup
     area = 2 * max(areas) - sum(areas)  # one outline, and holes in it
     if not area > 0:
         _refuse(f"P.{what}(shape): one closed outline, and holes in it if there are some, that encloses some cloth")
-    if spacing is not None and 2 / 3**.5 * area / spacing**2 > 2_000_000:
-        _refuse(f"P.{what}(spacing={spacing:g}): that is more than two million points")
-    spacing, draft = spaced_for(area, fabric, spacing)
+    spacing, draft = _spacing_for(what, area, fabric, spacing)
     if shape is not None:
         rims = [_spaced(r, spacing) for r in rims]
     pattern, faces = cut.cut(rims, spacing)
