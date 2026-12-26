@@ -896,6 +896,59 @@ TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
   }
 }
 
+// Under a lamp that casts too: sharp, in the two views of a moving frame, and where only the lamp changes in the shutter.
+// The card has a gradient, which its paths cannot draw.
+TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  constexpr auto c = gpu::DeviceClass::VulkanCore;
+  struct Case { const char* name; std::uint32_t steps; bool moves, dims; const char* view; bool turned = false; };
+  for (const Case& one : {Case{"sharp", 1, true, true, "engine.lit3d"}, {"moving", 8, true, false, "engine.shutter.lookup"},
+                          {"dimming", 8, false, true, "engine.lit3d"}, {"stretched and turned", 1, false, false, "engine.lit3d", true}}) {
+    SCOPED_TRACE(one.name);
+    eval::test::Package p;
+    p.base(p.camera(), P::Translation, constant({0, 0, 10}));
+    p.t().root = p.frames(60);
+    const auto mesh = p.mesh(0), lamp = p.light(0, schema::LightKind::Directional), card = p.group(0, schema::Embedding::PlanarInWorld);
+    const auto square = p.path(card, eval::test::unit_square());
+    p.base(square, P::FillOpacity, constant({1})), p.base(square, P::StrokeOpacity, constant({0}));
+    p.paint_with(square, true, p.gradient<schema::LinearGradientT>(p.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 1, 0}));
+    if (one.turned) p.base(card, P::Scale, constant({3, 1, 1})), p.base(card, P::Rotation, constant({0, 0, std::sin(.2), std::cos(.2)}));
+    if (one.moves)
+      for (const auto n : {mesh, card}) p.tween(n, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+    if (one.dims) p.tween(lamp, P::Illuminance, p.t().root, constant({1}), constant({5}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    auto device = gpu::trace::TraceDevice::running(c);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d", parts.rays = parts.two_views = true;
+    const auto r = make_registry(c, parts);
+    auto input = graph::builtin_preset("preview", *r).value();
+    input.settings->shutter_steps = one.steps;
+    auto facts = gpu::trace::factsFor(c);
+    facts.rays.enabled = true;
+    std::string why;
+    auto resolved = graph::resolve_preset(input, *r, c, facts, &why);
+    ASSERT_TRUE(resolved) << why;
+    graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
+    roots.two_views = one.steps > 1;
+    PackageSource source(std::make_shared<SceneWorkers>(scene), {30}, r, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents(), std::move(roots));
+    const auto made = source.describe(0, 0);
+    EXPECT_EQ(made->refusal, "");
+    ASSERT_TRUE(made->graph);
+    const auto has = [&](std::string_view kind) { return std::ranges::any_of(made->graph->nodes(), [&](const auto& n) { return n.kind->id == kind; }); };
+    EXPECT_TRUE(has("engine.lamp_shares") && has(one.view));
+    // An upright one is kept, one at an angle, or stretched as it turns, is drawn for the frame.
+    std::string kinds;
+    for (const auto& n : made->graph->nodes()) kinds += " " + n.kind->id;
+    EXPECT_TRUE(has(one.turned ? "engine.cards2d" : "engine.layer2d")) << kinds;
+  }
+}
+
 TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersAreDrawn) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   loop::Engine engine(*device, {});
@@ -1191,7 +1244,7 @@ TEST_F(PackageTest, AFinishStandsOverTheCompositeAndUnderWhatIsFixedToTheFrame) 
         ASSERT_EQ(nodes[view3d::kGlowLight].size(), mesh ? 1u : 0u);
         if (mesh) {
           const graph::Node& glow = *nodes[view3d::kGlowLight][0];
-          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return port.at(0).from != graph::Input::From::Absent; }), 2);
+          EXPECT_EQ(std::ranges::count_if(glow.inputs, [](const auto& port) { return !port.empty() && port[0].from != graph::Input::From::Absent; }), 2);
           EXPECT_EQ(glow.params[1].f[0], .5f);
         }
         EXPECT_EQ(nodes["engine.overlay2d"].size(), 2u);

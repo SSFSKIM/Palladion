@@ -6,9 +6,6 @@
 #define FOLDS 0
 #endif
 #include "coverage2d_paint.slang"
-#ifdef LIGHT
-#include "coverage2d_light.slang"
-#endif
 #include "coverage2d_bin_float.slang"
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
@@ -98,12 +95,11 @@ uint placesOrArea(uint cov, uint places) {
   return places*1024u;
 #endif
 }
-// What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it; and a pixel is the mean
-// of its fragments. Both of encoded values as in a flat drawing, or with LIGHT of light.
+// What a drawing covers of a pixel in part mixes what was there with itself, laid over all of it: encoded values as in a flat
+// drawing, or with LIGHT light.
 uint4 partly(Drawn d, uint4 below, uint cov) {
 #ifdef LIGHT
-  const uint4 above = blend<true>(d.mode,below,d.color);
-  return cov >= 65536u ? above : cov == 0u ? below : fixedOfLight(lerp(lightOfFixed(below),lightOfFixed(above),float(cov)*(1.0f/65536.0f)));
+  return mixedLight(below,blend<true>(d.mode,below,d.color),cov);
 #else
   return blend<true>(d.mode,below,scaled(d.color,cov));
 #endif
@@ -128,19 +124,6 @@ uint4 meanOf(Fragments of, uint4 byAreas, Uneven uneven) {
   return k == 0.0f ? byAreas : k == 1.0f ? meanOf(of) : fixedOfLight(lerp(lightOfFixed(byAreas),lightOfFixed(meanOf(of)),k));
 }
 #endif
-uint4 meanOf(Fragments of) {
-#ifdef LIGHT
-  float4 sum = float4(0.0f);
-  [ForceUnroll] for (uint f=0u; f<kFragments; ++f) {
-    const uint n = bitsOf(of.mask[f]);
-    if (n == 64u) return of.color[f];
-    if (n != 0u) sum += float(n)*lightOfFixed(of.color[f]);
-  }
-  return fixedOfLight(sum*(1.0f/64.0f));
-#else
-  return of.mean();
-#endif
-}
 uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.

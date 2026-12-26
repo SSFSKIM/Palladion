@@ -284,12 +284,7 @@ double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U h
   return longest;
 }
 
-// The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
-const CardPictures* pictures_of(const void* frame) {
-  const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
-  return all && all->products() ? all : nullptr;
-}
-constexpr Address kCardsAt = (kViews + 1) * kRef + kRefsEnd, kCardsRef = (1 + 2 * (kViews + 1)) * kOverlayRef;  // shutter.slang's
+constexpr Address kCardsAt = (kViews + 1) * kRef + kRefsEnd;  // shutter.slang's
 
 std::string name_of(Pass p, U view) {
   const auto of = [&](const char* name) { return "shutter." + std::string(name) + std::to_string(view); };
@@ -864,20 +859,10 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const auto overlay = [&](U k, U component) { return Named{c, e}.overlay(Overlay, k, component); };
   const float range = depth_range(c.frame, part(view, steps).step);
   if (pass == CardAddresses) {
-    std::vector<Address> slots, products;
+    std::vector<Address> slots;
     for (U s = 0; s <= moment_step::Spans; ++s) slots.push_back(address(SlotRef::own(cards + s)));
-    const auto& list = c.nodes.front()->inputs[Pictures];
-    const auto product = [&](std::size_t i) {
-      std::size_t same = 0;
-      while (list[same].node != list[i].node) ++same;
-      return address(SlotRef::input(Pictures, std::int32_t(same)));
-    };
-    const std::size_t kept = pictures->layers.names.size();
-    for (std::size_t i = 0; i < kept; ++i) products.push_back(product(i));
-    if (pictures->drawn)
-      for (const auto& drawn : pictures->drawn->laid()) products.push_back(product(kept) + drawn.first);
     const float ranges[] = {depth_range(c.frame, part(0, steps).step), depth_range(c.frame, part(1, steps).step)};
-    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, products, ranges);
+    moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, moment_step::products(*pictures, {c, e}, Pictures), ranges);
     e->end();
     return;
   }

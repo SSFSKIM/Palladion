@@ -3328,15 +3328,17 @@ def RadialGradientEnd(builder):
 #
 # It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 # nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-# Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
-# that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
-# blend mode above the source does not act on it.
+# Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
+# sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
+# wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
+# multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
+# does not act on it.
 #
 # On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 # has no box and takes no part in a layout.
 #
 # Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-# that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
+# that is a clip; the interpolation OkLab; a Skew but a constant 0.
 class SoftPicture(object):
     __slots__ = ['_tab']
 
@@ -17920,8 +17922,33 @@ class InWorldCard(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # As an overlay step's. The card is a sheet of its own: what is on it blends with what is below it there, and not
+    # with what the sheet lies before.
+    # InWorldCard
+    def Groups(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 20
+            obj = DrawGroup()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # InWorldCard
+    def GroupsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # InWorldCard
+    def GroupsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
 def InWorldCardStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def InWorldCardAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -17940,6 +17967,12 @@ def InWorldCardAddDraws(builder, draws):
 
 def InWorldCardStartDrawsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def InWorldCardAddGroups(builder, groups):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(groups), 0)
+
+def InWorldCardStartGroupsVector(builder, numElems):
+    return builder.StartVector(20, numElems, 4)
 
 def InWorldCardEnd(builder):
     return builder.EndObject()

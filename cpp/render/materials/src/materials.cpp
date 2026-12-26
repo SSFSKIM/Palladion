@@ -507,7 +507,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
   });
 }
 
-void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {
+void add_materials(Registry& r, std::shared_ptr<const package::Package> package, bool cards) {
   const auto wears = [](const package::Shader& s) { return eval::on_surface(s.point); };
   if (!package || !r.kind(view3d::kMaterials) || std::ranges::none_of(package->shaders(), wears)) return;
   constexpr gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
@@ -545,7 +545,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     std::string error;
     if (!r.add_implementation(std::move(i), &error) || !r.prefer(kind, cls, {"materials.points"}, &error)) throw std::logic_error("add_materials: " + error);
   }
-  view3d::register_material_lit(r);
+  view3d::register_material_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
 }
 
 }  // namespace palladion::render::materials

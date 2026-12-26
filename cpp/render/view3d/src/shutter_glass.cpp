@@ -230,7 +230,7 @@ void register_shutter_glass(Registry& r) {
   NodeKind k = *wide;
   k.id = kShutterGlass;
   const auto& lit = r.kind(kLit)->inputs;
-  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.end());
+  k.inputs.insert(k.inputs.end(), lit.begin() + lit_step::Front, lit.begin() + lit_step::Materials);
   PortDecl light;
   light.name = "light";
   k.inputs.push_back(light);

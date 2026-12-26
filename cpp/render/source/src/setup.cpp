@@ -62,9 +62,14 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
+bool reads_cards(const graph::RegistrySnapshot& r) {
+  const auto kinds = r.implemented_kinds();
+  return std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end();
+}
+
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
-  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
 }
 
 }  // namespace
@@ -86,7 +91,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
-    view3d::register_lit_kind(r), view3d::register_lit(r);
+    view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {
@@ -124,7 +129,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
-  materials::add_materials(r, std::move(shaders));
+  materials::add_materials(r, std::move(shaders), reads_cards(base));
   return r.freeze();
 }
 
@@ -162,8 +167,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  const auto kinds = r.implemented_kinds();
-  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  const view3d::ShutterOptions with{.cards = reads_cards(base)};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }

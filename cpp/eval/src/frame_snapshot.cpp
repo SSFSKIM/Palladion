@@ -1169,11 +1169,17 @@ class Realizer {
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
+    const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); };
+    GroupRuns runs(e_, Beside(e_.ordered, at));
     paint(kOpening, self, [&](std::uint32_t i) {
-      if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-        draws(steps_.opened(i), i, opens_, in_card_frame(i, root), c->draws);
+      if (!prep(i).draws_2d() || prep(i).card != std::int32_t(root)) return;
+      const std::size_t before = c->draws.size();
+      draws(steps_.opened(i), i, opens_, in_card_frame(i, root), c->draws);
+      if (!e_.grouped.empty()) runs.add(e_.group_of[i], std::uint32_t(c->draws.size() - before));
     }, [](std::uint32_t) {});  // no layer lies on a card
     if (c->draws.empty()) return nullptr;
+    if (!e_.grouped.empty())
+      c->groups = runs.made(at, [&](std::uint32_t i) { return at(i).visible; }, [&](std::uint32_t i) { return at(i).within; });
     c->entity = prep(root).entity;
     c->plane = per_step(root);
     c->domain =

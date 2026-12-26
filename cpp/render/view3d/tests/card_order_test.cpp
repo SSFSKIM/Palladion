@@ -1,0 +1,137 @@
+// Cards at any angle, over, through and in rings about one another: the order that their pieces are put in, against the depths
+// at the pixels themselves, in both of the shutter's views and between them.
+#include "../src/card_order.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+namespace palladion::render::view3d::card_order {
+namespace {
+constexpr U W = 640, H = 360;
+double of(const std::array<double, 3>& d, double x, double y) { return d[0] * x + d[1] * y + d[2]; }
+
+struct Scene {
+  std::vector<std::array<std::optional<Lying>, 2>> lying;
+  std::vector<U> upright, leaning;
+  Views views{W, H, {.25, .75}};
+};
+Outline turned(double x, double y, double a, double b, double angle) {
+  Outline out;
+  for (const auto& [u, v] : {std::pair{-a, -b}, {a, -b}, {a, b}, {-a, b}}) out.push_back({x + u * std::cos(angle) - v * std::sin(angle), y + u * std::sin(angle) + v * std::cos(angle)});
+  return out;
+}
+bool inside(const Outline& o, double x, double y) {
+  if (o.empty()) return false;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const auto &p = o[i], &q = o[(i + 1) % 4];
+    if ((q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]) < 0) return false;
+  }
+  return true;
+}
+// Of each view, a pixel's cards by depth, and by the order of the pieces that are there.
+void check(const Scene& s, const std::vector<Piece>& pieces, std::mt19937& rng, bool cut) {
+  std::uniform_real_distribution<double> at(0, 1);
+  std::size_t shared = 0, off = 0;
+  for (int k = 0; k < 20000; ++k) {
+    const std::size_t v = k % 2;
+    const double x = at(rng) * W, y = at(rng) * H, t = s.views.times[v];
+    std::vector<U> want, got;
+    for (U c = 0; c < s.lying.size(); ++c)
+      if (s.lying[c][v] && inside(s.lying[c][v]->at, x, y)) want.push_back(c);
+    const auto depth = [&](U c) { return of(s.lying[c][v]->depth, x, y); };
+    std::ranges::stable_sort(want, [&](U a, U b) { return depth(a) > depth(b); });
+    bool near = false;  // so near one another that the two differ
+    for (std::size_t i = 1; i < want.size(); ++i) near = near || depth(want[i - 1]) - depth(want[i]) < 1e-3;
+    if (near || want.size() < 2) continue;
+    for (const Piece& p : pieces) {
+      bool there = std::ranges::find(want, p.card) != want.end();
+      for (const auto& c : p.cuts) there = there && (std::lerp(of(c.first, x, y), of(c.last, x, y), t) >= 0) == c.nearer;
+      if (there) got.push_back(p.card);
+    }
+    ++shared;
+    ASSERT_EQ(got.size(), want.size()) << "a card is there once";
+    off += got != want;
+  }
+  EXPECT_GT(shared, 300u);
+  EXPECT_LE(off, cut ? shared / 500 : shared) << "slivers alone";
+}
+
+TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> u(-1, 1);
+  for (int scene = 0; scene < 60; ++scene) {
+    Scene s;
+    const U n = 3 + U(scene % 20);
+    for (U c = 0; c < n; ++c) {
+      const bool leans = c % 3 || scene % 4 == 0;
+      const double x = W * (.5 + .4 * u(rng)), y = H * (.5 + .4 * u(rng)), a = 60 + 100 * std::fabs(u(rng)), b = 40 + 80 * std::fabs(u(rng)), z = 2 + u(rng);
+      const double gx = leans ? 4e-3 * u(rng) : 0, gy = leans ? 4e-3 * u(rng) : 0, turn = u(rng), goes = scene % 2 ? 20 * u(rng) : 0, nearer = scene % 2 && leans ? .3 * u(rng) : 0;
+      for (std::size_t v = 0; v < 2; ++v) {
+        const double cx = x + goes * double(v);
+        s.lying.resize(n);
+        s.lying[c][v] = Lying{{gx, gy, z + nearer * double(v) - gx * cx - gy * y}, turned(cx, y, a, b, turn)};
+      }
+      (leans ? s.leaning : s.upright).push_back(c);
+    }
+    std::ranges::sort(s.upright, [&](U a, U b) { return s.lying[a][0]->depth[2] > s.lying[b][0]->depth[2]; });
+    const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 4096);
+    SCOPED_TRACE(scene);
+    ASSERT_NO_FATAL_FAILURE(check(s, pieces, rng, true));
+    std::vector<U> up;
+    for (const Piece& p : pieces) {
+      EXPECT_LE(p.cuts.size(), 8u);
+      if (p.leans) continue;
+      up.push_back(p.card);
+      EXPECT_TRUE(p.cuts.empty());
+    }
+    EXPECT_EQ(up, s.upright);
+    ASSERT_NO_FATAL_FAILURE(check(s, arrange(s.lying, s.upright, s.leaning, s.views, n), rng, false));  // whole, and none lost
+  }
+}
+
+// A floor and what stands on it: the floor is cut by those that are parallel to the picture and cuts none of the others,
+// which are before it.
+TEST(CardOrder, WhatStandsOnAFloorIsNotCut) {
+  Scene s;
+  s.lying.resize(6);
+  const Outline all{{-100, 150}, {W + 100., 150}, {W + 100., H + 50.}, {-100, H + 50.}};
+  const std::array<double, 3> floor{0, .01, -1.};
+  for (std::size_t v = 0; v < 2; ++v) s.lying[0][v] = Lying{floor, all};
+  s.leaning.push_back(0);
+  for (U c = 1; c < 6; ++c) {
+    const double x = 100. * c, foot = 160 + 30. * c, z = of(floor, x, foot), gx = c % 2 ? 0 : 1e-4;
+    for (std::size_t v = 0; v < 2; ++v) s.lying[c][v] = Lying{{gx, 0, z - gx * x}, {{x - 40, foot - 100}, {x + 40, foot - 100}, {x + 40, foot + .01}, {x - 40, foot + .01}}};
+    (c % 2 ? s.upright : s.leaning).push_back(c);
+  }
+  std::ranges::reverse(s.upright);
+  const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 1024);
+  EXPECT_LE(pieces.size(), 6u + 3);
+  for (const Piece& p : pieces) EXPECT_TRUE(p.card == 0 || p.cuts.empty()) << p.card;
+}
+
+// One that goes through a row of upright ones is cut at each, and each piece keeps the few cuts that bound it.
+TEST(CardOrder, ASheetGoesThroughARowOfUprightCards) {
+  Scene s;
+  constexpr U kRow = 30;
+  s.lying.resize(kRow + 1);
+  const std::array<double, 3> sheet{1e-3, 2e-3, 0};
+  std::mt19937 rng(3);
+  for (std::size_t v = 0; v < 2; ++v) {
+    s.lying[0][v] = Lying{sheet, turned(.5 * W, .5 * H, .5 * W, .5 * H, 0)};
+    for (U c = 1; c <= kRow; ++c) {
+      const double x = W * (c - .5) / kRow, y = .5 * H;
+      s.lying[c][v] = Lying{{0, 0, of(sheet, x, y)}, turned(x, y, 30, 120, 0)};
+    }
+  }
+  s.leaning.push_back(0);
+  for (U c = kRow; c > 0; --c) s.upright.push_back(c);
+  const auto pieces = arrange(s.lying, s.upright, s.leaning, s.views, 1024);
+  EXPECT_EQ(pieces.size(), 2 * kRow + 1);
+  for (const Piece& p : pieces) EXPECT_LE(p.cuts.size(), 3u);
+  ASSERT_NO_FATAL_FAILURE(check(s, pieces, rng, true));
+}
+}  // namespace
+}  // namespace palladion::render::view3d::card_order

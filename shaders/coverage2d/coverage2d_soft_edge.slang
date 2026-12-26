@@ -21,40 +21,35 @@ float depthOf(float share) {
     return share > 0.5f ? -x : x;
 }
 
-// What the draw's colour is multiplied by. `w`: the edge's record.
-uint4 softEdgeAt(uint* table, uint4* places, uint* w, uint2 pixel, RestPlace at) {
-    uint4* head = (uint4*)w;
-    const uint4 h0 = head[0], h1 = head[1], h2 = head[2], h3 = head[3];  // by the places of EDGE_*
-    const int2 corner = asint(h0.xy);
-    const uint shift = h1.x;
-    const int2 c = clamp((int2(pixel) - corner) >> int(shift), int2(0), int2(h0.zw) - 1);
-    const float2 q = float2(pixel) + float2(EDGE_AT_X, EDGE_AT_Y);
-    const uint2 cell = *(uint2*)(w + EDGE_HEADER + 2u * (uint(c.y) * h0.z + uint(c.x)));
-    uint* list = w + h1.y + cell.x;
-    uint4* pieces = (uint4*)(w + h1.z);
-    const uint count = cell.y >> 8, flags = h2.z;
-    int turns = int(cell.y & 255u) - 128;
-
-    float half_ = asfloat(h2.w);
-    if (h2.x != 0u && count != 0u) {
-        uint4* about = (uint4*)(w + h1.w);
-        float sum = 0.0f, all_ = 0.0f;
-        [loop] for (uint i = 0u; i < h2.x; ++i) {
-            const float3 p = asfloat(about[i].xyz);
-            const float2 d = q - p.xy;
-            const float k = inverse((d.x * d.x + d.y * d.y) + asfloat(0x35800000u));  // 2^-20
-            sum = sum + k * p.z;
-            all_ = all_ + k;
-        }
-        half_ = sum * inverse(all_);
+// A record's cell, of the pixel of the number `pixel`.
+struct EdgeCell {
+    int2 at;
+    uint* list;
+    uint count;
+    int turns;
+    __init(uint* w, int2 pixel) {
+        uint4* head = (uint4*)w;
+        const uint4 h0 = head[0], h1 = head[1];  // by the places of EDGE_*
+        at = clamp((pixel - asint(h0.xy)) >> int(h1.x), int2(0), int2(h0.zw) - 1);
+        const uint2 cell = *(uint2*)(w + EDGE_HEADER + 2u * (uint(at.y) * h0.z + uint(at.x)));
+        list = w + h1.y + cell.x;
+        count = cell.y >> 8;
+        turns = int(cell.y & 255u) - 128;
     }
-    half_ = max(half_, EDGE_LEAST);
+};
+// The share of the outline that a kernel of the radius `half_` about `q` has.
+float edgeInside(uint* w, EdgeCell cell, float2 q, float half_) {
+    uint4* head = (uint4*)w;
+    const int2 corner = asint(head[0].xy);
+    const uint shift = head[1].x, flags = head[2].z;
+    uint4* pieces = (uint4*)(w + head[1].z);
+    int turns = cell.turns;
     const float per = inverse(half_), p = per * per, square = half_ * half_;
-    const float2 m = float2(corner + (((2 * c + 1) << int(shift)) >> 1)) + float2(EDGE_MIDDLE_X, EDGE_MIDDLE_Y);
+    const float2 m = float2(corner + (((2 * cell.at + 1) << int(shift)) >> 1)) + float2(EDGE_MIDDLE_X, EDGE_MIDDLE_Y);
     const float2 o = m - q;
     float terms = 0.0f;
-    [loop] for (uint i = 0u; i < count; ++i) {
-        const float4 s = asfloat(pieces[list[i]]);
+    [loop] for (uint i = 0u; i < cell.count; ++i) {
+        const float4 s = asfloat(pieces[cell.list[i]]);
         const float2 e = s.zw - s.xy, v = s.xy - q;
         const float side = e.y * v.x - e.x * v.y;
         const bool left = side > 0.0f;
@@ -79,16 +74,63 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, uint2 pixel, RestPlace at)
         share = share - 2.0f * floor(0.5f * share);
         share = share > 1.0f ? 2.0f - share : share;
     }
-    share = clamp(share, 0.0f, 1.0f);
+    return clamp(share, 0.0f, 1.0f);
+}
+
+// What the draw's colour is multiplied by. `w`: the edge's record; `fine`: a plane's PLANE_FINE.
+uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) {
+    uint4* head = (uint4*)w;
+    const uint4 h1 = head[1], h2 = head[2], h3 = head[3];
+    const uint flags = h2.z;
+    const float2 q = p.on.at + float2(EDGE_AT_X, EDGE_AT_Y);
+    const EdgeCell cell = EdgeCell(w, int2(floor(p.on.at)));
+
+    float half_ = asfloat(h2.w);
+    if (h2.x != 0u && (cell.count != 0u || LEANS(p))) {
+        uint4* about = (uint4*)(w + h1.w);
+        float sum = 0.0f, all_ = 0.0f;
+        [loop] for (uint i = 0u; i < h2.x; ++i) {
+            const float3 a = asfloat(about[i].xyz);
+            const float2 d = q - a.xy;
+            const float k = inverse((d.x * d.x + d.y * d.y) + asfloat(0x35800000u));  // 2^-20
+            sum = sum + k * a.z;
+            all_ = all_ + k;
+        }
+        half_ = sum * inverse(all_);
+    }
+    float hard = EDGE_LEAST, along = 1.0f, share = 0.0f;  // of a pixel: half its softness, and the stretch of a read
+#ifdef LIGHT
+    if (p.leans) {
+        // As soft as the pixel's shorter side, and read along the longer.
+        const Ellipse e = ellipseOf(p.on.turn);
+        hard = EDGE_LEAST * clamp(e.least, 1.0f, fine);
+        half_ = max(half_, hard);
+        const float n = clamp(ceil((e.most * 0.666666687f) * inverse(half_)), 1.0f, EDGE_ALONG);
+        along = e.most * inverse(n);
+        const float2 first = float2(asint(head[0].xy)), all_ = float2(head[0].zw << h1.x);
+        [loop] for (uint k = 0u; k < uint(n); ++k) {
+            const float2 u = p.on.at + ((float(k) - 0.5f * (n - 1.0f)) * along) * e.way, in_ = floor(u) - first;
+            // Its cells hold all that the edge reaches.
+            if (!(in_.x >= 0.0f && in_.y >= 0.0f && in_.x < all_.x && in_.y < all_.y)) continue;
+            share = share + edgeInside(w, EdgeCell(w, int2(floor(u))), u + float2(EDGE_AT_X, EDGE_AT_Y), half_);
+        }
+        share = clamp(share * inverse(n), 0.0f, 1.0f);
+    } else
+#endif
+    {
+        half_ = max(half_, hard);
+        share = edgeInside(w, cell, q, half_);
+    }
+    const float per = inverse(half_);
     const bool colours = (flags & EDGE_STOPS) != 0u;
     if (!colours && h3.x == 0u) return uint4(fixedOf(share));
 
     float t = 0.5f * depthOf(share), stretch = 0.5f * per;
+    if (LEANS(p)) stretch = stretch * max(along, hard);
     if (h3.x != 0u) {
-        const uint4 g = imageAt(places + (h3.x - 1u), float4(1.0f), fineOf(at.at));
-        const float light = float(((g.x + g.y) + g.z) >> 4) * asfloat(0x34AAAAABu);  // a third of 2^-20
-        const float much = asfloat(h3.y) * (1.0f - EDGE_LEAST * per), over_ = inverse(max(1.0f - much, stretch));
-        if (t > -0.5f && t < 0.5f) t = clamp((t + much * (light - 0.5f)) * over_, -0.5f, 0.5f);
+        const float2 g = grainOn(places + (h3.x - 1u), p);
+        const float much = (asfloat(h3.y) * g.y) * (1.0f - hard * per), over_ = inverse(max(1.0f - much, stretch));
+        if (t > -0.5f && t < 0.5f) t = clamp((t + much * (g.x - 0.5f)) * over_, -0.5f, 0.5f);
         stretch = stretch * over_;
     }
     if (!colours) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));

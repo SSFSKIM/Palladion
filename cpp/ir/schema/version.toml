@@ -65,5 +65,6 @@
 # 68: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
 # 69: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
-version = 69
+# 70: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+version = 70
 fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

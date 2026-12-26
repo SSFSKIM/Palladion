@@ -2198,7 +2198,9 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.tween(mesh, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);
   s.tween(card, P::Translation, all, constant({0, 1, 0}), constant({0, 2, 0}));
-  const auto label = s.path(card, unit_square());
+  const auto faded = s.group(card);
+  s.base(faded, P::LayerOpacity, constant({0.5}));
+  const auto label = s.path(faded, unit_square());
   s.base(label, P::StrokeWidth, constant({0.25}));
   const auto shape = s.path(0, unit_square(), S::FillRule::EvenOdd);
   s.base(shape, P::FillOpacity, constant({0.75}));

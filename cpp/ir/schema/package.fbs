@@ -623,15 +623,17 @@ table RadialGradient {
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 /// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
-/// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
-/// blend mode above the source does not act on it.
+/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. A card in the world is a
+/// sheet with coordinates of its own: what lies on it takes a source that does not as if the two sheets lay on one another,
+/// wherever the card stands. The Opacity and LayerOpacity of the source and of the nodes above it, up to that nearest node,
+/// multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a blend mode above the source
+/// does not act on it.
 ///
 /// On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
 /// has no box and takes no part in a layout.
 ///
 /// Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
-/// that is a clip; a user on an in-world card; the interpolation OkLab; a Skew but a constant 0.
+/// that is a clip; the interpolation OkLab; a Skew but a constant 0.
 table SoftPicture {
   source:uint = 4294967295 (id: 0);
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its

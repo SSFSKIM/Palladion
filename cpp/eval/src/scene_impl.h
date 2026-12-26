@@ -1319,13 +1319,13 @@ struct SceneEvaluator::Impl {
   /// The place of `lamp`'s origin, by how the two lie.
   std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
   /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
-  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
-  /// place_in has it. NaN where the part has no size.
+  /// long as its Translation. `under`: the nodes that the lamp and the part are placed under for one another, one that holds both
+  /// or the sheet of each (reads.h sheets_of), or nothing where they lie apart (lie_apart), as place_in has it. NaN where the part has no size.
   struct LampIn {
     std::array<double, 3> at;
     double unit = 1;
   };
-  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
   /// A Seen read (package.fbs). NaN where the frame could not show it.
   std::array<double, 10> seen(std::uint32_t node, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.

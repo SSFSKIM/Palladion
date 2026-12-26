@@ -70,8 +70,10 @@ enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinP
                   // The further ones of steps that fold.
                   FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, DrawnPaint, DrawnComplex, PicturePlaces, kAllKernels,
                   PackLayer = kAllKernels, GatherReport };  // a layer's node's and that of several pictures, their last pipelines
-// Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
-enum CardKernel : U { CardPack = kKernels, CardStrips, CardLight, kCardKernels = CardLight + 3 };
+// Of the cards' nodes, after those of their passes: the pack pass, that of a drawing in strips, and for drawings on planes P6's
+// three and, where they fold, the levels' eight.
+enum CardKernel : U { CardPack, CardStrips, CardLight, CardLevels = CardLight + 3, kCardKernels = CardLevels + 8 };
+constexpr U card_kernel(U k, bool folds) { return (folds ? U(kAllKernels) : U(kKernels)) + k; }
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -376,13 +378,15 @@ Several several_of(const void* frame, std::span<const Node* const> nodes) {
   Several out;
   if (nodes.front()->kind->id == kCardsKind) {
     const DrawnCards& cards = drawn_cards(frame);
-    for (size_t i = 0; i < cards.cards().size(); ++i) {
+    const DrawnCards::Maker* maker = cards.find(nodes.front()->params[0].hash);
+    if (!maker) throw std::invalid_argument("the frame context holds no such cards (coverage2d::DrawnCards)");
+    for (const uint32_t i : maker->cards) {
       const DrawnCard& c = cards.cards()[i];
       out.all.push_back({&cards.laid()[i].upload, &c.place, cards.laid()[i].first, cards.laid()[i].words, c.rows.empty() ? nullptr : &c, c.light});
       for (size_t k = 0; k < c.rows.size(); ++k)
         if (c.rows[k].place.drawn_across) out.all.push_back({&cards.laid()[i].rows[k], &c.rows[k].place, 0, 0, nullptr, c.light});
     }
-    out.bytes = cards.bytes();
+    out.folds = maker->folds, out.bytes = maker->bytes;
     return out;
   }
   const auto& ctx = regions::FrameContext::from(frame);
@@ -427,16 +431,9 @@ std::vector<CardSlots> card_places(const Several& of) {
   }
   return out;
 }
-bool fits_cards(const FitContext& c) {
+bool fits_several(const FitContext& c, bool folds) {
   try {
-    return c.within("cards with groups or paints", std::ranges::count_if(drawn_cards(c.frame).laid(), [](const auto& i) { return i.upload.folds; }), 0);
-  } catch (const std::exception&) {
-    return c.within("invalid frame data", 1, 0);
-  }
-}
-bool fits_parts(const FitContext& c, bool folds) {
-  try {
-    return c.within(folds ? "parts of solid draws without groups" : "parts with groups or paints", several_of(c.frame, c.nodes).folds != folds, 0);
+    return c.within(folds ? "drawings of solid draws without groups" : "drawings with groups or paints", several_of(c.frame, c.nodes).folds != folds, 0);
   } catch (const std::exception&) {
     return c.within("invalid frame data", 1, 0);
   }
@@ -631,7 +628,7 @@ std::vector<U> strip_words(const DrawnCard& c, const Drawing* own) {
     }
     ++row;
     out.insert(out.end(), {strip.cells, real(strip.from), real(strip.to), U(LAYER_TILE * p.x), U(LAYER_TILE * p.y + int(strip.cells) * int(s.first(i) - from)), p.drawn_across,
-                           U(row->at[layer_slot(LayerPixels, false)] / 16), U(row->at[layer_slot(LayerTiles, false)] / 16), p.drawn_down, U((row->at[Report] - own->at[Report]) / 4), 0, 0});
+                           U(row->at[layer_slot(LayerPixels, own->upload.folds)] / 16), U(row->at[layer_slot(LayerTiles, own->upload.folds)] / 16), p.drawn_down, U((row->at[Report] - own->at[Report]) / 4), 0, 0});
   }
   if (out.size() != STRIPS_WORDS + STRIP_WORDS * c.rows.size()) throw std::logic_error("coverage2d: a strip's words");
   return out;
@@ -681,16 +678,17 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.base = (u.constants[C_BASE + 3] ? u.constants[C_ROWS] + u.rows + 1 : 0) | (u.constants[C_ABOVE] ? COMPOSE_ABOVE : 0) | U(ids) << 31;
   p.ends = u.constants[C_ENDS];
   const U tiles = u.constants[C_TX] * u.constants[C_TY];
-  const auto draw = [&](Kernel k, U args, U list) {
+  const auto draw = [&](U k, U args, U list) {
     p.list = u.constants[C_COVER + V_LISTS] + 2 * list * tiles;
     e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
   };
   constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, FewComplex, ManyComplex, DrawnComplex};
-  for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
+  const auto of = [&](Kernel k) { return d.light ? card_kernel(CardLevels + (k - Edged), true) : U(k); };
+  for (U k = 0; k < 2 * V_KINDS; ++k) draw(of(kinds[k]), k, k);
   const Kernel values = u.constants[C_ABOVE] ? DrawnPaint : Many;  // which alone blends what may pass white
   if (ids) draw(values, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
-  draw(values, V_VALUES, V_VALUES);
+  draw(of(values), V_VALUES, V_VALUES);
 }
 
 void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
@@ -706,7 +704,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
                      at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
     e->bump({c.uses[3][0], slot(PackReport), U(d.words), LAYER_FULL_WORDS});
     if (cards && d.plane) p.strips = e->address(c.uses[5][0]) + d.at[Constants] + 4 * kConstantWords, p.all_pixels = e->address(c.uses[0][0]), p.all_tiles = e->address(c.uses[1][0]);
-    e->dispatch(c.pipelines[d.upload.folds ? U(PackLayer) : U(p.strips ? CardStrips : CardPack)], &p, sizeof p, at.across, at.down);
+    e->dispatch(c.pipelines[card_kernel(p.strips ? CardStrips : CardPack, d.upload.folds)], &p, sizeof p, at.across, at.down);
   }
   e->end();
 }
@@ -759,7 +757,7 @@ void record(RecordContext& c, const Options& o) {
       composite(*e, c, d, use, at, own[Cover], products[size_t(&d - all.data())]);
       continue;
     }
-    gpu::Pipeline* pipeline = c.pipelines[d.light && s.kernel >= FineOne && s.kernel <= FineAny ? CardLight + (s.kernel - FineOne) : U(s.kernel)];
+    gpu::Pipeline* pipeline = c.pipelines[d.light && s.kernel >= FineOne && s.kernel <= FineAny ? card_kernel(CardLight + (s.kernel - FineOne), u.folds) : U(s.kernel)];
     if (s.kernel < Records) {
       bin::Push p{at[Constants], at[Draws], at[Paths], at[Work], at[Report]};
       U groups = 1;
@@ -880,6 +878,7 @@ uint64_t front_from(const Options& o) {
 }
 
 namespace {
+constexpr const char* kLevels[] = {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"};
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {
   using namespace bin::shaders;
@@ -893,7 +892,7 @@ void add_folds(Implementation& i, const Options& o) {
   }
   i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex"})
+  for (const std::string e : kLevels)
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   if (i.exec.pipelines.size() != kAllKernels) throw std::logic_error("coverage2d: the front member's kernels");
@@ -927,19 +926,27 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   if (what == What::Cards) {  // CardPack's
     i.exec.modules.push_back(bin::shaders::coverage2d_pack_strips());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack_strips(), "packLayer", "coverage2d.packStrips"});
-    for (const auto& [module, name] : {std::pair{bin::shaders::coverage2d_tile_light(), "tiles"}, {bin::shaders::coverage2d_batch_light(), "batches"}, {bin::shaders::coverage2d_fine_light(), "any"}}) {
+    using namespace bin::shaders;
+    for (const auto& [module, name] : {std::pair{folds ? coverage2d_tile_folds_light() : coverage2d_tile_light(), "tiles"},
+                                       {folds ? coverage2d_batch_folds_light() : coverage2d_batch_light(), "batches"},
+                                       {folds ? coverage2d_fine_folds_light() : coverage2d_fine_light(), "any"}}) {
       i.exec.modules.push_back(module);
-      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "fineTiles", "coverage2d." + std::string(name) + ".light"});
+      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "fineTiles", "coverage2d." + std::string(name) + (folds ? ".folds.light" : ".light")});
     }
-    if (i.exec.pipelines.size() != kCardKernels) throw std::logic_error("coverage2d: the cards' kernels");
+    if (folds) {
+      const auto levels = shaders::coverage2d_compose_paint_light();
+      i.exec.modules.push_back(levels);
+      for (const std::string e : kLevels)
+        i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e.substr(0, e.find('.')) + ".light"});
+    }
+    if (i.exec.pipelines.size() != card_kernel(folds ? kCardKernels : CardLevels, folds)) throw std::logic_error("coverage2d: the cards' kernels");
   }
   if (what == What::Pictures) {
     i.exec.modules.push_back(bin::shaders::coverage2d_gather());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_gather(), "gatherReport", "coverage2d.gatherReport"});
   }
   i.exec.plan = [o, folds, what](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, what); };
-  if (what == What::Cards) i.exec.fits = fits_cards, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
-  else if (what == What::Parts) i.exec.fits = [folds](const FitContext& c) { return fits_parts(c, folds); }, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
+  if (what == What::Cards || what == What::Parts) i.exec.fits = [folds](const FitContext& c) { return fits_several(c, folds); }, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;
   else if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;
   else if (what == What::Pictures) i.exec.fits = [folds](const FitContext& c) { return fits_pictures(c, folds); }, i.exec.sizes = sizes_pictures, i.exec.outputs = layers2d_outputs;
   else i.exec.fits = [from = front_from(o), folds](const FitContext& c) { return fits(c, from, folds); }, i.exec.sizes = sizes;
@@ -960,13 +967,13 @@ Implementation layer_member(const Options& o, bool folds) {
   i.forms = {kLayerForm, "", {}};
   return front(std::move(i), o, folds, What::Layer);
 }
-Implementation cards_member(const Options& o) {
+Implementation cards_member(const Options& o, bool folds) {
   Implementation i;
   i.kind = kCardsKind;
-  i.id = "coverage2d.cards";
+  i.id = folds ? "coverage2d.cards.groups" : "coverage2d.cards";
   i.group = kGroup;
   i.forms = {kLayerForm, "", {}};
-  return front(std::move(i), o, false, What::Cards);
+  return front(std::move(i), o, folds, What::Cards);
 }
 
 Implementation layers2d_member(const Options& o, bool folds) {

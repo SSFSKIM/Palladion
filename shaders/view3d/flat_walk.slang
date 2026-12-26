@@ -144,11 +144,19 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
     }
     return true;
 }
-void flatsOver(int2 p, inout uint4 words[4]) {
+// Whether a card may show there.
+bool flatsNear(int2 p) {
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
-    if (draws->words == 0u) return;
+    if (draws->words == 0u) return false;
     FlatBits bits = FlatBits(draws, p);
-    if (!bits.more()) return;
+    return bits.more();
+}
+// Whether any shows.
+bool flatsOver(int2 p, inout uint4 words[4]) {
+    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
+    if (draws->words == 0u) return false;
+    FlatBits bits = FlatBits(draws, p);
+    if (!bits.more()) return false;
     const FlatGround ground = FlatGround(p);
     FlatFold fold = FlatFold();
     if (bits.last() < draws->ordered) {  // their records are in order at every pixel
@@ -166,6 +174,7 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         const float3 o = fold.light[s] + left * ow.rgb, r = left * l;
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
+    return fold.changed != 0u;
 }
 // Where the pixel has a list they join it, in any order: how many links they add. They take the places that are left
 // (fragments.slang), and what is over takes nodes, eight at a time

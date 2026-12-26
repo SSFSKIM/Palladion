@@ -8,7 +8,7 @@ target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp src/card_order.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
@@ -36,8 +36,12 @@ pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # The view shaded from them, by known shares of the lamps' light (lit.h).
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+# In which order they lie over one another where they stand on, go through and ring one another.
+pld_test(pld_view3d_card_order_test SOURCES tests/card_order_test.cpp DEPS pld_view3d)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# Every paint, blend and group on a card, against the same drawing flat.
+pld_test(pld_view3d_painted_gpu_test SOURCES tests/painted_gpu_test.cpp DEPS ${_raster_deps} pld_coverage2d_node LABELS gpu)
 # Light and mist in the air, against small steps on the processor.
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Images on surfaces, by every path that shades one.
@@ -45,7 +49,7 @@ pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_ra
 # Which copies a view lists (copies.h), against the rows' own values.
 pld_test(pld_view3d_copies_gpu_test SOURCES tests/copies_gpu_test.cpp DEPS ${_raster_deps} pld_rows pld_ir_build pld_eval_testing LABELS gpu)
 target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-foreach(test pld_view3d_glow_gpu_test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+foreach(test pld_view3d_glow_gpu_test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_painted_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 # A program that finds none of its kernels compiled by the driver spends about 350 s on that before its first picture.

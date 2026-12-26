@@ -215,7 +215,7 @@ struct Checker {
   }
 
   /// The groups of a step's draws: runs that nest, each with an effect, and no border of a mask crossed.
-  template <class Step>  // an overlay's, or a layer in the world
+  template <class Step>  // an overlay's, a card, or a layer in the world
   void groups(const At& path, const Step& s) {
     const auto* v = s.groups();
     if (!v) return;
@@ -477,6 +477,7 @@ struct Checker {
         matrices(card(".plane"), t.cards()->Get(i)->plane());
         domain(card(".domain"), t.cards()->Get(i)->domain());
         draws2d(card(".draws"), t.cards()->Get(i)->draws());
+        groups(card(".groups"), *t.cards()->Get(i));
         // A card's draw has `transform` as its map to scene units (snapshot.fbs Draw2D.scene_map).
         if (const auto* v = t.cards()->Get(i)->draws())
           for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k)

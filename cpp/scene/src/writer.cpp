@@ -1563,7 +1563,7 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
   // A clip gives one draw whatever it is: where nothing of it is left (no points, or none by the view), a path without
   // points, inside which nothing shows (Realizer::draws). A plain form decided per step gives it with its exact draws.
   const std::size_t drawn = out.size(), refused = unresolved_.size();
-  picture_scene_ = scene;
+  if (scene) picture_scene_ = scene;
   drawn_by(r, time, out, scene, k, frame, plain, known);
   if (prep(r.i).part != S::Part::Clip || out.size() != drawn || form_only_ || (plain && plain->per_step)) return;
   if (unresolved_.size() != refused && !r.n.geometry.path->drawable()) return;
@@ -3675,17 +3675,20 @@ std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::ui
     for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = eval::multiply(node(s0, j).local, m);
     return m;
   };
-  auto content = std::make_shared<CardContent>();
+  std::vector<Draw2> made;
+  picture_scene_ = &s0;
+  eval::GroupRuns runs(e_, beside_in_groups(s0));
   const std::uint32_t self[1] = {root};
   paint(s0, self, [&](std::uint32_t i) {
     if (!prep(i).draws_2d() || prep(i).card != std::int32_t(root)) return;
     const eval::Mat4 frame = in_card_frame(i);
-    draws(at(s0, i), ctx_.opens, content->draws, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
+    const std::size_t before = made.size();
+    draws(at(s0, i), ctx_.opens, made, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
+    if (!e_.grouped.empty()) runs.add(e_.group_of[i], std::uint32_t(made.size() - before));
   }, [](std::uint32_t) {});
-  ctx_.counts->records_made += content->draws.size();
-  if (content->draws.empty()) return nullptr;
-  content->hash = card_content_hash(content->draws);
-  return content;
+  ctx_.counts->records_made += made.size();
+  if (made.empty()) return nullptr;
+  return make_card_content(std::move(made), e_.grouped.empty() ? std::vector<DrawGroup>{} : groups_of(runs, s0));
 }
 
 // -- the view (Realizer::view) ---------------------------------------------------------------------

@@ -260,11 +260,12 @@ class PaintScenes {
     }
     if (!pick(3)) {  // over another paint
       scene::Draw2 under = d;
+      under.gradient = nullptr, under.picture = nullptr, under.field = nullptr;
       const uint32_t of = pick(3);
       if (of == 0) image(under, half_width);
       else if (of == 1) field(under, half_width);
       else {
-        under.paint = pick(2) ? scene::PaintKind::Linear : scene::PaintKind::Radial, under.picture = nullptr;
+        under.paint = pick(2) ? scene::PaintKind::Linear : scene::PaintKind::Radial;
         under.gradient = gradient(under.paint == scene::PaintKind::Radial, half_width), under.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
         if (pick(2)) {
           auto grained = std::make_shared<scene::Gradient>(*under.gradient);

@@ -763,7 +763,7 @@ TEST(View3dPrepare, RefusesAGradientAndABlendModeOnACard) {
   g->to = {1, 0};
   graded.gradient = g;
   blended.blend = schema::BlendMode::Plus;
-  for (const auto& [draw, says] : {std::pair{graded, "a gradient on a card"}, {blended, "a blend mode on a card"}}) {
+  for (const auto& [draw, says] : {std::pair{graded, "tier1.cards[0].draws[0]: only a card's picture has"}, {blended, "a blend mode"}}) {
     scene::DescriptionBuilder b;
     b.view(ortho());
     b.card({identity}, RadiometricDomain::DisplayReferred, {draw});

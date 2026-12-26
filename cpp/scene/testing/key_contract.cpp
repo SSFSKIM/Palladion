@@ -204,6 +204,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   card->domain = S::RadiometricDomain::DisplayReferred;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
+  card->groups.emplace_back(0, 2, 1, S::MaskKind::Alpha, false, true, S::BlendMode::Multiply, 0.5f);
   s.tier1->cards.push_back(std::move(card));
 
   s.overlay = std::make_unique<S::OverlaySectionT>();

@@ -75,7 +75,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
             const uint entry = w.record[w.first + j];
             uint4 c;
-            uint mode;
+            uint mode, cover = 65536u;
             if ((entry >> 30) == 3u) {
                 const uint kind = (entry >> 28) & 3u;
                 if (kind != 2u) {
@@ -107,17 +107,25 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE, DRAWN>(row, p);
                 if (RARE && unseen(row, d)) continue;
-                uint cover = 65536u, bits = 15u;
+                uint bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
                     cover = v & 0x1FFFFu;
                     bits = v >> 17;
                 }
+#ifdef LIGHT
+                c = d.color;
+#else
                 c = scaled(d.color, cover);
+#endif
                 mode = d.mode;
                 top.at.cover(bits, d.keep, row);
             }
+#ifdef LIGHT
+            if (any(c != 0u)) top.color = mixedLight(top.color, blend<DRAWN>(mode, top.color, c), cover);
+#else
             if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
+#endif
         }
         const uint4 y5 = recordOf(top.color, top.at.keep);
         if (value) g.records[tile] = y5;
@@ -226,7 +234,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
                 top.f.apply<DRAWN>(m[k % 6u], d[k % 6u]);
             }
         }
-        if (inside(p)) store<true>(tile, q, p, recordOf(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, recordOf(meanOf(top.f), top.at.keep), top.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

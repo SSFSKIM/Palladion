@@ -963,11 +963,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           waits_for(s, shown(source));
           picture(source);
           const std::int32_t common = common_above(i, source, up);
-          for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          const auto [own, its] = sheets_of(*comp, i, source, common);
+          for (std::int32_t m = std::int32_t(i); m != own; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          for (std::int32_t m = std::int32_t(source); m != its; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
           constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
                                              S::PropertyId::Brightness};
-          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
-            wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
         }
         if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
@@ -989,9 +990,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             const std::uint32_t lamp = light->lamp();
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
-            const bool apart = lie_apart(*comp, i, lamp);  // by their planes then, each up to its layout (Impl::lamp_in)
-            for (const std::uint32_t from : {i, lamp}) {
-              const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : lit_above(i, lamp, up);  // kWorldFrame is -1
+            const std::array under = sheets_of(*comp, i, lamp, lit_above(i, lamp, up));
+            // By their planes then, each up to its layout (Impl::lamp_in); but a card in the world is a sheet of its own.
+            const bool apart = lie_apart(*comp, i, lamp) && sheet_of(*comp, i) == sheet_of(*comp, lamp);
+            for (const std::size_t k : {0u, 1u}) {
+              const std::uint32_t from = k ? lamp : i;
+              const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : under[k];  // kWorldFrame is -1
               for (std::int32_t m = std::int32_t(from); m != to; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
               if (const std::int32_t l = apart ? layer_holding(*comp, from) : -1; l >= 0) wait(s, std::uint32_t(l), kStandProps);
             }

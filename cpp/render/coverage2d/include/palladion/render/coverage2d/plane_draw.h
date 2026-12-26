@@ -7,6 +7,8 @@
 //    a line of the drawing too. So no number grows without a bound.
 //  * A straight line stays one. A curve stays a curve of its degree where that is off by less than kOffCurve; else it is
 //    halved. (With its ends' weights made one, a quadratic's is off by its middle's.)
+//  * A draw's paint, and a soft edge, stay in the drawing: they are laid out in a frame at rest of it (scene::OnPlane), as
+//    large as its nearest part is seen, and every pixel is asked for at its place there, over all that it spans.
 //  * A stroke is the fill of its outline in the drawing, so it narrows with distance as the drawing does.
 #pragma once
 #include <array>
@@ -29,8 +31,7 @@ struct PlaneDrawing {
   std::shared_ptr<const scene::PictureContent> content;  // y down, in pixels
   std::array<double, 4> box{};                           // of it; none of it where the first is not below the third
 };
-// `window`: x0, y0, x1, y1 of the picture; what lies outside may be missing. Nullopt: a draw has a paint that isn't solid, or
-// a geometry that has no path.
+// `window`: x0, y0, x1, y1 of the picture; what lies outside may be missing. Nullopt: a draw is not placed directly.
 std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent&, const PlaneMap&, const std::array<double, 4>& window, const CpuResources&);
 
 // Toward a plane's horizon more and more of the drawing's shapes share a pixel. The front passes lay what covers a cell in

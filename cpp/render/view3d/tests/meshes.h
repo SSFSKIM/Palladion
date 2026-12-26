@@ -73,7 +73,10 @@ struct Meshes {
     fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
     keep(pattern, fb);
   }
-  std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
+  std::span<const std::uint8_t> operator()(const ir::Hash& h) const {
+    const auto at = bytes.find(h);  // a package may lack what a frame names
+    return at == bytes.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(at->second);
+  }
 
  private:
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {

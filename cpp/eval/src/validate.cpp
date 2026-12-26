@@ -694,16 +694,22 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                                                           : n.embedding() == schema::Embedding::PlanarInWorld;
     if (!solid && (kind(i) == K::Surface || (card[i] && draws(i)))) solid = i;
   }
-  // Per node: a node with 3D content at or below it, or -1; its clip and its mask; whether it shows as one with its
-  // draws blending among themselves alone, whatever blend mode it has itself, and whether it lies inside one that does.
-  std::vector<std::int64_t> solid_in(count, -1), clip(count, -1), mask(count, -1);
+  // Per node: a node with 3D content at or below it, or -1; one below it that is a surface or a card of its own, or -1;
+  // its clip and its mask; whether it shows as one with its draws blending among themselves alone, whatever blend mode it
+  // has itself, and whether it lies inside one that does.
+  std::vector<std::int64_t> solid_in(count, -1), apart_in(count, -1), clip(count, -1), mask(count, -1);
   std::vector<char> alone(count, 0), inside(count, 0), layered(count, 0);
   const std::vector<char> skewed = skewed_nodes(*comp);
   for (std::uint32_t i = count; i-- > 0;) {
     const std::int32_t up = parent(i);
     if (kind(i) == K::Surface || (card[i] && draws(i))) solid_in[i] = i;
-    if (up >= 0 && solid_in[i] >= 0) solid_in[std::size_t(up)] = solid_in[i];
+    if (up < 0 || solid_in[i] < 0) continue;
+    solid_in[std::size_t(up)] = solid_in[i];
+    if (kind(i) == K::Surface || nodes->Get(i)->embedding() == schema::Embedding::PlanarInWorld) apart_in[std::size_t(up)] = i;
+    else if (apart_in[i] >= 0) apart_in[std::size_t(up)] = apart_in[i];
   }
+  // What no 2D picture of a node and what is below it can hold, or -1: on a card what is not drawn on that card.
+  const auto unheld = [&](std::uint32_t i) { return card[i] ? apart_in[i] : solid_in[i]; };
   for (std::uint32_t i = 0; i < count; ++i)
     if (const auto* props = nodes->Get(i)->properties())
       for (const schema::Property* p : *props)
@@ -728,9 +734,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                kind(std::uint32_t(up)) != K::GridContainer)
         refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, lies under " + name(std::uint32_t(up)) +
                                                  "; it is a root, or a child of a Group, FlexContainer or GridContainer");
-      else if (solid_in[i] >= 0)
+      else if (unheld(i) >= 0)
         refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, holds 3D content, " +
-                                                     name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+                                                     name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
       continue;
     }
     const bool clips = n.part() == schema::Part::Clip;
@@ -776,11 +782,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                                              : "it is isolated") + "), ";
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("GROUP_INVALID"), i, what + "and draws nothing in 2D");
-    else if (card[i])
-      refuse(ir::code("GROUP_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
-    else if (solid_in[i] >= 0)
+    else if (unheld(i) >= 0)
       refuse(ir::code("GROUP_UNSUPPORTED"), i,
-             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+             what + "and holds 3D content, " + name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
   }
   const std::vector<Ordered> ordered = ordered_nodes(*comp);
   // One that may stand beside another is inside no more than that one's place is, and what lies in it by itself or it.
@@ -916,9 +920,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                                                                                        : ", which draws nothing in 2D"));
       } else {
         look_into(source);
-        if (solid_in[source] >= 0)
+        if (unheld(source) >= 0)
           refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which holds 3D content, " +
-                                                       name(std::uint32_t(solid_in[source])) + "; no 2D picture can hold it");
+                                                       name(std::uint32_t(unheld(source))) + "; no 2D picture can hold it");
         else if (lattice[source] >= 0)
           refuse(ir::code("PAINT_UNSUPPORTED"), i,
                  name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
@@ -1002,7 +1006,6 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         refuse(ir::code("PAINT_INVALID"), i, what + " has no outline to lie on: the node has no source");
       if (n.part() == schema::Part::Clip)
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a clip's, which shows what is inside it or not; a mask can be soft");
-      if (card[i]) refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on an in-world card is not drawn yet");
       if (path->source_type() == schema::PathSource::LatticeLines)
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on LatticeLines, whose lines have no fill");
     }
@@ -1051,21 +1054,19 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (form && use->unit() != schema::PaintUnit::Rest)
         if (const auto* base = nodes->Get(of)->kind_as_FormPaint()->base(); base && base->unit() == schema::PaintUnit::Rest)
           refuse(ir::code("PAINT_INVALID"), i, what + a + " over a paint at rest, and it is not at rest itself; its unit is Rest too");
-      if (card[i])
-        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
-      else if (path->source_type() == schema::PathSource::LatticeLines)
+      if (path->source_type() == schema::PathSource::LatticeLines)
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on LatticeLines, whose lines have a colour alone");
     }
     if (n.blend() == schema::BlendMode::Normal) continue;
     const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and draws nothing in 2D");
-    else if (card[i])
-      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "which on an in-world card is not drawn yet");
-    else if (solid_in[i] >= 0)
+    else if (n.embedding() == schema::Embedding::PlanarInWorld)
+      refuse(ir::code("BLEND_UNSUPPORTED"), i, what + "and is a card in the world, which lies on nothing that it could blend with; what is on it may");
+    else if (unheld(i) >= 0)
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
-             what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
-    else if (solid && n.blend() != schema::BlendMode::Plus && !inside[i])
+             what + "and holds 3D content, " + name(std::uint32_t(unheld(i))) + ", which no 2D picture can hold");
+    else if (!card[i] && solid && n.blend() != schema::BlendMode::Plus && !inside[i])
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
              what + "in a scene with 3D content, " + name(*solid) +
                  ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");

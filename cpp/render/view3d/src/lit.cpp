@@ -246,12 +246,15 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, shaded = k;
-  require(r.add_kind(std::move(k), &error));
+  NodeKind wide = k;
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
+  k.inputs.push_back(materials);  // none of kLit's own
+  const std::vector<PortDecl> lit_ports = k.inputs;
+  k.inputs.push_back(view->inputs.at(1));  // the cards' pictures
+  NodeKind shaded = k;
   shaded.id = kMaterialLit;
-  shaded.inputs.push_back(materials);
+  require(r.add_kind(std::move(k), &error));
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
   wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
@@ -264,7 +267,7 @@ void register_lit_kind(Registry& r) {
   NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  const std::vector<PortDecl> lit_ports = shaded_wide.inputs = shaded.inputs;
+  shaded_wide.inputs = lit_ports;
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
   for (const bool painted : {false, true})

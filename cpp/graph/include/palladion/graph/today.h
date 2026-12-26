@@ -100,6 +100,8 @@ struct TodayRoots {
   /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
   /// made by.
   bool cards = true;
+  /// Whether some card is left to its paths, and so to the layer of what is transparent in a view: said with the pictures.
+  bool cards_in_views = true;
   /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
   /// no frame filter. Its frame key is then its own, and not the frame's.
   bool ids_alone = false;
@@ -134,12 +136,13 @@ using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
 /// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
 /// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over
-/// it `glass` where the frame has something transparent.
+/// it `glass` where the frame has something transparent. `cards`: the pictures of cards that `wide` is without.
 struct Seen {
   Input view, wide, glass, overlay, motion;
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
+  std::vector<Input> cards{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of
@@ -208,6 +211,6 @@ struct WorldInputs {
 /// which changes no hash. `finish`: for a description that has one or may pass white.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
+                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr, const FinishBy& finish = {});
 
 }  // namespace palladion::graph

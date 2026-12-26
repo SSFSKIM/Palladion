@@ -1512,13 +1512,13 @@ std::optional<std::array<SceneEvaluator::Impl::Lying, 2>> SceneEvaluator::Impl::
   return std::array{*from, *to};
 }
 
-SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common,
+SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under,
                                                            const StepScene& scene) const {
   std::optional<std::array<Lying, 2>> two;
-  if (common) {  // on one plane, whatever moves it
+  if (under) {  // on one plane, whatever moves it
     two.emplace();
     const std::array<std::uint32_t, 2> of{lamp, part};
-    for (std::size_t k = 0; k < 2; ++k) (*two)[k].space = std::uint32_t(*common), (*two)[k].own = affine2(relative(scene, of[k], std::uint32_t(*common), {}));
+    for (std::size_t k = 0; k < 2; ++k) (*two)[k].space = (*under)[k], (*two)[k].own = affine2(relative(scene, of[k], (*under)[k], {}));
   } else if (!(two = lying(lamp, part, scene, {}))) {
     return {{std::nan(""), std::nan(""), std::nan("")}};
   }
@@ -1526,7 +1526,7 @@ SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, b
   if (!far) return {place_by(*two, lamp, scene, {}), size_between(from.plane, from.own, to.plane, to.own)};
   // The direction is in the coordinates of whom the lamp lies under.
   const std::uint32_t up = std::uint32_t(nodes[lamp].parent);
-  const std::array<double, 6> above = up == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
+  const std::array<double, 6> above = up == from.space || lamp == from.space ? std::array<double, 6>{1, 0, 0, 1, 0, 0} : affine2(relative(scene, up, from.space, {}));
   const auto& d = scene.node(lamp)[S::PropertyId::Translation];
   return {direction_between(from.plane, above, {d[0], d[1], d[2]}, to.plane, to.own)};
 }

@@ -230,6 +230,8 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
   std::map<std::pair<U, U>, std::vector<const scene::Card*>> by;  // plane; or 0, and the rank of an upright layer that is one
   for (const scene::Card& c : frame.scene3->cards)
     if (c.layer) by[{c.layer->ground, c.layer->ground ? 0 : c.layer->rank}].push_back(&c);
+  // One node draws them all, whose product a plane's picture reads: where one has groups or paints, all go through their passes.
+  const bool folds = std::ranges::any_of(frame.scene3->cards, [](const scene::Card& c) { return c.layer && coverage2d::DrawnCards::folds({.draws = c.content->draws, .groups = c.content->groups, .hash = c.content->hash}); });
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> laid;
   for (auto& [of, cards] : by) {
@@ -259,11 +261,10 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
       for (std::size_t k = 0; k < 3; ++k) map.x[k] += 16 * past[0] * map.w[k], map.y[k] += 16 * past[1] * map.w[k];
       const auto card = coverage2d::plane_card({.draws = c->content->draws, .groups = c->content->groups, .hash = c->content->hash}, map, width + 16 * (past[0] + past[2]),
                                                 height + 16 * (past[1] + past[3]), resources);
-      if (!card) throw said("only fills and strokes of one colour are drawn there yet");
+      if (!card) throw said("something in it is not placed by a map of its own, which is not drawn there yet");
       if (!card->place.across) continue;
-      auto in = coverage2d::DrawnCards::lay(*card, resources, paths, soft);
+      auto in = coverage2d::DrawnCards::lay(*card, resources, paths, soft, folds);
       if (!in.upload) throw said(in.upload.refusal);
-      if (in.upload.folds) throw said("its drawing covers itself too often for one pass");
       scene::Encoder e("palladion.world2d.sheet.v1");
       e.hash(card->content->hash).u32(U(card->place.x)).u32(U(card->place.y)).u32(card->place.across).u32(card->place.down);
       for (const auto& row : card->rows) e.hash(row.content->hash).u32(U(row.place.x)).u32(U(row.place.y)).u32(row.place.drawn_across).u32(row.place.drawn_down);
@@ -287,7 +288,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
   }
   if (drawn.empty()) return out;
   out.cards = std::make_shared<const coverage2d::DrawnCards>(std::move(drawn), std::move(laid));
-  if (out.cards->bytes() >> 34) throw std::invalid_argument("world2d: the layers on planes take more than sixteen gigabytes");
+  if (out.cards->makers().front().bytes >> 34) throw std::invalid_argument("world2d: the layers on planes take more than sixteen gigabytes");
   for (PlanePicture& p : out.pictures)
     for (std::size_t k = 0; k < p.sheets.size(); k += SHEET_WORDS) p.sheets[k + SHEET_FIRST] = U(out.cards->laid()[p.sheets[k + SHEET_FIRST]].first / 4);
   return out;

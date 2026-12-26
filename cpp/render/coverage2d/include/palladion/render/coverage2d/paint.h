@@ -148,6 +148,9 @@ struct PlacedNet {
   std::vector<uint32_t> words;
   scene::Affine2d frame{};      // the drawing's coordinates at rest to that frame's pixels, y down
   std::array<double, 4> box{};  // all that a pixel can lie at there: x0, y0, x1, y1
+  uint32_t within = 0;          // of a plane: 1 + the place among the nets of the draw's own, which is laid out in it
+  bool leans = false;           // the drawing is on a plane, and what a pixel covers of it differs from place to place
+  double fine = 1;              // of a plane: scene::OnPlane's
 };
 // The place at rest of a pixel's centre, less half a pixel as pixels' numbers are, and what it gains by a pixel along x,
 // then along y.
@@ -155,12 +158,21 @@ struct RestPlace {
   float x, y;
   std::array<float, 4> turn{1, 0, 0, 1};
 };
-RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
+RestPlace rest_at(std::span<const uint32_t> net, float x, float y);
+// Where a pixel of the output lies: in the frame that the draw is laid out in, which is the output's or on a plane; and in
+// its paint, through its own net. `bent`: what that net alone gives.
+struct PixelPlace {
+  RestPlace on, at;
+  std::array<float, 4> bent{1, 0, 0, 1};
+  bool leans = false;
+};
 // A step's nets. One that several draws name in one place is made once.
 class Nets {
  public:
   // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
   uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  // A plane, `px` taking the picture's places to pixels; `within`: the draw's own net.
+  uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within);
   std::vector<PlacedNet> placed;
 
  private:
@@ -303,7 +315,7 @@ struct PaintTable {
   std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
 };
 // A draw's soft edge at a pixel, by which its colour is multiplied: the share of it inside, or a list's colour at the depth.
-C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int x, int y, const RestPlace& at_rest);
+C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, float fine, const PixelPlace& place);
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);

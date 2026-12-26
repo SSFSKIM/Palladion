@@ -117,7 +117,7 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   if (!f.grain.is_zero()) {
     const ImageSides sides{f.grain, f.grain_u, f.grain_v};
     if (!store.images().extent(sides, resources).opaque) throw std::invalid_argument("coverage2d: a grain's numbers in an image with alpha");
-    if (auto of = place_image(sides, false, after(px, f.grain_place), resources, store.images())) {
+    if (auto of = place_image(sides, false, after(px, f.grain_place), resources, store.images(), net && net->leans)) {
       grain = uint32_t(pictures.size() * (PICTURE_WORDS / 4));
       pictures.push_back(std::move(*of));
     }
@@ -139,29 +139,60 @@ Paint paint_field(const scene::Draw2& d, const Affine2d& px, int width, int heig
   return p;
 }
 
-Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+Paint paint_draw(const scene::Draw2& draw, const Affine2d& picture, int wide, int high, const CpuResources& resources,
                  SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer) {
+  // One on a plane is painted as it lies there, in its frame at rest.
+  const scene::OnPlane* const plane = draw.rest ? draw.rest->plane.get() : nullptr;
+  const scene::Draw2& d = plane ? *plane->of : draw;
+  const Affine2d px = plane ? after(plane->frame, widen(d.transform)) : picture;
+  const int width = plane ? plane->width : wide, height = plane ? plane->height : high;
+  PlacedNet flat;
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
     at = to.nets.add(*d.rest, px, width, height);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
     net = &to.nets.placed[at - 1];
+    if (plane) flat.frame = net->frame, flat.box = net->box;
+  }
+  if (plane) {
+    if (!at) flat.frame = px, flat.box = {0, 0, double(width), double(height)};
+    flat.leans = true, flat.within = at, flat.fine = plane->fine, net = &flat, points = false;
   }
   const Affine2d& map = net ? net->frame : px;
   if (d.edge) points = false;  // its share is the same at the four
-  Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net)
+  // What lies under a form's lights is painted as a draw of its own: on the plane too, by its own net or none.
+  const auto under = [&](scene::Draw2 surface) {
+    if (!plane) return paint_draw(surface, px, width, height, resources, store, to);
+    auto on = std::make_shared<scene::OnPlane>(*plane);
+    on->of = std::make_shared<const scene::Draw2>(std::move(surface));
+    auto rest = std::make_shared<scene::Rest>(*draw.rest);
+    rest->plane = std::move(on);
+    scene::Draw2 there = draw;
+    there.rest = std::move(rest);
+    return paint_draw(there, picture, wide, high, resources, store, to);
+  };
+  Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net, under)
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);
   if (d.gradient && (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL))
-    if (const auto [image, strength] = place_grain(d.gradient->grain, map, resources, store, to.pictures); strength > 0) {
+    if (const auto [image, strength] = place_grain(d.gradient->grain, map, resources, store, to.pictures, plane); strength > 0) {
       PlacedGradient& g = to.gradients[p.gradient];
       g.grain = image, g.strength = strength;
       for (const scene::GradientStop& s : d.gradient->stops->stops) g.stops.push_back(s.place);
       p.what |= PAINT_PLACED | PAINT_RARE;
     }
   if (d.edge && !(p.color[3] > 0 && paint_edge(d, px, width, height, resources, store, to, p, net))) return {{}, d.entity, BLEND_PLUS << 4};
+  if (plane && p.kind() != PAINT_SOLID) {
+    at = to.nets.lean(*plane, picture, at);
+    if (!at) return {{}, d.entity, BLEND_PLUS << 4};
+    if (p.whole()) {  // where the picture shows it, and not where it lies at rest
+      const Box on = widened(mapped(picture, plane->shown), 1, 1);
+      const auto cut = [](double v, int most) { return int(std::clamp(v, 0., double(most))); };
+      (p.edge ? to.edges[p.edge - 1].reach : to.pictures[p.gradient].reach) = {cut(std::floor(on[0]), wide), cut(std::floor(on[1]), high), cut(std::ceil(on[2]), wide), cut(std::ceil(on[3]), high)};
+    }
+  }
   if (net && p.kind() != PAINT_SOLID) p.what |= PAINT_BENT | PAINT_RARE, p.net = at;
   if (p.edge) to.edges.back().kind = p.kind(), to.edges.back().gradient = p.gradient, to.edges.back().net = p.net;
   if (!p.net || p.kind() == PAINT_SOFT) return p;

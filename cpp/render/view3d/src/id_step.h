@@ -31,7 +31,7 @@ inline constexpr std::uint32_t kIds = raster_step::kColor, kAddresses = raster_s
 /// from its row of the table `meshes`, which has as many bytes.
 struct Own {
   std::uint32_t step = 0, records = 1, addresses = kAddresses, meshes = raster_step::kMeshes;
-  bool pictures = false;  // of cards, a list of the view's own (view.cpp), whose addresses and draws' arguments follow
+  std::optional<std::uint32_t> pictures = {};  // of cards, a list of the view's own at this port (view.cpp), whose addresses and draws' arguments follow
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
 gpu::ComputePipelineDesc addresses_pipeline();

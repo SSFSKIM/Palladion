@@ -264,10 +264,10 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       p.entities.push_back(d.entity ? d.entity : card.entity);
       std::shared_ptr<const SlugShape> shape;
       try {
-        if (d.picture) throw std::invalid_argument("a picture as paint on a card is not drawn yet");
-        if (d.gradient) throw std::invalid_argument("a gradient on a card is not drawn yet");
-        if (d.blend != schema::BlendMode::Normal) throw std::invalid_argument("a blend mode on a card is not drawn yet");
-        if (d.stroke || d.paint != scene::PaintKind::Solid) throw std::invalid_argument("cards require solid fills");
+        if (only_as_picture({&d, 1}, card.content->groups))
+          throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
+                                      "the card is drawn from its paths: in a moving frame that is drawn step by step, as one with light or mist in its air is, of a scene-referred card, on Metal, "
+                                      "or where the frame's cards have more on them than its pictures hold");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
         shape = shapes.get(d.geometry.hash, [&] { return outline(d.geometry, resources); });
@@ -977,6 +977,10 @@ namespace {
 // How long one of the camera's own units is along its axis, in the scene's.
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
+
+bool only_as_picture(std::span<const scene::Draw2> draws, std::span<const scene::DrawGroup> groups) {
+  return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.stroke || d.edge || d.blend != schema::BlendMode::Normal; });
+}
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
   const M4 inv = inverse(of(c.view_from_world));

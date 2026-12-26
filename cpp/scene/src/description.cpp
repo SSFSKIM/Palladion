@@ -862,7 +862,6 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         OverlayStep s;
         s.draws = order, s.groups = c.content->groups;
         in.groups(at, s);
-        if (!c.layer) in.fail(at + ".groups", "of a card that is no layer");
       }
       if (const auto& l = c.layer) in.layer(at + ".layer", *l);
       in.check(at, c.leaf, card_leaf(c), "leaf");
@@ -971,17 +970,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     };
     for (auto& step : bare.overlay) plain(step);
     for (SeenLayer& l : bare.world) plain(l.content);
-    if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, [](const Card& c) { return c.layer.has_value(); })) {
+    const auto apart = [](const Card& c) { return std::ranges::any_of(c.content->draws, [](const Draw2& x) { return needs_pictures(x) || x.rest; }); };
+    if (bare.scene3 && std::ranges::any_of(bare.scene3->cards, apart)) {
       auto scene = std::make_shared<Scene3>(*bare.scene3);
       for (Card& c : scene->cards) {
-        if (!c.layer) continue;
+        if (!apart(c)) continue;
         std::vector<const Draw2*> order;
         for (const Draw2& x : c.content->draws) order.push_back(&x);
         std::shared_ptr<const OverlayStep> step = make_overlay_step(std::move(order), {}, std::nullopt);
         plain(step);
         std::vector<Draw2> shown;
         for (const Draw2* x : step->draws) shown.push_back(*x);
-        c.content = make_card_content(std::move(shown));
+        c.content = make_card_content(std::move(shown), c.content->groups);
       }
       bare.scene3 = std::move(scene);
     }

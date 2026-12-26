@@ -397,7 +397,7 @@ class Drawer {
     std::string why;
     const auto preset = resolve_preset(*p, *registry_, device_.deviceClass(), device_.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, kWide, kHigh));
+    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}}, {}, {}, {}, passes_at(f, kWide, kHigh));
     ASSERT_TRUE(built.graph) << built.errors.at(0).message;
     const auto asked = pictures(*cut, *f.package, f.resources());
     regions::Producers producers;
@@ -911,7 +911,7 @@ TEST(PackagePasses, HowOftenAShaderRunsIsInThePlanAndInNoKey) {
   const Film& f = passes_film();
   ASSERT_TRUE(f.package) << f.error;
   const auto r = registry(f.package);
-  const auto at = [&](U width, U height) { return build_today(*f.frame, *r, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, width, height)); };
+  const auto at = [&](U width, U height) { return build_today(*f.frame, *r, {{OutputKind::Rgba8}}, {}, {}, {}, passes_at(f, width, height)); };
   const auto small = at(kWide, kHigh), large = at(1920, 1080), unasked = build_today(*f.frame, *r, {{OutputKind::Rgba8}});
   ASSERT_TRUE(small.graph && large.graph && unasked.graph);
   EXPECT_EQ(frame_key(*small.graph), frame_key(*large.graph));

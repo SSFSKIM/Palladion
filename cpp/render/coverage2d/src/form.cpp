@@ -73,7 +73,7 @@ bool fits(uint32_t w) { return std::fabs(std::bit_cast<float>(w)) < 0x1p30f; }
 }  // namespace
 
 Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, SoftStore& store,
-                 Placed& to, const PlacedNet* net) {
+                 Placed& to, const PlacedNet* net, const std::function<Paint(scene::Draw2)>& lay) {
   if (!d.form || d.paint != scene::PaintKind::Form || !d.form->form) throw std::invalid_argument("coverage2d: a form's draw without one");
   if (!(d.color[3] >= 0 && d.color[3] <= 1 && d.opacity >= 0 && d.opacity <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
@@ -109,8 +109,8 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   for (size_t k = 0; k < 4; ++k) real(FORM_BASE + k, k < 3 ? double(f.base[k]) * f.base[3] : f.base[3]);
 
   if (f.surface) {
-    if (f.surface->at_rest && !net) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
-    out.under = paint_draw(scene::surface_draw(*f.surface, d), px, width, height, resources, store, to);
+    if (f.surface->at_rest && !(net && (!net->leans || net->within))) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
+    out.under = lay(scene::surface_draw(*f.surface, d));
     out.under->what &= ~(15u << 4);
     w[FORM_UNDER] = 1;
     for (size_t k = 0; k < 3; ++k) real(FORM_SHADE + k, f.shade[k]);
@@ -124,7 +124,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   double far = 0;  // the longest way to a stroke's middle, in pixels
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images(), net && net->leans)) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
@@ -149,7 +149,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     const auto [x0, y0, x1, y1] = cells_over(s);
     return size_t(x1 - x0 + 1 + 2 * more) * size_t(y1 - y0 + 1 + 2 * more) * std::max<size_t>(pieces.size(), 1);
   };
-  while (shift < 8 && (many(shift, 0) > 16384 || many(shift, reach_of(shift)) > 1 << 17)) ++shift;
+  while (shift < (net && net->leans ? 16 : 8) && (many(shift, 0) > 16384 || many(shift, reach_of(shift)) > 1 << 17)) ++shift;
   const auto [x0, y0, x1, y1] = cells_over(shift);
   const int reach = reach_of(shift), cell = 1 << shift;
   const int columns = x1 - x0 + 1, rows = y1 - y0 + 1, wide = columns + 2 * reach, tall = rows + 2 * reach;
@@ -225,7 +225,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     w.resize(at + PIECE_WORDS);
     w[at + PIECE_SHAPE] = uint32_t(s.shape);
     if (s.shape == Shape::Picture) {
-      auto of = place_numbers(s.picture, s.channel, scene::FieldSet::kNone, s.width, s.height, after(net ? net->frame : placed, s.place), resources);
+      auto of = place_numbers(s.picture, s.channel, scene::FieldSet::kNone, s.width, s.height, after(net && (net->within || !net->leans) ? net->frame : placed, s.place), resources);
       if (!of) return fail();
       w[at + PIECE_FROM] = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       real(at + PIECE_FROM + 2, s.from[2] + s.low), real(at + PIECE_FROM + 3, (s.high - s.low) * kWholeCell);

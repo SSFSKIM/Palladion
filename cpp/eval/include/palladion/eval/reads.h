@@ -363,6 +363,20 @@ std::int32_t lit_above(std::uint32_t user, std::uint32_t lamp, Parent&& parent) 
   const std::int32_t common = common_above(user, lamp, parent);
   return common == std::int32_t(lamp) ? parent(lamp) : common;
 }
+/// The sheet that a node lies on: the in-world card that it is or is on, or -1, the scene's.
+inline std::int32_t sheet_of(const schema::Composition& comp, std::uint32_t node) {
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent()) {
+    const schema::Embedding own = comp.nodes()->Get(std::uint32_t(m))->embedding();
+    if (own != schema::Embedding::Inherit) return own == schema::Embedding::PlanarInWorld ? m : -1;
+  }
+  return -1;
+}
+/// Under which nodes a paint's user and the source or lamp that it takes are placed for one another: `common`, the one above
+/// both; or, on two sheets, each under its own.
+inline std::array<std::int32_t, 2> sheets_of(const schema::Composition& comp, std::uint32_t user, std::uint32_t from, std::int32_t common) {
+  const std::int32_t a = sheet_of(comp, user), b = sheet_of(comp, from);
+  return a == b ? std::array{common, common} : std::array{a, b};
+}
 /// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
 /// its siblings and a mask above them, whatever they hold (package.fbs Part).
 inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {

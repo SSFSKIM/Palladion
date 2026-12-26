@@ -208,7 +208,7 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   out.layers = params(w.read);
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
   for (const PlanePicture& p : w.planes.pictures) out.planes.push_back({plane_params(p), p.blurred});
-  if (w.planes.cards) out.cards = w.planes.cards->params();
+  if (w.planes.cards) out.cards = w.planes.cards->params().front();
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names());
   return out;
 }

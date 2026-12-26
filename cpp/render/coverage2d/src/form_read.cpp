@@ -119,13 +119,15 @@ struct Reader {
 };
 }  // namespace
 
-C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, int pixel_x, int pixel_y,
-           const RestPlace& at_rest, const C4* under) {
+C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint32_t what, const std::array<float, 4>& times, const PixelPlace& place,
+           const C4* under) {
+  const RestPlace& at_rest = place.at;
   const uint32_t* w = form.words.data();
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
-  const float px = float(pixel_x), py = float(pixel_y);
+  const float px = place.on.x, py = place.on.y;
+  const int pixel_x = int(std::floor(px)), pixel_y = int(std::floor(py));
   const float x = (real(FORM_TURN) * px + real(FORM_TURN + 2) * py) + real(FORM_FROM), y = (real(FORM_TURN + 1) * px + real(FORM_TURN + 3) * py) + real(FORM_FROM + 1);
-  const auto& turn = at_rest.turn;
+  const auto& turn = place.bent;
   const auto across = [&](size_t k) {
     return std::array{turn[0] * real(FORM_BACK + k) + turn[2] * real(FORM_BACK + k + 1), turn[1] * real(FORM_BACK + k) + turn[3] * real(FORM_BACK + k + 1)};
   };
@@ -137,7 +139,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const float per = inverse_root((own.x * own.x + own.y * own.y) + 1.f);
   float nx = -(own.x * per), ny = -(own.y * per), nz = per, grain = 0, kept = 1;
   if (w[FORM_STROKES]) {
-    const C4 s = image_at(pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)], {1, 1, 1, 1}, at_rest.x, at_rest.y);
+    const C4 s = image_at(pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)], {1, 1, 1, 1}, place);
     const auto part = [&](size_t k) { return float(s[k] >> 4) * 0x1p-20f; };
     const float red = part(0) - 128.f / 255, green = part(1) - 128.f / 255;
     grain = part(2) - .5f;
@@ -178,7 +180,9 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
     const float gx = q * (near * (lx + own.x * lz)) - kept * (per * (own.xx * lx + own.xy * ly) + bx * q0);
     const float gy = q * (near * (ly + own.y * lz)) - kept * (per * (own.xy * lx + own.yy * ly) + by * q0);
-    const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
+    const float sx = real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, sy = real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy;
+    const auto& on = place.on.turn;
+    const float slope = place.leans ? length(on[0] * sx + on[1] * sy, on[2] * sx + on[3] * sy) : length(sx, sy);
     const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
     const ColourList& colours = *form.lists[k];
     const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};

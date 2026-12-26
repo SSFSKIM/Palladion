@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "palladion/render/coverage2d/maps.h"
+#include "reads.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
@@ -303,6 +304,27 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& imag
                                             [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
 }
 
+std::shared_ptr<const Later<ImageCopy>> ImageStore::chain(const ImageSides& image, uint32_t k, const CpuResources& resources) {
+  const Extent whole = extent(image, resources);
+  const auto side = [](uint32_t of, uint32_t n) { return uint32_t((uint64_t(of) + (uint64_t(1) << n) - 1) >> n); };
+  const auto words_of = [=](uint32_t n) { return size_t(ImageCopy::pitch(side(whole.width, n))) * (size_t(side(whole.height, n)) + IMAGE_BEFORE + IMAGE_AFTER); };
+  size_t words = 2 * size_t(whole.copies - k);
+  for (uint32_t n = k; n < whole.copies; ++n) words += words_of(n);
+  const ir::Hash name = scene::Encoder("palladion.coverage2d.image-chain.v1").hash(image.image).u8(uint8_t(image.u)).u8(uint8_t(image.v)).u32(k).done();
+  return std::make_shared<Later<ImageCopy>>(name, side(whole.width, k), side(whole.height, k), words, [store = *this, image, k, resources, whole, words, side, words_of]() mutable {
+    auto out = std::make_shared<ImageCopy>();
+    out->width = side(whole.width, k), out->height = side(whole.height, k), out->name = image.image;
+    out->words.reserve(words);
+    size_t at = 2 * size_t(whole.copies - k);
+    for (uint32_t n = k; n < whole.copies; ++n) out->words.insert(out->words.end(), {uint32_t(at), ImageCopy::pitch(side(whole.width, n))}), at += words_of(n);
+    for (uint32_t n = k; n < whole.copies; ++n) {
+      const auto copy = store.copy(image, n, resources);
+      out->words.insert(out->words.end(), copy->words.begin(), copy->words.end());
+    }
+    return std::shared_ptr<const ImageCopy>(std::move(out));
+  });
+}
+
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
@@ -323,7 +345,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     return p;
   }
 
-  PlacedPicture at = *place_image(image, use.pixelated, to_px, resources, store);
+  PlacedPicture at = *place_image(image, use.pixelated, to_px, resources, store, net && net->leans);
   at.place[IMAGE_FLAGS] |= (use.tinted ? IMAGE_TINTED : 0) | (use.inverse ? IMAGE_INVERSE : 0);
   for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
   at.reach = {0, 0, width, height};
@@ -334,7 +356,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   return p;
 }
 
-std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store) {
+std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans) {
   const auto back = inverse(to_px);  // pixels to the image's space
   if (!back) return std::nullopt;
   const auto [W, H, copies, opaque] = store.extent(image, resources);
@@ -352,7 +374,8 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
   const double share = k + 1 < copies ? fine((own * own - 1) / 3) : 0;
   const double long_ = std::max(1., fine(most / side)), beside = std::ceil((long_ - 1) / 2), reads = 2 * beside + 1;
   // A pixel's extent is below 2^(30 - bits) of the copy's. One of more than 2^14 is of a copy of one pixel.
-  const int bits = std::clamp(30 - std::max(0, std::ilogb(most * unit) + 1), 16, 30);
+  // The coarsest copy of a chain has as many bits more as there are copies before it, and no more than a word.
+  const int bits = std::min(std::clamp(30 - std::max(0, std::ilogb(most * unit) + 1), 16, 30), leans ? int(33 - (copies - k)) : 30);
   const auto put = [&](size_t to, double v) { w[to] = uint32_t(int32_t(std::llround(std::clamp(std::ldexp(v * unit, bits), -0x1p31, 0x1p31 - 1)))); };
   const auto put64 = [&](size_t to, double v) {  // past 2^29 all is the image's edge
     const auto of = uint64_t(std::llround(std::ldexp(std::clamp(v * unit, -0x1p29, 0x1p29), bits)));
@@ -364,14 +387,22 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
   for (size_t i = 0; i < 2; ++i) {
     const double step = (i ? std::sin(turn) : std::cos(turn)) * side, end = i ? H : W;
     const schema::Spread wrap = i ? image.v : image.u;
-    // Where it repeats, a gain counts as the nearest that comes to the same place, so a frame spans few of them.
+    // Where it repeats, a gain counts as the nearest that comes to the same place, so a frame spans few of them. Not of one
+    // on a plane, which is asked at parts of a pixel.
     const double again = wrap == schema::Spread::Pad ? 0 : wrap == schema::Spread::Repeat ? end : 2 * end;
     const auto near = [&](double v) { return again != 0 ? std::remainder(v, again) : v; };
-    put(IMAGE_TURN + i, near(t[i])), put(IMAGE_TURN + 2 + i, near(t[i + 2])), put(IMAGE_STEP + i, reads > 1 ? near(step) : 0);
-    put64(IMAGE_FROM + 2 * i, near(.5 * (t[i] + t[i + 2]) + t[i + 4] - beside * step));
+    put(IMAGE_TURN + i, leans ? t[i] : near(t[i])), put(IMAGE_TURN + 2 + i, leans ? t[i + 2] : near(t[i + 2])), put(IMAGE_STEP + i, reads > 1 ? near(step) : 0);
+    put64(IMAGE_FROM + 2 * i, near(.5 * (t[i] + t[i + 2]) + t[i + 4] - (leans ? 0 : beside * step)));
     put64(IMAGE_END + 2 * i, end);
     const double across = (std::fabs(t[i]) + std::fabs(t[i + 2])) * unit;
     w[IMAGE_SHARP + i] = real(std::max(1., 1 / across)), w[IMAGE_SHARP + 2 + i] = real(std::max(1., 2 / across));
+  }
+  if (leans) {
+    for (size_t i = 0; i < 4; ++i) w[IMAGE_GAIN + i] = real(t[i] * unit);
+    w[IMAGE_COPIES] = copies - k, w[IMAGE_GRAIN] = real(2 * std::sqrt(std::fabs(to_px[0] * to_px[3] - to_px[1] * to_px[2])));
+    w[IMAGE_READS] = 1;
+    at.copies[0] = store.chain(image, k, resources);
+    return at;
   }
   at.copies[0] = store.later(image, k, resources);
   if (share > 0) at.copies[1] = store.later(image, k + 1, resources);
@@ -401,7 +432,7 @@ int64_t wrapped(int64_t at, int64_t side, uint32_t wrap) {
   return at > side ? again - at : at;
 }
 
-F4 read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, bool square, float sharp_u, float sharp_v) {
+F4 read(const uint32_t* copy, size_t pitch, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, bool square, float sharp_u, float sharp_v) {
   const int64_t half = int64_t(1) << (bits - 1);
   const int64_t x = std::clamp(u, -half, far_u + half) - half, y = std::clamp(v, -half, far_v + half) - half;
   const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
@@ -410,14 +441,69 @@ F4 read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, 
   F4 out{};
   for (int m = 0; m < 4; ++m)
     for (size_t k = 0; k < 4; ++k) {
-      const auto at = [&](int n) { return float(c.at(i + n, j + m) >> (8 * k) & 255u); };
+      const auto at = [&](int n) { return float(copy[size_t(j + m + IMAGE_BEFORE) * pitch + size_t(i + n + IMAGE_BEFORE)] >> (8 * k) & 255u); };
       const float along = ((p[0] * at(0) + p[1] * at(1)) + p[2] * at(2)) + p[3] * at(3);
       out[k] = m ? out[k] + q[size_t(m)] * along : q[0] * along;
     }
   return out;
 }
 
-uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
+// What the reads' sum, of 255ths, is as a colour.
+C4 shown(F4 sum, uint32_t flags, const F4& tint) {
+  constexpr float kCode = 1.f / 255;
+  for (float& c : sum) c = c * kCode;
+  const float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
+  C4 out;
+  for (size_t i = 0; i < 4; ++i) {
+    const float c = flags & IMAGE_TINTED ? (flags & IMAGE_INVERSE ? 1.f - alpha : alpha) : i == 3 ? alpha : std::clamp(sum[i], 0.f, alpha);
+    out[i] = reads::fixed(c * tint[i]);
+  }
+  return out;
+}
+
+// One on a plane, where the pixel spans what `turn` gains it at rest.
+C4 lean(const PlacedPicture& p, const F4& tint, const RestPlace& at) {
+  const auto& w = p.place;
+  const auto real = [&](size_t k) { return std::bit_cast<float>(w[k]); };
+  const auto wide = [&](size_t k) { return int64_t(uint64_t(w[k + 1]) << 32 | w[k]); };
+  const auto gain = [&](size_t k, int64_t by) { return int64_t(int32_t(w[k])) * by; };
+  const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
+  const bool square = flags & IMAGE_SQUARE;
+  const F4 m = reads::through(at.turn, {real(IMAGE_GAIN), real(IMAGE_GAIN + 1), real(IMAGE_GAIN + 2), real(IMAGE_GAIN + 3)});
+  const reads::Ellipse e = reads::ellipse_of(m);
+  const float side = std::max(std::max(1.f, e.least), e.most * IMAGE_LONGEST);
+  const uint32_t level = std::min((std::bit_cast<uint32_t>(side) >> 23) - 127, w[IMAGE_COPIES] - 1);
+  const float unit = std::bit_cast<float>((127 - level) << 23), own = side * unit;  // of that copy
+  const float share = level + 1 < w[IMAGE_COPIES] ? std::min((own * own - 1.f) * (1.f / 3), 1.f) : 0.f;
+  const float long_ = std::max(1.f, e.most * reads::inverse(side)), beside = std::ceil((long_ - 1.f) * .5f), last = (long_ + 1.f) * .5f - beside;
+  const auto step_of = [&](float v) { return int64_t(std::floor((v * side) * 256.f + .5f)) << (bits - 8); };
+  const int64_t du = step_of(e.x), dv = step_of(e.y);
+  const int64_t x = int64_t(std::floor(at.x * 256.f + .5f)), y = int64_t(std::floor(at.y * 256.f + .5f));
+  int64_t u = ((gain(IMAGE_TURN, x) + gain(IMAGE_TURN + 2, y)) >> 8) + wide(IMAGE_FROM) - int64_t(beside) * du;
+  int64_t v = ((gain(IMAGE_TURN + 1, x) + gain(IMAGE_TURN + 3, y)) >> 8) + wide(IMAGE_FROM + 2) - int64_t(beside) * dv;
+  const int64_t far_u = wide(IMAGE_END), far_v = wide(IMAGE_END + 2);
+  const float across = (std::fabs(m[0]) + std::fabs(m[2])) * unit, down = (std::fabs(m[1]) + std::fabs(m[3])) * unit;
+  const std::array sharp{std::max(1.f, reads::inverse(across + 0x1p-20f)), std::max(1.f, reads::inverse(down + 0x1p-20f))};
+  const uint32_t reads = 2 * uint32_t(beside) + 1;
+  const uint32_t* const all = p.copies[0]->operator->()->words.data();
+  F4 sum{};
+  for (uint32_t k = 0; k < reads; ++k, u += du, v += dv) {
+    const int64_t s = wrapped(u, far_u, IMAGE_WRAP_U(flags)), t = wrapped(v, far_v, IMAGE_WRAP_V(flags));
+    const auto of = [&](uint32_t n, float by) {
+      return read(all + all[2 * n], all[2 * n + 1], s, t, bits + n, far_u, far_v, square, std::max(1.f, sharp[0] * by), std::max(1.f, sharp[1] * by));
+    };
+    F4 c = of(level, 1.f);
+    if (share != 0.f) {
+      const F4 b = of(level + 1, 2.f);
+      for (size_t i = 0; i < 4; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
+    }
+    const float counts = reads == 1 ? 1.f : k == 0 || k + 1 == reads ? last : 1.f;
+    for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] + counts * c[i];
+  }
+  if (reads != 1)
+    for (float& c : sum) c = c * reads::inverse(long_);
+  return shown(sum, flags, tint);
+}
 
 }  // namespace
 
@@ -436,23 +522,31 @@ C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, 
   F4 sum{};
   for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[IMAGE_STEP]), v += int32_t(w[IMAGE_STEP + 1])) {
     const int64_t s = wrapped(u, far_u, IMAGE_WRAP_U(flags)), t = wrapped(v, far_v, IMAGE_WRAP_V(flags));
-    F4 c = read(**p.copies[0], s, t, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
+    const ImageCopy& finer = **p.copies[0];
+    F4 c = read(finer.words.data(), finer.pitch(), s, t, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
     if (share != 0) {  // half as large, so its coordinates have a bit more below a pixel
-      const F4 b = read(**p.copies[1], s, t, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
+      const ImageCopy& coarser = **p.copies[1];
+      const F4 b = read(coarser.words.data(), coarser.pitch(), s, t, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
       for (size_t i = 0; i < 4; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
     }
     const float counts = k == 0 || k + 1 == reads ? real(IMAGE_LAST) : 1.f;
     for (size_t i = 0; i < 4; ++i) sum[i] = reads == 1 ? c[i] : sum[i] + counts * c[i];
   }
-  constexpr float kCode = 1.f / 255;
-  for (float& c : sum) c = (reads == 1 ? c : c * real(IMAGE_PER)) * kCode;
-  float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
-  C4 out;
-  for (size_t i = 0; i < 4; ++i) {
-    const float c = flags & IMAGE_TINTED ? (flags & IMAGE_INVERSE ? 1.f - alpha : alpha) : i == 3 ? alpha : std::clamp(sum[i], 0.f, alpha);
-    out[i] = fixed(c * tint[i]);
+  if (reads != 1)
+    for (float& c : sum) c = c * real(IMAGE_PER);
+  return shown(sum, flags, tint);
+}
+C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, const PixelPlace& place) {
+  return place.leans ? lean(p, tint, place.at) : image_at(p, tint, place.at.x, place.at.y);
+}
+std::array<float, 2> grain_at(const PlacedPicture& p, const PixelPlace& place) {
+  const C4 of = image_at(p, {1, 1, 1, 1}, place);
+  float left = 1;
+  if (const auto& m = place.at.turn; place.leans) {
+    const float area = std::fabs(m[0] * m[3] - m[1] * m[2]) + 0x1p-60f, wide = std::bit_cast<float>(p.place[IMAGE_GRAIN]);
+    left = std::clamp(wide * reads::inverse_root(area), 0.f, 1.f);
   }
-  return out;
+  return {float(((of[0] + of[1]) + of[2]) >> 4) * (1.f / 3145728), left};
 }
 
 }  // namespace palladion::render::coverage2d

@@ -53,6 +53,8 @@ class ImageStore {
   std::shared_ptr<const ImageCopy> copy(const ImageSides& image, uint32_t k, const CpuResources& resources);
   // The same, when it is asked for.
   std::shared_ptr<const Later<ImageCopy>> later(const ImageSides& image, uint32_t k, const CpuResources& resources);
+  // All copies from `k` on, as one on a plane is read from (paint_layout.h).
+  std::shared_ptr<const Later<ImageCopy>> chain(const ImageSides& image, uint32_t k, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // copies
 
@@ -67,8 +69,11 @@ std::optional<std::array<double, 4>> shown_box(const scene::Draw2& draw, const s
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net = nullptr);
 // An image placed alone, `to_px` taking its space to pixels, y down; nullopt: it can't be read there.
-std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store);
+std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated, const scene::Affine2d& to_px, const CpuResources& resources, ImageStore& store, bool leans = false);
 // Its colour at the pixel of number (x, y), which need not be whole, tint and opacity in it.
 C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, float x, float y);
+C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, const PixelPlace& place);
+// The light of a grain's image there, and of its strength what is left where a pixel holds several of its own.
+std::array<float, 2> grain_at(const PlacedPicture& image, const PixelPlace& place);
 
 }  // namespace palladion::render::coverage2d

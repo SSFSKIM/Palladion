@@ -308,6 +308,9 @@ table InWorldCard {
   plane:[Mat4f] (id: 1);
   domain:RadiometricDomain (id: 2);
   draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
+  /// As an overlay step's. The card is a sheet of its own: what is on it blends with what is below it there, and not
+  /// with what the sheet lies before.
+  groups:[DrawGroup] (id: 4);
 }
 
 /// The Tier-1 section, always present. A frame whose section has no draws and no

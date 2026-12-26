@@ -57,7 +57,8 @@ struct Where {
   std::optional<graph::SlotRef> second;    // Need's list of the second view's tiles
   std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
-  std::optional<graph::SlotRef> cards;     // Kinds' words of the cards that are read as pictures (moment_step.h's Tiles)
+  std::optional<graph::SlotRef> cards;     // Kinds' and File's words of the cards that are read as pictures (moment_step.h's Tiles)
+  std::optional<graph::SlotRef> kept;      // where File leaves the kinds with those, `kinds` being another node's
 };
 struct Run {
   U tiles = 0, layers = 1, view = 0, moments = 0;

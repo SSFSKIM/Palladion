@@ -9,7 +9,7 @@
 
 namespace palladion::render::view3d::lit_step {
 
-enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround, Materials };
+enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares, FrontAround, Materials, Pictures };
 inline constexpr char kMaterialsPort[] = "materials";
 /// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth, and of the last.
 void uses(graph::PassTemplate&, const graph::NodeShape&);

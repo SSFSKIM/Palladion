@@ -683,6 +683,13 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, {}, b); });
+  {  // its groups before them, as an overlay step's
+    const std::array groups = {DrawGroup{.first = 0, .last = 2, .mask_first = 1, .mask = MaskKind::Alpha, .opacity = 0.5f}};
+    Pre p("palladion.scene.card-groups.v1");
+    p.u64(1).u32(0).u32(2).u32(1).u8(1).u8(0).u8(0).u8(0).f32(0.5f);
+    p.hash(card_content_hash(w.card.content->draws));
+    put("card-content-v3-groups", p, [&](Bytes* b) { return card_content_hash(w.card.content->draws, groups, b); });
+  }
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   Card still = w.card;
   still.still = true;

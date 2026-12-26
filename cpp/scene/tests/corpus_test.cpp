@@ -156,12 +156,14 @@ TEST(SceneCorpus, BlendModes) {
 // Groups over draws that hold and draws that move: a fade over still ones, a clip that moves, empties and hides, a mask
 // that comes and goes, a node that changes its place among its siblings (and never passes the clip or the mask), and
 // all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
+// The same on a card in the world, whose content has its groups.
 TEST(SceneCorpus, GroupsThatShowAsOne) {
-  for (const std::string name : {"groups", "groups-moving", "groups-zoomed"}) {
-    const bool moving = name != "groups";
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed", "groups-on-a-card", "groups-on-a-card-that-fades"}) {
+    const bool moving = name != "groups", card = name.starts_with("groups-on-a-card"), fades = name.ends_with("fades");
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
     if (name == "groups-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -176,6 +178,7 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto faded = s.group(view);
     shape(faded), shape(faded);
     s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    if (fades) s.tween(view, P::LayerOpacity, span(16, 4), constant({1}), constant({0.5}));  // once all else on it stands still
     const auto cut = s.group(view);
     const auto low = shape(cut), high = shape(cut);
     s.base(high, P::ZIndex, constant({2}));
@@ -219,9 +222,13 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto of = [&](std::int64_t f) {
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      return desc ? desc->overlay[0]->groups : std::vector<DrawGroup>{};
+      return !desc ? std::vector<DrawGroup>{} : card ? desc->scene3->cards.at(0).content->groups : desc->overlay[0]->groups;
     };
     const auto first = of(0), later = of(19);
+    if (fades) {
+      EXPECT_LT(of(18).at(0).opacity, of(17).at(0).opacity);
+      continue;
+    }
     ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
     EXPECT_TRUE(first[0].clipped);
     EXPECT_EQ(first[0].mask, MaskKind::Luminance);
@@ -611,12 +618,15 @@ TEST(SceneCorpus, LightBetweenPlacesOfALamp) {
 
 // Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
 // a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
-// zooms.
+// zooms, or on a card that turns in the world.
 TEST(SceneCorpus, PicturesOfNodes) {
-  for (const std::string name : {"pictures", "pictures-zoomed"}) {
+  for (const std::string name : {"pictures", "pictures-zoomed", "pictures-on-a-card"}) {
+    const bool card = name == "pictures-on-a-card";
     Package s;
     Spans span{s, {}};
-    const auto view = s.group();
+    if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    if (card) s.tween(view, P::Rotation, span(3, 9), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
     if (name == "pictures-zoomed") {
       s.pkg->composition->view_group = view;
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
@@ -683,7 +693,10 @@ TEST(SceneCorpus, PicturesOfNodes) {
       Seen out;
       const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
-      if (desc)
+      if (desc && card)
+        for (const Draw2& x : desc->scene3->cards.at(0).content->draws)
+          if (x.picture) out.pictures.push_back(x);
+      if (desc && !card)
         for (const Draw2* x : desc->overlay[0]->draws)
           if (x->picture) out.pictures.push_back(*x);
       out.held = desc;
@@ -726,6 +739,44 @@ TEST(SceneCorpus, PicturesOfNodes) {
     // a pixel to the right is one up. The box is two wide and high.
     const Affine2d turned{0, 1, 2, 0, -1, 0};
     for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(waved[3].place[k], turned[k], 1e-12) << k;
+  }
+}
+
+// A card is a sheet of its own: what lies on it takes the picture of a node, or the light of a lamp, that does not lie on it
+// as if the two sheets lay on one another, wherever the card stands and whatever holds it (package.fbs SoftPicture).
+TEST(SceneCorpus, OnACardTheSceneLiesAsOnTheCard) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, -9, 0}));
+  auto& nodes = s.pkg->composition->nodes;
+  const auto source = s.path(0, unit_square());
+  styled(s, source);
+  nodes[source]->part = S::Part::Source;
+  s.base(source, P::Translation, constant({1, 0.5, 0}));
+  const auto held = s.group();
+  s.base(held, P::Translation, constant({7, 0, 0}));
+  const auto card = s.group(held, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  s.tween(card, P::Rotation, span(0, 6), constant({1, 0, 0, 0}), constant({0.8, 0.6, 0, 0}));
+  const auto user = s.path(card, unit_square());
+  styled(s, user, 0);
+  s.base(user, P::Translation, constant({0.25, 0, 0}));
+  s.paint_with(user, true, s.soft_picture(source, {0.1, 0.1}));
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("sheets", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const std::int64_t f : {0, 3, 7}) {
+    const auto desc = w.describe(f, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const CardContent& c = *desc->scene3->cards.at(0).content;
+    ASSERT_EQ(c.draws.size(), 1u);
+    ASSERT_TRUE(c.draws[0].picture);
+    EXPECT_EQ(c.draws[0].picture->place, (Affine2d{1, 0, 0, 1, 0.75, 0.5}));
   }
 }
 
