@@ -349,11 +349,14 @@ TEST(Copies, BuffersTexturesAndFills) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder; on Vulkan their
-// chunk is then several memories), hold what was copied into each: the same bytes as where there is no border.
+// A frame's textures, all alive at once and moved clear of a small border (DeviceLimits::textureBorder), hold what was
+// copied into each: the same bytes as where there is no border. On Vulkan their chunk is then several memories, each as
+// large as the border: one that lay across it would end past its memory, which validation counts as an error in a
+// frame's own memory and the backend refuses by name in the queue's. No two of the three large ones fit in one, so the
+// border costs room in whatever order they are placed, and the case is of textures that had to be moved.
 TEST(Copies, TexturesClearOfABorder) {
     constexpr uint32_t w = 512;
-    const std::vector<uint32_t> rows{300, 300, 100, 512, 200, 60, 400, 290, 512, 7, 333};  // 2 KiB each
+    const std::vector<uint32_t> rows{700, 60, 650, 100, 600, 7};  // 2 KiB each
     Builder b;
     std::vector<uint32_t> stream, tex, back;
     for (uint32_t h : rows) {
@@ -365,9 +368,10 @@ TEST(Copies, TexturesClearOfABorder) {
     const PassGraph g = b.build();
     std::vector<Captures> got;
     uint64_t need[2] = {};
-    for (uint64_t border : {uint64_t(0), uint64_t(2) << 20}) {
+    for (const auto& [border, queue] : {std::pair(uint64_t(0), true), std::pair(uint64_t(2) << 20, true), std::pair(uint64_t(2) << 20, false)}) {
+        SCOPED_TRACE((queue ? "the queue's memory, border " : "the frame's memory, border ") + std::to_string(border));
         DeviceOptions o = testkit::options();
-        o.textureBorder = border;
+        o.textureBorder = border, o.queueMemory = queue;
         PLD_GPU_OPEN(d, o);
         ASSERT_EQ(d->facts().limits.textureBorder, border);
         const Reservation r = d->need(g);
@@ -391,7 +395,7 @@ TEST(Copies, TexturesClearOfABorder) {
         }
     }
     EXPECT_GT(need[1], need[0]) << "no texture met the border: the case shows nothing";
-    EXPECT_EQ(testkit::difference(got[0], got[1]), "");
+    for (size_t i = 1; i < got.size(); ++i) EXPECT_EQ(testkit::difference(got[0], got[i]), "");
 }
 
 // Draws and dispatches, direct and indirect, with indirect arguments the CPU wrote (a Stream slot) and the GPU wrote
