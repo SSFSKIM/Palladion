@@ -62,7 +62,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # at a frame's opening (tex/following.py), in one group of their own; without that each gives the digest this replaced.
 DIGESTS = {
     "linux": {
-        "foundation_seams": "4fb71b103b795f9b4dcd0b92f3bd5f3b136f5ec79484c47c71ca09f3dcc57327",
+        "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above)
         # Native expressions stay live through the fades. Compared with the previous wire, the
         # only tracks removed were the released translation holds for vertex and rider and the
@@ -80,7 +80,7 @@ DIGESTS = {
         "birthday": "ecebf2519123bc4f4f29d2b86b5be64146e5d001e2819e839c5e8635cc56e45c",
         "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
         "orbit": "b56c4942a2e761ab3ea2814ddd32ce0361e4b7ab4db174e78ac4f926c714a44f",
-        "tangent_zoom": "845af2a29d54683e600926842455ecad6994665d3b29ea262e669d22b4d6132c",
+        "tangent_zoom": "62a13f16c8a645cb632f488f27d7fcd7b4bd9c9a63348afacc64a53e5d94f74a",
         "routes": "290a88134dd6f7d7731f78f0e1c6b809a23e6d1b74372b4eca9e0b4846b6e9e6",
         "shear": "0d798d70af169a9f7654c7f6b625febbc857068067242a2e06bffd45d2629e8a",
         # A strip takes its width from the partition, not the sampled point.
