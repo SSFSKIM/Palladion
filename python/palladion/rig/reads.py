@@ -25,14 +25,16 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str, later: float = 0.0) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
+def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on.
+    `instead`: other numbers of what some of their reads give."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
     ev.later = later
+    ev.instead = instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -94,6 +96,8 @@ def _reader():
                 return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
+            if target.channel == "property" and "_says_now" in target.node.__dict__:  # what the film finds out frame by frame, as the script has it
+                return np.float64(target.node._says_now()[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
             if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)

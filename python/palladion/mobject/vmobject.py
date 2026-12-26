@@ -77,7 +77,7 @@ from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
                     matrix_quaternion, moved_place, mul, numbers, tilts, unrounded)
 from .handle import Mobject, _guard_edit
-from .membership import is_item_group, member_read, owner_of, scene_affine, to_scene
+from .membership import alone, is_item_group, member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
@@ -642,7 +642,7 @@ class VMobject(VectorFamily, Mobject):
         owners above applied), detached from the path's own array."""
         member_read(self)
         a, T = self._seen(a)
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return np.array(a, dtype=object).view(Vector) if a.dtype == object else static(np.array(a))
         return _stack(to_scene(self, [(a, T)]))
 
@@ -650,7 +650,7 @@ class VMobject(VectorFamily, Mobject):
         """One point of the outline in scene coordinates: a float64 array, or a `Vector` (AD3)."""
         member_read(self)
         a, T = self._seen(p.reshape(1, 3))
-        if T == _NONE3 and owner_of(self) is None:
+        if T == _NONE3 and alone(self):
             return point(list(a[0])) if a.dtype == object else static(np.array(a[0], dtype=float))
         return point(list(_stack(to_scene(self, [(a, T)]))[0]))
 
@@ -718,10 +718,10 @@ class VMobject(VectorFamily, Mobject):
         a = points if isinstance(points, np.ndarray) else _rows(points)
         if not a.size:
             return np.zeros((0, 3))
-        if a.dtype != object and owner_of(self) is None and a.shape[-1:] == (3,) and \
+        if a.dtype != object and alone(self) and a.shape[-1:] == (3,) and \
                 (new and not self._in_layout() or not self._live and self._T == _NONE3):
             return a.astype(float).reshape(-1, 3)
-        if a.dtype == object and owner_of(self) is None and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
+        if a.dtype == object and alone(self) and a.shape[-1:] == (3,) and self._T == _NONE3 and not self._live:
             flat, varies, plain = X.folded(a.reshape(-1).tolist(), fold)
             if plain:  # as below, all at once
                 return objects(flat).reshape(-1, 3).view(Vector) if varies else np.array(flat, dtype=float).reshape(-1, 3)
@@ -829,7 +829,7 @@ class VMobject(VectorFamily, Mobject):
         P = self._pts
         if P.dtype == object or self._submobjects or _own_way(type(self), _READ_BY):
             return None
-        return P if self.node.is_unplaced() and owner_of(self) is None else None  # not in a stepped bake's call either
+        return P if self.node.is_unplaced() and alone(self) else None  # not in a stepped bake's call either
 
     def _takes_points(self) -> bool:
         """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
@@ -1211,7 +1211,7 @@ class VMobject(VectorFamily, Mobject):
         _guard_edit(self)  # refused before any alias is written
         together = not self._live and not vectorized_mobject._live and all(
             a is b if is_expr(a) or is_expr(b) else a == b for a, b in zip(vectorized_mobject._T, self._T, strict=True))
-        if together and owner_of(self) is None and owner_of(vectorized_mobject) is None:
+        if together and alone(self) and alone(vectorized_mobject):
             new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
             new = self._local_array(vectorized_mobject.points)
@@ -1339,7 +1339,7 @@ class VMobject(VectorFamily, Mobject):
         a turn or a size that follows a value, the points as they are with their map
         (`Placed`): a length is theirs times the size."""
         member_read(self)
-        if owner_of(self) is None:
+        if alone(self):
             return self._seen(self._outline)
         (a, off), = to_scene(self, [self._seen(self._outline)])
         return a, off

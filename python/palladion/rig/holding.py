@@ -51,6 +51,27 @@ REST = {TOOK: (0.0,), LEFT: (0.0,), IN: _LIES, AT: _LIES, GRIP: (0.0,) * 12}
 #: And what the film has of the thing: which hand has it, how it lies there, where it lies by itself; where it was in the frame before, and how far that
 #: was from where the still twin of the hand had it; and the taking of each hand in the frame before.
 WHO, SEEN, OFF, WAS = "who", "seen", "off", "was"
+#: Of a drawn hand that took it: what the hand's own turn is told against since then, how far it was from the hand's joint, as that is turned, and the
+#: number of the taking (`hands`).
+KEEP = "keep"
+
+
+
+
+class Thing:
+    """What a pose says that a hand holds, and where it lies in the hand's drawing (`hands.LIES`)."""
+
+    def __init__(self, of, lies: str = "in"):
+        self.of, self.lies = of.__dict__.get("_real", of), lies
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Thing) and other.of is self.of and other.lies == self.lies
+
+    def __hash__(self) -> int:
+        return hash((id(self.of), self.lies))
+
+    def __repr__(self) -> str:
+        return repr(self.of)
 
 
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
@@ -177,6 +198,12 @@ class Held:
         calm = self._along(enumerate(self.hands, 1), True)[0]
         out += [(self.kept[SEEN, i].node, lambda s, v=v: (v, 0.0)) for i, v in enumerate((*there[0], *there[1]))]
         out += [(self.kept[OFF, i].node, lambda s, v=a - b: (v, 0.0)) for i, (a, b) in enumerate(zip(there[0], calm))]
+        for n, (f, hand) in enumerate(self.hands, 1):
+            if (KEEP, n, 0) in self.kept:
+                as_taken = changed & X.eq(who, float(n))
+                off = self.seen(on(back(f()._limb_at(hand, False)), before))
+                for i, v in enumerate((off[0], off[1], f()._keeps(hand), took[n - 1])):
+                    out.append((self.kept[KEEP, n, i].node, lambda s, when=as_taken, v=v: (X.where(when, v, s.value[0]), 0.0)))
         return out
 
     def number(self, figure, hand: str) -> int:
@@ -189,6 +216,11 @@ class Held:
         self.kept[WAS, n] = ValueTracker(0.0)
         self.kept[WAS, n].node._stepped = self._stepped
         figure._at_hand(hand)
+        if hasattr(figure, "_keeps"):
+            for i in range(4):
+                t = self.kept[KEEP, n, i] = ValueTracker(0.0)
+                t.node._stepped = self._stepped
+                t.node._says_now = lambda i=i: (self._kept_now(n, i), 0.0)
         for f in _FIGURES:  # who looks at it or reaches for it goes by this hand too from now on
             f._unsettled = True
         return len(self.hands)
@@ -206,6 +238,14 @@ class Held:
                 self.kept[which, i].node.value = (float(v), 0.0)
         for n in count:
             self.kept[WAS, n].node.value = (at(n, TOOK)[0], 0.0)
+            if (KEEP, n, 0) in self.kept:
+                for i, v in enumerate((*at(n, GRIP)[:3], max(at(n, TOOK)[0], at(n, LEFT)[0]))):
+                    self.kept[KEEP, n, i].node.value = (v, 0.0)
+
+    def _kept_now(self, n: int, i: int) -> float:
+        """By what the acts say, how a hand that took it has it at this line of the script."""
+        of = [self.values[n, GRIP, i]] if i < 3 else [self.values[n, TOOK, 0], self.values[n, LEFT, 0]]
+        return max(now([current_value(t) for t in of], "how a hand has a thing").tolist())
 
     def _value(self, *of):
         return self.values[of].node.read("value", 0)
@@ -292,9 +332,9 @@ class Held:
         got = now([*lies[0], *lies[1]], "what is held")
         return tuple(got[:3]), tuple(got[3:])
 
-    def seen(self, how: tuple) -> tuple:
-        """Where its middle is, being moved so: an expression."""
-        middle = tuple(self.thing().live.get_center())[:3]
+    def seen(self, how: tuple, point=None) -> tuple:
+        """Where its middle is, being moved so, or a point of it: an expression."""
+        middle = tuple(self.thing().live.get_center() if point is None else (*point, 0.0))[:3]
 
         def inside(e):
             t = e.owner if e.op == X.Op.Read else None
@@ -314,9 +354,13 @@ class Held:
 
     def middle(self) -> np.ndarray:
         """Where its middle is at this line of the script in its own place, whatever hand has it."""
+        return self.own(self.thing().get_center)
+
+    def own(self, point) -> np.ndarray:
+        """The same of a point of it, or of what gives one."""
         self.bare = True
         try:
-            return now(tuple(self.thing().get_center())[:3], "a place")
+            return now((*(point() if callable(point) else point), 0.0)[:3], "a place")
         finally:
             self.bare = False
 
@@ -467,6 +511,9 @@ class Hands:
             takes.append((t, hand, what))
         for of in dict.fromkeys([*has.values(), *(holding(what.of) for _, _, what in takes if what is not None)]):
             of.takings[when] = {}
+        for _, hand, what in takes:  # each is known to what it takes before anything is foreseen
+            if what is not None:
+                holding(what.of).number(it, hand)
 
         def on_its_way(hand, of, after, until):
             until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
@@ -542,6 +589,17 @@ def held(thing) -> Held | None:
         if (got := thing.__dict__.get("_lent")) is not None:
             return got
         thing = membership.owner_of(thing)
+    return None
+
+
+def of_point(point) -> Held | None:
+    """What is known of the thing, some hand's now or then, that a point goes with."""
+    if not _ANY[0]:
+        return None
+    for e in X.leaves(*(v for v in point if isinstance(v, X.Expr))):
+        t = e.owner if e.op == X.Op.Read else None
+        if t is not None and t.channel != "property" and (h := getattr(t, "group", None) or getattr(t.node, "_palladion_owner", None)) is not None and (got := held(h)) is not None:
+            return got
     return None
 
 
