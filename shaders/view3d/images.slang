@@ -13,15 +13,18 @@ static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepar
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
+static const uint kLinesFollow = 1u, kShowsSky = 2u;  // of ImageHead.more
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint lines;          // whether SurfaceLines come after the images
+    uint more;           // kLinesFollow: SurfaceLines come after the images; kShowsSky: its image is a sky's, which is read
+                         // by the direction from the middle of what shows it
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
+    uint list;           // the first record of a scale's colours (ScaleColours), or 0; without `value`, `stride` is then the
+                         // coordinate before the model that it takes for its number
 };
 
 struct SurfaceLines {
@@ -138,6 +141,72 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
                  dy = float2(dot(about, wy.xy), (dot(away, wy.xy) * way.z - flat * wy.z) * (2.0 * kTurn) / all2);
     return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
 }
+// The colours of a scale (package.fbs ColorScale), as scene::scale_list wrote them: worked out where they are asked for, so
+// that a surface has the very colour that a formula gives a dot (eval/scales.h ColourScale).
+struct ScaleColours {
+    DrawRec* draws;
+    uint first;
+    PER_PIXEL float4 entry(uint i) { return draws[first + (i >> 2)].mvp[i & 3u]; }
+    PER_PIXEL float4 stop(uint i) { return entry(3u + i); }  // its place, and its colour in the space that is mixed in
+
+    // The last stop at `t` or before it, or the first.
+    PER_PIXEL uint before(float t, uint count) {
+        uint i = 0u;
+        for (uint n = count; n > 1u;) {
+            const uint half = n / 2u;
+            if (stop(i + half).x <= t) { i += half; n -= half; }
+            else n = half;
+        }
+        return i;
+    }
+    // In linear light, between a stop and the one after it.
+    PER_PIXEL float3 between(float4 a, float4 b, float t, float space) {
+        float3 c = lerp(a.yzw, b.yzw, b.x > a.x ? saturate((t - a.x) / (b.x - a.x)) : 0.0);
+        if (space == 2.0) {  // OKLab
+            const float3 l = c.x + float3(0.3963377774, -0.1055613458, -0.0894841775) * c.y + float3(0.2158037573, -0.0638541728, -1.2914855480) * c.z;
+            const float3 v = l * l * l;
+            c = float3(4.0767416621, -1.2684380046, -0.0041960863) * v.x + float3(-3.3077115913, 2.6097574011, -0.7034186147) * v.y +
+                float3(0.2309699292, -0.3413193965, 1.7076147010) * v.z;
+        }
+        c = saturate(c);
+        return space == 0.0 ? select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)) : c;
+    }
+    // The colour of the number `n`, which `scale` and `shift` give its place and which changes by `by` from this pixel to
+    // the next: where two colours meet, the mean of those over a pixel's width.
+    PER_PIXEL float3 at(float n, float2 by, float scale, float shift) {
+        const float4 head = entry(0u), base = entry(2u);  // how many stops, the space, the logarithm's factor, edges; what it is mixed with, and how much
+        const uint count = uint(head.x);
+        const float3 none = entry(1u).rgb;
+        float t = n * scale + shift;
+        by *= scale;
+        if (count == 0u || (asuint(n) & 0x7FFFFFFFu) > 0x7149F2CAu || (head.z != 0.0 && t < 0.0)) return none;  // no number, or past 1e30
+        if (head.z != 0.0) {
+            by *= head.z / max(t, 1e-30);
+            t = t > 0.0 ? log(t) * head.z : head.z < 0.0 ? 1.0 : 0.0;
+        }
+        const float reach = 0.5 * min(length(by), 1e6);
+        float3 c;
+        if (head.w == 0.0 || !(reach > 1e-6)) {
+            const float held = saturate(t);
+            const uint i = before(held, count);
+            c = between(stop(i), stop(min(i + 1u, count - 1u)), held, head.y);
+        } else {
+            const float end = t + reach;
+            float from = t - reach;
+            uint i = before(saturate(from), count);
+            c = 0.0;
+            for (uint k = 0u; k < count; ++k, ++i) {
+                const float4 a = stop(min(i, count - 1u)), b = stop(min(i + 1u, count - 1u));
+                const float to = i + 1u < count ? clamp(b.x, from, end) : end;
+                if (to > from) c += between(a, b, 0.5 * (from + to), head.y) * (to - from);
+                from = to;
+                if (!(to < end)) break;
+            }
+            c /= 2.0 * reach;
+        }
+        return base.a == 1.0 ? c : lerp(base.rgb, c, base.a);
+    }
+};
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
@@ -150,12 +219,18 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
-    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+    if ((head.more & kShowsSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
         d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
         return false;
     }
-    if (head.value != 0u) {
+    if (head.list != 0u) {
+        const float3 n = head.value == 0u ? float3(t.pa[head.stride], t.pb[head.stride], t.pc[head.stride])
+                                          : float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
+                                                   asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const ScaleColours scale = { draws, head.list };
+        d.base.rgb = scale.at(dot(n, w), float2(dot(n, wx), dot(n, wy)), head.scale, head.shift);
+    } else if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                 asfloat(t.vertices[head.value + head.stride * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
@@ -225,7 +300,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
             default: break;
         }
     }
-    if (head.lines != 0u) {  // a formula's, whose u and v are one set
+    if ((head.more & kLinesFollow) != 0u) {  // a formula's, whose u and v are one set
         const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;

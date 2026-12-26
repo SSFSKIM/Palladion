@@ -443,7 +443,7 @@ class StyleMixin:
                 raise NotImplementedError(f"{type(self).__name__}: the colour of a lit surface does not follow a value "
                                           "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
-            node.color_by = None  # one colour now, whatever it was coloured by
+            node.color_by = node.color_scale = None  # one colour now, whatever it was coloured by
             if node.maps:
                 from palladion.three_d.images import tidy
 

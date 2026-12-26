@@ -129,7 +129,8 @@ class LightSteps {
       ir::LampValue v;
       for (std::size_t k = 0; k < 3; ++k) v.color[k] = float(color[k]);
       v.strength = float(strength);
-      if (!n.visible || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
+      const bool none = e_.colourless && std::isnan(color[0] + color[1] + color[2]);  // where a scale has no colour, no light
+      if (none || !n.visible || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
         steps.push_back({});
         continue;
       }
@@ -165,6 +166,7 @@ class LightSteps {
         continue;
       }
       const auto add = [&](std::array<double, 3>& to, P property) {
+        if (e_.colourless && std::isnan(n[property][0] + n[property][1] + n[property][2])) return;
         for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * scale;
       };
       if (p.light == Kind::Fill && p.surfaces.automatic) {

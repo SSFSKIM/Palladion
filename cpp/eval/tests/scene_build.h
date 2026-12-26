@@ -229,6 +229,38 @@ struct Package : Scene {
     base(i, S::PropertyId::GradientTo, constant({to[0], to[1], to[2]}));
     return i;
   }
+  /// A ColorScale of these colours; `none` where given is the colour of what has no value.
+  std::uint32_t color_scale(const std::vector<Stop>& stops, std::array<double, 2> range = {0, 1}, S::ScaleSpacing spacing = S::ScaleSpacing::Even,
+                            std::optional<std::array<double, 3>> none = {}, S::Interpolation interpolation = S::Interpolation::OkLab) {
+    S::ColorScaleT c;
+    c.stops = stop_list(stops);
+    c.spacing = spacing, c.interpolation = interpolation;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const std::uint32_t i = add(std::move(k), 0, "ColorScale");
+    base(i, S::PropertyId::ScaleRange, constant({range[0], range[1]}));
+    base(i, S::PropertyId::Opacity, constant({none ? 1.0 : 0.0}));
+    if (none) base(i, S::PropertyId::FillColor, constant({(*none)[0], (*none)[1], (*none)[2]}));
+    return i;
+  }
+  /// The component of a scale's colour for a value, its range read (package.fbs ColorScale, expr.fbs ScaleColor).
+  E scale_color(std::uint32_t scale, E value, std::uint32_t component) {
+    E ends[2];
+    for (std::uint32_t k = 0; k < 2; ++k) {
+      auto r = std::make_unique<S::ReadT>();
+      r->node = scale, r->channel = S::ReadChannel::Property, r->property = S::PropertyId::ScaleRange, r->component = k;
+      auto& reads = pkg->composition->reads;
+      const auto at = std::find_if(reads.begin(), reads.end(), [&](const auto& x) {
+        return x->node == r->node && x->channel == r->channel && x->property == r->property && x->component == k;
+      });
+      ends[k] = b.read(std::uint32_t(at - reads.begin()));
+      if (at == reads.end()) reads.push_back(std::move(r));
+    }
+    auto c = std::make_unique<S::ColumnReadT>();
+    c->table = scale, c->component = component;
+    pkg->composition->column_reads.push_back(std::move(c));
+    return b.scale_color(nullptr, std::uint32_t(pkg->composition->column_reads.size() - 1), value, ends[0], ends[1]);
+  }
   /// The blurred picture of node `source` (package.fbs SoftPicture).
   std::uint32_t soft_picture(std::uint32_t source, std::array<double, 2> sigma, bool tinted = false, bool inverse = false,
                              std::uint32_t parent = 0) {
