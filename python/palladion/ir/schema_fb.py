@@ -13039,7 +13039,8 @@ def CreateSentLightKey(builder, of, node):
 # (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
 # between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
 # matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
-# mean of the ways of even light, each by what is kept off along it.
+# mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
+# colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
 class SentLight(object):
     __slots__ = ['_tab']
 
@@ -13179,8 +13180,37 @@ class SentLight(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.2
 
+    # Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
+    # numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+    # SentLight
+    def Rests(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # SentLight
+    def RestsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # SentLight
+    def RestsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentLight
+    def RestsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def SentLightStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def SentLightAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -13211,6 +13241,12 @@ def SentLightAddNumbers(builder, numbers):
 
 def SentLightAddNear(builder, near):
     builder.PrependFloat64Slot(5, near, 1.2)
+
+def SentLightAddRests(builder, rests):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(rests), 0)
+
+def SentLightStartRestsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def SentLightEnd(builder):
     return builder.EndObject()
