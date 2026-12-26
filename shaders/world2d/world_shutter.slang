@@ -87,7 +87,7 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     }
     const float wide = r.y - r.x, long_ = s.y - s.x, path = float(many) * most / grain;  // of the whole shutter
     // Half a grain apart; a whole one where the pixels' own lines lie on the rows, as in a pan along an axis.
-    p.dr = grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(path / 32.0f, 1.0f, 1.5f);
+    p.dr = many == 1u && grain == 1.0f && wide < 15.5f ? 1.0f : 0.5f * grain * clamp(path / 32.0f, 1.0f, 1.5f);
     p.ds = grain * max(path / 24.0f, 0.5f);
     p.dr = max(p.dr, wide / float(kRows - 5u));
     // The grid's places are the frame's: tiles that see a layer go the same way read it in the same places, so that where
