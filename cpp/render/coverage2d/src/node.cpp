@@ -239,7 +239,7 @@ void record_records(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPrefillPass) return record_prefill(c, o);
   const TileLists& l = drawn(c.frame, c.nodes).step.lists;
   if (c.tmpl.name == kPlacesPass)
-    return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines]);
+    return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], frame_data(regions::FrameContext::from(c.frame)).residents().get());
   uint32_t next = kUseRest;
   const std::vector<UseTemplate>& uses = c.tmpl.uses;
   const bool ids = uses.size() > kUseRest && uses[kUseRest].slot == SlotRef::output(Port::Ids);
@@ -343,7 +343,7 @@ void record_pictures(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPlacesPass) {
     std::vector<PlacesOf> places;
     for (const PictureStreams& s : all) places.push_back({&s.step.lists.paints, s.at[2] + 4 * s.step.lists.places, s.at[3]});
-    return record_places(c, places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], true);
+    return record_places(c, places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], frame_data(regions::FrameContext::from(c.frame)).residents().get());
   }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
@@ -447,22 +447,21 @@ const DrawnLayers& parts::drawn_layers(const regions::FrameContext& ctx) {
   if (!all) throw std::invalid_argument("coverage2d: the frame has no pictures of layers");
   return *all;
 }
-void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents) {
+void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   const PlacesOf one{&table, at, 0};
   record_places(c, {&one, 1}, pipeline, residents);
 }
-void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents) {
+void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   std::vector<uint64_t> resident;
   if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
-  if (residents)
-    if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents()) {
-      const auto pins = set->pin(c);
-      if (pins.size() != set->size()) return;  // the recording is refused
-      resident.assign(pins.begin(), pins.end());
-    }
+  if (residents) {
+    const auto pins = residents->pin(c);
+    if (pins.size() != residents->size()) return;  // the recording is refused
+    resident.assign(pins.begin(), pins.end());
+  }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   for (const PlacesOf& of : all) {

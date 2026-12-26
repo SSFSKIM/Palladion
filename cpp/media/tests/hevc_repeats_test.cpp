@@ -374,7 +374,7 @@ struct Stream {
     // Parameter sets
     uint32_t width = 64, height = 64, orderBits = 8, pictureBuffer = 3, longTermSets = 0, sets = 0;
     bool longTerm = false, temporalMvSps = false, vui = false, fields = false, timing = false, proportional = false;
-    bool hrd = false, planes = false, tiles = false, outputFlag = false;
+    bool hrd = false, planes = false, tiles = false, outputFlag = false;  // tiles: two side by side
     uint32_t spsExtension = 0, ppsExtension = 0;  // the byte of extension flags; 0: none
     // The second picture
     uint32_t sliceType = 1, order = 1, references = 1, nalType = 1, temporalId = 0, longTermUsed = 0, layer = 0;
@@ -426,7 +426,9 @@ struct Stream {
         return unit(kPps, 0, 0, [&](BitWriter& w) {
             w.ue(0), w.ue(0), w.flag(false), w.flag(outputFlag), w.u(5, 0), w.ue(0), w.ue(0), w.se(0);
             w.u(3, 0), w.se(0), w.se(0), w.u(4, 0);
-            w.flag(tiles), w.flag(false), w.flag(false), w.u(3, 0), w.ue(0), w.flag(false), w.flag(ppsExtension != 0);
+            w.flag(tiles), w.flag(false);
+            if (tiles) w.ue(1), w.ue(0), w.flag(true), w.flag(false);
+            w.flag(false), w.u(3, 0), w.ue(0), w.flag(false), w.flag(ppsExtension != 0);
             if (ppsExtension) w.u(8, ppsExtension);
         }, false);
     }
@@ -437,6 +439,7 @@ struct Stream {
             w.u(2, 2), w.ue(0), w.ue(2);
             if (outputFlag) w.flag(true);
             w.se(0);
+            if (tiles) w.ue(0);
         }, true);
         out.insert(out.end(), p.begin(), p.end());
         out.insert(out.end(), s.begin(), s.end());
@@ -466,6 +469,7 @@ struct Stream {
                 w.ue(4);
             }
             w.se(0);
+            if (tiles) w.ue(0);
         }, true);
     }
 };
@@ -689,7 +693,7 @@ TEST(HevcRepeats, RefusesCallsOutOfOrder) {
     EXPECT_EQ(twice.refusal(), HevcRefusal::CallOrder);
 }
 
-TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksAndIsNotFiltered) {
+TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksOrOfATile) {
     Failure failure;
     Sps sps;
     Pps pps;
@@ -699,17 +703,19 @@ TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksAndIsNotFiltered) {
     ASSERT_EQ(sps.ctbs(), 16u);
     ASSERT_EQ(sps.ctbColumns(), 4u);
     SkipSlice slice;
-    for (const CtbRegion region : {CtbRegion::whole(sps), CtbRegion{0, 4}, CtbRegion{4, 12}})
+    for (const CtbRegion region : {CtbRegion::whole(sps), CtbRegion{0, 0, 4, 1}, CtbRegion{0, 1, 4, 3}})
         EXPECT_TRUE(slice.build(sps, pps, region, sps.orderBits, failure)) << failure.what;
     const auto refused = [&](CtbRegion region) {
         failure = {};
         return !slice.build(sps, pps, region, sps.orderBits, failure) && failure.code == HevcRefusal::Region;
     };
-    for (const CtbRegion region : {CtbRegion{4, 16}, CtbRegion{0, 17}, CtbRegion{2, 4}, CtbRegion{4, 2}, CtbRegion{4, 0}})
-        EXPECT_TRUE(refused(region)) << region.first << " " << region.count;
+    for (const CtbRegion region : {CtbRegion{0, 1, 4, 4}, CtbRegion{0, 0, 5, 4}, CtbRegion{1, 0, 4, 1}, CtbRegion{0, 1, 2, 1}, CtbRegion{0, 1, 4, 0}, CtbRegion{0, ~0u, 4, 2}})
+        EXPECT_TRUE(refused(region)) << region.left << "," << region.top << " " << region.columns << "x" << region.rows;
     pps.filterAcrossSlices = true;
     EXPECT_TRUE(slice.build(sps, pps, CtbRegion::whole(sps), sps.orderBits, failure));
-    EXPECT_TRUE(refused({4, 4}));
+    EXPECT_TRUE(slice.build(sps, pps, {0, 1, 4, 1}, sps.orderBits, failure)) << failure.what;
+    pps.filterAcrossSlices = false, pps.tiles = true;
+    EXPECT_TRUE(slice.build(sps, pps, CtbRegion{2, 1, 2, 3}, sps.orderBits, failure)) << failure.what;
 }
 
 // ---------------------------------------------------------------- damaged input

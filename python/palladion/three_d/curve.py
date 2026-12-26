@@ -17,6 +17,7 @@ from palladion.theme.colors import PURE_YELLOW
 
 from . import shapes, tubes
 from .coloring import SurfaceHandle, surface_color
+from .images import finish
 from .solids import _number, _refuse, _size
 
 _LOOKS = 2048  # places a function is looked at to find how finely it bends
@@ -53,11 +54,13 @@ class Curve3D(SurfaceHandle):
     it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
     `closed=True` joins the last to the first. `Create` draws either on.
     `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
-    The thickness may follow a value on a curve given by a function."""
+    The thickness may follow a value on a curve given by a function.
+    `color=P.BLACK, emission=P.YELLOW, emission_strength=4` makes it a thread of light, and `unlit=True` a line in its colour as
+    written, whatever light there is."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
-                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
-                 key: str | None = None):
+                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1,
+                 unlit: bool = False, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
@@ -71,7 +74,8 @@ class Curve3D(SurfaceHandle):
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness, node.mathematics = metalness, roughness, "formula" if callable(curve) else "body"
+        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, unlit=unlit)
+        node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
@@ -180,11 +184,12 @@ class Curve3D(SurfaceHandle):
         self._all_points = self._points()
         start, rest, pieces = tubes.stretches(*line)
         whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
-                 (("base_color", 3), ("metalness", 1), ("roughness", 1))}
+                 (("base_color", 3), ("emission", 3), ("metalness", 1), ("roughness", 1))}
 
         def below(shape, key):
             part = Surface(mesh=shape.mesh, casts_shadows=node.casts_shadows, key=key, type_name="Stretch")
-            part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
+            part.base_color, part.emission = whole["base_color"], whole["emission"]
+            part.metalness, part.roughness = whole["metalness"][0], whole["roughness"][0]
             part.shader, part.mathematics = node.shader, node.mathematics
             node.add(part)
             return part

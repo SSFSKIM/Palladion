@@ -887,13 +887,12 @@ def test_a_shift_of_a_member_of_a_still_scaled_owner_reaches_the_final_writes():
     assert value(got, child) == pytest.approx((0.5, 0.0, 0.0))
 
 
-def test_a_stretch_after_an_earlier_calls_turn_is_the_bakes_refusal_of_a_shear():
-    """The lowering's checks read the frame's transform: a stretch of an object an earlier call
-    turned is a shear in the scene's coordinates (the base, never turned, let it through),
-    refused naming the updater, not `.animate`."""
+def test_a_stretch_after_an_earlier_calls_turn_leans_the_object():
+    """The lowering reads the frame's transform, where an earlier call turned the object."""
     import math
 
     from palladion import Square
+    from palladion.core.properties import linear_part
 
     sq = Square(key="sq")
     w = bake._Working(None)
@@ -906,10 +905,10 @@ def test_a_stretch_after_an_earlier_calls_turn_is_the_bakes_refusal_of_a_shear()
     def widen(m):
         m.stretch(2.0, 0)
 
-    with pytest.raises(UpdaterRefused) as e:
-        b.call(sq, [(widen, None)], 2)
-    assert str(e.value) == (f"the updater widen stretches {sq!r} unevenly while it is turned: in the scene's "
-                            "coordinates that is a shear, which the object's transform cannot hold.")
+    got = b.call(sq, [(widen, None)], 2)
+    angle, skew, scale = (value(got, sq, p) for p in ("angle", "skew", "scale"))
+    c = math.cos(math.pi / 4)
+    np.testing.assert_allclose(linear_part((0, 0, 0, 1), angle[0], skew, scale), [[2 * c, -2 * c, 0], [c, c, 0], [0, 0, 1]], atol=1e-12)
 
 
 def test_a_dashed_lines_end_read_after_a_shift_in_the_call_has_the_shift():

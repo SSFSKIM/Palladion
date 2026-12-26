@@ -518,6 +518,7 @@ class Node:
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
+    in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -693,6 +694,12 @@ class Node:
     # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
     # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
     own_time = OwnTime(time, "the time in seconds")
+
+    # Whether the node and all it holds are worked out once for each frame of the film, at the frame's opening, whatever
+    # time is around them (package.fbs): one thing in a frame of a film with motion blur. A frame's still is the same with
+    # it, so nothing that is worked out here for a frame asks for it. It is for trackers, and for groups that hold nothing
+    # but trackers: the build refuses it anywhere else (`PACKAGE_INVALID`).
+    at_opening = False
 
     def keeps_time(self) -> bool:
         """Whether it has time of its own."""
@@ -1440,6 +1447,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    bare = False  # written as a group, for it draws nothing (`draws_nothing`)
     # Where its points lay before they were bent, for paints whose unit is "rest".
     rest: RestMesh | None = None
     edge: Edge | None = None  # of its fill
@@ -1457,6 +1465,14 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
+
+    def draws_nothing(self, keep=()) -> None:
+        """Makes it, in what is written, a place that others stand by: a group with its transform, its opacity and its clips, and
+        without what is of a drawing, but the properties `keep` (their ids), which something reads."""
+        kept = keep | {p.pid for name in dir(Group) if isinstance(p := getattr(Group, name), Prop)}
+        self.bare = True
+        self._props = {pid: v for pid, v in self._props.items() if pid in kept}
+        self._clips = [c for c in self._clips if c.prop.pid in kept]
 
 
 class Path(_Path2D):
@@ -1857,6 +1873,8 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # Whether an animation of one that goes by something ends that; else it goes by it again after, as a paint does.
+    takes_over = True
     # True of one that holds a constant which only the compile can find, and that nothing
     # moves: what reads it is not bound to it, and an animation of that stays where it ends.
     found_at_build = False
@@ -2430,6 +2448,7 @@ class Light(Node):
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     radius = Prop(P.LampRadius, 1)
     cone = Prop(P.ConeAngle, 1)
     softness = Prop(P.ConeSoftness, 1)
