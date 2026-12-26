@@ -150,7 +150,10 @@ void record(RecordContext& c) {
     p.k = handle(UK), p.s = handle(US), p.more = handle(UMore), p.pictures = handle(UShade), p.linear = view_of(c.frame).smooth();
     constexpr U before = Many ? U(UManyBefore) : U(UBefore);
     if (c.uses.size() > before) p.first_shares = handle(before), p.shares = address(before + 1), p.shares_room = U(bytes(before + 1) / (Many ? 8 : 4));
-    else if (Many) p.shares_room = kNoShares;
+    else {
+      p.shares = p.others;  // not read, but the entry names it, and a null one is refused
+      if (Many) p.shares_room = kNoShares;
+    }
     if constexpr (Many) {
       const auto t = view3d::ManyPlaces::of(c.width, c.height);
       p.tables = address(UTables), p.across = t.across, p.alone = U(t.alone), p.alone_room = U((bytes(UTables) - t.alone) / view3d::kManyAloneBytes);
@@ -205,7 +208,7 @@ void add_kind(Registry& r) {
 }
 }  // namespace
 
-bool clouds_cast(const scene::FrameDescription& d) { return d.scene3 && view3d::clouds_shade(*d.scene3); }
+bool clouds_cast(const scene::FrameDescription& d) { return shadowed(d) && view3d::clouds_shade(*d.scene3); }
 
 std::vector<NodeRef> add_clouds(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> shares, U step) {
   std::vector<NodeRef> out(shares.begin(), shares.end());
