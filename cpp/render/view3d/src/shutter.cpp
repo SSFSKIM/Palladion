@@ -48,15 +48,6 @@ struct FinishPush {
   Address near, ow, s, sharp_ow, sharp_s;
 };
 static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
-// shape.slang's.
-struct ShapePush {
-  Address ends, now, from, to, indices;
-  float scale, code;
-  U cull, under;
-  float ahead;
-  U none = 0;
-  Address nearest = 0, given = 0;
-};
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
@@ -1366,7 +1357,10 @@ Address motion_bytes(const ShutterData& s, U view) {
 void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::span<std::byte> to) {
   const auto &motions = s.motions[view];
   auto ends = s.ends[view];
-  for (DrawEnds& m : ends) widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+  for (DrawEnds& m : ends) {
+    widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+    m.extent = extent[0] | extent[1] << 16;
+  }
   if (!s.poses.draws.empty()) {
     const Posed head{U(rows_in(s)), U(ends_in(s, view)), tolerance(s.view->height), U(s.poses.draws.size()), s.view->width + 2 * s.margin, s.view->height + 2 * s.margin, range_of(s.view->source->view->steps.at(1 % s.view->source->view->steps.size())), extent[1] << 16 | extent[0]};
     std::memcpy(to.data(), &head, sizeof head);

@@ -8,7 +8,7 @@ struct Ends {
     float3 originHigh;      // of copies: all three from the scene's space about this origin, and whether the view turns front faces round
     uint mirrored;
     float3 originLow;
-    uint pad;
+    uint extent;  // the raster target: width | height << 16
 };
 #ifdef SHAPE_COPIES
 struct Place { float turn[9], high[3], low[3]; uint word; };  // places.slang's
@@ -54,13 +54,21 @@ struct ShapePush {
 
 struct Corner {
     float4 pos : SV_Position;
-    float4 from : FROM;
-    float4 to : TO;
+    // A thin face can cover a sample without covering the pixel centre. Extrapolating to the centre can put
+    // either end behind the camera and send a motion of thousands of pixels through the shutter's tile lists.
+    // Interpolate both ends at a covered place, still once per fragment.
+    centroid float4 here : HERE;  // SV_Position itself ignores centroid; same coordinates as from and to
+    centroid float4 from : FROM;
+    centroid float4 to : TO;
 #ifdef SHAPE_COPIES
     nointerpolation uint faces : FACES;  // the draw << 2 | whether its back faces are left out << 1 | its front faces
     nointerpolation uint thing : THING;  // thingOf
 #endif
 };
+float4 here(float4 clip) {
+    const float2 size = float2(g.ends->extent & 65535u, g.ends->extent >> 16u);
+    return float4((clip.w + float2(clip.x, -clip.y)) * (0.5 * size), clip.w, clip.z);
+}
 float4 ended(float3 p, float4 rows[4]) {
     const float4 q = float4(p, 1.0);
     return float4(dot(rows[0], q), dot(rows[1], q), dot(rows[2], q), dot(rows[3], q));
@@ -80,7 +88,7 @@ bool placed(Place* places, uint place, float3 p, inout float3 to) {
 [shader("vertex")]
 Corner vsShape(uint v : SV_VertexID) {
     Corner o;
-    o.pos = float4(2.0, 2.0, 2.0, 1.0), o.from = o.to = float4(0.0, 0.0, 1.0, 0.0), o.faces = o.thing = 0u;
+    o.pos = float4(2.0, 2.0, 2.0, 1.0), o.here = o.from = o.to = float4(0.0, 0.0, 1.0, 0.0), o.faces = o.thing = 0u;
     const uint triangle = g.first + v / 3u, k = triangle & ((1u << g.bits) - 1u);
     const Chunk chunk = g.chunks[triangle >> g.bits];
     if (k >= chunk.triangles) return o;
@@ -90,6 +98,7 @@ Corner vsShape(uint v : SV_VertexID) {
     float3 now;
     if (!placed(g.now, chunk.place, p, now)) return o;
     o.pos = g.ends->clip[0] * now.x + g.ends->clip[1] * now.y + g.ends->clip[2] * now.z + g.ends->clip[3];
+    o.here = here(o.pos);
     float3 from = now, to = now;  // one that is not there at an end stays where the view has it
     const bool had = placed(g.from, chunk.place, p, from), has = placed(g.to, chunk.place, p, to);
     if (g.ahead < 0.0) {
@@ -124,6 +133,7 @@ Corner vsShape(uint v : SV_VertexID) {
     const float3 p = at(g.now, i);
     Corner o;
     o.pos = g.ends->clip[0] * p.x + g.ends->clip[1] * p.y + g.ends->clip[2] * p.z + g.ends->clip[3];
+    o.here = here(o.pos);
     o.from = there(g.from, i, p, -1.0, g.ends->from);
     o.to = there(g.to, i, p, 1.0, g.ends->to);
     return o;
@@ -142,7 +152,7 @@ bool shows(Corner i, bool front) {
 float4 fsShape(Corner i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (!shows(i, front)) discard;
     const float2 way = i.to.xy / max(i.to.z, 1e-3) - i.from.xy / max(i.from.z, 1e-3);
-    return float4(clamp(way * g.scale, -8192.0, 8192.0), i.pos.z, codeOf(i));
+    return float4(clamp(way * g.scale, -8192.0, 8192.0), i.here.w / i.here.z, codeOf(i));
 }
 // For one view in the middle of the shutter, the two halves apart: where each sample is when the shutter opens and when it
 // closes, in px from here, and its depth there, each over the one it has here (the raster's, which falls with the distance).
@@ -154,8 +164,9 @@ struct Ways {
 Ways fsShapeWays(Corner i, bool front : SV_IsFrontFace) {
     if (!shows(i, front)) discard;
     const float2 w = max(float2(i.from.z, i.to.z), 1e-3);
+    const float depth = i.here.w / i.here.z;
     Ways o;
-    o.places = clamp(float4(i.from.xy / w.x, i.to.xy / w.y) - i.pos.xyxy, -8192.0, 8192.0);
-    o.depths = float4(clamp(float2(i.from.w, i.to.w) / w / max(i.pos.z, 1e-9), 0.0, 1024.0), i.pos.z, codeOf(i));
+    o.places = clamp(float4(i.from.xy / w.x, i.to.xy / w.y) - (i.here.xyxy / i.here.z), -8192.0, 8192.0);
+    o.depths = float4(clamp(float2(i.from.w, i.to.w) / w / max(depth, 1e-9), 0.0, 1024.0), depth, codeOf(i));
     return o;
 }

@@ -6,11 +6,13 @@
 #include "../src/backends.h"
 #include "../src/core.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <mutex>
 #include <sstream>
@@ -157,6 +159,15 @@ void writeManifest(Device& d) {
 std::shared_ptr<Frame> admit(Device& d, const PassGraph& g) {
     const Reservation r = d.need(g);
     Admission a = d.admit(d.frameBudget(), r);
+    // Another thread's admission may be making the chunk of the queue's memory this one is to share: until it has.
+    while (!a.frame && a.refused.waits() && a.refused.obstacle() == RoomObstacle::Bound) {
+        auto called = std::make_shared<std::promise<void>>();
+        auto came = called->get_future();
+        if (!d.frameBudget().whenRoom(a.refused.ticket(), [called] { called->set_value(); }) ||
+            came.wait_for(std::chrono::seconds(10)) != std::future_status::ready)
+            break;
+        a = d.admit(d.frameBudget(), r);
+    }
     if (!a.frame) ADD_FAILURE() << "a frame of " << r.total() << " bytes was not admitted: " << a.what;
     return a.frame;
 }
@@ -209,6 +220,7 @@ bool allZero(const Captures& c) {
     for (int i = 0; i < 2; ++i) {
         DeviceOptions o = base;
         o.sync = i == 0 ? SyncMode::Derived : SyncMode::Oracle;
+        if (i == 1) o.queueMemory = false;  // each slot of the reference has its own memory
         std::string why;
         auto d = open(o, &why);
         Drained drained(d);
