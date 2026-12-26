@@ -10,6 +10,7 @@
 //
 //   csSum   the sum before, with so many samples more
 //   csShow  the picture, in the form that a view is stored in (graph/forms.h)
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -64,14 +65,14 @@ struct Traced {
     TracedFrame* frame;
     Shaded* shaded;
     Quarters* light;
-    Quarters* beforeLight;
-    Quarters* shown;
-    Quarters* beforeShown;
+    [MayBeNull] Quarters* beforeLight;  // and the next two that begin so: with `has` & 8
+    [MayBeNull] Quarters* shown;  // and before it: with `has` & 4
+    [MayBeNull] Quarters* beforeShown;
     Told* told;
-    Told* beforeTold;
+    [MayBeNull] Told* beforeTold;
     Things seen;           // all that a view shows of surfaces, in either way
     Things casters, veils; // what throws a lamp's shadow, opaque and not
-    uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
+    [MayBeNull] uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
 };
 [[vk::push_constant]] ConstantBuffer<Traced> g;
 

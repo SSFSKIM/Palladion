@@ -8,6 +8,7 @@
 //   csMany    those of the list again, by many
 //
 // Nothing here is the place's own thing: what stands within `clear` of it shades nothing, all else does.
+import palladion.gpu.push;
 #include "trace.slang"
 
 struct LightPlace {
@@ -27,7 +28,7 @@ struct Push {
     uint* shares;   // two words a place: 16 bits a lamp, 65535 all of its light
     uint* list;     // kListHead words: the dispatch of csMany, how many it has, and for who sizes this the room and what was asked;
                     // then for each of them place * 4 + lamp
-    uint* copies;
+    [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
     uint room;      // places
     uint pad;
     CastScene scene, glass;

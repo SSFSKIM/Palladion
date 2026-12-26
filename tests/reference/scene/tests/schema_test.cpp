@@ -39,8 +39,10 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
-                   "body", "body_with"}},  // of what a Cutter leaves, which is refused,
-      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
+                   "body", "body_with",  // of what a Cutter leaves, which is refused,
+                   "closed", "closed_box"}},
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
+                   "of"}},  // of a SampledMesh, which is refused
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
@@ -58,7 +60,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
-      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},

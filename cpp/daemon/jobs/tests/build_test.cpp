@@ -623,6 +623,44 @@ TEST(BlobStage, MissingAndMismatchedBlobsStopTheBuild) {
   EXPECT_NE(et::messages(none).find("no blob root"), std::string::npos) << et::messages(none);
 }
 
+// A shape's samples (package.fbs ShapeSample) may be thousands: the build looks whether each is there and as long as it says,
+// and whoever draws finds out by reading it whole whether it is what its id says.
+TEST(BlobStage, AShapesBlockIsHashedWhenAFrameReadsIt) {
+  Store s;
+  et::Package p;
+  p.path(0, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  name_blob(p, digest_of(kNarration), kNarration.size(), "shape");
+  ir::Hash id;
+  std::ranges::copy(digest_of(kNarration), id.bytes.begin());
+  const auto blobs = jobs::blobs_at(s.root);
+  const auto said = [&](const std::function<void()>& read) -> std::string {
+    try {
+      read();
+    } catch (const std::exception& e) {
+      return e.what();
+    }
+    return {};
+  };
+  const auto refused = [&](const std::string& what) {
+    const std::string got = said([&] { blobs->open(id, true); });
+    EXPECT_NE(got.find(what), std::string::npos) << got;
+    EXPECT_NE(got.find(id.hex()), std::string::npos) << got;
+  };
+  refused("LOCK_BLOB_MISSING");
+  s.put(digest_of(kNarration), "other");
+  ir::Diagnostics d;
+  EXPECT_TRUE(jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root})) << et::messages(d);
+  refused("not to its id");
+  s.put(digest_of(kNarration), "voic");
+  EXPECT_FALSE(jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root}));
+  s.put(digest_of(kNarration), kNarration);
+  const auto held = blobs->open(id, true);
+  EXPECT_EQ(std::string(held.bytes.begin(), held.bytes.end()), kNarration);
+  const std::string none = said([&] { jobs::blobs_at({})->open(id, true); });
+  EXPECT_NE(none.find("no blob store"), std::string::npos) << none;
+}
+
 // C6-D8: a blob of the stated size whose bytes no longer hash to its id is refused, whether
 // the package states its size or not.
 TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {

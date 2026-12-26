@@ -488,6 +488,11 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
+        if (d.shape && d.shape->at.size() == 2) {
+          auto shape = std::make_shared<Shape>(*d.shape);
+          shape->at.insert(shape->at.begin() + 1, shape->middle);
+          to.shape = std::move(shape);
+        }
         const std::size_t n = d.kernel.leaf_count;
         if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
           std::vector<float> mean(n);
@@ -497,7 +502,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }

@@ -1,0 +1,122 @@
+// The meshes of a frame whose points are data over time (scene::Shape), shared out among the nodes that pose them
+// (engine.shapes, shapes.h), and where each one's points lie in its node's product. The graph's builder, the node and every
+// reader of the product take it from here. As with formula surfaces (exprnodes/groups.h): one that is itself a lot of work is
+// a node of its own, so that it is not done again for a small neighbour's sake, the others share one, and what is drawn in
+// several places is posed once.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/shapes/layout.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::shapes {
+
+inline constexpr std::uint32_t kNoValue = 0xFFFFFFFFu;
+
+/// Which of its values a draw's colour follows or its shader reads, or kNoValue.
+inline std::uint32_t value_of(const scene::Draw3& d) {
+  return d.color_by && d.color_by->value == schema::SurfaceValue::Vertex ? d.color_by->output : d.shader && d.shape ? d.shape->value : kNoValue;
+}
+inline std::uint32_t steps_of(const scene::Shape& s) { return std::uint32_t(s.at.size()); }
+/// Whether the draw is one with something to show.
+inline bool posed(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Shape && d.shape && d.shape->triangles && d.shape->vertices && !d.shape->at.empty(); }
+/// Whether its points are the same at every step.
+inline bool holds_still(const scene::Shape& s) { return std::ranges::all_of(s.at, [&](const auto& a) { return a == s.at.front(); }); }
+inline PosedLayout layout_of(const scene::Shape& s, std::uint32_t value) { return {steps_of(s), s.vertices, value != kNoValue}; }
+
+struct Member {
+  std::uint32_t draw = 0;  // its number in the scene
+  PosedLayout layout;
+  std::uint64_t offset = 0;  // the bytes before it in the product
+  bool again = false;        // an earlier member of the group is the same: these are its points
+};
+struct Group {
+  std::vector<Member> members;  // in the draws' order
+  std::uint64_t bytes = 0;
+};
+
+inline constexpr std::uint64_t kAloneBytes = std::uint64_t(1) << 20;
+inline constexpr std::uint64_t kGroupBytes = std::uint64_t(64) << 20;
+
+/// From how many triangles on what rays meet of one is refitted from a structure of its shape at rest (at_rest, below). A
+/// smaller one builds as fast.
+inline constexpr std::uint32_t kRestFrom = 8192;
+
+/// Whether the posing reads the same of both.
+inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
+  if (&a == &b) return true;
+  if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried) return false;
+  for (std::size_t k = 0; k < a.at.size(); ++k)
+    if (a.samples[a.at[k].from] != b.samples[b.at[k].from] || a.samples[a.at[k].to] != b.samples[b.at[k].to] || a.at[k].share != b.at[k].share) return false;
+  return true;
+}
+
+/// The nodes of a scene's posed meshes: element k of their products, which follow the formula surfaces', is the k-th one's.
+inline std::vector<Group> groups_of(const scene::Scene3& s) {
+  std::vector<Group> out;
+  std::size_t open = ~std::size_t(0);  // the group that still takes small ones
+  const auto put = [&](std::uint32_t i, const scene::Draw3& d) {
+    Member m{i, layout_of(*d.shape, value_of(d)), 0, false};
+    for (Group& g : out)
+      for (const Member& o : g.members) {
+        const scene::Draw3& other = s.draw(o.draw);
+        if (value_of(other) != value_of(d) || !same_shape(*other.shape, *d.shape)) continue;
+        m.offset = o.offset, m.again = true;
+        g.members.push_back(m);
+        return;
+      }
+    const std::uint64_t bytes = m.layout.bytes();
+    if (bytes >= kAloneBytes) {
+      out.push_back({{m}, bytes});
+      return;
+    }
+    if (open == ~std::size_t(0) || out[open].bytes + bytes > kGroupBytes) open = out.size(), out.emplace_back();
+    m.offset = out[open].bytes;
+    out[open].members.push_back(m), out[open].bytes += bytes;
+  };
+  for (const auto& [run, first] : s.runs)
+    for (std::uint32_t k = 0; run->sampled && k < run->draws.size(); ++k)
+      if (posed(run->draws[k])) put(first + k, run->draws[k]);
+  return out;
+}
+
+namespace detail {
+struct Words {
+  std::vector<std::uint8_t> bytes;
+  void put(const void* from, std::size_t n) { bytes.insert(bytes.end(), static_cast<const std::uint8_t*>(from), static_cast<const std::uint8_t*>(from) + n); }
+  void put(const scene::Shape& s, std::uint32_t value) {
+    put(s.mesh.bytes.data(), 32);
+    const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, steps_of(s), s.carried, value};
+    put(counts, sizeof counts), put(&s.step, sizeof s.step);
+    for (const auto& a : s.at) put(s.samples[a.from].bytes.data(), 32), put(s.samples[a.to].bytes.data(), 32), put(&a.share, sizeof a.share);
+  }
+};
+}  // namespace detail
+
+/// Everything that a node's work reads, and nothing of where the meshes stand or how they look.
+inline ir::Hash shape_hash(const scene::Shape& s, std::uint32_t value = kNoValue) {
+  detail::Words w;
+  w.put(s, value);
+  return ir::blake3(w.bytes);
+}
+inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
+  detail::Words w;
+  for (const Member& m : g.members)
+    if (!m.again) w.put(*s.draw(m.draw).shape, value_of(s.draw(m.draw)));
+  return ir::blake3(w.bytes);
+}
+
+/// The shape at rest that rays' structure of a large one is refitted from: its record's first sample. False where it says none.
+inline bool rests(const scene::Shape& s) { return s.rest != ir::Hash{}; }
+inline scene::Shape at_rest(const scene::Shape& s) {
+  scene::Shape out;
+  out.mesh = s.mesh, out.samples = {s.rest}, out.at = {{}}, out.step = 1;
+  out.points = s.points, out.vertices = s.vertices, out.triangles = s.triangles;
+  return out;
+}
+
+}  // namespace palladion::render::shapes
