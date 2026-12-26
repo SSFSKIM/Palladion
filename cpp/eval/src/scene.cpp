@@ -416,7 +416,7 @@ class Preparer {
   bool pictures_seen();
   void groups();
   void lamp_reach();
-  bool copies();
+  bool rows();
   void layers(const S::ScenePackage& pkg);
   void shared_curves();
   void timed_curves();
@@ -627,7 +627,7 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
-  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies(); })) {
+  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || (n->kind_as_Density() && n->kind_as_Density()->cloud()); })) {
     std::string error;
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
@@ -717,7 +717,7 @@ bool Preparer::run() {
       e_.nodes[row.node()].travels.push_back(std::move(tr));
     }
   }
-  if (!tracks() || !copies()) return false;
+  if (!tracks() || !rows()) return false;
   for (NodePrep& p : e_.nodes) {
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
     const NodePrep* up = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
@@ -1229,7 +1229,7 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      auto made = std::make_shared<NodePrep::CopiesPrep>();  // copies() has the rest
+      auto made = std::make_shared<NodePrep::CopiesPrep>();  // rows() has the rest
       made->table = c.table(), made->flat = flat_copies_[i] != 0;
       p.copies = std::move(made);
       return true;
@@ -1293,7 +1293,15 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
-      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}};
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}, {}};
+      if (const S::CloudOf* w = a.cloud()) {
+        auto made = std::make_shared<decltype(p.density)::Cloud>();
+        made->table = w->table(), made->columns = cloud_columns(*w);
+        made->heads = float(w->heads_wide()), made->edge = float(w->edge()), made->thick = float(w->thick()), made->ragged = float(w->ragged()), made->base = w->base();
+        made->wind = {float(std::cos(w->wind())), float(std::sin(w->wind()))};
+        if (const S::Vec3* v = w->seed()) made->seed = {float(v->x()), float(v->y()), float(v->z())};
+        p.density.cloud = std::move(made);  // rows() has the rest
+      }
       if (a.low()) p.density.low = {float(a.low()->x()), float(a.low()->y()), float(a.low()->z())}, p.density.high = {float(a.high()->x()), float(a.high()->y()), float(a.high()->z())};
       return true;
     }
@@ -1547,8 +1555,8 @@ bool Preparer::paints(std::uint32_t i) {
   return ok;
 }
 
-/// What each Copies asks of its table's rows, once every node is there.
-bool Preparer::copies() {
+/// What each Copies and each Cloud asks of its table's rows, once every node is there.
+bool Preparer::rows() {
   std::set<std::uint32_t> asked;  // the nodes whose box something reads
   if (const auto* reads = comp_->reads(); reads && e_.rows)
     for (const S::Read* r : *reads)
@@ -1558,7 +1566,19 @@ bool Preparer::copies() {
       if (asked.contains(std::uint32_t(up))) return true;
     return false;
   };
+  const auto follows = [&](std::uint32_t i, NodePrep::RowsUse& made) {
+    RowSources from = row_sources(*comp_, e_.graph, i);
+    made.time = timed(from.outputs);
+    made.outputs = std::move(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (e_.rows->table(t)->samples()) made.tables.push_back(t);
+  };
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
+    if (auto& cloud = e_.nodes[i].density.cloud) {
+      auto made = std::make_shared<std::remove_cvref_t<decltype(*cloud)>>(*cloud);
+      follows(i, *made);
+      cloud = std::move(made);
+    }
     if (!e_.nodes[i].copies) continue;
     auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
     const S::Copies& c = *comp_->nodes()->Get(i)->kind_as_Copies();
@@ -1601,11 +1621,7 @@ bool Preparer::copies() {
       made->rows = RowColumns::make(e_.rows, e_.graph, wanted, absent ? made->table : kNone, error);
       if (!made->rows) return invalid(node_name(i) + "'s rows: " + error, std::int32_t(i));
     }
-    RowSources from = row_sources(*comp_, e_.graph, i);
-    made->time = timed(from.outputs);
-    made->outputs = std::move(from.outputs);
-    for (const std::uint32_t t : from.tables)
-      if (e_.rows->table(t)->samples()) made->tables.push_back(t);
+    follows(i, *made);
     e_.nodes[i].copies = std::move(made);
   }
   return true;
@@ -3886,18 +3902,18 @@ auto taken_at(const SceneEvaluator::Impl& e, const StepScene& scene, std::uint32
   return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
 }
 
-/// EvaluatedNode::along of a Copies.
-std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::CopiesPrep& copies, const StepScene& scene) {
+/// EvaluatedNode::along of a Copies or a Cloud.
+std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::RowsUse& use, const StepScene& scene) {
   constexpr S::PropertyId stands[] = {S::PropertyId::SampleTime};
   return taken_at(
-      e, scene, copies.seen_from, copies.further_in,
+      e, scene, use.seen_from, use.further_in,
       [&](auto&& values, auto&&, auto&&) {
-        for (const std::uint32_t t : copies.tables) values(t, stands);
+        for (const std::uint32_t t : use.tables) values(t, stands);
       },
       [&](const StepScene& at) {
         const std::vector<std::uint32_t>& all = e.rows->nodes();
         auto out = std::make_shared<std::vector<double>>(all.size(), 0.0);
-        for (const std::uint32_t t : copies.tables)
+        for (const std::uint32_t t : use.tables)
           (*out)[std::size_t(std::ranges::lower_bound(all, t) - all.begin())] = at.node(t)[S::PropertyId::SampleTime][0];
         return std::shared_ptr<const std::vector<double>>(std::move(out));
       });
@@ -4023,7 +4039,7 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
       Bounds box;
       const std::shared_ptr<EvaluatedPath>* points = formulas ? formulas->path(std::uint32_t(s), t, box) : nullptr;
       run_geometry(scene, n, std::uint32_t(i), t, activation, true, points, &box);
-      if (const auto& c = nodes[i].copies; c && !c->tables.empty()) n.along = tables_stand(*this, *c, scene);
+      if (const NodePrep::RowsUse* rows = nodes[i].uses_rows(); rows && !rows->tables.empty()) n.along = tables_stand(*this, *rows, scene);
       break;
     }
     case EvalStep::Kind::Gradient:
