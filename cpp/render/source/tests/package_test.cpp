@@ -34,6 +34,7 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
+#include "shape_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -791,6 +792,21 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
     ASSERT_TRUE(d) << eval::test::messages(diag);
     EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
     EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
+  }
+  // So is a mesh whose shape holds still and whose bend changes (Surface.bend).
+  for (const std::uint32_t side : {64u, 400u}) {
+    eval::test::Sheet p(1, {.points = side * side});
+    p.base(p.mesh, schema::PropertyId::SampleTime, eval::test::constant({0}));
+    auto& bend = p.surface().bend = std::make_unique<schema::ExprRefT>();
+    bend->outputs = {p.b.param(0).id, p.b.param(1).id, (p.b.param(2) + p.b.param(0) * p.b.time()).id};
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::shape_steps(*d->scene3->draw(0).shape), side == 64 ? 8u : 2u) << side;
   }
 }
 

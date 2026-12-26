@@ -301,7 +301,7 @@ std::shared_ptr<const scene::OpenedScene> bent(Film& f, Bent how) {
   auto& b = f.b;
   const auto wave = [&](auto x, auto y, auto z) {
     const auto t = b.time();
-    return std::array{x, y + b.constant(.3) * sin(b.constant(2) * x + b.constant(3) * t), z + b.constant(.35) * sin(b.constant(4) * x + b.constant(5) * t) * cos(b.constant(3) * y)};
+    return std::array{x + b.constant(.15) * sin(b.constant(3) * y + b.constant(4) * t), y + b.constant(.3) * sin(b.constant(2) * x + b.constant(3) * t), z + b.constant(.35) * sin(b.constant(4) * x + b.constant(5) * t) * cos(b.constant(3) * y)};
   };
   const auto eye = f.camera();
   f.base(eye, P::Translation, constant({0, 0, 9})), f.base(eye, P::ExposureEv100, constant({0}));

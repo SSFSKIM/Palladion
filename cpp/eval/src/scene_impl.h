@@ -762,13 +762,8 @@ struct NodePrep : SourcePrep {
   double miter_limit = 4.0;
   bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
-  /// The box that the camera is in or not, of a closed one, `n`.
-  Bounds closed_in(const EvaluatedNode& n) const {
-    if (closed_box.empty() || !bend) return closed_box.empty() ? n.local_bounds : closed_box;
-    Bounds out = closed_box;  // about: the whole's box as it was, and where this side of it goes
-    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], n.local_bounds.min[k]), out.max[k] = std::max(out.max[k], n.local_bounds.max[k]);
-    return out;
-  }
+  /// The box that the camera is in or not, of a closed one, `n`, at the time and with the reads that it sees.
+  Bounds closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
@@ -1291,7 +1286,9 @@ struct SceneEvaluator::Impl {
   bool materials = false;
   /// A mesh whose points are given over time, which none holds either.
   bool shapes = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !rows && !densities && sky_picture < 0; }
+  /// A surface has a bend, and is coloured by where it is at rest, which none holds either.
+  bool bends = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

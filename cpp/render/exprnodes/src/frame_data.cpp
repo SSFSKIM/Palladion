@@ -46,7 +46,8 @@ static FrameData::Prepared bends_of(const scene::Scene3& s, const shapes::Group&
       scene::Kernel& one = *made;
       p.steps.push_back(std::move(made));
       one.kernel = k.kernel, one.outputs = k.outputs, one.leaf_count = k.leaf_count;
-      if (const auto first = k.params.begin() + std::ptrdiff_t(leaves > 1 ? step * k.leaf_count : 0); k.params.size() >= std::size_t(leaves) * k.leaf_count) one.params.assign(first, first + k.leaf_count);
+      // Of leaves of another count than that the evaluator is given none, and says so.
+      if (const std::size_t from = leaves > 1 ? std::size_t(step) * k.leaf_count : 0; from + k.leaf_count <= k.params.size()) one.params.assign(k.params.begin() + std::ptrdiff_t(from), k.params.begin() + std::ptrdiff_t(from + k.leaf_count));
       StreamsLayout l;
       l.steps = 1, l.count = m.layout.vertices;
       p.entries.push_back({package ? package->find(k.kernel, k.outputs, 3) : nullptr, &one, l, m.offset});

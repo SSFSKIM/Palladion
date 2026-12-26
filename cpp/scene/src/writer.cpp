@@ -517,7 +517,7 @@ void Writer::sections_at(const Scene& sc) {
     eyes3_.push_back(eval::eye_box(n, world(at(sc, cam), Reader::W9), p.projection, e_.frame_size));
     hold(eye3_, eyes3_.back());
     for (Around3& c : closed3_)
-      if (const std::uint32_t i = own3_[c.own]; !c.in) c.in = eval::holds_eye(prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9), eyes3_.back());
+      if (const std::uint32_t i = own3_[c.own]; !c.in) c.in = eval::holds_eye(closed_in(sc, i), world(at(sc, i), Reader::W9), eyes3_.back());
   }
 }
 
@@ -3327,7 +3327,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       }
       if (boxes_) shown.drawn.push_back({i, node(sc, i).local_bounds});
       if (prep(i).closed && !d->copied) {
-        shown.closed.push_back({std::uint32_t(draws.size()), prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9)});
+        shown.closed.push_back({std::uint32_t(draws.size()), closed_in(sc, i), world(at(sc, i), Reader::W9)});
         if (shown.closed.size() % Shown3::kTogether == 1) shown.around.emplace_back();
         hold(shown.around.back(), eval::world_bounds(shown.closed.back().local, shown.closed.back().world));
       }

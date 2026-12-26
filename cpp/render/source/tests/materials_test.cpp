@@ -168,6 +168,15 @@ struct Vertices : ISurfaceMaterial {
         return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Tells whether the hills' points at rest are where their u and v say.
+struct AtRest : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = kReadsUv;
+    static Material eval(Params p, MaterialPoint at) {
+        const bool good = all(abs(at.uv * 4.0 - 2.0 - at.own.xy) < 2e-3) && abs(at.own.z - 0.2 * sin(3.0 * at.own.x) * sin(2.0 * at.own.y)) < 0.01;
+        return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
 // As a normal map of one colour has it.
 struct Leant : ISurfaceMaterial {
     struct Params { float3 by; };
@@ -736,9 +745,19 @@ TEST_F(Materials, ANormalMapLiesAlikeWithTheMeshsTangentsAndWithout) {
 TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
   namespace st = shapes::testing;
   const auto blobs = std::make_shared<st::Blobs>();
-  const auto dress = [&](const std::string& type) {
-    return [=](eval::test::Package& s, U, U card) {
+  const auto dress = [&](const std::string& type, bool bent) {
+    return [=](eval::test::Package& s, U hills, U card) {
       constexpr U kCells = 8;
+      // Where a point is at rest, and what lies on it there, is what the material is told, wherever the bend takes it.
+      for (const U n : {hills, card})
+        if (const auto x = s.b.param(0), y = s.b.param(1), z = s.b.param(2); bent) {
+          auto& to = s.pkg->composition->nodes[n]->kind.AsSurface()->bend = std::make_unique<schema::ExprRefT>();
+          to->outputs = {(x + eval::sin(y * 2.0) * 0.2).id, (y * 0.9).id, (z + eval::sin(x * 2.0) * 0.3).id};
+        }
+      const U at_rest = s.shader(At::SurfaceMaterial, type == "Same" ? "Same" : "AtRest", kLook);
+      s.shader_value(at_rest, "base", {0.5, 0.3, 0.3});
+      if (type == "Same") s.shader_value(at_rest, "metal", {0}), s.shader_value(at_rest, "rough", {0.6});
+      s.pkg->composition->nodes[hills]->kind.AsSurface()->shader = at_rest;
       st::Mesh mesh = st::grid(kCells, kCells);
       schema::SampledMeshT of;
       for (const double way : {-1., 1.}) {
@@ -779,10 +798,15 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
       surface.shader = shader;
     };
   };
-  Pictures told, same;
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
-  expect_alike(told, same);
+  Pictures straight;
+  for (const bool bent : {false, true}) {
+    Pictures told, same;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices", bent), .blobs = blobs}, told));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same", bent), .blobs = blobs}, same));
+    expect_alike(told, same);
+    if (bent) EXPECT_NE(same, straight);
+    straight = std::move(same);
+  }
 }
 
 // ---- What lets light through -------------------------------------------------------------------------------------------

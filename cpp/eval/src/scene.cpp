@@ -240,14 +240,17 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
 }
 
 /// Where a bend takes a box: about where it takes each of its eighths, which is closer than about the whole at once, where the
-/// bend reads a coordinate more than once.
-Bounds bent_bounds(const Program& bend, const Bounds& b, double seconds, std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
+/// bend reads a coordinate more than once. `stays`: of a mesh, whose points stay where it gives no finite place.
+Bounds bent_bounds(const Program& bend, const Bounds& b, bool stays, double seconds, std::span<const double> reads = {}, std::span<const std::uint32_t> named = {}) {
   thread_local std::vector<Interval> points;
   if (points.size() < reads.size()) points.resize(reads.size());
   for (std::uint32_t r : named) points[r] = Interval::point(reads[r]);
   const std::span<const Interval> rd = std::span(points).first(reads.size());
   Bounds out;
   if (b.empty()) return out;
+  const auto hold = [&](const Interval (&in)[3]) {
+    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], in[k].lo), out.max[k] = std::max(out.max[k], in[k].hi);
+  };
   for (int part = 0; part < 8; ++part) {
     Interval at[3], to[3];
     bool again = false;  // along a side of no length there is one half
@@ -258,8 +261,8 @@ Bounds bent_bounds(const Program& bend, const Bounds& b, double seconds, std::sp
     }
     if (again) continue;
     bend.evaluate(Box{Interval::point(seconds), at, rd}, std::span<Interval>(to, 3));
-    if (to[0].empty() || to[1].empty() || to[2].empty()) continue;
-    for (int k = 0; k < 3; ++k) out.min[k] = std::min(out.min[k], to[k].lo), out.max[k] = std::max(out.max[k], to[k].hi);
+    if (stays && std::ranges::any_of(to, [](const Interval& v) { return v.empty() || v.may_be_nan || !std::isfinite(v.lo) || !std::isfinite(v.hi); })) hold(at);
+    if (!to[0].empty() && !to[1].empty() && !to[2].empty()) hold(to);
   }
   return out;
 }
@@ -2041,7 +2044,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
   if (!p.surface_varies) {
     p.local_bounds = surface_bounds(*p.surface, k, 0.0);
-    if (p.bend) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, 0.0);
+    if (p.bend) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, p.surface == nullptr, 0.0);
   }
   return true;
 }
@@ -2049,6 +2052,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 /// Where a surface's points go: the program alone, of any source.
 bool Preparer::bend(std::uint32_t i, const std::string& name) {
   const auto& outputs = *comp_->nodes()->Get(i)->kind_as_Surface()->bend()->outputs();
+  e_.bends = true;
   e_.nodes[i].bend = compile({outputs.data(), 3}, 3, [&] { return name + "'s bend"; }, std::int32_t(i));
   return e_.nodes[i].bend != nullptr;
 }
@@ -2113,7 +2117,7 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
     k.hash = ir::blake3(bytes);
     e_.derived.emplace(k.hash, std::move(bytes));
     std::copy_n(renumbered.begin(), 3, k.outputs.begin());
-    if (!p.surface_varies) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, 0.0);
+    if (!p.surface_varies) p.local_bounds = bent_bounds(*p.bend, p.local_bounds, p.surface == nullptr, 0.0);
   }
   p.shape = std::make_shared<const NodePrep::ShapePrep>(std::move(out));
   e_.shapes = true;
@@ -3590,6 +3594,11 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   return s;
 }
 
+Bounds NodePrep::closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const {
+  if (closed_box.empty()) return n.local_bounds;
+  return bend ? bent_bounds(*bend, closed_box, surface == nullptr, FrameGrid::seconds(time), reads, surface_reads) : closed_box;
+}
+
 double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
   const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
   const double last = double(blocks.size() - 1);
@@ -3760,10 +3769,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   } else if (p.shape) {
     n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
     local_bounds = p.shape->box(n.geometry.along);
-    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, seconds, scene.reads, p.surface_reads);
+    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, p.surface == nullptr, seconds, scene.reads, p.surface_reads);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
-    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, seconds, scene.reads, p.surface_reads);
+    if (p.bend) local_bounds = bent_bounds(*p.bend, local_bounds, p.surface == nullptr, seconds, scene.reads, p.surface_reads);
   } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = points ? *points : realize_expr_path(from.expr_path, seconds, scene.reads);
     local_bounds = points ? *box : path_bounds(*n.geometry.path);

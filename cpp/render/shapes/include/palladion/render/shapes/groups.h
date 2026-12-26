@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "palladion/ir/hash.h"
@@ -80,24 +84,39 @@ inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
   return true;
 }
 
+/// Told apart by most of what same_shape and same_bend compare.
+inline std::size_t shape_key(const scene::Shape& s, std::uint32_t value) {
+  std::size_t key = value;
+  const auto mix = [&](const void* at, std::size_t bytes) { key = key * 31 + std::hash<std::string_view>()({static_cast<const char*>(at), bytes}); };
+  mix(s.mesh.bytes.data(), 32);
+  for (const auto& a : s.at) mix(s.samples[a.from].bytes.data(), 32), mix(&a.share, sizeof a.share);
+  return key;
+}
+inline std::size_t bend_key(const scene::Kernel& k, std::size_t key) {
+  key = key * 31 + std::hash<std::string_view>()({reinterpret_cast<const char*>(k.kernel.bytes.data()), 32});
+  return key * 31 + std::hash<std::string_view>()({reinterpret_cast<const char*>(k.params.data()), k.params.size() * 4});
+}
+
 /// The nodes of a scene's posed meshes: element k of their products, which follow the formula surfaces', is the k-th one's. Those
 /// that bend come last.
 inline std::vector<Group> groups_of(const scene::Scene3& s) {
   std::vector<Group> out;
   std::size_t open = ~std::size_t(0);  // the group that still takes small ones
   std::vector<Group> bends;
+  std::unordered_multimap<std::size_t, std::pair<std::size_t, std::size_t>> placed, bending, resting;  // the group and its member, by key
   std::size_t takes[2] = {open, open};  // and of those that bend, of what holds still at rest and what doesn't
   const auto put_bent = [&](std::uint32_t i, const scene::Draw3& d) {
     const std::uint32_t value = value_of(d);
     Member m{i, layout_of(d), 0, false};
-    for (Group& g : bends)
-      for (const Member& o : g.members) {
-        const scene::Draw3& other = s.draw(o.draw);
-        if (value_of(other) != value || !(o.layout == m.layout) || !same_bend(other.shape->bend, d.shape->bend) || !same_shape(*other.shape, *d.shape)) continue;
-        m.offset = o.offset, m.again = true, m.rest = o.rest;
-        g.members.push_back(m);
-        return;
-      }
+    const std::size_t rest_key = shape_key(*d.shape, value), key = bend_key(d.shape->bend, rest_key);
+    for (auto [it, last] = bending.equal_range(key); it != last; ++it) {
+      const Member o = bends[it->second.first].members[it->second.second];
+      const scene::Draw3& other = s.draw(o.draw);
+      if (value_of(other) != value || !(o.layout == m.layout) || !same_bend(other.shape->bend, d.shape->bend) || !same_shape(*other.shape, *d.shape)) continue;
+      m.offset = o.offset, m.again = true, m.rest = o.rest;
+      bends[it->second.first].members.push_back(m);
+      return;
+    }
     const std::uint64_t bytes = m.layout.bytes();
     std::size_t& at = takes[d.shape->at.size() > 1];
     std::size_t to = at;
@@ -105,29 +124,37 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     else if (to == ~std::size_t(0) || bends[to].bytes + bytes > kGroupBytes) to = at = bends.size(), bends.emplace_back();
     Group& g = bends[to];
     const PosedLayout rest = rest_layout_of(*d.shape, value);
-    const auto same = std::ranges::find_if(g.rest, [&](const Member& o) { return o.layout == rest && (!rest.valued || value_of(s.draw(o.draw)) == value) && same_shape(*s.draw(o.draw).shape, *d.shape); });
-    m.rest = std::uint32_t(same - g.rest.begin()), m.offset = g.bytes;
-    if (same == g.rest.end()) g.rest.push_back({i, rest, g.rest_bytes, false}), g.rest_bytes += rest.bytes();
+    m.rest = std::uint32_t(g.rest.size()), m.offset = g.bytes;
+    for (auto [it, last] = resting.equal_range(rest_key); it != last; ++it) {
+      if (it->second.first != to) continue;
+      const Member& o = g.rest[it->second.second];
+      if (o.layout == rest && (!rest.valued || value_of(s.draw(o.draw)) == value) && same_shape(*s.draw(o.draw).shape, *d.shape)) m.rest = std::uint32_t(it->second.second);
+    }
+    if (m.rest == g.rest.size()) resting.emplace(rest_key, std::pair(to, g.rest.size())), g.rest.push_back({i, rest, g.rest_bytes, false}), g.rest_bytes += rest.bytes();
+    bending.emplace(key, std::pair(to, g.members.size()));
     g.members.push_back(m), g.bytes += bytes;
   };
   const auto put = [&](std::uint32_t i, const scene::Draw3& d) {
     if (scene::bent(*d.shape)) return put_bent(i, d);
     Member m{i, layout_of(*d.shape, value_of(d)), 0, false};
-    for (Group& g : out)
-      for (const Member& o : g.members) {
-        const scene::Draw3& other = s.draw(o.draw);
-        if (value_of(other) != value_of(d) || !same_shape(*other.shape, *d.shape)) continue;
-        m.offset = o.offset, m.again = true;
-        g.members.push_back(m);
-        return;
-      }
+    const std::size_t key = shape_key(*d.shape, value_of(d));
+    for (auto [it, last] = placed.equal_range(key); it != last; ++it) {
+      const Member o = out[it->second.first].members[it->second.second];
+      const scene::Draw3& other = s.draw(o.draw);
+      if (value_of(other) != value_of(d) || !same_shape(*other.shape, *d.shape)) continue;
+      m.offset = o.offset, m.again = true;
+      out[it->second.first].members.push_back(m);
+      return;
+    }
     const std::uint64_t bytes = m.layout.bytes();
     if (bytes >= kAloneBytes) {
+      placed.emplace(key, std::pair(out.size(), std::size_t(0)));
       out.push_back({{m}, bytes});
       return;
     }
     if (open == ~std::size_t(0) || out[open].bytes + bytes > kGroupBytes) open = out.size(), out.emplace_back();
     m.offset = out[open].bytes;
+    placed.emplace(key, std::pair(open, out[open].members.size()));
     out[open].members.push_back(m), out[open].bytes += bytes;
   };
   for (const auto& [run, first] : s.runs)
