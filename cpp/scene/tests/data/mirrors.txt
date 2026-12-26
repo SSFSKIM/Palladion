@@ -92,7 +92,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # doesn't wait for; what holds its user is asked for its own size too.
 # C2 read (coloured glass): a picture of glass before a lamp follows the own colour of a lit shape in it, a property step that
 # varies.cpp follows through the graph as the paint's Opacity beside it.
-read_graph	bdefb7d6afa53273a6471261cf7b24a9
+# C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
+# step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
+read_graph	bf394e398456143251e4af143a2179e9
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

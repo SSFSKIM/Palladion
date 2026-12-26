@@ -227,6 +227,8 @@
 #define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
 #define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
 #define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
+#define FORM_PLANE 58     // whole: FORM_PIECES for a Plane, zero otherwise; PIECE_FROM its plane, PIECE_BY its eye
+#define PLANE_HORIZON 0.000001f
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
 // neither takes more than so much of it.
@@ -269,7 +271,16 @@
 #define FLAT_PICTURE 9    // whole: its place in fours of words, with
 #define FLAT_COLOUR 0x80000000u   // its cells have colours, which what comes through it takes (of an inverse that takes one lamp alone)
 #define FLAT_OVER_ALL 0x40000000u // what is higher than it is as if right under it
-#define FLAT_AT 0x3FFFFFFFu
+#define FLAT_SHEET 0x20000000u    // a sheet: FLAT_TURN and the next word are SHEET and the number of LEVELs
+#define FLAT_SHADOW 0x10000000u   // takes one lamp, but with those that take every one
+#define FLAT_AT 0x0FFFFFFFu
+// In place of a single flat picture: the sheet's five marks (plane, three rows, edge), then one LEVEL per
+// picture in order from sharp to soft. Each has the map to cells as FLAT_TURN, the width of the blur in
+// drawing units and the place of its first word as FLAT_PICTURE without flags.
+#define SHEET_WORDS 20
+#define LEVEL_WORDS 8
+#define LEVEL_WIDTH 6
+#define LEVEL_PICTURE 7
 #define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
 #define FLAT_INVERSE 11   // 1: it takes what the picture leaves, however far off, else 0
 // A light.

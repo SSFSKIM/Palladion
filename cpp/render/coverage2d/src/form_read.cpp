@@ -10,6 +10,7 @@
 namespace palladion::render::coverage2d {
 namespace {
 using namespace reads;
+#include "ground.h"
 
 struct Bump {  // a height, its slope and what that gains along x and y
   float h, x, y, xx, xy, yy;
@@ -97,13 +98,62 @@ struct Reader {
       return {taken, std::max(all > 0.f ? whole * inverse(all) : 1.f, taken)};
     }
   };
+  float4 four(size_t at) const { return {real(at), real(at + 1), real(at + 2), real(at + 3)}; }
+
+  F4 sheet_colour(const SheetRead& at, size_t level, bool colour) const {
+    const PlacedPicture& p = pictures[w[level + LEVEL_PICTURE] / (PICTURE_WORDS / 4)];
+    const float4 m = four(level);
+    const float u = (m.x * at.x + m.z * at.y) + real(level + 4), v = (m.y * at.x + m.w * at.y) + real(level + 5);
+    const auto sample = [&](float x, float y) { return colour ? colours_at(p, x, y) : F4{0, 0, 0, coverage_at(p, x, y)}; };
+    if (at.taps == 1) return sample(u, v);
+    const float du = m.x * at.dx + m.z * at.dy, dv = m.y * at.dx + m.w * at.dy;
+    F4 sum{};
+    for (int k = 0; k < at.taps; ++k) {
+      const float by = float(k) - .5f * float(at.taps - 1);
+      const auto s = sample(u + by * du, v + by * dv);
+      for (size_t i = 0; i < 4; ++i) sum[i] += s[i];
+    }
+    for (float& v : sum) v *= inverse(float(at.taps));
+    return sum;
+  }
+
+  void sheet(const uint32_t* c, GroundPoint p, float3 v, bool far, Behind& to) const {
+    const uint32_t which = c[FLAT_PICTURE];
+    const bool colour = which & FLAT_COLOUR;
+    const size_t s = c[0];
+    const float4 edge = four(s + 16);
+    const SheetRead at = onSheet(p, v, far, which & FLAT_OVER_ALL, four(s), four(s + 4), four(s + 8), four(s + 12), edge, four(FORM_TURN));
+    if (!at.taps) return;
+    size_t level = s + SHEET_WORDS, end = level + (c[1] - 1) * LEVEL_WORDS;
+    while (level < end && at.blur >= real(level + LEVEL_WORDS + LEVEL_WIDTH)) level += LEVEL_WORDS;
+    F4 has = sheet_colour(at, level, colour);
+    const float low = real(level + LEVEL_WIDTH);
+    if (level < end && at.blur > low) {
+      const float mix = std::min(1.f, (at.blur - low) * inverse(real(level + LEVEL_WORDS + LEVEL_WIDTH) - low));
+      const F4 next = sheet_colour(at, level + LEVEL_WORDS, colour);
+      for (size_t i = 0; i < 4; ++i) has[i] += mix * (next[i] - has[i]);
+    }
+    const float a = std::bit_cast<float>(c[FLAT_ALPHA]) * edge.x;
+    const bool back = c[FLAT_INVERSE] != 0;
+    if (colour && !back) {
+      for (size_t i = 0; i < 3; ++i) to.through[i] *= 1.f - a * (has[3] - edge.w * std::min(has[i], has[3]));
+      return;
+    }
+    to.take(a * (back ? 1.f - has[3] : has[3]), a);
+    if (colour && has[3] > 0.f) {
+      const float with = a * has[3], share = with * inverse(((1.f - a) + with) + 0x1p-60f), per = inverse(has[3]);
+      for (size_t i = 0; i < 3; ++i) to.through[i] *= 1.f - share * (1.f - std::min(has[i] * per, 1.f));
+    }
+  }
+
   // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the `own_count` flat things from
   // `own` on that take this one alone (package.fbs FormPaint, FormCaster), and what colours these leave of it.
   struct Shades {
     Shade every, alone;
     std::array<float, 3> through{1, 1, 1};
   };
-  Shades shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
+  Shades shadow(const uint32_t* cell, GroundPoint p, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
+    const auto [x, y, z] = p.p;
     const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     std::array<Behind, 2> behind;
@@ -139,6 +189,10 @@ struct Reader {
       const uint32_t* c = w + w[FORM_FLATS] + size_t(FLAT_WORDS) * k;
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
       const uint32_t which = c[FLAT_PICTURE];
+      if (which & FLAT_SHEET) {
+        sheet(c, p, {vx, vy, vz}, far, which & FLAT_SHADOW ? behind[0] : to);
+        return;
+      }
       const float over_it = v(FLAT_HIGH) - v(FLAT_STANDS) * z, high = which & FLAT_OVER_ALL ? std::max(over_it, 0x1p-20f) : over_it, back = v(FLAT_INVERSE);  // over the place
       const bool through = vz > high * 0x1p-12f || v(FLAT_FAR) > 0.f;  // else the way there never comes to it
       if (!(high > 0.f && (through || back > 0.f))) return;
@@ -212,7 +266,13 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const Reader reader{form, pictures, w, {fx[0], fx[1], fy[0], fy[1]}};
   const auto cell = [&](int at, uint32_t corner, uint32_t count) { return uint32_t(std::clamp((at - int32_t(corner)) >> w[FORM_SHIFT], 0, int32_t(count) - 1)); };
   const uint32_t* c = w + FORM_HEADER + 2 * (cell(pixel_y, w[FORM_CORNER + 1], w[FORM_ROWS]) * w[FORM_COLUMNS] + cell(pixel_x, w[FORM_CORNER], w[FORM_COLUMNS]));
-  const Bump own = reader.at(c[0], c[1], x, y, at_rest.x, at_rest.y);
+  const uint32_t plane = w[FORM_PLANE];
+  const Bump own = plane ? Bump{} : reader.at(c[0], c[1], x, y, at_rest.x, at_rest.y);
+  const auto surface = [&](float a, float b) {
+    return plane ? onGround(reader.four(plane), reader.four(plane + PIECE_BY), a, b)
+                 : GroundPoint{{a, b, own.h}, {1, 0, own.x}, {0, 1, own.y}};
+  };
+  const GroundPoint here = surface(x, y);
   const float per = inverse_root((own.x * own.x + own.y * own.y) + 1.f);
   const float torn = real(FORM_TORN), torn_per = real(FORM_TORN_PER);
   // Back through the net to the output's pixels.
@@ -254,6 +314,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     const auto& [red, green, blue, mixed, apart] = read[i];
     float sx_ = x, sy_ = y, sz = own.h;  // where shadows are read
     float nx = -(own.x * per), ny = -(own.y * per), nz = per, grain = 0, kept = 1;
+    if (plane) nx = real(plane), ny = real(plane + 1), nz = real(plane + 2);
     if (w[FORM_STROKES]) {
       const float r = red - 128.f / 255, g = green - 128.f / 255;
       grain = blue - .5f;
@@ -262,12 +323,15 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
         const float by = det < 0.f ? -inverse(size) : inverse(size), far = real(FORM_FAR);
         const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
         const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;
-        const Bump other = reader.at(c[0], c[1], x + mx, y + my, at_rest.x + gx, at_rest.y + gy);
         const float share = real(FORM_SHARE);
-        sx_ = x + share * mx, sy_ = y + share * my, sz = own.h + share * (other.h - own.h);
-        const float one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
-        kept = 1.f - share;
-        nx = kept * nx - other.x * one, ny = kept * ny - other.y * one, nz = kept * nz + one;
+        sx_ = x + share * mx, sy_ = y + share * my;
+        if (!plane) {
+          const Bump other = reader.at(c[0], c[1], x + mx, y + my, at_rest.x + gx, at_rest.y + gy);
+          sz = own.h + share * (other.h - own.h);
+          const float one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
+          kept = 1.f - share;
+          nx = kept * nx - other.x * one, ny = kept * ny - other.y * one, nz = kept * nz + one;
+        }
       }
     }
     F4 sum{real(FORM_BASE), real(FORM_BASE + 1), real(FORM_BASE + 2), real(FORM_BASE + 3)};
@@ -276,6 +340,12 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
     }
     const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
+    GroundPoint seen = here;
+    if (w[FORM_STROKES]) {
+      if (plane) seen = surface(sx_, sy_);
+      else seen.p = {sx_, sy_, sz};
+    }
+    seen.p.z += real(FORM_CAST + 3);
     uint32_t cast = 0;  // the cells that `shade` is by
     Reader::Shades shade;
     for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
@@ -283,7 +353,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
       float lx = v(LIGHT_LAMP), ly = v(LIGHT_LAMP + 1), lz = v(LIGHT_LAMP + 2), fall = 1, near = 0;
       if (!(l[LIGHT_WHAT] & LIGHT_FAR)) {
-        lx = lx - x, ly = ly - y, lz = lz - own.h;
+        lx = lx - here.p.x, ly = ly - here.p.y, lz = lz - here.p.z;
         const float square = ((lx * lx + ly * ly) + lz * lz) + 0x1p-60f;
         near = inverse_root(square);
         lx = lx * near, ly = ly * near, lz = lz * near;
@@ -295,7 +365,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
-          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
+          shade = reader.shadow(w + cast + (c - (w + FORM_HEADER)), seen, v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, l[LIGHT_OWN], l[LIGHT_OWN_COUNT]);
         }
         const auto takes = [&](const Reader::Shade& of) {
           if (torn_per == 0.f) return of.taken;
@@ -308,8 +378,8 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       }
       if (!(share > 0.f)) continue;
       const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
-      const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-      const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
+      const float gx = plane ? q * (near * planeDot(here.dx, {lx, ly, lz})) : q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
+      const float gy = plane ? q * (near * planeDot(here.dy, {lx, ly, lz})) : q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
       const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
       const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
       const ColourList& colours = *form.lists[k];

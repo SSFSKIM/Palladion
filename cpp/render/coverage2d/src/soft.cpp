@@ -754,6 +754,7 @@ std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const
   const bool linear = !use.tinted && soft.light == schema::Interpolation::Linear;
   CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(cells[2] - cells[0]), uint32_t(cells[3] - cells[1]), {!use.tinted, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
   PlacedCoverage out;
+  out.sigma = ir::kSoftCells * std::sqrt(u * v * std::fabs(use.place[0] * use.place[3] - use.place[1] * use.place[2]));
   out.picture.place[PICTURE_SIZE] = job.width | job.height << 16, out.picture.place[PICTURE_READS] = 1, out.picture.place[PICTURE_SHARE] = real(1);
   out.picture.kept = store.later(std::move(job), resources);
   out.to = after(after(Affine2d{1 / u, 0, 0, -1 / v, -cells[0] - 1, -cells[1] - 1}, *back), into);

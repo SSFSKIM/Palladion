@@ -17,6 +17,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
 struct PlacedCoverage {
   PlacedPicture picture;
   scene::Affine2d to{};
+  double sigma = 0;  // effective width of the blur before `into`, including the least width of a cell
 };
 std::optional<PlacedCoverage> place_coverage(const scene::PictureUse& use, const scene::Affine2d& into, bool nothing, const CpuResources& resources, SoftStore& store);
 float coverage_at(const PlacedPicture& picture, float u, float v);  // 0 to 1
