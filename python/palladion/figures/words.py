@@ -349,8 +349,6 @@ class SolidControls(Controls):
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
             if not isinstance(part, str):  # a place on what the hand has
-                if v.get("holds") is not None:
-                    raise ValueError(f"{name}: `with` a place on the thing says what of it is put `at` a place once the hand has it, so say that in a pose after the one that takes it")
                 out[name, ("tip", Goal(part))] = 1.0
             elif part not in GRIPS:
                 raise ValueError(f"{name}: what is put there is one of {', '.join(GRIPS)}, or of what the hand has a place on that, a point of the scene where it is now or a part of it, not {part!r}")
