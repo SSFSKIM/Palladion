@@ -82,12 +82,13 @@ std::shared_ptr<scene::Copied> copied() {
 
 TEST(AllLight, SaysOfEveryPartOfAFrame) {
   FrameDescription none;
-  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose] = none;
+  auto& [view, scene3, world, overlay, around, effects, finish, above_white, overlay_above, digest, keeps_none, pins, loose, maps] = none;
   // The camera, whose lens solids don't have yet, and the picture after its 3D: whatever makes that.
   (void)view, (void)around, (void)effects, (void)finish, (void)above_white, (void)overlay_above, (void)digest, (void)keeps_none, (void)pins, (void)loose;
-  (void)scene3, (void)world, (void)overlay;
+  (void)scene3, (void)world, (void)overlay, (void)maps;
   refused("layers in the world", [](Frame& f) { f.d->world.emplace_back(); });
   drawn("drawings over it", [](Frame&) {});
+  refused("a view that a surface shows", [](Frame& f) { f.d->maps.emplace_back(); });
   refused("drawings that move over 3D that moves", [](Frame& f) { f.d->overlay.resize(2), f.draw.model = {at(0), at(1)}; });
 }
 
