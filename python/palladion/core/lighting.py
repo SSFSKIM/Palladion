@@ -11,7 +11,7 @@ import numpy as np
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, Op, _Eval
+from palladion.expr import STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 # The clean set, three large lamps that shine at the middle of what the camera first sees: where each stands, in degrees
@@ -148,14 +148,14 @@ class _Start(_Eval):
     def __init__(self) -> None:
         super().__init__()
         self.reading: set = set()
-        self.unknown: set[int] = set()
+        self.unknown: dict[int, str] = {}  # and why, where that is said
 
     def at_start(self, e: Expr) -> np.float64:
-        """`e`, its operands before it, so that a long sum is not a deep recursion."""
+        """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
+            left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
                 continue
@@ -165,15 +165,29 @@ class _Start(_Eval):
                 continue
             try:
                 self.value(x, None)
-            except _Unknown:  # which an arm not taken may be
-                self.unknown.add(id(x))
+            except _Unknown as why:  # which an arm not taken may be
+                self.unknown[id(x)] = str(why)
         return self.value(e, None)
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """What of the choice `x` is needed next: what it goes by, then the arm that this takes."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            return x.args[1:2] if self.value(x.args[0], None) != 0 else x.args[2:]
+        except _Unknown:
+            return ()
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Time:
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
-            raise _Unknown
+            raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op == STOPS:
+            try:
+                return super().value(e, frame)
+            except NotImplementedError as why:  # when its stops are isn't known yet
+                raise _Unknown(str(why)) from None
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner

@@ -670,7 +670,7 @@ class _Film:
             stack.extend(() if n.keeps_time() else n.children)
             clips += [(self._span(c)[0], c, n) for c in n.clips()]
         clips = [c for c in clips if c[0] > 0]
-        if not clips or X.holds(inner.own_time, X.Op.Read, X.DRAWN, X.AT, X.SINCE):
+        if not clips or X.holds(inner.own_time, X.Op.Read, *X.MOMENTS):
             return
         from palladion.core.reach import _at as at_time
         from palladion.ir.diagnostics import DiagnosticError
