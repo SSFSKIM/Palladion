@@ -31,6 +31,7 @@ from palladion.mobject.membership import held
 from palladion.mobject.owner import Owner
 from palladion.paint.gradients import LinearGradient, Stop
 from palladion.scale import ColorScale, _refuse
+from palladion.text import Text
 from palladion.theme.colors import ManimColor
 from palladion.theme.constants import DL, DOWN, LEFT, RIGHT, UP, UR
 
@@ -41,7 +42,7 @@ from .regions import at_base
 FEWER = 6  # than so many intervals lie between the numbers of a bar, and less where they would touch
 TICK, FINE, POWER = .09, .045, .065  # how far a mark stands out: a number's, one between two numbers, a power of ten that has none
 GAP = .09  # between a mark and its number
-TITLE = .2  # between the strip and the words over it
+TITLE = .24  # between the strip and the line of the words over it
 APART = .45  # between two names in a row
 _BY_RATIO = ((1.,), (1., 2., 5.), (1., 2., 3., 5., 7.), (1., 1.5, 2., 3., 4., 5., 7.),
              (1., 1.2, 1.5, 2., 2.5, 3., 3.5, 4., 5., 6., 7., 8., 9.))  # each has those before it
@@ -90,8 +91,10 @@ class _ByRatio:
         least = min(abs(math.log10(b / a)) for a, b in stops)
         first, last = math.floor(math.log10(low) + 1e-9), math.ceil(math.log10(high) - 1e-9)
         every = [2 ** k for k in range(12, 0, -1) if 2 ** k <= last - first]
-        # The first of which two or more lie in every range.
-        finest = next((k for k, of in enumerate(_BY_RATIO) if 2 * max(self._gaps(of, 1., 10.)) <= least + 1e-9), len(_BY_RATIO) - 1)
+        # Powers of ten alone where three of them lie in every range, else the first of which two or more do.
+        powers = min(len(self._gaps((1.,), *sorted(map(abs, s)))) for s in stops)
+        finest = 0 if powers >= 2 else next((k for k, of in enumerate(_BY_RATIO) if k and 2 * max(self._gaps(of, 1., 10.)) <= least + 1e-9),
+                                            len(_BY_RATIO) - 1)
         self.levels = [*((n, 0) for n in every), *((1, k) for k in range(finest + 1))]
         self.of = {}
         for e in range(first, last + 1):
@@ -307,9 +310,17 @@ class ColorBar(Owner):
                 none.align_to((x1 + .4, 0, 0), LEFT).shift((0, -none[0].get_y(), 0))
             boxes.append((*none.get_corner(DL)[:2], *none.get_corner(UR)[:2]))
         if self.title is not None:
-            self.title.align_to((-half[0], 0, 0), LEFT).align_to((0, y1 + TITLE, 0), DOWN)
+            self._over(self.title, -half[0], y1)
             boxes.append((*self.title.get_corner(DL)[:2], *self.title.get_corner(UR)[:2]))
         return _around(boxes)
+
+    @staticmethod
+    def _over(title, x: float, y: float) -> None:
+        """Puts words over what ends at `y`: their line in one height there, whether or not a letter goes under it."""
+        title.align_to((x, 0, 0), LEFT)
+        low = float(title.get_corner(DL)[1])
+        line = low - float(title.ink_box()[1]) if isinstance(title, Text) else low
+        title.shift((0, y + TITLE - line, 0))
 
     def _where(self, stops) -> list:
         """The boxes of the numbers and marks that stand at each of these ranges, from the middle of the strip."""
@@ -452,7 +463,7 @@ class ColorBar(Owner):
                 y -= 1.5 * side
         self.title = self._words(label, None)
         if self.title is not None:
-            self.title.align_to((0, 0, 0), LEFT).align_to((0, side / 2 + TITLE, 0), DOWN)
+            self._over(self.title, 0., side / 2)
             parts.append(self.title)
         return parts
 

@@ -53,7 +53,7 @@ def test_the_numbers_are_round_and_lie_evenly(ends, want) -> None:
 
 
 @pytest.mark.parametrize("ends, want", [
-    ((1, 1000), [1, 10, 100, 1000]), ((1, 1e8), [1, 1e2, 1e4, 1e6, 1e8]), ((2, 50), [2, 5, 10, 20, 50]), ((.01, 1), [.01, .1, 1]),
+    ((1, 1000), [1, 10, 100, 1000]), ((1, 1e8), [1, 1e2, 1e4, 1e6, 1e8]), ((2, 50), [2, 5, 10, 20, 50]), ((.02, 5), [.02, .05, .1, .2, .5, 1, 2, 5]), ((.01, 1), [.01, .1, 1]),
     ((-100, -1), [-100, -10, -1]), ((30, 90), [30, 40, 50, 70]), ((110, 8025), [200, 500, 1000, 2000, 5000]), ((1, 1.9), [1, 1.2, 1.4, 1.6, 1.8]), ((1000, 1), [1000, 100, 10, 1])])
 def test_a_scale_by_ratio_has_powers_of_ten_or_what_lies_between(ends, want) -> None:
     bar = P.ColorBar(P.ColorScale("viridis", ends, log=True))

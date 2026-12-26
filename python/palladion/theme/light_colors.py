@@ -117,13 +117,13 @@ def light_of(color) -> tuple:
 def color_of(*, wavelength=None, temperature=None, spectrum=None, wavelengths=None):
     """The colour of light, by the eye's own curves, wherever a colour goes: a lamp's above all::
 
-        laser = P.Light(color=P.color_of(wavelength=532))                                    # nanometres
-        candle = P.Light(color=P.color_of(temperature=1900))                                 # kelvin
+        beam = P.Line(a, b, color=P.color_of(wavelength=532))                                 # nanometres
+        fire = P.Lamp(candle, color=P.color_of(temperature=1900))                            # kelvin
         dye = P.Dot(color=P.color_of(spectrum=passed, wavelengths=(380, 780)))
 
     `wavelength`: one, from 360 to 830; past what the eye sees it is black. All have the same power, so green is bright and the
     two ends are dark: 555 nm is as bright as white. `temperature`: a glowing body's, from 500 kelvin on, always as bright as
-    white: how bright a lamp is its `intensity=` says. `spectrum`: how strong the light is at each of `wavelengths`, evenly from the
+    white: how bright a lamp is, its own word says (`strength=` of a `P.Lamp`). `spectrum`: how strong the light is at each of `wavelengths`, evenly from the
     first to the last or a list of them, as many as values; 1 at all of them is as bright as white, .5 half as bright.
     Every number may be a value that changes: `P.color_of(temperature=t.value)`.
 
