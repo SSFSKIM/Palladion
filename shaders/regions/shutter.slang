@@ -539,28 +539,6 @@ uint placeNear(float2 at) {
     return 0xfe7a5240u >> 2u * (4u * square.y + square.x) & 3u;
 }
 
-struct Motions { float2 v[kMost]; };
-#ifndef NO_LIGHT
-// ---------------------------------------------------------------- a pixel's light over the shutter
-// Each of the pixel's four places has its own, since a place's light goes through the view before the pixel is averaged. A kernel sums one
-// of them at a time (place_picture.slang's IPlaces says why), or what one read for all four gives, which most pixels need no more than.
-static const uint kPixel = 4u;  // beside the places' numbers: that read
-struct Exposure {
-    Parts all;
-    // Of kPixel, how the light goes on from column to column and from row to row of the four texels about it. What changes from one instant
-    // to the next and is the same over the shutter, as a pattern that goes by, needs no places.
-    float3 across, down;
-    bool missed;  // something went by between the instants
-    bool parted;  // the four texels about it were of more than one surface at some instant, or can't tell
-};
-Exposure unexposed() {
-#ifdef POSED
-    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, false };
-#else
-    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, true };
-#endif
-    return e;
-}
 #ifdef POSED
 // Whether a texel is all of one surface, and of the one that the last asked was of. A plain step looks at a surface once a pixel: what
 // goes on from texel to texel there is a pattern on it, and the pixel's four places have one light however strong that is. Asked of
@@ -585,6 +563,28 @@ struct Surface {
 // Whether light that goes on so from one texel to the next can make the places' pictures differ at all.
 bool varies(float3 light, float3 across, float3 down) { return any(abs(across) + abs(down) > 0.02 * light); }
 #endif
+struct Motions { float2 v[kMost]; };
+#ifndef NO_LIGHT
+// ---------------------------------------------------------------- a pixel's light over the shutter
+// Each of the pixel's four places has its own, since a place's light goes through the view before the pixel is averaged. A kernel sums one
+// of them at a time (place_picture.slang's IPlaces says why), or what one read for all four gives, which most pixels need no more than.
+static const uint kPixel = 4u;  // beside the places' numbers: that read
+struct Exposure {
+    Parts all;
+    // Of kPixel, how the light goes on from column to column and from row to row of the four texels about it. What changes from one instant
+    // to the next and is the same over the shutter, as a pattern that goes by, needs no places.
+    float3 across, down;
+    bool missed;  // something went by between the instants
+    bool parted;  // the four texels about it were of more than one surface at some instant, or can't tell
+};
+Exposure unexposed() {
+#ifdef POSED
+    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, false };
+#else
+    const Exposure e = { { float4(0), float4(0) }, float3(0), float3(0), false, true };
+#endif
+    return e;
+}
 // The picture of what one read has summed over `m`; `near`: whether it is that of its places. It is where the light of the four texels about
 // it, which no place has more or less than, is as good as one light, or where the pictures of those four are, two and two across
 // the middle, the same code on the screen as it. A place's light isn't asked there, only the look up to four times more: the second
