@@ -13,6 +13,7 @@
 #include "../src/expr_line.h"
 #include "../src/line_lanes.h"
 #include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/formula/steps.h"
 
 namespace palladion::eval {
 namespace {
@@ -174,6 +175,16 @@ TEST(LineProgram, InBinary32TinyNumbersAreKept) {
   const Off o = off_f32(compiled(g, out), 0, {}, -12, 12);
   EXPECT_EQ(o.wrong, "");
   EXPECT_GT(o.judged, 420);  // but where both leave binary32's range
+}
+
+// A zero has no sign there, and the angle of (-1, -0) is -pi: the bound says that it may be a turn away.
+TEST(LineProgram, InBinary32AnAngleOnItsCutIsATurnAway) {
+  Builder b;
+  const E t = b.param(0), y = b.constant(0) * t;  // -0 before 0
+  const std::uint32_t out[1] = {b.op(ExprOp::Atan2, y, b.constant(-1)).id};
+  const Off o = off_f32(compiled(b.graph, out), 0, {}, -1, 1);
+  EXPECT_EQ(o.wrong, "");
+  EXPECT_GT(o.most, 6);
 }
 
 TEST(LineProgram, TermsThatAreZeroAtTheInstantCostNothing) {
@@ -423,6 +434,40 @@ Field random_field(std::mt19937& random, bool finite) {
   }
   f.sum = sum;
   return f;
+}
+
+// The sum is one table there too.
+TEST(LineProgram, InBinary32ASumOfTablesIsOneTable) {
+  std::mt19937 random(22);
+  std::size_t reads = 0, left = 0, judged = 0;
+  for (int round = 0; round < 1500; ++round) {
+    Field f = random_field(random, true);
+    const std::uint32_t out[2] = {f.sum.id, (f.sum * f.sum).id};
+    const Program p = compiled(f.b.graph, out);
+    const std::vector<double> at{double(random() % 17) / 4 - 2, double(random() % 9), 0.25};
+    const double lo = -3 + double(random() % 8) / 2, hi = lo + std::ldexp(4.0, -int(random() % 5));
+    reads += f.reads, left += LineProgram::make(p, 0, at, lo, hi)->table_reads();
+    const Off o = off_f32(p, 0, at, lo, hi);
+    ASSERT_EQ(o.wrong, "") << "round " << round;
+    judged += std::size_t(o.judged);
+  }
+  EXPECT_LT(3 * left, reads);
+  EXPECT_GT(judged, 1'000'000u);
+}
+
+// An operation that has no step has no number, and a line that holds one says so.
+TEST(LineProgram, InBinary32AnOperationWithoutAStepIsRefused) {
+  const formula::F32Knot half{0.5f, 1};
+  for (std::uint32_t op = 0; op < 256; ++op) EXPECT_EQ(formula::f32_has_step(op), !std::isnan(formula::f32_step(op, half, half, half).v)) << op;
+  // A column's value in the row that the curve's parameter picks.
+  Builder b;
+  const std::uint32_t out[1] = {b.column(0, b.param(0)).id};
+  const auto line = LineProgram::make(compiled(b.graph, out), 0, {}, 0, 1);
+  ASSERT_TRUE(line);
+  const float t[1] = {0.5f};
+  float got[2] = {7, 7};
+  EXPECT_FALSE(line->knots_f32(t, got));
+  EXPECT_EQ(got[0], 7);
 }
 
 TEST(LineProgram, ASumOfTablesReadAtOnePlaceIsOneTable) {
