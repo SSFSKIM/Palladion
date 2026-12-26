@@ -363,8 +363,11 @@ TEST(OutlineCapture, ARandomPairMixesInTheSceneAsItsRuleSays) {
       ends[i] = in_scene(end.node, curve::manim_points(o.path, pieces[i].empty() ? nullptr : &pieces[i]));
       for (std::size_t k = 0; k < ends[i].size(); ++k) ends[i][k] -= less[k % 2];
     }
-    // Paired in the coordinates of the node, whose size counts in what Manim takes for the same point.
-    curve::Aligned pair = curve::align(back(way, ends[0]), back(way, ends[1]), curve::MorphRule::Manim, pieces[0], pieces[1]);
+    // Paired in the coordinates of the node, whose size counts in what Manim takes for the same point, and by how far out it
+    // lies in the scene.
+    const Points origin = back(way, {0, 0});
+    curve::Aligned pair = curve::align(back(way, ends[0]), back(way, ends[1]), curve::MorphRule::Manim, pieces[0], pieces[1],
+                                       {}, {}, {origin[0], origin[1]});
     pair.source = through(way, pair.source), pair.target = through(way, pair.target);
     arcs += with.angle != 0, moved += !with.ends[0].move.empty() || !with.ends[1].move.empty();
     Random r(seed * 7919);
