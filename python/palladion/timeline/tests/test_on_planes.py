@@ -420,8 +420,8 @@ def test_what_is_read_or_stood_on_is_in_the_scene_and_on_its_plane() -> None:
 @pytest.mark.parametrize("camera", [*CAMERAS, {"elevation": 20 * D, "roll": .2}])
 def test_a_ground_of_the_world_as_its_painter_would_have_it(camera) -> None:
     """The space by which light finds a painted ground (`palladion/ground.py`), of one before the scene's camera."""
-    ground = P.Ground(below=1.6)
-    s = scene(card().stand_on(ground.level(.6), at=(0, 9)), **camera)
+    ground = P.Ground(below=5)
+    s = scene(card().stand_on(ground.level(1), at=(0, 40)), **camera)
     s.camera.frame.set(width=9).move_to((.5, 0, 0))
     s.to_wire()  # a camera of drawings with a distance looks level, unless it is told
     eye, space = Planes(s).eye, ground.space(s)
@@ -431,8 +431,8 @@ def test_a_ground_of_the_world_as_its_painter_would_have_it(camera) -> None:
         there = eye.place((x, y), far)
         assert p == pytest.approx((*(there[:2] - eye.middle + eye.horizon), eye.lens / eye.zoom - (far - eye.on)))
         assert space.eye.at(x, y, p[2]) == pytest.approx(p) and space.up @ space.front == pytest.approx(0)
-    r = Record(scene(boy := card().stand_on(ground.level(.6), at=(0, 9))))
-    assert r.place(boy, (0, -.5)) == pytest.approx((0, -1, 9))
+    r = Record(scene(boy := card().stand_on(ground.level(1), at=(0, 9))))
+    assert r.place(boy, (0, -.5)) == pytest.approx((0, -4, 9))
 
 
 def test_a_painted_ground_is_for_flat_pictures() -> None:
