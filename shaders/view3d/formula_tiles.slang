@@ -1,5 +1,6 @@
 // The tiles of eight by eight pixels that show a surface given as a formula, a list for each kernel that answers for some of
 // them (formula_hits.slang). A tile that shows several kernels' is in each one's list.
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -12,7 +13,7 @@ struct Tiles {
     FormulaTable table;
     uint* lists;         // kHitHead words for each list, all 0 before; then each one's tiles, x | y << 16
     uint4* rest;
-    uint* moved;         // where hits are moved to (moved_place.slang), or null: 0 for every surface that no kernel moves
+    [MayBeNull] uint* moved;  // where hits are moved to (moved_place.slang), or null: 0 for every surface that no kernel moves
     uint lists_count, room;  // and the tiles that each has room for
     uint width, height;
     DescriptorHandle<Texture2D<uint2>> k;

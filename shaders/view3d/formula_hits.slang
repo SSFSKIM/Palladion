@@ -4,6 +4,7 @@
 // and the rays have. So a ray starts where it always did, on the triangles that it may meet, and Surface::lift says how much
 // further off them, as they are further off the surface that is shaded. And whatever asks from a point how far off a lamp or
 // another surface is (lit.slang, arriving.slang) asks from the point that the rays start at: it is off by no more than a triangle.
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -19,7 +20,7 @@ struct Hits {
     FormulaTable table;
     uint* lists;
     uint4* rest;
-    uint* moved;
+    [MayBeNull] uint* moved;  // null where no surface `follows` (formula_table.slang)
     uint lists_count, room;
     uint asks, list;     // the kernel's number, and whose tiles it takes
     DescriptorHandle<Texture2D<uint2>> k;

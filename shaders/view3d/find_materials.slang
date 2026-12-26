@@ -10,6 +10,7 @@
 import palladion.shader;
 import palladion.graph.material_points;
 import palladion.gpu.bump;
+import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
@@ -48,7 +49,7 @@ struct Find {
                         // handles say nothing
     uint room;          // records that there will be for `rest`'s
     uint looks;         // how many: after their materials the lamps that each one's shader names lie, four places of 8 bits
-    uint* moved;        // moved_place.slang's words, or null
+    [MayBeNull] uint* moved;  // moved_place.slang's words, or null
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
