@@ -217,8 +217,11 @@ class Check {
     const char* deep = ", how far light goes in it: only what is opaque is drawn yet, so leave it out";
     if (s.shader() != kNoNode) {
       if (!of || of->point() != P::Matter) inside(i, "is made of " + name_of(comp_, s.shader()) + (of ? ", whose type is no IMatter" : ", which is no Shader"));
-      else if (const std::int64_t row = baked_shader(pkg_, s.shader()); row >= 0 && (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kGivesWay))
-        add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " says a `way`" + deep);
+      else if (const std::int64_t row = baked_shader(pkg_, s.shader()); row >= 0) {
+        const std::uint32_t reads = pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads();
+        if (reads & kReadsDepth) add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " looks at `at.depth`, which a cut face doesn't know yet: work it out from `at.place`");
+        if (reads & kGivesWay) add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " says a `way`" + deep);
+      }
     }
     if (!(s.forward() > -1 && s.forward() < 1)) inside(i, "throws light forward by " + std::to_string(s.forward()) + "; that is between -1 and 1");
     if (!(s.finest() >= 0 && std::isfinite(s.finest()))) inside(i, "changes on ways of " + std::to_string(s.finest()) + "; that is a length in metres, or 0");
