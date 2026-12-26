@@ -351,7 +351,7 @@ class SolidControls(Controls):
             v.pop("at"), v.pop("by", None)
             out[name, ("off",)] = 1.0
         if name not in self.hands:
-            self._parts(name, v, ("at", "by", "gives", "holds", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
+            self._parts(name, v, ("at", "by", "gives", "holds", "hits", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:
             out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
@@ -378,6 +378,8 @@ class SolidControls(Controls):
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
+        if v.pop("hits", None):
+            out[name, ("hits",)] = 1.0
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))

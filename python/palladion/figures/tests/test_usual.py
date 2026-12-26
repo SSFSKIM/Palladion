@@ -250,3 +250,19 @@ def test_a_word_for_a_hand_means_the_same_of_all_however_they_were_made(file):
     bends = lambda v: float(np.arccos(np.clip(v[-1, 0], -1, 1)))  # noqa: E731
     shown, hangs = (np.array([bends(v) for v in four(how).values()]) for how in ({"relaxed": 1}, {"relaxed": 1, "fingers": (0, 0, -1)}))
     assert (shown > .2).all() and (shown < .8 * hangs).all() and (np.diff(hangs) > 0).all(), (shown, hangs)  # loose, and more so where it hangs, from the first to the last
+
+
+def test_a_hand_that_hits_is_there_at_that_very_second_and_fastest_then(file):
+    F, D = P.Figure(file, alive=0).plain, .02
+    up, down = {"at": (-.3, -.25, 1.4)}, {"at": (-.2, -.35, 1.0)}
+    poses = lambda **how: {.5: {R: up}, 1.0: {R: {**down, **how}}, 1.8: {R: up}, 2.2: {R: {**down, **how}}}  # noqa: E731
+    times = np.arange(0, 3.2, D)
+    name = F.hand("right").bone
+    for how in ({"hits": 1}, {}):
+        act = F.act(poses(**how), alive=0)
+        way = act.state(times).matrix(name)[:, :3, 3]
+        pace = np.linalg.norm(np.diff(way, axis=0), axis=1) / D
+        for t in (1.0, 2.2):
+            k = round(t / D)
+            last, most = pace[k - 1], pace[k - 25:k + 5].max()
+            assert (last > .8 * most and pace[k + 1:k + 5].max() < .05 * most) if how else last < .5 * most, (how, t, last, most)

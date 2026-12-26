@@ -61,7 +61,7 @@ AT_ONCE = 5
 USUAL, RECKONED = (1.5, 5.0), 10
 #: What it costs that a hand is at a place of a thing that it is to stay off; that a place which works, a hammer's face, a knife's point, a cup's rim, is not on the side of its thumb or its fingertips; and that what has its
 #: weight at the end that works isn't held at the other one.
-LEAVES, WORKS, FAR_END = 2.5, .8, 3.0
+LEAVES, WORKS, FAR_END = 2.5, .8, 7.0
 #: How much less the force counts that it takes to carry a tool that is swung.
 LIGHT = .8
 #: From how well fingers lie on a thing on that they are no better there.

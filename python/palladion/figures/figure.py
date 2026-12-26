@@ -97,6 +97,8 @@ BY_FINGERS = "chin", "left cheek", "right cheek"
 THUMB = (.66, .24), (.45, .24), (.45, .24)
 #: From how far up a hand that shows its palm goes on its fingers open, and at how much more they are.
 GOES_UP = .25, .5
+#: How long a hand takes at most to what it hits, in seconds.
+STRIKES = .30
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -1631,6 +1633,9 @@ class Figure:
         `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`).
         `laden`: whether a hand holds something at a second; then it sets out no sooner than is usual, for another may be about to take that from it.
         `gives`: the seconds from which another has what a hand had, by hand; it goes away then and not before, quickly if need be."""
+        hits = {(c[0], t) for t, p in keys.items() for c in p if c[1] == ("hits",)}
+        if hits:
+            keys = {t: Pose({c: v for c, v in p._says.items() if c[1] != ("hits",)}, p.of) for t, p in keys.items()}
         if off:
             keys = self._round(keys, start, begins or {}, place or self._place_now, there or self._to_scene, off)
         self.on_goals(keys, start, laden)
@@ -1644,7 +1649,8 @@ class Figure:
         place = place or self._place_now
         ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place, laden, gives), place, stops)
         ways = self._sits_down(ways)
-        return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands)
+        ways, softly = _struck(ways, hits) if hits else (ways, {})
+        return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands, softly)
 
     def _waits(self, ways, begins, laden, gives):
         """Limbs that aren't hands stay with what they have out for another until that one has it (`_by_how_far` sees to hands), unless a pose says when they set out."""
@@ -2509,14 +2515,40 @@ def round_box(p, q, middle, turn, half, clear=.085):
     return best @ np.asarray(turn, float).T + middle
 
 
-def carried(ways: dict, limbs_, hands) -> dict:
-    """The ways of an act, with those of limbs as things go that have weight, and of hands how fast they go from one place to the next."""
+def _struck(ways: dict, hits) -> tuple:
+    """The ways of an act in which limbs hit what they come to, `(a limb, a second)`: there at that very second and the faster the nearer, where a way comes in slowly otherwise and a little later; and
+    those ways without that, for what a hand does by how fast it goes, a bow and a wrist that comes after: straight, it hits."""
+    out, struck = dict(ways), {}
+    for limb, t in sorted(hits):
+        for c, w in out.items():
+            if c[0] not in (limb, limb.replace(" hand", " elbow")) or type(w) is not Way:
+                continue
+            x, y, m = w.times.copy(), w.values, w.slopes.copy()
+            j = next((j for j in range(1, len(x)) if -1e-6 <= x[j] - t < .13 and y[j] != y[j - 1] and x[j - 1] < t - .05), None)
+            if j is None:
+                continue
+            if not m[j - 1] and (j == 1 or y[j - 2] == y[j - 1]):  # it has stood until then
+                x[j - 1] = max(x[j - 1], t - STRIKES)
+            x[j], m[j] = t, 2.6 * (y[j] - y[j - 1]) / (t - x[j - 1])
+            out[c] = Way(numpy.insert(x, j + 1, t + .002), numpy.insert(y, j + 1, y[j]), numpy.insert(m, j + 1, 0.0), w.first)
+            struck.setdefault(c, []).append(t)
+    softly = {}
+    for c, at in struck.items():
+        x, y, m = out[c].times, out[c].values, out[c].slopes
+        hit = numpy.isin(x, at)
+        goes = numpy.where(hit[1:], 0.0, numpy.diff(y))
+        softly[c] = Way(x, numpy.concatenate([[0.0], numpy.cumsum(goes)]), numpy.where(hit, 0.0, m), out[c].first)  # of which only how it changes counts
+    return out, softly
+
+
+def carried(ways: dict, limbs_, hands, softly: Mapping = {}) -> dict:
+    """The ways of an act, with those of limbs as things go that have weight, and of hands how fast they go from one place to the next, but where they hit something (`softly`, of `_struck`)."""
     out = {}
     for c, w in ways.items():
         if c[0] in limbs_ and type(w) is Way:
             out[c] = Carried(w)
             if c[0] in hands and isinstance(c[1], tuple) and c[1][0] == "on" and numpy.any(w.values != w.values[0]):
-                out[c[0], ("rate", c[1][1])] = Carried(w, rate=True)
+                out[c[0], ("rate", c[1][1])] = Carried(softly.get(c, w), rate=True)
         else:
             out[c] = w
     return out
