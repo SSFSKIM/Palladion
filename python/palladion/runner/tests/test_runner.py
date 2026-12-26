@@ -280,10 +280,57 @@ def test_no_connection_of_the_runs_is_open_while_its_master_is_made(tmp_path, mo
 def test_a_failed_job_is_a_job_error_not_an_unreachable_daemon(tmp_path, monkeypatch):
     from palladion.client import JobFailed
 
-    def build(self, wire, package):
+    def build(self, wire, package, **_):
         raise JobFailed("build", 3, "the job threw")
 
     monkeypatch.setattr(runner.Runner, "build", build)
     out = tmp_path / "out"
     assert runner.run(scene("x"), ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
     assert "the job threw" in json.loads((out / "report.json").read_text())["job_error"]
+
+
+@pytest.mark.parametrize("until, needed", [(None, 49), (Fraction(1), 25), (Fraction(3, 100), 2), (Fraction(9), 49)])
+def test_a_simulation_is_worked_out_as_far_as_it_is_needed_and_then_taken_in(tmp_path, monkeypatch, capsys, until, needed):
+    """By an engine that works out twenty steps a job and has three samples to begin with, of 49 at 24 a second."""
+    run = runner.Runner(out=tmp_path, stem="scene", project=tmp_path)
+    run.package_hash = "0" * 64
+    state = {"done": 3, "bakes": 0, "builds": 0}
+
+    def build(wire, package, *, show, watched):
+        state["builds"] += 1
+        run.report["jobs"].append({"job": "build", "bakes": [
+            {"node": 4, "called": "Cloth", "done": state["done"], "of": 49, "begin": 0, "step": runner._FLICKS // 24}]})
+        return True
+
+    def job(name, payload, resources=(), reply_root="", deadline=None):
+        q = J.BakeRequest.GetRootAs(payload, 0)
+        assert (name, q.PackageHash()) == ("bake", run.package_hash.encode())
+        last = 49 if until is None else min(49, -(-q.Until() * 24 // runner._FLICKS) + 1)
+        state["bakes"] += 1
+        state["done"] = min(state["done"] + 20, last)
+        b = flatbuffers.Builder(256)
+        called, device = b.CreateString("Cloth"), b.CreateString("a card")
+        J.BakeProgressStart(b)
+        J.BakeProgressAddCalled(b, called)
+        J.BakeProgressAddDone(b, state["done"])
+        J.BakeProgressAddOf(b, 49)
+        J.BakeProgressAddStep(b, runner._FLICKS // 24)
+        one = J.BakeProgressEnd(b)
+        J.BakeReplyStartBakesVector(b, 1)
+        b.PrependUOffsetTRelative(one)
+        bakes = b.EndVector()
+        J.OutcomeStart(b)
+        J.OutcomeAddOk(b, True)
+        outcome = J.OutcomeEnd(b)
+        J.BakeReplyStart(b)
+        J.BakeReplyAddOutcome(b, outcome)
+        J.BakeReplyAddBakes(b, bakes)
+        J.BakeReplyAddDevice(b, device)
+        J.BakeReplyAddWhole(b, state["done"] >= last)
+        b.Finish(J.BakeReplyEnd(b))
+        return bytes(b.Output()), 0.
+
+    monkeypatch.setattr(run, "_build", build)
+    monkeypatch.setattr(run, "_job", job)
+    assert run.build(b"", tmp_path / "scene.pldn", until=until)
+    assert state == {"done": max(needed, 3), "bakes": 0 if needed <= 3 else -(-(needed - 3) // 20), "builds": 1 + (needed > 3)}

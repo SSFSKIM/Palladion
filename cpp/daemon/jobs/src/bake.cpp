@@ -68,7 +68,7 @@ JobReply bake_job(const JobRequest& q) {
       return since() > 5 && who != Waiting::Nobody;
     };
     const std::uint32_t errors = std::uint32_t(on.device.errorCount());
-    while (!leave()) {
+    while (!sum.worked_out || !leave()) {  // however short its time, a job gets somewhere
       // Whose last sample is the earliest in the scene's time.
       Work* next = nullptr;
       const auto at = [](const Work& w) { return w.run.state.begin + (std::int64_t(w.reached) - w.run.plan->settle) * w.run.state.step; };

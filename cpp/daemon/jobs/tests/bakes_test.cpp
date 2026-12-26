@@ -1,0 +1,227 @@
+// The simulations of a package without a card (src/bakes.h): what the checks refuse, what a run's names hang on and what they
+// don't, and what the build puts into the package of what the store has.
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <functional>
+
+#include "bake_build.h"
+#include "bakes.h"
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace j = palladion::daemon::jobs;
+namespace S = palladion::schema;
+namespace ir = palladion::ir;
+namespace sim = palladion::sim;
+using palladion::eval::test::constant;
+using palladion::eval::test::Flag;
+using palladion::eval::test::messages;
+using P = S::PropertyId;
+
+struct Folder {
+  static inline int count = 0;
+  fs::path at = fs::temp_directory_path() / ("pld-bakes-" + std::to_string(::getpid()) + "-" + std::to_string(count++));
+  sim::Store store{at};
+  Folder() { fs::remove_all(at), fs::create_directories(at); }
+  ~Folder() { fs::remove_all(at); }
+  sim::Digest put(std::uint8_t what, std::size_t size = 64) { return store.put(std::vector<std::uint8_t>(size, what)); }
+};
+
+struct Built {
+  std::vector<std::uint8_t> file;
+  std::optional<ir::Container> container;
+  std::vector<j::BakeState> states;
+  const S::Bake& bake(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.bake)->kind_as_Bake(); }
+  const S::SampledMesh& shape(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.cloth)->kind_as_Surface()->source_as_SampledMesh(); }
+  sim::Digest blob(std::uint32_t i) const {
+    sim::Digest out{};
+    std::ranges::copy(*container->package()->blobs()->Get(i)->digest()->bytes(), out.begin());
+    return out;
+  }
+};
+// A store with the start that a flag of no other start names.
+Folder& starts() {
+  static Folder f;
+  return f;
+}
+const sim::Digest kStart = starts().put(1);
+Built build(Flag& f, const fs::path& store = starts().at) {
+  ir::Diagnostics d;
+  Built out;
+  j::BuildOptions o;
+  o.blob_root = store, o.bakes = &out.states;
+  auto built = j::build_package(f.wire(), d, o);
+  if (!built) throw std::runtime_error("the flag does not build: " + messages(d));
+  out.file = std::move(built->file);
+  out.container = ir::parse_container(out.file, ir::Verify::Full, d);
+  return out;
+}
+std::string refused(Flag& f) {
+  ir::Diagnostics d;
+  j::BuildOptions o;
+  o.blob_root = starts().at;
+  return j::build_package(f.wire(), d, o) ? "" : messages(d);
+}
+std::vector<ir::Hash> names(const Built& b) {
+  ir::Diagnostics d;
+  const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
+  std::vector<j::detail::BakeRun> runs;
+  if (!evaluator || !j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, d, runs)) throw std::runtime_error(messages(d));
+  return runs.at(0).names->names;
+}
+std::vector<ir::Hash> names(Flag f) { return names(build(f)); }
+std::vector<ir::Hash> names_with(const std::function<void(Flag&)>& change) {
+  Flag f(kStart);
+  change(f);
+  return names(std::move(f));
+}
+std::size_t shared(const std::vector<ir::Hash>& a, const std::vector<ir::Hash>& b) { return std::size_t(std::ranges::mismatch(a, b).in1 - a.begin()); }
+
+TEST(Bakes, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Flag good(kStart);
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Flag&)>, std::string>> cases = {
+      {[](Flag& f) { f.run().step = 0; }, "has steps of 0 flicks"},
+      {[](Flag& f) { f.run().step *= 2; }, "samples"},
+      {[](Flag& f) { f.run().settle = 20'000'000; }, "steps"},
+      {[](Flag& f) { f.run().moments = 0; }, "at no moment"},
+      {[](Flag& f) { f.run().carry = 2; }, "share of its space's motion"},
+      {[](Flag& f) { f.run().space = 99; }, "in the space of node 99, which there is not"},
+      {[](Flag& f) { f.run().gives = {}; }, "gives nothing"},
+      {[](Flag& f) { f.run().gives = {f.pole}; }, "which is no mesh whose points are given over time"},
+      {[](Flag& f) { f.run().solver.Reset(); }, "has no solver"},
+      {[](Flag& f) { f.part().fabric->weight = 0; }, "is of no fabric there is"},
+      {[](Flag& f) { f.part().fabric->bend_warp = std::nan(""); }, "is of no fabric there is"},
+      {[](Flag& f) { f.part().pattern = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{1, 2, 3}))); }, "has 3 numbers as the pattern"},
+      {[](Flag& f) { f.run().reads[0]->what.AsBakeWind()->node = f.pole; }, "as a wind"},
+      {[](Flag& f) { f.held().node = f.wind; }, "as a pin"},
+      {[](Flag& f) { f.held().with = f.cloth; f.run().space = f.pole; }, "which goes where the run itself goes"},
+      {[](Flag& f) { f.run().reads[1]->to = 4; }, "something for a thing that it doesn't give"},
+      {[](Flag& f) { f.pkg->composition->nodes[f.pole]->parent = std::int32_t(f.pin), std::swap(f.pkg->composition->nodes[f.pole]->parent, f.pkg->composition->nodes[f.cloth]->parent), f.held().with = f.wind; }, "which holds nothing"},
+      {[](Flag& f) { f.pkg->composition->nodes[f.wind]->kind.AsWind()->lumps = 0; }, "lumps of no size"},
+      // And what no solver does yet, with the way beside it.
+      {[](Flag& f) { f.set(f.pin, P::Slack, {.2}); }, "BAKE_NOT_DONE_YET"},
+      {[](Flag& f) { f.run().moments = 4; }, "BAKE_NOT_DONE_YET"},
+      {[](Flag& f) { f.set(f.cloth, P::Scale, {2, 2, 2}); }, "say its size by width= and height="},
+      {[](Flag& f) { f.turns(f.cloth, P::Translation, {-1, 0, 2}, {1, 0, 2}, 10, 20); }, "lies in something that moves"},
+  };
+  for (const auto& [change, why] : cases) {
+    Flag f(kStart);
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+  Flag twice(kStart);
+  S::NodeKindUnion k;
+  k.Set(S::BakeT(twice.run()));
+  twice.add(std::move(k), 0, "Again");
+  EXPECT_NE(refused(twice).find("and so does"), std::string::npos);
+}
+
+TEST(Bakes, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
+  const auto plain = names(Flag(kStart));
+  ASSERT_EQ(plain.size(), 37u);  // the start, 6 steps to settle, 30 of the scene
+  EXPECT_EQ(plain, names(Flag(kStart)));
+  const auto same_until = [&](const std::function<void(Flag&)>& change) { return shared(plain, names_with(change)); };
+  // Moment 6 + k is frame k. What changes between frames 15 and 20 leaves the moments up to frame 15 as they were.
+  EXPECT_EQ(same_until([](Flag& f) { f.turns(f.wind, P::Velocity, {6, 1, 0}, {0, 6, 0}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Flag& f) { f.turns(f.pole, P::Translation, {-1, 0, 2}, {-1, 0, 3}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Flag& f) { f.turns(f.wind, P::Gusts, {0}, {1}, 15, 20); }), 6u + 16);
+  // A pin lets go at once, at the frame where it is told to.
+  const std::size_t gone = same_until([](Flag& f) { f.turns(f.pin, P::Strength, {1}, {0}, 15, 16); });
+  EXPECT_GE(gone, 6u + 16); EXPECT_LE(gone, 6u + 18);
+  // The scene gets longer: what there is stays.
+  const auto longer = names(Flag(kStart, 64, 50));
+  EXPECT_EQ(longer.size(), 57u); EXPECT_EQ(shared(plain, longer), plain.size());
+  // What the whole run is made of.
+  EXPECT_EQ(same_until([](Flag& f) { f.part().fabric->bend_warp *= 1.01; }), 0u);
+  EXPECT_EQ(same_until([](Flag& f) { f.run().solver.AsClothSolver()->calm = .1; }), 0u);
+  EXPECT_EQ(same_until([](Flag& f) { f.set(f.wind, P::Velocity, {6, 1.01, 0}); }), 1u);
+  EXPECT_EQ(same_until([](Flag& f) { f.run().gravity = std::make_unique<S::Vec3>(0, 0, -1.6); }), 1u);
+}
+
+TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
+  const auto plain = names(Flag(kStart));
+  const auto whole = [&](const std::function<void(Flag&)>& change) { return names_with(change) == plain; };
+  EXPECT_TRUE(whole([](Flag& f) { f.set(f.cloth, P::FillColor, {1, 0, 0}); }));
+  EXPECT_TRUE(whole([](Flag& f) { f.base(f.group(), P::Translation, constant({5, 5, 5})); }));
+  // The flag and its pole stand elsewhere, in a wind that is the same everywhere.
+  const auto elsewhere = [](Flag& f) { f.set(f.pole, P::Translation, {30.1, 7, .3}), f.set(f.cloth, P::Translation, {30.1, 7, .3}); };
+  EXPECT_TRUE(whole(elsewhere));
+  const auto gusty = [](Flag& f) { f.set(f.wind, P::Gusts, {.5}); };
+  const auto in_gusts = names_with(gusty);
+  EXPECT_EQ(shared(plain, in_gusts), 1u);
+  EXPECT_EQ(shared(in_gusts, names_with([&](Flag& f) { gusty(f), elsewhere(f); })), 1u);  // there blow other gusts
+}
+
+// What a run gives stands in the package in the order of its moments, whatever else the table of blobs holds, and all that names
+// a blob by its place in the table still names the same one.
+TEST(Bakes, TheBuildPutsInWhatTheStoreHasAndEveryBlobKeepsItsReaders) {
+  Folder f;
+  Flag flag(f.put(200), 64);
+  std::vector<sim::Digest> sound;
+  for (int k = 0; k < 6; ++k) sound.push_back(f.put(std::uint8_t(220 + k)));
+  std::ranges::sort(sound);
+  const sim::Digest begins = f.put(200);
+  std::erase_if(sound, [&](const sim::Digest& d) { return d < begins; });  // the script's table is in order too
+  ASSERT_GE(sound.size(), 2u);
+  for (std::size_t k = 0; k < sound.size(); ++k) {
+    auto b = std::make_unique<S::BlobT>();
+    b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(sound[k]));
+    b->size = 64, b->role = "narration";
+    flag.pkg->blobs.push_back(std::move(b));
+    auto c = std::make_unique<S::NarrationClipT>();
+    c->blob = std::uint32_t(flag.pkg->blobs.size() - 1), c->duration = 5 * flag.frame, c->key = "voice" + std::to_string(k);
+    c->interval = flag.fixed(5 * flag.frame);
+    flag.pkg->composition->narrations.push_back(std::move(c));
+  }
+  std::vector<std::uint32_t> said;
+  for (const auto& c : flag.pkg->composition->narrations) said.push_back(c->interval);
+  const std::uint32_t whole = flag.t().root;
+  flag.t().root = flag.par({whole, flag.seq(said)});
+
+  const Built none = build(flag, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].done, 0u); EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Cloth");
+  EXPECT_EQ(none.bake(flag).steps(), 30u); EXPECT_EQ(none.bake(flag).done(), 0u);
+  EXPECT_EQ(none.shape(flag).samples()->size(), 1u);
+  const auto all = names(none);
+  EXPECT_EQ(std::vector(none.bake(flag).run()->bytes()->begin(), none.bake(flag).run()->bytes()->end()), std::vector(all[0].bytes.begin(), all[0].bytes.end()));
+
+  // Seven moments of the settling and the first 20 samples; two of them are one blob.
+  std::vector<sim::Digest> drawn;
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 26; ++n) {
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      if (n >= 6) {
+        drawn.push_back(f.put(std::uint8_t(n == 13 ? 12 : n), 64));
+        e.samples.push_back({drawn.back(), 64, {float(n), 0, 0}, {float(n) + 1, 1, 1}, {2, 2, 2}});
+      }
+      list.add(e);
+    }
+  }
+  const Built some = build(flag, f.at);
+  EXPECT_EQ(some.bake(flag).done(), 20u); EXPECT_EQ(some.states[0].done, 20u);
+  ASSERT_EQ(some.shape(flag).samples()->size(), 20u);
+  for (std::uint32_t k = 0; k < 20; ++k) {
+    EXPECT_EQ(some.blob(some.shape(flag).samples()->Get(k)->points()), drawn[k]) << k;
+    EXPECT_EQ(some.shape(flag).samples()->Get(k)->low()->x(), float(k + 6));
+  }
+  for (std::uint32_t k = 0; k < sound.size(); ++k) EXPECT_EQ(some.blob(some.container->package()->composition()->narrations()->Get(k)->blob()), sound[k]) << k;
+  for (std::uint32_t k = 1; k < some.container->package()->blobs()->size(); ++k) EXPECT_LT(some.blob(k - 1), some.blob(k));
+  EXPECT_EQ(names(some), all);  // so the next build finds it again
+  EXPECT_EQ(build(flag, f.at).file, some.file);
+
+  // A film that got shorter shows the part of the run that it has room for.
+  Flag shorter(f.put(200), 64, 10);
+  const Built less = build(shorter, f.at);
+  EXPECT_EQ(less.bake(shorter).done(), 11u); EXPECT_EQ(less.bake(shorter).steps(), 10u);
+}
+
+}  // namespace

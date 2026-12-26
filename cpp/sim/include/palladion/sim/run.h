@@ -80,7 +80,8 @@ struct Progress {
 class Runner {
  public:
   Runner(const Plan& plan, const Names& names, Store store, std::string machine);
-  /// `until`: no further than this moment.
+  /// `until`: no further than this moment. `stop` is asked once a moment that wasn't there has been worked out, so that whoever
+  /// asks again and again for a short time comes to an end.
   Progress run(List& list, gpu::Device* card, const Stop& stop, std::uint32_t until = 0xFFFFFFFFu);
 
  private:

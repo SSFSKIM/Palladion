@@ -24,6 +24,10 @@ pld_test(pld_daemon_opened_packages_test SOURCES tests/opened_packages_test.cpp 
 target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # opened_packages.h
 
+# Simulations (P3): what a run's names hang on, and what the build puts in of what the store has.
+pld_test(pld_daemon_bakes_test SOURCES tests/bakes_test.cpp DEPS pld_daemon_build pld_eval pld_ir_build pld_sim)
+target_include_directories(pld_daemon_bakes_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # bakes.h
+
 # A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
 pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)
 # What the layout stage places, through each build (C3 V1): K1's build alone refuses it at its close.
@@ -117,6 +121,8 @@ pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jo
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
+pld_test(pld_daemon_bake_job_gpu_test SOURCES tests/bake_job_gpu_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_sim LABELS gpu)
+target_include_directories(pld_daemon_bake_job_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 # The picture jobs on the frame loop's path: the tests of what a job leaves, whichever renderer drew it.
 add_test(NAME pld_daemon_jobs_loop_test COMMAND pld_daemon_jobs_gpu_test
   "--gtest_filter=JobsGpu.AnInterrupted*:JobsGpu.ASheet*:JobsGpu.AnOutputLarger*:CacheJobsGpu.AFrameKeySeen*:CacheJobsGpu.KeysRows*")

@@ -22,28 +22,28 @@ class Wind(Tracker):
     """Air that moves over the whole scene. `only`, `exclude`: the surfaces it blows on, or doesn't."""
 
     KIND = fb.NodeKind.Wind
+    NAMES = ("only", "exclude")
     velocity = Prop(P.Velocity, 3)
     gusts = Prop(P.Gusts, 1)
 
     def __init__(self, *, lumps: float = 1.5, only=None, exclude=None, **kw):
         super().__init__(**kw)
-        self.lumps, self.only, self.exclude = float(lumps), only, exclude
+        self.lumps = float(lumps)
+        self.only, self.exclude = (None if v is None else tuple(v) for v in (only, exclude))
 
 
 class Pin(Tracker):
+    """What holds points of a cloth: `points` as its author counts them, `held_to` the node that they go along with, none: the
+    cloth's own space."""
+
     KIND = fb.NodeKind.Pin
+    NAMES = ("held_to",)
     strength = Prop(P.Strength, 1)
     slack = Prop(P.Slack, 1)
 
-
-@dataclass(eq=False)
-class Held:
-    """Points of a thing that a pin holds: `points` as its author counts them, `to` the node that they go along with, none:
-    the thing's own space."""
-
-    pin: Pin
-    points: np.ndarray
-    to: Node | None = None
+    def __init__(self, points: np.ndarray, held_to: Node | None = None, **kw):
+        super().__init__(**kw)
+        self.points, self.held_to = points, held_to
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ class Cloth:
     fabric: Fabric
     settle: float | None = None  # seconds before the scene begins; None: some, where a wind blows on it
     layers: np.ndarray | None = None  # faces x 2, in the author's order
-    pins: list[Held] = field(default_factory=list)
+    pins: list[Pin] = field(default_factory=list)
 
 
 class Bake(Tracker):
@@ -97,9 +97,9 @@ def settle(core) -> None:
         n.shape.step = step
         run = Bake(n, blows, step=step, settle=round(seconds * FLICKS_PER_SECOND / step), type_name=n.type_name)
         run.site = n.site
-        for held in n.cloth.pins:
-            if held.pin.parent is None:
-                core.root.add(held.pin)
+        for pin in n.cloth.pins:
+            if pin.parent is None:
+                core.root.add(pin)
         core.root.add(run)
 
 
@@ -144,14 +144,14 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.BakeWindAddNode(b, emitter.node_index[id(w)])
         read(fb.BakeInput.BakeWind, fb.BakeWindEnd(b))
     for h in cloth.pins:
-        if h.to is not None and id(h.to) not in emitter.node_index:
-            raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.to), n.site)
+        if h.held_to is not None and id(h.held_to) not in emitter.node_index:
+            raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.held_to), n.site)
         points = _rows(emitter, np.sort(at[h.points]))
         fb.BakePinStart(b)
-        fb.BakePinAddNode(b, emitter.node_index[id(h.pin)])
+        fb.BakePinAddNode(b, emitter.node_index[id(h)])
         fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
-        if h.to is not None:
-            fb.BakePinAddWith(b, emitter.node_index[id(h.to)])
+        if h.held_to is not None:
+            fb.BakePinAddWith(b, emitter.node_index[id(h.held_to)])
         read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
 
     f = cloth.fabric

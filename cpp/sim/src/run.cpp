@@ -318,7 +318,7 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
   while (at_ < end) {
     const std::uint32_t n = at_ + 1;
     if (still_at(n) < second || !rested(n)) {
-      if (!solver_->step(plan_.given(n), stop)) return out;
+      solver_->step(plan_.given(n), {});
       if (n >= plan_.settle) {
         const std::vector<Block> blocks = solver_->samples();
         const Entry& e = *list.find(names_.names[n]);
@@ -352,14 +352,15 @@ Progress Runner::run(List& list, gpu::Device* card, const Stop& stop, std::uint3
   std::uint32_t still = out.reached == 0 ? 0 : still_at(out.reached), since = 0;
   bool kept_here = out.reached > 0 && list.find(names_.names[end])->kept_size;
   for (std::uint32_t n = out.reached; n <= last; ++n) {
-    if (stop && stop()) break;
+    const Stop leave = out.worked_out ? stop : Stop{};  // each call gets somewhere, however short its time
+    if (leave && leave()) break;
     const auto began = Clock::now();
     Entry e;
     e.moment = n, e.name = names_.names[n], e.machine = machine_;
     std::vector<Block> blocks;
     const bool asleep = still >= second && rested(n);
     if (!asleep) {
-      if (n > 0 && !solver_->step(plan_.given(n), stop)) break;
+      if (n > 0 && !solver_->step(plan_.given(n), leave)) break;
       if (n >= plan_.settle) blocks = solver_->samples();
       e.measures = solver_->measures();
     }

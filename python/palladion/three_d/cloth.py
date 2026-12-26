@@ -6,6 +6,7 @@ blows on it. An author says those; the folds come by themselves. Metres, kilogra
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -13,6 +14,7 @@ from palladion import expr as X
 from palladion.core import Node, Surface, bakes, shapes
 from palladion.core.bakes import Fabric as FabricNumbers
 from palladion.core.meshes import triangles
+from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
@@ -82,6 +84,9 @@ class Wind(Mobject):
         self.node.velocity = tuple(t.value for t in self.along)
         self.gusts = gusts
 
+    def _taken_with(self) -> list:
+        return [*super()._taken_with(), *self.along]
+
     @property
     def velocity(self):
         """Metres a second, x, y, z."""
@@ -105,9 +110,12 @@ class Wind(Mobject):
 class Pin(Mobject):
     """What holds some points of a cloth: `Cloth.pin` gives it. `cloth.release(pin)` lets go."""
 
-    def __init__(self, held: bakes.Held):
-        super().__init__(held.pin)
-        self._held = held
+    def __init__(self, cloth: Cloth, points: np.ndarray, to: Node | None):
+        super().__init__(bakes.Pin(points, to, type_name="Pin"))
+        self.cloth = cloth
+
+    def _held_with(self) -> list:
+        return [self.cloth]  # the film has it as soon as it has the cloth
 
     @property
     def strength(self):
@@ -170,11 +178,15 @@ class Cloth(SurfaceHandle):
         node = to.node if isinstance(to, Mobject) else to
         if node is not None and not isinstance(node, Node):
             _refuse(f"Cloth.pin(to={to!r}): an object of the scene")
-        held = bakes.Held(bakes.Pin(type_name="Pin"), self._held_at(place), node)
-        self.node.cloth.pins.append(held)
-        pin = Pin(held)
+        if (state := at_line.script()) is not None and state.holds(self) is not None:
+            raise NotImplementedError("Cloth.pin after a play: what takes hold of a cloth in the middle of the story is not worked out yet. Pin it before the "
+                                      "first play, and release it when it should be free")
+        pin = Pin(self, self._held_at(place), node)
+        self.node.cloth.pins.append(pin.node)
         self.pins.append(pin)
         return pin
+
+    pin.plain_read = True
 
     def release(self, *which) -> Cloth:
         """Lets go, from this line of the story on: of pins, or of all that hold a place, or of everything."""
@@ -184,13 +196,20 @@ class Cloth(SurfaceHandle):
                 pins.append(w)
                 continue
             at = self._held_at(w)
-            mine = [p for p in self.pins if np.isin(p._held.points, at).any()]
+            mine = [p for p in self.pins if np.isin(p.node.points, at).any()]
             if not mine:
                 _refuse(f"Cloth.release({w!r}): nothing holds it there")
             pins.extend(mine)
         for p in pins if which else self.pins:
-            p.strength = 0
+            if not at_line.plays(p, lambda p=p: p.animate(run_time=0).set(strength=0)):
+                p.strength = 0
         return self
+
+    release.plain_read = True
+
+    def _copied(self) -> None:
+        super()._copied()
+        self.node.cloth = replace(self.node.cloth, pins=[p.node for p in self.pins])
 
     def _held_at(self, place) -> np.ndarray:
         """The points of an edge, a corner (a direction, P.LEFT + P.OUT) or a place."""
