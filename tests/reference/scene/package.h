@@ -33,6 +33,9 @@ struct Reading {
   double traced_departure = 0;
   /// With Choices::all_light, the fills that the author stated, which are left out.
   std::vector<std::string> stated_fills;
+  /// The surfaces, by World::bodies' node, that shut in the camera at this instant: in a frame at one of whose instants one does so
+  /// it is seen from both sides at all of them (seen_within).
+  std::set<std::uint32_t> around_the_eye;
   /// Of the surfaces whose look the package's own code says: the types' names, the module that they are written against, and what
   /// of that module they use beyond what the page states, which this renderer then shares with what it judges.
   struct Shaders {
@@ -41,19 +44,22 @@ struct Reading {
   } shaders;
 };
 
+/// Has the surfaces of `around` seen from both sides, but for copies.
+void seen_within(World& world, const std::set<std::uint32_t>& around);
+
 struct Choices {
-  double fill_reach = 1.2;  // metres
-  double fill_lean = 0.5;   // the light definition's g; engines before c5/fill-way have 0
+  std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
-  double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
-  Primaries primaries = Primaries::Srgb;  // World::primaries
+  Primaries primaries = Primaries::Rec2020;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be
   // What the frame is drawn at: how fine a formula's triangles must be.
   int width = 0, height = 0;
   int threads = 1;
+  /// Of a frame whose shutter is open for a while: from when to when. A line may be seen for a part of it, or held to a smear.
+  std::optional<std::array<std::int64_t, 2>> shutter;
   /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.
   std::set<std::string> leave_out;
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until

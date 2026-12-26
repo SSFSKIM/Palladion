@@ -280,7 +280,23 @@ TEST(ExactLines, AirAndLightThatIsAdded) {
   expect(s.radiance, kOne * through + Vec{0, 0, 1} * (1 - through), "in haze");
   w.lines[0].display_referred = true;
   s = at(Stage(w), 1, 0);
-  expect(s.display, kOne, "shown as it is"), expect(s.radiance, {}, "and none of the haze");
+  expect(s.display, kOne * through, "shown, the haze lies over it"), expect(s.radiance, Vec{0, 0, 1} * (1 - through), "by its depth");
+  w.lines[0].points[0].opacity = w.lines[0].points[1].opacity = 0.5;
+  s = at(Stage(w), 1, 0);
+  expect(s.display, kOne * (0.5 * through + 0.25 * all), "half shown"), expect(s.radiance, Vec{0, 0, 1} * (1 - 0.5 * through - 0.5 * all), "and the haze behind it by half");
+  // One that adds as Screen does stands in it at its depth too: it takes from the haze behind it, and not from that before it.
+  w.lines[0].covers = false, w.lines[0].points[0].color = w.lines[0].points[1].color = {0.8, 0.4, 0.4};
+  s = at(Stage(w), 1, 0);
+  const Vec gives{0.4, 0.2, 0.2}, past = kOne - gives;
+  expect(s.display, gives * through + past * (0.5 * all), "added in the haze");
+  expect(s.radiance, Vec{0, 0, 1} * (1 - through + past.z * (through - all)), "which it dims from its depth on");
+  // Behind a covering one it adds by what that leaves, and before one it lies over it.
+  w.air.clear(), w.lines.push_back(along_x(0, 1, 0.4, {0, 1, 0}, 0.5)), w.lines[1].display_referred = true;
+  expect(at(Stage(w), 1, 0).display, Vec{0, 0.5, 0} + (gives + past * 0.5) * 0.5, "behind a half of one that covers");
+  w.lines[1].points[0].at.z = w.lines[1].points[1].at.z = -1;
+  expect(at(Stage(w), 1, 0).display, gives + past * (Vec{0, 0.5, 0} + kOne * 0.25), "before it");
+  w.lines.pop_back(), w.air = {{.kind = Density::Kind::Haze, .covers = true, .color = {0, 0, 1}, .amount = 0.05}};
+  w.lines[0].points[0].color = w.lines[0].points[1].color = kOne;
   // What adds takes nothing from what is behind it, and its light counts in full.
   w.lines[0].display_referred = false, w.lines[0].covers = false, w.lines[0].points[0].opacity = w.lines[0].points[1].opacity = 0.5;
   s = at(Stage(w), 1, 0);

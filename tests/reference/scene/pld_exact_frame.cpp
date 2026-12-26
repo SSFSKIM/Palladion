@@ -5,7 +5,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <numeric>
+#include <optional>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -25,7 +28,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 23";
+constexpr const char* kRenderer = "exact-3d 25";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -44,11 +47,13 @@ const char* kUsage =
     "of a frame is finished so:\n"
     "       pld-exact-frame --finish-of DIR --out DIR2, where DIR/unfinished is the whole frame's, its parts' files one after another\n"
     "\n"
+    "  --finish WORD=N[,...] a finish in place of the scene's, in the package's own numbers, and what isn't named at rest: exposure\n"
+    "                        (a factor), bloom, bloom_from, halation, glare, corners, contrast, contrast_around, saturation, grain\n"
     "  --look NAME[,NAME...] film, film-2, vivid or soft, in place of the scene's; none: light as it is. The same points are seen through\n"
     "                        each, and go on until every one is within the tolerance: the first's files are in DIR, each other's\n"
     "                        in DIR/NAME\n"
     "  --primaries NAME      light is worked out in srgb's or in rec2020's: a colour is made whole in sRGB and goes over where it\n"
-    "                        meets light, and light goes into the look from there (srgb)\n"
+    "                        meets light, and light goes into the look from there (rec2020)\n"
     "  --look-at PLACE       place: the look is of the mean light at each place in the pixel, over the shutter and the lens, and\n"
     "                        the pixel is the mean of these (root I4 since 2026-12-25); pixel: of the pixel's mean light, as\n"
     "                        engines had it up to the 50th\n"
@@ -67,9 +72,7 @@ const char* kUsage =
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
-    "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
-    "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
-    "  --sky-sent-on B       how much of a sky's mean is a fill (0.5; engines before c5/light-50: 0)\n"
+    "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -183,6 +186,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
 
 int run(int argc, char** argv) {
   std::string file, out, look, only, parts;
+  std::optional<scene::Finish> finish_given;
   bool pq = false;
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
@@ -207,6 +211,22 @@ int run(int argc, char** argv) {
       if (std::sscanf(next().c_str(), "%dx%d", &ask.width, &ask.height) != 2) throw std::invalid_argument("--size takes WxH");
     } else if (a == "--out") out = next();
     else if (a == "--finish-of") parts = next();
+    else if (a == "--finish") {
+      using scene::Finish;
+      static const std::map<std::string, double Finish::*> words{{"exposure", &Finish::exposure}, {"bloom", &Finish::bloom}, {"bloom_from", &Finish::bloom_from}, {"halation", &Finish::halation}, {"glare", &Finish::glare},
+                                                                 {"corners", &Finish::corners}, {"contrast", &Finish::contrast}, {"contrast_around", &Finish::contrast_around}, {"saturation", &Finish::saturation}, {"grain", &Finish::grain}};
+      finish_given.emplace();
+      std::stringstream all(next());
+      for (std::string word; std::getline(all, word, ',');) {
+        const std::size_t is = word.find('=');
+        const auto of = words.find(word.substr(0, is));
+        std::size_t read = 0;
+        const double value = is == std::string::npos || of == words.end() ? -1 : std::stod(word.substr(is + 1), &read);
+        const bool lacks = of != words.end() && ((of->first == "contrast_around" && value < 1e-3) || (of->first == "bloom" && value > 1));
+        if (!(value >= 0) || !std::isfinite(value) || lacks || is + 1 + read != word.size()) throw std::invalid_argument("--finish does not take " + word);
+        (*finish_given).*of->second = double(float(value));  // as a frame holds it
+      }
+    }
     else if (a == "--output") {
       const std::string of = next();
       if (of != "srgb" && of != "pq") throw std::invalid_argument("--output takes srgb or pq");
@@ -240,11 +260,7 @@ int run(int argc, char** argv) {
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
-    else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
-    else if (a == "--sky-sent-on") {
-      choices.sky_sent_on = std::stod(next());
-      if (!(choices.sky_sent_on >= 0 && choices.sky_sent_on <= 1)) throw std::invalid_argument("--sky-sent-on takes 0 to 1");
-    } else if (a == "--shutter") {
+    else if (a == "--shutter") {
       const std::string s = next();
       exact = s == "exact", steps = exact ? 0 : std::stoi(s);
       if (!exact && steps < 1) throw std::invalid_argument("--shutter takes a number of steps, or exact");
@@ -373,6 +389,7 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
+  if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
   struct Instants {
     std::vector<std::unique_ptr<const scene::Stage>> stages;
@@ -384,11 +401,12 @@ int run(int argc, char** argv) {
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
+    std::set<std::uint32_t> around;
     Instants all;
     for (const std::int64_t t : times_of(many)) {
       scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
-      worlds.push_back(std::move(one.world));
+      worlds.push_back(std::move(one.world)), around.merge(one.around_the_eye);
       all.overlays.push_back(one.overlay), all.fixed.push_back(one.fixed);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills;
@@ -401,6 +419,7 @@ int run(int argc, char** argv) {
       if (!choices.leave_out.contains(kind)) refused += "\n  " + kind + ": " + joined(nodes);
     if (!refused.empty()) throw Refused("this frame holds what is not drawn yet:" + refused);
     if (look.empty()) look = worlds[0].look;
+    for (scene::World& w : worlds) scene::seen_within(w, around);
     const scene::Trees trees(worlds);
     for (scene::World& w : worlds) w.thrown = {(thrown.many + worlds.size() - 1) / worlds.size(), thrown.radius, ask.seed};
     for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
@@ -447,7 +466,7 @@ int run(int argc, char** argv) {
   if (flat && !ask.places.empty()) throw Refused("--places, of a frame without 3D");
   if (flat && linear) throw Refused("--linear, of a frame without 3D");
   std::optional<scene::Finish> finish;
-  if (!flat && !choices.leave_out.contains("finish")) finish = scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
+  if (!flat && !choices.leave_out.contains("finish")) finish = finish_given ? finish_given : scene::finish_of(package->container(), *evaluator, opens, pq), choices.finished = true, choices.under_finish = finish.has_value();
   if (flat && pq) throw Refused("--output pq, of a frame without 3D");
   const bool says_finish = finish.has_value();
   const scene::Output output = pq ? scene::Output::pq(says_finish) : scene::Output{};
@@ -646,6 +665,7 @@ int run(int argc, char** argv) {
     if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
     if (!flat) {
       j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
+      if (finish_given) j.kv("given", "--finish");
       if (says_finish) {
         const auto of = [&](const char* name, const scene::Vec& v) { j.key(name).arr().val(v.x).val(v.y).val(v.z).end(); };
         j.kv("exposure", finish->exposure).kv("bloom", finish->bloom).kv("bloom_from", finish->bloom_from).kv("halation", finish->halation).kv("glare", finish->glare).kv("corners", finish->corners);
@@ -660,7 +680,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
     if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-    else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+    else if (!all.stages.empty()) j.kv("fill_rule", "measured 52").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
       for (const scene::Body& b : stage->world().bodies) {
@@ -702,6 +722,7 @@ int run(int argc, char** argv) {
       for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
       j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", choices.all_light ? "all light" : "what is seen").end();
     }
+    if (!flat && !all.stages[0]->world().lines.empty()) j.key("lines").obj().kv("curves", all.stages[0]->world().lines.size()).kv("seen_by", "the eye alone").kv("joints", "round").end();
     if (const auto& own = reading.shaders; !own.types.empty()) {
       const auto list = [](const std::set<std::string>& of) {
         std::string all;

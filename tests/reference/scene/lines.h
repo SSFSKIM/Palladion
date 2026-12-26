@@ -34,6 +34,9 @@ struct Line {
   std::uint64_t order() const { return std::uint64_t(node) << 32 | row; }
 };
 
+/// The place a share `t` of the way from one point of a line to another, so that the line is the same with it between them.
+Line::Point between(const Line& line, const Line::Point& a, const Line::Point& b, double t);
+
 /// What a place of the picture has of the lines.
 struct Strip {
   double at = 0;           // how deep
