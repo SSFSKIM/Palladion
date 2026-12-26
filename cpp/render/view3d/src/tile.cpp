@@ -318,10 +318,11 @@ Implementation member(const Implementation& like, ViewStorage storage) {
     p.module = draw, p.vertex = vertex, p.fragment = fragment, p.label = std::string("view3d.") + fragment;
     p.samples = 4;
     p.depth = gpu::Format::Depth32Float, p.depthCompare = gpu::CompareOp::GreaterEqual, p.depthWrite = solid;
-    p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint, .writeMask = solid ? 0u : 0xFu}};
+    p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint}};
     return p;
   };
-  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileLayer", false),
+  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true),
+                 raster_step::over_opaque(pipeline("vsMesh", "fsTileLayer", false)),
                  pipeline("vsTileCard", "fsTileCard", false),
                  gpu::TilePipelineDesc{fold, "tkTileFold", {gpu::Format::RGBA32Uint, gpu::Format::RGBA32Uint}, 4, "view3d.tile.fold"}};
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front(), storage); };

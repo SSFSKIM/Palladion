@@ -20,10 +20,17 @@
 OPAQUE
 
 uint4 header(OpaqueOut c) { return uint4(packHalf2(c.color.r, c.color.g), f2h(c.color.b) | c.draw << 16, 0u, 0u); }
+// Both targets are written, the second with nothing that is read: a GPU that hides a surface's fragments behind nearer ones before
+// they are shaded does so only where they leave nothing of what was there.
+struct SolidOut {
+    uint4 header : SV_Target0;
+    uint4 first : SV_Target1;
+};
 [shader("fragment")]
-uint4 fsTileSolid(VSOut i, bool front : SV_IsFrontFace) : SV_Target0 { return header(opaque<kLightsDynamic>(i, front)); }
+SolidOut fsTileSolid(VSOut i, bool front : SV_IsFrontFace) { return { header(opaque<kLightsDynamic>(i, front)), uint4(0u) }; }
 struct SolidCut {
     uint4 header : SV_Target0;
+    uint4 first : SV_Target1;
     uint cover : SV_Coverage;
 };
 [shader("fragment")]
@@ -32,6 +39,7 @@ SolidCut fsTileSolidCut(VSOut i, bool front : SV_IsFrontFace) {
     o.cover = coverAt(i.triangle, i.pos);
     if (o.cover == 0u) discard;
     o.header = header(opaque<kLightsDynamic>(i, front));
+    o.first = uint4(0u);
     return o;
 }
 

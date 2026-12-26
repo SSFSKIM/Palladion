@@ -104,10 +104,11 @@ std::string the_loops_alone(const PackageFacts&, const std::function<bool()>& tr
 // Whether the present renderer draws the package's frames in less time than the loop: where nobody named a renderer it draws
 // them then, unless loop_only finds something. By time alone, so a rough answer costs time and never a picture.
 // On a Mac, a package with 20 see-through layers in 3D or more, and over 5 of them to 4 surfaces given as formulas. The loop
-// spends more on such a layer there; the present renderer evaluates each formula in a pass of its own at every frame, which
-// the loop shares out among a few nodes and keeps. Whole videos on an M2 Pro: from 49 layers and 1.5 a formula on the loop
-// took 1.3 to 2.4 times as long as the present renderer; at one a formula or less 0.4 to 0.5 times, and with two layers 0.2.
-// It goes, with layers_3d, once Metal draws those layers in a form of its own.
+// spends more on such a layer there, in tile memory too; the present renderer evaluates each formula in a pass of its own at
+// every frame, which the loop shares out among a few nodes and keeps. Whole videos on an M2 Pro, with the layers in tile
+// memory: past those bounds the loop took 1.2 to 1.5 times as long as the present renderer in five scenes and 0.9 times in a
+// sixth, of short grids of 49 layers; at one layer a formula or less 0.2 to 0.6 times.
+// It goes, with layers_3d, once the loop is the sooner one in those five too.
 bool sooner_by_present(const schema::ScenePackage&);
 struct Layers3D {
   std::size_t see_through = 0;  // surfaces that rest at an opacity between 0 and 1, or may (their own or an ancestor's
