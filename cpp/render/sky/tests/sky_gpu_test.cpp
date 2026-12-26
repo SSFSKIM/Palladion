@@ -272,6 +272,48 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Of a light that another node has most of, a view asks the rest: what it was told stays as it was, and what it finds beside
+// it is as right as what a view finds by itself.
+TEST(SkyGpu, AViewAsksWhatAnothersLightLeaves) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  const std::vector<Box> wall{{{-1.5f, 0, 1}, {.5f, 50, 1}}}, block{{{0, 0, .2f}, {.4f, .4f, .2f}}};
+  for (const auto* things : {&wall, &block}) {
+    std::vector<Box> boxes{kFloor};
+    boxes.insert(boxes.end(), things->begin(), things->end());
+    const auto eye = from(10, 2.5f);
+    const auto scene = frame(boxes, eye, {eye});
+    std::vector<Arrives> whole, got;
+    std::vector<Opens> whole_open, open;
+    w.goes_on = w.as_key = false;
+    ASSERT_NO_FATAL_FAILURE(w(scene, resources(), whole, &whole_open));
+    w.goes_on = true;
+    for (const auto& [every, side, key] : {std::tuple{0u, 1u, false}, {1u, 1u, false}, {1u, 1u, true}, {8u, 1u, false}, {8u, 8u, false}, {8u, 40u, false}, {8u, 8u, true}}) {
+      w.asked = every, w.asked_side = side, w.as_key = key;
+      ASSERT_NO_FATAL_FAILURE(w(scene, resources(), got, &open));
+      U same = 0, waits = 0;
+      double off_open = 0;
+      for (std::size_t i = 0; i < got.size(); ++i) {
+        same += got[i] == whole[i], waits += got[i][0] < 0;
+        for (int c = 0; c < 8; ++c) off_open += std::abs(open[i][c] - whole_open[i][c]) / got.size();
+      }
+      const Off o = off(w, got, *things, 2.5, 10);
+      std::printf("[sky] of %zu things, one in %u squares of %u asked%s: %.3f as they were, overhead %.4f (%+.4f) horizon %.4f (%+.4f) fill %.4f (%+.4f), at most %.3f %.3f %.3f, open off by %.4f\n", things->size(), every, side,
+                  key ? " as a key's" : "", double(same) / got.size(), o.mean[0], o.bias[0], o.mean[1], o.bias[1], o.mean[3], o.bias[3], o.worst[0], o.worst[1], o.worst[3], off_open);
+      EXPECT_EQ(waits, 0u);
+      if (!every) EXPECT_EQ(same, got.size());
+      if (every > 1) EXPECT_GT(double(same) / got.size(), .8);
+      EXPECT_LT(off_open, .1);
+      for (const int k : {0, 1, 3}) {
+        EXPECT_LT(o.mean[k], key && every == 1 ? .005 : .01) << every << ", part " << k;
+        EXPECT_LT(std::abs(o.bias[k]), .005) << every << ", part " << k;
+        EXPECT_LT(o.worst[k], .1) << every << ", part " << k;
+      }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A picture of twice the key views' lines finds light on a coarser grid, and what moves in it, and what of it is see-through,
 // asks at every fourth pixel: no less right for it.
 TEST(SkyGpu, ALargePictureSharesOverMorePixels) {

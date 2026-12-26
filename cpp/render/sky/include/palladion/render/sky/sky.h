@@ -59,7 +59,11 @@ enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 inline constexpr char kSkyNow[] = "engine.sky_now";
 /// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
+/// Or, by another node that has the light of most of the view's places (kept.h), that node's product alone: then it asks for
+/// the places that it is told of, and has the rest from there.
 inline constexpr char kSkyLight[] = "engine.sky_light";
+/// The same for a view that many frames go on from, whose preset is its own.
+inline constexpr char kSkyLightOfKey[] = "engine.sky_light.of_key";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
 /// frame's own); a surface asks `shared` rays, which its neighbours use too,
@@ -95,13 +99,19 @@ class Lit {
  public:
   /// Of a frame with an Around. `bytes`: Casting's.
   static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  struct Goes {
+    graph::NodeRef kept;
+    bool key = false;
+  };
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
+  /// `goes`: what this light goes on from, an engine.light_kept over the same surfaces; then no key view is looked up, and
+  /// nothing is asked about what moves by itself. `key`: many frames will read it (kSkyLightOfKey).
   /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one. `copies`: of a
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
-                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
+                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {}, std::optional<Goes> goes = {});
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
