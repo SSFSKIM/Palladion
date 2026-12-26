@@ -190,7 +190,7 @@ class Scene:
         if sky is not None:
             from palladion.three_d.sky import sky_of
 
-            self.sky = sky_of(sky)
+            self.sky = sky_of(sky, None if light is _BY_ITSELF else light)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()

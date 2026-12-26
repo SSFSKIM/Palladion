@@ -65,6 +65,8 @@ def test_its_parts_are_said_as_a_skys():
 
 
 def test_a_day_outside_and_a_sunset_go_by_a_word():
+    with pytest.raises(ValueError, match="its own sun"):
+        pl.Scene(sky="clear", light="evening")
     for word, stated in (("clear", pl.ClearSky()), ("sunset", pl.ClearSky(elevation=3 * D))):
         sky = pl.Scene(sky=word).sky
         assert isinstance(sky, pl.ClearSky) and (np.asarray(sky.node.picture) == np.asarray(stated.node.picture)).all(), word

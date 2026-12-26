@@ -306,12 +306,16 @@ class ClearSky(SkyPicture):
 NAMED = {"clear": {}, "sunset": {"elevation": 3 * math.pi / 180}}
 
 
-def sky_of(said) -> Sky | None:
-    """What `P.Scene(sky=)` is given: a sky, a clear one's name, the name of its picture, or a colour."""
+def sky_of(said, light: str | None = None) -> Sky | None:
+    """What `P.Scene(sky=)` is given: a sky, a clear one's name, the name of its picture, or a colour. `light`: the named light that is
+    stated beside it."""
+    if isinstance(said, str) and said in NAMED:
+        said = ClearSky(**NAMED[said])
+    if isinstance(said, ClearSky) and light is not None:
+        raise ValueError(f"Scene(light={light!r}) beside a clear sky, which has its own sun: for another hour say its height, "
+                         f"`sky=P.ClearSky(elevation=8*P.DEGREES)`, or keep `light={light!r}` and give a colour as the sky")
     if said is None or isinstance(said, Sky):
         return said
-    if isinstance(said, str) and said in NAMED:
-        return ClearSky(**NAMED[said])
     if isinstance(said, os.PathLike) or isinstance(said, str) and "." in said:
         return SkyPicture(said)
     return Sky(said)
