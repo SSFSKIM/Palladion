@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/eval/expr_ops.h"
@@ -25,7 +26,7 @@ struct ExprNode {
   std::uint32_t a = kNone, b = kNone, c = kNone;
   double value = 0;
   std::uint32_t index = 0;
-  std::vector<std::uint32_t> args{};  // Loop: m initial values, then m updates
+  std::vector<std::uint32_t> args{};  // Loop: m initial values, then m updates; Field: its place, then its moment
   std::uint32_t resource = kNone;     // Sampled: its SampledFunction's resource index
 
   /// The operands in order: a, b, c (those set), or `args`.
@@ -61,6 +62,9 @@ struct Graph {
   /// package's resources; Builder::sampled from its caller). A program refuses a
   /// Sampled node whose table is not here.
   std::map<std::uint32_t, std::shared_ptr<const SampledTable>> tables;
+  /// What Field nodes read, by the entry of Composition.column_reads that they name (package_graph binds them; Builder::field
+  /// from its caller). A program refuses one whose entry is not here.
+  std::map<std::uint32_t, std::shared_ptr<const FieldReading>> fields{};
   /// A surface's kernel only: the content of each table, by the index its Sampled nodes have (ExprGraph.tables).
   std::vector<ir::Hash> contents{};
 };
@@ -85,8 +89,9 @@ struct PackageResources {
 /// whose resource is not stays unbound, and a program refuses it). Every evaluator of
 /// a package builds its graph here, so none meets a Sampled node without its table.
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources);
-/// Binds the tables of from_schema's graph of a package's Composition.expr: package_graph's second half.
-void bind_tables(Graph& graph, const PackageResources& resources);
+/// Binds the tables and fields of from_schema's graph of a package's Composition.expr: package_graph's second half. The
+/// fields keep views of the resources, which outlive the graph and its programs.
+void bind_tables(Graph& graph, const schema::ScenePackage& package, const PackageResources& resources);
 /// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands, in the
 /// order the outputs name them (the SDK's own). `leaf` is given every node as it is placed and may number it anew: a
 /// read's index is its place in the scene, which says nothing of the part. `renumbered`: the outputs in it.
@@ -94,6 +99,20 @@ void bind_tables(Graph& graph, const PackageResources& resources);
 Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
               const std::function<void(ExprNode&)>& leaf,
               const std::function<std::optional<ExprNode>(std::uint32_t)>& instead = {});
+/// The nodes of a graph that say the same: an operation of operands that say the same, all the way down. A script makes a
+/// formula's nodes anew wherever it writes the formula again.
+class SameNodes {
+ public:
+  explicit SameNodes(const Graph& graph) : graph_(graph) {}
+  /// The first node asked about, itself or under one, that says what `node` says. (A loop's leaves are of the innermost loop
+  /// about them, so the same body says the same in either loop.)
+  std::uint32_t first(std::uint32_t node);
+
+ private:
+  const Graph& graph_;  // valid, and as it was
+  std::vector<std::uint32_t> first_;  // of each node met; kNone
+  std::unordered_multimap<std::uint64_t, std::uint32_t> by_content_;
+};
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// The tables of several kernels, each read once.
@@ -110,7 +129,7 @@ struct NodeFacts {
   bool has_time = false;           // its binding time (root I2: Constant or Time), transitive
   bool has_read = false;           // reads another node (a Read or a Column leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
-  bool sampled = false;            // reads a table (Sampled), transitive
+  bool sampled = false;            // reads a table or a field (Sampled, Field), transitive
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
 };
@@ -152,6 +171,9 @@ class Builder {
   /// Component `component` of `table` at `x`, the table bound as resource `resource`
   /// (a resource index names one table: the first bound to it stays).
   E sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component = 0);
+  /// What `reading` gives at `place`, a number for each axis of its grid and then the moment, bound as entry `index` of
+  /// Composition.column_reads (the first bound to it stays; none: unbound).
+  E field(std::shared_ptr<const FieldReading> reading, std::uint32_t index, std::span<const E> place);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);
   E op(ExprOp op, E a, E b, E c);

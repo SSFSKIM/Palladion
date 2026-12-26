@@ -119,7 +119,7 @@ TEST(SceneStill, ACardThatFliesHoldsWhatItShows) {
   EXPECT_EQ(o.find({a, b}, c.above).about(35, {1}, 5), (Stretch{30, 41}));
 }
 
-// What the frames say of a card (Card::still) goes by its own content, and only where they are asked for kept layers.
+// What the frames say of a card (Card::still) goes by its own content, and only where they are asked for kept layers or for cards.
 TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
   Card c;
   c.s.tween(c.above, P::Translation, c.span(0, kFrames), constant({0, 0, 0}), constant({4, 0, 1}));
@@ -128,7 +128,7 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
   const Opened o = opened(c.s, c.span);
   ASSERT_TRUE(o.scene);
   const auto stretches = test::stretches(o.find({a}, c.root));
-  Worker w(o.scene), plain(o.scene);
+  Worker w(o.scene), plain(o.scene), cards(o.scene);
   std::set<bool> seen;
   for (std::int64_t f = kFrames; f-- > 0;) {
     ir::Diagnostics d;
@@ -140,6 +140,7 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
     const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > detail::LayerRule::kReach;
     EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f;
     EXPECT_FALSE(without->scene3->cards[0].still);
+    EXPECT_EQ(cards.describe(f, {1}, d, false, true)->digest, got->digest) << "asked for by who reads cards alone";
     EXPECT_EQ(got->scene3->hash == without->scene3->hash, !long_enough);
     EXPECT_EQ(got->digest == without->digest, !long_enough);
     EXPECT_FALSE(validate_description(*got, 1).has_errors());

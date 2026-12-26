@@ -92,13 +92,13 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
     for (U j = 0; j < desc.useCount; ++j) {
       const auto& use = u.graph.uses[desc.firstUse + j];
       const auto& slot = u.slots[use.slot];
-      if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kY10) continue;
+      if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kStoredView) continue;
       EXPECT_EQ(use.access, gpu::Access::Read);
       EXPECT_EQ(slot.node, views[next].node) << "step " << next;
       EXPECT_EQ(u.graph.slots[use.slot].carried, next < carried_views);
       mask |= 1u << slot.component;
     }
-    EXPECT_EQ(mask, 0b10111u);  // OW, S, edge and store, not depth
+    EXPECT_EQ(mask, 0b1111u);  // all of it
     if (++next == views.size()) {
       row += band.height;
       next = 0;
@@ -127,7 +127,7 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
     for (U i = 0; i < pass.useCount; ++i) {
       const auto& use = u.graph.uses.at(pass.firstUse + i);
       const auto& slot = u.slots.at(use.slot);
-      if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+      if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kStoredView) continue;
       if (fold) {
         if (step >= views.size() || site.tmpl != step || use.access != gpu::Access::Read ||
             producer[use.slot] != views.at(step).node)
@@ -138,7 +138,7 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
       }
     }
     if (!fold) continue;
-    if (mask != 0b10111u || site.region.y != rows.at(step))
+    if (mask != 0b1111u || site.region.y != rows.at(step))
       return ::testing::AssertionFailure() << "missing component or band at fold " << step;
     rows[step] += site.region.height;
     if (rows[step] == work.height) ++step;
@@ -155,13 +155,13 @@ void check_recycled(const Instance& instance, const Plan& plan) {
   U mask = 0, pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
-    if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+    if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kStoredView) continue;
     EXPECT_FALSE(u.graph.slots[i].kept || u.graph.slots[i].carried);
     mask |= 1u << slot.component;
     ++pieces;
   }
-  ASSERT_EQ(pieces, 5u);
-  ASSERT_EQ(mask, 31u);
+  ASSERT_EQ(pieces, 4u);
+  ASSERT_EQ(mask, 15u);
   ASSERT_TRUE(ordered_views(instance, plan));
 }
 
@@ -228,7 +228,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
     ++pieces;
     EXPECT_TRUE(u.graph.slots[i].kept);
   }
-  EXPECT_EQ(pieces, 5u);
+  EXPECT_EQ(pieces, 4u);
 }
 
 enum class Fault { NodeAndEdge, Edge, Queue, Deferred };
@@ -303,7 +303,7 @@ struct Pools {
       U stores = 0;
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
-        if (slot.role == SlotSite::Role::Product && (restart || slot.node == work.node) && slot.component == 4) {
+        if (slot.role == SlotSite::Role::Product && (restart || slot.node == work.node) && slot.component == 3) {
           ++stores;
           EXPECT_EQ(u.graph.slots[i].bytes, std::uint64_t(report[5]) * sizeof(U)) << "edge store, step " << k;
         }
@@ -688,8 +688,13 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
       const std::string opaque = id + ".opaque";
-      EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, id + other}));
+      const auto members = [&](std::vector<std::string> last) {
+        std::vector<std::string> all{opaque};
+        if (vulkan) all.insert(all.end(), {opaque + ".air", id + ".air"});
+        return all.insert(all.end(), last.begin(), last.end()), all;
+      };
+      EXPECT_EQ(before->runnable.front().second, members({id}));
+      EXPECT_EQ(after->runnable.front().second, members({id, id + other}));
       // One list member by default, so one set of its pipelines is warmed: parallel on Vulkan, serial on Apple.
       const auto serial = "view3d.tail0", parallel = "view3d.tail.parallel32";
       EXPECT_EQ(tail32_label(*base, id), vulkan ? parallel : serial);
@@ -1088,7 +1093,7 @@ TEST(View3dRecord, AppleTailMayExceedTheTargetWithoutReplayingStalePages) {
     UnitOutcome outcomes(old.graph.segments.size());
     auto& v = outcomes.at(point.segment).verdict;
     v.retry = true;
-    v.demands[v.count++] = {work.capacities.at(overflow.capacity), overflow.demand};
+    v.demands.push_back({work.capacities.at(overflow.capacity), overflow.demand});
     const auto grown = retry(*cold.instance, std::span(&outcomes, 1), ctx);
     ASSERT_TRUE(grown.instance) << grown.error;
     check(*grown.instance, 97);
@@ -1434,8 +1439,8 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
     EXPECT_EQ(work.sizes.link_output_bytes.front(), work.sizes.output_bytes);
-    ASSERT_EQ(work.sizes.output_bytes.at(0).size(), 5u);
-    EXPECT_GT(work.sizes.output_bytes[0][4], 0u);
+    ASSERT_EQ(work.sizes.output_bytes.at(0).size(), 4u);
+    EXPECT_GT(work.sizes.output_bytes[0][3], 0u);
     U rasters = 0, reports = 0, chunks = 0;
     std::uint64_t row = 0, longest = 0, most = 0;
     for (const auto& site : unit.passes) {
@@ -1445,14 +1450,15 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
         EXPECT_TRUE(site.estimated);
         EXPECT_EQ(row, 0u);
         if (pass.name == "build") {
-          // This depth target sets the sample count and extent only. It
-          // must never be the opaque depth that this same pass samples.
+          // On Vulkan the depth target is the opaque depth that this same pass samples, which it therefore only reads. Apple's sets
+          // the sample count and extent only, and is never that one.
           const U p = U(&site - unit.passes.data());
           const auto first = unit.graph.passes.at(p).firstUse;
-          const auto& target = unit.graph.uses.at(first + site.uses.at(10).at(0));
-          EXPECT_NE(target.slot, unit.graph.uses.at(first + site.uses.at(5).at(0)).slot);
-          EXPECT_EQ(target.access, gpu::Access::Write);
-          EXPECT_EQ(target.stages, gpu::kStageDepthTarget);
+          const auto& opaque = unit.graph.uses.at(first + site.uses.at(5).at(0));
+          const auto& target = vulkan ? opaque : unit.graph.uses.at(first + site.uses.at(10).at(0));
+          if (!vulkan) EXPECT_NE(target.slot, opaque.slot);
+          EXPECT_EQ(target.access, vulkan ? gpu::Access::Read : gpu::Access::Write);
+          EXPECT_EQ(target.stages, gpu::kStageDepthTarget | (vulkan ? gpu::kStageFragment : 0u));
           const auto& tex = unit.graph.slots.at(target.slot).texture;
           EXPECT_EQ(tex.samples, 4u);
           EXPECT_EQ(tex.format, gpu::Format::Depth32Float);
@@ -1502,7 +1508,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
                 << ", chunks=" << chunks << ", longest=" << longest << ", max_ps=" << most << "\n";
   }
   EXPECT_EQ(extents.size(), vulkan ? 1u : unit.judged.size())
-      << "Vulkan should not allocate a separate discarded extent for each view";
+      << "on Vulkan the steps draw one after another over the same depth";
 }
 
 TEST(View3dRecord, SerialCapacityAdmitsAfterIdleScratchChangesClass) {
@@ -1693,7 +1699,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
         for (const auto& j : old.judged) {
           auto& v = outcomes.at(j.segment).verdict;
           v.retry = true;
-          v.demands[v.count++] = {base, n};
+          v.demands.push_back({base, n});
         }
         // Same cold projections for both routes. Only the upstream
         // node count is a real demand.
@@ -1975,11 +1981,10 @@ TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
 
 // A pick is a Readback root, and a Readback root's last write lies in its unit's last segment (graph's L4). The
 // composite writes the pick at its first fold step, right after view 0, so views 1..n-1 are judged together in the
-// last segment. A segment's judges report at most kMaxCapacitiesPerSegment distinct capacities, else the frame is
-// refused. Capacity ids are interned by (kind, implementation, role, preset), with no step, so the merged segment
+// last segment. Capacity ids are interned by (kind, implementation, role, preset), with no step, so the merged segment
 // holds one view's capacities however many views it judges. Swept over shutter step counts (the builtin presets ask
 // for 1, the W3d package for 8, and no preset field bounds it), both view storages and both classes. Pinned at 6.
-TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
+TEST(View3dRecord, APicksMergedViewsReportOneViewsCapacities) {
   std::size_t most = 0, merged = 0;
   for (U steps : {1u, 2u, 4u, 8u, 16u, 64u}) {
     SCOPED_TRACE(steps);
@@ -2058,14 +2063,12 @@ TEST(View3dRecord, APicksMergedViewsStayWithinTheJudgesCapacityLimit) {
           for (const auto& k : u.judged)
             if (k.segment == j.segment)
               caps.insert(inst.instance->works[k.work].capacities.begin(), inst.instance->works[k.work].capacities.end());
-          EXPECT_LE(caps.size(), kMaxCapacitiesPerSegment);
           most = std::max(most, caps.size());
         }
       }
     }
   }
-  std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, of "
-            << kMaxCapacitiesPerSegment << ", with up to " << merged << " views judged in the last segment\n";
+  std::cout << "pick frames: at most " << most << " distinct capacities in a judged segment, with up to " << merged << " views judged in the last segment\n";
   EXPECT_GT(merged, 8u);  // the sweep reached a segment judging many views
   EXPECT_EQ(most, 7u);
 }

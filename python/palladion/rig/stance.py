@@ -55,7 +55,7 @@ EASY = Stance()
 def breathing(of: Skeleton, seconds, much=1.0, *, back: str, arms: tuple[str, ...] = (), every: float = 3.6, m=X) -> Moves:
     """A figure that stands breathes, once in `every` seconds, and its head is never quite still. `much`: how much of it there
     is, 0 to 1 or more."""
-    spine = [j for j in of.own[back] if of.parent[j]]
+    spine = [j for j in of.find(back) if of.parent[j]]
     trunk = math.hypot(*of.bone(spine[0]))
     round_ = 2 * math.pi * seconds / every
     full = much * m.sin(round_ + .35 * m.sin(round_))  # in quicker than out
@@ -88,7 +88,7 @@ def answer(of: Skeleton, turn: Mapping[str, object], *, back: str, arms, much: f
            late: Callable[[str, object], object] = lambda key, v: v, m=X) -> Moves:
     """What the body does about its arms. `late(key, value)` gives the value as it follows on a spring: the chest goes first
     and the head after it."""
-    spine = [j for j in of.own[back] if of.parent[j]]
+    spine = [j for j in of.find(back) if of.parent[j]]
     trunk = math.hypot(*of.bone(spine[0]))
     carrier, shift, raised = None, {}, 0.0
     for c in arms:

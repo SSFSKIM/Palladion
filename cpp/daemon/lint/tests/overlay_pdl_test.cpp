@@ -385,6 +385,13 @@ TEST(OverlayPdl, OnlyOffGridPaintUsesTheFloatEncoding) {
 
 TEST(OverlayPdl, Refusals) {
   {
+    // What a finish does, and what is fixed over it, would be missing.
+    Snapshot s;
+    s.draw(square(), {1, 1, 1, 1});
+    s.f.finish = std::make_unique<S::FinishSectionT>();
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+  }
+  {
     Snapshot s;
     s.f.tier1->draws.push_back(std::make_unique<S::Tier1DrawT>());
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);

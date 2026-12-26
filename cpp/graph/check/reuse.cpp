@@ -698,6 +698,7 @@ class Comparison {
       for (const auto& [kind, runnable] : preset.runnable) {
         if (kind != l.kind || runnable.size() < 2) continue;
         for (const std::string& m : runnable) {
+          if (std::ranges::find(c_.unfit, m) != c_.unfit.end()) continue;
           Picks picks = named_;
           picks[l.kind] = m;
           const std::string where = l.kind + " by " + m;

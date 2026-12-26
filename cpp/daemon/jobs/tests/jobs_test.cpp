@@ -28,6 +28,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
 #include "palladion/scene/frame_program.h"
+#include "squeeze.h"
 
 namespace {
 
@@ -47,6 +48,47 @@ TEST(Jobs, APackagesSceneKeepsItsNameThroughEdits) {
   EXPECT_EQ(scene_name("/a/film.out/.film.intro.12.frame.pldn"), "/a/film.out/film.intro.pldn");
   for (const char* other : {"/a/.frame.pldn", "/a/.12.frame.pldn", "/a/..12.frame.pldn", "/a/.scene.x1.frame.pldn", "/a/scene.12.frame.pldn"})
     EXPECT_EQ(scene_name(other), other);
+}
+
+TEST(Jobs, AMasterShortOfOthersMemorySaysSoNowAndThenAndOnceWhenItIsOver) {
+  using palladion::daemon::jobs::detail::Squeeze;
+  constexpr std::uint64_t kGb = 1000000000, kLimit = 12 * kGb;
+  const Squeeze::Time t{};
+  const auto s = [&](int k) { return t + std::chrono::seconds(k); };
+  Squeeze q;
+  EXPECT_FALSE(q.look(kLimit, 11 * kGb, 11 * kGb, s(0)));  // full, and by its own frames
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(5)));        // little, and enough for it
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(6)));    // for a moment
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(7)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(8)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(8)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(9)));
+  const auto told = q.look(kLimit, 2 * kGb, 2 * kGb, s(10));
+  ASSERT_TRUE(told);
+  EXPECT_NE(told->find("share 2.0 GB, not 12.0"), std::string::npos) << *told;
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(20)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(609)));
+  const auto still = q.look(kLimit, 2 * kGb, 2 * kGb, s(610));
+  ASSERT_TRUE(still);
+  EXPECT_TRUE(still->starts_with("still waits for memory")) << *still;
+  EXPECT_FALSE(q.look(kLimit, 13 * kGb / 2, 2 * kGb, s(611)));  // it wavers about half
+  const auto over = q.look(kLimit, 9 * kGb, 2 * kGb, s(612));
+  ASSERT_TRUE(over);
+  EXPECT_NE(over->find("goes on: its frames have 9.0 GB"), std::string::npos) << *over;
+  EXPECT_FALSE(q.look(kLimit, 9 * kGb, 2 * kGb, s(613)));
+}
+
+// One frame at a time, each of 0.7 of what there is or of more than that, with nothing held between two of them.
+TEST(Jobs, AMasterThatDrawsOneFrameAtATimeForWantOfMemorySaysSo) {
+  using palladion::daemon::jobs::detail::Squeeze;
+  constexpr std::uint64_t kMb = 1000000, kLimit = 12000 * kMb;
+  for (const std::uint64_t bound : {5800 * kMb, 1800 * kMb}) {
+    Squeeze q;
+    int told = 0;
+    for (int ms = 0; ms < 5000; ms += 5)
+      told += q.look(kLimit, bound, ms % 500 < 20 ? 0 : 4160 * kMb, Squeeze::Time{} + std::chrono::milliseconds(ms)).has_value();
+    EXPECT_EQ(told, 1) << bound;
+  }
 }
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
@@ -295,7 +337,8 @@ TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
   b.Finish(W::CreateFrameRequestDirect(b, schema_id(), empty.c_str(), empty_hash.c_str(),
                                        W::CreateRenderSettingsDirect(b, "preview", 64, 36), 0, out.c_str()));
   const auto* r = daemon.call<W::FrameReply>("frame", b);
-  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(r->outcome());
+  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames: it plays and waits for no time at all, and `scene.wait(1)` holds it"))
+      << diagnostics(r->outcome());
   flatbuffers::FlatBufferBuilder k;
   const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames{at_index(k, 0)};
   k.Finish(W::CreateKeysRequestDirect(k, schema_id(), empty.c_str(), W::CreateRenderSettingsDirect(k, "preview", 64, 36),
@@ -389,7 +432,7 @@ TEST(Jobs, BlobsValidatesAsTheBuildDoes) {
 TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
-  const std::string hash = write_package(pkg, sliding_square(4));
+  const std::string hash = write_package(pkg, sliding_square(2000));
   const fs::path out = daemon.dir / "sheet.png";
   for (const auto& [cells, width] : {std::pair{0xFFFFFFFFu, 480u}, std::pair{12u, 0xFFFFFFFFu}, std::pair{4096u, 480u}}) {
     flatbuffers::FlatBufferBuilder s;
@@ -643,7 +686,7 @@ TEST(Jobs, TheLaneOfEachJob) {
     EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
-  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
 }
 
@@ -807,7 +850,7 @@ TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
     palladion::scene::Worker worker(scene);
     const auto frame = worker.describe(0, {}, d);
     if (!frame) return ADD_FAILURE() << et::messages(d), false;
-    return palladion::daemon::jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
+    return palladion::daemon::jobs::detail::shown_by(*scene, *frame, {}).key != palladion::scene::sections_digest(*frame);
   };
   EXPECT_FALSE(keyed(0));
   EXPECT_TRUE(keyed(1));

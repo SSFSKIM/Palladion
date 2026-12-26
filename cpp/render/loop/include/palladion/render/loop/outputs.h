@@ -27,7 +27,8 @@
 // The bytes: writeFinal's code (shaders/frame/composite_common.slang) decided exactly by thresholds, then the
 // conversion's BT.709 limited-range matrix (videoTags, cpp/media) on those codes as k / 255, in binary32 in a fixed
 // order with contraction pinned off (engine.out.surface10 has the sRGB encoding by a table of 288 straight segments,
-// within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre. Each kind's bytes equal the
+// within 0.02 of its code, in the place of the 8-bit code); chroma the mean of each 2x2 block, sited at its centre, and in
+// 10 bits at its left or, of PQ, at its top left sample (chroma_top_left). Each kind's bytes equal the
 // independent CPU reference's on every device (cpp/render/loop/tests/output_reference.h; the coordinator's gate).
 //
 // The cut (S16, M2's "the output kinds' costs"): not regional, so no output kind joins an L8 run with the picture's
@@ -37,8 +38,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/gpu/device_class.h"
 #include "palladion/gpu/gpu.h"
@@ -93,7 +97,7 @@ std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, st
 
 /// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
 /// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group,
-/// which covers one cell or several whole ones. It lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
+/// which covers one cell or several whole ones. It lies in one place of row_hashes.h, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
 struct RowCells {
   const char* point;
@@ -114,8 +118,8 @@ std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint
 /// The slot, and the judge of the point over it, which asks for nothing.
 graph::SlotTemplate row_cells_slot(const RowCells& of);
 graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<const std::byte>> words);
-/// The hash of each band of kRowBand rows (row_hashes.h), from the cells' words: the sum of its blocks' parts, whatever cells
-/// they are in. Cheap enough for a completion's hook.
+/// The hash of each place (row_hashes.h), from the cells' words: the sum of its blocks' parts, whatever cells they are in.
+/// Cheap enough for a completion's hook.
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
 /// The matrix's rows in codes (BT.709, limited range):
@@ -135,7 +139,8 @@ inline constexpr double kPqWhiteNits = 203, kPqPeakNits = 1000;
 /// std::logic_error for sRGB, which has kernels of its own.
 inline constexpr std::uint32_t kOutputBlockHead = 16;
 std::span<const float> output_block(ir::OutputTransform);
-/// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at the centre, their mean.
+/// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at its left, between the rows,
+/// by 1 2 1 across. Of 10 bits: a video of 8 has each block's mean, at the centre.
 bool chroma_top_left(ir::OutputTransform);
 /// Has a preset's lines for engine.out.surface10 name the group that draws its settings.output_transform, in place of
 /// sRGB's. Before it is resolved, whoever set that output.
@@ -190,6 +195,10 @@ graph::Implementation linear_surface_implementation(std::uint32_t bits = 8);
 /// engine.out.surface10's for the outputs beside sRGB: its linear plane, or its two planes on both classes. Of the frame
 /// (InstanceContext::frame) they read regions::CompositeFrame::output.
 graph::Implementation wide_surface_implementation(bool linear);
+/// Every kind's passes over a picture that their kernels make where they code it, in the place of a stored one: `module` is
+/// outputs.slang compiled so, and `picture` gives what stands in the pushed blocks for the picture's handle. For a fused form.
+using PictureOf = std::function<std::uint64_t(graph::RecordContext&, gpu::PassEncoder&)>;
+std::vector<graph::Implementation> output_implementations_over(const std::shared_ptr<const gpu::ShaderModule>& module, const PictureOf& picture);
 /// The forms and the implementations, each the line of its kind on both classes (a surface kind's on vulkan_core: the
 /// linear one, then the planes; the outputs beside sRGB have no line of their own, choose_output).
 void register_output_kinds(graph::Registry& r);

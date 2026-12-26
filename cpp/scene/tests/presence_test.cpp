@@ -371,5 +371,43 @@ TEST(ScenePresence, AHeldStepClipThatATrailDrawsIsNotTakenAtItsStart) {
   for (std::int64_t f = 5; f < 12; ++f) EXPECT_TRUE(o->impl().varies->present_at(groups[1], f)) << "frame " << f;
 }
 
+/// The background is the fill colour of a path that nothing draws (Composition.background_of): it changes in every frame its
+/// colour does, whether that has a track of its own or reads a value that has one, though the path is hidden all through.
+TEST(ScenePresence, TheBackgroundFollowsTheFillOfAPathThatIsNeverShown) {
+  for (const bool reads : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const auto ground = s.path(0, unit_square());
+    s.base(ground, P::Visible, constant({0}));
+    if (reads) {
+      const auto held = tracker(s);
+      s.base(held, P::Value, constant({0.9, 0}));
+      s.tween(held, P::Value, span(3, 5), constant({0.9, 0}), constant({0.1, 0}));
+      const E v = read(s, held, C::Property, 0, P::Value);
+      s.base(ground, P::FillColor, expr({v.id, v.id, s.b.constant(0.5).id}));
+    } else {
+      s.base(ground, P::FillColor, constant({0.9, 0.9, 0.5}));
+      s.tween(ground, P::FillColor, span(3, 5), constant({0.9, 0.9, 0.5}), constant({0.1, 0.1, 0.5}));
+    }
+    s.pkg->composition->background_of = ground;
+    square(s, 0, 0, 0);
+    span.finish(11);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same(reads ? "background-read" : "background-tweened", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    EXPECT_TRUE(o->counts().presence) << o->counts().presence_off;
+    for (std::int64_t f = 0; f < 10; ++f) EXPECT_EQ(o->holds_between(f, f + 1, {1}), f < 2 || f >= 8) << "frame " << f;
+    Worker w(o);
+    for (std::int64_t f : {0, 5, 9}) {
+      ir::Diagnostics d;
+      const auto at = w.describe(f, {1}, d);
+      ASSERT_TRUE(at) << messages(d);
+      EXPECT_NEAR(at->view->background[0], f == 0 ? 0.9 : f == 9 ? 0.1 : 0.58, 1e-6) << "frame " << f;
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

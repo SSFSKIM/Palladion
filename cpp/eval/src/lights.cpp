@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
+#include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "frame_light.h"
@@ -38,11 +41,64 @@ bool zero(const S::Vec3* v) { return !v || (v->x() == 0 && v->y() == 0 && v->z()
 
 }  // namespace
 
+std::vector<NodePrep::SkyImage::Part> sky_parts(const S::ImageData& image, std::span<const std::array<double, 5>> caps) {
+  // Of a large picture not every pixel is asked: a part has a thousand of them and more all the same.
+  const std::uint32_t w = image.width(), h = image.height(), across = std::min(w, 32u), down = std::min(h, 16u), step = (w + 2047) / 2048;
+  std::vector<NodePrep::SkyImage::Part> parts(std::size_t(across) * down);
+  std::vector<double> all(parts.size());
+  std::vector<std::array<double, 2>> round(w);
+  for (std::uint32_t x = 0; x < w; ++x) {
+    const double a = 2 * std::numbers::pi * ((x + .5) / w - .5);
+    round[x] = {std::sin(a), std::cos(a)};
+  }
+  for (std::uint32_t y = 0; y < h; y += step) {
+    const std::uint32_t row = std::uint32_t(std::uint64_t(y) * down / h);
+    const double upper = std::cos(std::numbers::pi * y / h), lower = std::cos(std::numbers::pi * std::min(y + step, h) / h);
+    const double z = (upper + lower) / 2, flat = std::sqrt(std::max(1 - z * z, 0.0)), share = upper - lower;
+    for (std::uint32_t x = 0; x < w; x += step) {
+      _Float16 v[3];
+      std::memcpy(v, image.halves()->data() + (std::size_t(y) * w + x) * 3, sizeof v);
+      std::array<double, 3> c{double(v[0]), double(v[1]), double(v[2])};
+      const std::array<double, 3> to{flat * round[x][0], flat * round[x][1], z};
+      for (const auto& cap : caps)
+        if (to[0] * cap[0] + to[1] * cap[1] + to[2] * cap[2] > std::cos(cap[3]))
+          if (const double bright = luminance(c); bright > cap[4])
+            for (double& k : c) k *= cap[4] / bright;
+      const std::size_t at = std::size_t(row) * across + std::uint32_t(std::uint64_t(x) * across / w);
+      all[at] += share;
+      for (std::size_t k = 0; k < 3; ++k) parts[at].light[k] += c[k] * share, parts[at].to[k] += to[k] * share;
+    }
+  }
+  const double sum = std::accumulate(all.begin(), all.end(), 0.0);
+  for (std::size_t at = 0; at < parts.size(); ++at)
+    for (std::size_t k = 0; k < 3; ++k) parts[at].to[k] /= all[at], parts[at].light[k] /= sum;
+  return parts;
+}
+
+std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part> parts, const std::array<double, 9>& turn) {
+  // The upper half as horizon + (overhead - horizon) * z, by its mean and by the mean of it times z.
+  std::array<double, 3> mean{}, up{}, below{};
+  for (const auto& p : parts) {
+    const double z = turn[2] * p.to[0] + turn[5] * p.to[1] + turn[8] * p.to[2];
+    for (std::size_t k = 0; k < 3; ++k)
+      if (z > 0) mean[k] += 2 * p.light[k], up[k] += 2 * p.light[k] * z;
+      else below[k] += 2 * p.light[k];
+  }
+  std::array<std::array<double, 3>, 3> out{};
+  out[2] = below;
+  for (std::size_t k = 0; k < 3; ++k) {
+    // Neither below 0: then all of the light is at the one, and as much of it as the mean has.
+    const double horizon = std::clamp(4 * mean[k] - 6 * up[k], 0.0, 2 * mean[k]);
+    out[1][k] = horizon, out[0][k] = 2 * mean[k] - horizon;
+  }
+  return out;
+}
+
 bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
   constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
-  std::int64_t environment = -1, sky = -1, fill = -1;  // the first of each
+  std::int64_t environment = -1, sky = -1, fill = -1, pictured = -1;  // the first of each
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
       refuse(d, code, pkg, i, what);
@@ -56,6 +112,20 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!l.color() || !unit(l.color()->x()) || !unit(l.color()->y()) || !unit(l.color()->z()) || !unit(l.opacity()))
         wrong(kLines, "has lines whose colour or opacity is outside [0, 1]");
       if (!(l.width() > 0) || !std::isfinite(l.width())) wrong(kLines, "has lines whose width is not a finite number above 0");
+    }
+    if (const S::Density* a = n.kind_as_Density()) {
+      const ir::DiagnosticCode& kDensity = ir::code("DENSITY_INVALID");
+      const bool halo = a->kind() == S::DensityKind::Halo, haze = a->kind() == S::DensityKind::Haze, ball = a->kind() == S::DensityKind::Ball;
+      const bool one_way = a->kind() == S::DensityKind::Cone || a->kind() == S::DensityKind::Shaft;
+      if (a->kind() > S::DensityKind::MAX) wrong(kDensity, "is a Density of no kind");
+      if (halo && (!(a->core() > 0) || !std::isfinite(a->core()))) wrong(kDensity, "is a Halo whose core is not a finite number above 0");
+      if (one_way && !(a->core() > 0 && a->core() <= 1)) wrong(kDensity, "is a Cone or a Shaft whose core is not over 0 and up to 1");
+      if (one_way && a->covers()) wrong(kDensity, "is a Cone or a Shaft that covers: those are light");
+      if ((ball || haze) && a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Ball and a Haze do not have");
+      if (!(a->height() >= 0) || !std::isfinite(a->height())) wrong(kDensity, "has a height that is not a finite number of at least 0");
+      if (!haze && a->height() != 0) wrong(kDensity, "states a height, which only a Haze has");
+      if (haze && !a->covers()) wrong(kDensity, "is a Haze that covers nothing");
+      return;
     }
     const S::Light* l = n.kind_as_Light();
     if (!l) return;
@@ -85,6 +155,25 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (!zero(c) || l->area() != 0 || !zero(middle) || l->reach() != 0) {
       wrong(kLight, "holds what an automatic Fill reads of the surfaces, and is none");
     }
+    if (l->picture()) {
+      if (kind != K::Environment) wrong(kLight, "has a picture, which an Environment can have and " + name + " can not");
+      if (pictured >= 0) wrong(kLight, "is a second light with a picture; a scene has one, and node " + std::to_string(pictured) + " is it");
+      else pictured = i;
+      if (const auto* caps = l->caps()) {
+        if (caps->size() > ir::kMostSkyCaps)
+          wrong(kLight, "leaves " + std::to_string(caps->size()) + " spots of its picture to lamps, and " + std::to_string(ir::kMostSkyCaps) + " are the most");
+        for (const S::SkyCap* c : *caps) {
+          const S::Vec3& to = c->direction();
+          const double length = std::hypot(to.x(), to.y(), to.z());
+          if (!(length > 0) || !std::isfinite(length)) wrong(kLight, "leaves a spot of its picture to a lamp, and the spot's direction is none");
+          if (!(c->half_angle() > 0 && c->half_angle() <= std::numbers::pi / 18 * (1 + 1e-12)))
+            wrong(kLight, "leaves a spot of its picture to a lamp whose half angle is not above 0 and at most 10 degrees");
+          if (!(c->level() >= 0 && std::isfinite(c->level()))) wrong(kLight, "leaves a spot of its picture to a lamp whose level is not finite and at least 0");
+        }
+      }
+    } else if (l->unseen() || (l->caps() && l->caps()->size())) {
+      wrong(kLight, "says how its picture is seen, and has none");
+    }
     const auto second = [&](std::int64_t& first, const char* what) {
       if (first < 0) first = i;
       else wrong(kLight, std::string("is a second ") + what + "; a scene has one, and node " + std::to_string(first) + " is it");
@@ -100,16 +189,17 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
 }
 
 bool may_misplace_lamps(const S::ScenePackage& pkg) {
-  std::vector<std::uint32_t> panels;
+  std::vector<std::uint32_t> panels, skies;
   std::uint32_t lamps = 0;
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const S::Light* l = n.kind_as_Light();
+    if (l && l->picture()) skies.push_back(i);
     if (!l || (l->kind() != S::LightKind::Rectangle && l->kind() != S::LightKind::Directional)) return;
     ++lamps;
     if (l->kind() == S::LightKind::Rectangle) panels.push_back(i);
   });
   if (lamps > ir::kMostLamps) return true;
-  if (panels.empty()) return false;
+  if (panels.empty() && skies.empty()) return false;
   const auto& nodes = *pkg.composition()->nodes();
   std::vector<char> scaled(nodes.size(), 0), skewed(nodes.size(), 0);
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
@@ -118,24 +208,27 @@ bool may_misplace_lamps(const S::ScenePackage& pkg) {
   if (const auto* tracks = pkg.composition()->tracks())
     for (const S::Track* t : *tracks)
       if (t->node() < nodes.size()) scaled[t->node()] |= t->property() == S::PropertyId::Scale, skewed[t->node()] |= t->property() == S::PropertyId::Skew;
-  return std::ranges::any_of(panels, [&](std::uint32_t i) {
+  const auto may = [&](std::uint32_t i) {
     if (skewed[i]) return true;
     for (std::int32_t p = nodes.Get(i)->parent(); p >= 0; p = nodes.Get(std::uint32_t(p))->parent())
       if (scaled[std::size_t(p)] || skewed[std::size_t(p)]) return true;
     return false;
-  });
+  };
+  return std::ranges::any_of(panels, may) || std::ranges::any_of(skies, [&](std::uint32_t i) { return scaled[i] || may(i); });
 }
 
 bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
+  std::vector<std::uint32_t> skies;
   std::vector<std::uint32_t> panels, lamps;  // of all of them, more than may shine at once, or none
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
     const S::Light* l = n.kind_as_Light();
     if (l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+    if (l && l->picture()) skies.push_back(i);
     if (l && (l->kind() == S::LightKind::Rectangle || l->kind() == S::LightKind::Directional)) lamps.push_back(i);
   });
   if (lamps.size() <= ir::kMostLamps) lamps.clear();
-  if (panels.empty() && lamps.empty()) return true;
+  if (panels.empty() && lamps.empty() && skies.empty()) return true;
   const auto evaluator = SceneEvaluator::create(package, d);
   if (!evaluator) return false;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
@@ -157,7 +250,7 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   });
   constexpr std::int64_t kInstants = 61;
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1), count = std::min(frames, kInstants);
-  for (std::int64_t k = 0; k < count && !(panels.empty() && lamps.empty()); ++k) {
+  for (std::int64_t k = 0; k < count && !(panels.empty() && lamps.empty() && skies.empty()); ++k) {
     const std::int64_t frame = count > 1 ? k * (frames - 1) / (count - 1) : 0;
     const EvaluatedScene scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
     for (const std::uint32_t i : panels)
@@ -165,6 +258,13 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
         refuse(d, ir::code("LIGHT_INVALID"), pkg, i,
                "is a rectangle that a skew or its parents' scale shears at frame " + std::to_string(frame) +
                    ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis, and leave the skew out");
+        return false;
+      }
+    for (const std::uint32_t i : skies)
+      if (!turn_of(scene.nodes[i].world)) {
+        refuse(d, ir::code("LIGHT_INVALID"), pkg, i,
+               "is lit by a picture that its transform shears, mirrors or presses flat at frame " + std::to_string(frame) +
+                   ", its parents' included; a sky's picture can only be turned");
         return false;
       }
     std::vector<std::uint32_t> shine;
@@ -175,11 +275,24 @@ bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
       if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
     }
     if (shine.size() > ir::kMostLamps) {
-      std::string all;
+      // Each by its key, else by the line of the script that made it; those of one line, as a loop makes them, as one.
+      std::vector<std::pair<std::string, int>> named;
       for (const std::uint32_t i : shine) {
-        const auto* key = pkg.composition()->nodes()->Get(i)->key();
-        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+        const S::Node& n = *pkg.composition()->nodes()->Get(i);
+        const auto* at = n.provenance();
+        std::string name = "node " + std::to_string(i);
+        if (n.key() && n.key()->size()) {
+          name = "\"" + n.key()->str() + "\"";
+        } else if (at && at->file() && at->file()->size() && at->line() > 0) {
+          const std::string file = at->file()->str();
+          name = file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(at->line());
+        }
+        const auto same = std::ranges::find(named, name, &std::pair<std::string, int>::first);
+        same == named.end() ? void(named.emplace_back(name, 1)) : void(++same->second);
       }
+      std::string all;
+      for (const auto& [name, count] : named)
+        all += (all.empty() ? "" : ", ") + name + (count > 1 ? " makes " + std::to_string(count) : "");
       const std::string most = std::to_string(ir::kMostLamps);
       refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
              "is one of " + std::to_string(shine.size()) + " suns and rectangles that shine at frame " + std::to_string(frame) + " (" + all +

@@ -26,13 +26,33 @@ std::vector<std::uint32_t> shaders_in_use(const schema::Composition& composition
 /// Those that Shader node `node` leads to, itself among them, likewise.
 std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, std::uint32_t node);
 
-/// What an ISurfaceMaterial's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
+/// The SampledField and the Footage nodes that those read, ascending, each once.
+std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std::uint32_t node);
+
+/// Whether a surface wears a shader of this point (Surface.shader).
+constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
+std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
+
+/// What an ISurfaceMaterial's or an IPaintedSurface's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
 enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
+/// And in BakedShader.reads what of the light a painted surface's code looks at.
+enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
+/// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
+inline constexpr std::uint32_t kLetsThrough = 1u << 24;
 
 /// Whether a field holds numbers, which ShaderValue nodes give.
 inline bool holds_numbers(schema::ShaderFieldType t) {
   return t == schema::ShaderFieldType::Float || t == schema::ShaderFieldType::Int || t == schema::ShaderFieldType::Uint ||
          t == schema::ShaderFieldType::Bool;
+}
+
+/// Whether `size` numbers of one ShaderValue are the whole of an array of single numbers (package.fbs ShaderValue).
+inline bool is_whole_array(const schema::ShaderField& f, std::uint32_t size) { return f.size() == 1 && f.elements() > 1 && f.elements() == size; }
+
+/// The axes of the grid that a field reads (Field1 to Field3); 0 for any other.
+inline std::uint32_t grid_axes(schema::ShaderFieldType t) {
+  return t >= schema::ShaderFieldType::Field1 ? std::uint32_t(t) - std::uint32_t(schema::ShaderFieldType::Field1) + 1 : 0;
 }
 
 /// A number of the scene as the 32 bits a field of this type holds: a float's; the nearest integer, ties to even, as far

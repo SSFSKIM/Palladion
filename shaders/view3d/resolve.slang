@@ -1,5 +1,6 @@
 // One per view, shared by every row range. Pack the pointer once so a
 // dispatch can supply its origin without growing the 128-byte push.
+import palladion.gpu.push;
 struct ResolveReport {
     BumpCounter samples;
     Atomic<uint> layers;
@@ -71,7 +72,7 @@ struct Resolve {
     DrawRec* draws;
     uint* heads;
     uint* nodes;
-    uint* entities;
+    [MayBeNull] uint* entities;
     ResolveReport* report;
     uint* store;
     uint firstRow;
@@ -82,15 +83,18 @@ struct Resolve {
 #else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
 #endif
+#ifdef VIEW_LIT
+    uint* left;  // left_over.slang's
+#else
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
-    DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+#endif
     DescriptorHandle<Kept<float4>> outOW;
     DescriptorHandle<Kept<float4>> outS;
     DescriptorHandle<Kept<uint>> outEdge;
 #ifndef VIEW_IDS
     DescriptorHandle<WTexture2D<uint>> outEntity;
 #endif
-    DescriptorHandle<WTexture2D<float>> outDepth;
+    DescriptorHandle<Texture2DMS<float>> opaqueDepth;  // where cards are read as pictures (flat_walk.slang)
 };
 #endif
 [[vk::push_constant]] ConstantBuffer<Resolve> gScene;

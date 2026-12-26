@@ -17,6 +17,7 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .emission import renew
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -26,26 +27,11 @@ stepping.register(globals())
 _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
 
 
-class SurfaceHandle(Mobject):
-    """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
-    changes shape answers through `.live`."""
+class SpaceHandle(Mobject):
+    """What has a place and a size in the scene's space. `_points` are its own points, n x 3, before its node's transform."""
 
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
     _HULL = None  # its outline in closed form (`frame.Hull`), for one whose size or direction follows a value
-
-    def _points(self) -> np.ndarray:
-        """Its own points, n x 3, before its node's transform."""
-        node = self.node
-        if node.mesh is not None:
-            return node.mesh[0].reshape(-1, 3)
-        components = self.__dict__.get("_whole", node.components)
-        if any(c.has_time for c in components[:3]):  # a tracker's value, another object's place, the time
-            raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
-                            "moment, `surface.live.get_center()`, or place things by numbers")
-        kept = self.__dict__.get("_grid_points")
-        if kept is None or kept[0] is not components or kept[1] != node.samples:
-            kept = self._grid_points = components, node.samples, grid_points(node, components)
-        return kept[2]
 
     def _point_groups(self, anchors: bool) -> list:
         return frame.map_points(self.node, self._points(), self._HULL)
@@ -66,6 +52,44 @@ class SurfaceHandle(Mobject):
 
     def _has_own_points(self) -> bool:
         return True
+
+    def _frame_edit(self, L, about, v) -> None:
+        from palladion.mobject.handle import _guard_edit
+
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "the frame")
+        _guard_edit(self)
+        frame.edit(self.node, L, about, v)
+
+    def _free(self, name: str) -> None:
+        """Refuses a new `name` where nothing may be set any more, or only an animation says what is."""
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        if is_view(self):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}, an image, which does not change yet: give "
+                                      "it before the timeline")
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, f"the {name}")
+        _guard_edit(self)
+
+
+class SurfaceHandle(SpaceHandle):
+    """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
+    changes shape answers through `.live`."""
+
+    def _points(self) -> np.ndarray:
+        """Its own points, n x 3, before its node's transform."""
+        node = self.node
+        if node.mesh is not None:
+            return node.mesh[0].reshape(-1, 3)
+        components = self.__dict__.get("_whole", node.components)
+        if any(c.has_time for c in components[:3]):  # a tracker's value, another object's place, the time
+            raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
+                            "moment, `surface.live.get_center()`, or place things by numbers")
+        kept = self.__dict__.get("_grid_points")
+        if kept is None or kept[0] is not components or kept[1] != node.samples:
+            kept = self._grid_points = components, node.samples, grid_points(node, components)
+        return kept[2]
 
     def _part(self, start, end):
         """`f(u, v)` of the surface from share `start` of its u range to `end`."""
@@ -99,13 +123,9 @@ class SurfaceHandle(Mobject):
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
 
-    def _frame_edit(self, L, about, v) -> None:
-        from palladion.mobject.handle import _guard_edit
-
-        if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "the frame")
-        _guard_edit(self)
-        frame.edit(self.node, L, about, v)
+    def _copied(self) -> None:
+        super()._copied()
+        renew(self.node)
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -114,15 +134,7 @@ class SurfaceHandle(Mobject):
         return self.node.base(name)
 
     def _free(self, name: str) -> None:
-        """Refuses a new `name` where nothing may be set any more, or only an animation says what is."""
-        from palladion.mobject.handle import _guard_edit, is_view
-
-        if is_view(self):
-            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}, an image, which does not change yet: give "
-                                      "it before the timeline")
-        if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, f"the {name}")
-        _guard_edit(self)
+        super()._free(name)
         if self.node.shader is not None and name != "material":
             refuse_beside(type(self).__name__, name, self.node.shader)
 
@@ -278,19 +290,21 @@ def _value(node, color_by, what: str) -> str:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
+                 roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=closes)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
-              "occlusion": occlusion is not None}
+              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
-    wear_material(node, what, material, (0.5, 0.5, 0.5))
+    wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 

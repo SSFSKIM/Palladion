@@ -147,7 +147,8 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
     o += indent + "pass " + std::to_string(i) + " " + p.name + " " + pass_kind_name(p.kind) + " flags " +
-         std::to_string(p.flags) + " per " + axis_name(p.repeat) + ":";
+         std::to_string(p.flags) + " per " + axis_name(p.repeat) +
+         (p.tile_width ? " tiles " + std::to_string(p.tile_width) + "x" + std::to_string(p.tile_height) : std::string()) + ":";
     for (const UseTemplate& u : p.uses) {
       o += " " + fmt_ref(u.slot) + ":" + access_name(u.access) + "@" + std::to_string(u.stages);
       if (u.parts == UseTemplate::kPerRepetition) o += "/part-per-rep";
@@ -1235,7 +1236,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (const auto& [r, p, e] : readers[i]) m.context_read |= kinds[r]->inputs[p].other_contexts;
     const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read || m.context_read;
     m.storage = shared ? Storage::Shared : Storage::Local;
-    if (const Form* f = reg.form(m.form); f && f->surface) m.storage = Storage::Local;
+    const Form* const form = reg.form(m.form);
+    if (form && form->surface) m.storage = Storage::Local;
+    if (form && form->lies_as_inputs && m.storage == Storage::Shared)
+      return fail(who(i) + ": " + (m.context_read ? "another context" : "another frame") + " reads its product, which would be stored for it, " +
+                      "and form '" + m.form + "' is read by the places of the node's inputs, which may be made again and lie otherwise " +
+                      "(Form::lies_as_inputs)", i);
     pn.main = std::uint32_t(P.products.size());
     P.products.push_back(m);
     if (sn.ids) {

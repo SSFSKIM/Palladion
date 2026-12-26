@@ -152,6 +152,7 @@ using RecordFn = std::function<bool(List&, uint32_t pass, Frame&)>;
 struct RunOptions {
     bool threads = false;      // each list on a thread of its own
     Completion* last = nullptr;  // the last submission's completion, when given
+    bool mayBeLost = false;  // a submission the device loses is an answer, in `last`, and no test failure
     std::vector<uint64_t>* stamps = nullptr;  // the graph's Timestamp passes' values, in pass order (0: none), when given
     // Called on the recording before any of its lists is recorded, when given; a non-empty answer fails the run.
     std::function<std::string(Recording&)> prepare = {};
@@ -215,6 +216,10 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
             for (uint32_t p = 0; p < g.passes.size(); ++p)
                 if (g.passes[p].kind == PassKind::Timestamp) o.stamps->push_back(r->timestamp(p).value_or(0));
     } catch (const SubmissionFailed& e) {
+        if (o.mayBeLost && o.last) {
+            o.last->outcome = e.outcome;
+            return {};
+        }
         ADD_FAILURE() << "submission " << e.serial << " " << outcomeName(e.outcome) << ": " << e.what();
         return {};
     }

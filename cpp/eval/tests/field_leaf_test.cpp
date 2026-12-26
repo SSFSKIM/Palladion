@@ -1,0 +1,235 @@
+// A formula that reads numbers on a grid (expr.fbs Field): its slopes, its bounds over boxes, and the evaluators of many
+// places, against GridField's values.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <random>
+#include <vector>
+
+#include "../src/expr_line.h"
+#include "../src/line_lanes.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/fields.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using Kind = S::ColumnKind;
+using P = S::PropertyId;
+using U = std::uint32_t;
+
+/// Grids of numbers drawn at random, of every number of axes and every way past an end, still and moving in each way.
+struct Grids {
+  std::unique_ptr<Built> built;
+  std::vector<FieldReading> all;
+
+  explicit Grids(std::uint32_t seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> any(-2, 2), part(0, 1);
+    Package s;
+    s.t().root = s.frames(60);
+    struct Which {
+      U node, column, component;
+    };
+    std::vector<Which> which;
+    for (int axes = 1; axes <= 3; ++axes)
+      for (const S::Spread past : {S::Spread::Pad, S::Spread::Repeat, S::Spread::Reflect}) {
+        std::vector<S::FieldAxisT> at;
+        const U sizes[3] = {axes == 1 ? 90u : 13u, 9, 6};
+        U places = 1;
+        for (int a = 0; a < axes; ++a) at.push_back(axis(sizes[a], a - 1.0, a == 1 ? -0.5 : 0.25, past)), places *= sizes[a];
+        const auto numbers = [&](U count, double by = 1) {
+          std::vector<double> v(count);
+          for (double& x : v) x = any(rng) * by;
+          return column_data(v);
+        };
+        const auto light = [&](U count) {
+          std::vector<double> v;
+          for (U k = 0; k < count; ++k) v.insert(v.end(), {any(rng) + 2, any(rng) + 2, any(rng) + 2, part(rng) < 0.3 ? 0.0 : 0.2 + part(rng)});
+          return column_data(v);
+        };
+        const U n = s.grid(at, kFlicksPerSecond / 2), flowing = s.grid(at, kFlicksPerSecond / 2);
+        s.grid_column(n, "still", 1, numbers(places));
+        s.grid_column(n, "whole", 1, numbers(places), Kind::Whole);
+        s.grid_column(n, "lit", 4, light(places), Kind::Light);
+        s.grid_column(n, "mixed", 2);
+        s.grid_column(n, "eased", 1).rate = 5;
+        s.grid_column(n, "rate", 1);
+        s.grid_samples(n, 4, {numbers(8 * places), numbers(4 * places), numbers(4 * places)});
+        s.grid_column(flowing, "followed", 1), s.grid_column(flowing, "flow", std::uint8_t(axes)), s.grid_column(flowing, "light", 4, {}, Kind::Light);
+        s.grid_samples(flowing, 4, {numbers(4 * places), numbers(4 * places * U(axes), 0.4), light(4 * places)});
+        s.grid_of(flowing).flow = 1;
+        which.insert(which.end(), {{n, 0, 0}, {n, 1, 0}, {n, 2, 1}, {n, 2, 3}, {n, 3, 1}, {n, 4, 0}, {flowing, 0, 0}, {flowing, 2, 2}});
+      }
+    built = build(s);
+    if (!built) return;
+    const ir::Container& c = *built->container;
+    std::map<U, std::shared_ptr<const GridField>> fields;
+    for (const Which& w : which) {
+      auto& f = fields[w.node];
+      if (!f) f = std::make_shared<const GridField>(*c.package()->composition()->nodes()->Get(w.node)->kind_as_SampledField(),
+                                                    PackageResources{[&c](U i) { return c.resource(i); }, U(c.resources.size())});
+      all.push_back({f, w.column, w.component});
+    }
+  }
+};
+
+TEST(FieldLeaf, ItsBoundsHoldEveryValueAndEverySlopeAndCloseIn) {
+  const Grids grids(7);
+  ASSERT_FALSE(grids.all.empty());
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> unit(0, 1);
+  for (std::size_t g = 0; g < grids.all.size(); ++g) {
+    const FieldReading& f = grids.all[g];
+    const U count = f.operands();
+    const bool whole = f.field->kind(f.column) == Kind::Whole;
+    for (int round = 0; round < 60; ++round) {
+      const double size = std::pow(10.0, -4 * unit(rng));  // up to far wider than the grid, down to well within a cell
+      std::array<double, kMostOperands> from{}, by{};
+      Interval box[kMostOperands], slopes[kMostOperands];
+      for (U a = 0; a < count; ++a) {
+        const bool moment = a + 1 == count;
+        from[a] = moment ? 1.7 * unit(rng) - 0.1 : 6 * unit(rng) - 3;
+        by[a] = round % 3 == 0 && moment ? 0 : unit(rng) * size * (moment ? 1 : 6);
+        if (round % 4 == 0 && !moment) from[a] = std::round(from[a] * 4) / 4;  // a border of a cell at the end of the box
+        box[a] = Interval::of(from[a], from[a] + by[a]);
+      }
+      const Interval v = f.over(box, {slopes, count}), alone = f.over(box);
+      ASSERT_EQ(v.lo, alone.lo);
+      ASSERT_EQ(v.hi, alone.hi);
+      for (int k = 0; k < 40; ++k) {
+        double x[kMostOperands], y[kMostOperands];
+        for (U a = 0; a < count; ++a) {
+          const auto end = [&] { return unit(rng) < 0.2 ? std::round(unit(rng)) : unit(rng); };
+          x[a] = std::min(from[a] + by[a] * end(), from[a] + by[a]), y[a] = x[a];
+        }
+        const double p = f.value(x);
+        ASSERT_TRUE(p >= v.lo && p <= v.hi) << "grid " << g << " round " << round << ": " << p << " in " << v.lo << " " << v.hi;
+        if (whole) continue;
+        const U a = U(rng() % count);
+        y[a] = from[a] + by[a] * unit(rng);
+        const double off = y[a] - x[a];
+        if (std::fabs(off) < 1e-7) continue;
+        // The seconds are read in whole flicks.
+        const double slope = (f.value(y) - p) / off;
+        const double slack = (1e-6 + (a + 1 == count ? 2 / (double(kFlicksPerSecond) * std::fabs(off)) : 0)) * (1 + std::fabs(slope));
+        ASSERT_TRUE(slope >= slopes[a].lo - slack && slope <= slopes[a].hi + slack)
+            << "grid " << g << " round " << round << " operand " << a << ": " << slope << " in " << slopes[a].lo << " " << slopes[a].hi;
+      }
+    }
+    if (whole) continue;
+    // Around one place inside a cell the bounds close in on the value and on the slopes there.
+    Dual at[kMostOperands];
+    Interval box[kMostOperands], slopes[kMostOperands];
+    for (U a = 0; a < count; ++a) {
+      const bool moment = a + 1 == count;
+      const double x = moment ? 0.61 : a == 1 ? 0.13 : a - 0.9 + 0.013;
+      at[a].v = x, box[a] = Interval::of(x - 1e-7, x + 1e-7);
+      if (a < U(kTangents)) at[a].d[a] = 1;
+    }
+    const Interval v = f.over(box, {slopes, count});
+    const Dual d = f.value(at);
+    EXPECT_LT(v.hi - v.lo, 1e-4) << g;
+    for (U a = 0; a < std::min<U>(count, kTangents); ++a) {
+      EXPECT_LT(slopes[a].hi - slopes[a].lo, 1e-3) << g << " " << a;
+      EXPECT_TRUE(d.d[a] >= slopes[a].lo && d.d[a] <= slopes[a].hi) << g << " " << a << ": " << d.d[a] << " in " << slopes[a].lo << " " << slopes[a].hi;
+    }
+  }
+}
+
+/// Along a line through a grid: one place's and many places' evaluators, and what bounds a curve drawn by it.
+TEST(FieldLeaf, AlongALineEveryEvaluatorSaysTheSame) {
+  const Grids grids(23);
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> unit(0, 1);
+  for (std::size_t g = 0; g < grids.all.size(); ++g) {
+    const FieldReading& f = grids.all[g];
+    Builder b;
+    const E t = b.param(0);
+    std::vector<E> place;
+    for (U a = 0; a < f.field->axes(); ++a) place.push_back((0.3 + 0.2 * a) * t - (0.7 - 0.3 * a));
+    if (g % 2) place[0] = place[0] + 0.1 * sin(t);
+    place.push_back(b.constant(0.8));
+    const U out = (b.field(std::make_shared<const FieldReading>(f), 0, place) * 2.0 + t).id;
+    std::string error;
+    const auto program = Program::compile(b.graph, std::span(&out, 1), 1, error);
+    ASSERT_TRUE(program) << error;
+    line::Kernels rules = line::kernels();  // with the library's sine, as the program has it
+    rules.sine = nullptr, rules.sine_points = nullptr;
+    const line::Instead exact(rules);
+    auto line = LineProgram::make(*program, 0, {}, -2, 6);
+    ASSERT_TRUE(line);
+    std::vector<double> ts, got, knots;
+    for (int k = 0; k < 200; ++k) ts.push_back(-2 + 8 * unit(rng));
+    got.resize(ts.size()), knots.resize(2 * ts.size());
+    line->points(ts, got.data()), line->knots(ts, knots.data());
+    const auto value = [&](double x) {
+      double v;
+      program->evaluate(Point{.params = std::span(&x, 1)}, std::span(&v, 1));
+      return v;
+    };
+    for (std::size_t k = 0; k < ts.size(); ++k) {
+      Dual d;
+      program->evaluate(Point{.params = std::span(&ts[k], 1)}, std::span(&d, 1));
+      ASSERT_EQ(got[k], value(ts[k]));
+      ASSERT_EQ(knots[k], got[k]);
+      ASSERT_EQ(knots[ts.size() + k], d.d[0]);
+    }
+    const bool followed = f.field->flow() != kNone && f.field->moves(f.column), whole = f.field->kind(f.column) == Kind::Whole;
+    std::vector<double> at = line->corners_between(-2, 6);
+    if (g % 2 == 0) EXPECT_GE(at.size(), 9u) << g;
+    if (g % 2 || followed || whole) continue;
+    // From one border to the next it is a polynomial, and known as one: a cubic fits it to what `twist` says.
+    int smooth = 0;
+    for (std::size_t k = 0; k + 1 < at.size(); ++k) {
+      const double lo = at[k] + 0.01 * (at[k + 1] - at[k]), hi = at[k + 1] - 0.01 * (at[k + 1] - at[k]);
+      Jet jet;
+      line->jets(std::span(&lo, 1), std::span(&hi, 1), &jet);
+      if (hi - lo < 1e-3 || !std::isfinite(jet.bend)) continue;
+      ++smooth;
+      for (int i = 0; i <= 8; ++i) {
+        const double s = i / 8.0, x = lo + s * (hi - lo), chord = value(lo) + s * (value(hi) - value(lo));
+        ASSERT_LE(std::fabs(value(x) - chord), jet.bend / 4 + 1e-9) << g << " " << k;
+        ASSERT_TRUE(value(x) >= jet.e.v.lo && value(x) <= jet.e.v.hi);
+      }
+    }
+    EXPECT_GT(smooth, f.field->kind(f.column) == Kind::Light ? 0 : int(at.size()) / 3) << g;  // no jet where a colour's alpha may be 0
+  }
+}
+
+/// A formula of a scene reads the field at its own moment, or at another that it states; and so does a table's.
+TEST(FieldLeaf, AFormulaReadsTheMomentOfTheFieldOrItsOwn) {
+  Package s;
+  s.t().root = s.frames(60);
+  const U f = s.grid({axis(5, 0, 1)}, kFlicksPerSecond);
+  s.grid_column(f, "a", 1);
+  std::vector<double> v;
+  for (int t = 0; t < 3; ++t)
+    for (int x = 0; x < 5; ++x) v.push_back(10 * t + x);
+  s.grid_samples(f, 3, {column_data(v)});
+  s.base(f, P::SampleTime, expr({(0.5 * s.b.time()).id}));  // at half speed
+  auto r = std::make_unique<S::ColumnReadT>();
+  r->table = f, r->column = 0, r->component = 0;
+  s.pkg->composition->column_reads.push_back(std::move(r));
+  auto own = std::make_unique<S::ReadT>();
+  own->node = f, own->channel = S::ReadChannel::Property, own->property = P::SampleTime;
+  s.pkg->composition->reads.push_back(std::move(own));
+  const E now = s.b.read(0);
+  const auto field = [&](E x, E moment) { return s.b.field(nullptr, 0, std::array{x, moment}); };
+  const U node = s.path(0, unit_square());
+  s.base(node, P::Translation, expr({field(s.b.time() + 1, now).id, field(s.b.constant(2), s.b.constant(1.5)).id, s.b.constant(0).id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 6, 30, 45}) {
+    const double t = frame / 60.0;
+    const EvaluatedScene scene = e->evaluate(frame * s.frame);
+    EXPECT_NEAR(scene.nodes[node][P::Translation][0], 10 * 0.5 * t + t + 1, 1e-9) << frame;
+    EXPECT_NEAR(scene.nodes[node][P::Translation][1], 17, 1e-12) << frame;
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

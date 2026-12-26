@@ -61,13 +61,17 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
     const auto& y = std::get<gpu::ComputePipelineDesc>(b);
     return x->module->id == y.module->id && x->entry == y.entry;
   }
+  if (const auto* x = std::get_if<gpu::TilePipelineDesc>(&a)) {
+    const auto& y = std::get<gpu::TilePipelineDesc>(b);
+    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples;
+  }
   const auto& x = std::get<gpu::RenderPipelineDesc>(a);
   const auto& y = std::get<gpu::RenderPipelineDesc>(b);
   const auto target = [](const gpu::ColorTargetDesc& c) { return std::tie(c.format, c.blend, c.src, c.dst, c.writeMask); };
   return x.module->id == y.module->id && x.vertex == y.vertex && x.fragment == y.fragment &&
          std::equal(x.colors.begin(), x.colors.end(), y.colors.begin(), y.colors.end(),
                     [&](const auto& c, const auto& e) { return target(c) == target(e); }) &&
-         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples && x.depthBias == y.depthBias && x.depthSlope == y.depthSlope;
 }
 }  // namespace
 
@@ -89,7 +93,7 @@ std::vector<RepeatedPipeline> repeated_pipelines(const RegistrySnapshot& registr
     std::visit(
         [&](const auto& x) {
           using T = std::decay_t<decltype(x)>;
-          if constexpr (std::is_same_v<T, gpu::ComputePipelineDesc>)
+          if constexpr (!std::is_same_v<T, gpu::RenderPipelineDesc>)
             out.push_back({it->first, owner, x.module->id, x.entry});
           else
             out.push_back({it->first, owner, x.module->id, x.vertex + "/" + x.fragment});
@@ -237,8 +241,8 @@ Outcome execute(const Exec& ex, const Run& run) {
   if (!lowered.plan) return fail("not lowered: " + lowered.error);
   const Plan& plan = *lowered.plan;
 
-  LocalResolver resolver(dev, dev.derivedBudget());
-  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
+  LocalResolver fresh(dev, dev.derivedBudget());
+  fresh.policy = ex.policy, fresh.own_unit = ex.own_unit;
   Pick chooser(run.pick);
   CheckFrame frame_data{run.width, run.height};
   InstanceContext ctx;
@@ -249,7 +253,12 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.pipelines = ex.pipelines;
   ctx.device = &dev;  // each unit reserves the device's own need for its graph
   ctx.preset = &*pr;
-  ctx.resolver = &resolver;
+  ctx.resolver = ex.store ? ex.store : &fresh;
+  for (std::uint32_t q = 0; q < plan.products.size(); ++q)
+    if (plan.products[q].storage == Storage::Shared &&
+        std::ranges::find(run.only, plan.nodes[plan.products[q].node].shape.kind) != run.only.end())
+      ctx.only.push_back(q);
+  if (ctx.only.empty() && !run.only.empty()) return fail("the plan stores no product of the kinds it is to make alone");
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
@@ -367,7 +376,7 @@ Outcome execute(const Exec& ex, const Run& run) {
       out.segments = std::uint32_t(u.graph.segments.size());
       for (const gpu::PassDecl& p : u.graph.passes) out.no_address += (p.flags & gpu::kPassNoAddress) != 0;
       for (const Root& root : plan.roots) {
-        if (root.kind == RootKind::CacheWrite) continue;
+        if (root.kind == RootKind::CacheWrite || I.only) continue;
         const std::optional<std::uint32_t> q = root.kind == RootKind::Ids ? plan.nodes[root.node].ids : plan.nodes[root.node].main;
         if (!q) return fail("a root has no product");
         Want w{root.kind, plan.nodes[root.node].shape.kind, {}};

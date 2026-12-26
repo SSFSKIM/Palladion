@@ -17,9 +17,13 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
                             Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.fields import Axis, SampledField
+from palladion.core.finish import FrameFinish
+from palladion.core.footage import Footage
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.mobject.own_time import Word
 from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
 
@@ -125,8 +129,9 @@ def every_node_class() -> list[type]:
     # A subclass a test defines in its body outlives the test (`__subclasses__` still lists it,
     # through a weak reference, until the garbage collector reclaims it), so which classes are
     # alive depends on the test order: only the package's own classes count, not a private one
-    # or one defined in a test module.
-    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c)]
+    # or one defined in a test module, nor one of the second copy that pytest makes of a module
+    # under the name `python.palladion.…` (mobject/guards.py).
+    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c) and c.__module__.startswith("palladion.")]
 
 
 def _in_a_test(cls: type) -> bool:
@@ -135,7 +140,7 @@ def _in_a_test(cls: type) -> bool:
 
 
 def a_table() -> Table:
-    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t = Table(2, numbers=[4, 7], step=100, time=E.time() * 2)
     t.constant("size", [1.0, 2.0])
     t.sampled("place", 2, "place")
     t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
@@ -143,8 +148,17 @@ def a_table() -> Table:
     return t
 
 
+def a_field() -> SampledField:
+    f = SampledField(Axis(2, 0.0, 1.0), step=100, flow="flow")
+    f.sampled("flow", 1)
+    f.sample({"flow": [[0.0, 1.0], [2.0, 3.0]]}, count=2)
+    return f
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
+    from palladion.paint.node import LightPart
+
     s = Scene()
     makers = {
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
@@ -155,8 +169,8 @@ def one_of(cls: type) -> N.Node:
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
-        Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
-        Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
+        Tracker: lambda: Tracker(), LightPart: lambda: LightPart(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
+        Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
@@ -167,12 +181,14 @@ def one_of(cls: type) -> N.Node:
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
+        N.RestMesh: lambda: N.RestMesh([(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], [(np.eye(3), [(1, 0), (0, 1), (E.time(), 0)])]),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
         N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
-        Table: lambda: a_table(),
+        Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
+        Word: lambda: Word(Group(), "speed"),
         Copies: lambda: Copies(Table(1)),
-        ShaderValue: lambda: ShaderValue("tint", 0, 3),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"

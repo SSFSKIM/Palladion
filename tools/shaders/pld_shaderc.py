@@ -4,7 +4,7 @@
   pld_shaderc.py compile --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]...
                  [--slangc PATH] [--spirv-val PATH] [--spirv-cross PATH] [--depfile PATH]
   pld_shaderc.py header --out <file.h> --namespace <ns> <module name>...
-  pld_shaderc.py gpu --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]... [--no-contract] ...
+  pld_shaderc.py gpu --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]... [--no-contract | --as-written] ...
   pld_shaderc.py gpu-header --out <file.h> --namespace <ns> <module name>...
 
 The gpu mode (pld_gpu_shader_library, the GPU layer's modules: cpp/gpu, C12 N2) is described at `compile_gpu_module`;
@@ -50,6 +50,7 @@ cannot express to the emitted code (the S3 patch step):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -58,6 +59,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import shader_store  # noqa: E402
 
 
 class ShaderError(Exception):
@@ -70,6 +74,12 @@ OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CA
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
+OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
+OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
+OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
+OP_COMPOSITE_CONSTRUCT, OP_COMPOSITE_EXTRACT, OP_COMPOSITE_INSERT, OP_COPY_LOGICAL = 80, 81, 82, 400
+OP_SELECT, OP_PHI, OP_RETURN_VALUE = 169, 245, 254
+DEC_ARRAY_STRIDE, DEC_OFFSET, STORAGE_PUSH_CONSTANT = 6, 35, 9
 DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
 EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
 CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
@@ -826,9 +836,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
-        # slangc names its own output; the build tracks the generated source.
-        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
-        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+        write_depfile(depfile, gen, [(base / d).resolve() for d in make_prerequisites(dep.read_text())])
 
 
 # ----------------------------------------------------------------------------------------------- the GPU layer's mode
@@ -855,12 +863,24 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 #    size, a multiple of the alignment: the bytes a caller pushes. It goes into each entry's value as `pushBytes` (the
 #    one block the entry's code reads, by its SPIR-V interface; 0 when it reads none), which the layer checks at every
 #    dispatch and draw, and into <name>.push.json, from which the library's header gives each block's `size`,
-#    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert.
+#    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert;
+#  * each entry records the pointers of its pushed block that its code reads (spirv_read_pointers), without those marked
+#    `[MayBeNull]`, or `[MayBeNullIn]` for that entry (palladion/gpu/push.slang): the layer refuses a dispatch or draw that pushes one of them null.
 # Carried from the default mode: the `//! patch <entry> <kind>` directives that name an entry point, and `//! targets`.
 # A binding patch names a binding, and a module of this mode has none: refused.
 # New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
 # module depends on memory the GPU wrote (the hang rule: gpu.h, Mutation). Carried into the module value as
 # `mutationSafe`; a device made with a mutation on an Apple GPU refuses a module without it.
+# `//! metal <file>` appends a file written in the Metal Shading Language (beside the module, by its relative path) to
+# Slang's Metal text: what Slang cannot express, a tile kernel or a fragment that reads the sample it draws into. It calls
+# the module's `export`ed functions by the names Slang gives them (`<name>_0`). Each entry of it is declared by a line
+# `//! metal-entry <fragment|tile> <function> <block>`, <block> being the Slang pushed block the function takes (at that
+# block's Metal buffer index) or `-`, so a caller's push is checked as every entry's is. A tile entry's function is a
+# `kernel`. It takes no texture, sampler or other buffer (as every module: it reaches them through its block), and no
+# threadgroup memory, which would share the tile's with the attachments (DeviceFacts::tile counts none). The SPIR-V has
+# no such entry: ShaderEntry::metalOnly, by which a Vulkan device refuses a pipeline of it. Its pointers are those whose
+# fields the text of the functions it reaches names (metal_read_fields). Nothing else checks the two texts against each
+# other but Metal's compiler, when the pipeline is made.
 # NO_CONTRACT (--no-contract): contraction pinned off. In SPIR-V every result of the core floating-point arithmetic
 # opcodes in NO_CONTRACT_OPS (negate, add, subtract, multiply, divide, remainder, modulo, the vector and matrix products,
 # the dot product) is decorated NoContraction, which is what Slang's `precise` emits, applied to the whole module.
@@ -873,8 +893,14 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # NO_CONTRACT and one in an unmarked one, and on Metal one in both. In the Metal text, the first line is
 # `#pragma METAL fp contract(off)` (MSL 4.1 section 1.6.3: MTLMathModeSafe still fuses a*b+c within a statement, and
 # Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
+# The marks are set on what Slang's optimizer left, and it merges constants before that: 1 - (1 - x) is x by then, and
+# c - (x + d) is (c - d) - x. That rounds otherwise than the source says, though alike on every device.
+# AS_WRITTEN (--as-written): NO_CONTRACT, and the SPIR-V's optimizer keeps to every operation of the source too (Slang's
+# precise mode), for a kernel whose numbers have to be those of a C++ text of the same operations.
 
 MUTATION_SAFE_RE = re.compile(r"^//! mutation-safe\s*$", re.M)
+METAL_FILE_RE = re.compile(r"^//! metal (\S+)\s*$", re.M)
+METAL_ENTRY_RE = re.compile(r"^//! metal-entry (fragment|tile) (\w+) (\w+|-)\s*$", re.M)
 OP_FNEGATE, OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV, OP_FREM, OP_FMOD = 127, 129, 131, 133, 136, 140, 141
 OP_VECTOR_TIMES_SCALAR, OP_MATRIX_TIMES_SCALAR, OP_VECTOR_TIMES_MATRIX = 142, 143, 144
 OP_MATRIX_TIMES_VECTOR, OP_MATRIX_TIMES_MATRIX, OP_OUTER_PRODUCT, OP_DOT = 145, 146, 147, 148
@@ -1117,6 +1143,117 @@ def gpu_block_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> lis
     return out
 
 
+# palladion/gpu/push.slang's MayBeNullAttribute and MayBeNullInAttribute, as the reflection names them.
+MAY_BE_NULL, MAY_BE_NULL_IN = "MayBeNull", "MayBeNullIn"
+EVERY_ENTRY = frozenset({"*"})
+
+
+def gpu_block_pointers(t: dict, path: str = "", at: int = 0, may: frozenset = frozenset()) -> list[dict]:
+    """Every pointer a pushed block holds: its byte offset, its name from the block on (`steps[2].overlay`) and the entry
+    points for which it may be null: EVERY_ENTRY by `[MayBeNull]` on the field, or on the struct or array it lies in, and
+    those that `[MayBeNullIn("csA csB")]` there names. What a pointer points to is memory, and none of the block."""
+    kind = t.get("kind")
+    if kind == "pointer":
+        return [{"offset": at, "name": path, "may_be_null": may}]
+    if kind == "array":
+        stride = t.get("uniformStride", 0)
+        return [p for i in range(t.get("elementCount", 0))
+                for p in gpu_block_pointers(t["elementType"], f"{path}[{i}]", at + i * stride, may)]
+    if kind != "struct":
+        return []
+    out = []
+    for f in t.get("fields", []):
+        marks = f.get("userAttribs", [])
+        marked = may.union(EVERY_ENTRY if any(a.get("name") == MAY_BE_NULL for a in marks) else (),
+                           *(a["arguments"][0].split() for a in marks if a.get("name") == MAY_BE_NULL_IN))
+        out += gpu_block_pointers(f["type"], f"{path}.{f['name']}" if path else f["name"],
+                                  at + f.get("binding", {}).get("offset", 0), marked)
+    return out
+
+
+def spirv_read_pointers(words: list[int]) -> dict[str, set[int]]:
+    """Entry point name -> the byte offsets, in the pushed block it reads, of the pointers its code loads: in the functions
+    it reaches, by the access chains into the push-constant variable. Slang writes nothing else at -O2. Where something else
+    takes a struct of the block, or the place of one, every pointer inside counts as read, as does each element of an array
+    whose index only the run knows."""
+    types, constants, offsets, strides, variables, functions = {}, {}, {}, {}, {}, {}
+    parameters = code = None
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_MEMBER_DECORATE and ops[2] == DEC_OFFSET:
+            offsets[ops[0], ops[1]] = ops[3]
+        elif op == OP_DECORATE and ops[1] == DEC_ARRAY_STRIDE:
+            strides[ops[0]] = ops[2]
+        elif op == OP_CONSTANT:
+            constants[ops[1]] = ops[2]
+        elif op in (OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER):
+            types[ops[0]] = (op, ops[1:])
+        elif op == OP_FUNCTION:
+            functions[ops[1]] = parameters, code = [], []
+        elif op == OP_FUNCTION_PARAMETER:
+            parameters.append(ops[1])
+        elif op == OP_FUNCTION_END:
+            code = None
+        elif code is not None:
+            code.append((op, ops))
+        elif op == OP_VARIABLE and ops[2] == STORAGE_PUSH_CONSTANT:
+            variables[ops[1]] = types[ops[0]][1][1]
+
+    def parts(t: int, at: int) -> list[tuple]:
+        """The (type, offset) of each member or element, in order; none of a type that has none."""
+        op, ops = types.get(t, (None, ()))
+        if op == OP_TYPE_STRUCT:
+            return [(m, at + offsets.get((t, i), 0)) for i, m in enumerate(ops)]
+        if op == OP_TYPE_ARRAY:
+            return [(ops[0], at + i * strides.get(t, 0)) for i in range(constants[ops[1]])]
+        return []
+
+    def inside(t: int, at: int) -> set[int]:
+        if types.get(t, (None,))[0] == OP_TYPE_POINTER:
+            return {at}
+        return {x for part in parts(t, at) for x in inside(*part)}
+
+    def step(places: set, indices: list) -> set:
+        """Where the indices lead from each (type, offset); None: only the run knows it."""
+        for i in indices:
+            places = {p for place in places for p in (parts(*place) if i is None else parts(*place)[i:i + 1])}
+        return places
+
+    def visit(function: int, arguments: list, got: set) -> None:
+        names, body = functions[function]
+        # Id -> the (type, offset)s of the block that it is the value of, or points to: the same reads follow from either.
+        held = {v: {(t, 0)} for v, t in variables.items()} | {p: a for p, a in zip(names, arguments) if a}
+
+        def take(result: int, places: set) -> None:
+            for t, at in places:
+                if types.get(t, (None,))[0] == OP_TYPE_POINTER:
+                    got.add(at)
+                elif inside(t, at):
+                    held.setdefault(result, set()).add((t, at))
+
+        # Twice: the head of a loop may name, in an OpPhi, what the loop holds further down.
+        for op, ops in body + body:
+            if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and ops[2] in held:
+                held[ops[1]] = step(held[ops[2]], [constants.get(i) for i in ops[3:]])
+            elif op == OP_LOAD and ops[2] in held:
+                take(ops[1], held[ops[2]])
+            elif op == OP_COMPOSITE_EXTRACT and ops[2] in held:
+                take(ops[1], step(held[ops[2]], ops[3:]))
+            elif op in (OP_COPY_OBJECT, OP_COPY_LOGICAL) and ops[2] in held:
+                held[ops[1]] = held[ops[2]]
+            elif op == OP_FUNCTION_CALL:
+                visit(ops[2], [held.get(a) for a in ops[3:]], got)
+            else:
+                taken = {OP_STORE: ops[:2], OP_COPY_MEMORY: ops[:2], OP_COPY_MEMORY_SIZED: ops[:2], OP_RETURN_VALUE: ops[:1],
+                         OP_COMPOSITE_INSERT: ops[2:4], OP_COMPOSITE_CONSTRUCT: ops[2:], OP_SELECT: ops[2:], OP_PHI: ops[2:],
+                         OP_PTR_ACCESS_CHAIN: ops[2:3], OP_IN_BOUNDS_PTR_ACCESS_CHAIN: ops[2:3]}.get(op, ())
+                got.update(x for i in taken for place in held.get(i, ()) for x in inside(*place))
+
+    out = {}
+    for name, entry in spirv_interface(words).items():
+        visit(entry["id"], [], out.setdefault(name, set()))
+    return out
+
+
 def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
     """The Metal buffer indices entry function `entry` takes; anything but pushed blocks and stage inputs is refused."""
     sig = next((m for m in SLANG_ENTRY_RE.finditer(text) if m.group(1) == entry), None)
@@ -1140,12 +1277,15 @@ def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
 def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None,
                 sizes: list[int] | None = None, msl_refl: dict | None = None) -> list[dict]:
     """Entry points: name, stage, threads per group, (Metal) the pushed block it reads and every one it takes, and the
-    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "block" is the
+    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none). "pointers": those of
+    its block that its code reads and that may not be null, (offset, name) by offset. "block" is the
     block's place in declaration order and "push" its Metal buffer, which differ after a block that holds an
     acceleration structure's handle: Slang counts that handle as a buffer of its own."""
     interface = spirv_interface(words)
     names = spirv_names(words)
+    read = spirv_read_pointers(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
+    held = [{x["offset"]: x for x in gpu_block_pointers(p["type"]["elementType"])} for p in spv_refl.get("parameters", [])]
     buffers = {p["name"]: b["index"] for p in (msl_refl or {}).get("parameters", [])
                for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
     entries = []
@@ -1173,36 +1313,135 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
             mask = sum(1 << i for i in takes)
             if used and not mask & (1 << index):
                 raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
-        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
+        known = held[block] if used else {}
+        if stray := read[e["name"]] - known.keys():
+            raise ShaderError(f"{module}: {e['name']} reads pointers at bytes {sorted(stray)} of its pushed block, where the "
+                              f"reflection has none")
+        pointers = [(at, known[at]["name"]) for at in sorted(read[e["name"]]) 
+                    if not known[at]["may_be_null"] & {"*", e["name"]}]
+        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index, "pointers": pointers,
                         "block": block, "mask": mask, "bytes": (sizes[block] if used else 0) if sizes is not None else None})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
     return entries
 
 
-GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute"}
+def metal_functions(code: str) -> dict[str, str]:
+    """The functions that Metal text without comments defines, by name: their bodies, those of one name together."""
+    out, end = {}, 0
+    for m in re.finditer(r"\b(\w+)\s*\(", code):
+        if m.start() < end:
+            continue
+        head = re.compile(r"\)\s*(?:const\s*)?\{").match(code, m.end() + len(parameter_list(code, m.end() - 1)))
+        if head is None:
+            continue
+        depth, end = 1, head.end()
+        while depth:
+            end += 1
+            depth += {"{": 1, "}": -1}.get(code[end - 1], 0)
+        out[m.group(1)] = out.get(m.group(1), "") + code[head.end():end]
+    return out
+
+
+def metal_read_fields(module: str, functions: dict[str, str], code: str, entry: str, block: str) -> set[str] | None:
+    """The fields of its pushed block, of Slang's type `block`, that the code of a Metal entry names in the functions it
+    reaches, or None where it takes the block as a whole. Slang writes a field that is read, and no other."""
+    kind = rf"(?:\b{block}(?:_\d+)?\s+constant|\bconstant\s+{block}(?:_\d+)?)\s*[*&]\s*"
+    names = "|".join(sorted(set(re.findall(kind + r"(\w+)", code))))
+    reached, todo, fields = set(), [entry], set()
+    while todo:
+        name = todo.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        body = re.sub(kind + r"\w+", " ", functions[name])
+        todo += [x for x in set(re.findall(r"\w+", body)) if x in functions]
+        if re.search(rf"\*\s*(?:\w+\s*(?:->|\.)\s*)*(?:{names})\b(?!\s*(?:->|\.))", body):
+            return None
+        fields.update(re.sub(r"_\d+$", "", f) for f in re.findall(rf"\b(?:{names})\s*(?:->|\.)\s*(\w+)", body))
+    return fields
+
+
+def gpu_metal_entries(module: str, source: str, text: str, blocks: list[str], sizes: list[int],
+                      msl_refl: dict, slang_text: str) -> list[dict]:
+    """The entries declared by `//! metal-entry`, whose functions are in `text`, the hand-written file (gpu_entries'
+    form, with "metal_only"). `slang_text`: the Metal text of the functions that they call."""
+    buffers = {p["name"]: b["index"] for p in msl_refl.get("parameters", [])
+               for b in p.get("bindings", [p.get("binding", {})]) if b.get("kind") == "constantBuffer"}
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    if re.search(r"\bthreadgroup\b", code):
+        raise ShaderError(f"{module}: its Metal file names threadgroup memory, which shares the tile's with the "
+                          f"attachments and is counted nowhere")
+    functions = {m.group(1): m for m in CROSS_ENTRY_RE.finditer(code)}
+    whole = re.sub(r"//[^\n]*|/\*.*?\*/", " ", slang_text, flags=re.S) + code
+    bodies = metal_functions(whole)
+    types = {p["name"]: p["type"]["elementType"] for p in msl_refl.get("parameters", [])}
+    entries = []
+    for stage, name, block in METAL_ENTRY_RE.findall(source):
+        sig = functions.pop(name, None)
+        qualifier = "kernel" if stage == "tile" else "fragment"
+        if sig is None or not re.search(rf"\b{qualifier}\b", sig.group(0)):
+            raise ShaderError(f"{module}: its Metal file has no {qualifier} function {name!r}")
+        if block != "-" and block not in buffers:
+            raise ShaderError(f"{module}: Metal entry {name!r} takes {block!r}, which is no pushed block of the module")
+        params = parameter_list(code, sig.end() - 1)
+        for bad in ("texture(", "sampler("):
+            if f"[[{bad}" in params:
+                raise ShaderError(f"{module}: Metal entry {name!r} takes a {bad[:-1]} argument; a module of the GPU "
+                                  f"layer has no bindings")
+        takes = sorted(int(n) for n in re.findall(r"\[\[\s*buffer\((\d+)\)\s*\]\]", params))
+        want = [] if block == "-" else [buffers[block]]
+        if takes != want:
+            raise ShaderError(f"{module}: Metal entry {name!r} takes buffers {takes}, and its pushed block {block} is "
+                              f"at {want}")
+        at = 0 if block == "-" else blocks.index(block)
+        pointers = []
+        if want:
+            held = types[block]
+            read = metal_read_fields(module, bodies, whole, name, held["name"])
+            if stray := (read or set()) - {f["name"] for f in held.get("fields", [])}:
+                raise ShaderError(f"{module}: Metal entry {name!r} reads {sorted(stray)} of its pushed block, which has no such field")
+            pointers = [(p["offset"], p["name"]) for p in gpu_block_pointers(held)
+                        if (read is None or re.split(r"[.\[]", p["name"])[0] in read) and not p["may_be_null"] & {"*", name}]
+        entries.append({"name": name, "stage": stage, "threads": [1, 1, 1], "push": want[0] if want else 0, "block": at,
+                        "pointers": sorted(pointers),
+                        "mask": 1 << want[0] if want else 0, "bytes": sizes[at] if want else 0, "metal_only": True})
+    if functions:
+        raise ShaderError(f"{module}: its Metal file's function {sorted(functions)[0]!r} is declared by no "
+                          f"`//! metal-entry` line")
+    return entries
+
+
+def packed(pack: str, data: bytes) -> bytes:
+    """As packed_module.h's unpackedModule reads it."""
+    r = subprocess.run([pack], input=data, capture_output=True)
+    if r.returncode:
+        raise ShaderError(f"{pack}: exit {r.returncode}: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
+
+
+GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute", "tile": "Tile"}
 
 
 def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, version: str, no_contract: bool,
-                 mutation_safe: bool) -> str:
+                 mutation_safe: bool, pack: str) -> str:
     ns = namespace.replace(".", "::")
     out = [f"// Generated by tools/shaders/pld_shaderc.py (gpu) from {name}.slang (Slang {version}). Do not edit.",
-           '#include "palladion/gpu/gpu.h"', "", "#include <memory>", "", "namespace {", ""]
-    out.append(f"alignas(4) const uint8_t kSpirv[] = {{\n{cpp_bytes(spirv)}\n}};")
-    out.append(f"const char kMsl[] =\n{cpp_msl(msl)};")
+           '#include "palladion/gpu/packed_module.h"', "", "#include <memory>", "", "namespace {", ""]
+    for what, data in (("kSpirv", spirv), ("kMsl", msl.encode())):
+        out.append(f"const uint8_t {what}[] = {{  // {len(data)} bytes unpacked\n{cpp_bytes(packed(pack, data))}\n}};")
     out += ["}  // namespace", "", f"namespace {ns} {{",
             f"std::shared_ptr<const palladion::gpu::ShaderModule> {name}() {{",
             "    using namespace palladion::gpu;",
             "    static const std::shared_ptr<const ShaderModule> module = [] {",
-            "        auto m = std::make_shared<ShaderModule>();",
-            f'        m->id = "{ns}::{name}";',
-            "        m->spirv.assign(kSpirv, kSpirv + sizeof kSpirv);",
-            "        m->msl.assign(kMsl, sizeof kMsl - 1);",
+            f'        auto m = unpackedModule("{ns}::{name}", kSpirv, kMsl);',
             "        m->entries = {"]
     for e in entries:
         t = e["threads"]
         out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
-                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u}},')
+                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u, PushPointers{{'
+                   + ", ".join(f'{{{at}, "{field}"}}' for at, field in e["pointers"])
+                   + f'}}{", true" if e.get("metal_only") else ""}}},')
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
@@ -1247,8 +1486,9 @@ def emit_gpu_header(namespace: str, names: list[str], layouts: dict[str, dict] |
 
 
 def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
-                       depfile: str | None, no_contract: bool) -> None:
-    """The gpu mode: one module of the GPU layer to <out-dir>/<name>.gen.cpp (see the section's head)."""
+                       depfile: str | None, no_contract: bool, pack: str, as_written: bool = False) -> None:
+    """The gpu mode: one module of the GPU layer to <out-dir>/<name>.gen.cpp (see the section's head), its code packed by
+    the program `pack` (pack.cpp)."""
     name = src.stem
     if not re.match(r"^[a-z_][a-z0-9_]*$", name):
         raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
@@ -1267,7 +1507,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if binding_patches:
         raise ShaderError(f"{name}: patch names {sorted(binding_patches)[0]}, a binding; a module of the GPU layer has "
                           f"none (only patches that name an entry point apply)")
-    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
+    no_contract = no_contract or as_written
+    precise = ["-fp-mode", "precise"] if as_written else []
+    run(common + precise + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
     if "metal" in targets:
         # With no capability named, Slang 2026.23.1 takes RayDesc for a type Metal has, and defines none.
         named = ["-capability", "metal"] if asks_rays(spirv_words(spv.read_bytes())) else []
@@ -1288,14 +1530,29 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         words, _ = no_contraction(words)
     spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
-    msl_text = ""
+    msl_text = metal = ""
+    files = [src.parent / f for f in METAL_FILE_RE.findall(source)]
+    if files and "metal" not in targets:
+        raise ShaderError(f"{name}: a Metal file, in a module without a Metal target")
+    if METAL_ENTRY_RE.search(source) and not files:
+        raise ShaderError(f"{name}: a Metal entry, and no `//! metal <file>`")
     if "metal" in targets:
         msl_text = patch_ray_flags(patch_msl(msl.read_text(), name, entry_patches, {}, []), name)
+        for f in files:
+            if not f.is_file():
+                raise ShaderError(f"{name}: no Metal file {f.name}")
+            metal += f'\n#line 1 "{f.name}"\n' + f.read_text()
         if no_contract:
             msl_text = METAL_CONTRACT_OFF + msl_text
-        msl.write_text(msl_text)
+        msl.write_text(msl_text + metal)
     blocks = gpu_block_layouts(name, spv_refl, msl_refl)
     entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks], msl_refl)
+    if metal:
+        entries += gpu_metal_entries(name, source, metal, [b["name"] for b in blocks], [b["size"] for b in blocks], msl_refl,
+                                     msl_text)
+        if len({e["name"] for e in entries}) != len(entries):
+            raise ShaderError(f"{name}: two entries of one name")
+        msl_text += metal
     for b in blocks:
         b["entries"] = [e["name"] for e in entries if e["bytes"] and e["block"] == blocks.index(b)]
     layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"
@@ -1304,12 +1561,11 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         push.write_text(layout)
     gen = out_dir / f"{name}.gen.cpp"
     text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, version, no_contract,
-                        bool(MUTATION_SAFE_RE.search(source)))
+                        bool(MUTATION_SAFE_RE.search(source)), pack)
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
-        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
-        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+        write_depfile(depfile, gen, [(base / d).resolve() for d in make_prerequisites(dep.read_text())] + files)
 
 
 def make_prerequisites(text: str) -> list[str]:
@@ -1327,6 +1583,34 @@ def make_prerequisites(text: str) -> list[str]:
 def make_escape(path: str) -> str:
     """A path as one word of a Makefile rule."""
     return path.replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+
+
+def write_depfile(depfile: str, gen: Path, files: list) -> None:
+    # slangc names its own output; the build tracks the generated source.
+    Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(str(f)) for f in files) + "\n")
+
+
+OUTPUTS = (".gen.cpp", ".push.json", ".spv", ".metal", ".json", ".metal.json")
+
+
+def stored(a: argparse.Namespace, tools: list[str], command: list, compile_it) -> None:
+    """compile_it(), or what an earlier compile of the same content on this machine wrote (shader_store.py)."""
+    where, out, store = shader_store.store_dir(), a.out_dir.resolve(), None
+    gen = out / f"{a.src.stem}.gen.cpp"
+    if where and a.depfile:  # the build's own calls: the dependency file says what a compile read
+        with contextlib.suppress(OSError, ValueError):  # a file outside the checkout, a tool that is not there
+            store = shader_store.Store(where, ROOT, a.src, a.includes, tools,
+                                       [Path(__file__), Path(shader_store.__file__), Path(__file__).with_name("pack.cpp")], command)
+    if store:
+        out.mkdir(parents=True, exist_ok=True)
+        files = store.fetch(out)
+        if files is not None:
+            write_depfile(a.depfile, gen, files)
+            return
+    compile_it()
+    if store:
+        store.keep([Path(f) for f in make_prerequisites(Path(a.depfile).read_text())],
+                   [o for x in OUTPUTS if (o := out / f"{a.src.stem}{x}").exists()])
 
 
 def main(argv: list[str]) -> int:
@@ -1354,6 +1638,8 @@ def main(argv: list[str]) -> int:
     g.add_argument("--spirv-val", default=os.environ.get("SPIRV_VAL", "spirv-val"))
     g.add_argument("--depfile")
     g.add_argument("--no-contract", action="store_true")
+    g.add_argument("--pack", required=True, help="the build's pld-pack (pack.cpp)")
+    g.add_argument("--as-written", action="store_true")
     gh = sub.add_parser("gpu-header")
     gh.add_argument("--out", required=True, type=Path)
     gh.add_argument("--namespace", required=True)
@@ -1362,8 +1648,9 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "gpu":
-            compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
-                               a.no_contract)
+            stored(a, [a.slangc, a.spirv_val], ["gpu", a.namespace, a.no_contract, a.as_written],
+                   lambda: compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val,
+                                              a.depfile, a.no_contract, a.pack, a.as_written))
         elif a.cmd == "gpu-header":
             layouts = {n: json.loads((a.layouts / f"{n}.push.json").read_text()) for n in a.names} if a.layouts else None
             text = emit_gpu_header(a.namespace, a.names, layouts)
@@ -1371,7 +1658,9 @@ def main(argv: list[str]) -> int:
                 a.out.parent.mkdir(parents=True, exist_ok=True)
                 a.out.write_text(text)
         elif a.cmd == "compile":
-            compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile, a.spirv_cross)
+            stored(a, [a.slangc, a.spirv_val, a.spirv_cross], ["compile", a.namespace],
+                   lambda: compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
+                                          a.spirv_cross))
         else:
             text = emit_header(a.namespace, a.names)
             if not a.out.exists() or a.out.read_text() != text:

@@ -112,7 +112,7 @@ def gpu(tmp_path: Path, name: str, text: str) -> tuple[bytes, str]:
     (tmp_path / "brick.slang").write_text(BRICK)
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
-    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
+    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(tmp_path)], SLANGC, SPIRV_VAL, None, True, "cat")
     return (tmp_path / "out" / f"{name}.spv").read_bytes(), (tmp_path / "out" / f"{name}.metal").read_text()
 
 
@@ -254,10 +254,11 @@ export __extern_cpp void roundTrip(float* in, float* out, uint* words) {
     const float3 n = float3(in[8], in[9], in[10]);
     Material m = metalRough(base, in[3], in[4]).emitting(light).occluded(in[12]);
     if (in[13] != 0.0) m = m.withNormal(n, in[11]);
+    if (in[14] < 1.0) m = m.withOpacity(in[14]);
     const uint4 w = m.packed(1.0);
     const MaterialRecord r = unpackMaterial(w, float3(0.0, 0.0, 1.0));
     const float o[14] = { r.base.x, r.base.y, r.base.z, r.metal, r.roughness, r.emitted.x, r.emitted.y, r.emitted.z,
-                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, 0.0 };
+                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, r.opacity };
     for (uint i = 0u; i < 14u; ++i) out[i] = o[i];
     for (uint i = 0u; i < 4u; ++i) words[i] = w[i];
 }
@@ -278,20 +279,22 @@ def test_a_packed_material_reads_back(tmp_path):
     call = on_the_cpu(tmp_path, ROUND_TRIP, "roundTrip")
 
     def through(values: list[float]) -> tuple[list[float], list[int]]:
-        i, o, w = (ctypes.c_float * 14)(*values), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
+        i, o, w = (ctypes.c_float * 15)(*values, *[1.0] * (15 - len(values))), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
         call(i, o, w)
         return list(o), list(w)
 
     rnd = random.Random(6)
     worst = 0.0
     for case in range(4000):
+        cover = rnd.choice([0.0, 0.5, rnd.random()]) if case % 3 == 0 else 1.0
         base = [rnd.random() for _ in range(3)]
         light = [rnd.random() * 10 ** rnd.uniform(-4, 4) for _ in range(3)]
         n = [rnd.gauss(0, 1) for _ in range(3)]
         size = math.sqrt(sum(x * x for x in n))
         bends = float(case % 4 != 0)
         spread = rnd.random() ** 4
-        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends])
+        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends, cover])
+        assert abs(o[13] - cover) <= (0.501 / 127 if bends else 0.501 / 65535) if cover < 1 else o[13] == 1.0
         for a, b in zip(base, o):
             assert abs(math.sqrt(a) - math.sqrt(b)) <= 0.501 / 1023
         top = max(light)
@@ -300,7 +303,7 @@ def test_a_packed_material_reads_back(tmp_path):
         if bends:
             dot = min(1.0, sum(a / size * b for a, b in zip(n, o[8:11])))
             cross = math.dist([a / size for a in n], o[8:11])
-            worst = max(worst, cross)
+            worst = max(worst, cross if cover == 1.0 else cross / 4)  # 12 bits a side beside an opacity
             assert dot > 0
             assert abs(math.sqrt(spread) - math.sqrt(o[11])) <= 0.501 / 255
         else:
@@ -313,8 +316,9 @@ def test_a_packed_material_reads_back(tmp_path):
     for axis in range(3):
         for sign in (-1.0, 1.0):
             n = [sign * float(k == axis) for k in range(3)]
-            o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1])
-            assert o[8:11] == n
+            for cover in (1.0, 0.25):
+                o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1, cover])
+                assert o[8:11] == n
     # No direction, or none that is a number: the point's own normal.
     for n in ([0.0] * 3, [math.nan, 0.0, 1.0], [math.inf, 0.0, 0.0]):
         o, w = through([0.5] * 5 + [0] * 3 + n + [0.5, 1, 1])
@@ -431,3 +435,46 @@ def test_a_frame_point_is_in_the_same_place_at_every_size(tmp_path):
     # Four pixels of the master lie round the preview's one.
     four = [at(x, y, 3840, 2160) for x in (1000, 1001) for y in (400, 401)]
     assert [sum(p[k] for p in four) / 4 for k in (0, 1)] == pytest.approx(at(500, 200, 1920, 1080)[:2], abs=1e-6)
+
+
+SHOWN = """
+import palladion.shader;
+export __extern_cpp void stepped(float* in, float* out) {
+    const Amount a = 0.25 + 0.5 * Amount(in[0], float2(in[1], in[2])) - (1.0 - Amount(0.75));
+    out[0] = a.value; out[1] = a.change; out[2] = step(a, in[3], in[4]);
+}
+export __extern_cpp void alone(float* in, float* out) {
+    const MaterialRecord r = unpackMaterial(Material::lightOnly(float3(in[0], in[1], in[2])).packed(0.5), float3(0.0, 0.0, 1.0));
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
+}
+export __extern_cpp void answered(float* in, float* out) {
+    const float3 c = float3(in[0], in[1], in[2]);
+    const Answer a = in[3] > 0.0 ? asLight(c) : shown(c);
+    const MaterialRecord r = unpackMaterial(a.packed(0.5), float3(0.0, 0.0, 1.0));
+    out[0] = r.emitted.x; out[1] = r.emitted.y; out[2] = r.emitted.z; out[3] = float(r.alone); out[4] = float(r.shown);
+}
+"""
+
+
+def test_a_step_is_as_soft_as_its_amount_changes(tmp_path):
+    call = on_the_cpu(tmp_path, SHOWN, "stepped")
+
+    def at(*v: float) -> list[float]:
+        out = (ctypes.c_float * 3)()
+        call((ctypes.c_float * 5)(*v), out)
+        return [round(x, 5) for x in out]
+
+    assert at(0.8001, 0.0, 0.0, 0.4, 0.0)[1:] == [0.0, 1.0] and at(0.79, 0.0, 0.0, 0.4, 0.0)[2] == 0.0
+    assert at(0.8, 0.0, 0.0, 0.4, 0.1) == [0.4, 0.0, 0.5]
+    assert at(0.9, 0.3, 0.4, 0.4, 0.1)[1:] == [0.25, 0.784]  # 0.05 over the edge of one that changes by 0.25 a pixel
+
+
+def test_an_answer_keeps_its_parts(tmp_path):
+    out = (ctypes.c_float * 5)()
+    on_the_cpu(tmp_path, SHOWN, "alone")((ctypes.c_float * 3)(200.0, 0.003, 0.0), out)
+    assert list(out) == [100.0, ctypes.c_float(0.0015).value, 0.0, 1.0, 0.0]
+    answered = on_the_cpu(tmp_path, SHOWN, "answered")
+    answered((ctypes.c_float * 4)(200.0, 0.003, 0.0, 1.0), out)
+    assert list(out) == [100.0, ctypes.c_float(0.0015).value, 0.0, 1.0, 0.0]  # light has the exposure on it
+    answered((ctypes.c_float * 4)(1.5, 0.25, 0.0, 0.0), out)
+    assert list(out) == [1.5, 0.25, 0.0, 1.0, 1.0]  # a shown colour hasn't

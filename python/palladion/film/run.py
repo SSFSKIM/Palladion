@@ -37,6 +37,7 @@ from palladion.client import DaemonError, JobFailed, default_daemon
 from palladion.client.verify import VerifyError
 from palladion.copies import Builder, Run
 from palladion.core import invocation
+from palladion.core.finish import say_film
 from palladion.core.timing import FLICKS_PER_SECOND, frame_flicks, to_flicks
 from palladion.film import Dissolve, Film, Music, Passage, Shot, ShotPoint
 from palladion.runner import EXIT_DAEMON, EXIT_ERROR, EXIT_OK, EXIT_UNBOUND, EXIT_USAGE, Runner
@@ -51,7 +52,7 @@ INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is r
 
 def _environment(film: Film) -> dict[str, str]:
     """Of a scene's own process."""
-    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or ""}
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_FINISH: film.finish}
 
 
 def _say(text: str) -> None:
@@ -96,6 +97,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     core = getattr(scene, "core", scene)
     if core.look is None:
         core.look = film.look
+    say_film(core, film.finish)
     return scene
 
 
@@ -129,6 +131,7 @@ class Built:
     job: dict  # the build's, of its report
     blobs: str | None  # the store the build read
     rehearsed: bool = False  # whether silence stands in for some of its speech
+    still: bool = False  # whether its script plays and waits for nothing, so that it lasts 0 s
 
 
 def _built(out: Path) -> Built | None:
@@ -151,7 +154,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 job.get("blob_root"), "rehearsal" in report)
+                 job.get("blob_root"), "rehearsal" in report, report.get("still", False))
 
 
 def frame_of(seconds, rate: Fraction) -> int:
@@ -263,7 +266,9 @@ def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
         first = 0 if shot.picture_from is None else frame_of(shot.picture_from, b.rate)
         end = b.frames if shot.until is None else frame_of(shot.until, b.rate)
         shown.append((first, end))
-        if end > b.frames:
+        if b.still:
+            refuse(place, shot, "its script plays and waits for nothing, so it lasts 0 s: end it with `scene.wait(1)`")
+        elif end > b.frames:
             refuse(place, shot, f"until={shot.until}: the scene ends at {length}")
         elif first >= b.frames:
             refuse(place, shot, f"picture_from={shot.picture_from}: the scene ends at {length}")
@@ -388,6 +393,8 @@ def _refused(flags: argparse.Namespace) -> str | None:
         return "a film can't be a shot of a film: list its scenes in the film that holds it"
     if flags.strip:
         return "--strip shows frames of one scene: say which, --scene NAME --strip A-B"
+    if flags.measure_exposure is not None:
+        return "--measure-exposure measures a frame of one scene: say which, --scene NAME --at SECONDS --measure-exposure"
     return None
 
 
@@ -614,7 +621,7 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
-                          "film_look": film.look or "",
+                          "film_look": film.look or "", "film_finish": film.finish,
                           "shots": []})
     ahead = None
     try:

@@ -17,8 +17,8 @@
 // unit alpha on the exported paint. Neither colour nor opacity is snapped to a code.
 //
 // Refused (std::invalid_argument naming the field): a frame with Tier-1 content (draws or
-// cards: the composite over a 3D backdrop is not 2D), more than one overlay step (PDL has no
-// shutter), a paint other than solid, a blend mode other than Normal, a background channel that is not exactly the float32
+// cards: the composite over a 3D backdrop is not 2D), a frame with a finish (what it does, and what
+// is fixed over it, PDL has not), more than one overlay step (PDL has no shutter), a paint other than solid, a blend mode other than Normal, a background channel that is not exactly the float32
 // of an 8-bit code over 255, a channel outside [0, 1], a path resource the
 // lookup lacks, a path that does not begin with a move or whose verbs and points disagree, and
 // a point of a fill or of a stroke's outline more than 2^24 pixels from the origin (pld-exact

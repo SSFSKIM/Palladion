@@ -1,21 +1,14 @@
 #include "palladion/media/conform.h"
 
+#include "palladion/ir/footage.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace palladion::media {
 
 int64_t sourceFrame(const ClipTiming& c, int64_t k) {
-    // n / master x rate to the nearest, ties to the earlier: a slot of hours at any rate of 32-bit terms fits 128 bits.
-    const auto shown = [&](int64_t n) {
-        using Wide = __int128;
-        const Wide a = Wide(n) * c.master.den * c.rate.num, d = Wide(c.master.num) * c.rate.den;
-        return int64_t((2 * a + d - 1) / (2 * d));
-    };
-    const int64_t last = c.frames - 1;
-    if (c.pinned && c.slot > 1 && (shown(c.slot - 1) != last || shown(c.slot) != c.frames))
-        return (2 * k * last + (c.slot - 1)) / (2 * (c.slot - 1));
-    return std::min(shown(k), last);
+    return ir::source_frame({c.frames, c.rate.num, c.rate.den, c.slot, c.master.num, c.master.den, c.pinned}, k);
 }
 
 namespace {
@@ -154,6 +147,86 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
         }
     }
     return out;
+}
+
+namespace {
+
+// A plane's row as floats from its samples: `step` of them apart from the `from`th.
+void widen(const uint8_t* row, int bits, size_t from, size_t step, size_t n, float* out) {
+    if (bits == 10)
+        for (size_t i = 0; i < n; ++i) {
+            const uint8_t* s = row + 2 * (from + step * i);
+            out[i] = float((s[0] | s[1] << 8) >> 6);
+        }
+    else
+        for (size_t i = 0; i < n; ++i) out[i] = float(row[from + step * i]);
+}
+
+}  // namespace
+
+void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, uint8_t* out) {
+    const size_t w = p.width, cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
+    if (c.primaries != 1 && c.primaries != 2) {  // through linear light: the definition itself
+        const std::vector<float> rgb = toRgb(p, c, match);
+        for (size_t i = 0; i < w * p.height; ++i) {
+            for (size_t k = 0; k < 3; ++k) out[4 * i + k] = uint8_t(rgb[3 * i + k] * 255.0f + 0.5f);
+            out[4 * i + 3] = 255;
+        }
+        return;
+    }
+    const Weights kw = weightsOf(c.matrix).value_or(Weights{0.2126, 0.0722});
+    const float scale = p.bits == 10 ? 4 : 1, most = p.bits == 10 ? 1023 : 255;
+    const float black = c.fullRange ? 0 : 16 * scale, luma = 1 / (c.fullRange ? most : 219 * scale),
+                chroma = 1 / (c.fullRange ? most : 224 * scale), middle = 128 * scale;
+    const float r = float(2 * (1 - kw.kr)), b = float(2 * (1 - kw.kb)), kg = float(1 - kw.kr - kw.kb),
+                gr = float(kw.kr) * r / kg, gb = float(kw.kb) * b / kg;
+    // Each chroma row spread to the luma samples once, and mixed for the rows between two.
+    std::vector<float> narrow(cw), y(w), cb(w), cr(w);
+    struct Row {
+        size_t at = SIZE_MAX;
+        std::vector<float> cb, cr;
+    };
+    Row rows[2]{{SIZE_MAX, std::vector<float>(w), std::vector<float>(w)}, {SIZE_MAX, std::vector<float>(w), std::vector<float>(w)}};
+    const auto row = [&](size_t at) -> const Row& {
+        Row& to = rows[at & 1];
+        if (to.at == at) return to;
+        to.at = at;
+        for (size_t k = 0; k < 2; ++k) {
+            widen(p.chroma + at * p.chromaPitch, p.bits, k, 2, cw, narrow.data());
+            float* wide = (k ? to.cr : to.cb).data();
+            const auto mean = [&](size_t i, float share) {
+                const size_t next = std::min(i + 1, cw - 1);
+                return narrow[i] + (narrow[next] - narrow[i]) * share;
+            };
+            if (c.chromaLocation == 1) {
+                wide[0] = narrow[0];
+                for (size_t x = 1; x < w; ++x) wide[x] = mean((x - 1) / 2, x & 1 ? 0.25f : 0.75f);
+            } else {
+                for (size_t x = 0; x < w; ++x) wide[x] = mean(x / 2, x & 1 ? 0.5f : 0.0f);
+            }
+        }
+        return to;
+    };
+    for (size_t at = 0; at < p.height; ++at) {
+        const double place = std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
+        const size_t above = size_t(place);
+        const float share = float(place - double(above));
+        const Row &one = row(above), &two = share > 0 ? row(std::min(above + 1, ch - 1)) : one;
+        for (size_t x = 0; x < w; ++x) cb[x] = (one.cb[x] + (two.cb[x] - one.cb[x]) * share - middle) * chroma;
+        for (size_t x = 0; x < w; ++x) cr[x] = (one.cr[x] + (two.cr[x] - one.cr[x]) * share - middle) * chroma;
+        widen(p.luma + at * p.lumaPitch, p.bits, 0, 1, w, y.data());
+        uint8_t* to = out + at * w * 4;
+        const float* m = match.data();
+        const auto held = [](float v) { return std::min(std::max(v, 0.0f), 1.0f); };
+        for (size_t x = 0; x < w; ++x) {
+            const float l = (y[x] - black) * luma;
+            const float R = held(l + r * cr[x]), G = held(l - gr * cr[x] - gb * cb[x]), B = held(l + b * cb[x]);
+            to[4 * x] = uint8_t(int32_t(held(m[0] * R + m[1] * G + m[2] * B + m[3]) * 255.0f + 0.5f));
+            to[4 * x + 1] = uint8_t(int32_t(held(m[4] * R + m[5] * G + m[6] * B + m[7]) * 255.0f + 0.5f));
+            to[4 * x + 2] = uint8_t(int32_t(held(m[8] * R + m[9] * G + m[10] * B + m[11]) * 255.0f + 0.5f));
+            to[4 * x + 3] = 255;
+        }
+    }
 }
 
 ColourMatch fitColourMatch(std::span<const float> got, std::span<const float> wanted) {

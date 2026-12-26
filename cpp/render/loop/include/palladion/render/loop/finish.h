@@ -1,0 +1,148 @@
+// The finish (C4's M3; docs/doperpowers/specs/2026-12-23-c4-one-camera-design.md, "The finish"): the engine's own effects over
+// a whole frame. In this order: bloom and halation, the grade, an author's effects, the bend of light above white towards the
+// screen's peak, grain, what is fixed to the frame, the output's codes. Light is not clamped before the bend.
+//
+// It reads the composed light: display-linear, sRGB's primaries, white at 1, without what is fixed to the frame, and multiplies it
+// by the exposure first. What is said of light below is of that light. (The look of 3D has seen its light by the exposure, and
+// divided what it made of it again: graph::look_param.)
+// Bloom and halation read a small picture beside it, one record for each 4x4 pixels (shaders/common/palladion/
+// glow_source.slang), which the frame's last drawing step writes, or engine.finish.source makes of the light.
+//
+//   engine.finish.source  that small picture, of a frame whose drawing step has none
+//   engine.finish         the finish, or the half of it before or after an author's effects
+//
+// The spread. A width is a Gaussian's, in the frame's height, so a small preview glows like the film. A light smaller than a
+// pixel, moved by any part of one, moves its glow with it. The light that is spread is missing where it came from, as in a
+// lens: of the picture's own light, what is above the level. Past the frame's edge there is no light, and what would have come
+// from there is taken as bright as the widest spread is near it.
+//
+// The bend is a part of the output's conversion, and a picture that can hold light above white has it whether or not a finish is
+// asked for (FinishFrame::above_white). One that can't, and asks for none, has none of these nodes: its bytes and its time are
+// what they were. A picture with one is finished where the output codes it: a fused form for each output kind, whose bytes are
+// those of the finish stored and then coded.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include "palladion/graph/graph.h"
+#include "palladion/graph/registry.h"
+#include "palladion/ir/output_transform.h"
+
+namespace palladion::render::loop {
+
+/// What is asked of a frame's finish. Every number may move during a shot, from any value to any other without a jump.
+struct Finish {
+  float exposure = 1;        // what all light is multiplied by, over 0
+  float bloom = 0;           // how much of the light a lens scatters, 0 to 1
+  float bloom_from = 0;      // 0: of all light, which veils the darks, as a lens does; above: of what is brighter than this alone
+  float halation = 0;        // how much of the light above white comes back red through the film
+  float contrast = 1;        // about `pivot`, which keeps its place: in light, not in codes
+  float pivot = 0.18f;       // near 1 keeps white paper white and deepens every colour below it
+  float saturation = 1;
+  std::array<float, 3> shadows{};  // added to the dark part, encoded
+  std::array<float, 3> lights{};   // added to the light part, encoded
+  float grain = 0;           // the film's, in encoded values
+
+  bool spreads() const { return bloom > 0 || halation > 0; }
+  bool grades() const { return contrast != 1 || saturation != 1 || shadows != std::array<float, 3>{} || lights != std::array<float, 3>{}; }
+  /// Whether it changes nothing.
+  bool none() const { return exposure == 1 && !spreads() && !grades() && !(grain > 0); }
+  bool operator==(const Finish&) const = default;
+};
+
+/// What else a frame's finish depends on.
+struct FinishFrame {
+  std::uint64_t grain_seed = 0;  // of the frame's own time (finish_seed)
+  ir::OutputTransform output = ir::OutputTransform::Srgb;
+  bool above_white = false;      // whether the picture itself can hold light above white: layers in the world, lights, glows
+  std::uint32_t bits = 8;        // of the output's samples: what is too fine for them is spread among neighbours, or it shows as bands
+};
+/// The grain of a frame at `time` (Flicks) of a film whose author chose `seed`.
+std::uint64_t finish_seed(std::int64_t time, std::uint64_t seed = 0);
+
+inline constexpr char kFinishSource[] = "engine.finish.source", kFinish[] = "engine.finish";
+/// The composed light and its small picture in one product, for a drawing step that writes both: RGBA16Float, then
+/// glow_source.slang's records, ceil(width / 4) a row, glow_source_bytes in all.
+inline constexpr char kFinishLight[] = "finish.light.v1";
+/// The small picture alone.
+inline constexpr char kGlowSource[] = "finish.glow-source.v1";
+std::uint64_t glow_source_bytes(std::uint32_t width, std::uint32_t height);
+
+/// The kinds, the forms, their implementations and, after register_output_kinds, the fused forms with each output kind. For a
+/// package that has a finish: its pipelines are not warmed for others. `fit`, for a registry whose output kinds are not the
+/// production ones: what it needs changed of a fused form, or false to leave it out.
+void register_finish(graph::Registry& r, const std::function<bool(graph::FusedForm&)>& fit = {});
+
+/// A picture's finish added to a frame's graph: the node that holds it, `light`'s own where there is nothing to do.
+/// `source`: the node of the small picture, where it is a product of its own; none where `light` holds it (kFinishLight) or
+/// nothing is spread. `fixed`: an overlay (engine.overlay2d) of what is fixed to the frame. `effects` adds an author's, over the
+/// picture it is given. The outputs then read what this returns.
+graph::NodeRef add_finish(graph::GraphBuilder& b, graph::NodeRef light, std::optional<graph::NodeRef> source, std::optional<graph::NodeRef> fixed,
+                          const Finish& finish, const FinishFrame& frame,
+                          const std::function<graph::NodeRef(graph::NodeRef)>& effects = {});
+/// The small picture of `light`, for `finish`'s level and exposure.
+graph::NodeRef add_finish_source(graph::GraphBuilder& b, graph::NodeRef light, const Finish& finish);
+
+// ---- The spread's design ----
+
+/// Bloom's widths at 1080 lines (the standard deviation, px) and what each has of the light; halation's.
+struct SpreadWidth {
+  double width, share;
+};
+inline constexpr std::array<SpreadWidth, 3> kBloomWidths{{{5, 0.40}, {22, 0.33}, {95, 0.27}}};
+inline constexpr std::array<SpreadWidth, 2> kHalationWidths{{{7, 0.7}, {20, 0.3}}};
+
+namespace abi {
+inline constexpr std::uint32_t kSpreadReach = 12, kGlowPad = 2, kGrainTile = 256;
+/// finish_spread.slang's Kernel and Spread.
+struct SpreadKernel {
+  std::uint32_t reach, pad;
+  float at[kSpreadReach + 1][2];
+};
+struct alignas(8) SpreadBlock {
+  std::uint32_t extent[2], cells[2];
+  std::int32_t grid[3][2];
+  std::uint32_t cell;
+  float bloom, halation;
+  std::uint32_t pad;
+  float across[5][2];
+  SpreadKernel narrow, middle, wide;
+};
+static_assert(sizeof(SpreadKernel) == 112 && sizeof(SpreadBlock) == 432);
+/// finish_picture.slang's Finish.
+struct alignas(16) FinishRow {
+  std::uint64_t picture, glow, smooth, grain, overlay, overlay_tiles;
+  float glow_texel[2];
+  std::uint32_t glow_shift;
+  std::uint32_t flags;
+  float bloom, level, contrast, pivot, saturation, grain_amount, dither, peak;
+  float shadows[4], lights[4];  // the exposure after the shadows
+  std::uint32_t width, seed;
+  std::uint64_t glow_read_at;  // of glow_read, which the shader's struct ends before
+  float to_output[3][4], from_output[3][4];
+  float glow_read[16][4];
+};
+static_assert(sizeof(FinishRow) == 496);
+}  // namespace abi
+
+/// The spread of a picture of this extent.
+abi::SpreadBlock design_spread(std::uint32_t width, std::uint32_t height, float bloom, float halation);
+/// What the four cells about a place count for in it, the place `t` past the second of them. A cubic spline's weights shake a
+/// little as a light moves over the cells: they keep its light, its place and its width the same wherever the place lies, but
+/// not the next even moment. These do, but for t^4: the four that also have the variance 5/12, a twelfth more than the spline's.
+inline constexpr double kGlowReadVariance = 5.0 / 12;
+std::array<double, 4> glow_read(double t);
+/// How the pixels of a cell of `px` px (2, 4, 8 or 16) read the glow's grid along an axis, in two of the sampler's reads: where each lies, in cells from the first of the pixel's own cell, and what the second counts for. A sampler places a
+/// read in 256ths of a cell, which alone would shake the glow of a light that moves: so both lie on one, and are chosen with their
+/// weight so that together they have the place exactly and read a glow as nearly as glow_read does as can be.
+const std::array<std::array<float, 4>, 16>& design_glow_read(std::uint32_t px);
+/// The gain that makes the grain as strong at every size of the picture, and the cells of its noise in a pixel.
+struct GrainScale {
+  float cells, gain;
+};
+GrainScale design_grain(std::uint32_t height);
+
+}  // namespace palladion::render::loop

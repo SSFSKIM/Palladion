@@ -54,6 +54,12 @@ bool FusedForm::runs_on(gpu::DeviceClass c) const {
   return std::find(classes.begin(), classes.end(), c) != classes.end();
 }
 
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc) {
+  if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&desc)) return device.computePipeline(*c);
+  if (const auto* r = std::get_if<gpu::RenderPipelineDesc>(&desc)) return device.renderPipeline(*r);
+  return device.tilePipeline(std::get<gpu::TilePipelineDesc>(desc));
+}
+
 std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
   std::string s;
   switch (r.space) {

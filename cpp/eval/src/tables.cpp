@@ -8,8 +8,10 @@
 #include <limits>
 #include <set>
 #include <string_view>
+#include <type_traits>
 
 #include "palladion/eval/copies.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -19,6 +21,7 @@ namespace S = palladion::schema;
 namespace {
 
 constexpr int kMostDeep = 64;  // formulas of columns one behind the other: each is worked out inside the one that reads it
+constexpr std::uint32_t kMostPlaces = 1u << 30;
 constexpr std::uint32_t kMostRows = 1u << 24;  // a row and a number are exact in 32 bits of floating point
 
 template <class T>
@@ -51,8 +54,10 @@ std::string named(const S::Composition& comp, std::uint32_t node) {
   const std::string type = n.type_name() ? n.type_name()->str() : S::EnumNameNodeKind(n.kind_type());
   return type + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(node) + ")";
 }
-std::string column_name(const S::Table& t, std::uint32_t c) {
-  const auto* name = t.columns()->Get(c)->name();
+using Columns = flatbuffers::Vector<flatbuffers::Offset<S::Column>>;
+using Samples = flatbuffers::Vector<flatbuffers::Offset<S::TableSamples>>;
+std::string column_name(const Columns& columns, std::uint32_t c) {
+  const auto* name = columns.Get(c)->name();
   return "column " + (name && name->size() ? "\"" + name->str() + "\"" : std::to_string(c));
 }
 
@@ -100,6 +105,54 @@ double between(double x, double y, double w, double from, double to) {
   return x + (y - x) * (w * w * (3 - 2 * w)) + w * (1 - w) * (from * (1 - w) - to * w);
 }
 
+/// What a table and a grid state of their columns and samples alike. The number of samples.
+std::uint64_t check_columns(const Columns* columns, const Samples* samples, std::int64_t step, const std::function<void(const std::string&)>& wrong) {
+  std::uint32_t sampled = 0;
+  std::set<std::string_view> names;
+  for (std::uint32_t c = 0; c < size_of(columns); ++c) {
+    const S::Column& x = *columns->Get(c);
+    const auto bad = [&](const std::string& what) { wrong("has " + column_name(*columns, c) + ", " + what); };
+    const std::string_view name = x.name() ? x.name()->string_view() : std::string_view();
+    if (name.empty()) bad("which has no name");
+    else if (!names.insert(name).second) bad("whose name another column has too");
+    if (x.kind() > S::ColumnKind::MAX || x.source() > S::ColumnSource::MAX) {
+      bad("of an unknown kind or source");
+      continue;
+    }
+    if (!fits(x.kind(), x.width()))
+      bad(std::to_string(x.width()) + " wide, which a " + S::EnumNameColumnKind(x.kind()) + " is not");
+    const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
+    sampled += x.source() == S::ColumnSource::Sampled;
+    if (constant != (x.data() != nullptr) || formula != (x.formula() != nullptr))
+      bad("which is " + std::string(S::EnumNameColumnSource(x.source())) + " and has " +
+          (x.data() ? "data" : constant ? "no data" : x.formula() ? "a formula" : "no formula"));
+    if (formula && x.formula() && size_of(x.formula()->outputs()) != x.width())
+      bad(std::to_string(x.width()) + " wide with a formula of " + std::to_string(size_of(x.formula()->outputs())) + " values");
+    if (x.rate() == kNone) continue;
+    const S::Column* r = x.rate() < columns->size() ? columns->Get(x.rate()) : nullptr;
+    const bool moves = x.kind() == S::ColumnKind::Number || x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn;
+    if (x.source() != S::ColumnSource::Sampled || !moves)
+      bad("which has a rate; only a sampled Number, Place or Turn has one");
+    else if (!r || r->source() != S::ColumnSource::Sampled || r->kind() != S::ColumnKind::Number ||
+             r->width() != (x.kind() == S::ColumnKind::Turn ? 3 : x.width()))
+      bad("whose rate, " + (r ? column_name(*columns, x.rate()) : "column " + std::to_string(x.rate())) +
+          ", is no sampled Number " + std::to_string(x.kind() == S::ColumnKind::Turn ? 3 : x.width()) + " wide");
+  }
+  std::uint64_t total = 0;
+  for (std::uint32_t e = 0; e < size_of(samples); ++e) {
+    const S::TableSamples& s = *samples->Get(e);
+    total += s.count();
+    if (s.count() == 0) wrong("has samples[" + std::to_string(e) + "], which holds none");
+    if (size_of(s.values()) != sampled)
+      wrong("has samples[" + std::to_string(e) + "] with values for " + std::to_string(size_of(s.values())) + " columns, and " +
+            std::to_string(sampled) + " that are sampled");
+  }
+  if (total > std::numeric_limits<std::uint32_t>::max()) wrong("has more than 2^32 samples");
+  if (sampled && total == 0) wrong("has a sampled column and no samples");
+  if (total && step <= 0) wrong("has samples " + std::to_string(step) + " flicks apart");
+  return total;
+}
+
 }  // namespace
 
 // ------------------------------------------------------------------ what a package may state
@@ -120,51 +173,121 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!t) continue;
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
-    std::uint32_t sampled = 0;
-    std::set<std::string_view> names;
-    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
-      const S::Column& x = *t->columns()->Get(c);
-      const auto bad = [&](const std::string& what) { wrong("has " + column_name(*t, c) + ", " + what); };
-      const std::string_view name = x.name() ? x.name()->string_view() : std::string_view();
-      if (name.empty()) bad("which has no name");
-      else if (!names.insert(name).second) bad("whose name another column has too");
-      if (x.kind() > S::ColumnKind::MAX || x.source() > S::ColumnSource::MAX) {
-        bad("of an unknown kind or source");
-        continue;
-      }
-      if (!fits(x.kind(), x.width()))
-        bad(std::to_string(x.width()) + " wide, which a " + S::EnumNameColumnKind(x.kind()) + " is not");
-      const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
-      sampled += x.source() == S::ColumnSource::Sampled;
-      if (constant != (x.data() != nullptr) || formula != (x.formula() != nullptr))
-        bad("which is " + std::string(S::EnumNameColumnSource(x.source())) + " and has " +
-            (x.data() ? "data" : constant ? "no data" : x.formula() ? "a formula" : "no formula"));
-      if (formula && x.formula() && size_of(x.formula()->outputs()) != x.width())
-        bad(std::to_string(x.width()) + " wide with a formula of " + std::to_string(size_of(x.formula()->outputs())) + " values");
-      if (x.rate() == kNone) continue;
-      const S::Column* r = x.rate() < t->columns()->size() ? t->columns()->Get(x.rate()) : nullptr;
-      const bool moves = x.kind() == S::ColumnKind::Number || x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn;
-      if (x.source() != S::ColumnSource::Sampled || !moves)
-        bad("which has a rate; only a sampled Number, Place or Turn has one");
-      else if (!r || r->source() != S::ColumnSource::Sampled || r->kind() != S::ColumnKind::Number ||
-               r->width() != (x.kind() == S::ColumnKind::Turn ? 3 : x.width()))
-        bad("whose rate, " + (r ? column_name(*t, x.rate()) : "column " + std::to_string(x.rate())) +
-            ", is no sampled Number " + std::to_string(x.kind() == S::ColumnKind::Turn ? 3 : x.width()) + " wide");
-    }
-    std::uint64_t total = 0;
-    for (std::uint32_t e = 0; e < size_of(t->samples()); ++e) {
-      const S::TableSamples& s = *t->samples()->Get(e);
-      total += s.count();
-      if (s.count() == 0) wrong("has samples[" + std::to_string(e) + "], which holds none");
-      if (size_of(s.values()) != sampled)
-        wrong("has samples[" + std::to_string(e) + "] with values for " + std::to_string(size_of(s.values())) + " columns, and " +
-              std::to_string(sampled) + " that are sampled");
-    }
-    if (total > std::numeric_limits<std::uint32_t>::max()) wrong("has more than 2^32 samples");
-    if (sampled && total == 0) wrong("has a sampled column and no samples");
-    if (total && t->sample_step() <= 0) wrong("has samples " + std::to_string(t->sample_step()) + " flicks apart");
-    if (t->sample_time() && (total == 0 || size_of(t->sample_time()->outputs()) != 1))
-      wrong(total ? "has a sample_time that is not one value" : "has a sample_time and no samples");
+    check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
+  }
+  return ok;
+}
+
+namespace {
+RowSource source_of(const S::Table& t) { return {t.rows(), t.numbers(), t.columns(), t.samples(), t.sample_step()}; }
+RowSource source_of(const S::SampledField& f) { return {places(f), nullptr, f.columns(), f.samples(), f.sample_step()}; }
+}  // namespace
+
+std::uint32_t places(const S::SampledField& f) {
+  std::uint64_t n = 1;
+  for (std::uint32_t a = 0; a < size_of(f.axes()); ++a) n = std::min<std::uint64_t>(n * f.axes()->Get(a)->count(), 0xFFFFFFFFu);
+  return std::uint32_t(n);
+}
+
+namespace {
+bool laid_out(GridTexture& t) {
+  constexpr std::uint32_t kMost = GridTexture::kMost;
+  const auto [x, y, z] = t.count;
+  constexpr std::uint32_t kPlaces = kMost * kMost;
+  if (!x || !y || !z || x > kPlaces || y > kPlaces || z > kPlaces) return false;
+  const auto pieces = [](std::uint32_t n) { return (n + kMost - 1) / kMost; };
+  std::uint64_t width = std::uint64_t(std::min(x, kMost)) * pieces(y), height = std::uint64_t(std::min(y, kMost)) * pieces(x);
+  if (z > 1) {
+    if (x > kMost || y > kMost) return false;
+    const std::uint32_t down = kMost / y;
+    t.across = (z + down - 1) / down;
+    width = std::uint64_t(x) * t.across, height = std::uint64_t(y) * ((z + t.across - 1) / t.across);
+  }
+  if ((x > kMost && y > kMost) || width > kMost || height > kMost) return false;
+  t.width = std::uint32_t(width), t.height = std::uint32_t(height);
+  return true;
+}
+}  // namespace
+
+std::optional<GridTexture> GridTexture::of(const S::SampledField& f) {
+  GridTexture t;
+  for (std::uint32_t a = 0; a < std::min(size_of(f.axes()), 3u); ++a) t.count[a] = f.axes()->Get(a)->count();
+  return laid_out(t) ? std::optional(t) : std::nullopt;
+}
+GridTexture GridTexture::of(const std::array<std::uint32_t, 3>& count) {
+  GridTexture t;
+  t.count = count;
+  laid_out(t);
+  return t;
+}
+
+float half_value(std::uint16_t h) {
+  const std::uint32_t sign = std::uint32_t(h & 0x8000u) << 16, e = h >> 10 & 31u, f = h & 1023u;
+  if (e == 0) return std::bit_cast<float>(sign | std::bit_cast<std::uint32_t>(float(f) * 0x1p-24f));
+  return std::bit_cast<float>(sign | (e == 31 ? 255u : e + 112u) << 23 | f << 13);
+}
+
+namespace {
+/// Tells each way in which a field's record is not one that a grid can be read from.
+template <class Wrong>
+void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
+  const std::uint32_t axes = size_of(f.axes());
+  if (axes < 1 || axes > 3) {
+    wrong("has " + std::to_string(axes) + " axes; a grid has 1 to 3");
+    return;
+  }
+  std::uint64_t whole = 1;
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    const S::FieldAxis& x = *f.axes()->Get(a);
+    const std::string at = "has axis " + std::to_string(a) + " ";
+    if (x.count() == 0) wrong(at + "with no sample");
+    if (!std::isfinite(x.first()) || !std::isfinite(x.step()) || x.step() == 0)
+      wrong(at + "from " + std::to_string(x.first()) + " in steps of " + std::to_string(x.step()) + "; both are finite, and a step is not 0");
+    if (x.past() > S::Spread::MAX) wrong(at + "that goes on in an unknown way past its ends");
+    whole = std::min<std::uint64_t>(whole * x.count(), std::uint64_t(1) << 31);
+  }
+  if (whole > kMostPlaces) wrong("has " + std::to_string(whole) + " places; a grid has 2^30 at the most");
+  if (!size_of(f.columns())) wrong("has no column");
+  check_columns(f.columns(), f.samples(), f.sample_step(), wrong);
+  const S::Column* flow = f.flow() < size_of(f.columns()) ? f.columns()->Get(f.flow()) : nullptr;
+  if (f.flow() != kNone && (!flow || flow->source() != S::ColumnSource::Sampled || flow->kind() != S::ColumnKind::Number || flow->width() != axes))
+    wrong("has a flow, " + (flow ? column_name(*f.columns(), f.flow()) : "column " + std::to_string(f.flow())) + ", that is no sampled Number " + std::to_string(axes) +
+          " wide, as many as it has axes");
+  for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
+    const S::Column& x = *f.columns()->Get(c);
+    const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
+    if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
+    if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
+      bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
+    if (x.rate() != kNone && f.flow() != kNone) bad("which has a rate beside the field's flow: it is followed along the one or the other");
+  }
+  for (std::uint32_t e = 0; e < size_of(f.samples()); ++e)
+    if (f.samples()->Get(e)->rows()) wrong("has samples[" + std::to_string(e) + "] of some places only; a grid's have every one");
+}
+
+}  // namespace
+
+bool field_well_formed(const S::SampledField& f) {
+  bool ok = true;
+  each_field_problem(f, [&](const std::string&) { ok = false; });
+  return ok;
+}
+
+bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
+    const S::Node& n = *nodes->Get(i);
+    const auto wrong = [&](const std::string& what) {
+      refuse(d, ir::code("FIELD_INVALID"), *comp, i, named(*comp, i) + " " + what);
+      ok = false;
+    };
+    if (n.parent() >= 0 && n.parent() < std::int32_t(i) && nodes->Get(std::uint32_t(n.parent()))->kind_as_SampledField())
+      wrong("lies under a SampledField, which holds nothing");
+    const S::SampledField* f = n.kind_as_SampledField();
+    if (!f) continue;
+    each_field_problem(*f, wrong);
   }
   return ok;
 }
@@ -174,28 +297,49 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const auto* reads = comp ? comp->column_reads() : nullptr;
   bool ok = true;
-  const auto wrong = [&](std::uint32_t node, const std::string& what) {
-    refuse(d, ir::code("TABLE_INVALID"), *comp, node, what);
+  const auto wrong = [&](std::uint32_t node, const std::string& what, bool grid = false) {
+    if (node < size_of(nodes) && nodes->Get(node)->kind_as_SampledField()) grid = true;
+    refuse(d, grid ? ir::code("FIELD_INVALID") : ir::code("TABLE_INVALID"), *comp, node, what);
     ok = false;
   };
   for (std::uint32_t r = 0; r < size_of(reads); ++r) {
     const S::ColumnRead& x = *reads->Get(r);
     const S::Table* t = x.table() < size_of(nodes) ? nodes->Get(x.table())->kind_as_Table() : nullptr;
     const std::string what = "Composition.column_reads[" + std::to_string(r) + "] ";
-    if (!t) {
+    if (const S::SampledField* f = x.table() < size_of(nodes) ? nodes->Get(x.table())->kind_as_SampledField() : nullptr) {
+      if (x.column() >= size_of(f->columns()))
+        wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
+                             std::to_string(size_of(f->columns())));
+      else if (x.component() >= f->columns()->Get(x.column())->width())
+        wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
+                             column_name(*f->columns(), x.column()) + ", which is " + std::to_string(f->columns()->Get(x.column())->width()) + " wide");
+    } else if (!t) {
       wrong(x.table(), what + "reads " + named(*comp, x.table()) + " which is no Table");
     } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
       wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
                            std::to_string(size_of(t->columns())));
     } else if (x.component() != kRowItself && x.component() != kRowNumber && x.component() >= t->columns()->Get(x.column())->width()) {
       wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
-                           column_name(*t, x.column()) + ", which is " + std::to_string(t->columns()->Get(x.column())->width()) + " wide");
+                           column_name(*t->columns(), x.column()) + ", which is " + std::to_string(t->columns()->Get(x.column())->width()) + " wide");
     }
   }
-  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
-    if (graph.nodes[i].op == ExprOp::Column && graph.nodes[i].index >= size_of(reads))
-      wrong(kNone, "expression node " + std::to_string(i) + " reads Composition.column_reads[" + std::to_string(graph.nodes[i].index) +
-                       "], which does not exist");
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+    const ExprNode& n = graph.nodes[i];
+    if (n.op != ExprOp::Column && n.op != ExprOp::Field) continue;
+    const std::string what = "expression node " + std::to_string(i) + " reads ";
+    if (n.index >= size_of(reads)) {
+      wrong(kNone, what + "Composition.column_reads[" + std::to_string(n.index) + "], which does not exist", n.op == ExprOp::Field);
+      continue;
+    }
+    const std::uint32_t of = reads->Get(n.index)->table();
+    if (of >= size_of(nodes)) continue;  // said above
+    const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
+    if ((f != nullptr) != (n.op == ExprOp::Field))
+      wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
+    else if (f && n.args.size() != size_of(f->axes()) + 1)
+      wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
+                    std::to_string(size_of(f->axes())) + " axes, and the seconds along its samples");
+  }
   if (!ok) return false;
 
   // What each formula reads, and from there the circles.
@@ -221,7 +365,7 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
         if (n.op != ExprOp::Column) continue;
         const S::ColumnRead& r = *reads->Get(n.index);
         if (n.a == kNone && r.table() != i)
-          wrong(i, named(*comp, i) + "'s " + column_name(*t, c) + " reads " + named(*comp, r.table()) +
+          wrong(i, named(*comp, i) + "'s " + column_name(*t->columns(), c) + " reads " + named(*comp, r.table()) +
                        " and names no row of it; only a table's own row goes without saying");
         if (r.component() != kRowItself && r.component() != kRowNumber) to.push_back({r.table(), r.column()});
       }
@@ -242,7 +386,7 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
           int& d = deep[at];
           for (const Place& p : found->second) d = std::max(d, deep[p]);
           if (++d > kMostDeep) {
-            wrong(at.first, named(*comp, at.first) + "'s " + column_name(*nodes->Get(at.first)->kind_as_Table(), at.second) +
+            wrong(at.first, named(*comp, at.first) + "'s " + column_name(*nodes->Get(at.first)->kind_as_Table()->columns(), at.second) +
                                 " is worked out through more than " + std::to_string(kMostDeep) + " columns, one behind the other");
             return false;
           }
@@ -260,9 +404,9 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
       }
       std::string round;
       for (auto x = std::find_if(path.begin(), path.end(), [&](const auto& p) { return p.first == to; }); x != path.end(); ++x)
-        round += column_name(*nodes->Get(x->first.first)->kind_as_Table(), x->first.second) + " reads ";
+        round += column_name(*nodes->Get(x->first.first)->kind_as_Table()->columns(), x->first.second) + " reads ";
       wrong(to.first, named(*comp, to.first) + " works a column out from itself: " + round +
-                          column_name(*nodes->Get(to.first)->kind_as_Table(), to.second) +
+                          column_name(*nodes->Get(to.first)->kind_as_Table()->columns(), to.second) +
                           ". Work it out in the script, as constants or samples");
       return false;
     }
@@ -270,18 +414,41 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
   return ok;
 }
 
-std::string table_data_problem(const S::Table& t, const PackageResources& resources) {
+namespace {
+/// The first of `n` numbers that is not finite, or `n`.
+template <class T>
+std::size_t first_odd(const T* v, std::size_t n) {
+  for (std::size_t from = 0; from < n; from += 4096) {  // all of a stretch at once, which a processor does many at a time
+    const std::size_t to = std::min(n, from + 4096);
+    bool odd = false;
+    if constexpr (std::is_same_v<T, std::uint16_t>)
+      for (std::size_t k = from; k < to; ++k) odd |= (v[k] & 0x7c00u) == 0x7c00u;
+    else
+      for (std::size_t k = from; k < to; ++k) odd |= !(std::fabs(v[k]) <= std::numeric_limits<T>::max());
+    if (!odd) continue;
+    for (std::size_t k = from; k < to; ++k)
+      if constexpr (std::is_same_v<T, std::uint16_t>) {
+        if ((v[k] & 0x7c00u) == 0x7c00u) return k;
+      } else if (!std::isfinite(v[k])) {
+        return k;
+      }
+  }
+  return n;
+}
+
+std::string data_problem(const RowSource& t, const PackageResources& resources) {
   std::string why;
   const auto numbers = [&](const S::ResourceRef* ref, const S::Column& c, std::uint64_t each, const std::string& what) {
     const auto* data = verified<S::ColumnData>(ref, resources);
     if (!data) return why = what + " is no ColumnData resource", false;
-    const std::uint64_t count = each * c.width(), f = size_of(data->singles()), g = size_of(data->doubles());
-    if ((f && g) || f + g != count)
-      return why = what + " holds " + std::to_string(f + g) + " values" + (f && g ? " in both widths" : "") + " in place of " +
+    const std::uint64_t count = each * c.width(), f = size_of(data->singles()), g = size_of(data->doubles()), h = size_of(data->halves());
+    const bool several = (f != 0) + (g != 0) + (h != 0) > 1;
+    if (several || f + g + h != count)
+      return why = what + " holds " + std::to_string(f + g + h) + " values" + (several ? " in several widths" : "") + " in place of " +
                    std::to_string(count), false;
-    const auto at = [&](std::size_t k) { return f ? double(data->singles()->Get(k)) : data->doubles()->Get(k); };
-    for (std::size_t k = 0; k < count; ++k)
-      if (!std::isfinite(at(k))) return why = what + " holds a value that is not finite, value " + std::to_string(k), false;
+    const std::size_t odd = f ? first_odd(data->singles()->data(), f) : g ? first_odd(data->doubles()->data(), g) : h ? first_odd(data->halves()->data(), h) : 0;
+    if (odd != count) return why = what + " holds a value that is not finite, value " + std::to_string(odd), false;
+    const auto at = [&](std::size_t k) { return f ? double(data->singles()->Get(k)) : g ? data->doubles()->Get(k) : double(half_value(data->halves()->Get(k))); };
     if (c.kind() == S::ColumnKind::Turn)
       for (std::size_t k = 0; k < count; k += 4)
         if (const Turn4 q{at(k), at(k + 1), at(k + 2), at(k + 3)}; !(length(q) > 0) || !std::isfinite(length(q)))
@@ -294,11 +461,11 @@ std::string table_data_problem(const S::Table& t, const PackageResources& resour
     if (data->rows()) out = {data->rows()->data(), data->rows()->size()};
     return true;
   };
-  if (t.rows() == 0) return "has no rows";  // check_tables' to say: the build looks at both, whatever the first found
-  if (t.numbers()) {
+  if (t.rows == 0) return "has no rows";  // check_tables' to say: the build looks at both, whatever the first found
+  if (t.numbers) {
     std::span<const std::uint32_t> v;
-    if (!list(t.numbers(), "numbers", v)) return why;
-    if (v.size() != t.rows()) return "numbers holds " + std::to_string(v.size()) + " in place of " + std::to_string(t.rows());
+    if (!list(t.numbers, "numbers", v)) return why;
+    if (v.size() != t.rows) return "numbers holds " + std::to_string(v.size()) + " in place of " + std::to_string(t.rows);
     std::vector<std::uint32_t> sorted(v.begin(), v.end());
     std::sort(sorted.begin(), sorted.end());
     if (sorted.back() >= kMostRows) return "numbers holds " + std::to_string(sorted.back()) + ", and a number is below 2^24";
@@ -307,22 +474,22 @@ std::string table_data_problem(const S::Table& t, const PackageResources& resour
   }
   std::vector<const S::Column*> sampled;
   std::vector<std::string> names;
-  for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
-    const S::Column& x = *t.columns()->Get(c);
-    if (x.source() == S::ColumnSource::Sampled) sampled.push_back(&x), names.push_back(column_name(t, c));
-    if (x.source() == S::ColumnSource::Constant && !numbers(x.data(), x, t.rows(), column_name(t, c))) return why;
+  for (std::uint32_t c = 0; c < size_of(t.columns); ++c) {
+    const S::Column& x = *t.columns->Get(c);
+    if (x.source() == S::ColumnSource::Sampled) sampled.push_back(&x), names.push_back(column_name(*t.columns, c));
+    if (x.source() == S::ColumnSource::Constant && !numbers(x.data(), x, t.rows, column_name(*t.columns, c))) return why;
   }
-  for (std::uint32_t e = 0; e < size_of(t.samples()); ++e) {
-    const S::TableSamples& s = *t.samples()->Get(e);
+  for (std::uint32_t e = 0; e < size_of(t.samples); ++e) {
+    const S::TableSamples& s = *t.samples->Get(e);
     const std::string what = "samples[" + std::to_string(e) + "]";
     if (size_of(s.values()) != sampled.size()) return what + " has not a value for each sampled column";
-    std::uint32_t present = t.rows();
+    std::uint32_t present = t.rows;
     if (s.rows()) {
       std::span<const std::uint32_t> v;
       if (!list(s.rows(), what + ".rows", v)) return why;
       for (std::size_t k = 0; k < v.size(); ++k)
-        if (v[k] >= t.rows() || (k && v[k] <= v[k - 1]))
-          return what + ".rows is not ascending or names a row past the table's " + std::to_string(t.rows()) + ", at " + std::to_string(k);
+        if (v[k] >= t.rows || (k && v[k] <= v[k - 1]))
+          return what + ".rows is not ascending or names a row past the table's " + std::to_string(t.rows) + ", at " + std::to_string(k);
       present = std::uint32_t(v.size());
     }
     for (std::uint32_t k = 0; k < sampled.size(); ++k)
@@ -331,14 +498,37 @@ std::string table_data_problem(const S::Table& t, const PackageResources& resour
   }
   return {};
 }
+}  // namespace
+
+std::string table_data_problem(const S::Table& t, const PackageResources& resources) { return data_problem(source_of(t), resources); }
+std::string field_data_problem(const S::SampledField& f, const PackageResources& resources) {
+  if (std::string why = data_problem(source_of(f), resources); !why.empty()) return why;
+  // A colour is mixed by its alpha: one below 0 would make of the mix a colour that none of them is near.
+  const RowTable rows(f, resources);
+  for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
+    const S::Column& x = *f.columns()->Get(c);
+    if (x.kind() != S::ColumnKind::Light || x.width() != 4) continue;
+    for (std::uint32_t k = 0; k < (rows.sampled(c) ? rows.samples() : 1); ++k) {
+      const RowTable::Numbers v = rows.sample(c, k);
+      for (std::size_t p = 0; p < places(f); ++p)
+        if (v[4 * p + 3] < 0) return "holds a Light whose alpha is below 0, " + column_name(*f.columns(), c) + ", sample " + std::to_string(k) + ", place " + std::to_string(p);
+    }
+  }
+  return "";
+}
 
 // ------------------------------------------------------------------ constants and samples
 
-RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_(t.rows()), step_(t.sample_step()) {
+RowTable::RowTable(const S::Table& t, const PackageResources& resources) : RowTable(source_of(t), resources) {}
+RowTable::RowTable(const S::SampledField& f, const PackageResources& resources) : RowTable(source_of(f), resources) {}
+
+RowTable::RowTable(const RowSource& t, const PackageResources& resources) : rows_(t.rows), step_(t.step) {
   const auto numbers = [&](const S::ResourceRef* ref) {
     const auto* data = flatbuffers::GetRoot<S::ColumnData>(resources.bytes(ref->index()).data());
     Numbers out;
+    out.resource = ref->index();
     if (size_of(data->singles())) out.f = data->singles()->data();
+    else if (size_of(data->halves())) out.h = data->halves()->data();
     else if (data->doubles()) out.d = data->doubles()->data();
     return out;
   };
@@ -346,11 +536,11 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
     const auto* v = flatbuffers::GetRoot<S::RowList>(resources.bytes(ref->index()).data())->rows();
     return v ? std::span<const std::uint32_t>(v->data(), v->size()) : std::span<const std::uint32_t>();
   };
-  if (t.numbers()) numbers_ = list(t.numbers());
+  if (t.numbers) numbers_ = list(t.numbers);
   numbers_key_ = Preimage("palladion.table.numbers").hash(hash_of(numbers_)).done();
   std::uint32_t sampled = 0;
-  for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
-    const S::Column& x = *t.columns()->Get(c);
+  for (std::uint32_t c = 0; c < size_of(t.columns); ++c) {
+    const S::Column& x = *t.columns->Get(c);
     Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}, {}};
     if (x.source() == S::ColumnSource::Sampled) out.sampled = sampled++;
     if (x.source() == S::ColumnSource::Constant) {
@@ -359,8 +549,8 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
     }
     columns_.push_back(out);
   }
-  for (std::uint32_t e = 0; e < size_of(t.samples()); ++e) {
-    const S::TableSamples& s = *t.samples()->Get(e);
+  for (std::uint32_t e = 0; e < size_of(t.samples); ++e) {
+    const S::TableSamples& s = *t.samples->Get(e);
     Entry out;
     out.first = samples_;
     if (s.rows()) out.list = list(s.rows()), out.all = out.list.size() == rows_;  // ascending and below: every row
@@ -380,7 +570,7 @@ RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_
       for (std::size_t r = 0; r < rows; ++r)
         for (std::uint32_t j = 0; j < c.width; ++j) lo[j] = std::min(lo[j], v[r * c.width + j]), hi[j] = std::max(hi[j], v[r * c.width + j]);
     };
-    if (c.constant.f || c.constant.d) hold(c.constant, rows_);
+    if (c.constant.f || c.constant.d || c.constant.h) hold(c.constant, rows_);
     for (std::uint32_t e = 0; c.sampled != kNone && e < entries_.size(); ++e)
       hold(entries_[e].values[c.sampled], std::size_t((e + 1 < entries_.size() ? entries_[e + 1].first : samples_) - entries_[e].first) * present(entries_[e]));
     for (std::uint32_t j = 0; j < c.width; ++j)
@@ -423,6 +613,33 @@ RowTable::Moment RowTable::at(std::int64_t flicks) const {
   const std::int64_t k = flicks / step_;
   if (k >= std::int64_t(samples_) - 1) return {samples_ - 1, 0};
   return {std::uint32_t(k), double(flicks % step_) / double(step_)};
+}
+
+RowTable::Moment RowTable::after(double s) const {
+  const double flicks = std::nearbyint(s * double(kFlicksPerSecond));
+  return at(!(flicks > 0) ? 0 : flicks >= 0x1p62 ? std::int64_t(1) << 62 : std::int64_t(flicks));
+}
+
+RowTable::Part RowTable::part(std::uint32_t column, std::uint32_t k) const {
+  const Column& c = columns_[column];
+  Part p;
+  const Numbers& v = c.sampled == kNone ? c.constant : entry(k).values[c.sampled];
+  p.resource = v.resource, p.width = v.h ? Width::Half : v.f ? Width::Single : Width::Double;
+  p.hash = c.sampled == kNone ? c.constant_key : slice(c, k).hash;
+  if (c.sampled != kNone) p.first = std::uint64_t(k - entry(k).first) * rows_ * c.width;
+  return p;
+}
+
+RowTable::Numbers RowTable::sample(std::uint32_t column, std::uint32_t k) const {
+  const Column& c = columns_[column];
+  if (c.sampled == kNone) return c.constant;
+  const Entry& e = entry(k);
+  Numbers v = e.values[c.sampled];
+  const std::size_t from = std::size_t(k - e.first) * rows_ * c.width;
+  if (v.f) v.f += from;
+  else if (v.d) v.d += from;
+  else v.h += from;
+  return v;
 }
 
 const RowTable::Entry& RowTable::entry(std::uint32_t k) const {
@@ -505,8 +722,9 @@ RowTable::Slice RowTable::slice(const Column& c, std::uint32_t k) const {
   const std::size_t each = std::size_t(present(e)) * c.width, from = (k - e.first) * each;
   const Numbers& v = e.values[c.sampled];
   Slice out;
-  out.hash = Preimage(v.f ? "singles" : "doubles")
+  out.hash = Preimage(v.f ? "singles" : v.h ? "halves" : "doubles")
                  .hash(v.f ? ir::blake3({reinterpret_cast<const std::uint8_t*>(v.f + from), each * 4})
+                       : v.h ? ir::blake3({reinterpret_cast<const std::uint8_t*>(v.h + from), each * 2})
                        : v.d ? ir::blake3({reinterpret_cast<const std::uint8_t*>(v.d + from), each * 8}) : ir::Hash{})
                  .done();
   out.zero = true;
@@ -606,6 +824,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
         case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
         case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
+        case ExprOp::Field: leaf = {Leaf::Kind::Table, 0, graph.fields.at(n.index)->key()}; break;  // the program is compiled
         default: return;
       }
       (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
@@ -626,7 +845,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
     }
     Held& held = out.tables_[i];
     held.rows = std::make_unique<RowTable>(*t, resources);
-    if (t->sample_time() && !(held.along = compile(*t->sample_time(), 0))) return std::nullopt;
+    held.nth = std::uint32_t(out.nodes_.size()), out.nodes_.push_back(i);
     for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
       const S::Column& x = *t->columns()->Get(c);
       held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
@@ -665,9 +884,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     todo.push_back({e->outputs()->data(), e->outputs()->size()});
   };
   const auto table = [&](std::uint32_t t) {
-    if (std::find(out.tables.begin(), out.tables.end(), t) != out.tables.end()) return;
-    out.tables.push_back(t);
-    take(nodes[t]->kind_as_Table()->sample_time());
+    if (std::find(out.tables.begin(), out.tables.end(), t) == out.tables.end()) out.tables.push_back(t);
   };
   const auto column = [&](std::uint32_t t, std::uint32_t c) {
     table(t);
@@ -708,12 +925,7 @@ const RowTable* RowTables::table(std::uint32_t node) const {
 
 RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const {
   const Held& t = tables_.at(node);
-  if (!t.along) return t.rows->at(at.flicks);
-  double s = 0;
-  t.along->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads}, std::span(&s, 1));
-  // To the nearest flick, so that a sample asked for by its time is itself.
-  const double flicks = std::nearbyint(s * double(kFlicksPerSecond));
-  return t.rows->at(!(flicks > 0) ? 0 : flicks >= 0x1p62 ? std::int64_t(1) << 62 : std::int64_t(flicks));
+  return at.along.empty() ? t.rows->at(at.flicks) : t.rows->after(at.along[t.nth]);
 }
 
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {

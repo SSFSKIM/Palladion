@@ -5,7 +5,9 @@
 // does for a ParametricCurve.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -105,10 +107,41 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// derivative, so a smooth curve takes a fiftieth of the enclosures and a tenth of the vertices; where
 /// the curve has no such derivative (a corner, a pole's last steps) it is chords. One such enclosure answers for
 /// up to eight cubics, and those segments have a quarter of the budget; the others have all of it, as in chords.
-/// A table read along the parameter (Sampled) says where its corners are: the curve is cut at them.
+/// A table read along the parameter (Sampled) says where its corners are, and so do a lesser, a greater and a size of what
+/// is a line of it: the curve is cut at them, and a cubic that ends at one has the slope there of its own side.
 enum class CurveForm : std::uint8_t { Lines, Cubics };
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> reads, double tolerance, std::vector<double>* params = nullptr,
                            std::span<const double> cuts = {}, CurveForm form = CurveForm::Lines);
+
+/// Where a curve is cut, for all values of what it reads within a box: its vertices' parameters, run after run
+/// in the range's direction, and how each is reached from the one before it. What the intervals say of a curve is
+/// all in here, and none of it depends on one instant: a frame that has it evaluates the points and slopes at `t`,
+/// each apart from the others (draw_cuts).
+struct CurveCuts {
+  enum class Reached : std::uint8_t { Starts, Chord, Cubic };
+  std::vector<double> t;
+  std::vector<Reached> reached;
+  /// A cubic with a corner at an end has the slope there that the curve has just inside it, at `t`: of cubic `cubic` (by the
+  /// cut it ends at), as it comes to its end or leaves its start. By cubic, a start before an end.
+  struct Corner {
+    std::uint32_t cubic;
+    bool comes;
+    double t;
+  };
+  std::vector<Corner> corners;
+  /// Between two runs, where some value in the box may give the curve a jump or a pole.
+  std::vector<std::array<double, 2>> gaps;
+};
+/// The cuts of sample_curve's cubics that hold for every `reads` within `around`: each chord and each cubic between
+/// two of them is within the tolerance of the curve that such reads give. None where that isn't shown of the whole
+/// curve (a pole that moves in the box, a curve with an unresolved stretch), or where the box makes them many more than one
+/// value in it does: sample_curve at the instant is then the way.
+std::optional<CurveCuts> cut_curve(const Program& program, double t0, double t1, std::span<const Interval> around,
+                                   double tolerance, std::span<const double> cuts = {});
+/// The curve at `reads`, within the box `at` was cut for, as sample_curve would give it cut there. None where a point of
+/// it is not finite, or it goes on through one of the gaps: it is then drawn through there, as sample_curve does.
+std::optional<EvaluatedPath> draw_cuts(const Program& program, double t0, double t1, const CurveCuts& at,
+                                       std::span<const double> reads, std::vector<double>* params = nullptr);
 
 }  // namespace palladion::eval

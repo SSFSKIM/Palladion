@@ -167,7 +167,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
     EXPECT_EQ(m["color_space"], videoTags(ir::OutputTransform::Srgb).matrixName);
     EXPECT_EQ(m["color_range"], videoTags(ir::OutputTransform::Srgb).rangeName);
-    EXPECT_EQ(m["chroma_location"], videoTags(ir::OutputTransform::Srgb).chromaLocationName);
+    EXPECT_EQ(m["chroma_location"], f.bits == 10 ? "left" : "center");
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
@@ -771,7 +771,7 @@ TEST_F(Encode, TheLoopsSinkEncodesEqualCommitsOnce) {
     for (const auto& [picture, n] : commits) {
         frames.insert(frames.end(), nv12.begin() + long(picture * size), nv12.begin() + long((picture + 1) * size));
         counts.push_back(n);
-        rows.push_back(std::make_shared<const render::loop::RowHashes>((kH + 15) / 16, picture));
+        rows.push_back(std::make_shared<const render::loop::RowHashes>(render::loop::row_bands(kH) * render::loop::places_across(kW), picture));
         const bool newKey = !at || at - key >= interval || at == cut, over = at < cut && at + n > cut;
         if (newKey) key = at;
         coded += picture != before || newKey, coded += over;
@@ -850,29 +850,29 @@ TEST_F(Encode, TheLoopsSinkEncodesEveryFrameWithoutRepeats) {
     EXPECT_TRUE(readFile(g.out + "/loop-off.mp4") == readFile(g.out + "/loop-each.mp4"));
 }
 
-// Strips (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): pictures of a texture, at 4K unless said, that moves in some
-// rows alone or everywhere, committed with the hashes of their rows.
-struct StripsVideo {
+// Cells (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md): pictures of a texture, at 4K unless said, that moves in some
+// boxes alone or everywhere, committed with the hashes of their places.
+struct CellsVideo {
     static constexpr uint32_t kMostWidth = 3840, kMostHeight = 2160;
     uint32_t bits = 8, width = kMostWidth, height = kMostHeight;
     std::vector<uint8_t> nv12;
     std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;
 
-    static LoopEncoderOptions options(bool strips, uint32_t bits = 8, uint32_t width = kMostWidth, uint32_t height = kMostHeight) {
+    static LoopEncoderOptions options(bool cells, uint32_t bits = 8, uint32_t width = kMostWidth, uint32_t height = kMostHeight) {
         LoopEncoderOptions o;
         o.format = {width, height, {60, 1}, bits};
         o.keyframeInterval = 12;
         o.ring = 34;
-        o.strips = strips;
+        o.cells = cells;
         return o;
     }
     size_t size() const { return size_t(width) * height * 3 / 2; }
-    // Its strips' heights.
-    std::array<uint32_t, 8> cut() const {
-        return height == 1080 ? std::array{160u, 160u, 128u, 128u, 128u, 128u, 128u, 120u} : std::array{288u, 288u, 288u, 288u, 256u, 256u, 256u, 240u};
-    }
-    // The next picture: the one before, with rows `from` to `to` moved by some pixels.
-    void add(uint32_t from, uint32_t to) {
+    struct Box {
+        uint32_t left, top, right, bottom;
+    };
+    Box all() const { return {0, 0, width, height}; }
+    // The next picture: the one before, with what the boxes hold moved by some pixels.
+    void add(const std::vector<Box>& boxes) {
         static const std::vector<uint8_t> texture = [] {
             std::vector<uint8_t> t(size_t(kMostWidth + 512) * (kMostHeight + 512));
             for (size_t y = 0; y < kMostHeight + 512; ++y)
@@ -885,27 +885,30 @@ struct StripsVideo {
         nv12.resize(nv12.size() + size());
         uint8_t* now = nv12.data() + n * size();
         if (n) std::copy(now - size(), now, now);
-        const size_t down = 9 * n % 512, right = 5 * n % 512;
-        for (uint32_t y = n ? from : 0; y < (n ? to : height); ++y) {
-            const uint8_t* line = texture.data() + (y + down) * (kMostWidth + 512) + right;
-            std::copy(line, line + width, now + size_t(y) * width);
-            if (y % 2 == 0)
-                for (uint32_t x = 0; x < width; ++x) now[size_t(height + y / 2) * width + x] = uint8_t(x % 2 ? 255 - line[x & ~1u] : line[x]);
-        }
+        const size_t down = 9 * n % 512, across = 5 * n % 512;
+        for (const Box& b : n ? boxes : std::vector{all()})
+            for (uint32_t y = b.top; y < b.bottom; ++y) {
+                const uint8_t* line = texture.data() + (y + down) * (kMostWidth + 512) + across;
+                std::copy(line + b.left, line + b.right, now + size_t(y) * width + b.left);
+                if (y % 2 == 0)
+                    for (uint32_t x = b.left; x < b.right; ++x) now[size_t(height + y / 2) * width + x] = uint8_t(x % 2 ? 255 - line[x & ~1u] : line[x]);
+            }
         auto hashes = std::make_shared<render::loop::RowHashes>();
-        for (uint32_t top = 0; top < height; top += render::loop::kRowBand) {
-            const uint32_t bottom = std::min(top + render::loop::kRowBand, height);
-            uint64_t h[2] = {14695981039346656037u, 1};
-            const auto mix = [&](uint32_t a, uint32_t b) {
-                for (const uint8_t *p = now + size_t(a) * width, *end = now + size_t(b) * width; p < end; p += 8) {
-                    uint64_t v;
-                    std::memcpy(&v, p, 8);
-                    h[0] = (h[0] ^ v) * 1099511628211u, h[1] = (std::rotl(h[1], 23) + v) * 0x9E3779B97F4A7C15u;
-                }
-            };
-            mix(top, bottom), mix(height + top / 2, height + bottom / 2);
-            hashes->push_back(h[0] + h[1]);
-        }
+        for (uint32_t top = 0; top < height; top += render::loop::kRowBand)
+            for (uint32_t left = 0; left < width; left += render::loop::kPlaceWidth) {
+                const uint32_t bottom = std::min(top + render::loop::kRowBand, height), right = std::min(left + render::loop::kPlaceWidth, width);
+                uint64_t h[2] = {14695981039346656037u, 1};
+                const auto mix = [&](uint32_t from, uint32_t to) {
+                    for (uint32_t y = from; y < to; ++y)
+                        for (const uint8_t *p = now + size_t(y) * width + left, *end = p + (right - left); p < end; p += 8) {
+                            uint64_t v;
+                            std::memcpy(&v, p, 8);
+                            h[0] = (h[0] ^ v) * 1099511628211u, h[1] = (std::rotl(h[1], 23) + v) * 0x9E3779B97F4A7C15u;
+                        }
+                };
+                mix(top, bottom), mix(height + top / 2, height + bottom / 2);
+                hashes->push_back(h[0] + h[1]);
+            }
         rows.push_back(std::move(hashes));
     }
     uint32_t frames() const { return uint32_t(nv12.size() / size()); }
@@ -921,21 +924,21 @@ struct StripsVideo {
     }
     uint32_t ten(size_t i) const { return uint32_t(nv12[i]) * 4 + (i % size() / 5) % 4; }
 };
-// VideoToolbox's encoder has no strips: asked for them, it says so and encodes whole pictures.
+// VideoToolbox's encoder has no cells: asked for them, it says so and encodes whole pictures.
 #ifdef __APPLE__
-constexpr bool kStrips = false;
+constexpr bool kCells = false;
 #else
-constexpr bool kStrips = true;
+constexpr bool kCells = true;
 #endif
-struct StripsRun {
+struct CellsRun {
     std::string failure;
     uint32_t written = 0;
     std::vector<std::vector<uint8_t>> pictures;
     LoopEncoderStats stats;
 };
-StripsRun stripsRun(const StripsVideo& v, const LoopEncoderOptions& o, const std::string& file, std::vector<uint32_t> counts = {},
+CellsRun cellsRun(const CellsVideo& v, const LoopEncoderOptions& o, const std::string& file, std::vector<uint32_t> counts = {},
                     std::vector<uint32_t> parts = {}) {
-    StripsRun r;
+    CellsRun r;
     loopfeed::Feeder feeder(o, g.validation);
     EXPECT_EQ(feeder.why(), "");
     if (!feeder.why().empty()) return r;
@@ -947,12 +950,14 @@ StripsRun stripsRun(const StripsVideo& v, const LoopEncoderOptions& o, const std
     EXPECT_EQ(feeder.wokenEarly(), 0u);
     EXPECT_EQ(feeder.errors(), 0u) << "the layer's errors";
     r.stats = feeder.stats();
-    EXPECT_EQ(r.stats.stripsRefused, kStrips || !o.strips ? "" : "VideoToolbox: whole pictures only");
+    EXPECT_EQ(r.stats.cellsRefused, kCells || !o.cells ? "" : "VideoToolbox: whole pictures only");
     return r;
 }
-// The luma's and the colours' lowest PSNR in each of the picture's eight strips, for each picture of the file against
-// picture shows[i] of the video, at the video's own bits.
-std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const StripsVideo& v, const std::vector<uint32_t>& shows) {
+// The luma's and the colours' lowest PSNR in each of the picture's areas, eight rows of four, for each picture of the file
+// against picture shows[i] of the video, at the video's own bits.
+using Areas = std::array<double, 32>;
+uint32_t areaRow(const CellsVideo& v, uint32_t i) { return i * v.height / 16 * 2; }
+std::vector<Areas> areasPsnr(const std::string& file, const CellsVideo& v, const std::vector<uint32_t>& shows) {
     const std::string raw = file + ".nv12";
     const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-xerror", "-y", "-i", file, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", v.bits == 10 ? "p010le" : "nv12", raw});
     EXPECT_EQ(r.status, 0) << r.err;
@@ -960,25 +965,25 @@ std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const Str
     std::ifstream in(raw, std::ios::binary);
     const uint32_t bytes = v.bits == 10 ? 2 : 1, most = v.bits == 10 ? 1023 : 255;
     std::vector<uint8_t> frame(v.size() * bytes);
-    std::vector<std::array<double, 8>> out;
+    std::vector<Areas> out;
     while (in.read(reinterpret_cast<char*>(frame.data()), std::streamsize(frame.size()))) {
-        std::array<double, 8>& psnr = out.emplace_back();
+        Areas& psnr = out.emplace_back();
         if (out.size() > shows.size()) break;
         const size_t shown = size_t(shows[out.size() - 1]) * v.size();
-        for (uint32_t i = 0, top = 0; i < 8; ++i) {
-            const uint32_t bottom = top + v.cut()[i];
-            const auto error = [&](size_t a, size_t b) {
+        for (uint32_t i = 0; i < psnr.size(); ++i) {
+            const uint32_t top = areaRow(v, i / 4), bottom = areaRow(v, i / 4 + 1), left = i % 4 * v.width / 4, right = left + v.width / 4;
+            const auto error = [&](uint32_t a, uint32_t b) {
                 double sum = 0;
-                for (size_t p = a * v.width; p < b * v.width; ++p) {
-                    const int d = bytes == 1 ? int(frame[p]) - v.nv12[shown + p]
-                                             : ((frame[2 * p] | frame[2 * p + 1] << 8) >> 6) - int(v.ten(shown + p));
-                    sum += double(d) * d;
-                }
-                return sum / double((b - a) * v.width);
+                for (uint32_t y = a; y < b; ++y)
+                    for (size_t p = size_t(y) * v.width + left, end = p + (right - left); p < end; ++p) {
+                        const int d = bytes == 1 ? int(frame[p]) - v.nv12[shown + p]
+                                                 : ((frame[2 * p] | frame[2 * p + 1] << 8) >> 6) - int(v.ten(shown + p));
+                        sum += double(d) * d;
+                    }
+                return sum / double(size_t(b - a) * (right - left));
             };
             const double worst = std::max(error(top, bottom), error(v.height + top / 2, v.height + bottom / 2));
             psnr[i] = 10 * std::log10(double(most) * most / std::max(worst, 1e-6));
-            top = bottom;
         }
     }
     std::filesystem::remove(raw);
@@ -986,85 +991,121 @@ std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const Str
     return out;
 }
 
-void onlyTheStripsThatChange(uint32_t bits, uint32_t width = StripsVideo::kMostWidth, uint32_t height = StripsVideo::kMostHeight) {
-    StripsVideo v{bits, width, height, {}, {}};
-    const std::string of = std::string(bits == 10 ? "loop-strips-10" : "loop-strips") + (height == 2160 ? "" : "-" + std::to_string(height));
-    const auto cut = v.cut();
-    const auto at = [&](uint32_t strip) { return std::accumulate(cut.begin(), cut.begin() + strip, 0u); };  // its first row
+void onlyTheCellsThatChange(uint32_t bits, uint32_t width = CellsVideo::kMostWidth, uint32_t height = CellsVideo::kMostHeight) {
+    CellsVideo v{bits, width, height, {}, {}};
+    const std::string of = std::string(bits == 10 ? "loop-cells-10" : "loop-cells") + (height == 2160 ? "" : "-" + std::to_string(width) + "x" + std::to_string(height));
     std::vector<uint32_t> counts;
-    const auto add = [&](uint32_t from, uint32_t to, uint32_t times, uint32_t count = 1) {
-        for (; times; --times) v.add(from, to), counts.push_back(count);
+    const auto add = [&](const std::vector<CellsVideo::Box>& boxes, uint32_t times, uint32_t count = 1) {
+        for (; times; --times) v.add(boxes), counts.push_back(count);
     };
-    add(at(2) + 10, at(3) - 10, 12);          // the third strip alone, from the first key frame on
-    add(0, height, 12);                       // everything: whole pictures
-    add(at(2) + 10, at(3) - 10, 4);           // the third
-    add(at(3) + 50, at(3) + 60, 2);           // the fourth
-    add(height - 60, height, 1, 3);           // the last, held twice more
-    add(0, 0, 1);                             // nothing
-    add(at(1) - 8, at(1) + 12, 2);            // the first two
-    ASSERT_EQ(std::accumulate(counts.begin(), counts.end(), 0u), 36u);
+    // A small one beside the picture's middle, from the first key frame on; it is inside the area's 6 and 10.
+    const CellsVideo::Box small{width * 5 / 8, height * 3 / 16, width * 7 / 10, height * 5 / 16}, corner{0, height - 60, width / 4, height},
+        tall{width - 200, 0, width, height}, wide{0, height / 2 + 6, width, height / 2 + 80};
+    add({small}, 12);
+    add({v.all()}, 12);          // everything: whole pictures
+    add({small}, 4);             // cells again, and others
+    add({corner, small}, 2);
+    add({corner}, 1, 3);         // held twice more
+    add({}, 1);                  // nothing
+    add({tall}, 2);
+    add({small}, 12);            // parts whose cells move from one key frame to the next
+    add({wide}, 12);
+    add({tall, corner}, 12);
+    ASSERT_EQ(std::accumulate(counts.begin(), counts.end(), 0u), 72u);
     std::vector<uint32_t> shows;
     for (uint32_t i = 0; i < counts.size(); ++i) shows.insert(shows.end(), counts[i], i);
 
+    const LoopEncoderOptions options = CellsVideo::options(true, bits, width, height);
     const std::string file = g.out + "/" + of + ".mp4", plain = g.out + "/" + of + "-whole.mp4";
-    const StripsRun r = stripsRun(v, StripsVideo::options(true, bits, width, height), file, counts), whole = stripsRun(v, StripsVideo::options(false, bits, width, height), plain, counts);
-    EXPECT_EQ(r.written, 36u);
-    EXPECT_EQ(whole.written, 36u);
-    EXPECT_EQ(whole.stats.inStrips, 0u);
+    const CellsRun r = cellsRun(v, options, file, counts), whole = cellsRun(v, CellsVideo::options(false, bits, width, height), plain, counts);
+    EXPECT_EQ(r.written, 72u);
+    EXPECT_EQ(whole.written, 72u);
+    EXPECT_EQ(whole.stats.inCells, 0u);
     EXPECT_EQ(r.stats.coded, counts.size() - 1) << "the picture in which nothing changes is not encoded";
     EXPECT_EQ(whole.stats.coded, counts.size() - 1) << "nor in whole pictures";
     EXPECT_EQ(r.stats.equal, 1u);
-    EXPECT_EQ(r.stats.inStrips, 21u) << "two parts of three, and no repeat";
-    EXPECT_EQ(r.stats.strips, 8 + 11 + 8 + 3 + 2 + 1 + 0 + 4u);
-    const auto got = stripsPsnr(file, v, shows), want = stripsPsnr(plain, v, shows);
+    EXPECT_EQ(r.stats.inCells, counts.size() - 1 - 12) << "every part but the second";
+    // Five key frames of up to twelve, and behind them the cells of a few boxes.
+    EXPECT_LT(r.stats.cells, 5 * 12 + 2 * (counts.size() - 12));
+    const auto got = areasPsnr(file, v, shows), want = areasPsnr(plain, v, shows);
     double worst = 0, lowest = 100;
     for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
-        for (size_t i = 0; i < 8; ++i) {
-            EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", strip " << i;
+        for (size_t i = 0; i < got[n].size(); ++i) {
+            // The second part is of halves. What moves over the middle has nothing to be predicted from there, as at any cell's
+            // edge, and here nine new rows of a busy texture come over it with every picture. Whole pictures predict those from
+            // the finer key frame.
+            const bool over = n >= 12 && n < 24 && (i / 4 == 3 || i / 4 == 4);
+            EXPECT_GT(got[n][i], want[n][i] - (over ? 3 : 1)) << "picture " << n << ", area " << i;
             worst = std::max(worst, want[n][i] - got[n][i]), lowest = std::min(lowest, got[n][i]);
         }
     auto stream = probe(file);
     EXPECT_EQ(stream["pix_fmt"], bits == 10 ? "yuv420p10le" : "yuv420p");
     EXPECT_EQ(stream["profile"], bits == 10 ? "Main 10" : "Main");
     EXPECT_EQ(stream["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
-    record("{\"case\": \"" + of + "\", \"min_strip_psnr_db\": " + std::to_string(lowest) + ", \"most_below_whole_db\": " +
-           std::to_string(worst) + ", \"open_ms\": " + std::to_string(double(r.stats.stripsOpenNs) / 1e6) + "}");
+    const auto ms = [](uint64_t ns) { return std::to_string(double(ns) / 1e6); };
+    record("{\"case\": \"" + of + "\", \"min_area_psnr_db\": " + std::to_string(lowest) + ", \"most_below_whole_db\": " + std::to_string(worst) +
+           ", \"cells\": " + std::to_string(r.stats.cells) + ", \"open_ms\": " + ms(r.stats.cellsOpenNs) + ", \"wait_ms\": " + ms(r.stats.cellsWaitNs) +
+           ", \"move_ms\": " + ms(r.stats.cellsMoveNs) + ", \"slots_ms\": " + ms(r.stats.slotsNs) + ", \"submit_ms\": " + ms(r.stats.submitNs) + "}");
 
     // The choice comes from the pictures alone.
-    EXPECT_TRUE(stripsRun(v, StripsVideo::options(true, bits, width, height), file, counts).pictures == r.pictures) << "two runs differ";
+    EXPECT_TRUE(cellsRun(v, options, file, counts).pictures == r.pictures) << "two runs differ";
+    // An encoder that has served another stream makes the same of this one: one with cells in other places and other samples
+    // in them, which its sessions and their inputs may still hold.
+    CellsVideo other{bits, width, height, {}, {}};
+    for (uint32_t i = 0; i < 12; ++i) other.add({corner});
+    for (uint32_t i = 0; i < 12; ++i) other.add({tall});
+    for (uint32_t i = 0; i < 12; ++i) other.add({other.all()});
+    for (uint8_t& b : other.nv12) b = uint8_t(255 - b);
+    {
+        loopfeed::Feeder feeder(options, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        std::vector<std::vector<uint8_t>> pictures;
+        std::string failure;
+        for (const CellsVideo* now : {&other, &v}) {
+            pictures.clear();
+            feeder.rows = now->rows;
+            feeder.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { pictures.emplace_back(b.begin(), b.end()); };
+            feeder.run(now->samples(), file, loopfeed::Fault::None, &failure, now == &v ? counts : std::vector<uint32_t>{});
+            EXPECT_EQ(failure, "");
+        }
+        EXPECT_EQ(feeder.errors(), 0u);
+        EXPECT_TRUE(pictures == r.pictures) << "the second stream of an encoder differs";
+    }
 
-    // Hashes that call a changed strip equal are seen.
-    StripsVideo wrong = v;
+    // Hashes that call a changed cell equal are seen.
+    CellsVideo wrong = v;
     for (size_t n = 9; n < 12; ++n) wrong.rows[n] = wrong.rows[8];
     const std::string bad = g.out + "/" + of + "-wrong.mp4";
-    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true, bits, width, height), bad, counts).stats.inStrips, 18u);
-    const auto seen = stripsPsnr(bad, v, shows);
+    EXPECT_EQ(cellsRun(wrong, options, bad, counts).stats.inCells, r.stats.inCells - 3);
+    const auto seen = areasPsnr(bad, v, shows);
     ASSERT_GT(seen.size(), 11u);
-    EXPECT_LT(seen[11][2], want[11][2] - 10);
+    EXPECT_LT(seen[11][6], want[11][6] - 3);
 }
 
-TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
+TEST_F(Encode, TheLoopsSinkEncodesOnlyTheCellsThatChange) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
-    if (!kStrips) GTEST_SKIP() << "this encoder has no strips";
-    onlyTheStripsThatChange(8);
-    onlyTheStripsThatChange(8, 1920, 1080);
+    if (!kCells) GTEST_SKIP() << "this encoder has no cells";
+    onlyTheCellsThatChange(8);
+    onlyTheCellsThatChange(8, 1920, 1080);
+    onlyTheCellsThatChange(8, 1080, 1920);
 }
-// The same in Main 10, whose strips and repeats the writers take as they are.
-TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
+// The same in Main 10, whose cells and repeats the writers take as they are.
+TEST_F(Encode, TheLoopsSinkEncodesCellsAndRepeatsInTenBits) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
-    if (kStrips) {
-        onlyTheStripsThatChange(10);
+    if (kCells) {
+        onlyTheCellsThatChange(10);
+        onlyTheCellsThatChange(10, 1920, 1080);
     } else {
-        StripsVideo pan;
+        CellsVideo pan;
         pan.bits = 10;
-        for (uint32_t i = 0; i < 20; ++i) pan.add(0, 2160);
-        const StripsRun off = stripsRun(pan, StripsVideo::options(false, 10), g.out + "/loop-pan-10.mp4"),
-                        on = stripsRun(pan, StripsVideo::options(true, 10), g.out + "/loop-pan-strips-10.mp4");
+        for (uint32_t i = 0; i < 20; ++i) pan.add({pan.all()});
+        const CellsRun off = cellsRun(pan, CellsVideo::options(false, 10), g.out + "/loop-pan-10.mp4"),
+                        on = cellsRun(pan, CellsVideo::options(true, 10), g.out + "/loop-pan-cells-10.mp4");
         ASSERT_EQ(on.pictures.size(), 20u);
-        EXPECT_TRUE(on.pictures == off.pictures) << "asked for strips, the encoder makes other pictures";
-        EXPECT_EQ(streamSettings(StripsVideo::options(true, 10)), streamSettings(StripsVideo::options(false, 10)));
+        EXPECT_TRUE(on.pictures == off.pictures) << "asked for cells, the encoder makes other pictures";
+        EXPECT_EQ(streamSettings(CellsVideo::options(true, 10)), streamSettings(CellsVideo::options(false, 10)));
     }
-    LoopEncoderOptions eight = StripsVideo::options(true), ten = StripsVideo::options(true, 10);
+    LoopEncoderOptions eight = CellsVideo::options(true), ten = CellsVideo::options(true, 10);
     EXPECT_NE(streamSettings(eight), streamSettings(ten));
     std::string why;
     const auto file = LoopFile::create(pinnedTool("ffmpeg"), eight.format, g.out + "/loop-eight-bits.mp4", 2, &why);
@@ -1073,9 +1114,118 @@ TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
     EXPECT_EQ(file->claim(0, eight.format), "");
 }
 
+// What is looked at for longest is nearest to its frame: a key frame's picture, and one that stands for a fifth of a second.
+TEST_F(Encode, TheLoopsSinkWritesKeyFramesAndStandingPicturesFiner) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kCells) GTEST_SKIP() << "this encoder's quality is its own for every picture";
+    CellsVideo v{10, 1920, 1080, {}, {}};
+    for (uint32_t i = 0; i < 9; ++i) v.add({v.all()});
+    for (size_t i = 0; i < v.nv12.size(); ++i)  // grain of each picture's own: nothing predicts it, so each has its quantiser's error
+        v.nv12[i] = uint8_t(std::clamp(int(v.nv12[i]) + int((i * 2654435761u ^ (i / v.size() * 40503u + i) * 2246822519u) >> 13 & 31) - 16, 16, 235));
+    const std::vector<uint32_t> counts{1, 1, 1, 11, 1, 1, 12, 1, 1}, shows = [&] {
+        std::vector<uint32_t> s;
+        for (uint32_t i = 0; i < counts.size(); ++i) s.insert(s.end(), counts[i], i);
+        return s;
+    }();
+    for (const bool cells : {true, false}) {
+        SCOPED_TRACE(cells);
+        LoopEncoderOptions o = CellsVideo::options(cells, 10, 1920, 1080);
+        o.keyframeInterval = 120;
+        const std::string file = g.out + "/loop-finer.mp4";
+        ASSERT_EQ(cellsRun(v, o, file, counts).written, shows.size());
+        const auto areas = areasPsnr(file, v, shows);
+        ASSERT_EQ(areas.size(), shows.size());
+        std::array<double, 9> worst;
+        for (size_t n = 0; n < shows.size(); ++n) worst[shows[n]] = std::ranges::min(areas[n]);
+        for (const uint32_t still : {0u, 6u})
+            for (const uint32_t other : {2u, 3u, 4u, 5u, 8u}) EXPECT_GT(worst[still], worst[other] + 5) << still << " against " << other << ": " << worst[still] << ", " << worst[other];
+    }
+    // Whole pictures of an encoder that ended its stream before at either quantiser are those of a new one.
+    CellsVideo small{10, 1280, 720, {}, {}}, other{10, 1280, 720, {}, {}};
+    for (uint32_t i = 0; i < 9; ++i) small.add({small.all()}), other.add({other.all()});
+    for (uint8_t& b : other.nv12) b = uint8_t(255 - b);
+    const LoopEncoderOptions o = CellsVideo::options(false, 10, 1280, 720);
+    const std::string file = g.out + "/loop-finer-small.mp4";
+    const CellsRun first = cellsRun(small, o, file, counts);
+    for (const uint32_t last : {1u, 30u}) {
+        loopfeed::Feeder feeder(o, g.validation);
+        ASSERT_EQ(feeder.why(), "");
+        std::vector<std::vector<uint8_t>> pictures;
+        std::string failure;
+        for (const CellsVideo* now : {&other, &small}) {
+            pictures.clear();
+            feeder.rows = now->rows;
+            feeder.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { pictures.emplace_back(b.begin(), b.end()); };
+            feeder.run(now->samples(), file, loopfeed::Fault::None, &failure, now == &small ? counts : std::vector<uint32_t>{1, 1, 1, 1, 1, 1, 1, 1, last});
+            EXPECT_EQ(failure, "");
+        }
+        EXPECT_TRUE(pictures == first.pictures) << "after a stream whose last picture stood for " << last;
+    }
+    EXPECT_NE(streamSettings(CellsVideo::options(true, 10)).find(" finer/2 9"), std::string::npos);
+    EXPECT_EQ(streamSettings(CellsVideo::options(true, 8)).find(" finer"), std::string::npos);
+}
+
+// What comes to rest is made finer a fifth of a second later, whether the rest of the picture moves on or not.
+TEST_F(Encode, TheLoopsSinkCodesWhatComesToRestOnceMoreFiner) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kCells) GTEST_SKIP() << "this encoder's quality is its own for every picture";
+    // Grain of its own for each of a box's pictures: nothing predicts it, so each has its quantiser's error.
+    const auto grain = [](CellsVideo& v, const CellsVideo::Box& b, const std::function<uint32_t(uint32_t)>& of) {
+        for (uint32_t n = 0; n < v.frames(); ++n)
+            for (uint32_t y = b.top; y < b.bottom; ++y)
+                for (uint32_t x = b.left; x < b.right; ++x) {
+                    uint8_t& p = v.nv12[n * v.size() + size_t(y) * v.width + x];
+                    p = uint8_t(std::clamp(int(p) + int(((y * v.width + x) * 2654435761u ^ (of(n) * 40503u + x + y) * 2246822519u) >> 13 & 31) - 16, 16, 235));
+                }
+    };
+    const auto each = [](uint32_t n) {
+        std::vector<uint32_t> s(n);
+        std::iota(s.begin(), s.end(), 0u);
+        return s;
+    };
+    LoopEncoderOptions o = CellsVideo::options(true, 10, 1920, 1080);
+    o.keyframeInterval = 120;
+    const std::string file = g.out + "/loop-rests.mp4";
+    {  // two boxes, areas 0 and 27, of which the first stops with picture 20 and the second goes on
+        CellsVideo v{10, 1920, 1080, {}, {}};
+        const CellsVideo::Box stops{0, 0, 480, 135}, goes{1440, 810, 1920, 945};
+        for (uint32_t i = 0; i < 48; ++i) v.add(i <= 20 ? std::vector{stops, goes} : std::vector{goes});
+        grain(v, stops, [](uint32_t n) { return std::min(n, 20u); });
+        grain(v, goes, [](uint32_t n) { return n; });
+        const CellsRun r = cellsRun(v, o, file);
+        ASSERT_EQ(r.written, 48u);
+        EXPECT_EQ(r.stats.inCells, 48u);
+        EXPECT_EQ(r.stats.rested, 1u) << "once";
+        const auto areas = areasPsnr(file, v, each(48));
+        ASSERT_EQ(areas.size(), 48u);
+        EXPECT_LT(areas[30][0], areas[20][0] + 1) << "still as it was coded in motion";
+        EXPECT_GT(areas[31][0], areas[20][0] + 5) << "the twelfth picture that shows it";
+        EXPECT_GT(areas[47][0], areas[20][0] + 5);
+        EXPECT_LT(areas[47][27], areas[20][27] + 1) << "what moves is as before";
+        EXPECT_TRUE(cellsRun(v, o, file).pictures == r.pictures) << "two runs differ";
+    }
+    // Everything stops, and a commit comes for each frame all the same.
+    for (const uint32_t height : {1080u, 720u}) {
+        SCOPED_TRACE(height);
+        CellsVideo v{10, height * 16 / 9, height, {}, {}};
+        for (uint32_t i = 0; i < 48; ++i) v.add(i <= 20 ? std::vector{v.all()} : std::vector<CellsVideo::Box>{});
+        grain(v, v.all(), [](uint32_t n) { return std::min(n, 20u); });
+        o.format.width = v.width, o.format.height = height;
+        const CellsRun r = cellsRun(v, o, file);
+        ASSERT_EQ(r.written, 48u);
+        EXPECT_EQ(r.stats.coded, 22u);
+        EXPECT_EQ(r.stats.equal, 26u);
+        const auto areas = areasPsnr(file, v, each(48));
+        ASSERT_EQ(areas.size(), 48u);
+        EXPECT_LT(std::ranges::min(areas[30]), std::ranges::min(areas[20]) + 1);
+        EXPECT_GT(std::ranges::min(areas[31]), std::ranges::min(areas[20]) + 5);
+        EXPECT_GT(std::ranges::min(areas[47]), std::ranges::min(areas[20]) + 5);
+    }
+}
+
 // No chunk of one output is taken for another's, and no file holds two.
 TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
-    LoopEncoderOptions o = StripsVideo::options(true, 10);
+    LoopEncoderOptions o = CellsVideo::options(true, 10);
     const std::string srgb = streamSettings(o);
     std::string why;
     const auto file = LoopFile::create(pinnedTool("ffmpeg"), o.format, g.out + "/loop-outputs.mp4", 1, &why);
@@ -1092,51 +1242,67 @@ TEST_F(Encode, AnOutputsStreamsAreItsOwn) {
     EXPECT_NE(why.find("PQ"), std::string::npos) << why;
 }
 
-TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
+TEST_F(Encode, TheLoopsSinkWritesHalvesWhereNoCellsAreChosen) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
-    StripsVideo pan;
-    for (uint32_t i = 0; i < 20; ++i) pan.add(0, 2160);
-    const StripsRun off = stripsRun(pan, StripsVideo::options(false), g.out + "/loop-pan.mp4"),
-                    on = stripsRun(pan, StripsVideo::options(true), g.out + "/loop-pan-strips.mp4");
-    EXPECT_EQ(on.stats.inStrips, 0u);
+    CellsVideo pan;
+    for (uint32_t i = 0; i < 20; ++i) pan.add({pan.all()});
+    const CellsRun off = cellsRun(pan, CellsVideo::options(false), g.out + "/loop-pan.mp4"),
+                    on = cellsRun(pan, CellsVideo::options(true), g.out + "/loop-pan-cells.mp4");
+    EXPECT_EQ(on.stats.inCells, 0u);
     ASSERT_EQ(on.pictures.size(), 20u);
     ASSERT_EQ(off.pictures.size(), 20u);
-    size_t more = 0;
-    for (size_t i = 0; i < 20; ++i) {
-        const auto &a = off.pictures[i], &b = on.pictures[i];
-        if (i % 12 || !kStrips) {
-            EXPECT_TRUE(a == b) << "picture " << i;
-            continue;
-        }
-        // A key frame has one picture parameter set more, behind the encoder's own.
-        ASSERT_GT(b.size(), a.size());
-        ASSERT_LT(b.size(), a.size() + 24);
-        if (i) EXPECT_EQ(b.size() - a.size(), more);
-        more = b.size() - a.size();
-        const size_t from = size_t(std::ranges::mismatch(a, b).in1 - a.begin());
-        EXPECT_LT(from, 200u);
-        EXPECT_TRUE(std::equal(a.begin() + long(from), a.end(), b.begin() + long(from + more))) << "picture " << i;
-    }
-    // Without hashes nothing waits and nothing more is opened, and a stream of the same settings states the same sets.
+    EXPECT_EQ(on.stats.inHalves, kCells ? 20u : 0u);
+    EXPECT_EQ(off.stats.inHalves, 0u);
+    std::vector<uint32_t> shows(20);
+    std::iota(shows.begin(), shows.end(), 0u);
+    const auto got = areasPsnr(g.out + "/loop-pan-cells.mp4", pan, shows), want = areasPsnr(g.out + "/loop-pan.mp4", pan, shows);
+    for (size_t n = 0; n < std::min(got.size(), want.size()); ++n)
+        for (size_t i = 0; i < got[n].size(); ++i) EXPECT_GT(got[n][i], want[n][i] - 1) << "picture " << n << ", area " << i;
+    // Without hashes nothing waits, and each half is coded in every picture, as here.
     pan.rows.clear();
-    const StripsRun unknown = stripsRun(pan, StripsVideo::options(true), g.out + "/loop-pan-unknown.mp4");
+    const CellsRun unknown = cellsRun(pan, CellsVideo::options(true), g.out + "/loop-pan-unknown.mp4");
     EXPECT_TRUE(unknown.pictures == on.pictures);
-    EXPECT_EQ(unknown.stats.stripsOpenNs, 0u);
 
-    LoopEncoderOptions o = StripsVideo::options(true);
-    if (!kStrips) {
-        EXPECT_EQ(streamSettings(o), streamSettings(StripsVideo::options(false))) << "the bytes are the same";
+    LoopEncoderOptions o = CellsVideo::options(true);
+    if (!kCells) {
+        EXPECT_EQ(streamSettings(o), streamSettings(CellsVideo::options(false))) << "the bytes are the same";
         return;
     }
-    EXPECT_NE(streamSettings(o), streamSettings(StripsVideo::options(false)));
+    EXPECT_NE(streamSettings(o), streamSettings(CellsVideo::options(false)));
     LoopEncoderOptions shorter = o;
     shorter.ring = 16;
     EXPECT_NE(streamSettings(o), streamSettings(shorter)) << "a shorter ring looks less far ahead";
-    EXPECT_NE(streamSettings(StripsVideo::options(true, 8, 1920, 1080)), streamSettings(StripsVideo::options(false, 8, 1920, 1080)));
+    EXPECT_NE(streamSettings(CellsVideo::options(true, 8, 1920, 1080)), streamSettings(CellsVideo::options(false, 8, 1920, 1080)));
     o.format.height = 720, o.format.width = 1280;
     LoopEncoderOptions small = o;
-    small.strips = false;
-    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 1080p";
+    small.cells = false;
+    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no cells below 1080p";
+}
+// Of two sessions the driver takes a picture each in turn. So one of whole pictures must use both engines, or it holds up the
+// cells of the other and leaves an engine idle.
+TEST_F(Encode, AWholePictureIsSplitOverTwoEngines) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    if (!kCells) GTEST_SKIP() << "VideoToolbox shares out its engines by itself";
+    gpu::DeviceOptions d;
+    d.validation = g.validation;
+    std::string why;
+    const auto device = gpu::Device::create(d, &why);
+    ASSERT_TRUE(device) << why;
+    const auto host = createLoopEncoderHost(*device, &why);
+    ASSERT_TRUE(host) << why;
+    const uint32_t engines = host->sessions(kHardware);
+    for (const uint32_t height : {1080u, 2160u}) {
+        CellsVideo pan{8, height * 16 / 9, height, {}, {}};
+        for (uint32_t i = 0; i < 4; ++i) pan.add({pan.all()});
+        const CellsRun r = cellsRun(pan, CellsVideo::options(false, 8, pan.width, height), g.out + "/loop-split-" + std::to_string(height) + ".mp4");
+        ASSERT_EQ(r.pictures.size(), 4u);
+        for (const auto& picture : r.pictures) {
+            uint32_t slices = 0;  // NAL units of the coded picture itself
+            for (size_t i = 3; i < picture.size(); ++i)
+                slices += picture[i - 1] == 1 && !picture[i - 2] && !picture[i - 3] && (picture[i] >> 1 & 63) < 32;
+            EXPECT_EQ(slices, std::min(engines, 2u)) << height << " lines";
+        }
+    }
 }
 
 // A run past what one picture can be repeated for is encoded again, as a key frame.

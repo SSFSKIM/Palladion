@@ -1,9 +1,10 @@
-"""The files a script names (a model, and what it names itself), by the rule for every one of them: root `I5`,
-`palladion_materializer.blobstore.resolve`."""
+"""The files a script names. One whose contents the package takes (a picture, a drawing) is `found`. One that the package names
+itself (a model and what that names, a typeface) is `kept`, by root `I5`, `palladion_materializer.blobstore.resolve`."""
 
 from __future__ import annotations
 
 import dataclasses
+import glob
 import os
 import re
 from pathlib import Path
@@ -18,6 +19,35 @@ def beside(site: str) -> Path:
     from palladion.core.invocation import scene_script
 
     return scene_script() or Path(os.path.abspath(site))
+
+
+def found(name: str | os.PathLike, site: str) -> Path:
+    """The file that a line of `site` names, whose contents go into the package: a whole path as it is, another beside the file it is
+    named in, beside the scene's script, or where the program runs, the first that is there."""
+    path = Path(os.path.expanduser(os.fspath(name)))
+    tried = dict.fromkeys(Path(os.path.normpath(d / path)) for d in _folders(site))
+    for p in tried:
+        if p.is_file():
+            return p
+    raise _unread(tried)
+
+
+def all_found(pattern: str | os.PathLike, site: str) -> list[Path]:
+    """The files that a pattern in `site` names (`art/*.png`), all from the first place where there are any (`found`)."""
+    pattern = os.path.expanduser(os.fspath(pattern))
+    for d in dict.fromkeys(_folders(site)):
+        if files := [Path(os.path.normpath(f)) for f in glob.glob(os.path.join(glob.escape(str(d)), pattern)) if os.path.isfile(f)]:
+            return files
+    raise _unread(dict.fromkeys(os.path.normpath(os.path.join(d, pattern)) for d in _folders(site)))
+
+
+def _folders(site: str) -> tuple:
+    return Path(os.path.abspath(site)).parent, beside(site).parent, Path.cwd()
+
+
+def _unread(tried) -> FileUnread:
+    first, *more = map(str, tried)
+    return FileUnread(f"there is no file {first!r}" + "".join(f", nor {p!r}" for p in more))
 
 
 def kept(name: str | os.PathLike, script: Path) -> Path:

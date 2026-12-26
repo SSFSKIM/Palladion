@@ -22,7 +22,9 @@ from .shape_matchers import *  # noqa: F401,F403
 from .shape_matchers import __all__ as _shape_matchers
 from .shapes import *  # noqa: F401,F403
 from .shapes import __all__ as _shapes
+from .svg_path import *  # noqa: F401,F403
+from .svg_path import __all__ as _svg_path
 from .tips import *  # noqa: F401,F403
 from .tips import __all__ as _tips
 
-__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed, *_boundary, *_shapes]
+__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed, *_boundary, *_shapes, *_svg_path]

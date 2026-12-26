@@ -9,6 +9,7 @@
 // each tile also writes what its loops did, which a test compares with the
 // counts the passes were priced by. COVERAGE2D_FAULT_* are the harness's
 // controls (CMakeLists.txt): one bounded fault each, that has to be seen.
+import palladion.gpu.push;
 #include "coverage2d_paint.slang"
 #include "overlay_record.slang"
 
@@ -39,7 +40,7 @@ struct Compose {
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
-    uint64_t* products;  // of a step that reads kept layers: where each of them is
+    [MayBeNull] uint64_t* products;  // of a step that reads kept layers: where each of them is, for a row of PAINT_LAYER
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -107,7 +108,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, g.products, row, pixel); }
+Drawn drawnAt<let RARE : bool, let DRAWN : bool>(Row row, uint2 pixel) { return drawnBy<RARE, DRAWN>(g.paints, g.places, g.products, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
 uint4 recordOf(uint4 c, float4 keep) {
     return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
@@ -118,7 +119,7 @@ uint4 baseColor() {
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
-// over the first of them.
+// over any of them: a line thinner than a pixel is not over each.
 struct Points {
     float4 keep;
     uint entity;
@@ -127,10 +128,8 @@ struct Points {
         entity = 0u;
     }
     [mutating] void cover(uint bits, float4 k, Row row) {
-        if ((bits & 1u) != 0u) {
-            keep.x *= k.x;
-            entity = row.entity();
-        }
+        if (bits != 0u) entity = row.entity();
+        if ((bits & 1u) != 0u) keep.x *= k.x;
         if ((bits & 2u) != 0u) keep.y *= k.y;
         if ((bits & 4u) != 0u) keep.z *= k.z;
         if ((bits & 8u) != 0u) keep.w *= k.w;
@@ -251,18 +250,18 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false>(row, p);
+            const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint v = hit == 1u ? 65536u | (15u << 17) : w.record[hit];
-            c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+            c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
             at.cover(v >> 17, d.keep, row);
 #else
             if (hit == 1u) {
-                c = blend(d.mode, c, d.color);
+                c = blend<false>(d.mode, c, d.color);
                 at.cover(15u, d.keep, row);
             } else {
                 const uint v = w.record[hit];
-                c = blend(d.mode, c, scaled(d.color, v & 0x1FFFFu));
+                c = blend<false>(d.mode, c, scaled(d.color, v & 0x1FFFFu));
                 at.cover(v >> 17, d.keep, row);
             }
 #endif
@@ -361,18 +360,18 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
             const uint hit = w.next(entry);
             if (hit == 0u) continue;
             let row = rowOf(entry);
-            const Drawn d = drawnAt<false>(row, p);
+            const Drawn d = drawnAt<false, false>(row, p);
 #if PAINTS
             const uint2 m = hit == 1u ? uint2(0xFFFFFFFFu, 0xFFFFFFFFu) : uint2(w.record[hit], w.record[hit + 1u]);
             {
-                f.apply(m, d);
+                f.apply<false>(m, d);
 #else
             if (hit == 1u) {
-                f.applyAll(d);
+                f.applyAll<false>(d);
                 at.cover(15u, d.keep, row);
             } else {
                 const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
-                f.apply(m, d);
+                f.apply<false>(m, d);
 #endif
                 at.cover(pointBits(m), d.keep, row);
 #ifdef COVERAGE2D_FOUND

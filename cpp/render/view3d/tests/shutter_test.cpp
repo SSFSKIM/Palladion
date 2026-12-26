@@ -2,6 +2,8 @@
 #include <cstring>
 
 #include "palladion/scene/moments.h"
+#include "../../../gpu/tests/builder.h"
+#include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -36,10 +38,46 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
     EXPECT_TRUE(ran(s, 8).contains(glass));
     EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
   }
+  EXPECT_EQ(ran({.haze = true}, 8).count("abuf_px_cs.opaque.air"), 8u) << "what lies in the air is asked at every step";
   EXPECT_FALSE(ran({.way = 0}, 8).contains(lookup)) << "nothing moves";
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
+}
+
+// One block serves the picture's kernels, and each pass fills in what its own read: the shader tool finds out what that is,
+// and the layer refuses a null pointer there and nowhere else. What they read under a flag alone may be missing.
+TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
+  using Block = regions::shaders::push::shutter::g;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  gpu::testing::Builder b;
+  b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
+  const gpu::PassGraph graph = b.build();
+  const std::pair kinds{"kinds", Block::offset::kinds}, lists{"lists", Block::offset::lists}, counts{"counts", Block::offset::counts}, varied{"varied", Block::offset::varied};
+  for (const auto& [entry, field, reads] :
+       {std::tuple{"csCards", kinds, true}, {"csGeneral", kinds, true}, {"csPlain", kinds, true}, {"csCovered", kinds, false}, {"csAlong", lists, true},
+        {"csStill", lists, false}, {"csHidden", counts, true}, {"csGeneral", counts, false}, {"csOver", counts, false}, {"csOver", varied, true}, {"csGeneral", varied, false}}) {
+    SCOPED_TRACE(std::string(entry) + ", " + field.first);
+    const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
+    ASSERT_TRUE(pipeline);
+    for (const bool null : {false, true}) {
+      std::array<std::byte, Block::size> push;
+      push.fill(std::byte{1});
+      if (null) std::memset(push.data() + field.second, 0, 8);
+      const auto frame = testing::serial_admit(*d, gpu::needOf(graph, gpu::DeviceClass::VulkanCore)).frame;
+      ASSERT_TRUE(frame);
+      const auto recording = d->record(frame, graph);
+      auto* e = recording->list(0)->compute(0);
+      ASSERT_TRUE(e) << recording->refusal();
+      e->dispatch(pipeline.get(), push.data(), Block::size, 1);
+      EXPECT_EQ(recording->refusal(), null && reads ? "dispatch: pass 0: pipeline '" + std::string(entry) + "' is pushed a null pointer in " + field.first +
+                                                          ", at byte " + std::to_string(field.second) + ", which its entry reads"
+                                                    : "");
+      recording->drop();
+      frame->release();
+      d->reclaim();
+    }
+  }
 }
 
 // Of a frame described at its views' instants, a quarter and three quarters into the shutter.
@@ -242,10 +280,10 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
   for (const bool under : {true, false})
     for (const Overlays& o : kOverlayShapes) {
       if (o.moving && !under) continue;  // that one takes a single overlay
-      const auto reg = registry(false, true, o.tiled, 64, under);
+      const auto reg = registry(false, true, o.tiled, {.under = under}), coded = registry(true, false, o.tiled, {.under = under}, false, {}, true);
       std::string why;
-      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
-      ASSERT_TRUE(pl) << why;
+      const auto pl = Pipelines::warm(*reg, *d, nullptr, &why), coded_pl = Pipelines::warm(*coded, *d, nullptr, &why);
+      ASSERT_TRUE(pl && coded_pl) << why;
       for (const auto& [name, scene] : scenes)
         for (const auto& [steps, given] : {std::pair{4u, false}, {8u, false}, {16u, false}, {4u, true}, {8u, true}, {16u, true}}) {
           if (o.moving && steps > 8) continue;  // it takes eight at the most
@@ -255,12 +293,19 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
           Shutter s = scene;
           s.steps = steps, s.overlay = o.still, s.moving_overlay = o.moving;
           s.glass |= s.display_glass;
-          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, {.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given}, nullptr, passes));
+          const Ask ask{.width = 320, .height = 180, .steps = steps, .two_views = true, .wide = given, .lit = given};
+          ASSERT_NO_FATAL_FAILURE(ask_all(*d, reg, pl, meshes, store, s, ask, nullptr, passes));
+          for (const FusedOutput form : {FusedOutput::Linear, FusedOutput::Linear10}) {
+            Ask samples = ask;
+            samples.form = form;
+            ASSERT_NO_FATAL_FAILURE(ask_all(*d, coded, coded_pl, meshes, store, s, samples, nullptr, passes));
+          }
         }
     }
   for (const char* pass : {"shutter.lookup.opaque: shutter.overlays", "shutter.lookup: shutter.overlays", "shutter.given.rigid: shutter.overlays",
                            "shutter.given: shutter.overlays", "shutter.need.rigid: shutter.need0", "shutter.need: shutter.need0", "shutter.motion.rigid: shutter.open1",
-                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer"})
+                           "shutter.motion: shutter.open1", "shutter.glass: shutter.glass.layer", "shutter.lookup.codes8: shutter.codes", "shutter.lookup.opaque.codes10: shutter.codes",
+                           "shutter.given.codes10: shutter.codes", "shutter.given.rigid.codes8: shutter.codes"})
     EXPECT_TRUE(passes.contains(pass)) << pass;
 }
 

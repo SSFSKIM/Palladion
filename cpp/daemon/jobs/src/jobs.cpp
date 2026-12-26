@@ -35,9 +35,11 @@
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/render/delegate/frame_bound.h"
+#include "palladion/render/source/package.h"
 #include "box_filter.h"
 #include "caption.h"
 #include "encode_seam.h"
+#include "exposure.h"
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "mixed.h"
@@ -105,6 +107,8 @@ Gpu& gpu() {
     o.onError = [](const char* m) {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
+    const std::string kept = kept_pipelines();
+    o.pipelineCache = kept.c_str();
     g.device = rhi::createDevice(backend, o);
     if (!g.device)
       throw JobError(std::string("no ") + rhi::backendName(backend) +
@@ -196,7 +200,7 @@ PackageFacts known_facts(const dl::PackageFrames& pkg) {
 }
 // What only the loop draws in the package, here.
 std::string loop_only_in(const JobRequest& q, const dl::PackageFrames& pkg) {
-  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(q.roots.cache); });
+  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(); });
 }
 
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
@@ -385,14 +389,14 @@ constexpr const char* kNoShadows = "this device traces no rays";
 #endif
 
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
-  if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
+  if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
                                                 (by_the_loop ? kNoShadows : "the present renderer drew them"));
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
-  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
+  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames: its scene plays and waits for no time at all, and `scene.wait(1)` holds it for a second");
 }
 
 // ------------------------------------------------------------------ frames into a sink
@@ -609,7 +613,7 @@ Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W
 
 // Before the present renderer draws what the loop refused: it would leave out the shadows that the loop draws here.
 void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
-  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays(q.roots.cache))
+  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays())
     throw JobError(f.casts + ", which only the frame loop draws");
 }
 
@@ -1049,8 +1053,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     if (first < 0 || last < first || last >= open_now[0]->frame_count())
       throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
                      std::to_string(open_now[0]->frame_count()) + " frames");
-    const std::uint32_t even = std::max(1u, r.cells());
-    asked = named ? r.frames()->size() : ranged ? std::uint64_t(std::min<std::int64_t>(even, last - first + 1)) : even;
+    asked = named ? r.frames()->size() : std::uint64_t(std::min<std::int64_t>(std::max(1u, r.cells()), last - first + 1));
   }
   const std::uint32_t cw = std::max(8u, r.cell_width());
   if (asked > kSheetCells || cw > kSheetSide)
@@ -1549,7 +1552,7 @@ JobReply dump_job(const JobRequest& q) {
   require_frames(*pkg, "dump");
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
-      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
+      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), std::uint32_t(std::min<std::int64_t>(12, pkg->frame_count())));
   write_in_order(q, out, bytes_of(lint::layout_dump(pkg->container(), pkg->evaluator(), frames)));
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
@@ -1653,6 +1656,72 @@ JobReply pick_job(const JobRequest& q, std::optional<Painter> asked_for, bool) {
   return reply_of(fbb, b.Finish());
 }
 
+// ------------------------------------------------------------------ meter
+
+JobReply meter_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::MeterRequest& r = request<W::MeterRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  std::shared_ptr<const scene::FrameDescription> shown;
+  if (pkg && !eval::frame_of(*pkg->container().package(), r.frame(), d)) pkg.reset();
+  if (pkg) shown = render::source::Describer(opened_scene(*pkg)).describe(r.frame(), {}, d);
+  if (!shown) {
+    const auto oc = outcome(fbb, false, d);
+    W::MeterReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
+  require_drawable(r.settings(), *pkg, true);
+  const S::Composition& composition = *pkg->container().package()->composition();
+  if (r.nodes())
+    for (const std::uint32_t n : *r.nodes())
+      if (n >= composition.nodes()->size()) throw JobError("meter: node " + std::to_string(n) + " is none of the package's");
+  detail::Metering m;
+  detail::Ends ends;
+  const double stated = shown->finish ? std::log2(double(shown->finish->exposure)) : 0;
+  std::uint32_t errors = 0;
+  const bool drawn = !render::source::has_3d(*shown) && shown->world.empty() && !shown->finish;
+  if (!drawn) {
+    const std::unique_ptr<PicturePath> path =
+        loop_pictures({.q = q, .job = "meter", .package = *pkg, .settings = r.settings(), .measured = true, .files = {resolve(q, r.package(), "package")}});
+    path->ready(d);
+    detail::MeterAsk ask;
+    ask.width = path->maker().width, ask.height = path->maker().height;
+    const eval::EvaluatedScene now = pkg->evaluator().evaluate(pkg->evaluator().grid().frame_start(r.frame()));
+    detail::see_by(ask, r.nodes() ? std::span(r.nodes()->data(), r.nodes()->size()) : std::span<const std::uint32_t>(), composition,
+                   pkg->evaluator(), now, *shown);
+    const std::string look = r.settings() && r.settings()->look() ? std::string(ir::look_view_transform(r.settings()->look()->string_view())) : "";
+    ends = detail::ends_of(ask.has_3d ? ir::shown_by(look, shown->view->look) : "");
+    const std::int64_t frames[] = {r.frame()};
+    path->draw(frames, {.cache = false}, [&](const Picture& f) {
+      ask.numbers = f.pixels().rgba8;
+      m = detail::meter(ask, ends);
+    }, d);
+    errors = path->errors();
+  }
+  const auto oc = outcome(fbb, true, d);
+  W::MeterReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_none(drawn ? W::Unmetered::Drawn : W::Unmetered(m.none));
+  b.add_of(W::Metered(m.of));
+  b.add_exposure(m.stops);
+  b.add_stated(stated);
+  b.add_light(m.light);
+  b.add_share(m.share);
+  b.add_nearest(m.nearest);
+  b.add_farthest(m.farthest);
+  b.add_above_white(m.above);
+  b.add_below_black(m.below);
+  b.add_white(ends.white);
+  b.add_black(ends.black);
+  b.add_backend_errors(errors);
+  b.add_job_seconds(seconds_since(job_start));
+  return reply_of(fbb, b.Finish());
+}
+
 // ------------------------------------------------------------------ blobs
 
 JobReply blobs_job(const JobRequest& q) {
@@ -1722,6 +1791,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, painted<W::PickRequest, pick_job>, Lane::Picture);
+  registry.add_flatbuffer<W::MeterRequest>("meter", Replay::Yes, meter_job, Lane::Picture);
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);

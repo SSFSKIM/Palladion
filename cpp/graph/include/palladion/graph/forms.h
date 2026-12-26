@@ -10,6 +10,7 @@
 //             store  64-byte records, one per unresolved pixel (per sample four words of two halves)
 //           textures single-sample, sampled and storage, copy source. Every value is a half rounded to nearest even
 //           before it is stored: rounding `roundHalf` (shaders/tier1/half16.slang).
+//   y10.v2  what engine.view3d stores: y10.v1 without `depth`, which nothing reads. y10.v1 is left to the graph's own tests.
 //   ids.v1  an ids port's product, the entity buffer: one R32Uint texture (Y10's `entity` for the 3D view). Exact, so
 //           it needs no rounding of its own; it is never elided, being frame-local and never fused across.
 #pragma once
@@ -18,9 +19,10 @@
 namespace palladion::graph {
 
 inline constexpr const char* kY10 = "y10.v1";
+inline constexpr const char* kStoredView = "y10.v2";
 inline constexpr const char* kIds = "ids.v1";
 
-/// Registers y10.v1 and ids.v1.
+/// Registers y10.v1, y10.v2 and ids.v1.
 void register_engine_forms(Registry& r);
 
 }  // namespace palladion::graph

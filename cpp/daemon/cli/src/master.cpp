@@ -160,9 +160,6 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       const auto* at = solved->Get(c->interval());
       const std::int64_t from = std::max(std::int64_t(at->start()), shot.first), to = std::min(std::int64_t(at->end()), shot.end);
       if (from >= to) continue;  // cut away
-      // No renderer draws a clip yet (C7 M4): said, since the video is whole without it.
-      std::fprintf(stderr, "palladion: warning: the picture of %s is not in the video: the engine does not draw generated clips yet%s\n",
-                   name.c_str(), c->file() && c->file()->sound() ? "; its sound is" : "");
       if (!c->file() || !c->file()->sound()) continue;
       media::Stem s;
       s.name = name;
@@ -669,7 +666,7 @@ bool master(Client& client, const MasterOptions& o) {
     q.rate = plan->rate;
     q.sound = track.file, q.soundSamples = track.samples;
     q.output = beside.finished.string();
-    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb);
+    q.output_transform = ir::output_transform_of(o.output_transform).value_or(ir::OutputTransform::Srgb), q.bits = p.bits;
     if (!media::assemble(q, &error)) ok = say(error);
     const auto write = [&](const fs::path& file, const std::string& text) {
       return ir::write_file_atomic(file, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error) ||

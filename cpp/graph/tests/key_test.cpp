@@ -72,12 +72,35 @@ void register_world_kinds(Registry& r) {
   if (!r.add_kind(std::move(world), &error) || !r.add_kind(std::move(over), &error)) throw std::logic_error(error);
 }
 
+// A finish, whose nodes are cpp/render/loop's and get what they do from the description (render/source).
+void register_finish_kind(Registry& r) {
+  NodeKind finish;
+  finish.id = "t.finish", finish.stage = Stage::Frame, finish.conversion = Conversion::Composite;
+  PortDecl light;
+  light.name = "light", light.domain = Domain::DisplayLinear, light.structure = Structure::PerPixel, light.coverage = Coverage::None;
+  finish.inputs = {light};
+  ParamDecl numbers, above;
+  numbers.name = "numbers", numbers.type = ParamType::Hash;
+  above.name = "above_white", above.type = ParamType::Bool;
+  finish.params = {numbers, above};
+  finish.output = fixed(ProductType{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, Raster{}});
+  std::string error;
+  if (!r.add_kind(std::move(finish), &error)) throw std::logic_error(error);
+}
+FinishBy finish_of(const scene::FrameDescription& d) {
+  if (!d.finish && !d.above_white) return {};
+  return [&d](GraphBuilder& b, NodeRef light, const auto& effects, const auto&) {
+    return b.add("t.finish", {Value::of(d.finish ? d.finish->hash : ir::Hash{}), Value::boolean(d.above_white)}, {{Input::of(effects(light))}});
+  };
+}
+
 const RegistrySnapshot& registry() {
   static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
     register_surface_kind(x);
     register_world_kinds(x);
+    register_finish_kind(x);
     register_test_kinds(x);
     return x.freeze();
   }();
@@ -107,7 +130,7 @@ std::optional<WorldInputs> world_of(const scene::FrameDescription& d) {
 
 ir::Hash key_of(const scene::FrameDescription& d) {
   const auto world = world_of(d);
-  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, {}, world ? &*world : nullptr);
+  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, {}, world ? &*world : nullptr, finish_of(d));
   if (!r.graph) {
     ADD_FAILURE() << all(r);
     return {};
@@ -440,20 +463,35 @@ TEST(TodaysGraph, AGraftedPictureIsTheSamePicture) {
   EXPECT_EQ(both.graph->nodes().size(), g.nodes().size() - 1) << "all but its output";
 }
 
-TEST(TodaysGraph, AGraftedPictureReadsNoOtherFrame) {
-  GraphBuilder g(registry());
-  const auto at = [&](std::int32_t frame, float radius) {
-    return g.add("t.blur", {Value::f32(radius)}, {{Input::of(g.add("t.fill", {Value::u32(1)}, {}, {}, frame))}}, "src", frame);
-  };
-  const NodeRef now = at(0, 1), before = at(-1, 2);
-  g.picture(g.add("t.temporal", {Value::f32(1)}, {{Input::of(now)}, {Input::frame(-1, "src", before)}, {Input::absent()}}));
-  const BuildResult built = g.build();
-  ASSERT_TRUE(built.graph) << all(built);
-  GraphBuilder b(registry());
-  b.picture(b.graft(*built.graph));
-  const BuildResult refused = b.build();
-  EXPECT_FALSE(refused.graph);
-  EXPECT_NE(all(refused).find("a node of another frame or context"), std::string::npos) << all(refused);
+// What it reads of other frames comes along, each at its own offset, though the graph it comes from has one node for equal ones.
+TEST(TodaysGraph, AGraftedPictureKeepsWhatItReadsOfOtherFrames) {
+  for (const float before : {2.f, 1.f}) {  // another picture then, or this one's
+    GraphBuilder g(registry());
+    const auto at = [&](std::int32_t frame, float radius) {
+      return g.add("t.blur", {Value::f32(radius)}, {{Input::of(g.add("t.fill", {Value::u32(1)}, {}, {}, frame))}}, "src", frame);
+    };
+    const NodeRef now = at(0, 1), then = at(-1, before);
+    g.picture(g.add("t.temporal", {Value::f32(1)}, {{Input::of(now)}, {Input::frame(-1, "src", then)}, {Input::absent()}}));
+    const BuildResult built = g.build();
+    ASSERT_TRUE(built.graph) << all(built);
+    GraphBuilder b(registry());
+    b.picture(b.graft(*built.graph));
+    const BuildResult again = b.build();
+    ASSERT_TRUE(again.graph) << all(again);
+    EXPECT_EQ(keys_of(*again.graph), keys_of(*built.graph));
+    EXPECT_EQ(again.graph->order_key(), built.graph->order_key());
+    // One node of it, as the frame's before this one's.
+    GraphBuilder one(registry());
+    const auto src = one.graft(*built.graph, "src", -1);
+    ASSERT_TRUE(src);
+    EXPECT_FALSE(one.graft(*built.graph, "elsewhere", -1));
+    one.picture(one.add("t.temporal", {Value::f32(1)}, {{Input::of(one.add("t.blur", {Value::f32(5)}, {{Input::of(one.add("t.fill", {Value::u32(1)}))}}))}, {Input::frame(-1, "src", *src)}, {Input::absent()}}));
+    const BuildResult other = one.build();
+    ASSERT_TRUE(other.graph) << all(other);
+    const Node& n = other.graph->nodes()[other.graph->resolved(*src)];
+    EXPECT_EQ(n.frame, -1);
+    EXPECT_EQ(n.hash, built.graph->nodes()[built.graph->resolved(now)].hash);
+  }
 }
 
 // Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes

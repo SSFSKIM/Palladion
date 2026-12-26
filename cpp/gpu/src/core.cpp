@@ -292,6 +292,9 @@ std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle) {
         if (got >= p.shortfall) break;
         out.push_back(i), got += idle[i].bytes;
     }
+    // Older ones that a later, larger one made needless stay: the next frame would make them again.
+    for (size_t n = out.size(); n-- > 0;)
+        if (got - idle[out[n]].bytes >= p.shortfall) got -= idle[out[n]].bytes, out.erase(out.begin() + std::ptrdiff_t(n));
     return out;
 }
 }  // namespace needplan
@@ -1121,15 +1124,18 @@ enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physica
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
-// offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
-bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
+// offset aligned as the backend places it (what lies before that offset stays free), a texture across no multiple of
+// `border` (DeviceLimits::textureBorder, clearOfBorder; no other kind has one); the range is taken from `arenas`.
+bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, uint64_t border, int& arena,
+             uint64_t& offset) {
+    if (kind != MemKind::Textures) border = 0;
     for (size_t a = 0; a < arenas.size(); ++a) {
         if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
         std::map<uint64_t, uint64_t>& free = arenas[a].free;
         for (auto it = free.begin(); it != free.end(); ++it) {
             const uint64_t start = it->first, len = it->second;
-            const uint64_t at0 = (start + align - 1) / align * align;
-            if (at0 + size > start + len) continue;
+            const uint64_t at0 = clearOfBorder((start + align - 1) / align * align, size, border);
+            if (satAdd(at0, size) > start + len) continue;
             const uint64_t rest = start + len - (at0 + size), at = at0 + size;
             free.erase(it);
             if (at0 > start) free[start] = at0 - start;
@@ -1633,6 +1639,7 @@ public:
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
+    void tile(Pipeline*, const void*, uint32_t pushBytes) override;
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
@@ -1655,6 +1662,11 @@ public:
     void settleBuild(const char* call) const;
 
     bool check(Pipeline*, uint32_t pushBytes, std::optional<uint32_t> indirectUse, const char* call, const uint32_t* groups = nullptr);
+    // Refuses a push that holds null where the pipeline's entries read a pointer (ShaderEntry::pointers). Of a call that
+    // check() passed and that records something. A pipeline whose block's size is not known (kPushBytesUnknown) may be
+    // pushed too few bytes to hold a pointer: that is refused too, and only the bytes pushed are read.
+    bool pointers(const Pipeline&, const void* push, uint32_t pushBytes, const char* call);
+    bool isUse(uint32_t use, const char* call) const;  // refuses one past the pass's
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
@@ -1663,6 +1675,7 @@ public:
     uint32_t pass = 0;
     bool open = false;
     std::vector<BumpPool> pools;  // declared by bump() since the pass opened
+    TileShape target;  // a pass with a tile size: its colour attachments, in the order it was given them
 };
 
 class ListImpl final : public List {
@@ -2075,7 +2088,7 @@ public:
     }
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
-    bool savePipelines() override { return backend_->savePipelines(); }
+    std::shared_ptr<Pipeline> tilePipeline(const TilePipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
@@ -2103,13 +2116,33 @@ public:
     // Whether record places a frame-local slot in new memory of the frame's: not one bound to a stream region, nor a
     // carried one (the frame keeps it).
     static bool placed(const SlotDecl& sd) { return sd.own == Ownership::FrameLocal && !regional(sd) && !sd.carried; }
-    // The first frame-local texture of the graph that this device does not make (msaaRefusal), and why; `why` left empty
+    // Why no texture of `bytes` is placed or made here: it is larger than the border no texture lies across
+    // (DeviceLimits::textureBorder), so it would lie across one wherever it went. Empty: none.
+    std::string borderRefusal(uint64_t bytes) const {
+        const uint64_t border = facts_.limits.textureBorder;
+        if (!border || bytes <= border) return {};
+        return "a texture of " + std::to_string(bytes) + " bytes is larger than " + std::to_string(border) +
+               ", a border no texture may lie across on this device (DeviceLimits::textureBorder)";
+    }
+    // Why this device makes no texture of `d`, whatever memory it has: msaaRefusal, borderRefusal. Empty: it does. Of a
+    // frame's texture its bytes are asked here, and what the backend places, which can be more, where it is placed
+    // (FrameImpl::allocBlock).
+    std::string textureRefusal(const TextureDesc& d) const {
+        std::string why = msaaRefusal(facts_, d);
+        return why.empty() ? borderRefusal(textureBytes(d)) : why;
+    }
+    // The same of a texture in memory of its own (a resident one, a product's, a surface's), at the backend's size too.
+    std::string ownTextureRefusal(const TextureDesc& d) const {
+        std::string why = textureRefusal(d);
+        return why.empty() && facts_.limits.textureBorder ? borderRefusal(backend_->footprint(d).bytes) : why;
+    }
+    // The first frame-local texture of the graph that this device does not make (textureRefusal), and why; `why` left empty
     // when it makes them all. A product's component or a surface's plane was checked where it was made, as it is (a slot
     // may bind a plane for part of its usage).
     uint32_t deniedSlot(const PassGraph& g, std::string& why) const {
         for (uint32_t s = 0; s < g.slots.size(); ++s)
             if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].kind == SlotKind::Texture)
-                if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
+                if (why = textureRefusal(g.slots[s].texture); !why.empty()) return s;
         return 0;
     }
     // Such a slot as record places it; and what a graph has placed on its frame (Frame::shortfall's dry run): its stream
@@ -2621,7 +2654,7 @@ public:
         return over;
     }
     // The decision for a whole request under `root` (needplan::decide over its idle set), and a Batch's victims sent to
-    // their free: the shortfall the plan names, the least recently used first, never a chunk the plan keeps. The caller
+    // their free: the shortfall the plan names (needplan::victims), never a chunk the plan keeps. The caller
     // that scheduled it holds nothing; the completed frees are the marked change its ticket waits for.
     needplan::Plan decideRoom(BudgetImpl* root, const uint64_t parts[4], bool loan) {
         return decideOver(root, parts, loan, root->limit(), FramePool::kAll);
@@ -2647,10 +2680,12 @@ public:
         inst.batches.fetch_add(1, std::memory_order_relaxed);
         return pl;
     }
+    uint64_t heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const;
     // An admission's plan `pl` under a lowered systemBound: its memory of the kinds the bound counts, beside what other
-    // frames have of them, within the bound. A request that is larger alone waits until no other frame has any and is
-    // then held to its own size, so an estimate refuses nothing for good; the bound stays what it was.
-    needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl) {
+    // frames have of them, within the bound. A request that is larger, alone or with the frames its asker holds beside it, waits
+    // until no other frame has any and is then held to their size, so an estimate refuses nothing for good; the bound stays what it was.
+    needplan::Plan withinSystem(BudgetImpl* root, const uint64_t parts[4], bool loan, const needplan::Plan& pl,
+                                const std::vector<std::shared_ptr<Frame>>& beside) {
         const uint32_t kinds = root->systemKinds;
         if (root->systemBound == BudgetImpl::kNotLowered || pl.outcome != needplan::Outcome::Commit) return pl;
         uint64_t mine[4] = {}, whole = 0;
@@ -2662,8 +2697,10 @@ public:
         const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds);
+        const bool passes = !BudgetImpl::within(active, whole, bound);
+        const uint64_t askers = passes && active ? heldOf(beside, root, kinds) : 0;
+        if (passes && active > askers) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, satAdd(whole, askers)), kinds);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -4005,6 +4042,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         return nullptr;
     };
     reqChunk_ = {};  // none, until the request reaches a new chunk
+    const uint64_t border = dev_->facts_.limits.textureBorder;
+    if (kind == MemKind::Textures && !(why = dev_->borderRefusal(size)).empty()) return failed(AllocFail::Never, TA::never());
     if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
@@ -4025,7 +4064,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         // First fit in an arena of the kind (takeFit); else a new arena of the kind, inside the reservation (newChunk).
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(arenas, kind, size, align, arena, offset)) b->arena = arena, b->offset = offset;
+        if (takeFit(arenas, kind, size, align, border, arena, offset)) b->arena = arena, b->offset = offset;
         if (b->arena < 0) {
             // Where the frame's arenas already hold the whole reservation (its room is in an arena of another kind, or
             // in free ranges none of which holds the block), the budget is charged what the new chunk adds, so that a
@@ -4359,6 +4398,11 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
         if (!released_ && denied.empty()) {
             const FrameCall fc(*dev_, this);
             std::vector<Place> places = dev_->placesOf(graph);
+            // As the backend places it, a texture can be larger than its bytes: record's to name too (allocBlock).
+            if (std::ranges::any_of(places, [&](const Place& p) {
+                    return p.kind == MemKind::Textures && !dev_->borderRefusal(alignUpSat(p.bytes)).empty();
+                }))
+                return Grow::Refused;
             const uint64_t size = shortfallOf(places);
             // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
             // taken from it) and the frame's own waiting growth left as it is. Else refused while the frame's growth
@@ -4416,6 +4460,7 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
+    const uint64_t border = dev_->facts_.limits.textureBorder;
     uint64_t physical = physical_, used = used_, most = used_;
     PlaceTrial t;
     for (const Place& p : places) {
@@ -4436,7 +4481,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         };
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) {
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset)) {
             returned();
             continue;
         }
@@ -5410,7 +5455,7 @@ void RecordingImpl::drop() {
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    if (!open || !r.live() || !isUse(use, "address") || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
@@ -5419,7 +5464,7 @@ uint64_t PassImpl::address(uint32_t use) const {
 std::span<std::byte> PassImpl::stream(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return {};
+    if (!open || !r.live() || !isUse(use, "stream")) return {};
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     const SlotDecl& sd = r.graph->slots[slot];
     std::byte* cpu = r.slots[slot].cpu;
@@ -5430,7 +5475,7 @@ std::span<std::byte> PassImpl::stream(uint32_t use) const {
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount) return 0;
+    if (!open || !r.live() || !isUse(use, "handle")) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind == SlotKind::Structure) {
         if (pd.kind != PassKind::Compute || !list->nat) return 0;
@@ -5470,7 +5515,7 @@ void* PassImpl::native() {
 Location PassImpl::location(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
+    if (!open || !r.live() || !isUse(use, "location") || (pd.flags & kPassNoAddress)) return {};
     const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
     return {sb.buffer, sb.offset};
 }
@@ -5491,6 +5536,8 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> in
         why = "a pushed block of " + std::to_string(pushBytes) + " bytes to pipeline '" + p->label() + "', whose entry " +
               (p->pushBytes() ? "reads one of " + std::to_string(p->pushBytes()) + " (its padded size)"
                               : std::string("reads none (push 0 bytes)"));
+    else if (p->tileShape().samples && std::string_view(call) != "tile")
+        why = "pipeline '" + p->label() + "' is a tile kernel's, which PassEncoder::tile alone runs";
     else if (indirectUse && *indirectUse >= pd.useCount)
         why = "its arguments' use " + std::to_string(*indirectUse) + " is not one of the pass's " + std::to_string(pd.useCount);
     else if (indirectUse && !(r.graph->uses[pd.firstUse + *indirectUse].stages & kStageIndirect))
@@ -5506,6 +5553,33 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, std::optional<uint32_t> in
         return true;
     }
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+    return false;
+}
+
+bool PassImpl::pointers(const Pipeline& p, const void* push, uint32_t pushBytes, const char* call) {
+    for (const PushPointer& f : p.pushPointers()) {
+        const bool ends = f.offset + sizeof(uint64_t) > pushBytes;
+        uint64_t v = 0;
+        if (!ends) std::memcpy(&v, static_cast<const std::byte*>(push) + f.offset, sizeof v);
+        if (v) continue;  // a pointer
+        RecordingImpl& r = *list->rec;
+        std::string why = std::string(call) + ": pass " + r.passName(pass) + ": pipeline '" + p.label() + "'";
+        why += ends ? ": a push of " + std::to_string(pushBytes) + " bytes ends before pointer " + f.name
+                    : " is pushed a null pointer in " + f.name;
+        why += ", at byte " + std::to_string(f.offset) + ", which its entry reads";
+        r.refuseOnRecorder(std::move(why), true);
+        return false;
+    }
+    return true;
+}
+
+bool PassImpl::isUse(uint32_t use, const char* call) const {
+    RecordingImpl& r = *list->rec;
+    const uint32_t n = r.graph->passes[pass].useCount;
+    if (use < n) return true;
+    std::string why = std::string(call) + ": pass " + r.passName(pass) + ": use " + std::to_string(use) + " is not one of the pass's " +
+                      std::to_string(n);
+    r.refuseOnRecorder(std::move(why), true);
     return false;
 }
 
@@ -5612,24 +5686,50 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
-    if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
+    if (!check(p, pushBytes, {}, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch")) return;
+    if (x && y && z && pointers(*p, push, pushBytes, "dispatch") && list->nat) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+    if (!check(p, pushBytes, use, "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") ||
+        !pointers(*p, push, pushBytes, "dispatchIndirect") || !list->nat)
         return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, {}, "draw") || !list->nat) return;
-    if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
+    if (!check(p, pushBytes, {}, "draw") || !vertices || !instances || !pointers(*p, push, pushBytes, "draw") || !list->nat) return;
+    list->nat->draw(*p, push, pushBytes, vertices, instances);
 }
 void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, use, "drawIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, pushBytes, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
+}
+// Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
+void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {
+    RoleScope role_(Role::Recording);
+    if (!check(p, pushBytes, {}, "tile")) return;
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    const TileShape& made = p->tileShape();
+    const auto words = [](const TileShape& t) {
+        std::string s = std::to_string(t.samples) + "x";
+        for (Format f : t.colors) s += std::string(" ") + formatName(f);
+        return s;
+    };
+    std::string why;
+    if (pd.kind != PassKind::Render || !pd.tileWidth) why = "the pass gives no tile size (PassDecl::tileWidth)";
+    else if (!made.samples) why = "pipeline '" + p->label() + "' is no tile kernel's (Device::tilePipeline)";
+    else if (made.colors != target.colors || made.samples != target.samples)
+        why = "pipeline '" + p->label() + "' was made for colour attachments " + words(made) + ", and the pass has " +
+              words(target);
+    else if (p->groupThreads() < pd.tileWidth * pd.tileHeight)
+        why = "pipeline '" + p->label() + "' takes " + std::to_string(p->groupThreads()) + " threads a tile, and a tile of " +
+              std::to_string(pd.tileWidth) + " x " + std::to_string(pd.tileHeight) + " has " +
+              std::to_string(pd.tileWidth * pd.tileHeight);
+    if (!why.empty()) return r.refuseOnRecorder("tile: pass " + r.passName(pass) + ": " + why, true);
+    if (pointers(*p, push, pushBytes, "tile") && list->nat) list->nat->tile(*p, push, pushBytes, pd.tileWidth, pd.tileHeight);
 }
 // The source is resolved to the range the recording holds (by the Pin's buffer among its Index pins), and the address
 // and extent are that range's, never the caller's Pin fields. Checked in 64 bits: the offset within the range, then the
@@ -5687,7 +5787,7 @@ void PassImpl::drawIndexed(Pipeline* p, const void* push, uint32_t pushBytes, co
         r.refuseOnRecorder("drawIndexed: pass " + r.passName(pass) + ": " + why, true);
         return;
     }
-    if (indices && instances && list->nat)
+    if (indices && instances && pointers(*p, push, pushBytes, "drawIndexed") && list->nat)
         list->nat->drawIndexed(*p, push, pushBytes, v, src.offset, indices, instances);
 }
 
@@ -6134,6 +6234,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
     ++next;
     enc.list = this, enc.pass = pass;
     enc.pools.clear();
+    enc.target.colors.clear(), enc.target.samples = 0;
     enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native ||
                kind == PassKind::BuildStructures;
     tlRecording = r.id_;
@@ -6177,17 +6278,38 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
         const PassGraph& g = *rec->graph;
         const PassDecl& pd = g.passes[pass];
         std::vector<int> seen(pd.useCount, 0);
+        int depth = 0;
         for (const Attachment& x : a) {
             if (x.use >= pd.useCount) return "an attachment names use " + std::to_string(x.use) + ", which it has not";
             const UseDecl& u = g.uses[pd.firstUse + x.use];
             if (!(u.stages & (kStageColorTarget | kStageDepthTarget)))
                 return "an attachment names use " + std::to_string(x.use) + ", which is at no target stage";
             if (seen[x.use]++) return "two attachments name use " + std::to_string(x.use);
+            if ((u.stages & kStageDepthTarget) && depth++)
+                return "use " + std::to_string(x.use) + " is a second depth attachment (a resolve's target is named by "
+                       "the attachment it resolves)";
             if (u.access == Access::Write && x.load) return "an attachment loads where its use is a Write";
             // A resuming pass is the suspended one continued: its load and clear are the instance's, applied once.
             if (u.access != Access::Write && !x.load && !resumes)
                 return "an attachment clears or discards where its use reads";
             if (u.access == Access::Read && x.store) return "an attachment stores where its use is a Read";
+        }
+        for (const Attachment& x : a) {
+            if (x.resolve == kNoResolve) continue;
+            const std::string what = "an attachment's resolve names use " + std::to_string(x.resolve);
+            if (!rec->dev->facts_.tile.depthResolve)
+                return "an attachment has a resolve, which the device does not do (DeviceFacts::tile.depthResolve)";
+            if (x.resolve >= pd.useCount) return what + ", which it has not";
+            if (resumes || suspends) return what + ", in a pass that is continued";
+            const UseDecl &from = g.uses[pd.firstUse + x.use], &to = g.uses[pd.firstUse + x.resolve];
+            if (seen[x.resolve]++) return what + ", which another attachment or resolve names";
+            if (to.access != Access::Write || to.stages != kStageDepthTarget || from.stages != kStageDepthTarget)
+                return what + ": it goes from a depth target's use to a Write at kStageDepthTarget alone";
+            const TextureDesc &s = g.slots[from.slot].texture, &t = g.slots[to.slot].texture;
+            if (s.samples <= 1 || t.samples > 1 || s.format != Format::Depth32Float || t.format != Format::Depth32Float)
+                return what + ": it goes from a multisampled Depth32Float texture to one of one sample";
+            if (std::max(1u, s.width >> x.level) != t.width || std::max(1u, s.height >> x.level) != t.height)
+                return what + ", a texture of another extent";
         }
         for (uint32_t i = 0; i < pd.useCount; ++i)
             if ((g.uses[pd.firstUse + i].stages & (kStageColorTarget | kStageDepthTarget)) && !seen[i])
@@ -6211,17 +6333,26 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
         const PassGraph& g = *rec->graph;
         const PassDecl& pd = g.passes[pass];
         po.area = area;
+        po.tileWidth = pd.tileWidth, po.tileHeight = pd.tileHeight;
         for (const Attachment& x : a) {
             const UseDecl& u = g.uses[pd.firstUse + x.use];
             AttachmentView v;
             v.slot = enc.view(x.use);
             v.att = x;
-            v.depth = (u.stages & kStageDepthTarget) != 0;
+            v.depth = (u.stages & kStageDepthTarget) != 0, v.kept = u.access == Access::Read;
+            if (x.resolve != kNoResolve) v.resolve = enc.view(x.resolve), v.resolves = true;
             v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
             v.poisonPattern = rec->dev->opts_.poisonPattern;
             po.attachments.push_back(v);
         }
     });
+    if (ok && rec->graph->passes[pass].tileWidth)
+        for (const Attachment& x : a) {
+            const UseDecl& u = rec->graph->uses[rec->graph->passes[pass].firstUse + x.use];
+            if (!(u.stages & kStageColorTarget)) continue;
+            const TextureDesc& t = rec->graph->slots[u.slot].texture;
+            enc.target.colors.push_back(t.format), enc.target.samples = std::max(1u, t.samples);
+        }
     if (ok && resumes) resumedAtts = a, resumedArea = area;
     if (ok && suspends) suspendedAtts = a, suspendedArea = area;
     return ok ? &enc : nullptr;
@@ -7205,6 +7336,24 @@ Reservation DeviceImpl::need(const PassGraph& g) {
         // Placed at its alignment: at most align - 1 bytes before it stay free in the arena.
         r.textures += alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
     }
+    // Within the border no texture is moved for it. Past it, record places them in this order in the frame's one chunk of
+    // them (takeFit), so what it needs is the end of the last of them there: a chunk that holds it places each where one
+    // without end does.
+    const uint64_t border = facts_.limits.textureBorder;
+    if (border && r.textures > border) {
+        std::vector<Arena> chunk(1);
+        chunk[0].alloc.kind = MemKind::Textures, chunk[0].free[0] = UINT64_MAX;
+        for (const SlotDecl& sd : g.slots) {
+            if (!placed(sd) || sd.kind != SlotKind::Texture) continue;
+            const Place p = placeOf(sd);
+            const uint64_t size = alignUpSat(p.bytes);
+            int arena = -1;
+            uint64_t offset = 0;
+            if (!size) continue;
+            const bool fits = takeFit(chunk, p.kind, size, std::max<uint64_t>(p.align, kAlign), border, arena, offset);
+            r.textures = fits ? std::max(r.textures, offset + size) : UINT64_MAX;
+        }
+    }
     return r;
 }
 
@@ -7383,6 +7532,18 @@ void DeviceImpl::rollBackCommit(BudgetImpl* b, Commit& c, uint64_t& spec, size_t
     c.undone = true;  // its frame goes outside the lock (makeCommitted)
 }
 
+// Under the lock: the memory of `kinds` that these frames have of the root's pool, each counted once.
+uint64_t DeviceImpl::heldOf(const std::vector<std::shared_ptr<Frame>>& frames, const BudgetImpl* root, uint32_t kinds) const {
+    uint64_t n = 0;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const auto* f = static_cast<const FrameImpl*>(frames[i].get());
+        if (!f || f->dev_ != this || f->budget_->root() != root || std::find(frames.begin(), frames.begin() + std::ptrdiff_t(i), frames[i]) != frames.begin() + std::ptrdiff_t(i)) continue;
+        for (const Arena& a : f->arenas)
+            if (kinds >> int(a.alloc.kind) & 1) n = satAdd(n, a.alloc.bytes);
+    }
+    return n;
+}
+
 Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) {
     DeviceLock l(m_);
     Admission out;
@@ -7419,7 +7580,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     const bool growthWaits = heldBehindGrowths(b, nullptr, true);
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
-    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
+    const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan), r.beside);
     const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
@@ -7785,13 +7946,16 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (g.passes[p].kind == PassKind::BuildStructures)
                         why = "pass " + r->passName(p) + " builds acceleration structures, and " + rayRefusal(facts_);
             }
-            // Multisampled textures this recording makes (its frame-local ones): each format, use and count one
-            // DeviceFacts::msaa states, before any is made.
+            // The textures this recording makes (its frame-local ones), before any is made: each multisampled one's
+            // format, use and count one DeviceFacts::msaa states, and none larger than the device's border.
             if (why.empty()) {
                 std::string denied;
                 if (const uint32_t s = deniedSlot(g, denied); !denied.empty())
                     why = "slot " + r->slotName(s) + ": " + denied;
             }
+            for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
+                if (const std::string denied = tileRefusal(facts_, g, p); !denied.empty())
+                    why = "pass " + r->passName(p) + ": " + denied;
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
@@ -8125,7 +8289,7 @@ static bool sameInstance(const std::vector<Attachment>& a, const RenderArea& aa,
     for (size_t i = 0; i < a.size(); ++i) {
         const Attachment &x = a[i], &y = b[i];
         if (x.use != y.use || x.level != y.level || x.layer != y.layer || x.load != y.load || x.discard != y.discard ||
-            x.store != y.store || x.clearDepth != y.clearDepth || !std::equal(x.clear, x.clear + 4, y.clear))
+            x.store != y.store || x.resolve != y.resolve || x.clearDepth != y.clearDepth || !std::equal(x.clear, x.clear + 4, y.clear))
             return false;
     }
     return true;
@@ -8882,7 +9046,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         if (!b) return refuse(foreign(budget), TA::never());
         // A texture of no texels: the budget would charge nothing for what the device allocates.
         if (bytes == 0) return refuse("texture '" + r->label_ + "' has no bytes", TA::never());
-        if (std::string m = msaaRefusal(facts_, t); !m.empty())  // a multisampled texture no fact states
+        if (std::string m = ownTextureRefusal(t); !m.empty())  // a texture this device makes none of
             return refuse("texture '" + r->label_ + "': " + m, TA::never());
         if (!b->everFits(size))
             return refuse(tooLarge("texture '" + r->label_ + "' of " + std::to_string(size) + " bytes", b, size),
@@ -9149,8 +9313,8 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     for (const ComponentDesc& c : p->comps_)
         if (std::string m = c.kind == SlotKind::Structure ? rayRefusal(facts_) : std::string(); !m.empty())
             return refuse("component '" + c.label + "' holds acceleration structures, and " + m, TA::never());
-    for (const ComponentDesc& c : p->comps_)  // a multisampled texture no fact states
-        if (std::string m = c.kind == SlotKind::Texture ? msaaRefusal(facts_, c.texture) : std::string(); !m.empty())
+    for (const ComponentDesc& c : p->comps_)  // a texture this device makes none of
+        if (std::string m = c.kind == SlotKind::Texture ? ownTextureRefusal(c.texture) : std::string(); !m.empty())
             return refuse("component '" + c.label + "': " + m, TA::never());
     if (!b->everFits(total))
         return refuse(tooLarge("product '" + p->label_ + "' of " + std::to_string(total) + " bytes", b, total),
@@ -9191,10 +9355,10 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
 detail::SurfaceAnswer DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, Lineage retryOf) {
     detail::SurfaceAnswer out;
-    // A multisampled plane no fact states: refused by name to the caller, for good (nothing to wait for). Nothing is
+    // A plane this device makes no texture of: refused by name to the caller, for good (nothing to wait for). Nothing is
     // raised: with no recording in scope an error would reach submissions that have nothing to do with it.
     for (size_t i = 0; i < planes.size(); ++i)
-        if (std::string m = planes[i].kind == SlotKind::Texture ? msaaRefusal(facts_, planes[i].texture) : std::string();
+        if (std::string m = planes[i].kind == SlotKind::Texture ? ownTextureRefusal(planes[i].texture) : std::string();
             !m.empty()) {
             out.refused = TA::never();
             out.what = "surface '" + label + "' plane " + std::to_string(i) + ": " + m;
@@ -9314,13 +9478,33 @@ bool asksRays(const ShaderModule& m) {
     }
     return false;
 }
+// Why an entry has no code for the device, whatever else its module holds (ShaderEntry::metalOnly), or "".
+std::string lacksCode(const DeviceFacts& f, const ShaderModule& m, const std::string& entry) {
+    const bool lacks = f.backend == Backend::Vulkan && std::any_of(m.entries.begin(), m.entries.end(), [&](const ShaderEntry& e) {
+        return e.metalOnly && e.name == entry;
+    });
+    return lacks ? "module '" + m.id + "' has its entry " + entry + " in Metal's language alone (ShaderEntry::metalOnly)" : "";
+}
 }  // namespace
+
+// The pointers that a pipeline of these entries is not pushed null, by offset, each once.
+static PushPointers pointersOf(const ShaderModule& m, std::initializer_list<std::string_view> entries) {
+    PushPointers out;
+    for (const std::string_view e : entries)
+        if (const PushPointers* some = pushPointersOf(m, e)) out.insert(out.end(), some->begin(), some->end());
+    std::ranges::stable_sort(out, {}, &PushPointer::offset);
+    const auto same = std::ranges::unique(out, {}, &PushPointer::offset);
+    out.erase(same.begin(), same.end());
+    return out;
+}
 
 std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
     std::string error;
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "compute pipeline '" + desc.label + "': no module";
+    } else if (std::string no = lacksCode(facts_, *desc.module, desc.entry); !no.empty()) {
+        error = "compute pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "compute pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
@@ -9332,7 +9516,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         p = backend_->computePipeline(desc, error);
     }
     if (!p && !desc.ahead) raise(layerIncident(LayerRule::Pipeline, error));
-    else if (p) detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
+    else if (p) detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
     return p;
 }
 
@@ -9341,6 +9525,8 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     std::shared_ptr<Pipeline> p;
     if (!desc.module) {
         error = "render pipeline '" + desc.label + "': no module";
+    } else if (std::string no = lacksCode(facts_, *desc.module, desc.vertex) + lacksCode(facts_, *desc.module, desc.fragment); !no.empty()) {
+        error = "render pipeline '" + desc.label + "': " + no;
     } else if (!facts_.rays.enabled && asksRays(*desc.module)) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id + "' asks rays, and " + rayRefusal(facts_);
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
@@ -9357,9 +9543,34 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
         parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->renderPipeline(desc, error);
         if (p)
-            detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
+            detail::setPush(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f),
+                            pointersOf(*desc.module, {desc.vertex, desc.fragment}));
     }
     if (!p) raise(layerIncident(LayerRule::Pipeline, error));
+    return p;
+}
+
+std::shared_ptr<Pipeline> DeviceImpl::tilePipeline(const TilePipelineDesc& desc) {
+    std::string error;
+    std::shared_ptr<Pipeline> p;
+    if (!desc.module) {
+        error = "tile pipeline '" + desc.label + "': no module";
+    } else if (!facts_.tile.pixelBytes16x16) {
+        error = "tile pipeline '" + desc.label + "': the device has no tile kernels (DeviceFacts::tile)";
+    } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
+        error = "tile pipeline '" + desc.label + "': module '" + desc.module->id +
+                "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
+    } else if (desc.colors.empty() || !desc.samples) {
+        error = "tile pipeline '" + desc.label + "': it names no colour attachment, or no samples";
+    } else {
+        parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
+        p = backend_->tilePipeline(desc, error);
+    }
+    if (!p) raise(layerIncident(LayerRule::Pipeline, error));
+    else {
+        detail::setPush(*p, pushBytesOf(*desc.module, desc.entry), pointersOf(*desc.module, {desc.entry}));
+        detail::setTileShape(*p, desc.colors, desc.samples);
+    }
     return p;
 }
 
@@ -9510,6 +9721,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
     DeviceFacts facts = backend->facts();
     if (options.guard && !backend->guards()) {
         if (error) *error = "DeviceOptions::guard: '" + facts.adapter + "' reports no access past the end of a kernel's memory";
+        return nullptr;
+    }
+    if (const uint64_t b = facts.limits.textureBorder; b && (!std::has_single_bit(b) || b < (uint64_t(64) << 10))) {
+        if (error) *error = "DeviceOptions::textureBorder: " + std::to_string(b) + " is no power of two of at least 64 KiB";
         return nullptr;
     }
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
@@ -9766,7 +9981,11 @@ bool deviceLockHeld(Device& d) {
     return !free;
 }
 
-void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
+void setPush(Pipeline& p, uint32_t bytes, PushPointers pointers) {
+    p.pushBytes_ = bytes;
+    p.pushPointers_ = std::move(pointers);
+}
+void setTileShape(Pipeline& p, std::vector<Format> colors, uint32_t samples) { p.tile_ = {std::move(colors), samples}; }
 
 }  // namespace palladion::gpu::detail
 

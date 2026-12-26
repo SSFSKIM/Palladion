@@ -49,5 +49,21 @@
 # 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
 # 57: copies of what a node's children draw, one for each row of a table: Copies.
 # 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
-version = 58
-fingerprint = "0d891bb0681e71545a84b811eb4c5137a706182721204e0a237008e88f587e14"
+# 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+#     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
+#     A formula reads one (ExprOp.Field).
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+#     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
+# 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+# 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+version = 69
+fingerprint = "19c96c9ef2e879b63de06fa861e95ca65c8ea3530d242b1af91218dd456fcbb7"

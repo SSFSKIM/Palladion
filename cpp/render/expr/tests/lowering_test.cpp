@@ -44,7 +44,7 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
           << op.name;
     }
     // A CPU-only op is exactly one that reads a table of rows.
-    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & pe::kOfRow) != 0) << op.name;
+    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & (pe::kOfRow | pe::kOfGrid)) != 0) << op.name;
   }
   EXPECT_EQ(lowering_table().size(), ops.size()) << "a lowering row for an op the operation table does not have";
 }

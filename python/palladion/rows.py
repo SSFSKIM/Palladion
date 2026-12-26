@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import contextlib
 from fractions import Fraction
+from typing import NamedTuple
 
 import numpy as np
 
+from palladion import claims
 from palladion import expr as X
 from palladion.core.tables import NUMBER, ROW, Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, SampledTable, Type, call_site
+from palladion.mobject.samples import AlongSamples
 from palladion.mobject.values import as_point, point
 from palladion.theme import constants as C
 from palladion.theme.colors import Color, LiveColor, ManimColor
@@ -18,7 +21,7 @@ from palladion.theme.colors import color as _color
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
 _KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
-_TAKEN = ("row", "number", "count")
+_TAKEN = ("row", "number", "count", "source", "unit")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
 
@@ -159,9 +162,7 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
     y, last = y[held], len(y) - 1
     if last == 0:
         return float(y[0])
-    x = (table.along if table.along is not None else X.time()) * (FLICKS_PER_SECOND / table.step)
-    if table.along is not None:
-        x = _without_columns(x, table, at)
+    x = table.read("value") * (FLICKS_PER_SECOND / table.step)
     if c.kind == "whole":
         x = X.floor(x + 1e-6)
     elif c.rate is not None and c.kind != "turn":  # the curve that its rate gives, by eight straight pieces
@@ -195,7 +196,7 @@ class Row:
         return len(self._rows)
 
     def _read(self, name, component: int = 0) -> Expr:
-        read = self._rows.table.read(name, component, row=self._at)
+        read = self._rows.table.cell(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
 
     def __getattr__(self, name: str):
@@ -208,7 +209,17 @@ class Row:
         return values[0] if width == 1 else point(values) if width == 3 else tuple(values)
 
 
-class Rows:
+class RowsColumn(NamedTuple):
+    """`rows["depth"]`: a column by name, to say something about it (`Scene.claim`); its values are read from a row."""
+
+    rows: Rows
+    column: int
+
+    def __repr__(self) -> str:
+        return f"{self.rows!r}[{self.rows.table.columns[self.column].name!r}]"
+
+
+class Rows(AlongSamples):
     """Many of one kind, a row each: `Rows(place=points, size=sizes, tint=colors)`, each an array with a value a row. What a
     row is, a rock, a bird, a dot of a plot, is said by what reads it: `Copies(P.Model("rock.glb"), rocks)`.
 
@@ -221,28 +232,37 @@ class Rows:
     gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
-    `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named."""
+    `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
 
-    def __init__(self, count: int | None = None, *, numbers=None, **columns):
-        self._make(count, numbers, columns, None)
+    `source="USGS Earthquake Catalog"`, or a `P.Source`, says where the numbers are from, and `unit=dict(depth="km")` what
+    columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
+    `scene.claim(..., about=rows["depth"])`."""
+
+    _draws_nothing = ("rows draw nothing by themselves: `P.Copies(thing, rows)` draws a thing for each, and `rows[17].place` reads one")
+
+    def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
+        self._make(count, numbers, columns, None, source, unit)
 
     @classmethod
-    def from_samples(cls, fps, samples: dict, *, there=None, time=None, numbers=None, **columns) -> Rows:
+    def from_samples(cls, fps, samples: dict, *, there=None, time=None, numbers=None, source=None, unit=None, **columns) -> Rows:
         """Rows that a simulation moved: `Rows.from_samples(24, dict(place=positions, turn=turns), size=sizes)`. Each array of
         `samples` is moments by rows by numbers, `fps` moments a second from the scene's start on; between two moments values
         go evenly, a turn the shorter way. With `velocity` (of `place`, a second) or `spin` (of `turn`: the angular velocity)
         among them the way between is curved as they say, which slow motion shows. After the last moment things stay.
 
-        `there`: which rows are there, moments by rows of true and false. `time=`: the seconds along the samples, an
-        expression, `0.25*P.expr.time()` for slow motion. The other columns are as in `Rows`."""
+        `there`: which rows are there, moments by rows of true and false. The other columns are as in `Rows`.
+
+        `time`: the seconds along the samples; left out, the scene's time up to the last of them. It is the rows' own quantity: a
+        number, a value (`time=.25*P.time()` for slow motion), `birds.set(time=2)`, `birds.animate.set(time=3)`, and `birds.time`
+        for others to follow."""
         self = cls.__new__(cls)
-        self._make(None, numbers, columns, (fps, samples, there, time))
+        self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
 
-    def _make(self, count, numbers, columns: dict, sampled) -> None:
+    def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)
         if bad := [n for n in (*given, *(sampled[1] if sampled else ())) if n in _TAKEN or n.startswith("_")]:
-            _refuse(f"Rows({bad[0]}=...): a row has a {bad[0]!r} already, its place or its number.", "Give the column another name.")
+            _refuse(f"Rows({bad[0]}=...): that name is taken already: a row's place or number, or where the numbers are from.", "Give the column another name.")
         arrays = {n: _array(n, v) for n, v in given.items() if not callable(v)}
         moved: dict[str, np.ndarray] = {}
         if sampled:
@@ -268,22 +288,33 @@ class Rows:
         count = next(iter(lengths.values()))
         if count < 1:
             _refuse("Rows: there are no rows.")
-        self.count, self.numbers = count, None if numbers is None else {int(n): i for i, n in enumerate(numbers)}
-        step, along = 0, None
+        by_number = None if numbers is None else {int(n): i for i, n in enumerate(numbers)}
+        step = 0
         if sampled:
-            fps, along = Fraction(sampled[0]).limit_denominator(1001), sampled[3]
+            fps = Fraction(sampled[0]).limit_denominator(1001)
             if not fps > 0:
                 raise ValueError(f"Rows.from_samples({sampled[0]!r}, ...): how many moments there are a second, above 0")
             step = round(FLICKS_PER_SECOND / fps)
-        self.table = Table(count, numbers=numbers, step=step, along=along)
+        super().__init__(Table(count, numbers=numbers, step=step))
+        self.count, self.numbers = count, by_number
         self._formulas = {n: v for n, v in given.items() if callable(v)}
         self._making: list[str] = []
         for name, (kind, a) in arrays.items():
             self._constant(name, kind, a)
         if sampled:
             self._sampled(moved, sampled[2], arrays)
+            self._stand(sampled[3])
         for name in list(self._formulas):
             self._column(name)
+        if source is not None or unit is not None:
+            there = {c.name: k for k, c in enumerate(self.table.columns) if " " not in c.name}
+            plain = [n for n, k in there.items() if n not in _KINDS and self.table.columns[k].kind == "number"]
+            self.table.claims = claims.of_columns("Rows(...)", source, unit, there, plain)
+
+    @property
+    def table(self) -> Table:
+        """The record."""
+        return self.node
 
     @staticmethod
     def _one(name: str, kind: str, a: np.ndarray, count) -> bool:
@@ -321,7 +352,7 @@ class Rows:
             kind = _KINDS.get(name, "whole" if a.dtype.kind in "biu" and name not in rate_of.values() else "number")
             if name == "turn" and width == 1:  # an angle, which goes round as often as it says
                 to, kind = "turn angle", "number"
-                self._formulas["turn"] = lambda _: self.table.read("turn angle")
+                self._formulas["turn"] = lambda _: self.table.cell("turn angle")
             table.sampled(to, width, kind, rate_of.get(name))
             values[to] = a
         there = None if there is None else np.asarray(there, bool)
@@ -376,8 +407,11 @@ class Rows:
     def __len__(self) -> int:
         return self.count
 
-    def __getitem__(self, number) -> Row:
-        """The row of that number, or of one that an expression names."""
+    def __getitem__(self, number) -> Row | RowsColumn:
+        """The row of that number, or of one that an expression names; by a name, that column of all rows, to say something about it."""
+        if isinstance(number, str):
+            self._column(number)
+            return RowsColumn(self, next(k for k, c in enumerate(self.table.columns) if c.name == number))
         return Row(self, self._row(number))
 
     def _row(self, number):

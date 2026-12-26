@@ -20,12 +20,12 @@ pld_test(pld_overlay2d_test
        pld_gpu_trace pld_gpu_testkit pld_perf_pdl pld_graph_calibrate_io)
 target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 # The refit's round trip and refusals run the tool itself (calibrate_plan_test.cpp).
-target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_REFIT="$<TARGET_FILE:pld-overlay2d-refit>")
+pld_source_paths(tests/calibrate_plan_test.cpp PLD_OVERLAY2D_REFIT=$<TARGET_FILE:pld-overlay2d-refit>
+  PLD_GRAPH_CALIBRATE_REFIT=$<TARGET_FILE:graph-calibrate-refit>)
 add_dependencies(pld_overlay2d_test pld-overlay2d-refit)
-target_compile_definitions(pld_overlay2d_test PRIVATE PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>")
 add_dependencies(pld_overlay2d_test graph-calibrate-refit)
 # The sealed sitting the table's ceiling is checked against (cost_test.cpp).
-target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_CALIBRATION="${CMAKE_CURRENT_SOURCE_DIR}/calibration")
+pld_source_paths(tests/cost_test.cpp PLD_OVERLAY2D_CALIBRATION=${CMAKE_CURRENT_SOURCE_DIR}/calibration)
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/link_closure_test.sh" "${CMAKE_COMMAND}"

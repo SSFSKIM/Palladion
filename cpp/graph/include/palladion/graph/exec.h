@@ -104,6 +104,7 @@ struct Component {
   /// The defining component is no component defined by another. A surface form has no such component, a Readback one is
   /// none, and no ids port is stored in a form with one (Registry::add_form, add_implementation).
   std::string defined_by;
+  std::uint32_t samples = 1;  // Texture: a pixel's, more than one only of what a raster draws and kernels read (gpu.h, msaaRefusal)
   bool operator==(const Component&) const = default;
 };
 
@@ -129,7 +130,8 @@ struct Form {
   /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
   /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
   /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
-  /// reuse (Reuse::Frame).
+  /// reuse, which must be Reuse::Frame (Registry::add_implementation), and a plan in which another frame or another
+  /// context reads the product, which would store it all the same, is refused by name.
   bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
@@ -197,7 +199,8 @@ struct PlanContext {
 //
 // A judge runs in the layer's Delivering role, inside onSegment, where every later segment of every frame waits
 // behind it, and it allocates nothing: what it is handed and what it returns live in fixed storage. These bound that
-// storage. The lowering refuses, by name, a fragment or a unit past one, so nothing is ever dropped (a dropped demand
+// storage; what a segment's judges report together goes into a verdict whose room is made before the segment is submitted
+// (instance.h, room). The lowering refuses, by name, a fragment past one, so nothing is ever dropped (a dropped demand
 // would size a retry at the capacity that overflowed, and it would overflow again). Raise one, rather than refuse, when
 // a real graph meets it: each costs a few bytes on the Delivering role's stack. M2's and M3's graphs reach 2 of each.
 // What a judge decided is read outside the hook once it has returned: when an Owner's `wait(serial)` returns, every
@@ -427,6 +430,7 @@ struct PassTemplate {
   /// its kernel reads it; only passes that name a slot as their table use it, and CPU work never sees it (CpuContext).
   /// A Compute, Render or Native pass. In the plan's print. Absent (Sizes::absent), it gives the pass no row.
   std::optional<std::uint32_t> table;
+  std::uint32_t tile_width = 0, tile_height = 0;  // a Render pass with a tile stage (gpu::PassDecl::tileWidth)
   bool operator==(const PassTemplate&) const = default;
 };
 
@@ -711,6 +715,7 @@ struct Judgement {
   /// What the frame needed of capacities that held it (Verdict::needs), each once, at its largest.
   std::uint8_t needed_count = 0;
   std::array<Overflow, kMax> needs{};
+  std::optional<Overflow> less;  // smaller()'s, the first
   /// A figure the GPU found above what the executable promised of it (Executable::fits): the first reported.
   struct Exceeded {
     FigureName what;
@@ -734,6 +739,13 @@ struct Judgement {
         return;
       }
     if (needed_count < kMax) needs[needed_count++] = {capacity, demand};
+  }
+  /// `needed`, where that is what shows only once the product is made: it is right as it is, and made again at `demand` of
+  /// this capacity it takes less memory. The frame isn't made again for that. A loop that stores the product is told which
+  /// one it is (Verdict::smaller).
+  void smaller(std::uint32_t capacity, std::uint64_t demand) {
+    needed(capacity, demand);
+    if (!less) less = {capacity, demand};
   }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)
@@ -963,6 +975,11 @@ struct Pointwise {
 };
 
 /// The functions of an implementation or a fused form.
+/// One pipeline of an implementation, of any of the layer's three kinds.
+using PipelineDesc = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc, gpu::TilePipelineDesc>;
+/// Made on `device`; null with an error counted there where it refuses it.
+std::shared_ptr<gpu::Pipeline> make_pipeline(gpu::Device& device, const PipelineDesc& desc);
+
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
@@ -1030,7 +1047,7 @@ struct Executable {
   /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). An Owner has
   /// them made for a device, before its frames or beside them (Pipelines::warm, begin), and they are handed to `record`
   /// in this order (RecordContext::pipelines).
-  std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  std::vector<PipelineDesc> pipelines;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.
@@ -1124,9 +1141,13 @@ class Pipelines {
                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
   /// The same set, given at once and made beside its frames. A frame waits for the pipelines it uses and for no other
   /// (first; unmade in instance.h), and is never drawn with another in their place. The rest are made by up to `threads`
-  /// threads, which the running frames lose, and none of them is started while a frame waits for one. (Starting with
-  /// those that most frames use, on every processor, before a frame asks was tried on 2026-12-23 and made the first
-  /// picture 0.15 to 0.5 s later: the compiles that it did not need held up those that it did.) What `base` has begun is
+  /// threads, and none of them is started while a frame waits for one, while any are to be made for a later frame
+  /// (later), or while `idle` says no: for a caller whose frames would lose those threads. It is asked every tenth of a
+  /// second, on a thread of its own and under a lock, so it calls nothing of a set; the first of the sets that share a
+  /// base has it for all of them, and empty is always. Those that nobody asks for may so never be made,
+  /// and those of a set that is gone are not. (Starting with those that most frames use, on every processor, before a frame
+  /// asks was tried on 2026-12-23 and made the first picture 0.15 to 0.5 s later: the compiles that it did not need held up
+  /// those that it did.) What `base` has begun is
   /// shared as what it has made is, and so is what any set has that was begun from `base`, or that `base` was begun from:
   /// whichever of them makes a pipeline, it is made once. One that the device refuses, or whose creation throws, is told
   /// to who asks for it (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong
@@ -1134,7 +1155,8 @@ class Pipelines {
   /// rest.
   static std::shared_ptr<const Pipelines> begin(const RegistrySnapshot& registry, gpu::Device& device,
                                                 const Pipelines* base = nullptr, std::string* error = nullptr,
-                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
+                                                std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr,
+                                                std::function<bool()> idle = {});
   /// Whether every one is made. From then on the set is what `warm` makes.
   bool complete() const { return body_->complete.load(std::memory_order_acquire); }
   /// Whether one was refused, as far as they are made: this set never completes, and a further one tries that one again.
@@ -1142,11 +1164,19 @@ class Pipelines {
   /// Has those of `wanted` that are not made yet made before any other, each on a thread of its own as far as the host has
   /// processors, and calls `then` once none of them is outstanding: here and now where none is, otherwise on the thread
   /// that made the last. It gets the refusal of the first of `wanted` that was refused, by name, or nothing. It throws
-  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first.
-  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then) const;
+  /// nothing, blocks for nothing, and does not hold the set. It is not called where the set goes first. `edit`: somebody
+  /// sits before the frame. Then they go before other frames' too, and until they are there none is begun for a later one.
+  void first(std::span<gpu::Pipeline* const> wanted, std::function<void(const std::string& refused)> then, bool edit = false) const;
   /// The same, waited for: "" or the refusal.
   std::string await(std::span<gpu::Pipeline* const> wanted) const;
-  /// `then`, as `first` calls it, once none of the set's is outstanding; it asks for none before another.
+  /// All of the set's, asked for and waited for like a frame's own: it ends however long others draw.
+  std::string await_all() const;
+  /// Has those of `wanted` made that a frame will ask for later, beside those that one waits for now, on a quarter of the
+  /// host's processors and whatever `idle` says; none is begun while an edit's frame waits (first). A film's frames so
+  /// don't meet its slow ones one after another. It waits for nothing and tells nobody.
+  void later(std::span<gpu::Pipeline* const> wanted) const;
+  /// `then`, as `first` calls it, once none of the set's is outstanding. It asks for none, so it is for who only wants to
+  /// hear of it: where frames are drawn without end that may never be (`idle`). Who needs all of them takes await_all.
   void settled(std::function<void(const std::string& refused)> then) const;
   /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
   /// own entry for the kind and id. A fused form is named by kind "" and its id. In a set that is not complete, one that is
@@ -1178,6 +1208,7 @@ class Pipelines {
     std::atomic<bool> complete{false};
     void finish();
   };
+  static std::vector<std::shared_ptr<Slot>> slots_of(std::span<gpu::Pipeline* const> wanted);  // those not a plain pipeline
   static std::shared_ptr<Pipelines> collect(const RegistrySnapshot&, gpu::Device&, const Pipelines* base, std::string* error,
                                             const ResolvedPreset*, bool begun, std::vector<std::shared_ptr<Slot>>& todo);
   const std::vector<gpu::Pipeline*>& list(const Entry& e) const { return complete() ? e.made : e.early; }

@@ -44,6 +44,61 @@ def test_what_is_said_changes_and_the_rest_stays() -> None:
     assert [len(c.draws) for c in casts(a, "glow")] == [2, 1] and all(c.fixed == (True, "srgb") for c in casts(a, "glow"))
 
 
+@pytest.mark.parametrize("kind", ["shadow", "glow", "blur", "a shadow on a wall"])
+@pytest.mark.parametrize("how", ["at a line", "by plays", "in a layout"])
+def test_what_leans_is_blurred_as_wide_every_way(kind, how, pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    a, scene, width = P.Layer(P.Square(fill_opacity=1)), P.Scene(fps=10), .1
+    if kind == "a shadow on a wall":
+        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width))
+        paint = wall[0].node.fill_paint.node
+    else:
+        said = {"shadow": [P.Shadow(blur=width)], "glow": P.Glow(size=width), "blur": width}
+        getattr(a, "set_" + kind)(said[kind])
+        paint = effects._all(a._casts)[0].draws[0].fill_paint.node
+    paint.key = "paint"
+    if how == "at a line":
+        a.rotate(.7).stretch(3, 0)
+    scene.add(P.Flex(a, P.Dot()) if how == "in a layout" else a)
+    if how != "at a line":
+        scene.play(a.animate.rotate(.7), run_time=.2)
+        scene.play(a.animate.stretch(3, 0), run_time=.2)
+    scene.wait(.1)
+    ev = evaluated(pld_ir, scene)
+    of = [n for n in ev.nodes if n.get("type_name") == "Upright"]
+    assert len(of) == 1 and scene.to_wire() == scene.to_wire()
+    for f in range(len(ev.frames)):
+        assert ev.prop("paint", "blur_sigma", f) == pytest.approx([width] * 2)
+        world = [float.fromhex(v) for v in ev.frames[f][str(of[0]["id"])]["world"]]
+        assert world[:12] == [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+
+
+STANDS = [
+    lambda box: box.rotate(.4).stretch(2, 0), lambda box: box.flip(), lambda box: box.apply_matrix([[1, .8], [0, 1]]),
+    lambda box: P.Layer(box.rotate(1).stretch(.4, 0)).flip(P.RIGHT)]
+
+
+@pytest.mark.parametrize("stands", [*STANDS, None], ids=["leaned", "flipped", "a matrix", "two of them", "by plays"])
+def test_a_shadow_falls_to_its_side_of_the_scene_whatever_its_layer_does(stands, pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    a = P.Square(fill_opacity=1, shadow=[P.Shadow(offset=(.5, -.5))]).rotate(.3)
+    (cast,), scene = casts(a, "shadow"), P.Scene(fps=10)
+    cast.draws[0].key = "cast"
+    if stands is None:
+        scene.add(box := P.Layer(a))
+        for play in box.animate.rotate(.4), box.animate.stretch(2, 0), P.AnimationGroup(box.animate.flip(), a.animate.rotate(1)):
+            scene.play(play, run_time=.2)
+    else:
+        scene.add(stands(P.Layer(a)))
+    scene.wait(.1)
+    ev = evaluated(pld_ir, scene)
+    for f in range(len(ev.frames)):  # its picture moves one to the right in the coordinates of its path
+        x, y = (float.fromhex(v) for v in ev.node("cast", f)["world"][:2])
+        assert x > 0 and y == pytest.approx(-x)  # as long as its layer is large: next to nothing as that is seen from its edge
+
+
 def test_one_number_makes_a_shadow_darker_or_lighter() -> None:
     shown = lambda m: [round(c.draws[0].base("fill_opacity"), 4) for c in casts(m, "shadow")]  # noqa: E731
     assert shown(card(shadow=P.Shadow(strength=2))) == shown(card(shadow=True).set_shadow(strength=2)) == [.68, .5]
@@ -230,6 +285,36 @@ def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
     assert not a._laid_over and scene.core.root.children[-1] is a.node
 
 
+def test_a_shadow_atop_falls_on_what_the_layer_has_drawn_below() -> None:
+    """It stands right under its object, whether or not that has a group for what else it casts, and fades with it."""
+    seen_order = []
+    scene = P.Scene()
+    coat, plain, both = (card(z_index=k) for k in (1, 2, 3))
+    plain.set_shadow([P.Shadow(atop=True)])
+    both.set_shadow([P.Shadow(atop=True), P.Shadow()])
+    scene.add(man := P.Layer(both, plain, coat))
+    scene.play(P.FadeOut(both), P.FadeOut(plain))
+
+    def seen(core):
+        up = next(n for n in core.root.children if n.key == man.node.key)
+        z = lambda n: n.base("z_index")  # noqa: E731
+        shadows = [n for n in up.children if n.casts == "shadow"]
+        assert [(n.blend, z(n)) for n in shadows] == [(fb.BlendMode.Atop, 3.0), (fb.BlendMode.Atop, 2.0)]
+        after = [up.children[up.children.index(n) + 1] for n in shadows]
+        assert [n.type_name for n in after] == ["Whole", plain.node.type_name] and [n.casts for n in after[0].children] == ["shadow", None]
+        assert not isinstance(shadows[0].base("opacity"), float) and shadows[1].base("opacity") == 1 and not shadows[1].clips("opacity")  # the engine brings a plain object's own
+
+    compiled(scene, seen)
+    assert scene.to_wire(at=.5)
+    wide, near = card(shadow=P.Shadow(atop=True, blur=.3))._said_casts["shadow"][0]
+    assert wide.atop and near.atop and not wide.inner
+    a, b, scene = card(), card(shadow=[P.Shadow(atop=True)]), P.Scene()
+    scene.add(b, a)
+    b.node.paint_order = b.node.beside(a.node)  # and it goes where its object is drawn
+    compiled(scene, lambda core: seen_order.append([(n.order_by[0][0] is a.node, n.base("paint_order")) for n in core.root.children if n.order_by]))
+    assert seen_order == [[(True, 1.0)] * 2]
+
+
 def test_what_an_animation_left_is_read_and_copied_after_it() -> None:
     scene = P.Scene()
     a = P.Square(fill_opacity=1, shadow=True)
@@ -266,3 +351,39 @@ def test_what_has_no_picture_of_its_own_is_refused() -> None:
         with pytest.raises((NotImplementedError, ValueError), match="ayer"):
             make()
     assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
+
+
+def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
+    """Of the card itself it was refused only as the run began, for a group nobody had made."""
+    def shape():
+        return P.Rectangle(fill_opacity=1)
+
+    for ask in (lambda: P.InWorld(shape()).set_blur(.3), lambda: P.InWorld(P.Layer(shape())).set_blur(.3),
+                lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape().set_blur(.3))),
+                lambda: P.InWorld(P.VGroup(shape(), shape()))[0][1].set_blur(.3),
+                lambda: P.InWorld(shape()).animate.set_blur(.3)):
+        with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*painted so, `fill_color=P.RadialGradient"):
+            ask()
+    with pytest.raises(NotImplementedError, match="lies on a plane in the 3D world.*flat on the screen$"):
+        P.InWorld(shape()).set_shadow()
+    assert P.InWorld(shape().set_shadow().set_shadow(False)).set_shadow(False) is not None
+
+
+def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
+    """A group of them named a layer, which refuses solids too."""
+    ball, box = P.Sphere(), P.Cube()
+    group = P.Group(ball, P.Group(box))
+    for solid in (ball, group):
+        with pytest.raises(NotImplementedError, match=r"solids have no lens yet.*Paint what lies behind the others soft") as told:
+            solid.set_blur(.2)
+        with pytest.raises(NotImplementedError, match="thrown by the scene's lamps"):
+            solid.set_shadow()
+    with pytest.raises(ValueError, match="for solid in group: solid.set_glow()"):
+        P.Group(ball, box).set_glow()
+    for solid in P.Group(ball, box):
+        solid.set_glow()
+    card = eval(str(told.value).split("`")[1], {"P": P})
+    scene = P.Scene()
+    scene.add(group, card.shift(-6 * P.OUT))
+    scene.wait(1)
+    assert scene.to_wire()

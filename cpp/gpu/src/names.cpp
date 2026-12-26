@@ -148,8 +148,7 @@ uint64_t textureBytes(const TextureDesc& t) {
     return bytes * std::max(1u, t.layers) * std::max(1u, t.samples);
 }
 
-namespace {
-const char* formatName(Format f) {
+const char* detail::formatName(Format f) {
     switch (f) {
         case Format::Undefined: return "Undefined";
         case Format::R8Unorm: return "R8Unorm";
@@ -172,6 +171,8 @@ const char* formatName(Format f) {
     }
     return "an unknown format";
 }
+
+namespace {
 // "colour target, sampled", "depth target, transient", ...: the use bits, named.
 std::string useName(uint32_t usage) {
     static const std::pair<uint32_t, const char*> kNames[] = {
@@ -189,7 +190,7 @@ std::string useName(uint32_t usage) {
 
 std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     if (d.samples <= 1) return {};
-    const std::string asked = "a " + std::to_string(d.samples) + "x " + formatName(d.format) + " texture used as " +
+    const std::string asked = "a " + std::to_string(d.samples) + "x " + detail::formatName(d.format) + " texture used as " +
                               useName(d.usage);
     const uint32_t* mask = nullptr;
     const char* fact = nullptr;
@@ -202,6 +203,8 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
         mask = &f.msaa.sampledTargetRGBA16Float, fact = "sampledTargetRGBA16Float";
     else if (d.format == Format::R32Uint && d.usage == sampledColor)
         mask = &f.msaa.sampledTargetR32Uint, fact = "sampledTargetR32Uint";
+    else if (d.format == Format::RGBA32Uint && d.usage == (kTexColorTarget | kTexTransient))
+        mask = &f.msaa.transientTargetRGBA32Uint, fact = "transientTargetRGBA32Uint";
     if (!mask) return asked + ": no fact of DeviceFacts::msaa states it";
     // Each fact states one level of one layer (Vulkan forbids a multisampled mip chain; no fact queried an array).
     if (std::max(1u, d.levels) > 1 || std::max(1u, d.layers) > 1)
@@ -211,6 +214,30 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     // Bit n is 2^n samples, so a power of two is its own bit; any other count is in no mask.
     if ((d.samples & (d.samples - 1)) == 0 && (*mask & d.samples)) return {};
     return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";
+}
+
+std::string tileRefusal(const DeviceFacts& f, const PassGraph& g, uint32_t pass) {
+    const PassDecl& p = g.passes[pass];
+    if (p.kind != PassKind::Render || !p.tileWidth) return {};
+    if (!f.tile.pixelBytes16x16) return "it has a tile stage, and the device has no tile kernels (DeviceFacts::tile)";
+    const bool wide = p.tileWidth == 32;
+    const uint32_t most = wide ? f.tile.pixelBytes32x16 : f.tile.pixelBytes16x16;
+    uint64_t bytes = 0;
+    for (uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) {
+        const UseDecl& u = g.uses[i];
+        if (!(u.stages & kStageColorTarget)) continue;
+        TextureDesc one;
+        one.format = g.slots[u.slot].texture.format, one.width = one.height = 1;
+        const uint32_t samples = std::max(1u, g.slots[u.slot].texture.samples);
+        if (samples != 4)
+            return "it has a tile stage and a colour attachment of " + std::to_string(samples) +
+                   " samples: what a tile holds was measured at 4 (DeviceFacts::tile)";
+        bytes += textureBytes(one) * samples;
+    }
+    if (bytes <= most) return {};
+    return "its colour attachments hold " + std::to_string(bytes) + " bytes of a pixel, more than the " +
+           std::to_string(most) + " a tile of " + (wide ? "32 x 16" : "16 x 16") +
+           " was measured to hold (DeviceFacts::tile)";
 }
 
 std::string rayRefusal(const DeviceFacts& f) {

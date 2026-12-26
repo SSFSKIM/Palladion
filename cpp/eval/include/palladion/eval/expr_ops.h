@@ -26,6 +26,8 @@ using schema::ExprType;
 /// Derivatives are taken with respect to domain parameters Param 0..kTangents-1
 /// (a curve's t; a surface's u and v; a third for implicit forms later).
 inline constexpr int kTangents = 3;
+/// Operands an operation has at the most, but for a loop: a Field's place along three axes and its moment.
+inline constexpr int kMostOperands = 4;
 
 /// A value and its tangent (forward mode). Rules keep a zero tangent zero, so a
 /// subexpression that does not depend on a parameter contributes nothing, even
@@ -94,8 +96,15 @@ struct SampledTable {
   std::uint32_t dims = 1;
   std::vector<double> values;
   bool corners = false;  // a surface over it is lit as folded at its samples, not as smooth: K8's tangent
+  /// The least and the greatest of each component in every whole block of kBlock samples, then in every kBlock of those, and so on:
+  /// what a box that spans millions of samples reads in place of them. Empty: they are all read. sampled_table fills it.
+  static constexpr std::uint32_t kBlock = 64;
+  std::vector<double> ranges{};
+  void find_ranges();
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };
+
+struct FieldReading;  // fields.h
 
 /// What a rule reads of its node besides its operands.
 struct OpContext {
@@ -105,6 +114,8 @@ struct OpContext {
   int side = -1;
   /// Sampled: its table (bound by the program from the graph's tables).
   const SampledTable* table = nullptr;
+  /// Field: the column of its grid, likewise.
+  const FieldReading* field = nullptr;
 };
 
 /// A decision op's natural side at a point, and how near the point is to the
@@ -132,6 +143,12 @@ struct OpContext {
 /// an end is infinite (NaN only for a box of one infinity); its interval derivative also holds both sides of a knot at either end of
 /// the box (a corner, wherever the rounded s puts it); its f32 bound is of K8's
 /// form: this line, and as its tangent the samples' slopes mixed, unless the table has corners (lowering.cpp's row).
+///
+/// Field (package.fbs SampledField) is a component of a column of its grid at a place and a moment: fields.h GridField's
+/// value, which is one polynomial in each cell of the grid between two samples of time (but where a flow is followed out of
+/// the cell). Its derivative is that cell's, of a place on a border the cell's after it; its interval the hull of the samples
+/// that the box touches, of a larger box of blocks of them; its interval derivative the hull of their differences, both sides
+/// of a border at either end of the box. No kernel reads one yet, so it has no f32 bound.
 ///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
@@ -164,6 +181,7 @@ enum OpFlag : std::uint32_t {
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
   kResource = 1u << 5,    // reads a resource the graph binds (Sampled)
   kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
+  kOfGrid = 1u << 7,      // Field, whose operands are in ExprNode.args, one more than its grid has axes
 };
 
 struct OpRow {

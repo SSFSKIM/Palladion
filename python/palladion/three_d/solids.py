@@ -96,27 +96,42 @@ class _Closed(SurfaceHandle):
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all."""
+    `ShaderMaterial` in place of them all.
+
+    `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
+    how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
+    where the frame has a bloom. Both are read, set, animated and follow values (`ball.animate.set(emission_strength=6)`). With
+    `color=P.BLACK` it is light alone. The look of the film softens it as it softens all light; and it lights nothing round it:
+    a lamp beside it does that.
+
+    `unlit=True` shows the colour as it is written, as a flat drawing has it: no lamp shines on it, it throws no shadow, and the
+    film's look, haze and glow leave it alone. What mirrors it does not show it lit."""
 
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
-                 casts_shadows: bool = True, key: str | None = None):
+                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
+                 unlit: bool = False, material=None, casts_shadows: bool = True, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
-                     normal=normal, occlusion=occlusion, closes=shape.closes)
+                     normal=normal, occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit,
+                     closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
+        self._first_effects(None, glow)
 
 
 class Sphere(Solid):
-    """`Sphere(radius=1)` about `center`."""
+    """`Sphere(radius=1)` about `center`.
+
+    A picture on it, `color=P.ImagePaint("earth.jpg")`, goes once round, upright, its top at the pole of +z: its left edge is at
+    +x, and it runs from there by +y. So the middle of a picture is at -x; of a map of the world that begins at 180 degrees
+    west, `.rotate(P.PI)` brings Greenwich to +x, 90 degrees east to +y."""
 
     _HULL = Hull(((0., 0., 1.),))
 
@@ -433,7 +448,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, material, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, key, **surface):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -443,7 +458,7 @@ class _Sweep(_Closed):
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
-        surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness)
+        surface_look(node, "SolidOfRevolution", color=color, default=BLUE, **surface)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -461,8 +476,8 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
+                 material=None, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -494,7 +509,7 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
-                    casts_shadows=casts_shadows)
+                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion.expr import call_site
+from palladion.paint.images import crop_of
 
 from .layer import _down
 from .svg import SVGMobject, _file
@@ -122,9 +123,7 @@ def _how(name, colors, lines, tolerance, ground, crop, parts, labels) -> dict:
     if not 0 < tolerance < 1000:
         raise ValueError(f"tolerance={tolerance!r}: how many pixels a curve may be off, above 0")
     if crop is not None:
-        crop = tuple(int(round(v)) for v in crop)
-        if len(crop) != 4 or min(crop) < 0 or 0 in crop[2:]:
-            raise ValueError(f"crop={crop!r}: x, y, width and height in pixels, from the picture's upper left corner")
+        crop = crop_of(crop)
     told = []
     for part, at in (parts or {}).items():
         if not re.fullmatch(r"[A-Za-z_][\w-]*", part):
@@ -156,15 +155,17 @@ def _sum(body: bytes) -> str:
 
 
 def _place(given) -> Path:
-    """The drawing's file: one that is there, here or beside the script, as files are looked for, else a new one beside the
-    script."""
-    path = Path(os.fspath(given)).expanduser()
-    return path if path.is_absolute() or path.is_file() else Path(call_site()[0]).parent / path
+    """The drawing's file: one that is there, as files are looked for, else a new one beside the script."""
+    return _source(given) or Path(os.path.abspath(call_site()[0])).parent / Path(os.fspath(given)).expanduser()
 
 
 def _source(picture) -> Path | None:
-    path = Path(os.fspath(picture)).expanduser()
-    return next((p for p in (path, Path(call_site()[0]).parent / path) if p.is_file()), None)
+    from palladion import files
+
+    try:
+        return files.found(picture, call_site()[0])
+    except files.FileUnread:
+        return None
 
 
 def _beside(picture, crop) -> Path:

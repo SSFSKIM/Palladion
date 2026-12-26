@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 
 #include "layer_stack.h"
@@ -16,10 +17,10 @@
 
 namespace palladion::render::coverage2d {
 
-float layer_cells(double rest, double zoom) {
+float layer_cells(double rest, double zoom, bool fine) {
   if (!(rest > 0 && zoom > 0 && std::isfinite(rest) && std::isfinite(zoom))) throw std::invalid_argument("coverage2d: a layer without a size");
-  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6));  // the slack: a zoom of a step is that step
-  return float(2 * rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
+  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6)) + (fine ? 2 : 1);  // the slack: a zoom of a step is that step
+  return float(rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
 }
 
 namespace {
@@ -134,13 +135,15 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
     else if (kind == LAYER_EIGHTH) {
       for (int k = 0; k < 9; ++k) put(inside(8 * (k % 3), 8 * (k / 3)));
     } else {
+      for (size_t i = 0; i < 4; ++i) {  // from a whole 255th on, and a whole number of steps to each, so that 8-bit colours stay themselves
+        least[i] = uint16_t(least[i] - least[i] % 257u);
+        const uint32_t steps = 65535u / std::max(uint32_t(most[i]) - least[i], 1u);
+        span[i] = uint16_t((65535u + steps / 2) / steps);
+      }
       put(least), put(span);
       for (const auto& c : own) {
         uint32_t w = 0;
-        for (size_t i = 0; i < 4; ++i) {
-          const uint32_t of = std::max<uint16_t>(span[i], 1);
-          w |= (uint32_t(c[i] - least[i]) * 510 + of) / (2 * of) << (8 * i);
-        }
+        for (size_t i = 0; i < 4; ++i) w |= (uint32_t(c[i] - least[i]) * 510 + span[i]) / (2u * span[i]) << (8 * i);
         out.push_back(w);
       }
     }
@@ -235,8 +238,8 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
 
 namespace {
 // What the frame shows of a content that `m` takes to pixels. No view: `m` is none that a layer is read through. Which part
-// of a node's layers each part is (Part::product) is not set.
-Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, int width, int height,
+// of a node's layers each part is (Part::product) is not set. `fine`: layer_cells.
+Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine, int width, int height,
                   const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
   const auto box = cells->box(*content, resources);
@@ -247,10 +250,10 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
   const bool even = std::fabs(scale - other) <= 1e-3 * scale;
   const double both = std::sqrt(scale * other);
   const std::array<double, 2> size{even ? both : scale, even ? both : other};
-  const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
-  const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   // Turned: more than .003 of a cell at a pixel's corner.
   const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
+  const std::array<float, 2> k{layer_cells(rest, size[0] / rest, fine), layer_cells(rest, size[1] / rest, fine)};
+  const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
   constexpr double kPart = LAYER_TILE * LAYER_PART;
   // The parts that a pixel's middle can lie in and that show anything.
@@ -285,7 +288,9 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
     auto& w = view->place;
     const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
     const Affine2d& t = to_cells;
-    const std::array<double, 2> r{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
+    const double least = fine ? 2 : std::numbers::sqrt2;  // the ladder's slack is less
+    const std::array<double, 2> across_{double(k[0]) / size[0], double(k[1]) / size[1]};
+    const std::array<double, 2> r{std::max(least, across_[0]), std::max(least, across_[1])};
     for (size_t i = 0; i < 2; ++i) {
       put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
       put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
@@ -351,14 +356,14 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
     }
 }
 
-// Of a step's draws those that are read, by draw.
+// Of a step's draws those that are read, by draw; nothing at all for a step that shows no kept picture.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
+  const bool fine = unit > 0 || fine_frame(width, height);  // a layer's own picture may be of any size, in any frame
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
-  out.resize(s.draws.size());
   if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
@@ -367,7 +372,8 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
     const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
-    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), width, height, resources, cells);
+    if (out.empty()) out.resize(s.draws.size());
+    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }
   return out;
 }
@@ -384,22 +390,23 @@ void read_by(StepLayers& node, const scene::Draw2& d, Seen& seen) {
   number_parts(node.names, seen);
   node.views.push_back({&d, seen.view});
 }
-std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
+std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine,
                                                  int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
-  Seen seen = seen_content(content, m, rest, width, height, resources, cells);
+  Seen seen = seen_content(content, m, rest, fine, width, height, resources, cells);
   if (seen.view) number_parts(names, seen);
   return seen.view;
 }
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                                 const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows, float unit) {
-  auto out = std::make_shared<FrameLayers>();
-  auto drawn = std::make_shared<scene::FrameDescription>(frame);
-  drawn->overlay.clear();
-  bool any = false;
+  if (frame.keeps_none) return nullptr;
   std::vector<std::vector<Seen>> all;
   for (size_t k = 0; k < frame.overlay.size(); ++k)
     all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{});
+  if (std::ranges::none_of(all, [](const auto& step) { return std::ranges::any_of(step, [](const Seen& s) { return s.view != nullptr; }); })) return nullptr;
+  auto out = std::make_shared<FrameLayers>();
+  auto drawn = std::make_shared<scene::FrameDescription>(frame);
+  drawn->overlay.clear();
   if (windows) open_windows(all, out->windows);
   for (size_t k = 0; k < frame.overlay.size(); ++k) {
     const auto& step = frame.overlay[k];
@@ -407,17 +414,15 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     of.first = uint32_t(drawn->overlay.size());
     auto& seen = all[k];
     if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
-      any = true;
       for (size_t i = 0; i < seen.size(); ++i)
         if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
           if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
-      cut_step(step, seen, cut, of, *drawn, out->read);
+      cut_step(step, seen, cut && !step->above, of, *drawn, out->read);
     } else {
       drawn->overlay.push_back(step), out->read.emplace_back();
     }
     of.runs = uint32_t(drawn->overlay.size()) - of.first;
   }
-  if (!any) return nullptr;
   out->drawn = std::move(drawn);
   return out;
 }

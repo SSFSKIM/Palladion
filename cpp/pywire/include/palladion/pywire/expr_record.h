@@ -1,5 +1,5 @@
 // An expression graph as `_palladion_expr` hands it to `_palladion_wire` (`Builder.ExprGraph`): a record per node, a
-// node's operands before it, and beside them the operands of the loops, uint32 one after another. The two extensions
+// node's operands before it, and beside them the operands of the loops and fields, uint32 one after another. The two extensions
 // share nothing else, and a tree may hold them from two builds: each says which layout it has (`expr_records`), and
 // `palladion.expr.Graph.write` puts them together only where the two agree. A change here is a new number.
 #pragma once

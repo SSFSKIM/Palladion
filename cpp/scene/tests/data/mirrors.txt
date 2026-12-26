@@ -34,11 +34,39 @@
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
+# C12 (schema 57): a snapshot refuses a Density by name; a Density's colour and strength vary, as a paint does; no rule for a
+# draw changes.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
+# C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
+# colour and strength vary beside their place.
+# C2 read (schema 66): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
+# step has it, in writer.cpp's view too.
+# C2 read (schema 66, a node's own time): a trail and what holds over an interval go by the time of the node's domain
+# (static_path.cpp; varies.cpp and own_times.h ask it in that time); a trail that follows a node of another domain goes
+# by where this one sees that to be, a function of its own time, which the memo's key holds (run_geometry). A snapshot
+# takes a kernel's values and a lattice's from the scene its node sees, as the writer does (Impl::surface_values).
+# C2 read (schema 66): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
+# worker.cpp run_all); what a paint has of the scene outside its user's domain is no part of what its step follows
+# (PictureWaits, once own_time.cpp has been through them, which varies.cpp and still.cpp share).
+# C2 read (schema 66): how a layer is laid out is found at its own time (captures.cpp), and where a frame shows it, with the frame's
+# camera and what lies above it, at the frame's instant (frame_layers.cpp). A path's edge goes by its user's time as its
+# paints do (EdgePrep::seen_from: node_paints; presence.cpp, still.cpp and varies.cpp follow neither then).
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	9cd814e4f70e60ed87e1b398800d8353
-static_path.cpp	8fb08cecbdc7de399834687a7e86beef
+# C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
+# which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
+# And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
+# C3 read (layers ordered by name): the comment at paint()'s apart(i) alone, changed alike in writer.cpp; what is written is
+# the same.
+# C3 (Table's SampleTime; N1's read of it is owed): copies follow where their tables stand along the samples, in
+# static_path.cpp, in the read graph, in varies.cpp and in presence.cpp alike; the Copies' Geometry step finds it, as its own time
+# sees it, and the writer takes the rows there (EvaluatedNode::along, Writer::step).
+frame_snapshot.cpp	69fc6c244316c3f4c9b0550a59c54df7
+# C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
+# by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
+# C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
+# (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
+static_path.cpp	8f4c0a652a9662178b5922b007aed816
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -57,7 +85,13 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # them); nothing it reads moves a surface or thins it, so what changes_of asks of a step's paint stands.
 # C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
 # presence take the same through EdgePrep::each_value).
-read_graph	a0da954ff97bc686b0a934e265b09f7e
+# N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
+# same list (NodePrep::shader_values, given_by).
+# C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
+# has both).
+# C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
+# shader that reads one does by the list of its fields'.
+read_graph	a628d261bfa90cc4a5050da1b639a6ce
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -73,6 +107,16 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-run_geometry	11563abc9280188f0969bc987366421c
-run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
+# N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
+# that they are for is in the memo's key.
+# C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
+# (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+# C3 read (c3/formula-speed): the strokes of one formula keep their samplings together, each found by the values, the exponent
+# and the cuts it was made of, as before; the memo's key names the same three.
+# C2 read (schema 66): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
+# for them at it.
+# C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
+# holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
+run_geometry	ac5cead816e11b8ff351704594d401a1
+run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
 warp	4f932bc16783ca59422dd96c69fcdee8

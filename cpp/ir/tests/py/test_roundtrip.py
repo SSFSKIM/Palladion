@@ -93,7 +93,7 @@ def dump(path: Path) -> dict:
 
 
 # A node that blends normally, is its parent's content and shows as no group of its own (package.fbs Node).
-NODE_DEFAULTS = {"blend": 0, "part": 0, "isolate": 0, "mask_kind": 1}
+NODE_DEFAULTS = {"blend": 0, "part": 0, "isolate": 0, "mask_kind": 1, "at_opening": 0}
 
 
 def strip_build_outputs(d):
@@ -107,9 +107,9 @@ def strip_build_outputs(d):
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
                 and not (d.get("_type") == "PathResource" and k == "data")
                 # The build stores every default (one encoding); the SDK writes no view group
-                # where the scene names none (package.fbs Composition.view_group), and no look but another than film.
+                # where the scene names none (package.fbs Composition.view_group), no background that changes, no finish where it says none, and no look but another than film.
                 and not (d.get("_type") == "Composition" and k == "look" and v == 0)
-                and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)
+                and not (d.get("_type") == "Composition" and k in ("view_group", "finish", "background_of") and v == 0xFFFFFFFF)
                 and not (d.get("_type") == "Path2D" and k in ("rest", "edge") and v == 0xFFFFFFFF)  # nor a drawing at rest, a soft edge
                 and not (d.get("_type") == "Node" and k in NODE_DEFAULTS and v == NODE_DEFAULTS[k])}  # nor these
     if isinstance(d, list):

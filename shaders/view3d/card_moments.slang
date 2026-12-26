@@ -3,6 +3,7 @@
 //   csCardRanks   where among the cards that lies which a view shows, by pixel and by tile; csCardRanksUnder: in the tiles
 //                 that the layer under its nearest surfaces is drawn in
 //   csCardLight   the cards' own light, where all of them lie over what the views show (regions/shutter.slang says where)
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -24,10 +25,19 @@ static const uint kRun = 16u;
 struct Pixels {
     float4 across;  // gained by a cell along x, then along y
     float2 at;
+    float3 over;    // of a card that leans: all of it is over this times the cell and 1
     __init(MomentPlace p) {
+        if (p.leans) {
+            const float3 x = float3(p.turn.xy, p.bend.x), y = float3(p.turn.zw, p.bend.y), o = float3(p.from, 1.0);
+            const float3 a = cross(y, o), b = cross(o, x), c = cross(x, y);  // the inverse's rows
+            const float by = 1.0 / dot(x, a);
+            across = by * float4(a.x, b.x, a.y, b.y), at = by * float2(a.z, b.z), over = by * c;
+            return;
+        }
         const float by = 1.0 / (p.turn.x * p.turn.w - p.turn.y * p.turn.z);
         across = by * float4(p.turn.w, -p.turn.y, -p.turn.z, p.turn.x);
         at = -(across.xy * p.from.x + across.zw * p.from.y);
+        over = float3(0, 0, 1);
     }
 };
 [shader("compute")]
@@ -53,6 +63,16 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
             float2 lo = float2(1e30), hi = float2(-1e30);
             for (uint n = 0; n < kBends; ++n) {
                 const float4 a = places[n].across;
+                if (card->leans != 0u) {
+                    [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
+                        const float2 cell = corner + float2(uint2(c, c >> 1u) & 1u) * size;
+                        const float w = dot(places[n].over, float3(cell, 1.0));
+                        if (w <= 1e-3) continue;  // no cell that is drawn: all of those are in front of the camera
+                        const float2 p = (a.xy * cell.x + a.zw * cell.y + places[n].at) / w;
+                        lo = min(lo, p - 0.01), hi = max(hi, p + 0.01);
+                    }
+                    continue;
+                }
                 const float2 mid = corner + 0.5 * size, middle = a.xy * mid.x + a.zw * mid.y + places[n].at;
                 const float2 reach = 0.5 * (abs(a.xy) * size.x + abs(a.zw) * size.y) + 0.01;
                 lo = min(lo, middle - reach), hi = max(hi, middle + reach);
@@ -76,7 +96,8 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
 
 struct RankPush {
     Cards* cards;
-    uint* tiles;     // those that the dispatch is for, a word each; csCardRanks: or null for all
+    [MayBeNullIn("csCardRanks")]
+    uint* tiles;     // those that the dispatch is for (x | y << 16); csCardRanks: or null for all
     uint2 size;      // px of the view
     uint view;       // the third is the first one without its nearest surfaces
     float range;     // draw_code.slang's
@@ -86,12 +107,13 @@ struct RankPush {
     DescriptorHandle<Texture2D<float2>> layer;  // with `glass`: how near the view's transparent layer is, no more than 0 where there is none
     DescriptorHandle<WTexture2D<uint>> ranks;
     DescriptorHandle<WTexture2D<float4>> front;
+    DescriptorHandle<WTexture2D<uint>> behind;  // the cards that lean behind the two things, a half each; only where some lean
 };
 [[vk::push_constant]] ConstantBuffer<RankPush> g;
 
-groupshared uint least, most;
-// Its lowest and its highest rank.
-uint2 rankPixel(int2 xy, uint view, bool split) {
+groupshared uint least, most, behindSome, behindAll;
+// Its lowest and its highest rank; the cards that lean that are behind its nearest thing, and those behind its farthest.
+uint4 rankPixel(int2 xy, uint view, bool split) {
     const uint none = g.cards->count;
     float4 c[4];
     float z[4], nearest = -1.0, farthest = 2.0;
@@ -101,51 +123,71 @@ uint2 rankPixel(int2 xy, uint view, bool split) {
     }
     const uint first = nearest < 0.0 ? none : cardRank(g.cards, view, nearest);
     const uint last = farthest == nearest ? first : farthest < 0.0 ? none : cardRank(g.cards, view, farthest);
-    uint count = 4u, second = first;
-    if (first != last) {
+    uint under = 0u, underLast = 0u;
+    if (g.cards->leaningCount != 0u && nearest >= 0.0) {
+        under = cardsBehind(g.cards, view, float2(xy), nearest);
+        underLast = farthest == nearest ? under : farthest < 0.0 ? 0u : cardsBehind(g.cards, view, float2(xy), farthest);
+    }
+    uint count = 4u, second = first, underSecond = under;
+    if (first != last || under != underLast) {
         // Of more than two things those are one that the fewest cards lie between, as nearly all of a slope at its edge has
-        // the background behind it: with the nearer's place.
-        count = 0u, second = last;
+        // the background behind it: with the nearer's place. The first of them is all lit or all display-referred.
+        bool lit = false;
+        [ForceUnroll] for (int j = 0; j < 4; ++j) lit = lit || (z[j] == nearest && c[j].w > 0.0);
+        count = 0u, second = last, underSecond = underLast;
+        const uint between = last - first + countbits(under & ~underLast);
         float4 light = float4(0);
         [ForceUnroll] for (int j = 0; j < 4; ++j) {
             const uint rank = z[j] == nearest ? first : z[j] < 0.0 ? none : cardRank(g.cards, view, z[j]);
-            if (rank - first < last - rank) ++count, light += float4(c[j].rgb, c[j].w > 0.0 ? 1.0 : -1.0);
-            else second = min(second, rank);
+            uint behind = under;
+            if (under != underLast && z[j] != nearest) behind = z[j] < 0.0 ? 0u : cardsBehind(g.cards, view, float2(xy), z[j]);
+            const uint before = rank - first + countbits(under & ~behind);  // cards between the nearest and it
+            if (before < between - before && c[j].w > 0.0 == lit) ++count, light += float4(c[j].rgb, lit ? 1.0 : -1.0);
+            else second = min(second, rank), underSecond |= behind;
         }
         if (split) g.front.Store(xy, roundHalf4(0.25 * light));
     }
-    uint other = first;
-    if (!split && count < 2u) other = second;
+    uint other = first, underOther = under;
+    if (!split && count < 2u) other = second, underOther = underSecond;
     g.ranks.Store(xy, split ? first | second << kRankBits | count << (2u * kRankBits) : other | other << kRankBits | 4u << (2u * kRankBits));
-    return uint2(first, last);
+    if (g.cards->leaningCount != 0u) g.behind.Store(xy, split ? under | underSecond << 16u : underOther | underOther << 16u);
+    return uint4(first, last, under, underLast);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCardRanks(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    if (lane == 0u) least = kRankMask, most = 0u;
+    if (lane == 0u) least = kRankMask, most = 0u, behindSome = 0u, behindAll = 0xffffu;
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = (g.size + 15u) / 16u;
-    uint tile = gid.y * tiles.x + gid.x;
-    if (g.tiles != nullptr) tile = g.tiles[gid.x];
-    const uint2 xy = uint2(tile % tiles.x, tile / tiles.x) * 16u + lid.xy;
+    uint2 at = gid.xy;
+    if (g.tiles != nullptr) at = uint2(g.tiles[gid.x] & 0xffffu, g.tiles[gid.x] >> 16u);
+    const uint tile = at.y * tiles.x + at.x;
+    const uint2 xy = at * 16u + lid.xy;
     if (all(xy < g.size)) {
-        const uint2 r = rankPixel(int2(xy), g.view, true);
-        uint first = r.x;
+        const uint4 r = rankPixel(int2(xy), g.view, true);
+        uint first = r.x, behind = r.z;
         if (g.glass != 0u) {
             const float near = g.layer.Load(int3(int2(xy), 0)).x;
-            if (near > 0.0) first = min(first, cardRankOf(g.cards, g.view, near));
+            if (near > 0.0) {
+                first = min(first, cardRankOf(g.cards, g.view, near));
+                behind |= cardsBehind(g.cards, g.view, float2(xy), cardDepthOf(g.cards, g.view, near));
+            }
+        }
+        if (g.cards->leaningCount != 0u) {
+            InterlockedOr(behindSome, behind);
+            InterlockedAnd(behindAll, r.w);
         }
         InterlockedMin(least, first);
         InterlockedMax(most, r.y);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) g.cards->spans[g.view * tiles.x * tiles.y + tile] = least | most << 16u;
+    if (lane == 0u) g.cards->spans[g.view * tiles.x * tiles.y + tile] = uint2(least | most << 16u, behindSome | behindAll << 16u);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCardRanksUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    const uint across = (g.size.x + 15u) / 16u, tile = g.tiles[gid.x];
-    const uint2 xy = uint2(tile % across, tile / across) * 16u + lid.xy;
+    const uint tile = g.tiles[gid.x];
+    const uint2 xy = uint2(tile & 0xffffu, tile >> 16u) * 16u + lid.xy;
     if (all(xy < g.size)) rankPixel(int2(xy), 0u, false);
 }
 

@@ -56,6 +56,7 @@
 // until its last recording completes, retries included, and hands InstanceContext::frame its context(); a producer gets
 // it back with FrameContext::from. Each pool thread owns one strip builder and one shape cache for its life, and the
 // loop opens a regions::WorkerScope over them around each describe, instantiate, retry and prepare, never around record.
+// Each has a builder of 2D coverage too, but that one frame of an edit at a time is made by a builder with every processor.
 //
 // Attribution is the interim one, the core's (core.h); the engine reads Device::errorCount() when asked.
 #pragma once
@@ -99,6 +100,8 @@ struct Described {
   // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
   // hash.
   std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
+  // By context, the data of the frames beside it whose nodes are in the graph, by their offset (graph/neighbours.h).
+  std::vector<std::map<std::int32_t, std::shared_ptr<const regions::FrameContext>>> neighbours;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -265,6 +268,11 @@ class Engine {
   // for the next one soon, on a thread of its own: a full store would make that one's every frame wait for frees.
   void requestEnded();
 
+  // The pipelines that a position of `job` would use and that its set has not made: what it asks for once it has its turn,
+  // but for what depends on what other frames made or needed. It is described for that, on this thread, which may be any.
+  // It takes nothing from the frames that run, and the job may be one that is never added. Nothing where it can't be told.
+  std::vector<gpu::Pipeline*> unmade(const EngineJob& job, std::uint32_t pos) const;
+
   void add(EngineJob job);
   // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
   // position from here on. A stream that has drawn all it has holds nothing but what its sink does, and ends once it is
@@ -347,7 +355,8 @@ class Engine {
     std::shared_ptr<gpu::ResidentRange> resident;  // a release deliberately later than engine teardown
   };
   Engine(gpu::Device&, EngineOptions, ProductProbe*);
-  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>);
+  using HashedKeys = std::vector<std::pair<ir::Hash, Key>>;  // by hash
+  void seedJob(EngineJob, std::uint32_t, std::shared_ptr<const Described>, HashedKeys wants = {});
   bool takePosted(Event&);
   ProductProbe* productProbe_ = nullptr;
   // A position of any job, by the core's stream index.
@@ -390,8 +399,8 @@ class Engine {
   // quickly once it may have an attempt. It claims, pins and asks for nothing, and what it finds wrong is the attempt's to say.
   void layOut(const Ahead& a);
   void dropAhead(JobId job);  // what a stopped job still has to lay out
-  // What an instance of the description is made from, but for what an attempt adds. Under eM_.
-  graph::InstanceContext contextOf(const JobRt& job, const Described& d) const;
+  // What an instance of the description is made from, but for what an attempt adds.
+  graph::InstanceContext contextOf(const EngineJob& job, const Described& d) const;
   void execStream(StreamRt& s, const Effect& e);
 
   void doLoad(const Effect& e);
@@ -400,6 +409,7 @@ class Engine {
   struct Unmade {
     std::shared_ptr<const graph::Pipelines> of;
     std::vector<gpu::Pipeline*> pipelines;
+    bool edit = false;  // somebody sits before the frame
   };
   gpu::RoomTicket buildInstance(const Effect& e, bool retry, Event& answer, Unmade& unmade);
   void doRecord(const Effect& e);
@@ -496,6 +506,7 @@ class Engine {
   bool dead(AttemptId att) const;
   bool stopped(JobId job);  // its commits are refused from now on
   Key keyOf(const ir::Hash& h);
+  std::vector<Key> keysOf(std::span<const ir::Hash>);  // under one taking of the lock
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
@@ -625,6 +636,8 @@ class Engine {
   };
   std::mutex estM_;
   Estimates estimates_;
+  struct Wide;
+  const std::unique_ptr<Wide> wide_;  // an edit's frame builds its 2D coverage on every processor
   std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
   std::map<gpu::Serial, Timing> timing_;
   mutable std::mutex placeM_;

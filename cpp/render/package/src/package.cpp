@@ -8,6 +8,7 @@
 #include <tuple>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 #include "palladion/shaderc/passes.h"
@@ -23,6 +24,7 @@ class PassRules {
     if (row.fields())
       for (const schema::ShaderField* f : *row.fields())
         if (f->type() <= schema::ShaderFieldType::Bool) numbers += std::uint32_t(f->size()) * f->elements();
+        else if (const std::uint32_t axes = eval::grid_axes(f->type())) numbers += scene::field_words(axes);
     shaderc::Fault why;
     rule_ = shaderc::PassRule::open(words, numbers, {}, why);
     if (!rule_) throw std::runtime_error("the package's rule for the passes of \"" + name + "\" " + why.what + "; build it again");
@@ -53,6 +55,7 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
+  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v1";
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }
@@ -137,7 +140,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
       gpu::ShaderEntry e;
       e.name = entry;
       e.threads[0] = e.threads[1] = 8;
-      if (x.point == S::ShaderPoint::SurfaceMaterial) e.threads[0] = 64, e.threads[1] = 1;
+      if (eval::on_surface(x.point)) e.threads[0] = 64, e.threads[1] = 1;
       module->entries = {e};
       x.module = std::move(module);
       out->shaders_.push_back(std::move(x));

@@ -21,6 +21,11 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// Of see-through surfaces over an opaque raster whose depth is attached and kept: what lies clearly behind it is not shaded.
+gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
+/// That depth as the attachment of a build of see-through surfaces, on Vulkan: of each such pass, glass_step's too, the same use,
+/// which its shader reads as well.
+inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = false};
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;

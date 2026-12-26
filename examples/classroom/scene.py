@@ -19,20 +19,17 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "examples")]
 
 import palladion  # noqa: E402
-from palladion import Mobject, Scene, Wait  # noqa: E402
-from palladion.core import Camera, Light  # noqa: E402
+from palladion import Lamp, Mobject, Scene, Wait  # noqa: E402
+from palladion.core import Camera  # noqa: E402
 from palladion.expr import cos, sin, time  # noqa: E402
-from solid import facing, join, solid  # noqa: E402
+from solid import join, solid  # noqa: E402
 
 LENGTH = 10.0
 
 scene = Scene(fps=60, background=(0.64, 0.78, 1.0))
 
-# ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun", casts_shadows=True)  # low, through the windows on the left
-sun.rotation = facing((-0.8127, -0.3894, 0.4334))
-sun.color, sun.illuminance = (1.0, 0.78, 0.55), 30.0
-fill = Light(kind="fill", key="fill")  # what the sunlit room sends back: its colour and strength follow from the sun and the walls
+# ---------------------------------------------------------------- the one lamp: what the room sends back follows from it and the walls
+sun = Lamp(direction=(-0.8127, -0.3894, 0.4334), illuminance=30, color="#ffe5c4", key="sun")  # low, through the windows
 
 # ---------------------------------------------------------------- the room, a mesh for each material
 METAL = {"ChairStainless", "ChairFrame", "WindowFrame"}
@@ -66,7 +63,7 @@ eye.translation = (-0.18 - 1.02 * v**5, -4.8 + 9.65 * u, 0.77 + 0.40 * u + 3 * u
 turn, tilt = math.radians(-5) / 2, (math.pi / 2 - math.radians(11) * u) / 2  # looks up the aisle, a little down
 eye.rotation = (math.cos(turn) * sin(tilt), math.sin(turn) * sin(tilt), math.sin(turn) * cos(tilt), math.cos(turn) * cos(tilt))
 
-scene.add(Mobject(sun), Mobject(fill), Mobject(eye))
+scene.add(sun, Mobject(eye))
 scene.timeline = Wait(LENGTH, key="length")
 
 if __name__ == "__main__":

@@ -109,7 +109,7 @@ _FIXED = ("an edge that is soft by a direction on {}, whose outline is not fixed
 
 def _box(shapes: list) -> tuple:
     """The box in the scene of what these draw, as half its width and height and its middle."""
-    ends = [(x - w, y - v, x + w, y + v) for w, _, _, v, x, y in (_paint._outline_box(n, _paint._inverse(p), what=_FIXED) for n, p in shapes)]
+    ends = [(x - w, y - v, x + w, y + v) for w, _, _, v, x, y in (_paint.outline_box(n, _paint._inverse(p), what=_FIXED) for n, p in shapes)]
     x0, y0 = (min(e[k] for e in ends) for k in (0, 1))
     x1, y1 = (max(e[k] for e in ends) for k in (2, 3))
     return (x1 - x0) / 2, (y1 - y0) / 2, (x0 + x1) / 2, (y0 + y1) / 2
@@ -131,12 +131,15 @@ def _colors(given) -> tuple | None:
     if not isinstance(given, dict) or not given:
         raise TypeError('an edge\'s colors= is a dict from places across it, 0 where it begins inside, .5 the outline and 1 its end, '
                         f'`{{0: P.WHITE, .4: "#d9b48f"}}`, not {given!r}')
-    out, says = [], any(isinstance(c, (tuple, list)) and len(c) == 2 for c in given.values())
+    out, says = [], False
     for at, c in sorted(given.items()):
         if not 0 <= at <= 1:
             raise ValueError(f"a place across an edge is from 0 to 1, not {at!r}")
-        c, opacity = c if isinstance(c, (tuple, list)) and len(c) == 2 else (c, 1.0)
-        out.append((float(at), tuple(_one_color("an edge", c))[:3], _number("a colour's opacity", opacity)))
+        pair = isinstance(c, (tuple, list)) and len(c) == 2
+        color = _one_color("an edge", c[0] if pair else c)
+        opacity = c[1] if pair else getattr(color, "_alpha", 1.0)
+        says = says or pair or opacity != 1
+        out.append((float(at), tuple(color)[:3], _number("a colour's opacity", opacity)))
     return tuple(out) if says else _faded(out)
 
 

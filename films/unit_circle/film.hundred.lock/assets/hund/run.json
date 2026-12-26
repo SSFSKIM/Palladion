@@ -1,0 +1,60 @@
+{
+  "approval": {"at": "2026-12-23T19:16:49Z", "blob": "sha256:c048cde2b437e90cd3a0824b85542ab5b8d9e81caf5898ece0dafbdc259734b4", "by": "policy:speech-auto"},
+  "blob": "sha256:c048cde2b437e90cd3a0824b85542ab5b8d9e81caf5898ece0dafbdc259734b4",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6455299200, "sample_rate": 24000, "samples": 219568},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-2e2364a121c3d65aa6bba7712c073e02",
+    "cost": {"amount": "55", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:16:48Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:4f2e12abfb0c74f5d575a7dc6f14b374dcdd7ea34082ec2a9105bea6b60ad838",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "pqBV24t0TSgE4wEJX1As", "request-id": "Tb7GpYh6yk2EGER4K4kh"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Off we go. Every turn uses up another six point two eight, and every turn brings us back to where we started. Round, and round, and round.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:4f2e12abfb0c74f5d575a7dc6f14b374dcdd7ea34082ec2a9105bea6b60ad838",
+  "size": 439180,
+  "speech": {
+    "alignment_blob": "sha256:9af72e7f6cb0477a367d3e92493fb0f9f0f3ca948678a3ff2943ce5b2ed908a8",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 147470400, "w": "Off"},
+      {"c0": 4, "c1": 6, "t0": 179928000, "t1": 245548800, "w": "we"},
+      {"c0": 7, "c1": 10, "t0": 286473600, "t1": 442411200, "w": "go."},
+      {"c0": 11, "c1": 16, "t0": 794505600, "t1": 999129600, "w": "Every"},
+      {"c0": 17, "c1": 21, "t0": 1032292800, "t1": 1245384000, "w": "turn"},
+      {"c0": 22, "c1": 26, "t0": 1302537600, "t1": 1523390400, "w": "uses"},
+      {"c0": 27, "c1": 29, "t0": 1565020800, "t1": 1638403200, "w": "up"},
+      {"c0": 30, "c1": 37, "t0": 1679328000, "t1": 1859256000, "w": "another"},
+      {"c0": 38, "c1": 41, "t0": 1892419200, "t1": 2031422400, "w": "six"},
+      {"c0": 42, "c1": 47, "t0": 2072347200, "t1": 2219817600, "w": "point"},
+      {"c0": 48, "c1": 51, "t0": 2244513600, "t1": 2359526400, "w": "two"},
+      {"c0": 52, "c1": 58, "t0": 2441376000, "t1": 2678457600, "w": "eight,"},
+      {"c0": 59, "c1": 62, "t0": 3039019200, "t1": 3145564800, "w": "and"},
+      {"c0": 63, "c1": 68, "t0": 3194956800, "t1": 3342427200, "w": "every"},
+      {"c0": 69, "c1": 73, "t0": 3383352000, "t1": 3571747200, "w": "turn"},
+      {"c0": 74, "c1": 80, "t0": 3612672000, "t1": 3784838400, "w": "brings"},
+      {"c0": 81, "c1": 83, "t0": 3809534400, "t1": 3875155200, "w": "us"},
+      {"c0": 84, "c1": 88, "t0": 3923841600, "t1": 4071312000, "w": "back"},
+      {"c0": 89, "c1": 91, "t0": 4112236800, "t1": 4153161600, "w": "to"},
+      {"c0": 92, "c1": 97, "t0": 4186324800, "t1": 4300632000, "w": "where"},
+      {"c0": 98, "c1": 100, "t0": 4325328000, "t1": 4382481600, "w": "we"},
+      {"c0": 101, "c1": 109, "t0": 4415644800, "t1": 4776206400, "w": "started."},
+      {"c0": 110, "c1": 116, "t0": 5283532800, "t1": 5513558400, "w": "Round,"},
+      {"c0": 117, "c1": 120, "t0": 5554483200, "t1": 5611636800, "w": "and"},
+      {"c0": 121, "c1": 127, "t0": 5652561600, "t1": 5840956800, "w": "round,"},
+      {"c0": 128, "c1": 131, "t0": 5881881600, "t1": 5939035200, "w": "and"},
+      {"c0": 132, "c1": 138, "t0": 5979960000, "t1": 6250204800, "w": "round."}
+    ]
+  },
+  "tier": "final"
+}

@@ -66,9 +66,9 @@ std::vector<Evaluator> evaluators() {
 }
 const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel"; }
 
-/// The words of a surface's streams that differ from another run's, per region.
+/// The words of a surface's streams that differ from another run's, per region; with `zeros`, but for the sign of a zero.
 Judged compare(const StreamsLayout& l, std::span<const std::uint32_t> got, std::span<const std::uint32_t> want,
-               const std::string& what) {
+               const std::string& what, bool zeros = false) {
   Judged d;
   if (got.size() * 4 != l.bytes() || want.size() * 4 != l.bytes()) {
     d.length = 1;
@@ -80,6 +80,7 @@ Judged compare(const StreamsLayout& l, std::span<const std::uint32_t> got, std::
     if (got[w] == want[w]) continue;
     const std::uint64_t b = std::uint64_t(w) * 4;
     char region = b < l.draw_bytes() ? 'A' : b < l.index_offset(0) ? 'F' : b < l.seam_offset(0) ? 'I' : 'S';
+    if (zeros && region == 'A' && ((got[w] | want[w]) & 0x7FFFFFFFu) == 0) continue;
     ++(region == 'A' ? d.a : region == 'F' ? d.f : region == 'I' ? d.i : d.s);
     char buf[160];
     std::snprintf(buf, sizeof buf, ": region %c word %zu: 0x%08x, and 0x%08x", region, w, got[w], want[w]);
@@ -392,6 +393,34 @@ TEST_F(Check, EverySurfaceIsItsFormulas) {
   EXPECT_GT(all.fallbacks, 0u);
 }
 
+// Each operation being rounded by itself, a surface's own kernel gives the interpreter's bytes: a preview's surface is the
+// finished video's. Only a zero's sign may differ: the kernel has +0 for a tangent that is zero by the formula's form, and
+// the interpreter works it out.
+TEST_F(Check, TheKernelsGiveTheInterpretersBytes) {
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
+  for (Entry& e : entries()) {
+    std::string error;
+    const auto tape = registry_for(Evaluator::Tape, e, {}), kernel = registry_for(Evaluator::Kernel, e, {});
+    const auto of_tape = Pipelines::warm(*tape, *dev_, nullptr, &error), of_kernel = Pipelines::warm(*kernel, *dev_, nullptr, &error);
+    ASSERT_TRUE(of_tape && of_kernel) << error;
+    Judged total;
+    std::uint64_t words = 0;
+    for (std::uint32_t i : e.pick) {
+      FrameSetup a(*dev_, kernel, e.frames[i], e.package, e.steps, Answer::Keep, of_kernel, {}), b(*dev_, tape, e.frames[i], e.package, e.steps, Answer::Keep, of_tape, {});
+      const Products got = run_frame(a), want = run_frame(b);
+      ASSERT_TRUE(got.error.empty() && want.error.empty()) << e.name << ": " << got.error << want.error;
+      ASSERT_EQ(a.surfaces.size(), b.surfaces.size());
+      for (std::size_t k = 0; k < a.surfaces.size(); ++k) {
+        total.add(compare(a.surfaces[k].layout, got.of(a.surfaces[k]), want.of(b.surfaces[k]), e.name + " frame " + std::to_string(i) + " surface " + std::to_string(k), true));
+        words += got.of(a.surfaces[k]).size();
+      }
+    }
+    std::printf("{\"kernel against tape\": \"%s\", \"words\": %llu, \"differ\": %llu}\n", e.name.c_str(), (unsigned long long)words, (unsigned long long)total.faults());
+    for (const auto& s : total.first) std::printf("{\"mismatch\": \"%s\"}\n", s.c_str());
+    EXPECT_EQ(total.faults(), 0u) << e.name;
+  }
+}
+
 // D21: the finest chunk on every pass, cut by N3's lowering under a fixture row (finest_fixture) and dispatch_ns,
 // gives production's bytes; every dispatch recorded is one workgroup of one step.
 TEST_F(Check, AForcedCutGivesTheSameBytes) {
@@ -590,6 +619,43 @@ TEST_F(Check, AMissingFlagAndANonFiniteWordAreSeen) {
     EXPECT_GT(x.region == 'F' ? d.f : d.a, 0u);
     for (const auto& m : d.first) std::printf("{\"seen\": \"%s: %s\"}\n", x.fixture, m.c_str());
   }
+}
+
+// A driver may compile a busy pipeline again while it runs, and what comes of it then must be the bytes it gave before
+// (tools/shaders/CMakeLists.txt, NO_CONTRACT). NVIDIA's does so after 5 to 12 seconds, so this takes PLD_EXPRNODES_SOAK
+// seconds for each evaluator, and is skipped where that isn't set.
+TEST_F(Check, ItsBytesAreTheSameHoweverLongItRuns) {
+  const char* v = std::getenv("PLD_EXPRNODES_SOAK");
+  const double seconds = v ? std::atof(v) : 0;
+  if (seconds <= 0) GTEST_SKIP() << "PLD_EXPRNODES_SOAK gives no seconds";
+  for (Evaluator ev : evaluators()) {
+    Entry e = fixture_entry("busy surfaces", busy_surfaces(ev == Evaluator::Tape ? 60 : 3000));  // some 40 ms a frame on an L4
+    const auto reg = registry_for(ev, e, {});
+    std::string error;
+    const auto warmed = Pipelines::warm(*reg, *dev_, nullptr, &error);
+    ASSERT_TRUE(warmed) << error;
+    std::vector<std::vector<std::uint32_t>> first;
+    std::uint64_t frames = 0, differ = 0, most = 0;
+    double from = 0;
+    const auto t0 = Clock::now();
+    for (; since(t0) < seconds; ++frames) {
+      FrameSetup f(*dev_, reg, e.frames[0], e.package, e.steps, Answer::Keep, warmed, {});
+      const Products got = run_frame(f);
+      ASSERT_TRUE(got.error.empty()) << got.error;
+      if (!frames) first = got.words;
+      if (got.words == first) continue;
+      std::uint64_t words = 0;
+      for (std::size_t g = 0; g < got.words.size(); ++g)
+        for (std::size_t w = 0; w < got.words[g].size(); ++w) words += got.words[g][w] != first[g][w];
+      if (!differ++) from = since(t0);
+      most = std::max(most, words);
+    }
+    std::printf("{\"soak\": \"%s\", \"executor\": \"%s\", \"seconds\": %.1f, \"frames\": %llu, \"frames_differ\": %llu, \"from_s\": %.1f, "
+                "\"words_differ\": %llu}\n",
+                name(ev), tk::executor().c_str(), since(t0), (unsigned long long)frames, (unsigned long long)differ, from, (unsigned long long)most);
+    EXPECT_EQ(differ, 0u) << name(ev) << ": from " << from << " s on, up to " << most << " words";
+  }
+  std::fflush(stdout);
 }
 
 // The warm cost per structure under Kernel (D18's report), as the package hook pays it: the package's snapshot is made

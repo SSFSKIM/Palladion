@@ -244,6 +244,16 @@ std::vector<std::uint8_t> blended_snapshot() {
   for (const std::uint32_t k : {99u, 100u, 101u}) step.draws.push_back(fill(k, 0, false, k - 76));  // a clip, content, a mask
   step.groups.emplace_back(2, 5, 4, S::MaskKind::Luminance, true, true, S::BlendMode::Screen, 0.25f);
   step.base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
+  s.finish = std::make_unique<S::FinishSectionT>();
+  S::FinishSectionT& f = *s.finish;
+  f.above_white = true;
+  f.bloom = 0.25f, f.bloom_from = 1.5f, f.halation = 0.375f;
+  f.contrast = 1.25f, f.contrast_around = 0.625f, f.saturation = 0.75f;
+  f.tint_darks = std::make_unique<S::Vec3f>(-0.125f, 0.0625f, 0.25f);
+  f.tint_lights = std::make_unique<S::Vec3f>(0.1875f, 0.03125f, -0.375f);
+  f.grain = 0.0078125f, f.exposure = 2, f.time = 0x0102030405060708;
+  f.fixed = std::make_unique<S::OverlayStepT>();
+  f.fixed->draws.push_back(fill(102, 0, false, 26));
   return packed(s);
 }
 
@@ -425,6 +435,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
   each_byte(blended_snapshot(), 1, "snapshot.overlay");  // without 3D no camera is seen, and a key may leave it out
   each_byte(world_snapshot(), 1, "snapshot.world");
   each_byte(world_snapshot(), 1, "snapshot.overlay");
+  each_byte(blended_snapshot(), 1, "snapshot.finish");
   // These hold every field the schema reaches, so each was changed above: a field added
   // to snapshot.fbs fails here until one of them, and so the description, holds it.
   std::set<std::string> ids;
@@ -436,8 +447,8 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
                                         "palladion.schema.SeenLayer.entity", "palladion.schema.Tier1Draw.entity"}));
 
   EXPECT_GT(semantic, 1000u);
-  // Entity ids of four bytes: sixteen, the 3D section's again, two layers' with their four draws', and five over them.
-  EXPECT_EQ(entity, 4u * (16u + 5u + 6u + 5u));
+  // Entity ids of four bytes: seventeen, the 3D section's again, two layers' with their four draws', and five over them.
+  EXPECT_EQ(entity, 4u * (17u + 5u + 6u + 5u));
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {

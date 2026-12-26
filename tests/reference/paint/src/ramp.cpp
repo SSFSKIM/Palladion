@@ -43,19 +43,19 @@ Ramp::Ramp(const std::vector<Paint::Stop>& stops, Paint::Space space, bool premu
 }
 
 Ramp::Color Ramp::at(double t) const {
+  if (t < places_.front()) return color(mixed_.front());
+  // The last stop at or before t.
+  const std::size_t i = std::size_t(std::upper_bound(places_.begin(), places_.end(), t) - places_.begin()) - 1;
+  return i + 1 == places_.size() ? color(mixed_.back()) : between(i, (t - places_[i]) / (places_[i + 1] - places_[i]));
+}
+
+Ramp::Color Ramp::between(std::size_t i, double f) const {
   std::array<double, 4> c;
-  if (t < places_.front()) {
-    c = mixed_.front();
-  } else {
-    // The last stop at or before t.
-    const std::size_t i = std::size_t(std::upper_bound(places_.begin(), places_.end(), t) - places_.begin()) - 1;
-    if (i + 1 == places_.size()) {
-      c = mixed_.back();
-    } else {
-      const double k = (t - places_[i]) / (places_[i + 1] - places_[i]);
-      for (std::size_t q = 0; q < 4; ++q) c[q] = (1 - k) * mixed_[i][q] + k * mixed_[i + 1][q];
-    }
-  }
+  for (std::size_t q = 0; q < 4; ++q) c[q] = (1 - f) * mixed_[i][q] + f * mixed_[i + 1][q];
+  return color(c);
+}
+
+Ramp::Color Ramp::color(std::array<double, 4> c) const {
   const double alpha = held(c[3]);
   if (alpha <= 0) return {};
   std::array<double, 3> v{c[0], c[1], c[2]};

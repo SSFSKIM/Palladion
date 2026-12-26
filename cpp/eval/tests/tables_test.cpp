@@ -163,18 +163,24 @@ TEST(Tables, ATurnOfAFormulaHasLengthOneAndALongWayRoundCostsNoMore) {
   EXPECT_NE(o.key(t, 40, 24), o.key(t, 40, 25));
 }
 
-TEST(Tables, TimeAlongTheSamplesMayBeStated) {
+TEST(Tables, EachStandsAlongItsSamplesWhereItsNodeSays) {
   Rows s;
-  const auto t = s.table(1);
-  s.column(t, "place", Kind::Number, 1, S::ColumnSource::Sampled);
-  s.samples(t, {{0, 1, 2, 3}}, 4);
-  s.of(t).sample_time = std::make_unique<S::ExprRefT>();
-  s.of(t).sample_time->outputs = {(s.b.constant(3.0 / 24) - s.b.time() * .5).id};
+  const auto t = s.table(1), still = s.table(1), other = s.table(1);
+  for (const auto n : {t, other}) s.column(n, "place", Kind::Number, 1, S::ColumnSource::Sampled), s.samples(n, {{0, 1, 2, 3}}, 4);
+  s.constants(still, "size", Kind::Number, 1, {7});
+  s.formula(t, "both", {s.b.column(s.reads(t, 0)) * 10 + s.b.column(s.reads(other, 0), s.b.constant(0))});
   Open o(s);
   ASSERT_TRUE(o.tables);
-  near(o.value(t, 0, 0, 0), {3});
-  near(o.value(t, 0, 0, 1), {2.5}, 1e-7);
-  near(o.value(t, 0, 0, 60), {0});
+  EXPECT_EQ(o.tables->nodes(), (std::vector<std::uint32_t>{t, still, other}));
+  const auto at = [&](double first, double third) {
+    const std::vector<double> along{first / 24, 0, third / 24};
+    double v = NAN;
+    EXPECT_TRUE(o.tables->value(t, 1, 0, {0, {}, along}, {&v, 1}));
+    return v;
+  };
+  EXPECT_NEAR(at(3, .5), 30.5, 1e-7);
+  EXPECT_NEAR(at(1.5, -4), 15, 1e-7);
+  EXPECT_NEAR(at(NAN, 99), 3, 1e-7);
 }
 
 TEST(Tables, AKeyHoldsWhatTheValuesFollowFromAlone) {
@@ -261,7 +267,7 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
       {"which is Constant and has no data", [&](Rows& s, std::uint32_t t) { first(s, t).data.reset(); }},
       {"\"size\" holds 3 values in place of 2", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1, 2, 3})); }},
       {"value 1", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1, INFINITY})); }},
-      {"in both widths", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1}, {1})); }},
+      {"in several widths", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1}, {1})); }},
       {"a quaternion without a length, turn 1",
        [](Rows& s, std::uint32_t t) { s.constants(t, "turn", Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 0}); }},
       {"only a sampled Number, Place or Turn has one", [&](Rows& s, std::uint32_t t) { first(s, t).rate = 0; }},

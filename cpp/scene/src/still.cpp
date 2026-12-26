@@ -28,7 +28,7 @@ bool among(P p, std::span<const P> ids) { return std::find(ids.begin(), ids.end(
 
 }  // namespace
 
-StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(varies) {
+StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(varies), found_(varies.times_.found()) {
   at_node_.assign(e.nodes.size() + 1, 0);
   for (std::uint32_t s : v_.ever_) ++at_node_[e.order[s].node + 1];
   for (std::size_t n = 0; n < e.nodes.size(); ++n) at_node_[n + 1] += at_node_[n];
@@ -93,8 +93,10 @@ void StillFinder::follow(std::uint32_t slot) {
   const std::uint32_t n = step.node;
   const eval::NodePrep& p = e_.nodes[n];
   // A read's value is what it is wherever its reader stands: what it is taken from is followed into the scene.
+  // One that its node's own time has of what lies outside changes with that time alone (own_changes).
   for (std::uint32_t r : step.reads)
-    for (std::uint32_t s : v_.reads_[r].steps) take_step(s);
+    if (!e_.seen_outside(e_.domains.empty() ? 0 : e_.domain_of[n], r))
+      for (std::uint32_t s : v_.reads_[r].steps) take_step(s);
   if (const eval::PictureWaits* w = e_.waits_for_picture(v_.ever_[slot]))
     for (std::uint32_t s : w->steps) take_step(s);
   switch (step.kind) {
@@ -112,12 +114,15 @@ void StillFinder::follow(std::uint32_t slot) {
     case Kind::Gradient:
       if (p.in_paint_box() || p.repaints()) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
       p.each_paint([&](const eval::PaintPrep& use) {
+        if (use.seen_from != eval::kHere) return;
         take_properties(use.node, use.image || use.soft ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
         if (use.field) take_properties(use.node, eval::kFieldProps);
+        if (use.footage != eval::kNone) take_properties(use.footage, eval::kFootageProps);
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
       });
-      if (p.edge) p.edge->each_value([&](std::uint32_t of, std::span<const P> ids) { take_properties(of, ids); });
+      if (p.edge && p.edge->seen_from == eval::kHere)
+        p.edge->each_value([&](std::uint32_t of, std::span<const P> ids) { take_properties(of, ids); });
       break;
     case Kind::Content: break;
   }
@@ -128,12 +133,13 @@ void StillFinder::walk() {
   while (!stack_.empty() && !always_) {
     const std::uint32_t slot = stack_.back();
     stack_.pop_back();
-    always_ = v_.own_changes(slot, found_, placed_) || visits_ == 0 || kept_ + found_.size() > kMostChanges;
+    always_ = v_.own_changes(slot, found_, placed_) || visits_ == 0 || kept_ + found_.scene.size() > kMostChanges;
     visits_ -= visits_ > 0;
     if (!always_) follow(slot);
   }
   stack_.clear();
-  if (always_) found_.assign(1, {kMin, kMax});
+  v_.times_.into_scene(found_);
+  if (always_) found_.scene.assign(1, {kMin, kMax});
 }
 
 void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies::Frames* present) {
@@ -158,14 +164,14 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
 
   // While they are hidden nothing of them changes; where they come and go, they do.
   if (!present) {
-    out_.insert(out_.end(), found_.begin(), found_.end());
+    out_.insert(out_.end(), found_.scene.begin(), found_.scene.end());
     return;
   }
   for (const auto& [from, to] : *present) {
     const std::int64_t a = from == kMin ? kMin : e_.grid.frame_start(from), b = to == kMax ? kMax : e_.grid.frame_start(to);
     if (from != kMin) out_.push_back({a, a});
     if (to != kMax) out_.push_back({b, b});
-    for (const TimeChange& c : found_)
+    for (const TimeChange& c : found_.scene)
       if (c.last > a && c.first < b) out_.push_back({std::max(c.first, a), std::min(c.last, b)});
   }
 }
@@ -200,7 +206,18 @@ StillTimes StillFinder::size(std::uint32_t node) {
   scaled_ = eval::kWorldFrame, alone_ = false;
   take_size(node);
   walk();
-  out_ = found_;
+  out_ = found_.scene;
+  return joined();
+}
+
+StillTimes StillFinder::find_group(std::uint32_t node) {
+  ++search_;
+  found_.clear();
+  space_ = scaled_ = eval::kWorldFrame, alone_ = false;
+  take_properties(node, std::span<const P>({P::LayerOpacity}));
+  for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
+  walk();
+  out_ = found_.scene;
   return joined();
 }
 
@@ -213,7 +230,7 @@ StillTimes StillFinder::size_of_layer(std::uint32_t layer) {
     if (std::uint32_t(m) != layer) take_properties(std::uint32_t(m), std::span<const P>({P::StrokeScale}));
   }
   walk();
-  out_ = found_;
+  out_ = found_.scene;
   return joined();
 }
 
@@ -243,14 +260,20 @@ std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
   return out;
 }
 
-Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const {
+Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach, std::int64_t* moves_to) const {
   const auto closes = [&](std::int64_t f) { return eval::step_time(grid_, f, shutter, shutter.steps - 1); };
   const std::int64_t opens = grid_.frame_start(frame);
   // The first change that is not over as the frame opens.
   const auto next = std::partition_point(changes_.begin(), changes_.end(), [&](const TimeChange& c) { return c.last <= opens; });
   Stretch out{frame - reach, frame + reach + 1};
   if (next != changes_.end() && next->first <= closes(out.end - 1)) {
-    if (next->first <= closes(frame)) return shutter.steps > 1 ? Stretch{frame, frame} : Stretch{frame, frame + 1};
+    if (next->first <= closes(frame)) {
+      if (moves_to) {  // the change goes on in every frame that opens before it is over
+        const std::int64_t last = std::min(next->last, grid_.frame_start(frame + reach)), at = grid_.frame_at(last);
+        *moves_to = std::max(frame + 1, grid_.frame_start(at) < last ? at + 1 : at);
+      }
+      return moving(frame, shutter);
+    }
     const std::int64_t at = grid_.frame_at(next->first);
     out.end = closes(at) < next->first ? at + 1 : at;
   }

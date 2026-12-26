@@ -11,10 +11,12 @@ the usage status unless it is given the script it means, `run(scene, script=...)
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
-                     [--at SECONDS] [--scene NAME]
+                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME]
 
 `palladion.run(P.Film(...))` runs a list of scenes instead (palladion/film), and `--scene NAME` one of
 them. Everything below that is named after the script's stem is then named after `<stem>.NAME`.
+
+`--theme NIGHT` draws the scene in the script's theme of that name, in place of the one it gives, into `<stem>.NIGHT.out/`.
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -46,7 +48,8 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
                        time: how something moves
     <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
-                       a copy of the process while this one builds the whole scene (`runner/first.py`)
+                       a copy of the process while this one builds the whole scene (`runner/first.py`). With
+                       --measure-exposure, a line to paste besides, which changes no picture (`runner/exposure.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     <stem>.mp4         the finished video (--encode): HEVC through the platform's hardware encoder,
                        with the scene's narration mixed in at -14 LUFS; with --sink readback,
@@ -159,6 +162,7 @@ from palladion import files, results
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.client import BuildMismatch, renderer_asked
 from palladion.core import invocation, watch
+from palladion.core.finish import say_film
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.expr._nodes import report as expression_nodes
@@ -258,6 +262,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
+FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -273,6 +278,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
         _strip(flags.strip)
         if flags.every and not flags.storyboard:
             raise ValueError("--every says how far apart the pictures of --storyboard are: give both")
+        if flags.measure_exposure is not None and flags.at is None:
+            raise ValueError("--measure-exposure measures the frame of --at: give both")
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
@@ -322,8 +329,15 @@ def _parser(strict: bool) -> _Parser:
                         "(default --out <stem>.rehearsal.out)")
     p.add_argument("--at", type=_seconds, default=None, metavar="SECONDS",
                    help="the frame shown at this time, written first (<stem>.frame.png)")
+    p.add_argument("--measure-exposure", nargs="?", const="", default=None, metavar="THING",
+                   help="with --at: prints the scene.camera.exposure that brings what that frame is about to a middle grey: "
+                        "THING, named as the script names it (clock, self.clock, clock.hands[0]), or what is in focus, or the "
+                        "middle of the frame. The picture is as it was")
     p.add_argument("--scene", type=_scene_name, default=None, metavar="NAME",
                    help="this one scene of a film's script, as if the script were its own")
+    p.add_argument("--theme", default=None, metavar="NAME",
+                   help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
+                        "(default --out <stem>.NAME.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -382,7 +396,7 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
         raise SystemExit(EXIT_USAGE)
     script_path = invocation.named(found.resolve(), flags.scene)
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(
-        f"{script_path.stem}{'.rehearsal' if flags.rehearse else ''}.out")
+        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}.out")
     return flags, script_path, out
 
 
@@ -512,6 +526,29 @@ def _diagnostic_line(d: dict) -> str:
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
 
 
+_NODE = re.compile(r"\bnodes? \d+")  # a node by its number, in a message
+
+
+def lines_of(diagnostics: list[dict]) -> list[str]:
+    """The lines an author reads of a job's `diagnostics`. Those that differ only in the number of their node are one
+    cause: it is said once, at the first one's line, with how many others there are and where. The native client says
+    the same (cpp/daemon/cli/src/said.h); the report keeps every one."""
+    causes: dict[tuple, list[dict]] = {}
+    for d in diagnostics:
+        causes.setdefault((d.get("severity"), d["code"], _NODE.sub("node", d["message"]), d.get("fix")), []).append(d)
+    out = []
+    for first, *others in causes.values():
+        line = _diagnostic_line(first)
+        if others:
+            here, *places = dict.fromkeys(f"{d['file']}:{d['line']}" if d.get("file") else "" for d in (first, *others))
+            places = [p for p in places if p]
+            line += (f" [{len(others)} other{'s' * (len(others) > 1)} like it"
+                     + (f", at {', '.join(places[:4])}" if places else " from the same line" if here else "")
+                     + (f" and {len(places) - 4} more lines" if len(places) > 4 else "") + "]")
+        out.append(line)
+    return out
+
+
 class Mixed(NamedTuple):
     """A frame made of two pictures, as a passage between two shots shows it (jobs.fbs's MixedFrame)."""
 
@@ -570,6 +607,7 @@ class Runner:
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
+    still: bool = False  # the script plays and waits for nothing: a picture, handed over as one frame
     said: set = field(default_factory=set)  # the lines of diagnostics this run printed, or need not: the script accepts them
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
@@ -655,14 +693,15 @@ class Runner:
         diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
-        for d in diags if show else ():
-            self._say(d)
+        if show:
+            self._say(*diags)
         return diags
 
-    def _say(self, d: dict) -> None:
-        """Prints a diagnostic, once a run: several jobs of one run can find the same."""
-        if (line := _diagnostic_line(d)) not in self.said:
-            self.said.add(line)
+    def _say(self, *diagnostics: dict) -> None:
+        """Prints diagnostics, each once a run: several jobs of one run can find the same."""
+        new = {line: d for d in diagnostics if (line := _diagnostic_line(d)) not in self.said}
+        self.said.update(new)
+        for line in lines_of(list(new.values())):
             print(line, file=sys.stderr)
 
     # ---------------------------------------------------------------- jobs
@@ -699,7 +738,7 @@ class Runner:
         self._record("build", dt, o, extra, show=show)
         return bool(o and o.Ok())
 
-    def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
+    def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
         J.RenderSettingsStart(b)
@@ -707,8 +746,8 @@ class Runner:
         J.RenderSettingsAddWidth(b, size[0])
         J.RenderSettingsAddHeight(b, size[1])
         J.RenderSettingsAddOverlay(b, overlay)  # as frame_path.h's overlay_from_env
-        J.RenderSettingsAddShutterAngle(b, self.shutter[0])
-        J.RenderSettingsAddShutterSteps(b, self.shutter[1])
+        J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
+        J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
         return J.RenderSettingsEnd(b)
 
@@ -742,7 +781,7 @@ class Runner:
 
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
-        """Twelve even cells; with `run`, at most twelve even ones from its first frame to its last, or
+        """At most twelve even cells; with `run`, from its first frame to its last, or
         one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
@@ -875,15 +914,24 @@ class Runner:
                                    frames=frames[at:at + cells], first_cell=at + 1)
         return ok
 
-    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
-              cache: bool = True) -> bool:
-        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+    def _lasts_nothing(self) -> str:
+        return f"{self.report['script']} plays and waits for nothing, so its scene lasts 0 s"
+
+    def _on_screen(self, at: Fraction) -> tuple[int, Fraction]:
+        """The frame on screen `at` seconds into the built scene and its time. It says so where the scene is over by then."""
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
         if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
-            print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
-                  file=sys.stderr)
+            print("palladion: " + (f"{self._lasts_nothing()}: this is its one picture, whatever --at says; end it with `scene.wait(1)` "
+                                   "for a film" if self.still else
+                                   f"--at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame"), file=sys.stderr)
+        return index, index / rate
+
+    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+              cache: bool = True) -> bool:
+        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+        index, seconds = self._on_screen(at)
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -900,7 +948,7 @@ class Runner:
         b.Finish(J.FrameRequestEnd(b))
         ok = self._frame_of(bytes(b.Output()), at, index)
         if ok:  # said now: the run may go on to longer work
-            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+            print(f"palladion: frame {index} ({float(seconds):.6g} s): {out}", file=sys.stderr, flush=True)
         return ok
 
     def mixed_frame(self, mixed: Mixed, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
@@ -1125,11 +1173,9 @@ class Runner:
             from .accepted import accept
 
             diags = accept(diags, script, invocation.scene_lines)
-        for d in diags[len(earlier):]:
-            if "accepted" in d:
-                self.said.add(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}))
-            else:
-                self._say(d)
+        found = diags[len(earlier):]
+        self.said.update(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}) for d in found if "accepted" in d)
+        self._say(*(d for d in found if "accepted" not in d))
         accepted = sum("accepted" in d for d in diags)
         errors = sum(d["severity"] == "error" for d in diags)
         warned = sum(d["severity"] == "warning" for d in diags) - accepted
@@ -1173,7 +1219,9 @@ class Held:
 
     def __init__(self, command: list[str], environment: dict[str, str], package: Path):
         self.began, self.package = time.perf_counter(), package
-        self._said = tempfile.TemporaryFile("w+")  # shown only if it is the run's
+        # Shown only if it is the run's. A file: at a pipe that nobody reads any more it would end before it has tidied up.
+        self._said = tempfile.TemporaryFile()
+        self._shown, self._rest = 0, b""
         try:
             self._process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=self._said, text=True, process_group=0)
@@ -1182,26 +1230,52 @@ class Held:
             raise
 
     def publish(self, package: Path) -> subprocess.CompletedProcess | None:
-        """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
-        None when it failed."""
+        """Gives the word, and waits for its end; `package` is the name its messages should have for its own. What it
+        says of why it takes long is shown as it comes, the rest once it has ended well. None when it failed."""
         p = self._process
         with contextlib.suppress(BrokenPipeError):  # it has failed
             p.stdin.write("publish\n")
             p.stdin.flush()
-        text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
-        p.wait()
+        over = threading.Event()
+
+        def notes() -> None:
+            while not over.wait(.2):
+                self._show(package)
+
+        shows = threading.Thread(target=notes, daemon=True)
+        shows.start()
+        try:
+            text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
+            p.wait()
+        finally:
+            over.set()
+            shows.join()
         p.stdout.close()
         with contextlib.suppress(BrokenPipeError):
             p.stdin.close()
         self.failed = p.returncode != EXIT_OK
         if not self.failed:
-            self._said.seek(0)
-            sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
-            sys.stderr.flush()
+            self._show(package, whole=True)
         self._said.close()
         if self.failed:
             return None
         return subprocess.CompletedProcess(p.args, p.returncode, text)
+
+    def _show(self, package: Path, *, whole: bool = False) -> None:
+        """Its notes (`palladion master --hold` marks their lines) since the last call; `whole`: all else it said too."""
+        while data := os.pread(self._said.fileno(), 1 << 16, self._shown):  # it writes at the file's own place
+            self._shown += len(data)
+            self._rest += data
+        end = len(self._rest) if whole else self._rest.rfind(b"\n") + 1
+        kept = b""
+        for line in self._rest[:end].splitlines(keepends=True):
+            if whole or line.startswith(b"note\t"):
+                text = line.removeprefix(b"note\t").decode(errors="replace")
+                sys.stderr.write(text.replace(str(self.package), str(package)))
+            else:
+                kept += line
+        self._rest = kept + self._rest[end:]
+        sys.stderr.flush()
 
     def refuse(self) -> None:
         if self._process.poll() is None:
@@ -1706,6 +1780,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     if core.look is None:
         core.look = os.environ.get(FILM_LOOK) or None
+    say_film(core, os.environ.get(FILM_FINISH))
     runner = runner_of(scene, flags, script_path, out)
     runner.report.update({**_script_of(flags, script_path), "preset": flags.preset, "size": list(size),
                           "look": runner.look,
@@ -1740,7 +1815,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.rehearse and getattr(scene, "rehearse", False) is None:
             scene.rehearse = True  # for what its body declares, when these flags are not the process's own
         from palladion.core.invocation import building
-        with building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
+        things = None
+        if flags.measure_exposure is not None:
+            from .exposure import Things
+            things = Things(scene)
+        with things.watching() if things else contextlib.nullcontext(), building(scene, script_path, flags.blob_root), _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
             if _constructed(runner, scene, script_path, out, flags):
                 runner_of(scene, flags, script_path, out)
@@ -1756,6 +1835,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
+            if getattr(scene, "is_still", False):  # a core scene has none
+                runner.still = runner.report["still"] = True
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
                 runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
@@ -1779,6 +1860,19 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+            if things is not None:
+                try:
+                    named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []
+                except LookupError as e:
+                    print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
+                    raise _Stop(EXIT_USAGE) from None
+                from .exposure import measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
+                    status = EXIT_ERROR
+            if runner.still and want_encode:
+                print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "
+                      "its picture with --at 0", file=sys.stderr)
+                want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
                                              strict=flags.strict):

@@ -22,4 +22,21 @@ pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop:
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
-pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang)
+pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang finish_check.slang)
+
+# A record that the frames beside a frame read, and its reader, for the test of that (cpp/render/source/tests/neighbours_test.cpp).
+pld_gpu_shader_library(pld_loop_neighbours_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES neighbours_check.slang)
+
+# The finish (cpp/render/loop/include/palladion/render/loop/finish.h): what it spreads, its grain, the picture it makes, and
+# the output kinds' kernels over that picture where they make it themselves.
+pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
+  SOURCES finish_spread.slang finish_grain.slang finish_store.slang finish_outputs.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+
+# What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h).
+pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")
+
+# A frame's light before a look and how far away it stands, for `--measure-exposure` (cpp/render/view3d's meter.h).
+pld_gpu_shader_library(pld_loop_meter_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES meter.slang meter_distance.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common")

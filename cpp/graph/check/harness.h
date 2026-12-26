@@ -51,6 +51,9 @@ struct Exec {
   /// whether one it publishes has a unit of its own (empty: it has).
   std::function<Answer(const ProductRequest&)> policy;
   std::function<bool(const ProductRequest&)> own_unit;
+  /// The store every run asks, with a policy of its own, where products outlive the run that made them; null: a fresh one
+  /// a run.
+  LocalResolver* store = nullptr;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);
@@ -58,7 +61,7 @@ std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<v
 /// What Pipelines::warm makes of the world on `device` with no base set, as declarations in its order: every pipeline
 /// of each implementation that runs on the device's class and whose needs hold, then of each fused form that runs on
 /// the class. graph-cost's threaded warming creates them itself, each from its declaration, on a pool of threads.
-using PipelineDecl = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>;
+using PipelineDecl = PipelineDesc;
 std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device);
 /// The distinct shader modules the declarations name.
 std::size_t distinct_modules(const std::vector<PipelineDecl>& decls);
@@ -86,6 +89,8 @@ struct Run {
   std::function<BuildResult(const RegistrySnapshot&)> build;
   std::vector<std::pair<std::string, std::uint64_t>> tuning;
   std::uint32_t pick = 0;  // the chooser's pick in every identity group
+  /// InstanceContext::only, as the kinds of the nodes whose products the plan stores: no root is made, so none is captured.
+  std::vector<std::string> only;
   std::uint32_t width = 128, height = 128;
   bool threads = true;  // a segment's lists on threads of their own
   std::uint32_t shutter_steps = 1;

@@ -284,7 +284,6 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
     s.wait(.1)
     BEFORE[before](x)
     shape = kind == "arrow" and edit in ("size", "size about", "width")  # its head keeps its size
-    lean = edit == "stretch" and (kind == "owner" or before == "turned")
     anew = kind == "arrow" and before == "sized" and edit not in ("place", "x")  # a line drew it anew
     try:
         BY_VALUE[edit](x, k.value)
@@ -293,10 +292,9 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
         s.wait(.1)
         ev = film(pld_ir, tmp_path, s)
     except (NotImplementedError, TypeError) as e:
-        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e) or \
-            lean and ("a play has turned it" in str(e) or "stretch it before turning it" in str(e)), e
+        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e), e
         return
-    assert not (shape or lean or anew)
+    assert not (shape or anew)
     for frame, v in enumerate(by_value.AT, 1):
         want = BY_VALUE[edit](BEFORE[before](by_value.KINDS[kind]()), v)
         still = film(pld_ir, tmp_path, by_value.still(want), "still")
@@ -843,3 +841,19 @@ def test_random_scripts_against_numbers(seed, pld_ir, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         run(script, pld_ir, tmp_path)
+
+
+def test_a_copy_that_an_instant_keeps_has_an_outline_of_its_own():
+    """Whatever the outline is made of; the object it is a copy of goes on by its own values."""
+    from palladion.core import ExprPath, LinearPath, PathSwitch, Tracker
+    from palladion.ir.schema_fb import PathVerb as V
+    from palladion.timeline.mapped import _redraw
+
+    t, other = Tracker().read("value"), Tracker().read("value")
+    bent = LinearPath([V.MoveTo, V.LineTo], [(np.ones((2, 1)), [(t, 0.0)])])
+    formed = ExprPath([V.MoveTo], [(t, 1.0)])
+    for node in (bent, formed, PathSwitch([bent, formed])):
+        mine, copy = node.points, node.copy()
+        _redraw(copy, lambda values: tuple(other if v is t else v for v in values))
+        assert any(v is t for v in mine) and all(a is b for a, b in zip(node.points, mine, strict=True))
+        assert [v is other for v in copy.points] == [v is t for v in mine]

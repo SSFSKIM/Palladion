@@ -36,6 +36,9 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] 3D objects in runs that frames share (`D21`), and values played from tables (`D22`): #870, for the forty-ninth.
 - [x] (2026-12-24) What a frame costs to describe in new authors' shots (below), and the time's ramps, comparisons and choices (`D22`): #914, for the forty-ninth.
 - [x] (2026-12-24) What a card shows is one object while it stands (`D24`), and the first frames of a video outline each stroke once between them: for the fiftieth.
+- [x] (2026-12-25) A curve that moves is cut once for eight frames (`D25`): for the fifty-first.
+- [x] (2026-12-26) A formula's arithmetic in binary32, the same to the bit on the processor and in a kernel (`D26`): for the fifty-second. The first step of moving curves by a kernel.
+- [ ] Curves of one formula evaluated and outlined by a kernel ("Next: moving curves by a kernel", below). First its arithmetic, by itself.
 
 ## Decisions
 
@@ -300,6 +303,76 @@ A card's draws are in the card's own space, so a card that flies or turns shows 
 - **Not shared:** a content that has an unresolved curve or a number that is not finite. The frame then writes it itself and refuses as before.
 - **What a frame still does for a card that stands:** its plane relative to the camera's place, and its leaf hash: 0.43 µs a card. A card that held its place in the world and stood in a run (`D21`'s form) would lose that too. It is at most 0.45 ms at 1,024 cards and changes the record that every reader of cards takes, so it waits until a scene shows it.
 
+### D25: a curve that moves is cut once for eight frames
+
+A plotted curve is drawn as cubics whose ends are chosen by intervals, so that each cubic is shown to be within the tolerance of the curve. For a curve that moves they were asked anew at every instant: 0.035 to 0.07 ms a curve, against 0.012 to 0.02 for its points. Yet from one frame to the next the ends hardly move.
+
+- **The cuts are made for a box of values** (`cut_curve`): for all that the curve's expressions read between the two ends of a run of frames. Each chord and each cubic is within the tolerance at every value in the box. A frame then evaluates points and slopes at the same parameters (`draw_cuts`), each apart from the others.
+- **The box is what the reads are at the run's two ends.** Nothing says that a value stays between them, so each instant looks whether its own do. One that lies outside is cut for itself, as before.
+- **A run says nothing of a frame but what follows from the clips in force at it** (`ReadsAhead`). It is counted from when those became the ones they are, ends before the first of them does, and is evaluated with them alone at both ends. A layout's pose counts as a clip that is held, and its travel as one that runs. Two things rest on it: a frame compiled alone, whose package has no other clip, has the film's frame key; and frames keep their keys when what comes before them grows by some frames, so an edited film encodes only what changed. Runs counted from the film's first frame gave neither (`C3`'s read: 4 of 5 chunks encoded again after an edit of the first play, against 1).
+- **A rest is cut for itself.** An instant that reads the bits of either end is one where the curve may have stood before the run or may stand after it. So a curve has one path for as long as it rests, wherever the rest begins, and what is kept by content (`D23`, a kept layer, an outline) stays kept. What a choice does not take says nothing of that, here as in `D22`: a curve that a comparison of the time holds stands, though the way it is not on yet changes in every frame.
+- **A path is then a function of the values** that the curve reads and of the box, and both are in the memo's key. Any worker makes the same cuts. The scene keeps them for all: of each curve the runs used last, as many as there are workers and eight more, since the workers of a plan are each in a run of their own. Curves with the same reads take them at a run's ends once between them.
+- **Runs of time, and not cells of values.** A path that follows from the values alone would be simpler to keep. But a grid needs a cell size for each read of each formula, and a curve with several reads crosses its cells at different times, so it would be cut anew about as often as it has moving reads in eight frames. The two ends of a run give the size as it is needed.
+- **Eight frames.** A longer run has a wider box and so more cubics, and each costs about 0.65 µs in every frame that draws it: 3 to 6% more at 8 frames, 5 to 11% at 16, 16 to 25% at 32. At 8 a frame's share of the cuts is under 0.01 ms a curve.
+- **Not cut so:** a curve drawn as lines (under a warp, or dashed), one that reads a box of another node, how a layer is seen, or a value baked later, one with a pole, a jump, a corner or a root's end that moves or with a stretch that does not resolve, one with a power whose exponent moves, and one whose box takes more than 1.5 times the pieces that a value in it does. Nor is an instant at which the curve goes on through a jump that other values in the box have. Each is cut at every instant, as before.
+- **A curve whose formula takes the scene's time itself** has no clip to count from. `time_changes.h` (`D22`), which the evaluator now holds, says when what the formula makes of the time goes on and when it holds, and its runs are counted from there as well. So one that starts at a moment (`max(time - start, 0)`) is cut as it was when that moment comes later. A formula of `time - start` with no such clamp or comparison, or one that reads a property which takes the time itself, is counted from the film's first frame, and an edit that moves it by a number of frames not divisible by eight can give its moving frames other keys.
+- **The two moments of a blurred frame** (`moments.h`) go together point by point only where the outline has the same pieces at both, and a curve cut anew at each seldom had. Both now lie in one run, since runs begin with a frame. So a frame of moving curves whose blur is asked for by an angle (or is the film's own, in a shot with 3D) is described twice, where it was described twice and then eight times. A fixed number of steps (`--shutter-steps 8`) is described at each step, as before.
+
+Milliseconds a frame on one thread of a busy Linux build host, 1080p (`perf/workloads/counts/scenes.py curves:N`, at 39c1667a4), the blur by an angle:
+
+| Moving curves | describing, before | now | with an angle's blur, before | now | outlining and laying out |
+|---|---:|---:|---:|---:|---:|
+| 16 | 1.9 | 1.0 | 16.7 | 2.6 | 0.9 |
+| 64 | 4.6 | 2.8 | 43 | 7.3 | 2.4 |
+| 256 | 15.3 | 10.2 | 144 | 29.5 | 9.2 |
+
+On `palladion-l4`, at ec6976fa4 against its base (2026-12-25, `ladder.py`, two turns each, the clock not held; the blur here is eight fixed steps):
+
+| Moving curves, steps | whole video, before | now | describing, one thread, before | now | GPU |
+|---|---:|---:|---:|---:|---:|
+| 16, 1 | 2.74 | 2.44 | 2.7 | 1.0 | 0.4 |
+| 64, 1 | 2.87 | 2.72 | 6.6 | 3.0 | 0.6 |
+| 256, 1 | 9.2 | 7.9 | 21.7 | 11.9 | 1.2 |
+| 16, 8 | 9.0 | 6.4 | 21.3 | 8.0 | 2.6 |
+| 64, 8 | 13.5 | 9.5 | 54 | 23.7 | 4.9 |
+| 256, 8 | 58.7 | 40.7 | 175 | 94 | 10.2 |
+
+At 256 the processors hold the rate, sharp and blurred. The video lies above the frame loop's own 4.7 and 23.4 ms at 256. By the code that is no second description: the draw takes the one that the plan made (`plan_ahead.h`). But a thread plans 24 frames one after another, so 120 frames keep 5 threads busy, and no chunk is ready before 24 descriptions. A longer video tells whether that is all of it.
+
+A curve at rest costs about 0.1 µs a frame more, to learn that it rests: some 3% of describing `orbits`, whose 240 curves are played from tables.
+
+### D26: a formula's arithmetic in binary32 is one text
+
+A curve that a kernel makes must have the points that the processor would give it: blurs, cards and lint read them there, and the 2D function has an executor on each side. Metal has no binary64, and each driver's `sin` ends in its own bits.
+
+- **One text is compiled as C++ and as Slang** (`shaders/formula/palladion/formula/f32.h`; `steps.h` has each operation's value and slope by the table's rules). It rests on what every GPU rounds as IEEE says: `+ - *`, comparisons, whole numbers and bits. A quotient and a root are the device's own, put right by an integer remainder. `LineProgram::knots_f32` is the processor's side.
+- **A number of at most 2^-126 in size is 0** wherever an operation may leave one, since some GPUs make 0 of a denormal and some keep it. That is the flush that the table's bound counts with. A first form made 0 of everything below 2^-100, and a quotient of two bells was then no number far out, where the bound was small.
+- **It lies within the operation table's own bound** on an evaluation in binary32 (`f32_bound`) wherever there is one, or within 2^-100 of that: at 2.7 million points of 4,000 random graphs, in value and in slope. So one criterion says which curves a kernel may take, the bound at their points, and no function has a range of its own to look after. An operation that the text doesn't have refuses its line (`f32_has_step`), and `atan2` of a -0 and a negative number has a bound that no curve passes, since a zero has no sign here.
+- **A library of such kernels is `AS_WRITTEN`,** a new option of the shader tool. `NO_CONTRACT` sets its marks after Slang's optimizer has merged constants: `(1 - (1 - x)) - x` was 0 by then, on every device alike. The option keeps the optimizer to the source as well.
+
+**It costs no picture.** Every moving curve of five shots and two sheets of curves, in every frame, against binary64 (the farthest point, in units of the scene; a unit is 270 pixels at 4K):
+
+| Shot | curves × frames | off by at most | across the curve | rounding a point to binary32, as today |
+|---|---:|---:|---:|---:|
+| `fourier` | 30,051 | 7.5e-6 | 3.0e-6 | 5.3e-7 |
+| `ivt` | 30,949 | 2.4e-6 | 1.4e-6 | 2.6e-7 |
+| `orbits` | 38,713 | 5.9e-6 | 1.1e-6 | 9.5e-7 |
+| `rotation`, `vector_spaces` | 5,788 | 3.5e-6 | 1.3e-6 | 4.9e-7 |
+| 256 and 64 curves of one formula | 230,080 | 2.0e-6 | 2.0e-6 | 2.6e-7 |
+
+That is 0.002 of a pixel at 4K at most.
+
+**It costs no time that counts.** Picoseconds for one evaluation, where the GPU has many to make (`Formula.Cost`, others beside it):
+
+| | product | quotient | root | sine and cosine | `exp` | `log` | `pow` | `atan2` | `mod` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L4 | 0.4 | 10 | 10 | 4 | 3 | 3 | 18 | 15 | 10–23 |
+| M2 Pro | 0 | 39 | 36 | 18 | 13 | 13 | 91 | 61 | 45 |
+
+A curve of 100 points whose formula has four sines and a quotient is 3 ns on an L4, so 10,000 of them are 0.03 ms.
+
+**Compared word for word** (`pld_formula_gpu_test`, the job `formula-words`): every function at every float on the M2 Pro, one float in 251 on an L4 and on Mesa's software driver, and on all three the functions of two, every step and the read of a table at two million random operands.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
@@ -452,6 +525,25 @@ A daemon's first video of a shot waits for the plan, which describes every frame
 - **Asking every step whether it varies.** A worker asks it of all steps an epoch needs, in each frame: 0.30 of 0.93 ms in `reading_room`. An index by time of when each step changes next would leave only those that do.
 - **The bounds of a formula's surface**, by interval evaluation in each frame where it moves: 56% of what `container_port` still costs (a profile). No frame is drawn from them today; the self-check compares them, and a box read of the node takes them. The light from all round (`c12/n4-many-objects`) will take those of a surface that moves, so then they can be left out only in a scene without such a light.
 - **Steps after a tracker's ramp or comparison** (`D22`, not followed).
+
+### Next: moving curves by a kernel
+
+A hundred to three hundred curves of one formula is an ordinary picture: a flow, a family of solutions, a sum that forms term by term. With `D25`, 256 that move cost a thread about 20 ms a frame. Half of these describe the curves, most of it the formula at the pieces' ends, and half outline the strokes and lay them out for the 2D passes. All of it is the same arithmetic for each curve and each piece. The owner's rule is that more things of one kind should hardly cost the processors more, so this is the next step and waits for no trigger.
+
+**The form,** settled with the 2D nodes' lead (2026-12-24, from reading the code; nothing of it is measured):
+
+- **The arithmetic is there, by itself (`D26`),** and costs neither picture nor time. Any reader can ask the processor for the `Path32` of a plan and its inputs. The kernel runs a `LineProgram`'s operations: a flat list, with the constants of each curve beside it. Curves are put together by their list, not by their formula: terms that are 0 at the instant are not in it, and tables are added up only where the sum can be used, so one formula has 55 operations at one read and 640 at another (`TermsThatAreZeroAtTheInstantCostNothing`). A table's first sample and length change with the reads too.
+- **At a table's corner the slope is asked 2^-12 of the cubic inside it,** and not at `CurveCuts::Corner::t`, whose 2^-32 vanishes in binary32: the slope then came from the wrong side 44% of the time, and the curve lay up to 97 pixels off at 4K. So asked, it lies as near as binary64's (`C3`'s read, 82 curves with 4,031 corners, tables of 24 to 192 cells). With thousands of cells, 2^-12 of a cubic comes near the parameter's own last bit, and the side must be told to `f32_table` instead.
+- **The criterion is the bound on the points, not that on the slopes.** Of 2,118 random curves drawn from binary32 knots, all 1,565 whose bound at the knots was at most a quarter of the tolerance came within .94 of it. The slope bound of a table's read allows for the segments beside it everywhere and would refuse nearly every cubic through a table.
+- **A cubic's length is the difference of the cuts in binary64:** neighbouring cuts often round to the same parameter.
+- **A sum over tables comes to the kernel folded.** Where a formula adds many table reads times numbers of the instant, those numbers make one table for each curve and instant, and that is the kernel's input, whoever folds it. `C3` measured an author's shot of 11 curves of 84 reads each: folded, an instant costs a curve 84 × 290 multiply-adds.
+- **The plan of a curve stands for a run of 8 frames (`D25`):** the parameters of its pieces, where runs start, how each piece is reached, and for each eight pieces their box, the bound on the second difference with its sum, most and sum of roots, and the largest and least control difference along each axis, as `PathWords::Groups` has them. All come from the intervals that make the cuts. A frame brings the formula's inputs, the map and the paint.
+- **A pass before the 2D passes writes the paths** into a slot of their own, in the words that those passes read; a bit in `Draw::path` says which slot. Strokes, morphs and text along a curve can share this way in. Numbers of verbs and points are known before any dispatch, so there is no counting on the GPU.
+- **The bounds are promises,** and one found above its promise is a defect: they must hold for the kernel's rounded numbers. The curve's whole box costs the most when it is loose, since every tile in it takes 24 bytes and an entry whether or not the curve touches it. A tile takes 512 entries before the step is refused, so 300 curves over one plot fit and 600 do not, whoever makes them.
+- **A stroke is written as contours of lines** by the rules of `curve/stroke.h`: a point and a slope at each chord's own parameter, half the width to either side. A corner needs a join, and where the radius falls below half the width a plain outline can leave a hole: those curves stay with the processor at first.
+- **A path made so is named by its key,** the plan's hash and its inputs' bits, with its number of points beside it, as a kind of its own in `GeometryRef`. A curve at rest keeps its key across runs (`D25` has that).
+
+`D25` keeps this possible: the cuts are flat arrays that no instant changes, points and slopes are asked at each parameter apart from the others, and everything the intervals say is said when the cuts are made. The arrays are private to `cpp/eval/`, so the groups' bounds are added when the kernel needs them.
 
 ### Candidate: describing scenes whose groups move
 

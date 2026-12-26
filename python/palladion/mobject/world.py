@@ -44,7 +44,7 @@ from .values import fold, is_expr
 WORLD, FLAT, FIXED = "world", "flat", "fixed"  # core.nodes.STANDS
 _ANY = [False]  # whether an object of this process stands anywhere but flat: a scene of none pays nothing
 _SOON = 1e-4  # seconds: less than a frame
-_OVER = 1e6  # a z_index over every author's: what is fixed to the frame stands over the picture
+OVER = 1e6  # a z_index over every author's: what is fixed to the frame stands over the picture
 _BLENDS = (fb.BlendMode.Normal, fb.BlendMode.Plus, fb.BlendMode.Multiply)
 # What a node may change and still hold its place and its shape.
 _IN_PLACE = frozenset(("opacity", "layer_opacity", "visible", "z_index", "paint_rank", "paint_order", "world_choice",
@@ -93,8 +93,8 @@ class BehindCameraWarning(UserWarning):
         return f"{self.code}: {self.text}"
 
 
-def _refuse(message: str, site=None, code: str = "LAYER_UNSUPPORTED") -> None:
-    raise DiagnosticError(code, message, *(call_site() if site is None else site)[:2])
+def _refuse(message: str, site=None, code: str = "LAYER_UNSUPPORTED", fix: str | None = None) -> None:
+    raise DiagnosticError(code, message, *(call_site() if site is None else site)[:2], fix=fix)
 
 
 def _said(h) -> str:
@@ -115,7 +115,7 @@ def _distance(value, what: str):
 def _drawing(h, method: str) -> None:
     from .style import drawn, is_solid
 
-    solid = next((m for m in drawn(h) if is_solid(m) or m.node.embedding in (
+    solid = next((m for m in drawn(h) if is_solid(m) or m.node.in_space or m.node.embedding in (
         Node.EMBEDDINGS["planar_in_world"], Node.EMBEDDINGS["curve_3d"])), None)
     if solid is not None:
         raise NotImplementedError(f"{method}(...): {solid!r} is a thing of the 3D world and stands there by its place: move it, "
@@ -431,10 +431,11 @@ def in_use() -> bool:
     return _ANY[0]
 
 
-def note_sight(scene, values: tuple, whole) -> None:
-    """`values`, where a point of the world is seen by a camera whose frame stands still; `whole()` gives them for one
-    whose frame moves, and is asked in the compile where it does, or where something stands at a distance."""
-    scene.__dict__.setdefault("_sights", []).append((values, whole))
+def note_sight(scene, values: tuple, by, *, whole: bool = False, rolled=0.0) -> None:
+    """`values`, where a point of the world is seen by a camera whose frame stands still; `by()` gives them for one whose
+    frame moves, and is asked in the compile where it does, or where something stands at a distance. `whole`: they are for
+    such a one already. `rolled`: the camera's roll that they are for; the lines after may say another."""
+    scene.__dict__.setdefault("_sights", []).append((values, by, whole, rolled))
 
 
 def on_glass(scene, x, y) -> tuple:
@@ -538,10 +539,11 @@ def place(compiler) -> None:
         _refuse_3d(root, world[0])
     moves = _camera_moves(scene, camera)
     _refuse_apart(root, by_node, moves)
-    _refuse_ordered(root, by_node)
+    _refuse_ordered(compiler, root, by_node)
     _refuse_at_once(compiler, layers)
     for x in layers:
         _write(compiler, x, moves)
+    _refuse_across(root, layers)
     if not world and camera is not None:
         camera._without_layers(root)
     _see(compiler, {id(x.node): x for x in layers if x.node is not None and x.node.world}, camera)
@@ -607,10 +609,11 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
                     join(x, n)
                     moved = True
         for n in root.children:
-            if _layer_of(n, of) is None and not isinstance(n, Tracker) and (x := _about(n, of)) is not None:
+            if _layer_of(n, of) is None and not isinstance(n, Tracker) and n.type_name != "Mark" and (x := _about(n, of)) is not None:
                 join(x, n)
                 moved = True
     _refuse_turned(compiler, layers, of, pairs)
+    _marks(root, of)
     for x in layers:
         held = [n for n in x.nodes if in_frame.is_held(n)]
         if held and x.first is None:
@@ -793,18 +796,164 @@ def _refuse_apart(root: Node, of: dict, moves: bool) -> None:
                         n.site if n.site[1] > 0 else far.site)
 
 
-def _refuse_ordered(root: Node, of: dict) -> None:
-    """Refuses a place in the drawing order beside something of another layer: the layers lie by their distances."""
+def ways(compiler) -> tuple[dict, list, dict]:
+    """How each object that stands anywhere but flat does as the film begins, `id(handle) -> (how, how far off, None where
+    that is no number)`, and what changes it, `(edge, (handle, 0 for the one or 1 for the other, the value from there on))`;
+    and whose each node is, `id(node) -> id(handle)`: for the walk that says who lies beside whom (`timeline/named_order.py`)."""
+    from palladion.timeline.presence import _Event
+
+    from .handle import family_nodes
+
+    if not _ANY[0]:
+        return {}, [], {}
+    order = {id(item): k for item, _, _, k, _ in compiler.__dict__.get("presence_items", ())}
+    now, changes, whose = {}, [], {}
+
+    def number(v):
+        v = fold(v[0] if isinstance(v, tuple) else v)
+        return None if v is None or is_expr(v) else float(v)
+
+    for x in _layers(compiler):
+        h, clips = x.handle, () if x.tracker is None else x.tracker.node.clips("value")
+        whose.update((id(n), id(h)) for n in family_nodes([h], "at_distance"))
+        now[id(h)] = FLAT if x.first is None else WORLD, None if x.tracker is None else number(x.tracker.base)
+
+        def at(iv, which: str, k: int, value, item=None) -> None:
+            item = item or compiler.item_of[id(iv)]
+            changes.append((_Event(0.0, iv, which, item, order.get(id(item), 0)), (h, k, value)))
+
+        for item, interval in x.steps:
+            at(interval, "start", 0, item.stands, item)
+        for c in clips:
+            if not _instant(compiler, c):
+                at(c.interval, "start", 1, None)
+            at(c.interval, "start" if _instant(compiler, c) else "end", 1, None if c.expr else number(c.end))
+    return now, changes, whose
+
+
+def _refuse_ordered(compiler, root: Node, of: dict) -> None:
+    """Refuses a place in the drawing order beside something of another layer where, for a time that it holds, the script
+    has one of them stand in the world and the other not, or at another distance. Where a distance follows a value, the
+    frame itself says it (cpp/eval frame_layers.cpp)."""
+    def at_first(n: Node) -> list:
+        """Of an order that no script said, but the node: as the film opens."""
+        k = n.base("paint_order") if n.order_by else 0.0
+        return [] if is_expr(k) or not k else [(*n.order_by[int(k) - 1], n.site if n.site[1] > 0 else None, [ways(compiler)[0]])]
+
     for n in _preorder(root):
-        for o, behind in n.order_by:
+        for o, behind, line, held in n.__dict__["_ordered_while"] if "_ordered_while" in n.__dict__ else at_first(n):
             mine, its = _layer_of(n, of), _layer_of(o, of)
-            if mine is its and (mine is not None or not any(id(x) in of for y in (n, o) for x in _below(y))):
+            if mine is its and mine is not None:
                 continue
-            far = its or mine or next(of[id(x)] for y in (n, o) for x in _below(y) if id(x) in of)
-            _refuse(f"{_name(n)} is drawn {'behind' if behind else 'in front of'} {_name(o)}, and the two do not stand before the camera "
-                    f"as one, for {_said(far.handle)} is given a distance: there the nearer covers the farther. Give the one that is to "
-                    "cover the other the smaller distance, or put both into one group and give that the distance",
-                    n.site if n.site[1] > 0 else far.site)
+            inside = [x for y in (n, o) for m in _below(y) if (x := of.get(id(m))) is not None and x is not mine and x is not its]
+            for stands in held:
+                (a, far), (b, off) = (stands.get(id(x.handle), (FLAT, None)) if x is not None else (FLAT, None) for x in (mine, its))
+                within = next((x for x in inside if stands.get(id(x.handle), (FLAT,))[0] == WORLD), None)
+                if within is None and (WORLD not in (a, b) or a == b and (far == off or None in (far, off))):
+                    continue
+                said = f"{_said(within.handle)} in one of them stands at a distance" if within is not None else \
+                    f"for a time the one stands {far:g} from the camera and the other {off:g}" if a == b else \
+                    f"for a time only {_said((mine if a == WORLD else its).handle)} stands at a distance"
+                _refuse(f"{_name(n)} is drawn {'behind' if behind else 'in front of'} {_name(o)} by its set_order, and {said}: there the "
+                        "nearer covers the farther, and no order by name holds.", line,
+                        fix="Give both one distance, and it holds. Or end it before that, `x.set_order()`, or take it out, and give the "
+                            "one that is to cover the other the smaller distance.")
+
+
+def _beside_one(node: Node, x: _Layer) -> None:
+    """What the nodes of a layer lie beside by name is what `node`, put round them, lies beside, and what lies beside one of
+    them lies beside it."""
+    nodes, inside = [n for n in x.nodes if n.type_name != "Mark"], set(map(id, _below(node)))
+    out = [n for n in nodes if any(id(o) not in inside for o, _ in n.order_by)]
+    if out:
+        first = out[0]
+        if len(out) < len(nodes) or any(n.__dict__["_ordered_steps"] != first.__dict__["_ordered_steps"] for n in out):
+            _refuse(f"{_name(first)} is a part of {_said(x.handle)}, which stands before the camera as one picture in one place, and has "
+                    "a place of its own by its set_order.", next(iter(first.__dict__["_ordered_at"].values())),
+                    fix="Say the order of the whole.")
+        node.order_by, node.__dict__["_ordered_at"] = first.order_by, first.__dict__["_ordered_at"]
+        first.give(node, ("paint_order",))
+        for n in x.nodes:
+            if any(id(o) not in inside for o, _ in n.order_by):
+                n.give(Group(), ("paint_order",))
+                n.order_by = ()
+    beside, top = bool(out), nodes[0]
+    while top.parent is not None:
+        top = top.parent
+    for m in _preorder(top):
+        if id(m) in inside or not any(id(o) in inside for o, _ in m.order_by):
+            continue
+        lines = m.__dict__.get("_ordered_at", {})
+        for o, behind in m.order_by:
+            if id(o) in inside and o is not nodes[0 if behind else -1]:
+                _refuse(_among(m, o, behind, x), lines.get(id(o)), fix=_AMONG)
+        m.order_by = tuple((node if id(o) in inside else o, behind) for o, behind in m.order_by)
+        lines.update({id(node): lines[id(n)] for n in nodes if id(n) in lines})
+        beside = True
+    if beside:  # it is there while one of them is (`_marks`)
+        node.visible = X.where(_any_of([X.lift(_visible(n)) > .5 for n in nodes]), 1.0, 0.0) if len(nodes) > 1 else _visible(nodes[0])
+
+
+def _among(n: Node, o: Node, behind: bool, x: _Layer) -> str:
+    return (f"{_name(n)} is drawn {'behind' if behind else 'in front of'} {_name(_marked(o))} by its set_order, and that is a part of "
+            f"{_said(x.handle)}, which stands before the camera as one picture: nothing from outside lies among its parts.")
+
+
+_AMONG = "Name the whole of it, or have the one that is ordered stand there with it, as a part of it."
+
+
+def _marked(n: Node) -> Node:
+    """Whose place `n` is, where it is a mark beside another (`timeline/named_order.py`)."""
+    return n.__dict__[in_frame._WITH][0][0][0] if n.type_name == "Mark" else n
+
+
+def _visible(n: Node):
+    """Whether `n` is there, as a value."""
+    return n.read("visible") if n.clips("visible") or is_expr(fold(n.base("visible"))) else n.base("visible")
+
+
+def _marks_beside(x: _Layer, node: Node) -> list:
+    """The marks next to the nodes of a layer that are not in it."""
+    ids = set(map(id, x.nodes))
+    return [c for c in node.parent.children if c.type_name == "Mark" and id(c) not in ids and id(_marked(c)) in ids]
+
+
+def _marks(root: Node, of: dict) -> None:
+    """A mark beside what is in a layer lies in it too where those that lie beside the mark do, and else next to it. It is
+    there while that is: a frame refuses to have two beside one another that stand apart, of those that are there."""
+    marks = [n for n in _preorder(root) if n.type_name == "Mark"]
+    users: dict = {}
+    for n in _preorder(root) if marks else ():
+        for o, _ in n.order_by:
+            users.setdefault(id(o), []).append(n)
+
+    def whose(mark: Node) -> set:
+        return set().union(*(whose(n) if n.type_name == "Mark" else {_layer_of(n, of)} for n in users.get(id(mark), ())))
+
+    for mark in marks:
+        mark.visible = _visible(h := _marked(mark))
+        x = of.get(id(h))
+        if x is not None and whose(mark) == {x}:
+            of[id(mark)] = x
+            x.nodes.append(mark)
+
+
+def _refuse_across(root: Node, layers: list) -> None:
+    """Refuses a place by name between what a layer holds and what it does not."""
+    by = {id(x.node): x for x in layers if x.node is not None and x.node.world}
+
+    def holder(n: Node):
+        return next((by[id(a)] for a in _above(n) if id(a) in by), None)
+
+    for n in _preorder(root) if by else ():
+        for o, behind in n.order_by:
+            line = n.__dict__.get("_ordered_at", {}).get(id(o))
+            if (x := holder(o)) is not holder(n) and x is not None:
+                _refuse(_among(n, o, behind, x), line, fix=_AMONG)
+            if (x := holder(n)) is not holder(o):
+                _refuse(f"{_name(n)} is a part of {_said(x.handle)}, which stands before the camera as one picture, and is drawn "
+                        f"{'behind' if behind else 'in front of'} {_name(_marked(o))}, which is not in it, by its set_order.",
+                        line, fix="Say the order of the whole, or put both into it.")
 
 
 def _write(compiler, x: _Layer, moves: bool) -> None:
@@ -857,15 +1006,27 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
                 came, up = None, X.where(node.read("world_choice") >= float(k), c, up)
         value = _through(x.tracker, x.handle.__dict__.get("_was"))
         node.distance = value - up if came is None else value - came if came else value
+    marks = _marks_beside(x, node)
+    for mark in marks:  # as what they stand beside: an order by name holds between what stands alike
+        mark.world, mark.world_choice, mark.distance = node.world, node.base("world_choice"), node.distance
+        for c in node.clips("world_choice"):
+            mark.tween("world_choice", to=c.end, start=c.start, during=c.interval, site=c.site)
     if node not in x.nodes:  # it stands among the others where the first of its parts does
         top = x.nodes[0]
         fixed = [k for k, e in enumerate(entries, 1) if e.stands == FIXED]
         z = top.base("z_index") if not top.clips("z_index") else top.read("z_index")
         if fixed:
-            up = X.where(_any_of([X.eq(node.read("world_choice"), float(k)) for k in fixed]), _OVER, 0.0)
+            up = X.where(_any_of([X.eq(node.read("world_choice"), float(k)) for k in fixed]), OVER, 0.0)
             z = z + up
         node.z_index = z
         node.paint_rank = top.base("paint_rank") if not top.clips("paint_rank") else top.read("paint_rank")
+        _beside_one(node, x)
+        kids = node.parent.children
+        for mark in marks:
+            before = kids.index(mark) < kids.index(node)
+            kids.remove(mark)
+            kids.insert(kids.index(node) + (not before), mark)
+            mark.z_index, mark.paint_rank = node.z_index, node.paint_rank
     core.enroll(node)
 
 
@@ -1012,11 +1173,12 @@ def _see(compiler, of: dict, camera) -> None:
     still = not moved(view)
     known = {}
     shifted = camera is not None and "lens_shift" in camera.node.stated_properties()
-    if of or not still or shifted:
-        for values, whole in scene.__dict__.get("_sights", ()):
-            known.update((id(v), X.lift(w)) for v, w in zip(values, whole(), strict=True) if is_expr(v))
+    for values, by, whole, rolled in scene.__dict__.get("_sights", ()):
+        now = 0.0 if camera is None else camera._rolled()
+        if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
+            known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
     pane = scene.__dict__.get("_glass")
-    if pane is None:
+    if pane is None and not known:
         return
     ahead = float(CameraNode.frame_distance if camera is None else camera.node.frame_distance)
     flat = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, ahead)

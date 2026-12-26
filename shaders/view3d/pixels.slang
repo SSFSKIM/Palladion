@@ -6,26 +6,32 @@
 
 static const uint kTilesPerRow = 64u;  // abi.h's
 
+#if defined(VIEW_IDS) && !defined(VIEW_OPAQUE_ONLY)
+// The films' raster lies over all else that a pixel shows: where it has a list they are in that.
+bool filmed() { return gRes.entities == nullptr && gRes.entity.x != 0xffffffffu; }
+uint4 filmOver(uint4 words, float4 film) {
+    if (film.a == 0.0) return words;
+    const float through = 1.0 - film.a;
+    const float4 o = float4(unpackHalf2(words.x), unpackHalf2(words.y)) * through;
+    const float3 l = float3(unpackHalf2(words.z), unpackHalf2(words.w).x) * through + film.rgb;
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + film.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+}
+#endif
+
 void resolvePixel(int2 p, bool alone = false) {
     uint4 words[4];
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_AIR
+    wordsInAir(p, words);
+#endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
 #endif
 #ifndef VIEW_OPAQUE_ONLY
-    if (gRes.entities == nullptr && gRes.entity.x != 0xffffffffu) {
-        // The films lie over all else that the pixel shows: where it has a list they are in that.
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-            const float4 f = filmAt(p, int(s));
-            if (f.a == 0.0) continue;
-            const float through = 1.0 - f.a;
-            const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)) * through;
-            const float3 l = float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x) * through + f.rgb;
-            words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a + f.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
-        }
-    }
+    if (filmed())
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = filmOver(words[s], filmAt(p, int(s)));
 #endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -37,9 +43,54 @@ void resolvePixel(int2 p, bool alone = false) {
     storePixel(words, p, front);
 }
 
+#ifdef VIEW_LIT
+#include "left_over.slang"
+#endif
+#ifdef VIEW_LEFT
+// The pixels that the kernels below have left, in a module of its own, for a view with lists or without.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLeftPixels(uint3 t : SV_DispatchThreadID) {
+    int2 p;
+    if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
+}
+#else
+// A kernel that asks what the air holds does every pixel itself.
+#if defined(VIEW_LIT) && !defined(VIEW_AIR)
+#define VIEW_LEAN
+#endif
+#ifdef VIEW_LEAN
+// A pixel that is one surface whole, or none, under one film at most. False for another.
+bool resolveWhole(int2 p) {
+#ifndef VIEW_OPAQUE_ONLY
+    float4 film = 0.0;
+    if (filmed()) {
+        film = filmAt(p, 0);
+        [ForceUnroll] for (uint s = 1; s < 4; ++s)
+            if (any(filmAt(p, int(s)) != film)) return false;
+    }
+#endif
+    float4 colour;
+    uint draw;
+    if (!litWhole(gRes.shaded, p, gScene.step[0].background.rgb, colour, draw)) return false;
+    uint4 w = sampleWords(colour);
+#ifndef VIEW_OPAQUE_ONLY
+    w = filmOver(w, film);
+#endif
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    return true;
+}
+#endif
+
 #ifdef VIEW_OPAQUE_ONLY
 void visit(int2 p, bool ours, uint lane) {
+#ifdef VIEW_LEAN
+    bool left = false;
+    if (ours) left = !resolveWhole(p);
+    fileLeft(gRes.left, p, left, lane);
+#else
     if (ours) resolvePixel(p);
+#endif
 }
 #else
 #include "tail_route.slang"
@@ -68,7 +119,6 @@ void visit(int2 p, bool ours, uint lane) {
         gRes.outS.Store(p, float4(32.0, 32.0, 32.0, 0.0));
         gRes.outEdge.Store(p, 0u);
         if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
-        gRes.outDepth.Store(p, 0.0);
     }
 #endif
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
@@ -81,7 +131,11 @@ void visit(int2 p, bool ours, uint lane) {
     const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
-#ifdef VIEW_IDS
+#ifdef VIEW_LEAN
+    bool left = false;
+    if (ours) left = !resolveWhole(p);
+    fileLeft(gRes.left, p, left, lane);
+#elif defined(VIEW_IDS)
     // Every pixel keeps its opaque samples; its list's own group reads them back and puts the list over them.
     if (ours) resolvePixel(p, links == 0u);
 #else
@@ -121,7 +175,6 @@ void visit(int2 p, bool ours, uint lane) {
     gRes.outS.Store(p, float4(0));
     gRes.outEdge.Store(p, 0u);
     if (gRes.entities != nullptr) ENTITY.Store(p, 0u);
-    gRes.outDepth.Store(p, 0.0);
 #endif
 #ifdef VIEW_PLACES
     const uint whose = listed ? pixel | links << 28 : pixel;  // csLists reads the length above the pixel
@@ -178,4 +231,5 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
+#endif
 #endif

@@ -10,6 +10,7 @@
 #include <set>
 #include <tuple>
 
+#include "claims.h"
 #include "elements.h"
 #include "ink.h"
 #include "palladion/daemon/lint/lint.h"
@@ -23,12 +24,6 @@ using P = S::PropertyId;
 
 namespace {
 
-std::string clock(double seconds) {
-  const auto tenths = static_cast<long long>(seconds * 10 + 1e-6);
-  char b[48];
-  std::snprintf(b, sizeof b, "%lld:%02lld.%lld", tenths / 600, tenths / 10 % 60, tenths % 10);
-  return b;
-}
 std::string fixed(double v) {
   char b[32];
   std::snprintf(b, sizeof b, "%.1f", v);
@@ -83,11 +78,19 @@ std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s,
   return seen;
 }
 
+struct Shown {
+  std::uint32_t node;
+  std::string words;
+  bool whole;  // neither changing into it nor a part of it
+};
+
 // The texts on screen, as displayed, top to bottom.
-std::vector<std::string> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
+std::vector<Shown> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   struct Run {
     double top = -std::numeric_limits<double>::infinity(), x = -top;
     std::string words;
+    std::uint32_t node = 0;
+    bool whole = true;
   };
   std::vector<Run> runs;
   const std::vector<char> seen = letters_seen(e, s, ink);
@@ -143,6 +146,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
     if (run.words.empty()) continue;
     // A live number leaves the slots it has no use for empty (its sign, a higher digit).
     run.words += changing ? " (changing)" : part && !live ? " (part)" : "";
+    run.node = i, run.whole = !changing && !(part && !live);
     runs.push_back(std::move(run));
   }
   // By rows, each of the texts whose top is near its first one's, and in a row from the left.
@@ -152,8 +156,38 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
     std::stable_sort(row, next, [](const Run& a, const Run& b) { return a.x < b.x; });
     row = next;
   }
-  std::vector<std::string> out;
-  for (Run& r : runs) out.push_back(std::move(r.words));
+  std::vector<Shown> out;
+  for (Run& r : runs) out.push_back({r.node, std::move(r.words), r.whole});
+  return out;
+}
+
+// By cell, the texts that came after the cell before and were gone again: in neither picture, each with the seconds it was
+// there whole, a word a viewer may not have had the time to read.
+std::vector<std::vector<std::string>> passed_between(const Elements& e, const S::Composition& c, const eval::SceneEvaluator& evaluator,
+                                                     const std::vector<std::int64_t>& cells, const std::vector<std::vector<Shown>>& texts) {
+  const Instants instants(evaluator.grid(), evaluator.duration());
+  std::vector<std::vector<Shown>> at(instants.count());
+  in_parallel(instants.count(), [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
+    at[k] = texts_on_screen(e, seen_at(evaluator, c, evaluator.grid().frame_start(instants.frame(k))), ink);
+  });
+  std::vector<std::vector<std::string>> out(cells.size());
+  std::size_t k = 0;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    std::set<std::uint32_t> pictured;
+    std::set<std::string> read;  // a copy of what is there anyway is no loss
+    for (std::size_t c = cell > 0 ? cell - 1 : 0; c <= cell; ++c)
+      for (const Shown& t : texts[c]) pictured.insert(t.node), read.insert(t.words);
+    std::vector<std::uint32_t> order;
+    std::map<std::uint32_t, std::pair<std::string, std::size_t>> there;
+    for (; k < at.size() && instants.frame(k) <= cells[cell]; ++k)
+      for (Shown& t : at[k]) {
+        if (!t.whole || pictured.contains(t.node) || read.contains(t.words)) continue;
+        auto [x, fresh] = there.try_emplace(t.node);
+        if (fresh) order.push_back(t.node);
+        x->second.first = std::move(t.words), ++x->second.second;
+      }
+    for (const std::uint32_t n : order) out[cell].push_back(fixed(double(there[n].second) * instants.seconds) + " s: " + there[n].first);
+  }
   return out;
 }
 
@@ -393,10 +427,20 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
   const bool spoken = speech.has_words();
 
-  std::vector<std::vector<std::string>> texts(out.frames.size());
+  std::vector<std::vector<Shown>> shown_at(out.frames.size());
+  const bool claims = pkg.composition()->claims() && pkg.composition()->claims()->size();
+  std::vector<std::vector<char>> drawn(claims ? out.frames.size() : 0);
   in_parallel(out.frames.size(), [&] { return Ink(evaluator, *pkg.composition()); }, [&](std::size_t k, Ink& ink) {
-    texts[k] = texts_on_screen(e, seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k])), ink);
+    const eval::EvaluatedScene s = seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k]));
+    shown_at[k] = texts_on_screen(e, s, ink);
+    if (claims) drawn[k] = drawn_nodes(e, s, ink);
   });
+
+  std::vector<std::vector<std::string>> texts(out.frames.size());
+  for (std::size_t k = 0; k < texts.size(); ++k)
+    for (const Shown& t : shown_at[k]) texts[k].push_back(t.words);
+  const std::vector<std::vector<std::string>> passed = passed_between(e, *pkg.composition(), evaluator, out.frames, shown_at);
+  const bool passing = std::any_of(passed.begin(), passed.end(), [](const auto& t) { return !t.empty(); });
 
   char apart[32];
   std::snprintf(apart, sizeof apart, "%g", every);
@@ -405,16 +449,18 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
        std::to_string(out.frames.size()) +
        (every > 0 ? " cells, one each " + std::string(apart) + " s and the last frame. What is there between two of them is in none.\n\n## Pictures\n\n"
                   : " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
-                    "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n") +
+                    "that rests a second or longer, where it rests, and where nothing does the picture each five seconds it changes. Motion between them "
+                    "is not shown. A shader of the scene's own is known only by what it is told: a cell shows what it draws while a number of it rests.\n\n## Pictures\n\n") +
        "A page is one sheet, `<stem>.storyboard.<page>.png`. The table has the texts that came since the cell before, top to "
-       "bottom, and those that went; every other text is still on screen.\n";
+       "bottom, and those that went; every other text is still on screen.\n" +
+       (passing ? "*In no cell* are texts that came and went between two cells, each with how long it stood: ask whether that is enough to read it.\n" : "");
   std::int64_t from = 0;
   for (std::size_t k = 0; k < out.frames.size(); ++k) {
     if (k % kStoryboardPage == 0) {
       md += "\n### Page " + std::to_string(k / kStoryboardPage + 1) + "\n\n";
       if (k > 0 && !texts[k - 1].empty()) md += "On screen before it: " + listed(texts[k - 1]) + "\n\n";
-      md += "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " new texts | gone |\n|--:|--:|--:|--:|" +
-            (spoken ? "---|" : "") + "---|---|\n";
+      md += "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " new texts | gone |" + (passing ? " in no cell |" : "") + "\n|--:|--:|--:|--:|" +
+            (spoken ? "---|" : "") + "---|---|" + (passing ? "---|" : "") + "\n";
     }
     std::vector<std::string> came = texts[k], went = k > 0 ? texts[k - 1] : std::vector<std::string>{};
     std::erase_if(came, [&](const std::string& t) {
@@ -426,7 +472,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
     md += "| " + std::to_string(k + 1) + " | " + std::to_string(out.frames[k]) + " | " + clock(seconds(out.frames[k])) +
           " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " +
           (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + listed(came) +
-          " | " + listed(went) + " |\n";
+          " | " + listed(went) + " |" + (passing ? " " + listed(passed[k]) + " |" : "") + "\n";
     from = out.frames[k];
   }
 
@@ -447,6 +493,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
     md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " +
           (a.label == kSound ? "" : fixed(seconds(a.end) - seconds(a.start)) + " s") + " | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
   }
+
+  md += claims_listed(e, *pkg.composition(), drawn, speech);
 
   ir::Diagnostics found;
   lint(package, evaluator, found);

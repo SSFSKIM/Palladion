@@ -393,7 +393,7 @@ TEST(Shape, EqualExactlyWhenTheDerivationsInputsAre) {
             if (s.kind == SlotKind::Texture) s.texture.width = any(rng) % 4096 + 1, s.texture.layers = any(rng) % 4 + 1;
         }
         if (any(rng) % 2) {
-            const uint32_t which = any(rng) % 6;
+            const uint32_t which = any(rng) % 7;
             if (which == 0 && !b.uses.empty()) b.uses[any(rng) % b.uses.size()].stages ^= kStageFragment;
             if (which == 1 && !b.uses.empty()) {
                 UseDecl& u = b.uses[any(rng) % b.uses.size()];
@@ -402,6 +402,7 @@ TEST(Shape, EqualExactlyWhenTheDerivationsInputsAre) {
             if (which == 2) b.slots[any(rng) % b.slots.size()].kept ^= true;
             if (which == 3 && !b.passes.empty()) b.passes[any(rng) % b.passes.size()].flags ^= kPassNoAddress;
             if (which == 4) b.segments.push_back({uint32_t(b.lists.size()), 0});
+            if (which == 6 && !b.passes.empty()) b.passes[any(rng) % b.passes.size()].tileWidth ^= 16;
             if (which == 5) b.slots[any(rng) % b.slots.size()].texture.usage ^= kTexTransient;
         }
         const bool sameInputs = projection(a) == projection(b);
