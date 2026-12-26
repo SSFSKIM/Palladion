@@ -420,7 +420,10 @@ requirements and never relaxes a plan.
 
 These are the lander's steps. A lane pushes its branch, opens its pull request and runs the named
 jobs its change needs; it runs neither the `premerge` group nor `--post`, which set the statuses a
-landing is admitted on.
+landing is admitted on. Before it names a head for a landing it runs `tools/gate run first-pictures`
+there: a few authors' scenes, each a still and a short blurred film, drawn by that head's own programs on an L4
+and on the mini. A shader that the driver refuses shows in no compiler and no CPU test, and here in the
+first minutes. A lane adds a line to `SCENES` in `tests/landing/first.py` for a new kind of thing that authors write.
 
 1. Push the branch and open a pull request into `main`.
 2. Before landing:
@@ -429,7 +432,7 @@ landing is admitted on.
    - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
      and whether towards the exact picture. A change that no row declares is traced first
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
-   - on the closed head, run `tools/gate run precheck --landing`: every GPU program over two L4s, the loop's
+   - on the closed head, run `tools/gate run precheck --landing`: `first-pictures`, then every GPU program over two L4s, the loop's
      checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
      comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
      on from it: the gate then counts what passed at this commit and runs the rest;

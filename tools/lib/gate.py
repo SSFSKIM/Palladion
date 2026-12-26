@@ -111,8 +111,9 @@ MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "
 LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "standby", "others", "wake_s", "build_load", "test_workers",
                                                   "budget_gb", "apart", "shares"}
 # The jobs a landing's faults have most often been in (ci/jobs.d gives them this group): what `tools/gate run
-# precheck --landing` runs on a closed head, and what every run starts with.
-PRECHECK = "precheck"
+# precheck --landing` runs on a closed head, and what every run starts with. Those that are in the group `first` too go
+# before the rest of them: a few pictures drawn, before any suite.
+PRECHECK, FIRST = "precheck", "first"
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot
@@ -537,8 +538,8 @@ def halves_problems(run_dir: Path, job: str, of: str, role: str) -> list[str]:
 
 def run_order(cfg: Config, nodes: dict) -> list[tuple[str, str]]:
     """The order a machine takes its nodes in, among those that are ready: first the jobs a landing's faults
-    have most often been in (PRECHECK) and what they need, the one with the shortest limit before the others,
-    so that a fault is heard of early; then those whose artifacts another role waits for; then the rest, each
+    have most often been in (PRECHECK) and what they need, those of FIRST and then the one with the shortest
+    limit before the others, so that a fault is heard of early; then those whose artifacts another role waits for; then the rest, each
     as planned."""
     after: dict[tuple[str, str], list[Node]] = {k: [] for k in nodes}
     for n in nodes.values():
@@ -558,8 +559,12 @@ def run_order(cfg: Config, nodes: dict) -> list[tuple[str, str]]:
 
     for k in nodes:
         visit(k)
-    return sorted(nodes, key=lambda k: (0, sum(e.timeout for e in nodes[k].entries)) if first[k] else
-                  (1, not feeds[k]))  # stable
+
+    def key(k) -> tuple:
+        es = nodes[k].entries
+        return (0, not any(FIRST in e.groups for e in es), sum(e.timeout for e in es)) if first[k] else (1, not feeds[k], 0)
+
+    return sorted(nodes, key=key)  # stable
 
 
 def entries_key(entries: list[Entry]) -> str:

@@ -349,6 +349,8 @@ def test_the_real_configuration_halves_gpu_smoke_and_orders_every_role():
     order = lib.run_order(cfg, ns)
     mac = [j for j, h in order if h == "mac"]
     assert set(mac[:mac.index("unit-sanitize")]) >= {"build", "unit", "gpu-smoke", "loop-check", "replay"}
+    for h in ("mac", "l4"):  # pictures before any suite
+        assert next(j for j, x in order if x == h) == "first-pictures"
     # every GPU program is of one half, and neither has much more than the other to do
     w, default = shard.ctest_weights("release")
     gpu = [k for k in w if k.endswith("_gpu_test")]

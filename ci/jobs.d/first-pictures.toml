@@ -1,0 +1,14 @@
+[[job]]
+# `tools/gate run first-pictures`, on any head before it is given to a landing: a few small scenes of authors' kinds, each as a still and as a
+# short film with the film's blur, made by that head's SDK and drawn by its daemon on Vulkan and on Metal. It asks only that each is
+# drawn: not refused, in time, not empty. The first thing a landing's check does on a card (the group `first`, tools/lib/gate.py).
+# The driver keeps what it compiles for it in a folder of its own, as for gpu-smoke (k0.toml).
+name = "first-pictures"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = '''
+export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
+mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
+python3 tests/landing/first.py --out "$PALLADION_ARTIFACTS"'''
+groups = ["premerge", "precheck", "first"]
+timeout = 30
