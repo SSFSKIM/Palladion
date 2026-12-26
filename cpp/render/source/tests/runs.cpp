@@ -36,14 +36,21 @@ void require(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, bool two_views, const ir::Hash& build) {
+loop::EngineJob prepare(gpu::Device& d, U width, U height, const eval::Shutter& shutter, bool two_views, const ir::Hash& build, bool finish) {
   const char* overlay = std::getenv("PALLADION_2D");
-  return source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+  const auto change = [&](schema::PresetT& preset) {
     preset.settings->output_width = width;
     preset.settings->output_height = height;
     preset.settings->shutter_steps = shutter.steps;
     preset.settings->shutter_angle = shutter.angle;
-  }, {.two_views = two_views, .overlay = overlay && *overlay ? overlay : coverage2d::kGroup});
+  };
+  loop::EngineJob job = source::make_job(d, build, "preview", change, {.two_views = two_views, .overlay = overlay && *overlay ? overlay : coverage2d::kGroup});
+  if (finish) {  // as the daemon's
+    job.registry = source::add_finish(*job.registry);
+    job.preset = source::make_preset("preview", *job.registry, d, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d, job.pipelines.get());
+  }
+  return job;
 }
 
 struct Frame {
@@ -135,8 +142,8 @@ int main(int argc, char** argv) try {
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
-  const loop::EngineJob base = prepare(*device, width, height, shutter, std::string_view(argv[4]).ends_with("/two"), build);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
+  const loop::EngineJob base = prepare(*device, width, height, shutter, std::string_view(argv[4]).ends_with("/two"), build, workers->brought.finish);
   using enum source::Positions;
   std::FILE* rgba = argc == 8 ? std::fopen(argv[7], "wb") : nullptr;
   require(argc < 8 || rgba, "cannot write the frames");

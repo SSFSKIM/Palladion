@@ -437,6 +437,9 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
     const auto in = graph::instantiate(f.ic);
     EXPECT_TRUE(in.instance) << in.error;
     if (!in.instance) return Found{};
+    // What one part's pack pass asks for sizes that part and no other.
+    for (const graph::CapacityId& c : in.instance->capacities)
+      if (c.kind == kLayerKind) EXPECT_FALSE(c.node.is_zero()) << c.role;
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
@@ -557,13 +560,34 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   };
   EXPECT_EQ(read(kMostLayerBytes, store).size(), 2u);
   uint64_t bytes = 0;
+  std::array<uint64_t, 2> own{};
   const auto all = read_layers(*f, 160, 96, coverage2d::testing::scene_images, store);
   for (const LayerName& n : all.layers->steps.at(0).laid.names)
-    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) bytes += 4 * (facts->place.first() + facts->words);
+    if (const auto facts = all.data->facts(n, coverage2d::testing::scene_images)) {
+      const uint64_t takes = 4 * (uint64_t(facts->place.first()) + std::max(facts->words, facts->most_words));
+      bytes += takes, own[n.content == contents[1]->hash] += takes;
+    }
+  ASSERT_LT(own[1], own[0]);
+  // They have that room from the start, also where they are joined with a frame's others, whose parts begin with less.
+  const auto other = make.content(30, 3, true, false);
+  const auto joined = LayerData::make({contents[0], contents[1], other}, store, nullptr, nullptr, {&all.data, 1});
+  for (const auto& c : contents) EXPECT_TRUE(all.data->whole(c->hash) && joined->whole(c->hash));
+  EXPECT_FALSE(joined->whole(other->hash));
   EXPECT_EQ(read(bytes, store).size(), 2u);
   EXPECT_EQ(read(bytes - 1, store), std::vector{contents[1]->hash});
   EXPECT_EQ(read(bytes - 1, std::make_shared<LayerStore>()), std::vector{contents[1]->hash});
   EXPECT_TRUE(read(16, store).empty());
+
+  // It is the lowest that the frame draws itself, whatever its size, but for one that takes too much alone.
+  const auto over = [&](size_t lowest, uint64_t most) {
+    std::vector<scene::Draw2> by;
+    for (uint32_t i = 0; i < 2; ++i) by.push_back(coverage2d::testing::KeptScenes::layer(contents[(lowest + i) % 2], coverage2d::testing::KeptScenes::even(1, 0, false, 3, 0), 1, i + 1, .5f));
+    return read_layers(*coverage2d::testing::KeptScenes::frame(std::move(by), 160, 96), 160, 96, coverage2d::testing::scene_images, store, nullptr, nullptr, most).drawn;
+  };
+  EXPECT_EQ(over(0, bytes - 1), std::vector{contents[0]->hash});
+  EXPECT_EQ(over(1, bytes - 1), std::vector{contents[1]->hash});
+  EXPECT_EQ(over(1, own[0] - 1), std::vector{contents[0]->hash});
+  EXPECT_TRUE(over(0, bytes).empty());
 }
 
 // The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they

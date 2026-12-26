@@ -1,6 +1,6 @@
 # cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
 # stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
-# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, encode, frame, chunk_plan, chunk_encode, and the CPU jobs
+# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, meter, frame, chunk_plan, chunk_encode, and the CPU jobs
 # solve, layout_boxes and session.build from their object libraries, registered through
 # PALLADION_DAEMON_JOBS and linked whole into palladiond by
 # cpp/daemon/core). The Python runner's
@@ -24,11 +24,11 @@ pld_test(pld_daemon_opened_packages_test SOURCES tests/opened_packages_test.cpp 
 target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # opened_packages.h
 
-# A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
-pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)
+# A change of shape through the build job (C3 V2): the bake stage captures its outlines after layout.
+pld_test(pld_daemon_outline_build_test SOURCES tests/outline_build_test.cpp DEPS pld_daemon_build pld_eval)
 # What the layout stage places, through each build (C3 V1): K1's build alone refuses it at its close.
 pld_test(pld_daemon_placement_build_test SOURCES tests/placement_build_test.cpp DEPS pld_daemon_build pld_eval)
-target_include_directories(pld_daemon_morph_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+target_include_directories(pld_daemon_outline_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 target_include_directories(pld_daemon_placement_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/jobs.fbs")
@@ -53,7 +53,7 @@ target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
 pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp src/film_looks.cpp
   src/exposure.cpp src/loop_request.cpp src/kept_pipelines.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
-  DEPS pld_view3d_meter pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks pld_media_clip
+  DEPS pld_view3d_meter pld_scene pld_package_source pld_render_traced pld_coverage2d_frame pld_loop_engine pld_loop_sinks pld_media_clip
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
 # loop_request.h: the frame loop's hardware encoder, where the platform's SDK is there to build it with.

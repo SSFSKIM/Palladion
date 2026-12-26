@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -46,7 +47,12 @@ constexpr PropertySet kTransformSet = [] {
   out.add(P::Choice);
   return out;
 }();
-constexpr PropertySet kPaintSet(kPaintProps), kGeometrySet(kGeometryProps), kFadeSet(kFadeProps);
+constexpr PropertySet kPaintSet(kPaintProps), kFadeSet(kFadeProps);
+constexpr PropertySet kGeometrySet = [] {
+  PropertySet out(kGeometryProps);
+  out.add(P::Choice);
+  return out;
+}();
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
@@ -128,13 +134,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     if (p.source_timed() || (p.surface && p.surface_time)) {
       bool time = true;
       if (node) {
-        if (const auto* path = node->kind_as_Path2D()) {
-          std::vector<std::uint32_t> roots;
-          eval::each_point_root(*path, [&](std::uint32_t o) {
-            if (o != eval::kNone) roots.push_back(o);
-          });
-          time = timed(geometry_at(i), roots);
-        } else if (const auto* sf = node->kind_as_Surface()) {
+        if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
@@ -142,26 +142,34 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             const auto* by = sf->color_by();
             const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
             const auto& leaves = p.kernel.leaves;
-            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
+            // What a shader makes is the frame's own too, whatever the shader is given.
+            time = p.kernel.made() || (std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all));
           }
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;
           time = !o || timed(geometry_at(i), {o->data(), o->size()});
         } else if (node->kind_as_RestMesh()) {
           time = timed(geometry_at(i), p.linear.values);
+        } else {
+          std::vector<std::uint32_t> roots;
+          eval::each_point_root(*node, [&](std::uint32_t o) {
+            if (o != eval::kNone) roots.push_back(o);
+          });
+          time = timed(geometry_at(i), roots);
         }
       }
       geometry_time_[i] = time;
     }
-    if (p.copies && p.copies->time) {  // the time in what works its rows out
+    if (const eval::NodePrep::RowsUse* rows = p.uses_rows(); rows && rows->time) {  // the time in what works its rows out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
-      // surface's formula, above), even where a clamp holds the value.
+      // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
-      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes)))
+      const eval::NodePrep::RowsPrep* made = p.by_rows();
+      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks))) && times.of(rows->outputs, changes)))
         keep(geometry_at(i), changes);
     }
   }
@@ -270,7 +278,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       if (const std::int32_t s = e.order_of[q]; s >= 0) d.steps.push_back(std::uint32_t(s));
     }
     switch (entry.channel) {
-      case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
+      case S::ReadChannel::Property:  // that property's step
         break;
       case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
         break;
@@ -285,7 +293,19 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         break;
       case S::ReadChannel::AnchorBox:
       case S::ReadChannel::PointsBox: {
-        const std::vector<std::uint32_t> sub = subtree(entry.node);
+        const bool one = entry.drawing != eval::kAnyDrawing;
+        const std::vector<std::uint32_t> sub = one ? std::vector<std::uint32_t>{entry.node} : subtree(entry.node);
+        if (one) {  // one drawing's points are made for the read, by no step: its expressions' own time, its warps
+          const eval::NodePrep& p = e.nodes[entry.node];
+          const std::int32_t k = eval::drawing_of(*comp->nodes()->Get(entry.node), entry.drawing);
+          const std::size_t own_items = p.glyph_choices();
+          const bool timed = k >= 0 && std::size_t(k) >= own_items && std::size_t(k) - own_items < p.alternates.size() &&
+                             p.alternates[std::size_t(k) - own_items].timed();
+          if (timed || p.track[std::size_t(P::Geometry)] >= 0) {
+            d.always = true;
+            break;
+          }
+        }
         if (entry.frame == eval::kWorldFrame) {
           // Every point through its node's world transform: the subtree's transform steps too (a
           // geometry step does not vary when only its transform moves).
@@ -454,12 +474,7 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         if (e_.order[d].kind == kind) to.push_back(d);
     };
     switch (step.kind) {
-      case Kind::Property:
-        if (p.morph && eval::is_morph_style(step.property)) {
-          constexpr P progress[] = {P::MorphProgress};
-          properties(progress);
-        }
-        break;
+      case Kind::Property: break;
       case Kind::Transform:
         properties(kTransformProps);
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
@@ -470,9 +485,10 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         break;
       case Kind::Geometry:
         properties(kGeometryProps);
-        if (p.curve) step_of(step.node, Kind::Transform);
-        if (p.copies)  // and where its tables stand
-          for (const std::uint32_t t : p.copies->tables)
+        properties(std::span<const P>({P::Choice}));
+        if (p.samples_curve()) step_of(step.node, Kind::Transform);
+        if (const eval::NodePrep::RowsUse* rows = p.uses_rows())  // and where its tables stand
+          for (const std::uint32_t t : rows->tables)
             for (const std::uint32_t d : own[t])
               if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
         break;
@@ -498,10 +514,25 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // Surfaces that bound one body together have its cut faces from all of them, by the first.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
+  for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+    if (const std::uint32_t first = e_.nodes[i].body_with; first != eval::kNone) {
+      auto& all = bodies[first];
+      if (all.empty()) all.push_back(first);
+      all.push_back(i);
+    }
   std::vector<std::uint32_t> seen(e_.order.size(), 0), stack, placed;
   ChangesByTime found = times_.found();
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
+    for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    if (!own_cuts.empty() && !bodies.empty()) {
+      const std::uint32_t with = e_.nodes[nodes[n]].body_with;
+      if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
+        for (const std::uint32_t other : body->second) stack.insert(stack.end(), own[other].begin(), own[other].end());
+    }
     if (const std::int32_t over = e_.nodes[nodes[n]].copied; over >= 0)  // the rows that it is copied for
       stack.insert(stack.end(), own[std::size_t(over)].begin(), own[std::size_t(over)].end());
     found.clear();
@@ -603,9 +634,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
-  if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
+  // A plan's samples may be of a part of its clip (resources.fbs BakedTrackData.first), outside of which it holds. That
+  // some of them hold until the next (jumps) is left out: such a frame counts as one that moves.
+  if (!v || ce.baked->step() != F || dims == 0 || v->size() == 0 || v->size() % dims != 0) return false;
+  const std::int64_t first = ce.baked->first(), last = first + std::int64_t(v->size() / dims) - 1;
+  if (first < 0 || last > n) return false;
   if (!ce.copies && eval::is_turn(tr.property)) return false;  // normalized between samples, copied at them
-  const double* x = v->data();
+  const double* x = v->data() - first * std::int64_t(dims);
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
   auto differs = [&](std::int64_t i) {
@@ -615,13 +650,13 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
         return true;
     return false;
   };
-  for (std::int64_t i = 0; i < n;) {
+  for (std::int64_t i = first; i < last;) {
     if (!differs(i)) {
       ++i;
       continue;
     }
     std::int64_t j = i + 1;
-    while (j < n && differs(j)) ++j;
+    while (j < last && differs(j)) ++j;
     if (ce.copies) {
       stepped.push_back({ce.start, ce.start + (i + 1) * F, ce.start + j * F, 0});
     } else {
@@ -807,8 +842,6 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
           std::any_of(f->placed.begin(), f->placed.end(), [&](std::uint32_t m) { return placement_varies(m, span_of(m, span, sc)); });
   switch (step.kind) {
     case Kind::Property:
-      // A morph's style steps also follow its progress (static_path.cpp's header).
-      if (p.morph && eval::is_morph_style(step.property)) out = out || props.has(P::MorphProgress);
       if (out) props.add(step.property);
       break;
     case Kind::Transform:
@@ -866,7 +899,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
-            props.any(kGeometrySet) || (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) {
+            props.any(kGeometrySet) || (p.uses_rows() && std::ranges::any_of(p.uses_rows()->tables, [&](std::uint32_t t) {
               return node_slot_[t] >= 0 && sc.properties[std::size_t(node_slot_[t])].has(P::SampleTime);
             }));
       sc.geometry[at] = out;

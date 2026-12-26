@@ -208,6 +208,8 @@ class OpenedScene {
   bool may_finish() const;
   /// Whether the scene states one, whatever it holds at a frame.
   bool has_finish() const;
+  /// Whether a surface states a coat, a sheen or an anisotropy (SurfaceLayers), or something moves one.
+  bool may_layer() const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the opening of the earlier's shutter to the last
@@ -271,6 +273,9 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
+  /// The scene's light as what follows all of it wants it: a sky gives all of its own, and there is no fill, neither what
+  /// stands for light that surfaces send on nor one that an author states.
+  bool all_light = false;
   /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
   /// of what a layer is, which ask less; a frame's keys don't name it.
   double layer_least = 5;
@@ -380,8 +385,11 @@ class Worker {
   /// `layers`: what stands still while its space moves is a kept picture (description.h PictureUse::kept), which a
   /// renderer that keeps them reads and one that doesn't draws; it looks the same to about a tenth of a colour step.
   /// `cards`, and with `layers` too: each in-world card says whether what it shows stands still (Card::still).
+  /// `drawn`: the contents of kept pictures on the overlay that the frame is to draw itself: their draws are in it as without
+  /// `layers`, and so are those of the other pictures of the same layer.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false);
+                                                   ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
+                                                   std::span<const ir::Hash> drawn = {});
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not

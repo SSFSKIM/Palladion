@@ -249,6 +249,7 @@ class PassTimes {
   void read(std::size_t keep) {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       auto& w = waiting_.front();
+      // One whose pools were too small is rejected and drawn again, while a scene is new: that frame's passes are counted then.
       try {
         device_.wait(w.serial);
       } catch (const gpu::SubmissionFailed&) {

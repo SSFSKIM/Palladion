@@ -87,16 +87,16 @@ def _some(rng) -> list:
              rng.choice([P.linear, P.smooth])) for _ in range(rng.randint(2, 5))]
 
 
-@pytest.mark.parametrize("held", ["typed", "spoken", "spoken, one waits"])
+@pytest.mark.parametrize("held", ["typed", "spoken", "spoken, one waits", "typed, beside a replacement"])
 @pytest.mark.parametrize("block", range(10))
 def test_a_read_is_what_the_film_leaves_however_the_animations_before_it_overlap(block, held, pld_ir, tmp_path, says):
     answered = asked = 0
     for seed in range(block * 10, block * 10 + 10):
-        rng = random.Random(seed + 500 * (held != "typed"))
+        rng = random.Random(seed + 500 * held.startswith("spoken"))
         acts = _some(rng)
         s, *of = _scene()
         items = [ACTS[what](*of, r, {"run_time": n / FPS, "rate_func": rate}) for what, _, n, r, rate in acts]
-        if held != "typed":
+        if held.startswith("spoken"):
             words = sorted({at for _, at, *_ in acts})
             voice = says(s, [w / FPS for w in words], 3)
             play = [voice, *(x.at(voice.cue(f"w{words.index(at)}")) for x, (_, at, *_) in zip(items, acts, strict=True))]
@@ -105,6 +105,10 @@ def test_a_read_is_what_the_film_leaves_however_the_animations_before_it_overlap
                 play[1 + late] = P.Sequential(P.Wait((acts[late][1] + rng.randint(1, 4)) / FPS), play[1 + late])
         else:
             play = [x.delay(at / FPS) for x, (_, at, *_) in zip(items, acts, strict=True)]
+        if held == "typed, beside a replacement":  # of another object of their group, whose place in it is taken
+            c, d = (P.Square(1, key=k).shift(3 * P.DOWN) for k in "cd")
+            s.add(P.VGroup(*of, c))
+            play.append(P.ReplacementTransform(c, d, run_time=.3))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             s.play(*play)
