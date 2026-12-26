@@ -415,6 +415,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   for (const U component : {view3d::SurfacesK, view3d::SurfacesMore, view3d::SurfacesRest}) uses.push_back({SlotRef::input(First, 0, component), Read, cs});
   for (const U component : {kLight, kRest}) uses.push_back({SlotRef::input(Taken, 0, component), Read, cs});
   if (copies) uses.push_back({SlotRef::input(Copied), Read, cs});
+  uses.push_back({SlotRef::input(First, 0, view3d::SurfacesS), Read, cs});
   uses.push_back({SlotRef::own(Turn), Write, cs});
   pass("from_first", gpu::PassKind::Compute, std::move(uses));
   uses = view(cs | gpu::kStageIndirect, ReadWrite);
@@ -432,7 +433,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 Sizes sizes(const SizeContext& c) {
   const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
   const Node& n = *c.nodes[0];
-  const A more = moved(scene, n.params[kStep].u, n.params[kFrom].u) ? A(48) * scene.draw_count + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
+  const A more = n.params[kBy].u != 1 ? 4 * view3d::chunk_draws(view_of(c.frame)).size() : moved(scene, n.params[kStep].u, n.params[kFrom].u) ? A(48) * scene.draw_count + 4 * view3d::chunk_draws(view_of(c.frame)).size() : 0;
   Sizes s;
   s.slots = {values_room(n, c.frame) + sizeof(Was) + more, kOwnHead + 8 * own_room(c), kOwnHead, kTileHead};
   return s;
@@ -455,7 +456,8 @@ void record(RecordContext& c) {
     p.was_room = U(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + UWasRest].slot].bytes / 4);
     p.light = handle(ULight), p.was_light = handle(UWasLight), p.k = handle(UK), p.s = handle(US), p.more = handle(UMore);
     p.was_k = handle(UWasK), p.was_more = handle(UWasMore), p.turn = address(U(c.uses.size() - 1));
-    if (copies) p.copies = address(U(c.uses.size()) - 2);
+    if (n.params[kBy].u != 1) p.copies = handle(U(c.uses.size()) - 2);
+    else if (copies) p.copies = address(U(c.uses.size()) - 3);
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   } else {
     shadows::Push p{};  // no `spare`: nothing is shared after these rays
@@ -777,7 +779,7 @@ void register_shadows(Registry& r) {
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
       const U by = n.params[kBy].u;
       const auto camera = camera_of(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view, c.width / by, by);
-      put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after, by);
+      put_was(camera, *d.scene3, step, from, by != 1 || moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, by != 1 ? nullptr : copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after, by);
     };
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));

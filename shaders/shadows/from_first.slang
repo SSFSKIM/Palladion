@@ -38,11 +38,16 @@ struct FromFirst {
     DescriptorHandle<Texture2D<uint2>> wasK;
     DescriptorHandle<Texture2D<uint>> wasMore;
     uint* turn;          // kTileHead words: of shared_rays.slang's `tiles` what csOwn takes, kTurn
-    uint* copies;        // the product of engine.copies, where copies move
+    uint* copies;        // the product of engine.copies, where copies move; of a view at half its size, in the same place, its `s`
 };
 [[vk::push_constant]] ConstantBuffer<FromFirst> gFrom;
 
 groupshared uint groupRest;
+
+uint2 wasWord(int2 q) {
+    const uint64_t words = uint64_t(gFrom.copies);
+    return DescriptorHandle<Texture2D<uint2>>(uint2(uint(words), uint(words >> 32))).Load(int3(q, 0));
+}
 
 float3 pointOf(SurfaceCamera c, float2 px, float depth) {
     return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
@@ -73,6 +78,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             if (s.lit) {
                 const uint mine = lightsOf(f, s.triangle);
                 Spot spot = spotOf(f, id.xy, s);
+                const uint whose = was->by != 1u ? surfaceDraw(chunks, s) : 0u;
                 float3 flat = s.flat;
                 if (was->moves != 0u) {
                     const uint draw = surfaceDraw(chunks, s);
@@ -97,7 +103,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                     const int2 corner = int2(floor(px));
                     const float2 part = px - float2(corner);
                     // How far off the plane a neighbour may lie: two thirds of the way across a pixel along the surface.
-                    const float near = 1.0 / (length(spot.across) * 1.5 * float(was->by) + 1e-4);
+                    const float near = 1.0 / (length(spot.across) * 1.5 + 1e-4);
                     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
                         const int2 q = corner + int2(c & 1u, c >> 1);
                         const float w = ((c & 1u) != 0u ? part.x : 1.0 - part.x) * ((c >> 1) != 0u ? part.y : 1.0 - part.y);
@@ -107,8 +113,15 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                         const uint more = many > 1u ? gFrom.wasMore.Load(int3(q, 0)) : 0u;
                         for (uint j = 0; j < many; ++j) {
                             if (j != 0u) key = gFrom.wasOthers[more + j - 1u].xy;
+                            float2 place = 0.5;
+                            if (was->by != 1u) {
+                                // Things lie on others by less than a pixel, and one's light says nothing of the other's.
+                                const uint2 word = j == 0u ? wasWord(q) : gFrom.wasOthers[more + j - 1u].zw;
+                                if (drawIn(chunks, word.y) != whose) continue;
+                                place = unpackSurface(key, word, 0u).place;
+                            }
                             // The point of its plane in the middle of its pixel, from this surface's own.
-                            const float3 other = pointOf(was->camera, float2(q) + 0.5, asfloat(key.x));
+                            const float3 other = pointOf(was->camera, float2(q) + place, asfloat(key.x));
                             const float on = saturate(1.0 - abs(dot(other - spot.at, flat)) * near);
                             if (on <= 0.0 || dot(fromOctahedral(key.y & 0xfffffffu, 14), flat) <= .9) continue;
                             const uint word = j == 0u ? gFrom.wasLight.Load(int3(q, 0)) : more + j - 1u < gFrom.wasRoom ? gFrom.wasRest[more + j - 1u] : ~0u;

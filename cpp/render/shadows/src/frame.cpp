@@ -319,6 +319,7 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
   w.moves = moved(s, step, from), w.draws = w.moves ? s.draw_count : 0;
   if (copies) w.copies = copies->seen_at(step, {&from, 1});
   std::memcpy(to, &w, sizeof w), to += sizeof w;
+  if (by != 1) std::memcpy(to, chunks.data(), chunks.size_bytes());
   if (!w.moves) return;
   put_carries(s, step, from, to), to += 48 * s.draw_count;
   std::memcpy(to, chunks.data(), chunks.size_bytes());
