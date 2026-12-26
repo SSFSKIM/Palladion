@@ -197,3 +197,47 @@ What is left of the bodies' errors lies on their outlines, which stay the triang
 **Tried and left out:** rays from the outer of the drawn and the moved point (errors the same to .02 codes on five scenes); the mean of four samples' normals (flicker 6.5, 7.2, 9.0 at 2.6 to 2.9 ms in place of 1.8); the triangle's own spread of normals laid on the formula's (worse). A move of at most a hundredth of the distance left dark ellipses on the coarsest ring.
 
 **Left as it is:** a surface of more than about 10^15 m² or less than 10^-20 m² per unit of u and v (Jupiter in metres by its angles; a molecule in metres) isn't moved and keeps its triangles' look: the normal's length squared is out of the bounds that `surface_place.slang` tests. It costs no picture that was good before. The cure is to divide both slopes by their largest components before the cross product, as the grid's own normals do; it is for the next change of that file.
+
+## Steps 2 and 3 in the engine
+
+2026-12-26, branch `c12/n4-picture-grid`: the bound (`cpp/eval`, `Misses`), and table, patches and slide for bounded and closed ranges, which an author asks for by `resolution="auto"`. **They stay.** Scenes: `perf/workloads/by_the_picture`; "stated" is the grid somebody would set by hand there: storm 1500 x 1270, ripple and crease 1000 x 1000, sphere and torus 200 x 100, sheet 400 x 200.
+
+**Counts and errors,** in pixels, the edges' largest distance from the formula and what 99.9% lie under; 1080p, smallest cell of 4 and 8 pixels:
+
+| | 4 pixels: triangles | largest, 99.9% | 8 pixels: triangles | largest, 99.9% |
+|---|---:|---|---:|---|
+| Storm | 2.61 M | .82, .57 | .69 M | 1.97, 1.31 |
+| Wind sea, 96 waves | 2.60 M | .48, .32 | .67 M | .97, .70 |
+| Crease | .18 M | 1.92, .98 | .10 M | 3.95, 2.08 |
+| Sphere; torus | 64 k; 93 k | .25; .23 | the same | |
+| Bent sheet | .13 M | .24, .22 | .04 M | .49, .45 |
+
+No crack: 35,389 edges between patches of different levels compared to the bit on the processor, and on the card every side of every triangle of ten surfaces has its other. The card's places are the processor's to the bit, its positions the formula's within 7e-7 of the surface's size.
+
+**Pictures,** 1280 x 720, 8-bit codes, the truth on a grid 2.5 to 8 times as fine each way and nine pixels for each; 8 frames of each move. Flicker: rms change of the error from one frame to the next.
+
+| | error: stated | auto | flicker: stated | auto |
+|---|---:|---:|---:|---:|
+| Storm, a flight; closer; going in | 2.11; 1.86; 1.14 | 2.25; 1.90; **1.01** | 4.67; 4.51; 3.28 | 5.05; 4.71; **2.91** |
+| Wind sea | 1.76 | 1.89 | 4.43 | 4.80 |
+| Ripple; crease | .345; .100 | .339; .103 | .69; .96 | .66; .98 |
+| Sphere; going in, near | .066; .052 | .068; **.046** | .30; 1.21 | .47; **.94** |
+| Torus; bodies that touch | .083; .266 | .087; .273 | .34; 1.27 | .31; 1.35 |
+| Sheet that rolls up; rolled up | .072; .045 | .073; .047 | 1.09; .85 | 1.11; .91 |
+| At 2160p by the triangles alone (same pixels): storm; bodies; sphere | .91; .074; .009 | **.58; .049; .007** | | |
+
+At 720p the storm's stated grid is finer than so small a picture needs. At 2160p it is not, and patches are better. Nothing pops: the frames across a half second's end (another block of bounds) differ no more than the others. Looked at: crests, seams, poles, where balls touch the floor, each other and a bowl's rim, the crease, the horizon, both ends of a zoom, the sheet flat and rolled. What is worse beside the stated grid: single bright pixels along the crease, whose tip in the outline is flat over three pixels (no cell is under 4 pixels, and that grid has a point beside the tip); far slopes of the storm have a little more grain. **Step 1's two weaknesses:** outlines are no longer polygons (a sphere's stays within a quarter of a pixel at any distance); crests of a rough surface are still stepped by single pixels, less with cells of 4 than of 8.
+
+**Time,** `palladion-l4`, clocks held, warm 12 s, one shutter step, sun, sky and shadows, `master-1080p`, milliseconds a frame:
+
+@@TIMES@@
+
+- *The rays' structure decides.* Built anew it took 10.9 of 19.5 ms for the storm at 1080p and 43 of 73 at 2160p. Refitted from a flat arrangement of patches along Hilbert's curve it takes 4.1 and 14.3. Rays then take 7% longer than through a built one at 1080p, at the beginning of a flight as after two seconds of it (3.17 for 2.98 ms; 3.16 for 2.95), and 6% less at 2160p: each frame's is refitted from the flat one and never from the frame before. The pictures are the same bytes both ways. The flat one is built when a frame first has more patches than the last size holds, in steps of up to a quarter.
+- *Beside a stated grid at rest* patches pay .1 to .9 ms at 1080p: they follow the camera, where the grid is evaluated and built once. That is what step 4's stretches are for.
+- *The table:* 7.1 ms of one thread a frame for the storm at 1080p and 24 at 2160p, 8.7 and 35 for the wind sea, .3 to 5 for the others at 1080p. The bounds are .75 of the storm's and 2.6 of the wind sea's, spread over the 12 frames of their half second. An L4 describes frames on 13 threads, so no frame waits for it there but the first.
+
+**Same bytes:** eleven scenes with stated grids, five of them by the interpreter too and two blurred, are the bytes of the base; and frames of four scenes with patches are the same in another order and from another process.
+
+**Not known:** the time on a Mac (it is built for it, and run on Vulkan alone); a film with blur of a heavy scene; more than a few seconds of a flight by eye, as stills and crops were looked at and not played; how a formula with a `floor` in it looks when the camera comes near (its wall is one cell wide, as on a grid).
+
+**For the merge of bends** (`c5/bends`, from its author's reading of both): a formula surface and its chain of bends become one kernel of (u, v), so the moved hit goes to the bent formula by itself. The bound has to run over that joined graph (`e_.derived`, by `KernelInfo.hash`) and not over the surface's alone. The kernel may have more outputs than place and number (`KernelInfo.rest`, the place before the bends). A material that reads `rest` from a triangle's corners is off by what a wide cell misses of the unbent formula: ask the kernel for it at the moved (u, v), if that is cheap. Test: `resolution="auto"` on a bent sheet with a shader that reads `rest`, beside a very fine grid.

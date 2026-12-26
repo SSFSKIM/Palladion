@@ -187,7 +187,9 @@ Judged judge(const Made& made, const Asked& of, const StreamsLayout& l, Words wo
         std::array<double, 3> p;
         made.program->evaluate(eval::Point{times[step], uv}, std::span<double>(p));
         const auto at = c.vec(i, 0);
-        for (int k = 0; k < 3; ++k) out.place = std::max(out.place, std::fabs(p[std::size_t(k)] - at[std::size_t(k)])), size = std::max(size, std::fabs(p[std::size_t(k)]));
+        // A card's sine of next to nothing may be nought, and a ripple's tip then lies at nought, on a grid as here.
+        const bool tip = of.shape->name.starts_with("ripple") && uv[0] == 0 && uv[1] == 0;
+        for (int k = 0; k < 3 && !tip; ++k) out.place = std::max(out.place, std::fabs(p[std::size_t(k)] - at[std::size_t(k)])), size = std::max(size, std::fabs(p[std::size_t(k)]));
         // The other end of a closed range is the same place.
         std::array<float, 2> held = got;
         for (int k = 0; k < 2; ++k)

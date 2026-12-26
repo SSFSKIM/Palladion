@@ -168,10 +168,17 @@ float2 shareAt(Unit u, uint i) {
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
 bool finite(float x) { return !isnan(x) && !isinf(x); }
+// Whether a patch's point lies on a side of it that is an end of the range and hardly longer than a point, beside the patch.
+bool atPole(uint a, uint first, uint2 at, float2 share) {
+    const float3 P = positionAt(a, first + at.y * kSide + at.x);
+    const float2 past = length2(positionAt(a, first + at.y * kSide + (at.x < 8u ? 16u : 0u)) - P, positionAt(a, first + (at.y < 8u ? 16u : 0u) * kSide + at.x) - P);
+    return ((share.y == 0.0 || share.y == 1.0) && past.x < 1e-3 * past.y) || ((share.x == 0.0 || share.x == 1.0) && past.y < 1e-3 * past.x);
+}
+float2 length2(float3 a, float3 b) { return float2(length(a), length(b)); }
 
 // As expr_interp.slang's exprFixup, each patch a grid of its own: a normal that the formula has none for is the mesh's round
-// the point. So is one at an end of the range that points to the mesh's other side: at a pole that lies at pi, one of the slopes
-// is a rounding of nought, on either side of it. And a triangle with a point that has no place is written as one point.
+// the point. So is one at a pole, an end of the range that is all one point: where that lies at pi, one of the slopes is a
+// rounding of nought, and the normal by it lies anywhere. And a triangle with a point that has no place is written as one point.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFixupPatches(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
@@ -188,7 +195,7 @@ void exprFixupPatches(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
     const uint first = s.patch * kPoints;
     const bool fallback = (flags & kFlagNormalFallback) != 0u;
     const float2 share = shareAt(u, i);
-    if (!s.other && (fallback || any(share == 0.0) || any(share == 1.0))) {
+    if (!s.other && (fallback || atPole(a, first, s.at, share))) {
         const float3 P = positionAt(a, i);
         float3 sum = 0.0;
         // The eight beside it in the patch, counter-clockwise.
@@ -205,9 +212,7 @@ void exprFixupPatches(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
         const bool ok = (flags & kFlagPosition) == 0u && finite(sum.x) && finite(sum.y) && finite(sum.z) && 0.0 < m;
         float3 n = sum / (ok ? m : 1.0);
         n = ok ? n / sqrt(dot(n, n)) : float3(0.0);  // zero: undetermined
-        const float3 own = float3(asfloat(out_[a + 6u * i + 3u]), asfloat(out_[a + 6u * i + 4u]), asfloat(out_[a + 6u * i + 5u]));
-        if (!fallback && (!ok || dot(own, n) >= 0.0)) n = own;
-        out_[a + 6u * i + 3u] = asuint(n.x), out_[a + 6u * i + 4u] = asuint(n.y), out_[a + 6u * i + 5u] = asuint(n.z);
+        if (fallback || ok) out_[a + 6u * i + 3u] = asuint(n.x), out_[a + 6u * i + 4u] = asuint(n.y), out_[a + 6u * i + 5u] = asuint(n.z);
     }
     if (s.other || any(s.at >= 16u)) return;
     const uint i00 = i, i10 = i + 1u, i01 = i + kSide, i11 = i + kSide + 1u;
