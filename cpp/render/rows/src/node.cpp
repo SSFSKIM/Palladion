@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
 
 #include "palladion/graph/graph.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/rows.h"
 #include "palladion/render/exprnodes/kernels.h"
 #include "palladion/render/regions/context.h"
@@ -157,17 +159,31 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   p.stream.resize(p.formulas.size() * (sizeof(exprnodes::Record) / 4));
   const U leaves_at = U(p.stream.size());
   for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
+  std::map<const std::vector<U>*, U> samples;  // of the functions that the formulas read: where each lies in the stream, once
+  struct Header {
+    U at, from;  // the word that says where its samples are, and that from which it counts them
+    const std::vector<U>* of;
+  };
+  std::vector<Header> headers;
   for (std::size_t f = 0; f < p.formulas.size(); ++f) {
     exprnodes::Record& r = p.formulas[f].record;
     const auto& v = plan.values[std::exchange(r.pad, 0)];
     r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
     r.aux = U(p.stream.size());
-    for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
+    const Package::Kernel& kernel = *p.formulas[f].kernel;
+    p.stream.insert(p.stream.end(), kernel.constants.begin(), kernel.constants.end());
+    for (std::size_t c = 0; c < kernel.functions.size(); ++c)
+      headers.push_back({U(r.aux + kernel.headers + expr::kColumnHeader * c), r.aux, kernel.functions[c].get()});
     for (const auto& u : v.uses) {
       const auto& of = plan.values[u.value];
       put(p.stream, expr::Use{at[u.value] + u.component, of.rows * of.width, of.width, of.rows});
     }
     std::memcpy(p.stream.data() + f * (sizeof r / 4), &r, sizeof r);
+  }
+  for (const Header& h : headers) {
+    const auto [at, first] = samples.try_emplace(h.of, U(p.stream.size()));
+    if (first) p.stream.insert(p.stream.end(), h.of->begin(), h.of->end());
+    p.stream[h.at] = at->second - h.from;
   }
   p.last = p.stream.size();
   if (placing) {

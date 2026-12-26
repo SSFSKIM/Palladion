@@ -150,7 +150,7 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
 
 
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
-/// leaves by the index of a value used (rows.h Use). A Sampled leaf is refused.
+/// leaves by the index of a value used (rows.h Use).
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error);
 
 }  // namespace palladion::render::expr

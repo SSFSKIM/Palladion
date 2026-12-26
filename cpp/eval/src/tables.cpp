@@ -818,6 +818,8 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   const auto work_out = [&](std::optional<Formula>& formula, const S::ExprRef& f, std::uint32_t params) {
     formula.emplace();
     if (!(formula->program = compile(f, params))) return false;
+    std::vector<ir::Hash> contents;  // of the sampled functions it reads, by which its part names them
+    std::map<std::uint32_t, std::shared_ptr<const SampledTable>> functions;
     Graph part = part_of(graph, {f.outputs()->data(), f.outputs()->size()}, formula->outputs, [&](ExprNode& n) {
       Leaf leaf{Leaf::Kind::Time, 0, {}};
       switch (n.op) {
@@ -825,13 +827,23 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
         case ExprOp::Time: break;
         case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
         case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
-        case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
+        case ExprOp::Sampled: {
+          leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))};
+          const auto at = std::ranges::find(contents, leaf.hash);
+          const std::uint32_t k = std::uint32_t(at - contents.begin());
+          if (at == contents.end()) contents.push_back(leaf.hash);
+          if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) functions.emplace(k, t->second);
+          n.resource = k;
+          formula->leaves.push_back(leaf);
+          return;
+        }
         case ExprOp::Field: leaf = {Leaf::Kind::Table, 0, graph.fields.at(n.index)->key()}; break;  // the program is compiled
         default: return;
       }
-      (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
+      n.index = std::uint32_t(formula->leaves.size());
       formula->leaves.push_back(leaf);
     });
+    part.contents = std::move(contents), part.tables = std::move(functions);
     Preimage whole("palladion.table.formula");
     for (std::uint32_t o : formula->outputs) whole.u32(o);
     formula->graph = whole.hash(ir::blake3(serialize(part))).done();

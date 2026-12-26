@@ -266,7 +266,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
+    if (a.live[i] && ((!rows && nodes[i].op == ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;
