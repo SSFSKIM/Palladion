@@ -356,6 +356,45 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
     }
 }
 
+/// Narrow sides that share their edges close: what lies behind them is seen nowhere between them, sharp, through the lens and in
+/// a travel, though each covers but a part of what a pixel sees, and more of them lie under one than anything counts.
+TEST_F(PlanesGpu, SidesThatMeetAddUp) {
+  constexpr int kSides = 24;
+  constexpr double kFar = 14, kRound = .62;  // metres: about 8 px a side, 60 px across
+  const auto ring = [&](Town& t) {
+    t.box(t.layer(30), 0, 0, 40, 20, {1, 1, 1});
+    for (int k = 0; k < kSides; ++k) {
+      const double turn = 2 * std::numbers::pi * (k + .5) / kSides, z = kFar - kRound * std::cos(turn), x = 20 * kRound * std::sin(turn) / z;
+      const double wide = 2 * kRound * std::tan(std::numbers::pi / kSides) * 20 / z;
+      t.box(t.plane(z, {x, 0}, turned(1, turn)), x, 0, wide, 5 * kFar / z, kBlue);
+    }
+  };
+  for (const std::string how : {"sharp", "soft", "very soft", "in a travel", "soft, in a travel"}) {
+    const std::string name = "a ring of sides, " + how;
+    SCOPED_TRACE(name);
+    const bool soft = how.contains("soft"), moves = how.contains("travel");
+    const Filmed film({name.c_str(), [&](Town& t) {
+                         ring(t);
+                         if (soft) t.s.base(t.camera, P::Aperture, kit::constant({how[0] == 'v' ? 1.2 : .6})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
+                         if (moves) travels(t, {-2, 0, 20}, {2, 0, 19});
+                       }, 10, moves ? 16u : 1u});
+    const Frame d = film.described();
+    ASSERT_TRUE(d);
+    stage->resources = film.resources();
+    const Picture got = stage->draw(d, kWide, kHigh), want = kept(name, kWide, kHigh, [&] { return film.by_rays(kWide, kHigh); });
+    keep(name + "-gpu", got), keep(name + "-exact", want);
+    const Off o = apart(got, want);
+    double most = 0;  // in the middle, light of what is behind
+    for (int y = kHigh / 2 - 20; y < kHigh / 2 + 20; ++y)
+      for (int x = kWide / 2 - 14; x < kWide / 2 + 14; ++x)
+        for (int c = 0; c < 3; ++c) most = std::max(most, double(std::fabs(got.at[std::size_t(4 * (y * kWide + x) + c)] - want.at[std::size_t(4 * (y * kWide + x) + c)])));
+    std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  in the middle %.4f of light\n", name.c_str(), o.mean, o.high, o.most, most);
+    EXPECT_LE(o.mean, kSame);
+    EXPECT_LE(o.high, 13);
+    EXPECT_LE(most, .01);
+  }
+}
+
 /// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What
 /// slides has a picture of its own, and is blurred by itself: that may not show where it begins.
 TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {
