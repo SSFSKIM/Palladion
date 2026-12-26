@@ -1,4 +1,5 @@
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 
 #include <algorithm>
 #include <atomic>
@@ -430,6 +431,12 @@ class Preparer {
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
+  struct LayersStated {
+    bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
+  };
+  /// By its properties, its images and the tracks that move it.
+  LayersStated layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s);
+  std::optional<std::map<std::uint32_t, LayersStated>> layers_moved_;  // what tracks move, by node
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
   /// cut (Impl::ops_on_resources): undashed, its trim tracked or an expression. A dashed one is
@@ -611,6 +618,11 @@ bool Preparer::run() {
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
   }
+  {
+    std::string error;
+    e_.sent = held_sent_light(*e_.container, error);
+    if (!error.empty()) return invalid(error);
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -787,7 +799,10 @@ bool Preparer::run() {
   bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
+    const bool airy = e_.holds_density(i);
+    if (airy) e_.densities = true;
+    e_.nodes[i].stood_for = n.parent >= 0 && (e_.nodes[std::size_t(n.parent)].stood_for || (e_.holds_density(std::size_t(n.parent)) && e_.nodes[std::size_t(n.parent)].density.kind == S::DensityKind::Point));
+    if (n.kind == S::NodeKind::Surface || airy || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
@@ -1170,10 +1185,10 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
+      p.automatic = l.automatic();
       if (n.properties())
         for (const S::Property* v : *n.properties()) p.parted = p.parted || v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse;
       if (p.light == S::LightKind::Ball && l.stands_in() < e_.nodes.size()) p.stands_in = std::int32_t(l.stands_in());
-      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       if (l.picture()) {
         auto made = std::make_shared<NodePrep::SkyImage>();
         const auto* data = resource<S::ImageData>(l.picture(), "picture", i, &made->image);
@@ -1199,7 +1214,7 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
-      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze || a.kind() == S::DensityKind::Shader ? 0 : float(a.core()), float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}};
+      p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Halo || a.kind() == S::DensityKind::Cone || a.kind() == S::DensityKind::Shaft ? float(a.core()) : 0, float(a.height()), std::uint32_t(std::floor(1 / a.detail() + .5)), a.low() != nullptr, {}, {}};
       if (a.low()) p.density.low = {float(a.low()->x()), float(a.low()->y()), float(a.low()->z())}, p.density.high = {float(a.high()->x()), float(a.high()->y()), float(a.high()->z())};
       e_.densities = true;
       return true;
@@ -1685,8 +1700,15 @@ bool Preparer::geometry(std::uint32_t i) {
         }
       }
       p.casts_shadows = s.casts_shadows();
+      p.lights_others = s.lights_others();
       p.body = s.body(), p.body_with = s.body_with();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
+      const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
+      p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;
+      if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
+        d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
+        return false;
+      }
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
       const std::int64_t row = s.shader() != 0xFFFFFFFFu ? baked_shader(*e_.pkg, s.shader()) : -1;
@@ -1721,7 +1743,7 @@ bool Preparer::geometry(std::uint32_t i) {
         for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
           const S::SurfaceMap& m = *s.maps()->Get(k);
           const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
-          const bool leans = m.kind() == S::SurfaceMapKind::Normal;
+          const bool leans = m.kind() == S::SurfaceMapKind::Normal || m.kind() == S::SurfaceMapKind::CoatNormal || m.kind() == S::SurfaceMapKind::Anisotropy;
           if (!uvs || !uvs->size() || (leans && (!mesh->tangents() || !mesh->tangents()->size()))) {
             d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no " + (uvs && uvs->size() ? "tangents" : "coordinates") +
                                                         " for its " + S::EnumNameSurfaceMapKind(m.kind()) + " image");
@@ -1729,6 +1751,10 @@ bool Preparer::geometry(std::uint32_t i) {
           }
         }
         const auto given = [](const auto* of) { return of && of->size(); };
+        if (layers.drawn_out && !given(mesh->tangents())) {
+          d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its gloss is drawn out one way (anisotropy), and its mesh has no tangents, which say which way that is");
+          return false;
+        }
         if ((reads & kReadsUv) && !given(mesh->uvs())) return lacks("(u, v), and its mesh has none");
         if ((reads & kReadsUv2) && !given(mesh->uvs2())) return lacks("a second set of (u, v), and its mesh has none");
         if ((reads & kReadsColor) && !given(mesh->colors())) return lacks("a colour of each vertex (kReadsColor), and its mesh has none");
@@ -2075,6 +2101,30 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
   if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
   return true;
+}
+
+Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s) {
+  using P = S::PropertyId;
+  const auto state = [](LayersStated& to, P id, bool some) {
+    if (id < P::Coat || id > P::SheenRoughness) return;
+    to.any = true, to.drawn_out = to.drawn_out || (id == P::Anisotropy && some);
+  };
+  if (!layers_moved_) {
+    layers_moved_.emplace();
+    if (comp_->tracks())
+      for (const S::Track* t : *comp_->tracks())
+        if (t->property() >= P::Coat && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
+  }
+  const auto moved = layers_moved_->find(i);
+  LayersStated out = moved == layers_moved_->end() ? LayersStated{} : moved->second;
+  if (n.properties())
+    for (const S::Property* v : *n.properties()) {
+      const S::Constant* c = v->value_as_Constant();
+      state(out, v->id(), !c || !c->values() || c->values()->size() != 1 || c->values()->Get(0) > 0);
+    }
+  if (s.maps())  // each multiplies what is stated
+    for (const S::SurfaceMap* m : *s.maps()) out.any = out.any || m->kind() > S::SurfaceMapKind::Specular;
+  return out;
 }
 
 bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads) {
@@ -3647,7 +3697,7 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
     }
     case EvalStep::Kind::Paint: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
-      n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
+      n.visible = (!parent || parent->visible) && !p.stood_for && n[S::PropertyId::Visible][0] != 0.0;
       if (p.ordered && n.visible)
         n.visible = place_shows(nodes, *p.ordered, [&](std::uint32_t k) -> const EvaluatedNode& { return scene.node(k); });
       // A mask takes no opacity from above its group; a clip shows nowhere (package.fbs Part).
@@ -4128,10 +4178,11 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
-bool SceneEvaluator::draws_3d() const {
-  if (impl_->sees_sky()) return true;
-  for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
+bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::Impl::draws_3d() const {
+  if (sees_sky()) return true;
+  for (std::size_t i = 0; i < nodes.size(); ++i)
+    if (const NodePrep& p = nodes[i]; p.kind == schema::NodeKind::Surface || holds_density(i) || p.card == std::int32_t(i)) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {

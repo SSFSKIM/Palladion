@@ -279,6 +279,8 @@ class PropertyId(object):
     SheenRoughness = 85
     CutColor = 86
     LightShadowed = 87
+    Glare = 89
+    Vignette = 90
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -574,12 +576,19 @@ class Projection(object):
 # Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 # shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 # shader lets through.
+# Point: a point of light, a star or a far lamp. It is
+# drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+# how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+# it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+# piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+# the Point is nothing; in any other the drawing is.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Point = 5
     Shader = 6
 
 
@@ -7775,13 +7784,13 @@ def CreateSkyCap(builder, direction_x, direction_y, direction_z, halfAngle, leve
 
 
 # What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+# 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 # states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 # under the root of all; it holds nothing (FINISH_INVALID).
 #
 # Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 # with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-# drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+# drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 # grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 class FrameFinish(object):
     __slots__ = ['_tab']
@@ -8210,7 +8219,7 @@ def LightEnd(builder):
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 # mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-# It casts no shadow, nothing casts one on it, and no 2D content is under it.
+# It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 class Density(object):
     __slots__ = ['_tab']
 
@@ -14150,8 +14159,12 @@ def CreateSentLightKey(builder, of, node):
 
 # What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 # (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-#   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
-# with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+#   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+# (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
+# between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
+# matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
+# mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
+# colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
 class SentLight(object):
     __slots__ = ['_tab']
 
@@ -14291,8 +14304,37 @@ class SentLight(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.2
 
+    # Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
+    # numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+    # SentLight
+    def Rests(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # SentLight
+    def RestsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # SentLight
+    def RestsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentLight
+    def RestsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def SentLightStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def SentLightAddPlaces(builder, places):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
@@ -14323,6 +14365,12 @@ def SentLightAddNumbers(builder, numbers):
 
 def SentLightAddNear(builder, near):
     builder.PrependFloat64Slot(5, near, 1.2)
+
+def SentLightAddRests(builder, rests):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(rests), 0)
+
+def SentLightStartRestsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def SentLightEnd(builder):
     return builder.EndObject()
@@ -18165,32 +18213,8 @@ class FillLight(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
-    # A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
-    # FillLight
-    def Lean(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            x = self._tab.Vector(o)
-            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
-            obj = Vec3f()
-            obj.Init(self._tab.Bytes, x)
-            return obj
-        return None
-
-    # FillLight
-    def LeanLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # FillLight
-    def LeanIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
-        return o == 0
-
 def FillLightStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(2)
 
 def FillLightAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -18204,13 +18228,176 @@ def FillLightAddSteps(builder, steps):
 def FillLightStartStepsVector(builder, numElems):
     return builder.StartVector(2, numElems, 2)
 
-def FillLightAddLean(builder, lean):
-    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(lean), 0)
+def FillLightEnd(builder):
+    return builder.EndObject()
 
-def FillLightStartLeanVector(builder, numElems):
+
+
+# What the scene's surfaces send on at the frame (package.fbs SentLight), of all its lights together: scene-linear radiance.
+class SentAround(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SentAround()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSentAround(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SentAroundBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SentAround
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SentAround
+    def Places(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 12
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SentAround
+    def PlacesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def PlacesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # SentAround
+    def Reaches(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SentAround
+    def ReachesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SentAround
+    def ReachesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def ReachesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # SentAround
+    def Values(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SentAround
+    def ValuesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SentAround
+    def ValuesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def ValuesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # SentAround
+    def Steps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # SentAround
+    def StepsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # SentAround
+    def StepsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SentAround
+    def StepsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # SentAround
+    def Near(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.2
+
+def SentAroundStart(builder):
+    builder.StartObject(5)
+
+def SentAroundAddPlaces(builder, places):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
+
+def SentAroundStartPlacesVector(builder, numElems):
     return builder.StartVector(12, numElems, 4)
 
-def FillLightEnd(builder):
+def SentAroundAddReaches(builder, reaches):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(reaches), 0)
+
+def SentAroundStartReachesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SentAroundAddValues(builder, values):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
+
+def SentAroundStartValuesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SentAroundAddSteps(builder, steps):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(steps), 0)
+
+def SentAroundStartStepsVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
+
+def SentAroundAddNear(builder, near):
+    builder.PrependFloat32Slot(4, near, 1.2)
+
+def SentAroundEnd(builder):
     return builder.EndObject()
 
 
@@ -19858,8 +20045,18 @@ class Tier1Section(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # Tier1Section
+    def Sent(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = SentAround()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def Tier1SectionStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def Tier1SectionAddLamps(builder, lamps):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(lamps), 0)
@@ -19890,6 +20087,9 @@ def Tier1SectionAddDrawLamps(builder, drawLamps):
 
 def Tier1SectionStartDrawLampsVector(builder, numElems):
     return builder.StartVector(16, numElems, 8)
+
+def Tier1SectionAddSent(builder, sent):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(sent), 0)
 
 def Tier1SectionEnd(builder):
     return builder.EndObject()
@@ -20519,8 +20719,22 @@ class FinishSection(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # FinishSection
+    def Glare(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+    # FinishSection
+    def Vignette(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def FinishSectionStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(16)
 
 def FinishSectionAddBloom(builder, bloom):
     builder.PrependFloat32Slot(0, bloom, 0.0)
@@ -20563,6 +20777,12 @@ def FinishSectionAddAboveWhite(builder, aboveWhite):
 
 def FinishSectionAddOverlayAbove(builder, overlayAbove):
     builder.PrependBoolSlot(13, overlayAbove, 0)
+
+def FinishSectionAddGlare(builder, glare):
+    builder.PrependFloat32Slot(14, glare, 0.0)
+
+def FinishSectionAddVignette(builder, vignette):
+    builder.PrependFloat32Slot(15, vignette, 0.0)
 
 def FinishSectionEnd(builder):
     return builder.EndObject()

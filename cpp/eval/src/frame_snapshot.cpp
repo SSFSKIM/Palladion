@@ -1037,8 +1037,9 @@ class Realizer {
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
       if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
     LightSteps steps(e_, lights);
+    steps.open([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.opened(i); });
     for (std::size_t k = 0; k < steps_.size(); ++k)
-      steps.add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+      steps.add(steps_.scenes[k].time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
                 [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
     const FrameLight light = steps.done();
     const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
@@ -1082,10 +1083,9 @@ class Realizer {
     if (!light.fill.dark()) {
       t->fill = std::make_unique<S::FillLightT>();
       for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v.color));
-      if (std::ranges::any_of(light.fill.values, [](const auto& v) { return v.lean != std::array<float, 3>{}; }))
-        for (const auto& v : light.fill.values) t->fill->lean.push_back(vec(v.lean));
       t->fill->steps = light.fill.steps;
     }
+    if (!light.sent.places.empty()) t->sent = ir::sent_table(light.sent);
     return t;
   }
 
@@ -1405,9 +1405,10 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   const std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPack());
   s->finish = std::make_unique<S::FinishSectionT>();
   S::FinishSectionT& f = *s->finish;
-  const FinishNumbers v = n.value_or(FinishNumbers{});
+  FinishNumbers v = n.value_or(FinishNumbers{});
+  if (s->tier1->draws.empty() && s->tier1->cards.empty() && e.draws_3d()) v.beside_3d();
   f.above_white = e.above_white, f.overlay_above = e.shines;
-  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation;
+  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
   f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);

@@ -154,8 +154,15 @@ table SkyLight {
 table FillLight {
   values:[Vec3f] (id: 0);
   steps:[ushort] (id: 1);
-  /// A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
-  lean:[Vec3f] (id: 2);
+}
+
+/// What the scene's surfaces send on at the frame (package.fbs SentLight), of all its lights together: scene-linear radiance.
+table SentAround {
+  places:[Vec3f] (id: 0);   // view-relative, at most 64
+  reaches:[float] (id: 1);  // of each
+  values:[float] (id: 2);   // for each distinct value, by place: five numbers for red, five for green, five for blue
+  steps:[ushort] (id: 3);
+  near:float = 1.2 (id: 4);  // what stands nearer to a surface than this keeps some of it off, above 0; the same in all of a scene's frames
 }
 
 /// A Tier-1 mesh resource (MeshData).
@@ -334,6 +341,7 @@ table Tier1Section {
   /// By the first draw, then card, that has each: no two alike and none of all lamps. A bit past the lamps is 0; the `casts`
   /// bit is 1 of a lamp that casts no shadows, and all of them are of what throws none; likewise `lights` of what is unlit.
   draw_lamps:[DrawLamps] (id: 5);
+  sent:SentAround (id: 6);      // absent where there is none
 }
 
 /// A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
@@ -416,6 +424,8 @@ table FinishSection {
   /// The overlay's own light may pass white: a draw of it then has a brightness above 1, and what is added by Plus goes on.
   /// One for every frame of a scene too: of one with a FrameFinish where something in it can. Never of `fixed`.
   overlay_above:bool (id: 13);
+  glare:float (id: 14);
+  vignette:float (id: 15);
 }
 
 table FrameSnapshot {

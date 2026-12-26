@@ -17,7 +17,7 @@ namespace palladion::ir {
 /// The real sun's disc, radians across: Light.angular_size where none is stated.
 inline constexpr double kSunAngularSize = 0.0093;
 /// The most lamps that shine in one frame, whether they cast shadows or not.
-inline constexpr std::uint32_t kMostLamps = 8;
+inline constexpr std::uint32_t kMostLamps = 64;
 
 /// A lamp's light at one shutter step (snapshot.fbs LampValue).
 struct LampValue {
@@ -73,12 +73,22 @@ struct SkyValue {
   float apart = 0;
 };
 
-/// A fill's light at one step: what a surface of normal n gets of it is color * max(1 + dot(lean, n), 0), scene-linear
-/// radiance. A lean of 0 is the same light on all sides. `mirrored` and `apart` as the sky's.
+/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's.
 struct FillValue {
-  std::array<float, 3> color{}, lean{};
-  std::array<float, 3> mirrored{};
+  std::array<float, 3> color{}, mirrored{};
   float apart = 0;
+};
+
+/// The most places by which a scene says what its surfaces send on.
+inline constexpr std::uint32_t kMostSentPlaces = 64;
+inline constexpr float kSentFar = 4.5F;            // how many times its reach a place counts at most
+inline constexpr float kSentDeep = 0.1F;           // less open than this, a surface gets of all that they say the less, and shut in nothing
+inline constexpr std::uint32_t kSentSlabs = 64;    // across each axis, by which a point finds its places
+/// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
+/// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. Zero past the places that there are.
+struct SentValue {
+  static constexpr std::size_t kNumbers = 5;
+  std::array<std::array<std::array<float, kNumbers>, 3>, kMostSentPlaces> at{};
 };
 
 /// What all the light from all round is at a surface where nothing stands in its way, for the renderers that darken nothing:
@@ -87,13 +97,18 @@ struct FillValue {
 struct OpenLight {
   std::array<double, 3> level{};
   std::array<std::array<double, 3>, 3> slope{};  // by axis, then colour
-  static OpenLight of(const SkyValue& sky, const FillValue& fill) {
+  /// Of what surfaces send on: the mean over its first `places`.
+  static OpenLight of(const SkyValue& sky, const FillValue& fill, const SentValue& sent = {}, std::size_t places = 0) {
     OpenLight out;
     for (std::size_t c = 0; c < 3; ++c) {
       const double above = 2 / 3. * sky.overhead[c] + 1 / 3. * sky.horizon[c], below = sky.ground[c];
       const bool even = sky.overhead[c] == sky.ground[c] && sky.horizon[c] == sky.ground[c];
       out.level[c] = (even ? below : (above + below) / 2) + fill.color[c];
-      for (std::size_t axis = 0; axis < 3; ++axis) out.slope[axis][c] = double(fill.color[c]) * fill.lean[axis];
+      for (std::size_t k = 0; k < places; ++k) {
+        const auto& four = sent.at[k][c];
+        out.level[c] += double(four[0]) / double(places);
+        for (std::size_t axis = 0; axis < 3; ++axis) out.slope[axis][c] += double(four[axis + 1]) / double(places);
+      }
       if (!even) out.slope[2][c] += (above - below) / 2;
     }
     return out;
@@ -164,6 +179,14 @@ struct Within {
         if (same_light(values[i], values[j])) return "one value twice";
     return nullptr;
   }
+};
+
+/// What a scene's surfaces send on at a frame.
+struct SentAround {
+  std::vector<std::array<float, 3>> places;  // view-relative; none: nothing is known of it
+  std::vector<float> reaches;                // of each
+  float near = 1.2f;
+  Within<SentValue> light;
 };
 
 /// Which of a frame's lamps light a thing and which have it in their way, a bit a lamp (snapshot.fbs DrawLamps).

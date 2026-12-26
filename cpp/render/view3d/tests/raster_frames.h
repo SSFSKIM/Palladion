@@ -2,6 +2,7 @@
 // forms that read a view's raster (raster_outputs.h). The view, the composite and the output kinds are the production
 // ones; the overlay is a fixture kernel whose records take every branch of the composite's arithmetic.
 #pragma once
+#include <functional>
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -172,12 +173,17 @@ struct Scene {
   bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
   bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
+  const std::function<void(scene::Draw3&)>* dress = nullptr;  // done to each lit draw
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
 /// no half holds exactly.
 inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Scene& scene, U width, U height) {
   scene::DescriptionBuilder b;
+  const auto add = [&](scene::Draw3& d) {
+    if (scene.dress && d.domain == schema::RadiometricDomain::SceneReferred) (*scene.dress)(d);
+    b.draw3(d);
+  };
   scene::View v;
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(width) / float(height), 8.f};
@@ -224,7 +230,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.double_sided = mesh == meshes.fan;
     d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
-    b.draw3(d);
+    add(d);
   };
   if (!scene.empty) {
     put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {1.3f, .3f, -.2f, 1});  // held to 1 and 0
@@ -241,7 +247,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.material = {{.6f, .6f, .3f, 1}, 0, scene.matte ? 1.f : .5f, {}};
     d.double_sided = true;
     d.entity = 77;
-    b.draw3(d);
+    add(d);
   }
   if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
   if (scene.formula)
@@ -265,7 +271,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
           d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
           if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
         }
-      b.draw3(d);
+      add(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
   if (scene.glass) {

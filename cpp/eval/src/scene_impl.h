@@ -39,6 +39,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 #include "form_ground.h"
@@ -265,15 +266,6 @@ struct TimeDomain {
   std::vector<std::uint32_t> takes;
 };
 inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
-
-/// What an automatic fill reads of the scene's surfaces as it starts (package.fbs Light).
-struct FillSurfaces {
-  bool automatic = false;
-  std::array<double, 3> color{};
-  double area = 0;
-  std::array<double, 3> middle{};
-  double reach = 0;
-};
 
 /// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
 struct PaintPrep {
@@ -593,6 +585,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
+  bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -760,6 +753,7 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
+  bool stood_for = false;  // it lies under a point of light that is drawn as a density: never visible
   /// Whether a paint asks for the node's box: one that lies in it, or a form that is shaded only by what comes near, for which that of its
   /// control points will do.
   bool in_paint_box() const {
@@ -800,12 +794,13 @@ struct NodePrep : SourcePrep {
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float lights_others = 1;     // a Surface
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
   bool parted = false;          // a Light that states its LightSpecular or LightDiffuse; a track may move them as well
   std::int32_t stands_in = -1;  // a Ball's, a node; or -1
   bool houses = false;          // some Ball stands in the node
-  FillSurfaces surfaces;  // a Fill's
+  bool automatic = false;  // a Fill's
   struct SkyImage {
     ir::Hash image;
     bool seen = true;
@@ -1198,6 +1193,7 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
+  std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
@@ -1330,10 +1326,14 @@ struct SceneEvaluator::Impl {
   /// A light with a picture, or -1: no snapshot holds one.
   std::int32_t sky_picture = -1;
   /// Whether the camera sees it, wherever it is visible.
+  bool draws_3d() const;
   bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, or a Cutter, which none holds either.
   bool densities = false;
   bool cutters = false;
+  /// Whether node i is a density that is drawn. A point of light is one in a scene in space; in a flat one, and among layers in the
+  /// world, the drawing under it is.
+  bool holds_density(std::size_t i) const { return nodes[i].kind == schema::NodeKind::Density && (nodes[i].density.kind != schema::DensityKind::Point || (camera >= 0 && !in_world)); }
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
   /// A mesh whose points are given over time, which none holds either.
@@ -1349,6 +1349,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> fixes_entity;
   /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
   bool above_white = false, grain = false;
+  bool overlaid = false;  // some surface is (NodePrep::overlaid)
   /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
   /// more of what is fixed over the finish.
   bool shines = false;

@@ -4,6 +4,7 @@
 # and in open.cpp (FrameLayers::world), and compare.cpp's are FrameDescription::world, compared for its entities. captures.cpp reads the view group's world and stroke scale, and the camera's
 # world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world. compose.cpp's are an OverlayHeader's, a step's and a layer's (laid_flat).
 # lights.cpp reads the place of a panel and of a picture as the sky, for the checks of a whole package alone.
+# sent_light.cpp places every surface, lamp and camera of the scene itself, at the build alone.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 # C3 names: names.cpp and sight.cpp read the world transforms of the camera, of surfaces and of what a name leads to, at the build alone, from
 # evaluations of those and of what they wait for; shown.h's one is color_range.cpp's, moved there.
@@ -36,6 +37,7 @@ cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
 cpp/eval/src/scene.cpp 24
 cpp/eval/src/scene_impl.h 3
+cpp/eval/src/sent_light.cpp 19
 cpp/eval/src/shown.h 1
 cpp/eval/src/sight.cpp 22
 cpp/eval/src/sight.h 0

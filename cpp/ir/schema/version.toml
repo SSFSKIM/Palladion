@@ -78,10 +78,12 @@
 # 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
 #     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
-# 75: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
-# 76: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
+#     of light: DensityKind.Point.
+# 76: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+# 77: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
-# 77: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+# 78: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
-version = 77
+version = 78
 fingerprint = "cff277b699b5302a9985efd1464502f933c54f0ceb56253b6432bee20309a91f"

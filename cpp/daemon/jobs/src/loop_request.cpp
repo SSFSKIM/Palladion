@@ -524,10 +524,11 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("formulas");
   }
   out.epoch = render::package::render_epoch(render_epoch, brought.shaders.get());
-  if (brought.finish || brought.shaders || brought.measured) {
+  if (brought.finish || brought.shaders || brought.measured || brought.layers) {
     const auto with = [&](std::shared_ptr<const graph::RegistrySnapshot> registry) {
       if (brought.finish) registry = source::add_finish(*registry);
       if (brought.measured) registry = source::add_meter(*registry);
+      if (brought.layers) registry = source::add_layers(*registry);
       return brought.shaders ? source::add_shaders(*registry, brought.shaders) : registry;
     };
     out.registry = with(out.registry);

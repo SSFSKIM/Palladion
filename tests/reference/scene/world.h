@@ -172,7 +172,20 @@ struct Fill {
   Vec radiance;
   double reach = 1.2;
   bool whole = false;  // a see-through layer takes its opacity at any distance, as engines did until 2026-12-24
-  Vec lean;  // g t of an automatic fill: at a normal n its radiance is times max(0, 1 + n·lean)
+  /// What the scene's surfaces send on of its light (package.fbs SentLight), of all lights together at the instant: places, how
+  /// far each reaches, and for each colour what comes from everywhere alike, how that rises with a way's x, y and z, and what a hollow lacks.
+  struct Place {
+    Vec at;
+    double reach = 1;
+    std::array<std::array<double, 5>, 3> light{};
+  };
+  std::vector<Place> places;
+  /// By colour, all of it at a point.
+  std::array<std::array<double, 5>, 3> at(const Vec& at) const;
+  /// On a surface of a matte `color`, `open` to even light, which comes to it from `toward` (package.fbs SentLight).
+  Vec matte(const Vec& at, const Vec& toward, double open, const Vec& color) const;
+  /// What a mirror sees there along `way`, where nothing near is in it.
+  Vec mirrored(const Vec& at, const Vec& way) const;
 };
 
 struct Camera {
@@ -215,20 +228,6 @@ struct World {
   Vec background;  // display-linear
   std::string look = "film";
 };
-
-/// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine. `sends`: the share of
-/// light that the scene's surfaces send on evenly; their area; the middle of the box about them and how far from it they reach.
-struct Surroundings {
-  Vec sends;
-  double area = 0;
-  Vec middle;
-  double reach = 0;
-};
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean);
-
-/// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
-/// leans, and the whole of it as much less as that is of its light.
-void send_on(Sky& sky, Fill& fill, double share);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {

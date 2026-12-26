@@ -68,25 +68,33 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
 }
 
-// The finish of a described frame, in its graph: `bits` of a sample of the outputs.
+// The finish of a described frame, in its graph: `bits` of a sample of the outputs. `past`: whether the picture may hold light above
+// white, in any frame of the scene.
 static graph::NodeRef finished(graph::GraphBuilder& b, const scene::FrameDescription& d, ir::OutputTransform output, std::uint32_t bits,
                                graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
-                               const std::optional<graph::Seen>& seen) {
+                               const std::optional<graph::Seen>& seen, bool past) {
   loop::Finish f;
   std::optional<graph::NodeRef> fixed, source;
   if (d.finish) {
     const scene::Finish& s = *d.finish;
-    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation;
+    f.exposure = s.exposure, f.bloom = s.bloom, f.bloom_from = s.bloom_from, f.halation = s.halation, f.glare = s.glare, f.vignette = s.vignette;
     f.contrast = s.contrast, f.pivot = s.contrast_around, f.saturation = s.saturation;
     f.shadows = s.tint_darks, f.lights = s.tint_lights, f.grain = s.grain;
     if (s.fixed && !s.fixed->draws.empty())
       fixed = b.add("engine.overlay2d", {graph::Value::of(s.fixed->hash), graph::Value::f32s(d.view->frame_size)}, {{}, {}});
-    if (f.spreads()) {
+    if (f.spreads() || f.veils()) {
       if (has_3d(d) && !seen) throw std::invalid_argument("FINISH_UNSUPPORTED: the glow of 3D that moves is drawn where engine.shutter.lookup is");
-      source = seen ? view3d::add_glow_light(b, *seen, f, d.view->look) : loop::add_finish_source(b, light, f);
+      source = has_3d(d) ? view3d::add_glow_light(b, *seen, f, d.view->look)
+                         : loop::add_finish_source(b, light, f, seen && d.overlay_above ? seen->overlay : graph::Input::absent());
     }
   }
-  return loop::add_finish(b, light, source, fixed, f, {loop::finish_seed(d.finish ? d.finish->time : 0), output, d.above_white, bits},
+  loop::FinishFrame frame{loop::finish_seed(d.finish ? d.finish->time : 0), output, past, bits};
+  if ((f.veils() || f.spreads()) && has_3d(d)) frame.look = 1 + std::uint32_t(d.view->look);
+  if (f.veils() && (has_3d(d) || !d.world.empty())) {
+    const scene::CameraStep& eye = d.view->steps[d.view->steps.size() / 2];
+    if (eye.projection == schema::Projection::Perspective) frame.half_height = std::tan(0.5f * eye.vertical_fov);
+  }
+  return loop::add_finish(b, light, source, fixed, f, frame,
                           d.effects.empty() ? nullptr : effects);
 }
 
@@ -96,7 +104,7 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
   const auto asks = scene->row_asks();
   return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
-          asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish()};
+          asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world(), scene->may_finish(), scene->has_finish(), scene->may_layer()};
 }
 
 Brought join(std::span<const Brought> all) {
@@ -113,7 +121,7 @@ Brought join(std::span<const Brought> all) {
     if (b.rows) tables.push_back(b.rows);
   }
   return {exprnodes::Package::join(formulas), package::Package::join(shaders), tables.empty() ? nullptr : rows::Package::join(tables), world, std::ranges::any_of(all, &Brought::finish), std::ranges::any_of(all, &Brought::glows),
-          std::ranges::any_of(all, &Brought::measured), std::move(blobs)};
+          std::ranges::any_of(all, &Brought::layers), std::ranges::any_of(all, &Brought::measured), std::move(blobs)};
 }
 
 // What it was given, and what it was not: all but where its blobs lie follows from the scene.
@@ -636,7 +644,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, in_way, opacity);
         return shadows::add_shares(b, *description, surfaces, in_way, step, whole, opacity);
       };
-    if (!casters.empty() && registry_->kind(shadows::kLampChanges))
+    if (!casters.empty() && registry_->kind(shadows::kLampChanges) && !view3d::many_lamps(*description->scene3))
       roots.changes = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, std::span<const graph::Input> shares) {
         std::vector<graph::NodeRef> of;
         for (const graph::Input& i : shares) of.push_back(i.node);
@@ -659,7 +667,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.placed = [&](graph::GraphBuilder& b, std::uint32_t step, bool whole) {
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
-      if (!roots.shares) return out;
+      const auto& s = *description->scene3;
+      if (!roots.shares || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;
@@ -670,7 +679,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return std::uint32_t(at - each.begin());
       };
       out.opaque = out.sheer = 0;
-      for (std::size_t k = 0; k < scenes.size(); ++k) out.opaque |= named(scenes[k].opaque) << 4 * k, out.sheer |= named(scenes[k].translucent) << 4 * k;
+      // What casts lies by the lamps that a node of the pixels' shares takes, which are more where it takes many.
+      const auto sets = view3d::share_nodes(s, view3d::many_lamps(s) ? 64 : view3d::kNodeLamps), nodes = view3d::share_nodes(s);
+      for (std::size_t k = 0; k < nodes.size(); ++k) {
+        const auto& of = scenes.at(std::size_t(std::ranges::find_if(sets, [&](const auto& set) { return std::ranges::contains(set, nodes[k][0]); }) - sets.begin()));
+        out.opaque |= named(of.opaque) << 4 * k, out.sheer |= named(of.translucent) << 4 * k;
+      }
       return out;
     };
   if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
@@ -741,10 +755,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   graph::FinishBy finish;
   if (roots.measured)
     finish = [](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen) { return view3d::add_meter(b, light, seen); };
-  else if (description->finish || description->above_white)
-    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
+  // 3D light goes past white by itself where the screen does, and a finish that comes in later would begin its bend with a jump.
+  else if (const bool past = description->above_white || (brought.finish && *output == ir::OutputTransform::Pq && has_3d(*description)); description->finish || past)
+    finish = [&, past](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
                  const std::optional<graph::Seen>& seen) {
-      return finished(b, *description, *output, bits, light, effects, seen);
+      return finished(b, *description, *output, bits, light, effects, seen, past);
     };
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
   const auto& shaders = brought.shaders;
@@ -792,7 +807,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   if (wide) {
     try {
-      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0));
+      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true, description->finish && (description->finish->bloom > 0 || description->finish->halation > 0 || description->finish->glare > 0));
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
     } catch (const std::exception& e) {
       return failed(e);

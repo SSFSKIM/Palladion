@@ -10,6 +10,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/ir/verifier.h"
+#include "palladion/ir/snapshot.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
@@ -275,10 +276,25 @@ class Reader {
     Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
-    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
-      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v)});
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
+    return r;
+  }
+
+  std::optional<ir::SentAround> sent(const S::SentAround& s) {
+    ir::SentAround r;
+    if (s.places())
+      for (const S::Vec3f* p : *s.places()) r.places.push_back(vec(*p));
+    if (!s.reaches() || s.reaches()->size() != r.places.size()) return fail("tier1.sent.reaches: not one for each place"), std::nullopt;
+    r.reaches.assign(s.reaches()->begin(), s.reaches()->end()), r.near = s.near(), r.light.values.clear();
+    const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
+    if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
+    for (std::size_t from = 0; from < n; from += each) {
+      ir::SentValue v;
+      for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
+      r.light.values.push_back(v);
+    }
+    if (!within(r.light, s.steps(), "tier1.sent")) return std::nullopt;
     return r;
   }
 
@@ -479,6 +495,11 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     if (!fill) return nullptr;
     out.fill(std::move(*fill));
   }
+  if (const S::SentAround* s = tier1->sent()) {
+    auto sent = in.sent(*s);
+    if (!sent) return nullptr;
+    out.sent(std::move(*sent));
+  }
   if (const auto* draws = tier1->draws())
     for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
       auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
@@ -525,7 +546,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
     }
   if (const S::FinishSection* x = snapshot.finish()) {
     Finish f;
-    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation();
+    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation(), f.glare = x->glare(), f.vignette = x->vignette();
     f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
     if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
     if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
@@ -600,10 +621,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
       for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
-      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
-        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
+    if (!t->sent.places.empty()) s.tier1->sent = ir::sent_table(t->sent);
     t->each_draw([&](std::uint32_t number, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
@@ -630,6 +650,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       if (r.vertex_colors || (r.color_by && r.color_by->value > S::SurfaceValue::Z)) throw std::invalid_argument("a snapshot holds no colour by a formula or by vertices");
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");
+      if (r.layers || r.material.specular != 1) throw std::invalid_argument("a snapshot holds no gloss of a surface but by its metalness and roughness");
       if (!r.cut_by.empty()) throw std::invalid_argument("a snapshot holds no solid that is cut");
       for (const Pose& p : r.model) draw->model.push_back(mat4f(seen_from(p, t->origin)));
       draw->material = std::make_unique<S::MaterialT>();
@@ -709,7 +730,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     const Finish f = d.finish ? *d.finish : Finish{};
     s.finish = std::make_unique<S::FinishSectionT>();
     S::FinishSectionT& x = *s.finish;
-    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
+    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation, x.glare = f.glare, x.vignette = f.vignette;
     x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
     x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
     x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;

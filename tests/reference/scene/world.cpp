@@ -14,42 +14,37 @@ namespace {
 Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
 }  // namespace
 
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean) {
-  Vec falls, way;
-  double weights = 0;
-  // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
-  // the surfaces, and from twice as far as they reach what a thing at their middle gets.
-  const auto lands = [&](const Lamp& l) {
-    const Vec to = scene.middle - l.middle;
-    const double d = length(to), all = 1 / scene.area;
-    if (d <= scene.reach) return all;
-    const double cos = dot(l.way, to) / d, far = std::min(all, (l.two_sided ? std::fabs(cos) / 2 : std::max(cos, 0.0)) / (4 * kPi * d * d));
-    return d >= 2 * scene.reach ? far : all + (far - all) * (d / scene.reach - 1);
-  };
-  for (const Lamp& l : lamps) {
-    const double falls_here = l.kind == Lamp::Kind::Sun ? l.lux / 4 : scene.area > 0 ? l.lumens * lands(l) : 0;
-    if (!(falls_here > 0)) continue;
-    const double w = luminance(l.color) * falls_here;
-    falls += l.color * falls_here;
-    weights += w;
-    if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
-    else if (!l.two_sided) way += l.way * w;
+std::array<std::array<double, 5>, 3> Fill::at(const Vec& at) const {
+  double all = 0;
+  std::array<std::array<double, 5>, 3> sum{};
+  const auto far = [&](const Place& p) { return dot(at - p.at, at - p.at) / (20.25 * p.reach * p.reach); };
+  const bool reached = std::any_of(places.begin(), places.end(), [&](const Place& p) { return far(p) < 1; });
+  for (const Place& p : places) {
+    const double w = (reached ? std::pow(std::max(1 - far(p), 0.0), 3) : std::pow(1 + far(p), -4)) / (p.reach * p.reach);
+    all += w;
+    for (std::size_t c = 0; c < 3; ++c)
+      for (std::size_t x = 0; x < 5; ++x) sum[c][x] += w * p.light[c][x];
   }
-  const Vec sent = falls * scene.sends;
-  const double own = luminance(sent);
-  const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
-  return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
+  for (auto& c : sum)
+    for (double& x : c) x /= all;
+  return sum;
 }
 
-void send_on(Sky& sky, Fill& fill, double share) {
-  const Vec sent = ((sky.overhead + sky.horizon) * 0.5 + sky.ground) * (0.5 * share);
-  for (Vec* part : {&sky.overhead, &sky.horizon, &sky.ground}) {
-    const Vec less = *part - sent;
-    *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
+Vec Fill::matte(const Vec& at, const Vec& toward, double open, const Vec& color) const {
+  const auto f = this->at(at);
+  const std::array<double, 3> of{color.x, color.y, color.z};
+  std::array<double, 3> out{};
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double lifts = 1 / (1 - 0.9 * std::clamp(of[c], 0.0, 1.0) * (1 - open));
+    out[c] = std::min(open / 0.1, 1.0) * std::max(f[c][0] + lifts * (f[c][1] * toward.x + f[c][2] * toward.y + f[c][3] * toward.z) - (1 - open * lifts) * f[c][4], 0.1 * f[c][0] * open * lifts);
   }
-  const double own = luminance(fill.radiance);
-  fill.radiance += sent;
-  if (const double all = luminance(fill.radiance); all > 0) fill.lean = fill.lean * (own / all);
+  return {out[0], out[1], out[2]};
+}
+
+Vec Fill::mirrored(const Vec& at, const Vec& way) const {
+  const auto f = this->at(at);
+  const auto one = [&](std::size_t c) { return std::max(f[c][0] + f[c][1] * way.x + f[c][2] * way.y + f[c][3] * way.z, 0.3 * f[c][0]); };
+  return {one(0), one(1), one(2)};
 }
 
 namespace {
@@ -263,7 +258,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   if (!world_.cards.empty()) paper_ = made.at(1);
   const Sky& s = world_.sky;
   skylit_ = largest(s.overhead) > 0 || largest(s.horizon) > 0 || largest(s.ground) > 0;
-  filled_ = largest(world_.fill.radiance) > 0;
+  filled_ = largest(world_.fill.radiance) > 0 || !world_.fill.places.empty();
   glow_.resize(world_.bodies.size());
   if (!world_.all_light && !world_.steps) return;
   double upto = 0;
@@ -492,6 +487,7 @@ struct Stage::Spot {
   std::uint32_t body = ~0u;  // or it is of a card
   std::array<double, 2> place{};  // a formula's parameters
   Vec color, emission;
+  double metalness = 0;
   Eye eye;  // that sees it
 
   Vec mirrored(const Vec& l) const {  // F D V n·l times B
@@ -874,7 +870,23 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
-  const Vec fill = world_.fill.radiance * std::max(0.0, 1 + dot(s.frame.z, world_.fill.lean));
+  const Vec fill = world_.fill.radiance;
+  Vec there;  // what surfaces send on, to a mirror here
+  if (!all && !world_.fill.places.empty()) {
+    there = world_.fill.mirrored(s.at, s.frame.out({-s.v.x, -s.v.y, s.v.z}));
+    // To the matte part by how open the place is and which way, which bend the light: so of a few ways of its own together.
+    constexpr std::uint32_t kAsked = 16;
+    const std::uint32_t pair = k++;
+    double open = 0;
+    Vec toward = s.frame.z;
+    for (std::uint32_t j = 0; largest(s.matte) > 0 && j < kAsked; ++j) {
+      const Pair p = point.pair(pair, j, kAsked);
+      const Vec l{std::sqrt(p.a) * std::cos(2 * kPi * p.b), std::sqrt(p.a) * std::sin(2 * kPi * p.b), std::sqrt(1 - p.a)};
+      const double gives = around(s, s.way(l)).fill;
+      open += gives / kAsked, toward += s.frame.out(l) * (1.5 * (gives - 1) / kAsked);
+    }
+    if (largest(s.matte) > 0) out += s.matte * world_.fill.matte(s.at, toward, open, s.color * (1 - s.metalness)) * s.shaded;
+  }
   // Pairs that nothing else at the point uses.
   const auto own = [](std::uint32_t pair) { return pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u; };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
@@ -889,15 +901,15 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
       out += takes * sent * s.shaded;
     }
   }
-  const auto arrives = [&](const Vec& l, double density, std::uint32_t pair, std::uint32_t j, std::uint32_t of) {
+  const auto arrives = [&](const Vec& l, double density, std::uint32_t pair, std::uint32_t j, std::uint32_t of, const Vec& more) {
     if (all) return gathered(s, l, density, point.part(j, of), own(pair)) * s.shaded;
     const Around a = around(s, s.way(l));
-    return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
+    return (world_.sky.from(s.frame.out(l)) * a.sky + (fill + more) * a.fill) * s.shaded;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const auto arrives_mirrored = [&](const Vec& l, double density, std::uint32_t pair, std::uint32_t j) {
     const std::uint32_t of = pair == mirrored_pair ? mirrored : search.ways;
-    if (!others || all) return arrives(l, density, pair, j, of);
+    if (!others || all) return arrives(l, density, pair, j, of, there);
     Vec met;
     const double through = neighbours(s, l, density, point.part(j, of), own(pair), steps - 1, met);
     return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
@@ -913,9 +925,12 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
       const Vec even{r * std::cos(turn), r * std::sin(turn), std::sqrt(1 - p.a)};
       const Vec sent = odd ? s.mirrored(even) * (kPi / even.z * share(even.z / kPi, s.lobe().density(s.from, even))) : Vec{};
       Vec light;
-      if (!others || all) light = (s.matte + sent) * arrives(even, even.z / kPi, even_pair, j, search.ways);
+      if (!others || all) {
+        light = s.matte * arrives(even, even.z / kPi, even_pair, j, search.ways, {});
+        if (largest(sent) > 0) light += sent * arrives(even, even.z / kPi, even_pair, j, search.ways, there);
+      }
       else {
-        if (open_air) light = s.matte * arrives(even, even.z / kPi, even_pair, j, search.ways);
+        if (open_air) light = s.matte * arrives(even, even.z / kPi, even_pair, j, search.ways, {});
         if (largest(sent) > 0) light += sent * arrives_mirrored(even, even.z / kPi, even_pair, j);
       }
       found += light / density;
@@ -1078,7 +1093,7 @@ Stage::Spot Stage::spot(const Card& card, const Vec& at, const Vec& color, const
 void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const {
   s.frame = Frame(n);
   s.v = s.frame.in(v);
-  s.nv = std::max(s.v.z, kLeastFacing);
+  s.nv = std::max(s.v.z, kLeastFacing), s.metalness = metalness;
   const double flat = std::sqrt(s.v.x * s.v.x + s.v.y * s.v.y);
   s.from = s.v.z >= kLeastFacing ? s.v : unit(flat > 0 ? Vec{s.v.x / flat, s.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
   const Vec one{1, 1, 1};

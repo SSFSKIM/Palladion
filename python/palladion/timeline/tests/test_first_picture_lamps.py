@@ -7,12 +7,12 @@ import pytest
 import palladion as P
 from palladion.core import Camera, Light
 from palladion.core.lighting import KEY
-from palladion.core.tests.test_default_lights import wired
+from palladion.core.tests.test_default_lights import COUNT, wired
 from palladion.ir import schema_fb as fb
 from palladion.timeline import Animation
 
 
-@pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", 4)])
+@pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", COUNT)])
 def test_a_script_s_first_picture_is_lit_as_its_film_is(late, lamps, needs_solver):
     def scene():
         s = P.Scene()

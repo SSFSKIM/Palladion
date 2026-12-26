@@ -1,7 +1,7 @@
 # The residency interface exports the loop headers without the engine.
 pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cpp src/sums.cpp
   PUBLIC_DEPS pld_loop_residency pld_scene pld_render_context pld_motion_composite pld_exprnodes pld_render_package pld_rows pld_shapes
-  DEPS pld_cuts pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter)
+  DEPS pld_cuts pld_world2d pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d_raster_outputs pld_view3d pld_render_materials pld_render_rays pld_render_shadows pld_render_sky pld_render_traced pld_loop_outputs pld_loop_fused_outputs pld_loop_mix pld_loop_finish pld_view3d_glow pld_view3d_meter pld_view3d_layers)
 
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
