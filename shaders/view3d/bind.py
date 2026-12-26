@@ -461,9 +461,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
             for images in ("", "_images"):
                 first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
                 if first:
-                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+                    emit("mirror" + materials + glass + images, first + '#include "mirror.slang"\n')
                 if images:  # and with coats
-                    emit("mirror" + materials + glass + "_layers", "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
+                    emit("mirror" + materials + glass + "_layers", "#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
     # All the light of a view (traced.slang), the same two ways.
     for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
