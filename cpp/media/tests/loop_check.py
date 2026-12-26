@@ -95,7 +95,9 @@ s.timeline = P.Parallel(solid, P.Sequential(P.Wait(0.5), P.FadeIn(title, run_tim
 # scene has, and light from all round, which is darker where things stand in its way (frame_keys.h, lamp_that_casts).
 SUNLIT = SOLID.replace("(slab, camera, sun, sky)", "(slab, camera, sun)") + "s.camera.finish = None\n" + BOTH
 # Still but for frame 270, and it reads the clock at every frame. The two waits meet at frame 180: a cut inside the first row.
+# Without a finish, whose grain is another at every frame.
 CLOCK = '''
+s.camera.finish = None
 s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="stepping"))
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
@@ -561,13 +563,13 @@ def main() -> int:
             its_own.append(its)
             result, listing, said = b.master(packages["sunlit"], video, "--sink", "readback", "--no-cache", env=its)
             theirs = pixels(scratch / "sunlit-present.mkv")
-            hold(result["encode"]["renderer"] == "present" and "budget" in result["encode"]["loop_refused"] and
+            hold(result["encode"]["renderer"] == "present" and "could ever hold" in result["encode"]["loop_refused"] and
                  "FRAME_LOOP_REFUSED" in said and refusals() == 2 and np.array_equal(pixels(video), theirs) and
                  len({c["render_epoch"] for c in listing["chunks"]}) == 1,
                  f"frames that never fit: all the present renderer's, and why: {result['encode']['loop_refused'][:160]}")
             p = run("master", packages["sunlit"], "--size", a.size, "--sink", "readback", "--no-cache", "--out", scratch / "no.mkv",
                     env={**its, "PALLADION_FRAME_PATH": "loop"})
-            hold(p.returncode == 1 and "budget" in p.stderr and not (scratch / "no.mkv").exists(),
+            hold(p.returncode == 1 and "could ever hold" in p.stderr and not (scratch / "no.mkv").exists(),
                  "asked for the loop by name: the same frames are refused")
             if encoder:
                 video, seen = scratch / "depth.mp4", {}
@@ -584,7 +586,7 @@ def main() -> int:
                      not any(c[2] or c[3] for c in chosen),
                      f"a finished preset has 10 bits by default, and none that is a quick look or asks for 8: {chosen}")
                 small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "1"})
-                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "budget" in small_loop[3],
+                hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "could ever hold" in small_loop[3],
                      f"a scene that the loop refuses is the present renderer's, in a stream of {depth} bits")
                 for mb in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512):  # 8 bits take half of what 10 do
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
