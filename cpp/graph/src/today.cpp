@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <functional>
 #include <span>
 
@@ -204,7 +205,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
-  const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  const bool really = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  const bool painted = really || std::getenv("PLD_FUSED");  // trial
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
     std::vector<Input> textures;
@@ -214,10 +216,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (painted) {
       of.push_back(shares), of.push_back(around), of.resize(7);
       auto& changes = of.emplace_back();
-      if (whole && roots.changes && !shares.empty())
+      if (really && whole && roots.changes && !shares.empty())
         for (const NodeRef n : roots.changes(b, seen, what[2].u, shares)) changes.push_back(Input::of(n));
       TodayRoots::Placed placed;
-      if (roots.placed) placed = roots.placed(b, what[2].u, whole);
+      if (really && roots.placed) placed = roots.placed(b, what[2].u, whole);
       if (wide) what.push_back(Value::u32(light));
       say(what, placed), of.push_back(std::move(placed.casts));
     }

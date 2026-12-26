@@ -20,13 +20,15 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
+    internal Surface on;
+    internal int2 p;
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces.
 public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uint* draws, MaterialRun run, uint i, uint reads,
                              uint4* rest, DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, DescriptorHandle<Texture2D<uint>> more) {
     FoundPoint o;
-    Surface on;
+    Surface on = {};
     int2 p;
     if (view->through != 0u) {
         uint* e = points + (run.first + kThroughWords * i);
@@ -46,6 +48,7 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
         on = surfaceAt(all, p, place >> 30);
         o.target = place >> 30 == 0u ? materialTarget(p) : kOfRest | on.index;
     }
+    o.on = on, o.p = p;
     Shaded* v = (Shaded*)shaded;
     const Chunk chunk = chunkOf(v, on.triangle);
     const uint look = draws[chunk.draw] - 1u;
@@ -57,3 +60,6 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads), reads, view->none);
     return o;
 }
+#ifdef PLD_FUSED
+#include "fused.slang"
+#endif

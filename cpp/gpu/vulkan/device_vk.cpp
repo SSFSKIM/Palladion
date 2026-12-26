@@ -1349,13 +1349,17 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (exportFacts_.surfaces) dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     if (F.rays.enabled) dext.insert(dext.end(), std::begin(rayExts), std::end(rayExts));
+    // Trial: PLD_KERNELS=1 prints what the driver says of each compute pipeline.
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR told{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    told.pipelineExecutableInfo = VK_TRUE, told.pNext = &want.f2;
+    if (std::getenv("PLD_KERNELS")) dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.pNext = &want.f2;
+    dci.pNext = std::getenv("PLD_KERNELS") ? static_cast<void*>(&told) : static_cast<void*>(&want.f2);
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(dext.size());
@@ -2166,6 +2170,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.module = sm;
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
+    if (std::getenv("PLD_KERNELS")) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
@@ -2176,6 +2181,26 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         return nullptr;
     }
     countLookup(fb);
+    if (std::getenv("PLD_KERNELS")) {
+        const auto props = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+        const auto stats = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+        VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+        pi.pipeline = p;
+        uint32_t n = 0;
+        props(dev, &pi, &n, nullptr);
+        std::ostringstream o;
+        o << "[kernel] " << d.label;
+        for (uint32_t e = 0; e < n; ++e) {
+            VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+            ei.pipeline = p, ei.executableIndex = e;
+            uint32_t k = 0;
+            stats(dev, &ei, &k, nullptr);
+            std::vector<VkPipelineExecutableStatisticKHR> all(k, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+            stats(dev, &ei, &k, all.data());
+            for (const auto& q : all) o << " | " << q.name << " " << (q.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ? q.value.f64 : double(q.value.u64));
+        }
+        std::fprintf(stderr, "%s\n", o.str().c_str());
+    }
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 

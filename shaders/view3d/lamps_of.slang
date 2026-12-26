@@ -159,7 +159,12 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
     const uint2 mine = lampsFor(lit, thing);
+#ifdef PLD_FUSED
+    for (uint k = 0; k < 8u; ++k) {
+        if (k >= lit->lamps) break;
+#else
     for (uint k = 0; k < lit->lamps; ++k) {
+#endif
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);

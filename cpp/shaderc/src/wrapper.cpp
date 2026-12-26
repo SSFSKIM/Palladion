@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 #include "palladion/shaderc/kernels.h"
@@ -220,7 +221,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    " + k.type_name + ".Params p;\n" + fill +
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    const MaterialPoint at = " + (painted ? "readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look);\n" + painted_answers(k) :
-                                                      "completed(pldFound.at, pldPush.view[0], look);\n    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") +
+                                                      "completed(pldFound.at, pldPush.view[0], look);\n    uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n" +
+                                                      (std::getenv("PLD_FUSED") ? "    record = fusedLight(pldPush.shaded, pldPush.view, pldFound, record);\n" : "")) +
          "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
          "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"
          "}\n";

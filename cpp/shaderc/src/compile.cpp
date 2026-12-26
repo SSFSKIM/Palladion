@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -908,6 +909,10 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   d.searchPathCount = 1;
   d.fileSystem = files_.get();
   d.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
+  // Trial: PLD_FUSED=1, or =around, or =suns.
+  const char* fused = std::getenv("PLD_FUSED");
+  const slang::PreprocessorMacroDesc macros[] = {{"PLD_FUSED", "1"}, {fused && std::string_view(fused) == "around" ? "VIEW_AROUND" : "VIEW_SUNS", "1"}};
+  if (fused) d.preprocessorMacros = macros, d.preprocessorMacroCount = std::string_view(fused) == "1" ? 1 : 2;
   d.compilerOptionEntries = options.data();
   d.compilerOptionEntryCount = std::uint32_t(options.size());
   if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");

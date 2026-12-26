@@ -11,20 +11,21 @@ cut = rest.index("--")
 modules, sources = [Path(p) for p in rest[:cut]], [Path(p) for p in rest[cut + 1:]]
 
 
-def whole(p: Path, had: set[Path] | None = None) -> str:
+def whole(p: Path, had: set[str] | None = None) -> str:
     text = p.read_text()
     if p.suffix != ".slang":
         return text
-    had = set() if had is None else had
-    dirs = [p.parent] + [d / "common" for d in p.resolve().parents if (d / "common/palladion").is_dir()]
+    had = {p.name} if had is None else had
+    source = Path(__file__).resolve().parents[2] / "shaders"  # trial: what lights a surface
+    dirs = [p.parent] + [d / "common" for d in p.resolve().parents if (d / "common/palladion").is_dir()] + [source / "view3d", source]
 
     def included(m: re.Match) -> str:
         found = next((d / m[1] for d in dirs if (d / m[1]).exists()), None)
         if found is None:
             return m[0]
-        if found.resolve() in had:
+        if found.name in had:
             return ""
-        had.add(found.resolve())
+        had.add(found.name)
         return whole(found, had).replace("#pragma once\n", "")
 
     return re.sub(r'^#include "([^"]+)"[^\n]*\n', included, text, flags=re.M)

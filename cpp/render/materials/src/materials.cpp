@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -489,6 +490,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   for (const UseTemplate& use : find.uses)
     if (use.access == Read && use.slot != SlotRef::output(graph::Port::Main, view3d::ThroughEntries)) shade.uses.push_back(use);
   for (std::size_t e = 0; e < textures(n).size(); ++e) shade.uses.push_back({SlotRef::input(textures_port(n), std::int32_t(e)), Read, cs});
+  if (lit(n) && std::getenv("PLD_FUSED")) {  // trial
+    PassTemplate more;
+    lit_step::uses(more, n);
+    for (const auto& use : more.uses)
+      if (std::ranges::find(shade.uses, use.slot, &UseTemplate::slot) == shade.uses.end()) shade.uses.push_back(use);
+  }
   shade.cut = CutAxis{"slabs", 1, std::nullopt};
   shade.cost = Cost{Cost::Fs::fs(500'000), {}, {{"operations", package::operation_price(pc.device_class)}, {"reads", package::read_price()}}, kMostSlabs};
   f.passes = {std::move(addresses),
@@ -933,7 +940,7 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
   const bool rays = r.kind(shadows::kPlacedLight) != nullptr;  // and else nothing casts
   for (const char* kind : {view3d::kMaterials, view3d::kWideMaterials, view3d::kLitMaterials, view3d::kWideLitMaterials, view3d::kThroughMaterials, view3d::kWideThroughMaterials}) {
     const bool listed = lit_step::makes_through(kind), lit = listed || kind == view3d::kLitMaterials || kind == view3d::kWideLitMaterials;
-    if (lit && !listed && std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == S::ShaderPoint::PaintedSurface; })) continue;
+    if (lit && !listed && !std::getenv("PLD_FUSED") && std::ranges::none_of(package->shaders(), [](const auto& s) { return s.point == S::ShaderPoint::PaintedSurface; })) continue;
     Impl im{package, std::vector<std::int64_t>(package->shaders().size(), -1), std::vector<std::int64_t>(package->shaders().size(), -1), 0, cls};
     Implementation i;
     i.kind = kind;
