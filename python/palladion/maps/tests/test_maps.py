@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.maps import atlas, looking
+from palladion.maps import areas, atlas, charts, looking
 from palladion.maps import projection as pr
 from palladion.maps.marks import Way
 from palladion.mobject import RecordedBoxes, using_measure_provider
@@ -42,19 +42,19 @@ def test_a_place_is_a_name_or_a_latitude_and_a_longitude() -> None:
         P.Place("Seoul", lat=1, lon=2)
 
 
-@pytest.mark.parametrize("name", pr.FLAT_MAPS)
+@pytest.mark.parametrize("name", charts.SHEETS)
 def test_a_flat_projection_is_upright_and_even(name) -> None:
-    f = pr.FLAT_MAPS[name]
+    f = charts.MAPS[name]
     lat = np.linspace(-1.3, 1.3, 27)
     a, b = f(np.full_like(lat, 1.0), lat)
     assert (np.diff(b) > 0).all() and (a > 0).all()
     assert np.allclose(f(-np.full_like(lat, 1.0), lat)[0], -a) and np.allclose(f(np.full_like(lat, 1.0), -lat)[1], -b)
-    assert pr.back(name, *map(float, f(1.0, .5))) == pytest.approx((1.0, .5), abs=1e-9)
+    assert f.back(*f(1.0, .5)) == pytest.approx((1.0, .5), abs=1e-9)
 
 
 def test_equal_area_maps_keep_areas() -> None:
-    for name in ("equal earth", "mollweide"):
-        f, h = pr.FLAT_MAPS[name], 1e-4
+    for name in ("equal earth", "mollweide", "gall peters", "sinusoidal"):
+        f, h = charts.MAPS[name], 1e-4
         for lat in (0.0, .5, 1.0, 1.3):
             x, y = (np.subtract(f(1 + h, lat), f(1 - h, lat)), np.subtract(f(1.0, lat + h), f(1.0, lat - h)))
             area = abs(x[0] * y[1] - x[1] * y[0]) / (4 * h * h) / math.cos(lat)
@@ -98,7 +98,7 @@ def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
     crimea = np.radians([[34.1, 45.0]])
     for by, owner in (("control", "RUS"), ("Ukraine", "UKR"), (None, "UKR")):
         world = P.WorldMap(borders_by=by)
-        inside = [c for c in ("RUS", "UKR") if atlas._inside(np.degrees(crimea) / atlas.UNIT, [world.atlas.rings(c)])[0]]
+        inside = [c for c in ("RUS", "UKR") if areas.inside(np.degrees(crimea), [world.atlas.rings(c)])[0]]
         assert inside == [owner], by
         dashes = np.degrees(world.atlas.lines("disputed").at)
         assert ((abs(dashes[:, 0] - 33.8) < .8) & (abs(dashes[:, 1] - 46.1) < .3)).any(), by  # across the neck of the Crimea
@@ -107,7 +107,7 @@ def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
 def test_a_route_is_the_shortest_way() -> None:
     way = Way([P.Place("Seoul").radians, P.Place("Los Angeles").radians], 0)
     lon, lat, _ = way.at(np.linspace(0, 1, 101))
-    n = atlas.ball(np.stack([lon, lat], axis=1))
+    n = areas.ball(np.stack([lon, lat], axis=1))
     steps = np.arccos((n[1:] * n[:-1]).sum(1))
     assert np.allclose(steps, steps[0], rtol=1e-6)
     assert steps.sum() * 6371 == pytest.approx(9600, abs=60)
@@ -115,7 +115,7 @@ def test_a_route_is_the_shortest_way() -> None:
     assert np.abs(np.diff(lon)).max() < .1  # and over 180 degrees without a jump
     many = Way([P.Place(n).radians for n in ("Shanghai", "Singapore", "Mumbai", "Suez", "Athens", "Rotterdam", "Oslo")], 0)
     lon, lat, _ = many.at(np.linspace(0, 1, 400))
-    n = atlas.ball(np.stack([lon, lat], axis=1))
+    n = areas.ball(np.stack([lon, lat], axis=1))
     assert np.arccos((n[1:] * n[:-1]).sum(1)).max() < .01
     assert np.degrees((lon[-1], lat[-1])) == pytest.approx((P.Place("Oslo").lon, P.Place("Oslo").lat))
     with pytest.raises(ValueError, match="opposite"):

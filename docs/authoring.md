@@ -507,7 +507,25 @@ scene.play(earth.animate.set(look_at="Egypt", zoom=1), run_time=3)
 P.run(scene)
 ```
 
-- **The view is animated as a whole:** `earth.animate.set(look_at=, zoom=, tilt=, roll=, turn=, projection=)`. `look_at` is a country, a group ("Asia", "European Union"), a town, a `P.Place(lat=…, lon=…)` or a list of them, and `zoom=1` fills the room with it. Finer borders come by themselves as it gets nearer. `P.WorldMap("equal earth", within=page.area("map"))` is flat from the start; the projections are "globe", "equal earth", "natural earth", "winkel tripel", "mollweide", "mercator" and "equirectangular". `region=("Korea", "Japan")` draws only these lands.
+- **The view is animated as a whole:** `earth.animate.set(look_at=, zoom=, tilt=, roll=, turn=, projection=)`. `look_at` is a country, a group ("Asia", "European Union"), a town, a `P.Place(lat=…, lon=…)` or a list of them, and `zoom=1` fills the room with it. Finer borders come by themselves as it gets nearer. `P.WorldMap("equal earth", within=page.area("map"))` is flat from the start. `region=("Korea", "Japan")` draws only these lands.
+- **Projections:** "globe"; whole maps, "equal earth", "natural earth", "robinson", "winkel tripel", "mollweide", "mercator", "miller", "gall peters", "sinusoidal", "equirectangular"; and maps about a point, "azimuthal equidistant" (every place at its true distance from the middle), "azimuthal equal area", "stereographic" and "gnomonic". `middle="Seoul"` is that point, the north pole if left out; of a whole map `middle` is the longitude in its middle, `middle=150` for the Pacific. `middle` changes the map's shape, `look_at` only what stands in the frame.
+- **A projection of your own** is a formula, and the globe opens into it as into any:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+earth = P.Globe(look_at="Seoul")
+scene.add(earth)
+nearby = P.Projection(distance=lambda c: X.log(1 + 4 * c))                      # about a point: how far out a place `c` radians away is drawn
+scene.play(earth.animate.set(projection=nearby, middle="Seoul"), run_time=3)
+cone = P.Projection(lambda lon, lat: ((1.9 - lat) * X.sin(.6 * lon), 1.3 - (1.9 - lat) * X.cos(.6 * lon)), latitudes=(-40, 85))   # x, y of a place
+scene.play(earth.animate.set(projection=cone, middle=127, look_at="Asia", zoom=.8), run_time=4)
+P.run(scene)
+```
+
+  The formula of a whole map takes radians, the longitude counted from its middle, and gives radii of the Earth. Write it with `X.sin`, `X.sqrt` and their like. `latitudes=(-80, 80)`, in degrees, is as far as a whole map goes, `reach=70 * P.DEGREES` as far as one about a point does. A formula that folds the map over or runs off is refused, with the place where it does. A map of yours keeps its own shapes however near the view comes, as Mercator's and those about a point do; the other whole maps show a country in its true shape once it fills the frame.
 - **A route followed:** `scene.play(P.Create(way), earth.animate.set(along=way), run_time=8)` keeps the end of the line in the middle while it is drawn, as near as the view was (`zoom=.6` first: a wider look round a town). `look_at=way` is all of it.
 - **A country is a drawing**, `earth["Korea"]` or `earth["대한민국"]`: `set_fill`, `set_stroke`, `shadow=`, `glow=`, `animate`. `earth.others("Korea")` are all but it. `earth["Korea"].copy()` is a still drawing of it, off the map: `scene.add` it, then move, scale or `Transform` it into something else. `earth["Greenland"].true_size()` is such a copy with the shape it has from above and the size it would have at the map's equator, to lay beside another land. Other parts: `earth.sea`, `.coast`, `.borders`, `.rivers`, `.graticule`, `.relief`: each is there once it is asked for.
 - **Colour the lands by a number:** `world.animate.set(color_by={"Korea": 12.1, "Japan": 8.5}, palette="viridis", color_range=(0, 20))`.
@@ -529,7 +547,23 @@ scene.play(heat.animate.set(time=10), run_time=4)                               
 P.run(scene)
 ```
 
-  y is the latitude of the first and the last row and x the longitude of the columns, in degrees; under `wrap="x"` its second number is where the columns begin again. [The same paint](#numbers-on-a-grid-in-colours) goes on any shape. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
+  y is the latitude of the first and the last row and x the longitude of the columns, in degrees; under `wrap="x"` its second number is where the columns begin again. [The same paint](#numbers-on-a-grid-in-colours) goes on any shape. The coast is drawn with it (`earth.coast.set_stroke`). `earth.lay(another)` lays one more over it; what is laid is there from that line on, so lay it just before the play that brings it, `scene.play(P.FadeIn(earth.lay(another)))`.
+- **Lands of your own**, provinces, districts, the states of another century or invented ones, are `P.Lands`: a file of GeoJSON or TopoJSON, or outlines by name, in degrees with the longitude first:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+states = P.Lands({"North": [(97, 38), (107, 41), (118, 39), (112, 31), (101, 32)], "South": [(101, 32), (112, 31), (118, 27), (109, 22), (100, 25)]})
+world = P.WorldMap("equal earth", look_at="China")
+scene.add(world)
+parts = world.lay(states)                                                      # over the countries; each is a drawing, without a colour until it has one
+scene.play(P.FadeIn(parts), parts["North"].animate.set_fill("#c26e5a"), P.FadeIn(world.label(parts["North"])))
+scene.play(parts.animate.set(color_by={"North": 3, "South": 8}, palette="viridis"))
+P.run(scene)
+```
+
+  `P.Lands("districts.geojson", name="province")` names them by a property of the file, and areas of one name are one land. `only=lambda p: p["from"] <= 1392 <= p["to"]` chooses among them, and `fit_coast=True` brings the coarse outlines of a historical atlas out to our coast. `P.WorldMap(region=states)` is a map of these alone, `P.WorldMap(lands=states)` an Earth that has no others. Another year is laid as this one goes: `scene.play(P.FadeOut(parts), P.FadeIn(world.lay(later)))`.
 - **Disputed borders** are dashed, and a land belongs to whom most states recognise. `borders_by="France"` draws them as France does, `borders_by="control"` by who holds them.
 
 ## Numbers on a grid in colours
