@@ -142,7 +142,7 @@ class LightSteps {
   LightSteps(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> lights, bool all = false) : e_(e), sent_on_(e.sent && !all) {
     for (const std::uint32_t i : lights)
       if (never_shown(e, i)) continue;  // a light that a view leaves out: it is there for whoever reads it, and lights nothing
-      if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
+      else if (const auto kind = e.nodes[i].light; all && kind == Kind::Fill) continue;
       else if (ir::is_lamp(kind))
         lamps_.push_back({i, {}});
       else
