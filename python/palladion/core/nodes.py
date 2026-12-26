@@ -2528,7 +2528,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader, "smoke": fb.DensityKind.Gas}
 
 
 @dataclass(frozen=True)
@@ -2570,6 +2570,8 @@ class Density(Node):
     - "cloud": a ball of mist for each row of `table`, by the columns that CloudLook names, with the heads and the edges that
       `cloud`, a CloudLook, says. The scene's light falls on it. `detail` as of "shader", and `box` too: where all of it ever is, or
       None, and the engine finds that. Its `age` is how far its life has come: 0 nothing of it yet, 1 full grown, 2 gone.
+    - "smoke": what the engine works out of `smoke`, a bakes.Smoke, and of the Vents among its children. It lies in the scene and the node
+      where it comes out. `detail` as of "shader".
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2582,9 +2584,10 @@ class Density(Node):
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
+    sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, smoke=None, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -2597,8 +2600,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader")
-        self.cloud, self.table = cloud, table
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader", "smoke")
+        self.cloud, self.table, self.smoke = cloud, table, smoke
         self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:

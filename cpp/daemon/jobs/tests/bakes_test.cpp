@@ -22,6 +22,8 @@ namespace ir = palladion::ir;
 namespace sim = palladion::sim;
 using palladion::eval::test::constant;
 using palladion::eval::test::Flag;
+using palladion::eval::test::Package;
+using palladion::eval::test::Plume;
 using palladion::eval::test::messages;
 using P = S::PropertyId;
 
@@ -39,6 +41,7 @@ struct Built {
   std::optional<ir::Container> container;
   std::vector<j::BakeState> states;
   const S::Bake& bake(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.bake)->kind_as_Bake(); }
+  const S::GasOf& gas(const Plume& f) const { return *container->package()->composition()->nodes()->Get(f.smoke)->kind_as_Density()->gas(); }
   const S::SampledMesh& shape(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.cloth)->kind_as_Surface()->source_as_SampledMesh(); }
   sim::Digest blob(std::uint32_t i) const {
     sim::Digest out{};
@@ -52,18 +55,18 @@ Folder& starts() {
   return f;
 }
 const sim::Digest kStart = starts().put(1);
-Built build(Flag& f, const fs::path& store = starts().at) {
+Built build(Package& f, const fs::path& store = starts().at) {
   ir::Diagnostics d;
   Built out;
   j::BuildOptions o;
   o.blob_root = store, o.bakes = &out.states;
   auto built = j::build_package(f.wire(), d, o);
-  if (!built) throw std::runtime_error("the flag does not build: " + messages(d));
+  if (!built) throw std::runtime_error("it does not build: " + messages(d));
   out.file = std::move(built->file);
   out.container = ir::parse_container(out.file, ir::Verify::Full, d);
   return out;
 }
-std::string refused(Flag& f) {
+std::string refused(Package& f) {
   ir::Diagnostics d;
   j::BuildOptions o;
   o.blob_root = starts().at;
@@ -166,7 +169,8 @@ TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
 }
 
 // What it touches: a box, its corners given once for each side, or a sheet, which is open.
-std::uint32_t body(Flag& f, bool open, bool inside_out = false, double x = 0) {
+template <class F>
+std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0) {
   std::vector<double> at;
   std::vector<std::uint32_t> faces;
   for (int axis = 0; axis < (open ? 1 : 3); ++axis)
@@ -402,6 +406,108 @@ TEST(Bakes, TheBuildPutsInWhatTheStoreHasAndEveryBlobKeepsItsReaders) {
   Flag shorter(f.put(200), 64, 10);
   const Built less = build(shorter, f.at);
   EXPECT_EQ(less.bake(shorter).done(), 11u); EXPECT_EQ(less.bake(shorter).steps(), 10u);
+}
+
+TEST(Bakes, InALayerThatGoesSlowlyItMovesSlowly) {
+  const auto slowed = [](double by) {
+    return [by](Flag& f) {
+      auto e = std::make_unique<S::ExprRefT>();
+      e->outputs = {(f.b.time() * f.b.constant(by)).id};
+      f.pkg->composition->nodes[f.cloth]->own_time = std::move(e);
+    };
+  };
+  const auto plain = names(Flag(kStart)), half = names_with(slowed(.5));
+  EXPECT_EQ(half.size(), 22u);  // 6 steps to settle, and of its own time half as many as the scene has
+  EXPECT_EQ(shared(plain, half), half.size());  // it is worked out as ever, and played slowly
+  EXPECT_EQ(names_with(slowed(1)), plain);
+}
+
+// ---- Smoke ---------------------------------------------------------------------------------------------------------------
+
+std::vector<ir::Hash> smoke_with(const std::function<void(Plume&)>& change) {
+  Plume f(kStart);
+  change(f);
+  return names(build(f));
+}
+
+TEST(Smoke, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Plume good(kStart);
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Plume&)>, std::string>> cases = {
+      {[](Plume& f) { f.solver().cell = 0; }, "is of no smoke there is"},
+      {[](Plume& f) { f.solver().cools = 1.5; }, "is of no smoke there is"},
+      {[](Plume& f) { f.run().space = f.smoke; }, "smoke lies in the scene"},
+      {[](Plume& f) { f.run().reads.pop_back(); }, "comes out of nothing"},
+      {[](Plume& f) { f.out().node = f.wind; }, "as a vent"},
+      {[](Plume& f) { f.out().of = {f.smoke}; }, "which is no surface"},
+      {[](Plume& f) { f.mouth().size = std::make_unique<S::Vec3>(0, .1, 0); }, "has no size"},
+      {[](Plume& f) { f.run().gives = {f.vent}; }, "which is no Gas"},
+      {[](Plume& f) { f.gas().sample_step *= 2; }, "samples"},
+      {[](Plume& f) { f.gas().samples.clear(); }, "is a Gas of no moment"},
+      {[](Plume& f) { f.pkg->blobs[0]->role = "shape"; }, "another role than \"field\""},
+      {[](Plume& f) { f.set(f.wind, P::Heat, {3}); }, "is a Vent's"},
+      {[](Plume& f) { f.set(f.smoke, P::Scale, {2, 1, 1}); }, "is stretched, skewed or mirrored"},
+  };
+  for (const auto& [change, why] : cases) {
+    Plume f(kStart);
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Smoke, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
+  const auto plain = smoke_with([](Plume&) {});
+  ASSERT_EQ(plain.size(), 37u);
+  const auto same_until = [&](const std::function<void(Plume&)>& change) { return shared(plain, smoke_with(change)); };
+  EXPECT_EQ(same_until([](Plume& f) { f.turns(f.wind, P::Velocity, {2, 0, 0}, {0, 6, 0}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Plume& f) { f.turns(f.vent, P::Strength, {1}, {0}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Plume& f) { f.turns(f.vent, P::Heat, {70}, {0}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Plume& f) { f.turns(f.vent, P::Outward, {0}, {1}, 15, 20); }), 6u + 16);
+  EXPECT_EQ(same_until([](Plume& f) { f.turns(f.smoke, P::Translation, {0, 0, 1}, {3, 0, 1}, 15, 20); }), 6u + 16);  // the mouth goes, and what is there stays
+  EXPECT_EQ(same_until([](Plume& f) { f.solver().dark = 6; }), 0u);
+  EXPECT_EQ(same_until([](Plume& f) { f.set(f.wind, P::Velocity, {3, 0, 0}); }), 1u);
+  // How it is drawn costs nothing.
+  EXPECT_EQ(plain, smoke_with([](Plume& f) { f.base(f.smoke, P::LightColor, constant({1, 0, 0})), f.base(f.smoke, P::Strength, constant({.3})); }));
+}
+
+TEST(Smoke, ItGoesRoundWhatItIsToldAndAFloorCostsNothing) {
+  const auto plain = smoke_with([](Plume&) {});
+  const auto with = [](double x, double z, std::vector<double> size) {
+    return [=](Plume& f) { const std::uint32_t b = body(f, false); f.set(b, P::Translation, {x, 0, z}), f.base(b, P::Scale, constant(size)); };
+  };
+  const auto boxed = smoke_with(with(3, 0, {1, 1, 1}));
+  EXPECT_NE(boxed[0], plain[0]); EXPECT_NE(boxed[0], smoke_with(with(3, .5, {1, 1, 1}))[0]);
+  // A slab whose top is the ground, as wide as anybody likes: one that is wider is the same, and one further down isn't.
+  const auto floor = smoke_with(with(0, -.5, {100, 100, 1}));
+  EXPECT_EQ(floor, smoke_with(with(5, -.25, {3000, 3000, .5}))); EXPECT_NE(floor[0], plain[0]);
+  EXPECT_NE(floor[0], smoke_with(with(0, -.75, {100, 100, 1}))[0]);
+}
+
+TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
+  Folder f;
+  Plume plume(f.put(200, 512));
+  const Built none = build(plume, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].of, 31u); EXPECT_EQ(none.states[0].called, "Smoke"); EXPECT_EQ(none.gas(plume).samples()->size(), 1u);
+  const auto all = names(none);
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 16; ++n) {
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      if (n == 6) e.samples.push_back({f.put(200, 512), 512, {}, {}, {}});  // nothing is there yet
+      if (n > 6) e.samples.push_back({f.put(std::uint8_t(n)), 64, {-float(n), 0, 0}, {1, 1, float(n)}, {2, 2, 2}});
+      list.add(e);
+    }
+  }
+  const Built some = build(plume, f.at);
+  const S::GasOf& g = some.gas(plume);
+  ASSERT_EQ(g.samples()->size(), 10u);
+  EXPECT_EQ(g.samples()->Get(0)->low(), nullptr); EXPECT_EQ(g.samples()->Get(9)->high()->z(), 15);
+  EXPECT_EQ(g.low()->x(), -15); EXPECT_EQ(g.high()->z(), 15);
+  EXPECT_EQ(some.container->package()->blobs()->Get(g.samples()->Get(3)->bricks())->role()->str(), "field");
+  EXPECT_EQ(names(some), all);
 }
 
 }  // namespace

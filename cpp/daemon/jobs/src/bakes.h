@@ -26,6 +26,10 @@ struct BakeRun {
 bool bake_runs(const schema::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, const ir::Blobs& blobs,
                ir::Diagnostics& diagnostics, std::vector<BakeRun>& out);
 
+/// How far the time of `node` has come in the scene until `flicks`: that itself, but in a layer with time of its own (package.fbs
+/// Node.own_time), which a run goes along with: a cloth in one that goes slowly moves slowly.
+std::int64_t own_until(const eval::SceneEvaluator& evaluator, const schema::Composition& composition, std::uint32_t node, std::int64_t flicks);
+
 /// Puts into the package what the store has of each run, and says so in its Bake. Nothing to do, not even closing the package,
 /// without one. A run's name hangs on what the script says and not on what is worked out, so it is the same in every build.
 bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& blob_root, ir::Diagnostics& diagnostics, std::vector<BakeState>* states);

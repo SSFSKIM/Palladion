@@ -56,7 +56,7 @@ class Package:
         out = []
         for i in range(bake.ReadsLength()):
             r = bake.Reads(i)
-            out.append(self.table({fb.BakeInput.BakeWind: fb.BakeWind, fb.BakeInput.BakePin: fb.BakePin, fb.BakeInput.BakeBody: fb.BakeBody}[r.WhatType()], r.What()))
+            out.append(self.table({fb.BakeInput.BakeWind: fb.BakeWind, fb.BakeInput.BakePin: fb.BakePin, fb.BakeInput.BakeBody: fb.BakeBody, fb.BakeInput.BakeVent: fb.BakeVent}[r.WhatType()], r.What()))
         return out
 
     def numbers(self, ref, width):

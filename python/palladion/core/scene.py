@@ -1296,7 +1296,7 @@ class _Emitter:
             return tables.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
-        if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Bake)):
+        if isinstance(n, (bakes.Wind, bakes.Pin, bakes.Vent, bakes.Bake)):
             return bakes.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
@@ -1320,7 +1320,11 @@ class _Emitter:
                 fb.CloudOfAddWind(b, float(look.wind))
                 fb.CloudOfAddSeed(b, fb.CreateVec3(b, *look.seed))
                 cloud = fb.CloudOfEnd(b)
+            gas = bakes.gas(self, n) if n.smoke is not None else None
             fb.DensityStart(b)
+            if gas is not None:
+                fb.DensityAddGas(b, gas)
+                fb.DensityAddDetail(b, n.detail)
             if cloud is not None:
                 fb.DensityAddCloud(b, cloud)
                 fb.DensityAddDetail(b, n.detail)
@@ -1917,6 +1921,9 @@ class _Emitter:
             order.append((lamp, 0))
         self._shapes = {bytes.fromhex(m.digest): (m.size, "shape") for n, _ in order if getattr(n, "shape", None) is not None and isinstance(n, N.Surface)
                         for m in n.shape.samples}
+        if any(isinstance(n, N.Density) and n.smoke is not None for n, _ in order):
+            digest, size = bakes.no_smoke()
+            self._shapes[digest] = size, "field"
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.

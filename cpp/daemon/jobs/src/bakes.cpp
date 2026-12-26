@@ -129,8 +129,8 @@ struct Seen {
 class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
-        std::vector<std::uint32_t> formulas, double metres)
-      : e_(e), metres_(metres), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
+        std::vector<std::uint32_t> formulas, const S::Bake& run)
+      : e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -139,7 +139,7 @@ class Times {
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
       for (std::size_t i; (i = next.fetch_add(1)) < all.size();) {
-        const eval::EvaluatedScene s = e_.evaluate(all[i]->first);
+        const eval::EvaluatedScene s = e_.evaluate_as(as_, all[i]->first);  // in the time of the layer it lies in: one that goes slowly moves slowly
         for (const std::uint32_t n : nodes_) {
           Mat4& m = all[i]->second.world.emplace_back(s.nodes[n].world);
           if (metres_ != 1)
@@ -161,6 +161,7 @@ class Times {
 
  private:
   const eval::SceneEvaluator& e_;
+  const std::uint32_t as_;
   const double metres_;
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
@@ -578,7 +579,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     bent.push_back(std::move(k));
   }
 
-  Times see(u.evaluator, nodes, values, winds, formulas, b.metres());
+  Times see(u.evaluator, nodes, values, winds, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
   const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
@@ -844,6 +845,20 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
 
 // ---- A run of smoke ------------------------------------------------------------------------------------------------------
 
+/// Whether it is a floor at the height 0: level there over nearly all that it covers, and nothing of it above.
+bool floors(const sim::ClothBody& b, double cell) {
+  std::array<float, 3> low = b.points[0], high = low;
+  for (const auto& p : b.points)
+    for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+  if (std::abs(high[2]) > .05 * cell) return false;
+  double top = 0;
+  for (const auto& f : b.faces) {
+    const auto &p = b.points[f[0]], &q = b.points[f[1]], &r = b.points[f[2]];
+    if (std::min({p[2], q[2], r[2]}) >= -.05 * cell) top += std::abs(double(q[0] - p[0]) * (r[1] - p[1]) - double(q[1] - p[1]) * (r[0] - p[0])) / 2;
+  }
+  return top > .75 * double(high[0] - low[0]) * double(high[1] - low[1]);  // a round one is .785 of its box
+}
+
 std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
@@ -897,7 +912,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   for (std::size_t k = 0; k < things.size(); ++k)
     if (const S::Surface* s = u.comp.nodes()->Get(things[k].node)->kind_as_Surface(); s && s->source_as_ParametricSurface()) asked[k] = formulas.size(), formulas.push_back(things[k].node);
 
-  Times see(u.evaluator, nodes, values, there, formulas, b.metres());
+  Times see(u.evaluator, nodes, values, there, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
@@ -938,6 +953,11 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
       }
       std::vector<std::uint32_t> picks;
       sim::ClothBody body = body_of(name, skin, rows(first, kPlace), false, picks);
+      if (!goes[k] && std::ranges::none_of(outs, [k](const Out& o) { return std::ranges::contains(o.of, k); }) && floors(body, gas.cell)) {  // at no cost, and as wide as anybody likes
+        gas.ground = true, s.size = {1e-3f, 0, 0};
+        gas.shapes.push_back(std::move(s));
+        continue;
+      }
       const auto turned = back(first);
       if (!turned) refuse("comes out of or goes round " + name + ", which has no size when it begins");
       from_start[k] = *turned;
@@ -1076,28 +1096,55 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
   return ok;
 }
 
+std::int64_t own_until(const eval::SceneEvaluator& e, const S::Composition& c, std::uint32_t node, std::int64_t flicks) {
+  std::int64_t a = node;
+  while (a >= 0 && !c.nodes()->Get(std::uint32_t(a))->own_time() && !c.nodes()->Get(std::uint32_t(a))->shown_frame()) a = c.nodes()->Get(std::uint32_t(a))->parent();
+  if (a < 0) return flicks;
+  std::int64_t last = 0;
+  for (std::int64_t k = 0; k <= e.duration() && e.grid().frame_start(k) <= flicks; ++k) last = std::max(last, e.time_of(node, e.evaluate(e.grid().frame_start(k))));
+  return last;
+}
+
 bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d, std::vector<BakeState>* states) {
   {
     const auto* nodes = build.view().composition()->nodes();
     if (!nodes || std::ranges::none_of(*nodes, [](const S::Node* n) { return n->kind_as_Bake() != nullptr; })) return true;
   }
+  std::vector<std::uint32_t> to_the_end;
   {  // a run without a number of steps goes on to the scene's end
     S::ScenePackageT& object = build.object();
     const auto& timing = object.composition->timing;
     const std::int64_t frames = timing && object.baked && timing->root < object.baked->solved.size() ? object.baked->solved[timing->root].end() : 0;
-    for (auto& n : object.composition->nodes)
-      if (S::BakeT* b = n->kind.AsBake(); b && b->steps == 0) {
+    for (std::uint32_t i = 0; i < object.composition->nodes.size(); ++i)
+      if (S::BakeT* b = object.composition->nodes[i]->kind.AsBake(); b && b->steps == 0) {
+        to_the_end.push_back(i);
         const eval::FrameGrid grid(object.frame_rate->num(), object.frame_rate->den());
         const std::int64_t left = grid.frame_start(frames) - b->begin;
         b->steps = std::uint32_t(std::max<std::int64_t>(left / b->step + (left % b->step > 0), 0));
       }
   }
-  const std::optional<ir::BuiltPackage> so_far = build.closed_so_far(d);
-  if (!so_far) return false;
-  std::optional<ir::Container> container = ir::parse_container(so_far->file, ir::Verify::Structure, d);
-  if (!container) return false;
-  container->verified = ir::Verify::Full;  // its hashes were computed from these bytes just now
-  const std::optional<eval::SceneEvaluator> evaluator = eval::SceneEvaluator::create(*container, d);
+  std::optional<ir::Container> container;
+  std::optional<eval::SceneEvaluator> evaluator;
+  std::optional<ir::BuiltPackage> so_far;
+  const auto open = [&] {
+    evaluator.reset(), container.reset();
+    if (!(so_far = build.closed_so_far(d)) || !(container = ir::parse_container(so_far->file, ir::Verify::Structure, d))) return false;
+    container->verified = ir::Verify::Full;  // its hashes were computed from these bytes just now
+    evaluator = eval::SceneEvaluator::create(*container, d);
+    return evaluator.has_value();
+  };
+  if (!open()) return false;
+  if (!to_the_end.empty()) {  // in a time of its own the scene's end is another
+    bool other = false;
+    for (const std::uint32_t i : to_the_end) {
+      S::BakeT& b = *build.object().composition->nodes[i]->kind.AsBake();
+      if (b.gives.empty() || b.gives[0] >= build.object().composition->nodes.size()) continue;  // which the checks say
+      const std::int64_t left = own_until(*evaluator, *container->package()->composition(), b.gives[0], evaluator->grid().frame_start(evaluator->duration())) - b.begin;
+      const std::uint32_t steps = std::uint32_t(std::max<std::int64_t>(left / b.step + (left % b.step > 0), 0));
+      other |= steps != b.steps, b.steps = steps;
+    }
+    if (other && !open()) return false;
+  }
   const std::shared_ptr<const ir::Blobs> blobs = blobs_at(root);
   std::vector<BakeRun> runs;
   if (!evaluator || !bake_runs(*container->package(), *container, *evaluator, *blobs, d, runs)) return false;

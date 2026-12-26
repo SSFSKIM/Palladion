@@ -1,5 +1,5 @@
 """Simulations (package.fbs Bake, Wind, Pin): what is worked out once, moment after moment, and then drawn as an author's own
-samples are. Here a scene's things that give way become what a package says of them (`settle`); the engine works them out."""
+samples are. Here a scene's cloths and smokes become what a package says of them (`settle`); the engine works them out."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .nodes import Node, Prop, Surface, Tracker
+from .nodes import Density, Node, Prop, Surface, Tracker
 from .timing import FLICKS_PER_SECOND
 
 P = fb.PropertyId
@@ -73,16 +73,48 @@ class Cloth:
     touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
 
 
+class Vent(Tracker):
+    """Where smoke comes out: a child of the smoke's Density. Its form is a "ball" of the radius `size[0]`, a "disc" of that radius and twice
+    `size[1]` high along z, or a "box" of twice `size`; or the skins of all that `of` holds."""
+
+    KIND = fb.NodeKind.Vent
+    NAMES = ("of",)
+    FORMS = {"ball": fb.VentForm.Ball, "disc": fb.VentForm.Disc, "box": fb.VentForm.Box}
+    velocity, outward = Prop(P.Velocity, 3), Prop(P.Outward, 1)
+    strength, heat = Prop(P.Strength, 1), Prop(P.Heat, 1)
+
+    def __init__(self, *, form: str = "disc", size=(1.0, 1.0, 1.0), unrest: float = .25, of: tuple[Node, ...] | None = None, **kw):
+        super().__init__(**kw)
+        self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
+
+
+@dataclass(frozen=True)
+class Smoke:
+    """What is said of a Density that is smoke: `Density.smoke`. The numbers are package.fbs GasSolver's."""
+
+    cell: float
+    dark: float
+    heavy: float = 0.0
+    lasts: float = 0.0
+    dries: float = 0.0
+    cools: float = 0.8
+    settle: float = 0.0  # seconds that it has been coming out when it is first seen
+    touches: tuple[Node, ...] = ()
+    draft: bool = False
+
+
 class Bake(Tracker):
+    """The run of one cloth, or of one smoke."""
+
     KIND = fb.NodeKind.Bake
 
-    def __init__(self, surface: Surface, winds: list[Wind], *, step: int, settle: int, **kw):
+    def __init__(self, gives: Surface | Density, winds: list[Wind], *, step: int, settle: int, **kw):
         super().__init__(**kw)
-        self.surface, self.winds, self.step, self.settle = surface, winds, step, settle
+        self.gives, self.winds, self.step, self.settle = gives, winds, step, settle
 
 
 def settle(core) -> None:
-    """Before the wire is written: makes the run of each cloth on the scene, of the winds that are there."""
+    """Before the wire is written: makes the run of each cloth and each smoke on the scene, of the winds that are there."""
     if not made:
         return
     nodes, stack = [], [core.root]
@@ -90,40 +122,45 @@ def settle(core) -> None:
         n = stack.pop()
         nodes.append(n)
         stack.extend(reversed(n.children))
-    cloths = [n for n in nodes if isinstance(n, Surface) and n.__dict__.get("cloth") is not None]
     winds = [n for n in nodes if isinstance(n, Wind)]
     frame = core.frame
     step = frame * max(1, math.ceil(FLICKS_PER_SECOND / frame / 30 - 1e-9))  # 24, 25 or 30 samples a second
-    for n in cloths:
+    for n in nodes:
+        cloth, smoke = (n.__dict__.get(name) for name in ("cloth", "smoke"))
+        if cloth is None and smoke is None:
+            continue
         blows = [w for w in winds if (w.only is None or n in w.only) and (w.exclude is None or n not in w.exclude)]
-        seconds = n.cloth.settle if n.cloth.settle is not None else 2.0 if blows and n.cloth.pins else 0.0
-        n.shape.step = step
-        run = Bake(n, blows, step=step, settle=round(seconds * FLICKS_PER_SECOND / step), type_name=n.type_name)
+        if cloth is not None:
+            seconds = cloth.settle if cloth.settle is not None else 2.0 if blows and cloth.pins else 0.0
+            n.shape.step = step
+            for pin in cloth.pins:
+                if pin.parent is None:
+                    core.root.add(pin)
+        else:
+            seconds, n.sample_step = smoke.settle, step
+        run = Bake(n, blows, step=step, settle=math.ceil(seconds * FLICKS_PER_SECOND / step - 1e-6), type_name=n.type_name)
         run.site = n.site
-        for pin in n.cloth.pins:
-            if pin.parent is None:
-                core.root.add(pin)
         core.root.add(run)
 
 
-def _bodies(emitter, n: Surface) -> list[Surface]:
-    """The surfaces that a cloth touches, each once, in the order it names them."""
+def _skins(emitter, n: Node, things: tuple[Node, ...], does: str) -> list[Surface]:
+    """The surfaces of the things that a cloth or a smoke `does` something with, each once, in the order it names them."""
     from .scene import SceneInvalid
 
     out = {}
-    for named in n.cloth.touches:
+    for named in things:
         if id(named) not in emitter.node_index:
-            raise SceneInvalid(emitter._absent("what a cloth touches", named), n.site)
+            raise SceneInvalid(emitter._absent(f"what {n.type_name} {does}", named), n.site)
         found, stack = False, [named]
         while stack:
             q = stack.pop()
             stack.extend(reversed(q.children))
             if isinstance(q, Surface) and q is not n:
                 if q.__dict__.get("cloth") is not None:
-                    raise NotImplementedError("P.Cloth(touches=...): a cloth that touches another is not worked out yet")
+                    raise NotImplementedError(f"P.{n.type_name}: that it {does} a cloth is not worked out yet")
                 out[id(q)], found = q, True
         if not found:
-            raise SceneInvalid(f"P.Cloth(touches=...): {named.type_name} has no surface for a cloth to lie on", n.site)
+            raise SceneInvalid(f"P.{n.type_name}: {named.type_name}, which it {does}, has no surface", n.site)
     return list(out.values())
 
 
@@ -136,7 +173,7 @@ def _rows(emitter, a) -> int:
 
 
 def write(emitter, n: Tracker) -> tuple[int, int]:
-    """The kind of a Wind, a Pin or a Bake, by the scene's emitter."""
+    """The kind of a Wind, a Pin, a Vent or a Bake, by the scene's emitter."""
     b = emitter.b
     if isinstance(n, Wind):
         fb.WindStart(b)
@@ -145,15 +182,12 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     if isinstance(n, Pin):
         fb.PinStart(b)
         return n.KIND, fb.PinEnd(b)
-    from .scene import SceneInvalid
-
-    cloth, held = n.surface.cloth, n.surface.shape.constant
-    of_vertices = held.source(cloth.pattern)
-    pattern, start = _numbers(emitter, of_vertices), _numbers(emitter, cloth.start[held.numbers])
-    layers = None if cloth.layers is None else _numbers(emitter, cloth.layers[held.triangles])
-    at = np.empty(len(held.numbers), np.int64)
-    at[held.numbers] = np.arange(len(held.numbers))
-
+    if isinstance(n, Vent):
+        fb.VentStart(b)
+        fb.VentAddForm(b, n.form)
+        fb.VentAddSize(b, fb.CreateVec3(b, *n.size))
+        fb.VentAddUnrest(b, n.unrest)
+        return n.KIND, fb.VentEnd(b)
     reads = []
 
     def read(kind: int, what: int) -> None:
@@ -167,6 +201,42 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         fb.BakeWindStart(b)
         fb.BakeWindAddNode(b, emitter.node_index[id(w)])
         read(fb.BakeInput.BakeWind, fb.BakeWindEnd(b))
+    cloth = isinstance(n.gives, Surface)
+    said = n.gives.cloth if cloth else n.gives.smoke
+    solver = (_cloth if cloth else _smoke)(emitter, n, read)
+    for q in _skins(emitter, n.gives, said.touches, "touches"):
+        fb.BakeBodyStart(b)
+        fb.BakeBodyAddNode(b, emitter.node_index[id(q)])
+        read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
+    reads = emitter.vector(fb.BakeStartReadsVector, reads)
+    given = emitter.node_index[id(n.gives)]
+    gives = b.CreateNumpyVector(np.array([given], np.uint32))
+    fb.BakeStart(b)
+    fb.BakeAddSolverType(b, fb.BakeSolver.ClothSolver if cloth else fb.BakeSolver.GasSolver)
+    fb.BakeAddSolver(b, solver)
+    fb.BakeAddReads(b, reads)
+    if cloth:  # smoke lies in the scene, wherever it comes out
+        fb.BakeAddSpace(b, given)
+        fb.BakeAddCarry(b, said.inertia)
+    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
+    fb.BakeAddBegin(b, 0)
+    fb.BakeAddStep(b, n.step)
+    fb.BakeAddDraft(b, said.draft)
+    fb.BakeAddSettle(b, n.settle)  # and as many steps as the scene is long: the build counts them
+    fb.BakeAddMoments(b, 1)
+    fb.BakeAddGives(b, gives)
+    return n.KIND, fb.BakeEnd(b)
+
+
+def _cloth(emitter, n: Bake, read) -> int:
+    from .scene import SceneInvalid
+
+    b, cloth, held = emitter.b, n.gives.cloth, n.gives.shape.constant
+    of_vertices = held.source(cloth.pattern)
+    pattern, start = _numbers(emitter, of_vertices), _numbers(emitter, cloth.start[held.numbers])
+    layers = None if cloth.layers is None else _numbers(emitter, cloth.layers[held.triangles])
+    at = np.empty(len(held.numbers), np.int64)
+    at[held.numbers] = np.arange(len(held.numbers))
     for h in cloth.pins:
         if h.held_to is not None and id(h.held_to) not in emitter.node_index:
             raise SceneInvalid(emitter._absent("what a cloth is pinned to", h.held_to), n.site)
@@ -177,11 +247,6 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         if h.held_to is not None:
             fb.BakePinAddWith(b, emitter.node_index[id(h.held_to)])
         read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
-
-    for q in _bodies(emitter, n.surface):
-        fb.BakeBodyStart(b)
-        fb.BakeBodyAddNode(b, emitter.node_index[id(q)])
-        read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
 
     f = cloth.fabric
     fb.FabricStart(b)
@@ -203,21 +268,47 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     parts = emitter.vector(fb.ClothSolverStartPartsVector, [fb.ClothPartEnd(b)])
     fb.ClothSolverStart(b)
     fb.ClothSolverAddParts(b, parts)
-    solver = fb.ClothSolverEnd(b)
-    reads = emitter.vector(fb.BakeStartReadsVector, reads)
-    space = emitter.node_index[id(n.surface)]
-    gives = b.CreateNumpyVector(np.array([space], np.uint32))
-    fb.BakeStart(b)
-    fb.BakeAddSolverType(b, fb.BakeSolver.ClothSolver)
-    fb.BakeAddSolver(b, solver)
-    fb.BakeAddReads(b, reads)
-    fb.BakeAddSpace(b, space)
-    fb.BakeAddCarry(b, cloth.inertia)
-    fb.BakeAddGravity(b, fb.CreateVec3(b, *GRAVITY))
-    fb.BakeAddBegin(b, 0)
-    fb.BakeAddStep(b, n.step)
-    fb.BakeAddDraft(b, n.surface.cloth.draft)
-    fb.BakeAddSettle(b, n.settle)  # and as many steps as the scene is long: the build counts them
-    fb.BakeAddMoments(b, 1)
-    fb.BakeAddGives(b, gives)
-    return n.KIND, fb.BakeEnd(b)
+    return fb.ClothSolverEnd(b)
+
+
+def _smoke(emitter, n: Bake, read) -> int:
+    b, smoke = emitter.b, n.gives.smoke
+    for v in n.gives.children:
+        if not isinstance(v, Vent):
+            continue
+        of = None if v.of is None else [emitter.node_index[id(q)] for q in _skins(emitter, n.gives, v.of, "comes off")]
+        of = None if of is None else b.CreateNumpyVector(np.array(of, np.uint32))
+        fb.BakeVentStart(b)
+        fb.BakeVentAddNode(b, emitter.node_index[id(v)])
+        if of is not None:
+            fb.BakeVentAddOf(b, of)
+        fb.BakeVentAddAhead(b, smoke.settle)
+        read(fb.BakeInput.BakeVent, fb.BakeVentEnd(b))
+    fb.GasSolverStart(b)
+    for name in ("cell", "dark", "heavy", "lasts", "dries", "cools"):
+        getattr(fb, "GasSolverAdd" + name.capitalize())(b, float(getattr(smoke, name)))
+    return fb.GasSolverEnd(b)
+
+
+# What a smoke is before it has been worked out: a file with nothing in it (cpp/ir/include/palladion/ir/field_block.h).
+_NOTHING = b"palladion.field/1".ljust(24, b"\0") + np.array([0, 0, 1], "<u4").tobytes() + np.array([1, 0], "<f4").tobytes() + bytes(4) + np.array([1] * 4 + [0] * 4, "<f4").tobytes()
+_NOTHING = (_NOTHING.ljust(24 + 24 + 32 + 32, b"\0") + np.uint64(512).tobytes()).ljust(512, b"\0")
+
+
+def no_smoke() -> tuple[bytes, int]:
+    """The digest and the size of that file, which is then in the store."""
+    from .shapes import store
+
+    return bytes.fromhex(store().put_bytes(_NOTHING).removeprefix("sha256:")), len(_NOTHING)
+
+
+def gas(emitter, n: Density) -> int:
+    """package.fbs GasOf of a Density that is smoke."""
+    b, at = emitter.b, emitter.blob_of(no_smoke()[0].hex())
+    fb.GasMomentStart(b)
+    fb.GasMomentAddBricks(b, at)
+    samples = emitter.vector(fb.GasOfStartSamplesVector, [fb.GasMomentEnd(b)])
+    fb.GasOfStart(b)
+    fb.GasOfAddSamples(b, samples)
+    fb.GasOfAddSampleStep(b, n.sample_step)
+    return fb.GasOfEnd(b)
