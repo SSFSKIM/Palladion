@@ -134,6 +134,15 @@ def test_a_file_that_the_author_has_buys_nothing(scene, home):
     assert [r["kind"] for r in scene.requests] == ["made"] and crate.request["inputs"][0]["source"]["kind"] == "blob"
 
 
+def test_a_librarys_piece_is_taken_by_its_name_and_not_mended(scene):
+    scene.thing("chair", library="polyhaven/ArmChair_01", height=1.06)
+    mesh, chair = scene.requests
+    assert mesh["spec"] == {"provider": "library", "model": "polyhaven", "name": "ArmChair_01", "resolution": "2k"}
+    assert chair["recipe"]["parameters"]["holes"] == "0"
+    with pytest.raises(RequestRefused, match='"polyhaven/<name>"'):
+        scene.thing("sofa", library="sofa", height=1)
+
+
 def bound(home, scene_requests, lock, blob):
     """The thing's entry as the materializer writes it."""
     from palladion_materializer.formats.lockfile import validate_entry

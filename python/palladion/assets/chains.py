@@ -52,6 +52,10 @@ def stands(kind: str, body: str | None) -> dict:
 
 
 
+#: What a modeller finished has nothing to mend: its open undersides and loose screws are meant.
+AS_IT_IS = {"faces": False, "holes": "0", "shells": False, "specks": "0"}
+
+
 def number(value) -> str:
     """A length or an angle in the one form that requests are compared in: 0.55, never .55 or 0.550."""
     text = format(Decimal(repr(round(float(value), 6))), "f")

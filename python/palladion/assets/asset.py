@@ -85,7 +85,7 @@ class Asset(Step):
                       ([references] if isinstance(references, (str, os.PathLike, _Generated)) else references)]
         given = {"picture": self._given(owner, picture, "picture"), "mesh": self._given(owner, mesh, "mesh"),
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
-        stands = chains.stands(kind, body) if mesh is None and library is None else {}
+        stands = chains.stands(kind, body) if mesh is None and library is None else dict(chains.AS_IT_IS) if library is not None else {}
         if turned is not None:
             stands["turned"] = chains.number(turned)
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given}
