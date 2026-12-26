@@ -317,6 +317,47 @@ std::uint32_t plane(Package& s, bool sheet, std::uint32_t parent = 0) {
   return s.form(std::move(marks), {piece}, parent);
 }
 
+TEST(WideLight, ADefinitionMayIncludeItsUserButMustNameRealSheetsAndValues) {
+  const auto says = [](std::string what, auto change) {
+    const std::string said = said_of([&](Package& s, std::uint32_t n) {
+      const auto form = plane(s, false), paint = s.form_paint(form, kRed), sheet = plane(s, true);
+      s.paint_with(n, true, paint);
+      S::WideLightT w;
+      w.values = std::make_unique<S::ExprRefT>();
+      w.values->outputs = {s.b.constant(1).id, s.b.constant(4).id};
+      S::WideSurfaceT floor;
+      floor.nodes = {n}, floor.gives = {0};
+      auto& giver = *w.gives.emplace_back(std::make_unique<S::WideGiverT>());
+      giver.kind.Set(std::move(floor)), giver.stands = sheet;
+      w.factor = 1;
+      change(w, giver, form);
+      S::NodeKindUnion k;
+      k.Set(std::move(w));
+      const auto room = s.add(std::move(k), 0, "WideLight");
+      s.pkg->composition->nodes[paint]->kind.AsFormPaint()->wide = room;
+    });
+    if (what.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(what), std::string::npos) << said;
+  };
+  says("", [](auto&, auto&, auto) {});
+  says("on_layer", [](auto&, auto& g, auto) { g.on_layer = 0; });
+  says("WideSky.light", [](auto&, auto& g, auto) {
+    S::WideSkyT sky;
+    sky.light = 1;
+    g.kind.Set(std::move(sky)), g.stands = 0xFFFFFFFFu;
+  });
+  says("four marks", [](auto&, auto& g, auto form) { g.stands = form; });
+  says("factor", [](auto& w, auto&, auto) { w.factor = 2; });
+  says("gives", [](auto&, auto& g, auto) { g.kind.AsWideSurface()->gives[0] = 2; });
+  says("closed", [](auto& w, auto&, auto) { w.closed = 1.5; });
+  says("nodes", [](auto&, auto& g, auto) { g.kind.AsWideSurface()->nodes.clear(); });
+  says("way", [](auto&, auto& g, auto) {
+    S::WideSkyT sky;
+    sky.ways = {0};
+    g.kind.Set(std::move(sky)), g.stands = 0xFFFFFFFFu;
+  });
+}
+
 TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   struct Made {
     std::uint32_t user, form, lamp, paint, light;

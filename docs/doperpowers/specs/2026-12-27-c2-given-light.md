@@ -12,7 +12,7 @@ All of these are light from something wide. A lamp of ours is a point or a direc
 
 What it opens: rooms lit by a window's patch, with the floor's colour on the wall and under a chin; a screen's film on a face, changing with it; neon on a wet street; a fire that is drawn and lights the camp; a lit doorway; stained glass that colours the air of a church; overcast days, dusk and shade under trees, where all form comes from the sky; the soft dark under whatever stands or lies on a table, from every side at once. It is what most of a painted background's light is.
 
-What bounds it: what gives light is flat, a picture in a plane. Light goes on between the surfaces of a room and falls on figures; a figure gives none back in the first build, though nothing stands against it (it is a picture in a sheet). It comes softly: a mirror's image and a glint are other things. Edges of its shadows are as soft as what gives it is wide, and no sharper than a cell of its picture.
+What bounds it: a red dress doesn't colour a white wall yet. A vault shines as the flat pieces we make of it. A window can light a table but won't be reflected in its varnish, and a sign gives a glow but no glint. Even a thin bright line throws a shadow with a soft edge.
 
 ## Scripts
 
@@ -48,7 +48,7 @@ girl.set_light(sun, dusk)
 
 ## The words
 
-- **Lit surfaces give light back by themselves** to what else is lit in the same room: `gives=1`, on what is lit or on a part of it afterwards, as `share=` is said; a number or something that follows a value; 0 for none. 1 is not what a surface of that colour would give back of the light *as it is drawn*: a drawing holds the sun's patch under white, where in a real room it is ten times and more too bright for the eye that sees the corner. With the drawn light alone the glow is hardly seen (trial: a wall goes from .038 to .045). So 1 stands for four times that (palladion-architecture-design, of 1, 4, 8 and 16; to be looked at once more in a room with a wooden floor and no rug, and 6 if 4 is hardly seen there).
+- **Lit surfaces give light back by themselves** to what else is lit in the same room: `gives=1`, on what is lit or on a part of it afterwards, as `share=` is said; a number or something that follows a value; 0 for none. 1 is not what a surface of that colour would give back of the light *as it is drawn*: a drawing holds the sun's patch under white, where in a real room it is ten times and more too bright for the eye that sees the corner. With the drawn light alone the glow is hardly seen (trial: a wall goes from .038 to .045). So 1 stands for four times that (palladion-architecture-design's choice after the trials).
 - **A room is a `P.Ground`** with its walls and levels: what is lit on these, who stands on it, and whoever else is lit by a lamp that lights them, by the rule by which a window's light finds him already. Another ground is another room, a copy of a room too.
 - **What isn't drawn** of a room gives light too: the walls beside us and behind us, the ceiling. `P.Ground(closed=.5)` says how much of the light they send back, from every way in which nothing drawn stands; by itself .5 for a ground on one of whose walls something is lit in the film, 0 for one without, as a field. It is one number for the whole film, so nothing jumps as a wall fades in. It is what lights the floor beside the patch.
 - **`P.Lamp(picture=screen)`**: a lamp that is what is drawn there, with its colours, its size and its place, now and as they change. It is `strength` times as bright as it is drawn, and shines alike to all sides, as a flame, a sign and a window do in a drawing: so a man who is drawn beside a fire has its light on that side though both are drawn at one distance. It stands in the picture's plane, `front` before it, on the ground it is said to stand on (`stand_on`), or in a surface (`away=`). The word is kept free for a panel of solids that shows a picture (C3's class).
@@ -65,13 +65,17 @@ girl.set_light(sun, dusk)
 - *a sky*: colours by ways;
 - *stoppers*: sheets, by their pictures, as `FormCaster` has them.
 
+**The package.** `FormPaint.wide` names a `WideLight`. Its one list `gives:[WideGiver]` holds a union in each entry (`kind`: `WideSurface`, `WidePicture` or `WideSky`); this keeps each tag with its value, which the package's canonical encoder requires. A red dress, a lampshade, a world layer or the lit side of a solid can then join it without changing the record. `stoppers:[WideStopper]` is separate. Where something stands is always `stands`, the Form of one Plane as for FormCaster, its map into the drawing, both in the WideLight parent's space. `on_layer` instead, for a layer in the world, and `WideSky.light`, a Light node for a 3D sky or photograph, are reserved and refused by name.
+
+`WideLight.values` is one expression as for a Form, indexed by scalar output. `factor` names the 4 in `given`; `closed` alone is a constant on the record. The surface lists `nodes` and a `gives` index per node. The picture lists `nodes` and one `strength` index. A stopper lists `nodes` and takes `much` and `clear` from its sheet. The sky's `ways` index runs of six outputs (direction towards the light and linear RGB); one is an even sky, otherwise include directions below the horizon too. A key follows the evaluated numbers, not the time or the expression that gave them.
+
 **Three pictures of a surface**, all in linear light, with groups, clips, masks and fades as they are drawn, each once:
 
 - *how much is there*;
 - *its own colours*, each lit form in it by the surface under its lights, before a shade is put on it;
 - *what its lamps give it*: at each lit form `max(lit - unlit, 0)`, a channel at a time, times four and `gives`. A red lamp over a blue shade takes blue away and gives none.
 
-**The order, which has no circle [binding].** (1) The frame's values, forms and places. (2) The pictures above and those that shine, *drawn as if no `WideLight` were there*, and so in every picture, mask, blur and layer inside them, which are other pictures than the film's own and are kept apart by that. (3) Light goes on, a fixed number of times. (4) The fields. (5) The film. So a screen that shows a boy whom it lights shows him to the room without that light.
+**The order, which has no circle [binding].** (1) The frame's values, forms and places. (2) The pictures above and those that shine, *drawn as if no `WideLight` were there*, and so in every picture, mask, blur and layer inside them, which are other pictures than the film's own and their keys must name that difference, even when the same drawing is also kept for the film. (3) Light goes on, a fixed number of times. (4) The fields. (5) The film. So a screen that shows a boy whom it lights shows him to the room without that light.
 
 **What goes on.** At a surface, `sent = given + gives' x own colour x arrived`, `gives' = min(gives, 1)`, `arrived` at first from what shines and from the sky, then from what the other surfaces sent the time before, three times over (the fourth added .5 % in the trial). The four is in `given` alone, once.
 
@@ -95,7 +99,7 @@ seen from the place before the horizon on the picture's plane. That is finite fo
 - The light is the same with the floor in one path or in a hundred, with a clear part added to a surface, and with another room beside it; and it goes on evenly as a surface, a screen or a walker fades, and as one walks past before and behind a sign.
 - A man under a sky alone has form; the ground under his shoes is darker, and under a box that lies on it.
 - A film with no lit ground, no such lamp, has the same bytes and the same time. A room as in script 1 costs no more than .3 ms at 4K on the L4 over the same without.
-- palladion-architecture-design has the pictures and agrees to `closed` and to the default being on, and has the say on the four.
+- palladion-architecture-design has the pictures and agrees to `closed` and to the default being on, and has chosen four.
 
 ## Left for later, and kept possible
 

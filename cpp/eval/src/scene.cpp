@@ -1027,6 +1027,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::FieldSet:
     case S::NodeKind::FormLamp:
     case S::NodeKind::FormPaint:
+    case S::NodeKind::WideLight:
     case S::NodeKind::FormLight:
     case S::NodeKind::Table:
     case S::NodeKind::Edge:
