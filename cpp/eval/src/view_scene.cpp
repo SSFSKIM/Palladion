@@ -455,7 +455,7 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
     space = nullptr;
     to.view_group = group;
     for (auto& r : to.reads)  // of what the frame moves: where the Space has it, which is where the scene has it
-      if (group != kNone && r->frame == kNone && r->node < t.count && r->node != room && t.space[r->node] == room &&
+      if (group != kNone && r->frame == kNone && r->node < t.count && t.space[r->node] == room &&
           (r->channel == S::ReadChannel::World || r->channel == S::ReadChannel::AnchorBox || r->channel == S::ReadChannel::PointsBox))
         r->frame = room;
   }

@@ -163,18 +163,21 @@ def measured():
         yield
 
 
-def test_its_words_face_its_own_camera(pld_ir, measured):
+def test_its_words_face_its_own_camera(pld_ir):
+    from palladion.three_d.facing import Eye, Facing, beside, seen_way
+
     def place(how):
         s = P.Scene(fps=60)
-        axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1), numbers=True)
-        words = axes.x_axis.numbers[0]
-        words.family_members_with_points()[0].node.key = "word"
+        ball, name = P.Sphere(), P.Square(side_length=.4, key="word")
+        words = Facing(name)  # as an axis has its name
+        words._eye = eye = Eye()
+        beside(name, eye, (2, 0, 0), seen_way(eye, (0, 0, 0), (2, 0, 0)), .1)
         if how == "stage":
-            cell = P.Stage(axes)
+            cell = P.Stage(ball, words)
             s.add(P.View(cell, width=5))
             camera = cell.camera
         else:
-            s.add(axes)
+            s.add(ball, words)
             camera = s.camera
         s.camera.set(azimuth=10 * P.DEGREES)
         camera.set(azimuth=40 * P.DEGREES)
@@ -182,7 +185,8 @@ def test_its_words_face_its_own_camera(pld_ir, measured):
         e = Evaluated(pld_ir.exe, s, pld_ir.tmp)
         return [e.points("word", f) for f in (0, 30)]
 
-    assert np.allclose(place("stage"), place("scene"), atol=1e-5)
+    stage, scene = place("stage"), place("scene")
+    assert np.allclose(stage, scene, atol=1e-5) and not np.allclose(scene[0], scene[1], atol=.1)
 
 
 def test_two_cameras_cannot_have_its_words(measured):
