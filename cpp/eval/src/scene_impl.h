@@ -1817,10 +1817,10 @@ struct SceneEvaluator::Impl {
     const DomainState& at = scene.domains[domain_of[node]];
     return {at.time, at.reads.empty() ? scene.reads : at.reads};
   }
-  /// A formula surface's inputs (leaf_values) in `scene`.
+  /// A formula surface's inputs (leaf_values) in `scene`, or those of the bend of a mesh.
   std::vector<double> surface_values(std::uint32_t node, const EvaluatedScene& scene) const {
     const auto [time, reads] = taken_by(node, scene);
-    return leaf_values(nodes[node].kernel, time, reads);
+    return leaf_values(nodes[node].shape ? nodes[node].bend_kernel : nodes[node].kernel, time, reads);
   }
   /// What a clip takes once is computed one at a time in a package with domains; `making` are those under way.
   mutable std::recursive_mutex own_memos;

@@ -503,7 +503,9 @@ class Gatherer {
         const Point point{FrameGrid::seconds(now.time), uv, now.reads};
         p.surface->evaluate(point, std::span<double>(at, 3));
         const std::size_t j = y * nu + x;
-        made->points[j] = {float(at[0]), float(at[1]), float(at[2])};
+        std::array<double, 3> there{at[0], at[1], at[2]};
+        if (p.bend) p.bend->evaluate(Point{point.time, at, now.reads}, there);
+        made->points[j] = {float(there[0]), float(there[1]), float(there[2])};
         if (p.color_by) {
           const std::size_t of = std::size_t(p.color_by->value);
           double number = of < 3 ? at[of] : 0;

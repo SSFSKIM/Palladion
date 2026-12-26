@@ -1948,6 +1948,9 @@ bool Preparer::geometry(std::uint32_t i) {
       const std::uint32_t reads = row < 0 ? 0 : e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads();
       if (s.shader() != 0xFFFFFFFFu && p.domain == S::RadiometricDomain::DisplayReferred)
         return invalid(name + ": it is drawn without light (display-referred), and a shader's material says how light falls on it", std::int32_t(i));
+      if (const auto* codes = row >= 0 && s.bend() ? e_.pkg->baked()->shaders()->Get(std::uint32_t(row))->codes() : nullptr;
+          codes && std::ranges::any_of(*codes, [](const S::ShaderCode* c) { return c->kernel() && c->kernel()->string_view() == kPlaceKernel; }))
+        return unsupported(name + ": its material says where its light is asked (ILitAtPlace), which on a surface that is bent isn't drawn yet: make it an IPaintedSurface, or leave it out of the bend", std::int32_t(i));
       const auto lacks = [&](const std::string& what) {
         d_.add(ir::code("SHADER_INVALID"), name + ": its material reads " + what);
         return false;
