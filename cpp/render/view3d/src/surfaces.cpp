@@ -355,7 +355,7 @@ void register_surfaces_kernels(Registry& r, const exprnodes::Package& package) {
     if (r.kind(kind)) implement(r, kind, of, wide, kernels);
   };
   add(kSurfaces, Of::View, false), add(kDrawnSurfaces, Of::Drawn, false), add(kWideSurfaces, Of::View, true), add(kWideDrawnSurfaces, Of::Drawn, true);
-  add(kWideUnderSurfaces, Of::Under, true);
+  add(kWideUnderSurfaces, Of::Under, true), add(kWideBehindSurfaces, Of::Behind, true);
   for (U k = 1; k <= kMostDivide; ++k) add(key_surfaces(k), Of::View, false);
 }
 

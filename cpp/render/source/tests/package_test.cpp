@@ -749,7 +749,7 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
   EXPECT_EQ(plain->content_hash(), add_kernels(*registry, std::make_shared<const exprnodes::Package>())->content_hash());
   const auto shared = warm_pipelines(*plain, *one, *device), more = warm_pipelines(*own, *other, *device, shared.get());
   // Its own: those that evaluate it, and those that find a view's hits on it and move them, once for every kind of a view's surfaces.
-  EXPECT_EQ(other->group("engine.surfaces"), exprnodes::kKernelGroup);
+  for (const char* kind : {"engine.surfaces", view3d::kWideUnderSurfaces, view3d::kWideBehindSurfaces}) EXPECT_EQ(other->group(kind), exprnodes::kKernelGroup) << kind;
   EXPECT_EQ(more->of("engine.surfaces", "surfaces.ids.kernel")->size(), shared->of("engine.surfaces", "surfaces.ids.kernel")->size() + 1);
   EXPECT_EQ(more->created(), more->of(graph::kExprSurface, exprnodes::kKernelImplementation)->size() + 2);
 }
