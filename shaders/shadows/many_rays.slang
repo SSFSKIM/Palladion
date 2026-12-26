@@ -51,8 +51,9 @@ uint* copies() { return g.scenes->copied; }
 // names; how many asked for a ManyAlone; and what there was room for of the three. Then what was asked, for who measures.
 static const uint kOwnMany = 7u, kTaken = 8u, kRestMost = 9u, kAlones = 10u, kGivenOwn = 11u, kGivenRest = 12u, kGivenAlone = 13u, kAskedSlots = 14u, kAskedRays = 15u, kWorkHead = 16u;
 // Of a surface that asks for itself, two words: its pixel; and its number there, 2 bits, along which way it goes on to share,
-// 2, whether it has none of the tile's slots and asks all lamps, 1, and for each slot by how many rays it asks, 3 bits (raysOf).
-static const uint kAsksAll = 1u << 4, kRaysAt = 5u;
+// 2, whether it has none of the tile's slots and asks all lamps, 1, for each slot by how many rays it asks, 3 bits (raysOf), and for
+// each whether an edge narrower than a pixel or two goes by, 1.
+static const uint kAsksAll = 1u << 4, kRaysAt = 5u, kCrossesAt = 23u;
 uint raysOf(uint step) { return step == 0u ? 0u : 1u << (step - 1u); }  // 0, 1, 2, 4 .. 64
 uint askedBy(uint steps, uint k) { return steps >> (3u * k) & 7u; }
 // How many rays a surface's share of a lamp should rest on, its own and those that it hears from neighbours, goes by what the
@@ -921,13 +922,14 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) partly[axis][j] = all_[j] / 7.0, cover[j] *= partly[axis][j], pixels[axis][j] = max(pixels[axis][j] * all_[j] / (2.0 + 2.0 * (reach[axis][j].x + reach[axis][j].y)), 1.0);
         }
         // Its window is too small, or too little of it lies on its surface.
-        uint asks = 0u, steps = 0u;
+        uint asks = 0u, steps = 0u, crosses = 0u;
         bool row = true, column = true;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
             if (j >= slots.many || width.of[j] <= 0.0 || (heft >> (5u * j) & 31u) == 0u) continue;
             if (many * f->rays >= kCalm && high[j] - low[j] <= 2e-3 && (wide >> j & 1u) == 0u) continue;
             if (room[j] >= kOpen && least[j] >= kEachWay && cover[j] >= kFull * room[j]) continue;
             asks |= 1u << j;
+            if (high[j] - low[j] > .3 && width.of[j] < 2.0 * max(m.side.x, m.side.y)) crosses |= 1u << j;
             row = row && partly[0][j] >= .9, column = column && partly[1][j] >= .9;
         }
         if (asks == 0u) continue;
@@ -943,11 +945,12 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const float hears = min(goes == 1u ? pixels[0][j] : goes == 2u ? pixels[1][j] : 1.0, 4.0);  // after four pixels their points come again
             steps |= stepsFor((needOf(gives[j], there) / countsIn(slots, j, skin)) / hears, (wide >> j & 1u) != 0u ? 7u : 5u) << (3u * j);
         }
-        if (steps != 0u) listOwn(id, k | goes << 2 | steps << kRaysAt);
+        if (steps != 0u) listOwn(id, k | goes << 2 | steps << kRaysAt | crosses << kCrossesAt);
     }
 }
 
-// Whole light or none, by the first few of its own rays and by those it had asked before.
+// Whole light or none, by the first few of its own rays and by those it had asked before. Not where an edge narrower than a pixel
+// goes by: a tenth of the pixel that it cuts off is met by one ray in ten, and without those the edge comes out as steps.
 static const uint kFirstOwn = 4u;
 bool settledBy(uint asked, Asked o, float before) {
     if ((asked != kFirstOwn && asked != 2u * kFirstOwn) || o.sent <= 0.0) return false;
@@ -1067,7 +1070,7 @@ void csOwn() {
                 if (shared && o.sent > sentBefore) o.arrived = arrivedBefore + (o.arrived - arrivedBefore) / (o.sent - sentBefore), o.sent = sentBefore + 1.0;
                 ++asked, ++rays;
             } else asked = asks;
-            const bool done = asked >= asks || (asks < 64u && !shared && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j)));
+            const bool done = asked >= asks || (asks < 64u && !shared && (what >> kCrossesAt >> j & 1u) == 0u && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j)));
             if (!done) continue;
             const float2 whole = float2(o.arrived, o.sent), shine = float2(o.shone, o.shines), rest = two ? max(whole - shine, 0.0) : whole;
             put(slots, j, skin, rest, asked, all_, (what >> 2 & 3u) != 3u, light, hefts);
