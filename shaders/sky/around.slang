@@ -52,6 +52,7 @@ static const uint kMoved = 1u;  // something moves, and `now` holds what it take
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
+static const uint kSomeTiles = 32u;  // the frame is asked for some tiles alone (sky.h's kFreshForm)
 static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 
@@ -223,7 +224,6 @@ struct Push<Light> {
 // A frame's knots; of another view none.
 static const uint kKnotsAt = 14u;  // of `lists`: csApart says there where they are, for the kernels with rays, whose block is full
 static const uint kKnotted = 16u;  // of SkyFrame::flags
-static const uint kSomeTiles = 32u;  // the same: the frame is asked for some tiles alone (sky.h's kFreshForm)
 static const uint kFreshAt = 12u, kKeptAt = 16u;  // of `lists`, as kKnotsAt
 static const uint kFreshHead = 8u;  // words before the tiles
 #ifdef TAKE
@@ -295,6 +295,8 @@ Opens times(Opens x, float share) {
 // ends, and all of a key view's in one may be a tenth of a second. A band is 67 million rays, and the last has all the rest.
 // node.cpp's.
 static const uint kBands = 16u, kFrameBands = 4u, kBand = 1u << 18, kFrameBand = 1u << 21;  // surfaces
+static const uint kSomeBand = 1u << 18, kTogether = 8u;  // where a frame is asked for some tiles: `kTogether` surfaces a group, whose
+                                                         // lanes divide each one's rays, for a pass of few takes as long as its longest lane
 static const uint kBandSizes = 16u;                    // of `own`: the bands' arguments, 4 words each
 static const uint kHead = 32u, kOwnHead = kBandSizes + 4u * kBands;  // words
 static const uint kKeptWords = 6u;                     // of one of a key view's other surfaces: k, light and Opens
@@ -329,6 +331,7 @@ bool inList(inout uint group, uint which, uint2 part) {
     group += part.x;
     return part.y == 0u || group < g.lists[4u * which];
 }
+uint someOr(uint which) { return (g.frame->flags & kSomeTiles) != 0u ? kAsk : which; }  // few tiles are not told apart by their edges
 uint2 wordsOf(uint64_t v) { return uint2(uint(v), uint(v >> 32)); }
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
@@ -821,7 +824,19 @@ void csKnotsFresh(uint3 id : SV_DispatchThreadID) {
     if (id.x >= 9u * fresh[3]) return;
     const uint tile = fresh[kFreshHead + id.x / 9u], which = id.x % 9u;
     const uint2 on = uint2(which % 3u, which / 3u), at = uint2(tile & 0xffffu, tile >> 16) * 2u + on;
-    if (any(at >= knotsOf().count()) || (any(on > 1u) && asksFor(int2(at * kKnotsApart)))) return;
+    if (any(at >= knotsOf().count())) return;
+    const uint2 p = at * kKnotsApart;
+    if (any(on > 1u) && asksFor(int2(p))) return;
+    const KeptLight has = ((From*)g.from)->kept;
+    if (any(on > 1u) && uint64_t(has.rest) != 0u) {
+        const uint o = knotsOf().first() + at.y * knotsOf().count().x + at.x;
+        const uint4 light = uint64_t(has.knots) != 0u ? has.knots[o] : 0u;
+        *knotAt(at) = 0u;
+        knotted()[o] = light;
+        const Pixel x = pixelAt(int2(p));
+        if (x.count != 0u && any(light != 0u)) *knotAt(at) = uint2(x.first.x, x.first.y & 0xfffffffu | knotOf(surfaceIn(x, int2(p), 0u)) << 28);
+        return;
+    }
     knot<false, true>(at);
 }
 [shader("compute")]
@@ -1248,15 +1263,23 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
-Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+Rays asked(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
     const float3x3 axes = openFrame(s.normal);
     Rays o = {};
     for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, turn, g.frame->point[(first + q) % kPoints], o);
+    return o;
+}
+// What `count` of them say together.
+void average(Ask whose, bool moving, Spot s, uint count, inout Rays o) {
     const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0, asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
     // Those under the plane are as open as the others are.
     if (asked > 0.0) o.sum.opens = plus(o.sum.opens, o.under, (o.sum.out.x + o.sum.out.y + o.sum.out.z) / asked);
     o.sum.opens = times(o.sum.opens, each / float(count));
     o.sum.out *= each / float(count), o.sum.free *= each / float(count), o.sum.asked /= float(count), o.sum.whole /= float(count);
+}
+Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+    Rays o = asked(whose, moving, s, first, count, turn);
+    average(whose, moving, s, count, o);
     return o;
 }
 
@@ -1482,7 +1505,9 @@ void alone(bool all, uint2 id) {
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
-        if ((o & 63u) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
+        const bool some = !all && (g.frame->flags & kSomeTiles) != 0u;
+        if (some && o >= kFrameBands * kSomeBand) continue;  // it keeps to what it shares
+        if ((o & (some ? kTogether - 1u : 63u)) == 0u) InterlockedAdd(g.own[kBandSizes + 4u * min(o / (all ? kBand : some ? kSomeBand : kFrameBand), (all ? kBands : kFrameBands) - 1u)], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
         g.own[kOwnHead + 2u * o + 1u] = k | (row ? 1u : column ? 2u : 3u) << 2;
     }
@@ -1495,7 +1520,8 @@ void csAloneAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    if (inList(group.x, kEdge, g.openB)) alone(false, tileAt(kEdge, group.x) * 8u + lane.xy);
+    const uint list = someOr(kEdge);
+    if (inList(group.x, list, g.openB)) alone(false, tileAt(list, group.x) * 8u + lane.xy);
 }
 
 // Those that share on hold four sets of directions between them, the others all the same one: others would leave a pattern.
@@ -1521,10 +1547,39 @@ void csOwnMoved(uint3 id : SV_DispatchThreadID) { own<Ask::Moved>(id.x); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwnFresh(uint3 id : SV_DispatchThreadID) { own<Ask::Fresh>(id.x); }
+groupshared Rays groupRays[64];
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOwnSome(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint kLanes = 64u / kTogether, id = (group.x + g.openB.x) * kTogether + uint(uint64_t(g.edge)) * kSomeBand + lane / kLanes, part = lane % kLanes;
+    groupRays[lane] = {};
+    if (id < min(g.own[kOwnCount], g.frame->list)) {
+        const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
+        const uint2 px = uint2(at & 0xffffu, at >> 16);
+        const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u, each = (g.frame->own + kLanes - 1u) / kLanes, first = part * each;
+        const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what & 3u);
+        if (s.lit && first < g.frame->own) groupRays[lane] = asked(Ask::Fresh, false, spotOf(px, s), 16u * set + first, min(each, g.frame->own - first));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (part != 0u || id >= min(g.own[kOwnCount], g.frame->list)) return;
+    const uint at = g.own[kOwnHead + 2u * id], what = g.own[kOwnHead + 2u * id + 1u];
+    const uint2 px = uint2(at & 0xffffu, at >> 16);
+    const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what & 3u);
+    if (!s.lit) return;
+    Rays r = groupRays[lane];
+    for (uint k = 1u; k < kLanes; ++k) {
+        const Rays v = groupRays[lane + k];
+        r.sum.out += v.sum.out, r.sum.asked += v.sum.asked, r.sum.free += v.sum.free, r.sum.whole += v.sum.whole, r.sum.opens = plus(r.sum.opens, v.sum.opens, 1.0), r.under = plus(r.under, v.under, 1.0);
+    }
+    average(Ask::Fresh, false, (Spot)0, g.frame->own, r);  // which asks a spot of what moves alone
+    r.sum.goes = what >> 2;
+    keepFound(workAt(int2(px), s.index), r.sum);
+}
 
 void gather(bool all, bool down, uint group, uint2 lane) {
-    if (!inList(group, down ? kEdge : kNear, all ? g.openB : wordsOf(uint64_t(g.own)))) return;
-    const uint2 id = tileAt(down ? kEdge : kNear, group) * 8u + lane;
+    const uint list = someOr(down ? kEdge : kNear);
+    if (!inList(group, list, all ? g.openB : wordsOf(uint64_t(g.own)))) return;
+    const uint2 id = tileAt(list, group) * 8u + lane;
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
     const float2 wide = wideNear(p);

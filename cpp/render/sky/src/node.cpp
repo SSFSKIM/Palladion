@@ -122,12 +122,12 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
   const auto ask = [&](const char* name, const char* asked, const char* alone, const char* own, const char* across, const char* down, Uses scenes) {
     if (key) out.push_back({name, asked, Module::Rays, 8, with(with(seen, scenes), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Work, Write}, {Edge, Write}})});
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
-    out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
-    out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
+    if (!fresh) out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
+    out.push_back({"alone", alone, Module::Rays, fresh ? kAsk : kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
     for (U band = 0; band < (held ? 1 : key ? kBands : kFrameBands); ++band)
       out.push_back({"own", own, Module::Rays, kOwnBand + 16 * band, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
-    out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
-    out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
+    out.push_back({"across", across, Module::Rays, fresh ? kAsk : kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
+    out.push_back({"down", down, Module::Rays, fresh ? kAsk : kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
   const auto settle = [&] {
     out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(with(seen, opens), knots), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
@@ -150,7 +150,7 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     if (fresh) {  // few enough that what the patches don't tell needs no passes of its own
       out.push_back({"clear", "", {}, 0, {{Edge, Write}}, gpu::PassKind::Fill});
-      out.push_back({"knots", "csKnotsFresh", Module::Take, kFreshKnots, with(with(seen, from), {{Of::Fresh, Read, true}, {Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
+      out.push_back({"knots", "csKnotsFresh", Module::Take, kFreshKnots, with(with(seen, from), {{Of::Fresh, Read, true}, {Of::Kept, Read}, {Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
     } else {
       out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
     }
@@ -160,7 +160,7 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
     else out.push_back({"apart", "csApart", Module::Take, 8, apart});
     out.push_back({"missing", fresh ? "csMissingFresh" : "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}})});
     if (!fresh) out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}})});
-    ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
+    ask("ask", "csAskFresh", "csAlone", fresh ? "csOwnSome" : "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
   report();
@@ -349,8 +349,9 @@ Sizes sizes(const SizeContext& c, const Quality& quality) {
       say("knots", (c.height + kKnots - 1) / kKnots, knots * 2 * kPixel), say("knots left", (c.height + kKnots - 1) / kKnots * knots / 64, 64 * 2 * kPixel);
       say("apart", down, across * 64 * 2 * kPixel), say("missing", (pixels + rest + 63) / 64, 64 * 2 * kPixel), say("left", (pixels + rest + 63) / 64, 64 * 2 * kPixel);
     }
+    const bool some = form == Form::Frame && !n.inputs[Fresh].empty();  // eight surfaces a group (csOwnSome)
     say("edges", 1, tiles * kTile);
-    say("own", own / 64, 64 * (kPixel + (form == Form::Moving ? 2 : 1) * quality.own * ray));
+    say("own", own / (some ? 8 : 64), (some ? 8 : 64) * (kPixel + (form == Form::Moving ? 2 : 1) * quality.own * ray));
     say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
   } catch (const std::exception& e) {
     s.error = e.what();
