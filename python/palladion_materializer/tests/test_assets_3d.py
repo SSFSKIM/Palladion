@@ -134,7 +134,7 @@ def test_what_the_author_changed_makes_it_stale_and_renewing_goes_step_by_step(e
     paid = len(env.calls())
     m.write_bytes(dump_bytes(manifest(*chain(prompt="an old nurse"))))
     got = outcomes(env.materialize(m, lock))["people/nurse"]
-    assert got["outcome"] == "stale" and "people/nurse/picture" in got["message"] and len(env.calls()) == paid
+    assert got["outcome"] == "stale" and "the author said" in got["message"] and len(env.calls()) == paid
     for _ in range(2):  # a second renewal finds the candidate of the first
         got = outcomes(env.materialize(m, lock, "people/nurse", extra=("--renew",)))
         assert got["people/nurse/picture"]["outcome"] == "candidate"
@@ -461,7 +461,7 @@ def test_the_files_of_an_input_that_was_replaced_since_still_reach_an_empty_remo
     (lambda r: r[2].update(form={**FORM, "extent": ["0.5", "0", "1.7"]}), "not above 0"),
     (lambda r: r[2].update(form={**FORM, "origin": "part:foot"}), "part:<one of its parts>"),
     (lambda r: r[2].update(form={**FORM, "parts": [{"name": "a/b"}]}), "a part's name"),
-    (lambda r: r[1].update(conditioning=[]), "from words or pictures"),
+    (lambda r: r[1].update(conditioning=[]), "from words or an input"),
 ])
 def test_a_chain_that_cannot_be_is_refused_before_anything_is_spent(edit, why):
     doc = manifest(*json.loads(json.dumps(chain())))
@@ -498,7 +498,7 @@ def test_schemas_take_what_the_library_writes(env):
     for p in (lock / "assets").rglob("*.json"):
         entry = json.loads(p.read_text())
         validator("asset").validate(entry)
-        for bad in ({"blob": "x"}, {"media": {}}, {"more": 1}):
+        for bad in ({"blob": "x"}, {"more": 1}, *([{"media": {}}] if entry["kind"] != "image" else [])):
             assert not validator("asset").is_valid({**entry, **bad})
     blob = read_lock(lock).assets["people/nurse/mesh"]["blob"]
     validator("files").validate(read_files(blob, BlobStore(env.home / "blobs")))
@@ -570,10 +570,12 @@ def test_what_is_measured_is_what_is_drawn(tmp_path):
     got = measure(tmp_path / "m.glb")
     assert got["extent"] == ["2", "2", "2"] and got["joints"] == 1, got
     g = Glb.read(_box(tmp_path))
-    g.doc["nodes"] = [{"mesh": 0}] * 1_000_000
-    g.doc["scenes"][0]["nodes"] = list(range(1_000_000))
-    (tmp_path / "m.glb").write_bytes(g.bytes())
-    assert "too many" in measure(tmp_path / "m.glb")["unread"]
+    for n_nodes, count in ((200_000, 24), (1000, 1 << 15)):  # too many places, and too many points in them
+        g.doc["nodes"] = [{"mesh": 0}] * n_nodes
+        g.doc["scenes"][0]["nodes"] = list(range(n_nodes))
+        g.doc["accessors"][n]["count"] = count
+        (tmp_path / "m.glb").write_bytes(g.bytes())
+        assert "too many" in measure(tmp_path / "m.glb")["unread"]
     g = Glb.read(_box(tmp_path))
     at = g.doc["bufferViews"][g.doc["accessors"][n]["bufferView"]]["byteOffset"]
     g.data = g.data[:at] + np.float32([np.nan]).tobytes() + g.data[at + 4:]

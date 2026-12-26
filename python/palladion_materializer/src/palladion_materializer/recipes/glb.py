@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+from collections import deque
 from pathlib import Path
 from typing import Any, Iterator, NamedTuple
 
@@ -17,6 +18,7 @@ _TYPES = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: 
 _WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 DEEP = 200
 MOST = 1 << 24  # points that are looked at, each standing of a mesh for itself: a small file may draw one a million times
+MOST_NODES = 1 << 17
 _TRIANGLES, _STRIP, _FAN = 4, 5, 6
 
 
@@ -109,16 +111,18 @@ class Glb:
 
     def nodes(self) -> Iterator[tuple[int, dict, np.ndarray]]:
         """Every node of the scene with its place in it."""
-        todo, seen = [(n, np.eye(4), 0) for n in self.roots()], set()
+        if len(self.doc["nodes"]) > MOST_NODES:
+            raise Unread(f"has {len(self.doc['nodes'])} nodes, too many to measure")
+        todo, seen = deque((n, np.eye(4), 0) for n in self.roots()), set()
         while todo:
-            n, above, deep = todo.pop(0)
+            n, above, deep = todo.popleft()
             if n in seen or deep > DEEP:
                 raise Unread(f"node {n} hangs from itself, or too deep")
             seen.add(n)
             node = self.doc["nodes"][n]
             here = above @ self.matrix(node)
             yield n, node, here
-            todo += [(c, here, deep + 1) for c in node.get("children", ())]
+            todo.extend((c, here, deep + 1) for c in node.get("children", ()))
 
     def _posed(self, primitive: dict, skin: dict, places: dict[int, np.ndarray], points: np.ndarray) -> np.ndarray:
         """A mesh on a skeleton stands where its bones are, whatever its own node says."""

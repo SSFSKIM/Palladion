@@ -298,8 +298,8 @@ def _check_requests(
             cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
             if kind not in caps.SOLID_KINDS or "prompt" in spec:
                 ck.string(spec.get("prompt"), f"{w}.spec.prompt")
-            elif not [c for c in cond if isinstance(c, dict) and c.get("role") != "mesh"] and kind != "skeleton":
-                raise ck.fail(f"{w}.spec.prompt", f"a {kind} is made from words or pictures: give a prompt or an input")
+            elif not [c for c in cond if isinstance(c, dict) and (c.get("role") != "mesh" or kind != "texture")]:
+                raise ck.fail(f"{w}.spec.prompt", f"a {kind} is made from words or an input: give a prompt or an input")
             if kind in ("skeleton", "texture") and [c.get("role") for c in cond if isinstance(c, dict)].count("mesh") != 1:
                 raise ck.fail(f"{w}.conditioning", f"a {kind} is made for one mesh: give it as the input of that role")
             if kind == "video":
