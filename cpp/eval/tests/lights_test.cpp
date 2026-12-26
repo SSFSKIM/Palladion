@@ -352,8 +352,7 @@ TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
     const auto sun = s.light();
     s.base(sun, P::Illuminance, constant({of.dims ? 4. : 8.}));
     if (of.writes) s.base(s.path(0, unit_square()), P::Translation, constant({9, 9, 0}));  // flat, and no light falls on it
-    automatic(s);
-    if (of.more) of.more(s, floor, thing, sun);
+    if (of.more) of.more(s, floor, thing, sun);  // without a fill the build itself measures nothing
     auto b = build(s);
     EXPECT_TRUE(b) << (b ? "" : refusal(s));
     return b ? b->file : std::vector<std::uint8_t>{};
