@@ -116,6 +116,7 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
   ctx.resolver = &resolver;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch;
+  ctx.placed_by_lifetime = ex.placed_by_lifetime;
   ctx.lifetime_fill = ex.lifetime_fill;
 
   // Every frame admitted is let go once the run is over, after its last submission completed (each is waited on).

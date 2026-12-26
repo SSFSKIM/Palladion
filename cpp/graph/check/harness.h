@@ -41,6 +41,9 @@ struct Exec {
   std::function<gpu::Completion(gpu::Serial)> completion;
   /// Off forces separate slots for every run, including the shutter extension (poison control).
   bool reuse_scratch = true;
+  /// InstanceContext::placed_by_lifetime for every run, as the frame loop sets it where the device's slots share memory:
+  /// reuse then makes one slot of a recycled group's products alone.
+  bool placed_by_lifetime = false;
   bool kernels = false;  // the device runs kernels, so the bytes mean something
   /// The snapshot `pipelines` was warmed from, which the runs are planned against; null: world(). graph-cost's warming
   /// arms set their salted copy of the world (salt.h).

@@ -257,6 +257,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
+  ctx.placed_by_lifetime = ex.placed_by_lifetime;
   ctx.time_each_dispatch = run.time_each_dispatch;
   ctx.lifetime_fill = ex.lifetime_fill;
   ctx.time_each_pass = run.time_each_pass;
