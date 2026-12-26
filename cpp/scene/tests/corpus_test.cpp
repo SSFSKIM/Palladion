@@ -383,6 +383,21 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
   s.tween(tongue, P::Angle, span(13, 3), constant({0}), constant({1}));
   s.tween(face, P::Opacity, span(15, 3), constant({1}), constant({0.5}));
   s.tween(wet, P::Opacity, span(17, 2), constant({1}), constant({0.5}));
+  // A light on the tongue's own colour, which lies there with less than all of it; and a badge on an image in that colour.
+  for (const auto of : {wet, deep}) s.pkg->composition->nodes[s.form_light(of, candle, stops, 0.3, 0.2)]->kind.AsFormLight()->on_base = true;
+  auto& print = *s.pkg->composition->nodes[deep]->kind.AsFormPaint();
+  print.base = std::make_unique<S::PaintUseT>(), print.base->node = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), true), print.base->unit = S::PaintUnit::Box;
+  s.tween(deep, P::FillColor, span(8, 3), constant({0.3, 0.1, 0.1}), constant({0.1, 0.3, 0.1}));
+  // Leaves that no frame paints: their pictures alone show them, a lit one and one that is there as far as its paint is.
+  const auto leaves = s.group(view), lit = s.path(leaves, unit_square());
+  s.pkg->composition->nodes[leaves]->part = S::Part::Source;
+  styled(s, lit);
+  const auto green = s.form_paint(ball, {0.2, 0.5, 0.2});
+  s.form_light(green, lamp, stops, 0.1, 0.1);
+  s.paint_with(lit, true, green);
+  s.tween(green, P::Opacity, span(5, 6), constant({1}), constant({0.25}));
+  auto& shade = s.cast(wet, leaves);
+  shade.picture = s.soft_picture(leaves, {0.1, 0.1}, true), shade.height = 1, shade.lamp = lamp;
   span.finish(20);
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -432,6 +447,19 @@ TEST(SceneCorpus, AHollowInItsOwnShadow) {
   EXPECT_NE(closing.all->hash, turned.all->hash);
   EXPECT_EQ(turned.own, last.own);
   EXPECT_EQ(last.all->draws[2].color[3], 0.5f);
+  // A frame alone has the leaf as the film has it.
+  for (const std::int64_t f : {14, 3, 9, 19}) {
+    Worker alone(o);
+    const auto leaf = [&](Worker& by) {
+      const auto desc = by.describe(f, {1}, d);
+      const Draw2* wet_ = nullptr;
+      for (const Draw2* x : desc->overlay[0]->draws)
+        if (x->form && x->form->casters.size() == 3) wet_ = x;
+      return wet_ ? wet_->form->casters[2].picture->soft->content->draws.at(0).color[3] : -1.f;
+    };
+    EXPECT_EQ(leaf(alone), leaf(w)) << f;
+    EXPECT_NEAR(leaf(w), f <= 5 ? 1 : f >= 11 ? 0.25 : 1 - 0.75 * double(f - 5) / 6, f <= 5 || f >= 11 ? 1e-6 : 0.2) << f;
+  }
 }
 
 // Soft edges (C2): on a plain fill, an image, a gradient and a drawing at rest; wider at one place than at another, one of

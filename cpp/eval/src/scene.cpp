@@ -3111,7 +3111,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   for (const double v : out.place)
     if (!std::isfinite(v)) return std::nullopt;
   if (c.picture) {
-    const double size = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
+    const double size = in.unit * shrink;  // by what the node stands in, however large it is itself
     out.rise += c.height * size, out.far = c.far * size;
     return std::isfinite(out.rise) && std::isfinite(out.far) ? std::optional(std::move(out)) : std::nullopt;
   }

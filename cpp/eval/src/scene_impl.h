@@ -842,6 +842,7 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
       lies(c.node, c.apart ? -1 : c.common, c.apart);
+      if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
       if (c.picture) {
@@ -1336,11 +1337,11 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
-  /// NaN as there.
+  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it;
+  /// and what a unit of the space that it stands in, its parent's, is there. NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
-    double height = 0;
+    double height = 0, unit = 1;
   };
   CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// The two under `common`, or, without one, each as `lying` has it.

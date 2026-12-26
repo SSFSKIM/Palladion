@@ -1361,7 +1361,16 @@ SceneEvaluator::Impl::CasterIn SceneEvaluator::Impl::caster_in(std::uint32_t cas
     return place_between(from.plane, {o[0] * x + o[2] * y + o[4], o[1] * x + o[3] * y + o[5]}, 0, to.plane, to.own);
   };
   const auto at = place_by(*two, caster, scene, {}), zero = place(0, 0), x = place(1, 0), y = place(0, 1);
-  return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2]};
+  // The space above it, by itself: its own size may be nothing.
+  std::array<double, 6> above{1, 0, 0, 1, 0, 0};
+  double own = 1;
+  if (caster == from.space) {  // which holds the part
+    const auto m = affine2(local_in(scene, caster, {}));
+    own = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+  } else if (const std::uint32_t up = std::uint32_t(nodes[caster].parent); up != from.space) {
+    above = affine2(relative(scene, up, from.space, {}));
+  }
+  return {{x[0] - zero[0], x[1] - zero[1], y[0] - zero[0], y[1] - zero[1], at[0], at[1]}, at[2], size_between(from.plane, above, to.plane, to.own) / own};
 }
 
 SceneEvaluator::Impl::LampIn SceneEvaluator::Impl::lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common,

@@ -4264,11 +4264,12 @@ def FormPaintEnd(builder):
 # both ends does not go through the middle.
 # What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
 # its shadow's edge is. What it is of counts by what it covers, not by its light: in it a FormPaint stands for its surface alone, without
-# lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, in the node's units, or where it `lies`
-# that high over each place that it shades, as hair does over a brow. A place takes what the picture has where the way from there to the
+# lights and casters. So `node` may be the user, or hold it. It lies `height` over the node's plane, or where it `lies` that high over each
+# place that it shades, as hair does over a brow: in the units of the space that the node stands in, its parent's, so that a shutter that is
+# scaled shut stays where it is. A place takes what the picture has where the way from there to the
 # lamp goes through it, less towards the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to
 # it, and nothing past that. What is thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its
-# shadow goes no farther than `far` along the form, in the node's units (0: as far as the lamp has it go), and grows to that as the lamp
+# shadow goes no farther than `far` along the form, in the units of `height` (0: as far as the lamp has it go), and grows to that as the lamp
 # goes down. A leaf, a railing, a fringe.
 # `inverse`: it takes what the picture leaves, 1 less that, and all where the picture ends: a wall about a window, the rim of a hollow by
 # the user's own outline. The shadow's reach doesn't count for it, past which a wall doesn't begin to let light by; a far lamp as low as
