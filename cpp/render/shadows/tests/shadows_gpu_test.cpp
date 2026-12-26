@@ -489,6 +489,39 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A camera a hair's breadth off a table sees pixels finer than the floats that the table's corners stand by.
+TEST(ShadowsGpu, ATableDoesNotShadeItselfHoweverNearItIs) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float high : {1.6e-2f, 1.6e-4f, 1.6e-5f, 1.1e-5f, 4.2e-6f})
+    for (const float up : {.25f, .9f}) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {16, 9};
+      scene::CameraStep c;
+      const float s = std::sin(.6f), o = std::cos(.6f);
+      c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, 0, 0, 1};
+      c.projection = schema::Projection::Perspective;
+      c.vertical_fov = .6f, c.near = 1e-9f, c.far = 1e3f;
+      v.steps = {c};
+      b.view(v);
+      b.lamp(sun({.6f, .3f, up}, .0093f));
+      b.draw3(box({{.0123f, -.0341f, -.02f - high}, {.8f, .45f, .02f}}));
+      const auto d = b.finish();
+      w.capacities = {};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      U seen = 0, dark = 0;
+      for (const Seen& at : w.seen)
+        if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
+      std::printf("[shadows] a table from %.1e m, a sun at %.2f: %u pixels see it, %u of them have less\n", double(high), double(up), seen, dark);
+      EXPECT_GT(seen, w.ask->width * w.ask->height / 2);
+      EXPECT_EQ(dark, 0u);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
 // from a part of the pixel alone draw it as steps.
 TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
