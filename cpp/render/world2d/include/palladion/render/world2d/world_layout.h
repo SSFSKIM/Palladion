@@ -25,8 +25,6 @@
 #define COPY_ACROSS 6     // whole: parts, across and down
 #define COPY_PARTS 8      // whole: the word where its parts begin
 #define COPY_SHARE 9
-#define COPY_BESIDE 10    // cells: how far to either side of its way the two reads lie that stand for a pixel's width; 0: one does
-#define COPY_LONG 11      // and the square, in cells, of what a read is longer by than its part of the way
 
 #define WORLD_IS_OWN 1       // else a kept picture
 #define WORLD_IS_SMEARED 2   // it moves while the shutter is open

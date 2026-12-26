@@ -40,7 +40,8 @@ struct CopyName {
   ir::Hash content;
   std::array<float, 2> cells{};  // of the picture that it is made from, to a unit
   std::array<float, 2> cell{};   // the copy's own, units
-  std::array<float, 2> disc{};   // the disc's diameters, units; 0: the picture itself, as light
+  std::array<float, 2> disc{};   // the disc's diameters, units. Below 0: the picture itself, each cell the
+                                 // light of its mean over a square that wide, as a pixel shows it
   std::int32_t x = 0, y = 0;     // the part, of COPY_PART tiles each way
   std::array<std::uint32_t, 2> size{};  // its cells, those beside it too: they follow from the rest
   bool operator==(const CopyName&) const = default;

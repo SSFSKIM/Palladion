@@ -47,6 +47,7 @@ uint* tileWord(uint partsAt, uint2 parts, uint first, int2 tile, uint side) {
     return (uint*)g.products[first + part[1].x] + own.y * where.z + own.x;
 }
 
+#ifndef WORLD_READ_PICTURES_ALONE
 // The kept picture at q, a place among the frame's pixels: its mean over a pixel there.
 float4 keptAt<let TURNS : bool>(uint4* L, float2 q) {
     const float4 turn = asfloat(L[(WORLD_PLACE + LAYER_TURN) / 4]);
@@ -84,7 +85,6 @@ float4 ownAt(uint4* L, float2 q, bool adding) {
     return v;
 }
 
-#ifndef WORLD_READ_PICTURES_ALONE
 // A copy's cells about one place of it.
 struct CopyPart {
     uint copy;        // which of the frame's
@@ -127,29 +127,22 @@ float4 copyAt(uint4* C, float2 q) {
 // in one read, along a line up to sixteen cells long.
 float4 copyAlong(uint4* C, float2 q, float2 way) {
     const float4 turn = asfloat(C[COPY_TURN / 4]);
-    const float2 share = asfloat(C[COPY_BESIDE / 4].zw), p = inCopy(C, q), go = turn.xy * way.x + turn.zw * way.y;
-    const float len2 = dot(go, go), len = sqrt(len2);
-    const float2 ahead = len > 1e-4f ? go * (1.0f / len) : float2(1.0f, 0.0f), side = float2(-ahead.y, ahead.x);
-    const float whole = max(sqrt(len2 + share.y), 1.0f);
-    float4 v = float4(0.0f);
-    const uint sides = share.x > 0.0f ? 2u : 1u;
-    for (uint i = 0u; i < sides; ++i) {
-        const float2 at = p + (sides == 2u ? (float(i) * 2.0f - 1.0f) * share.x : 0.0f) * side, reach = 0.5f * whole * abs(ahead);
-        const CopyPart part = CopyPart(C, at);
+    const float2 p = inCopy(C, q), go = turn.xy * way.x + turn.zw * way.y;
+    const float len = length(go), whole = max(len, 1.0f), share = asfloat(C[COPY_PARTS / 4].y);
+    const float2 ahead = len > 1e-4f ? go * (1.0f / len) : float2(1.0f, 0.0f), reach = 0.5f * whole * abs(ahead);
+    const CopyPart part = CopyPart(C, p);
+    if (part.there && all(part.in >= reach) && all(part.in + reach <= part.size)) {
         const float2 per = 1.0f / (part.size + 2.0f);
-        if (part.there && all(part.in >= reach) && all(part.in + reach <= part.size))
-            v += cellsOf(part).SampleGrad(g.smooth, (part.in + 1.0f) * per, (whole * ahead) * per, side * per);
-        else {  // it goes past the part: by cells
-            const uint many = min(uint(ceil(whole)), 16u);
-            float4 sum = float4(0.0f);
-            for (uint k = 0u; k < many; ++k) {
-                const CopyPart one = CopyPart(C, at + (((float(k) + 0.5f) / float(many) - 0.5f) * whole) * ahead);
-                if (one.there) sum += cellsOf(one).SampleLevel(g.smooth, (one.in + 1.0f) * (1.0f / (one.size + 2.0f)), 0.0f);
-            }
-            v += (1.0f / float(many)) * sum;
-        }
+        return share * cellsOf(part).SampleGrad(g.smooth, (part.in + 1.0f) * per, (whole * ahead) * per, float2(-ahead.y, ahead.x) * per);
     }
-    return (asfloat(C[COPY_PARTS / 4].y) / float(sides)) * v;
+    // It goes past the part: by cells.
+    const uint many = min(uint(ceil(whole)), 16u);
+    float4 sum = float4(0.0f);
+    for (uint k = 0u; k < many; ++k) {
+        const CopyPart one = CopyPart(C, p + (((float(k) + 0.5f) / float(many) - 0.5f) * whole) * ahead);
+        if (one.there) sum += cellsOf(one).SampleLevel(g.smooth, (one.in + 1.0f) * (1.0f / (one.size + 2.0f)), 0.0f);
+    }
+    return (share / float(many)) * sum;
 }
 
 // The layer's light through the lens, at q, before its opacity and brightness.

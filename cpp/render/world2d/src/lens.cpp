@@ -1,4 +1,5 @@
 // engine.lens2d: a part of a kept picture as the lens blurs it (lens2d.slang).
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
@@ -23,7 +24,8 @@ struct Push {
   U parts[2]{}, size[2]{}, reach[2]{};
   U adding = 0, disc = 0, tiles = 0;
   float most = 1;
-  U tile = 0, width = 0, height = 0, reads = 0, copies = 0, pad = 0;
+  U tile = 0, width = 0, height = 0;
+  float wide[2]{};
   std::uint64_t cells = 0, written = 0;
 };
 using Layout = shaders::push::lens2d::g;
@@ -94,6 +96,7 @@ void record(RecordContext& c) {
     const std::int64_t first = std::int64_t(i ? of.place.y : of.place.x) * COPY_TILE - 1 - std::int64_t(of.reach[i]);
     const double step = steps(of)[i];
     p.from[i] = float(double(first) * step - double(of.first[i])), p.step[i] = float(step);
+    p.wide[i] = float(std::max(-double(of.name.disc[i]) * double(of.name.cells[i]), 0.));
     p.parts[i] = of.parts[i], p.size[i] = size[i], p.reach[i] = of.reach[i];
   }
   if (of.drawn) p.tile = U(of.drawn->tile), p.width = of.drawn->width, p.height = of.drawn->height;

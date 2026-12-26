@@ -25,10 +25,7 @@ struct Lens {
     uint tile;
     uint width;
     uint height;
-    // What world_read.slang asks for, and nothing here uses.
-    uint reads;
-    uint copies;
-    uint pad;
+    float2 wide;         // the picture's cells whose mean a cell of the picture itself is; 0: not that
     DescriptorHandle<RWTexture2D<float4>> cells;  // of the copy: lensGather writes them,
     DescriptorHandle<Texture2D<float4>> written;  // lensTiles reads them
 };
@@ -85,6 +82,8 @@ struct Source {
     }
 };
 
+float4 seen(float4 v, bool encoded) { return encoded ? v : lightOf(v, g.adding != 0u, g.most); }
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void lensLight(uint3 t : SV_DispatchThreadID) {
@@ -92,7 +91,9 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
     // The mean over the cell, whose edges lie anywhere in the picture's: a size of those goes in steps, and its own doesn't.
     // What is less than 1/256 of a cell is left out; but one cell counts, however narrow the copy's is.
     const float least = 1.0f / 512.0f;
-    const float2 a = g.from + float2(t.xy) * g.step, b = a + g.step;
+    // Of the picture itself it is the light of a mean over a pixel's square, as the frame shows it at rest.
+    const bool itself = g.wide.x > 0.0f;
+    const float2 middle = g.from + (float2(t.xy) + 0.5f) * g.step, half_ = 0.5f * (itself ? g.wide : g.step), a = middle - half_, b = middle + half_;
     const int2 low = int2(floor(a + 1.0f / 256.0f)), high = max(int2(ceil(b - 1.0f / 256.0f)), low + 1);
     const int2 tile = low >> 4, last = (high - 1) >> 4;
     float4 v = float4(0.0f);
@@ -105,17 +106,18 @@ void lensLight(uint3 t : SV_DispatchThreadID) {
             const float part = max(to.x - from.x, least) * max(to.y - from.y, least);
             const Source source = Source(int2(tx, ty));
             if (source.kind() != LAYER_FULL) {
-                v += part * lightOf(source.smooth(0.5f * (from + to) - float2(corner)), g.adding != 0u, g.most), whole += part;
+                v += part * seen(source.smooth(0.5f * (from + to) - float2(corner)), itself), whole += part;
                 continue;
             }
             const int2 first = max(low, corner), end = min(high, corner + 16);
             for (int y = first.y; y < end.y; ++y)
                 for (int x = first.x; x < end.x; ++x) {
                     const float2 in = max(min(b, float2(x, y) + 1.0f) - max(a, float2(x, y)), float2(least));
-                    v += in.x * in.y * lightOf(source.cell(uint2(x, y) & 15u), g.adding != 0u, g.most), whole += in.x * in.y;
+                    v += in.x * in.y * seen(source.cell(uint2(x, y) & 15u), itself), whole += in.x * in.y;
                 }
         }
-    g.light[t.y * g.size.x + t.x] = packed(v * (1.0f / whole));
+    v *= 1.0f / whole;
+    g.light[t.y * g.size.x + t.x] = packed(itself ? lightOf(v, g.adding != 0u, g.most) : v);
 }
 
 uint2 cells() { return uint2(g.tiles & 0xFFFFu, g.tiles >> 16) * uint(COPY_TILE) + 2u; }
