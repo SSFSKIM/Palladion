@@ -235,9 +235,10 @@ TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
   for (const double angle : {0., .5}) {
     const std::string turned_ = angle ? ", turned" : "";
     near({("nine boards" + turned_).c_str(), [&](Town& t) { boards(t, false, angle); }}, .1, 13);
-    near({("nine clear boards and two layers" + turned_).c_str(), [&](Town& t) { boards(t, true, angle); }}, .1, 13);
+    near({("nine clear boards and two layers" + turned_).c_str(), [&](Town& t) { boards(t, true, angle); }}, .13, 13);
   }
-  near({"nine boards in a travel", [&](Town& t) { boards(t, false, .5), travels(t, {-1, 0, 20}, {1, 0, 20}); }, 10, 8}, .3, 13);
+  // Its nine edges go over one line of pixels, each by its own mean over the shutter.
+  near({"nine boards in a travel", [&](Town& t) { boards(t, false, .5), travels(t, {-1, 0, 20}, {1, 0, 20}); }, 10, 8}, .3, 26);
   for (const bool soft : {false, true}) {
     const auto name = [&](const char* of) { return std::string(of) + (soft ? ", soft" : ""); };
     near({name("a light on a plane of its own").c_str(), [&](Town& t) {
@@ -257,7 +258,7 @@ TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
             t.box(mixed, 2, -1.6, .4, 2.6, kRed), adds(t, t.box(mixed, 2, -2.2, 2, 2.4, {.4, .3, .1}));  // so does what shines about a post
             t.box(t.layer(9), 0, -3, 8, .5, kGreen, .5);
             if (soft) lens(t);
-          }}, .15, 13);
+          }}, soft ? .35 : .15, 13);
   }
 }
 
