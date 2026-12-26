@@ -7,12 +7,15 @@ that nobody knows yet: a tracker with a constant that the build finds."""
 from __future__ import annotations
 
 import contextlib
+import itertools
+import linecache
 import math
+import sys
 
-from palladion.expr import call_site
+from palladion.expr import _internal, call_site
 from palladion.mobject.tracker import ValueTracker
 
-ASKED: list[Asked] = []  # by this process, in the order of the script: by it a run knows again what an earlier one measured
+ASKED: list[Asked] = []  # by this process, in the order of the script
 
 
 class Asked:
@@ -22,6 +25,7 @@ class Asked:
         self.thing, self.at, self.site = thing, at, site
         self.tracker = ValueTracker(0.0)
         self.tracker.node.found_at_build = True
+        self.words = _words() + ("" if thing is None else f" of a {type(thing).__name__}")  # by which a later run knows it again
 
     @property
     def number(self) -> float:
@@ -33,9 +37,35 @@ class Asked:
 
     def called(self) -> str:
         """What it is of, and where the script asks."""
-        name = "" if self.thing is None else f" of the {type(self.thing).__name__}" if not isinstance(self.thing, (list, tuple)) else " of the things"
-        where = f" at {self.site[0].rsplit('/', 1)[-1]}:{self.site[1]}" if self.site and self.site[1] else ""
+        name = "" if self.thing is None else " of the things" if isinstance(self.thing, (list, tuple)) else f" of the {type(self.thing).__name__}"
+        where = f" at {self.site[0].rsplit('/', 1)[-1]}:{self.site[1]}" if self.site[1] else ""
         return f"P.measured_exposure(){name}{where}"
+
+
+def _words() -> str:
+    """The call as the script has it: `measured_exposure(clock, at=4)`."""
+    f = sys._getframe(1)
+    while f is not None and _internal(f.f_code.co_filename):
+        f = f.f_back
+    if f is not None:
+        line, last, begin, end = next(itertools.islice(f.f_code.co_positions(), f.f_lasti // 2, None), (None,) * 4)
+        lines = linecache.getlines(f.f_code.co_filename, f.f_globals)[line - 1:last] if line and last else []
+        if lines and begin is not None and end is not None:  # columns are counted in bytes
+            whole = [x.encode() for x in lines]
+            whole[-1] = whole[-1][:end]
+            whole[0] = whole[0][begin:]
+            return " ".join(b"".join(whole).decode(errors="replace").split()).removeprefix("P.")
+    return "measured_exposure"
+
+
+def names(asked: list[Asked]) -> list[str]:
+    """Each by its words, those with the same ones told apart by their order."""
+    seen: dict[str, int] = {}
+    out = []
+    for a in asked:
+        seen[a.words] = seen.get(a.words, 0) + 1
+        out.append(a.words if seen[a.words] == 1 else f"{a.words} #{seen[a.words]}")
+    return out
 
 
 def measured_exposure(thing=None, *, at: float | None = None):
@@ -59,10 +89,9 @@ def measured_exposure(thing=None, *, at: float | None = None):
             raise ValueError(f"P.measured_exposure(at={at!r}): seconds from the scene's start, a number of 0 or more")
         at = float(at)
     asked = Asked(thing, at, call_site())
-    before = kept().numbers
-    if len(ASKED) < len(before):  # most likely what it is again: then the scene is built once
-        asked.number = before[len(ASKED)]
     ASKED.append(asked)
+    if (before := kept().numbers.get(names(ASKED)[-1])) is not None:  # most likely what it is again: then the scene is built once
+        asked.number = before
     return asked.tracker.value
 
 
