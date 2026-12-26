@@ -65,7 +65,7 @@ struct Choices {
   bool finished = false;
   /// And that finish changes something in this frame: what is fixed to the frame then comes by itself, and what lies under the
   /// finish may be brighter than white.
-  bool under_finish = false;
+  bool under_finish = false, fixed_apart = true;  // the second not where all its words are at rest: then only the bend above white comes after
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and

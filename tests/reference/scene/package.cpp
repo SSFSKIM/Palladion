@@ -1330,8 +1330,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       // What is fixed to the frame ends at white; what lies under the finish does not.
       Drawing above = std::exchange(picture, screen_picture(package, evaluator, now, choices.width, choices.height, true));
       if (above.draws.size() != picture.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
-      above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
-      out.fixed = laid(kept_->fixed, std::move(above));
+      if (choices.fixed_apart) {
+        above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
+        out.fixed = laid(kept_->fixed, std::move(above));
+      }
     }
     out.overlay = laid(kept_->overlay, std::move(picture));
   });

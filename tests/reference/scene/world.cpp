@@ -271,7 +271,7 @@ Trees::Trees(std::span<const World> instants) {
 
 namespace {
 bool rough_by_image(const Body& b) {
-  return b.written || b.matter || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
+  return b.written || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
 }
 bool coated_by_image(const Body& b) {
   return std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Coat; });
@@ -307,6 +307,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     if (body.strand && world_.surfaces != Surfaces::Defined) throw std::runtime_error(body.name + ": a thread has no matte part and no mirror to be drawn alone");
     if (body.node >= body_of_.size()) body_of_.resize(body.node + 1);
     body_of_[body.node] = b;
+    if (body.matter) mapped = true;  // its faces', by what it says there
     if (rough_by_image(body)) mapped = true;
     else by_roughness.insert(std::clamp(body.roughness, 0.0, 1.0));
     if (body.coat > 0) {

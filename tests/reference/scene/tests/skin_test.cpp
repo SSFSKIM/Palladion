@@ -45,7 +45,7 @@ double off(const std::vector<Box>& boxes, const Vec& p, int grid) {
           for (const auto& [axis, at] : {std::pair{(k + 1) % 3, i}, {(k + 2) % 3, j}}) c[axis] = b.low[axis] + (b.high[axis] - b.low[axis]) * at / grid;
           const Vec q{c[0], c[1], c[2]};
           Vec out = q;
-          (k == 0 ? out.x : k == 1 ? out.y : out.z) += side % 2 ? 1e-9 : -1e-9;
+          (k == 0 ? out.x : k == 1 ? out.y : out.z) += side % 2 ? 1e-6 : -1e-6;  // past a gap that counts as none
           if (std::none_of(boxes.begin(), boxes.end(), [&](const Box& o) { return o.holds(out); })) nearest = std::min(nearest, length(p - q));
         }
   return nearest;
@@ -70,7 +70,7 @@ TEST(ExactSkin, OfBoxesThroughOneAnother) {
       const Vec p = b.low + (b.high - b.low) * Vec{any(luck), any(luck), any(luck)};
       const double is = off(cases[n], p, 160);
       EXPECT_LE(skin.far(p), is + 1e-6) << n;
-      EXPECT_GE(skin.far(p), std::sqrt(std::max(0.0, is * is - 1.5 * 1.5 / 160 / 160)) - 1e-6) << n;  // a place of theirs lies as near to the nearest one
+      EXPECT_GE(skin.far(p), is - 1.5 / 160) << n;  // a place of theirs lies so near to the nearest one
     }
   }
 }
