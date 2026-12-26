@@ -888,6 +888,8 @@ class Camera(FrameCamera, Mobject):
             on_way, s = course._step(s, m, at.value), course.settled()
             goes = np.array([float(m.rate_func(p)) for p in np.linspace(0, 1, 129).tolist()] if m.run_time else [m.rate_func(1.0)], float)
             low, high = goes.min(), goes.max()
+            most = np.abs(np.diff(goes, 2)).max(initial=0.0)  # it may turn back between two of them, that much farther out
+            low, high = low - most * (low not in goes[[0, -1]]), high + most * (high not in goes[[0, -1]])
             knots = np.linspace(low, high, 65) if m._way is None else np.linspace(0, 1, len(m._evened[1]))
             ways += way(on_way, np.unique(np.clip([low, *knots, high], low, high))), way(s, np.zeros(1))
         return [] if None in ways else ways

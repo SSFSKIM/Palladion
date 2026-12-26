@@ -269,7 +269,7 @@ def near_end(s) -> float:
 def beside(*things, **camera):
     s = P.Scene(fps=30)
     s.add(*things)
-    s.camera.set(**{"at": (0, -10, 1), "look_at": (0, 50, 1), **camera})
+    s.camera.set(**{k: v for k, v in {"at": (0, -10, 1), "look_at": (0, 50, 1), **camera}.items() if v is not None})
     return s
 
 
@@ -316,6 +316,10 @@ def test_a_camera_that_goes_through_one_thing_shows_it_no_closer_for_the_sake_of
     assert of() < .02 and of(room) < .02, "the room it stands in all the while is no wall"
     assert of(wall) == .1 and of(room, wall) == .1
     assert of(room, at=(0, -30, 1)) == .1, "it comes in through the wall"
+    grazed = P.Box(.1, 10, 10).shift((5.0498, 0, 0))
+    turn = beside(P.Sphere(radius=.01).shift((3.55, -3.55, 0)), grazed, distance=5, at=None, look_at=(0, 0, 0), azimuth=-45 * D - np.pi / 256)
+    turn.play(turn.camera.animate.orbit(90 * D))
+    assert near_end(turn) == .1, "just inside its side, between two chords of the arc"
     arch = P.Torus(major_radius=3, minor_radius=.5).rotate(P.PI / 2, axis=P.RIGHT).shift((0, 0, 1))
     assert of(arch) < .02, "through a ring is through nothing"
 
@@ -380,6 +384,18 @@ def test_a_camera_at_rest_and_one_from_far_away_are_seen_to_be_near() -> None:
     round_it = beside(P.Sphere(radius=.01).shift((5.03, 0, 0)), at=(0, -5, 0), look_at=(0, 0, 0))
     round_it.play(round_it.camera.animate.orbit(350 * D))
     assert .003 < near_end(round_it) < .005, "on the arc, where no chord comes"
+
+
+def test_a_sheared_solid_is_no_farther_than_it_is() -> None:
+    """As an imported model's can be, whose parts are turned under a group that is stretched."""
+    from palladion.three_d.nearest import Solid, Way, nearest
+
+    cube, turn = P.Box().node.mesh, np.eye(4)
+    turn[:2, :2] = np.array([[1, -1], [1, 1]]) / 2**.5
+    points = cube[0].reshape(-1, 3) / np.abs(cube[0]).max()
+    solid = Solid(np.diag([100., 1, 1, 1]) @ turn, points, cube[1].reshape(-1, 3), points.min(0).astype(float), points.max(0).astype(float))
+    at = np.array([[0, 2**.5 + .02, 0]])
+    assert .01 < nearest([Way(lambda s: np.repeat(at, len(s), 0), np.zeros(1))], [solid], 1) <= .02
 
 
 def test_what_is_every_animations_is_the_cameras_too(monkeypatch) -> None:

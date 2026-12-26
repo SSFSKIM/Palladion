@@ -79,7 +79,9 @@ def _off(way: Way, solid: Solid, within: float) -> float:
     """How far `way` stays off the box about `solid`, no more than that and within a twentieth of it; 0 where it may touch it, and
     infinite where that is over `within`."""
     back = np.linalg.inv(solid.place)
-    size = np.linalg.norm(solid.place[:3, :3], axis=0)
+    size, axes = np.linalg.norm(solid.place[:3, :3], axis=0), solid.place[:3, :3].T @ solid.place[:3, :3]
+    if np.abs(axes - np.diag(np.diag(axes))).max() > 1e-9 * np.abs(axes).max():  # sheared: no farther than this, then
+        size = np.full(3, np.linalg.svd(solid.place[:3, :3], compute_uv=False)[-1])
 
     def off(points):
         at = points @ back[:3, :3].T + back[:3, 3]
@@ -159,7 +161,7 @@ def _through(way: Way, solid: Solid) -> bool:
     for _ in range(_ROUNDS):
         a, b = _pieces(p)
         bent, between, q = _bent(way, s, a, b)
-        split = (bent > 1e-4 * size) & close(a, b, bent)
+        split = (bent > 1e-7 * size) & close(a, b, bent)
         if not split.any():
             break
         if len(s) > 20000:
