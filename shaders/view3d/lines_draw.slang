@@ -222,6 +222,7 @@ struct Cover {
     float when;       // the middle of that
     float thin;       // of its half width to that of a pixel, up to 1
     float off;        // from its axis then, px
+    float goes, slides;  // while it is there: how far across the pixel, px, and what share of the piece passes along it
 };
 Cover covers(Piece i, float2 x) {
     Cover o = (Cover)0;
@@ -311,11 +312,13 @@ Cover covers(Piece i, float2 x) {
         p0 = clamp(min(q0, q1), t0, t1), p1 = clamp(max(q0, q1), t0, t1);
     }
     o.during = float2(p0, p1), o.when = 0.5 * (p0 + p1), o.off = lerp(d0, d1, o.when);
+    o.s = saturate(lerp(s0, s1, o.when) / max(i.more.x, 1e-3));
+    o.goes = abs(d1 - d0), o.slides = (s1 - s0) / max(i.more.x, 1e-3);
     return o;
 }
-// How much of it is in sight; of its light, what comes through the transparent things before it; and of what the pixel shows without it, over
-// the time that it passes, how much is of what it hides, of one that hides evenly (1).
-struct Sight { float seen, through, part; };
+// How much of it is in sight; of its light, what comes through lit glass before it; how much of it what is shown before it leaves open; and of all
+// that the pixel shows without it while it passes, how much is of what it hides: 1 where that is what it shows anyway.
+struct Sight { float seen, through, open, part; };
 #ifndef THREADS
 // What the pixel shows of the line at an instant is a place in the world, looked up where the view,
 // which shows the solid things in the middle of its time, has that. A thread is hidden as the thread is, not as the pixel that it
@@ -331,7 +334,7 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
         LineCamera* all = lineCameras(h);
         const float3 w = lerp(mapped(all[j].back, p), mapped(all[j + 1u].back, p), at - float(j));
         p = mapped(camera.view, w);
-        if (p.z <= camera.near) return { 0.0, 1.0, 1.0 };
+        if (p.z <= camera.near) return { 0.0, 1.0, 1.0, 1.0 };
         x = pixelOf(h, float3(p.xy * camera.focal, p.z));
     }
     const float before = p.z - max(lerp(i.z.z, i.z.w, k.s), 0.5) * (h->perspective != 0u ? p.z : 1.0) / camera.focal, near = max(before, camera.near);
@@ -339,7 +342,7 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
     const int2 q = clamp(int2(floor(x)), int2(0), int2(h->size) - 1);
     float seen = 0.0;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) seen += loadMS(g.depth, q, int(s)) <= own ? 0.25 : 0.0;
-    return { seen, 1.0, 1.0 };
+    return { seen, 1.0, 1.0, 1.0 };
 }
 #else
 Sight sight(Piece i, Cover k, float2 x, float z);
@@ -364,11 +367,11 @@ Out fsLine(Piece i) {
     c *= i.tint;
     if (g.shown == 0u) c.rgb = toLight(c.rgb);  // whole now: from here on it is light
     Sight in = sight(i, k, x, z);
-    // Before what is shown a card or glass takes of its cover too, and of a light's thread only of what it sends.
-    float open = 1.0;
-    if (g.shown == 0u) c.rgb *= in.through;
-    else open = in.through, in.part /= max(in.through, 1e-3);
-    const float seen = in.seen, a = saturate(k.c) * c.a * seen * open;
+    // What is shown before it leaves it so much of the pixel; lit glass takes of its light. A shown one has no light but its own.
+    if (g.shown != 0u) in.open *= in.through;
+    else c.rgb *= in.through;
+    in.part /= max(in.open, 1e-3);
+    const float seen = in.seen * in.open, a = saturate(k.c) * c.a * seen;
     if (a <= 0.0) discard;
     const bool hides = (i.flags & LINE_COVERS) != 0u;
 #ifndef THREADS

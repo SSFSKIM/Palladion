@@ -569,8 +569,8 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr) {
+  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
     Drawing drawing(s);
     ir::Diagnostics d;
     std::shared_ptr<const scene::OpenedScene> scene;
@@ -584,7 +584,7 @@ class LinesOnTheGpu : public ::testing::Test {
     }
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.two_views = views, parts.lit = parts.lit || views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
@@ -598,7 +598,7 @@ class LinesOnTheGpu : public ::testing::Test {
     job.registry = registry, job.preset = preset;
     job.pipelines = begin_pipelines(*registry, *preset, *device);
     job.renderEpoch = render_epoch({}, *registry, *device);
-    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents());
+    const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, views});
     job.spec.id = 1;
     job.spec.streams.push_back({source->positions(), 0});
     job.source = source;
@@ -615,21 +615,37 @@ class LinesOnTheGpu : public ::testing::Test {
     ASSERT_EQ(out.size() % (std::size_t(s.shape.width) * s.shape.height), 0u);
   }
 
-  /// Draws it, and with PLD_LINES_PICTURES=<directory> leaves both pictures there.
+  /// Draws it, one that moves both ways (the worst of the two is returned; PLD_LINES_ONLY=steps or views for one of them), and with
+  /// PLD_LINES_PICTURES=<directory> leaves the pictures there.
   static Off against(const Shot& s, const std::string& name, U instants = 64) {
-    Off o;
-    std::vector<std::uint8_t> got;
+    Off worst;
+    const char* only = std::getenv("PLD_LINES_ONLY");
+    std::vector<std::uint8_t> got[2];
     double exposure = 1;
-    draw(s, got, &exposure);
-    if (::testing::Test::HasFatalFailure()) return o;
-    const U channels = U(got.size() / (std::size_t(s.shape.width) * s.shape.height));
+    const auto wanted = [&](bool views) { return s.steps == 1 ? !views : !only || !*only || std::string_view(only) == (views ? "views" : "steps"); };
+    for (const bool views : {false, true})
+      if (wanted(views)) draw(s, got[views], &exposure, views);
+    if (::testing::Test::HasFatalFailure()) return worst;
     const auto want = exact(s, exposure, s.steps == 1 ? 1 : instants);
     Shot bare = s;
     bare.strands.clear(), bare.copies.clear();
     const auto without = exact(bare, exposure, s.steps == 1 ? 1 : 8);
-    std::vector<std::uint8_t> a, b, plain;
-    draw(bare, plain);
-    if (::testing::Test::HasFatalFailure()) return o;
+    for (const bool views : {false, true}) {
+      if (!wanted(views)) continue;
+      std::vector<std::uint8_t> plain;
+      draw(bare, plain, nullptr, views);
+      if (::testing::Test::HasFatalFailure()) return worst;
+      const Off o = compared(s, name + (views ? ".views" : ""), got[views], plain, want, without);
+      worst.most = std::max(worst.most, o.most), worst.mean = std::max(worst.mean, o.mean);
+      if (std::fabs(o.light) >= std::fabs(worst.light)) worst.light = o.light;
+      if (o.bad >= worst.bad) worst.bad = o.bad, worst.pixels = o.pixels;
+    }
+    return worst;
+  }
+  static Off compared(const Shot& s, const std::string& name, const std::vector<std::uint8_t>& got, const std::vector<std::uint8_t>& plain, const std::vector<D3>& want, const std::vector<D3>& without) {
+    Off o;
+    const U channels = U(got.size() / (std::size_t(s.shape.width) * s.shape.height));
+    std::vector<std::uint8_t> a, b;
     double sum = 0, light = 0, off = 0;
     for (std::size_t i = 0; i < want.size(); ++i) {
       double most = 0, touched = 0, edge = 0;  // edge: how much the rest of the scene is off by itself, whose edges have four samples a pixel

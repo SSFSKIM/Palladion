@@ -1219,7 +1219,7 @@ bool display_cards(const void* frame) {
 Lights lights_of(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
   const auto lit = [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
-  if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit)) return Lights::Shown;
+  if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit) && std::ranges::none_of(s.lines, lit)) return Lights::Shown;
   const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display; }) || display_cards(frame);
   return display ? Lights::Two : Lights::Lit;
 }

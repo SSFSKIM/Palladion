@@ -28,39 +28,43 @@ bool goesAway(uint v, float code, float2 at, float raster, float f, out float ti
 }
 float luminance(float4 ow, float3 s) { return max(lightLuminance(ow.xyz) + lightLuminance(s), 0.0); }
 
-struct Looks {
-    float seen, through, hidden, all_;
-};
-// One moment, `share` of those that are asked. The line's front is `away` then, and `own` at the view's instant.
-void lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, float own, bool layered, float2 sheet, uint of, float share, inout Looks sum) {
+// What a line at a pixel has before it at one moment. `delta`: how far the line lies before each sample of the solid thing there, as the raster has
+// depths, and `code` whose that is. `light`: the light that comes through the lit glass before it; `open`: how much shown things leave open. Of all
+// that the pixel shows then, `hidden` is what the line hides.
+struct Look { float4 delta; float code, light, open, hidden, all_; };
+// The line's front is `away` then, and `own` at the view's instant.
+Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, float own, bool layered, float2 sheet, uint of) {
     const ViewRef r = g.views[v];
     const int3 p = clamped(on);
     const float2 depth = rasterIn(v);
+    Look to;
     float times;
 #ifdef GIVEN
     const uint2 its = r.near0.Load(p);
     const float solid = its.y != 0u ? rasterAt(depth, 1.0 / asfloat(its.x)) : 0.0, code = its.y != 0u && its.y <= kCodedDraws ? drawCode(its.y - 1u, false) : 0.0;
     const bool told = its.y <= kCodedDraws;
+    to.code = float(its.y);
 #else
     const float2 its = r.near0.Load(p);
     const float solid = depthOf(its.x, g.p->range[v]), code = its.y;
     const bool told = true;
+    to.code = code;
 #endif
     const bool knows = goesAway(v, code, on, solid, past(r, t), times) && told;
     // What nobody knows the way of is taken to go with the line or to stay as far away as it is: before neither, the line is seen.
     const float before = rasterAt(depth, max(knows ? away / times : min(away, own), 1e-6));
-    float seen = 0.0;
 #ifdef GIVEN
-    seen = solid <= before ? 1.0 : 0.0;
+    to.delta = float4(before - solid);
 #else
-    [ForceUnroll] for (uint s = 0; s < 4u; ++s) seen += (v == 0u ? loadMS(g.depth0, p.xy, int(s)) : loadMS(g.depth1, p.xy, int(s))) <= before ? 0.25 : 0.0;
+    [ForceUnroll] for (uint s = 0; s < 4u; ++s) to.delta[s] = before - (v == 0u ? loadMS(g.depth0, p.xy, int(s)) : loadMS(g.depth1, p.xy, int(s)));
 #endif
     float4 c;
     float3 d;
     pixelOf(r, p, false, c, d);
     apart(c, d);
     const float light = luminance(c, d);
-    float through = 1.0, hidden = light, all_ = light;
+    float through = 1.0;
+    to.light = to.open = 1.0, to.hidden = to.all_ = light;
     if (layered) {
         [loop] for (uint w = 0; w < g.p->views; ++w) {
             if (w != of) continue;
@@ -71,15 +75,17 @@ void lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
             float4 display = float4(0);
             if ((g.flags & DISPLAY_GLASS) != 0u) display = o.display.Load(q);
             const Layer layer = layerOf(o.glass.Load(q), display);
-            all_ = luminance(layer.ow, layer.s) + layer.through * light;
+            to.all_ = luminance(layer.ow, layer.s) + layer.through * light;
             const float2 its = rasterIn(w);
             const float kept = depthOf(near.x * (1.0 - 1.0 / 1024.0), g.p->range[w]);
             const bool go = goesAway(w, near.y, sheet, kept, past(o, t), times);
             const float line = rasterAt(its, max(go ? away / times : min(away, own), 1e-6));
-            if (kept > line) through = layer.through, hidden = layer.through * light;
-            else hidden = all_;
+            if (kept > line) through = layer.through, to.hidden = layer.through * light;
+            else to.hidden = to.all_;
         }
     }
+    if ((g.flags & DISPLAY_GLASS) != 0u) to.open = through;
+    else to.light = through;
 #ifndef GIVEN
     if ((g.flags & CARDED) != 0u) {
         // What the cards before the line show and let through, and what those between it and the rest do.
@@ -92,28 +98,32 @@ void lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
             uint rest = CardPlaces::key(cards->count, 0u, 0u);
             if (code != 0.0) rest = CardPlaces::key(cardRank(cards, v, solid), cardsBehind(cards, v, on, solid), 0u);
             const CardPlaces places = CardPlaces(cards, xy, word);
-            float4 before = float4(0, 0, 0, 1), between = float4(0, 0, 0, 1);
+            float4 front = float4(0, 0, 0, 1), between = float4(0, 0, 0, 1);
             CardBits bits = CardBits(cards, xy);
-            while (before.w * between.w > 1.0 / 1024.0 && bits.more()) {
+            while (front.w * between.w > 1.0 / 1024.0 && bits.more()) {
                 const uint k = bits.next();
                 if (k >= word.until()) break;
                 if (places.under(k, rest)) continue;
                 CardReader card = CardReader(cards, k);
                 const float4 one = card.time(cards, xy, t, word.still());
                 if (places.under(k, line)) between = float4(between.xyz + between.w * one.xyz, between.w * (1.0 - one.w));
-                else before = float4(before.xyz + before.w * one.xyz, before.w * (1.0 - one.w));
+                else front = float4(front.xyz + front.w * one.xyz, front.w * (1.0 - one.w));
             }
             const float among = lightLuminance(between.xyz);
-            through *= before.w;
-            hidden = before.w * (among + between.w * hidden);
-            all_ = lightLuminance(before.xyz) + before.w * (among + between.w * all_);
+            to.open *= front.w;
+            to.hidden = front.w * (among + between.w * to.hidden);
+            to.all_ = lightLuminance(front.xyz) + front.w * (among + between.w * to.all_);
         }
     }
 #endif
-    sum.seen += share * seen;
-    sum.through += share * seen * through;
-    sum.hidden += share * seen * hidden;
-    sum.all_ += share * all_;
+    return to;
+}
+// How much of the line is seen from one look to the next: where the same thing is there at both and the line goes through its surface between them, up
+// to there or from there on.
+float seenBetween(Look a, Look b) {
+    if (a.code != b.code) return dot(select(a.delta >= 0.0, 0.125, 0.0) + select(b.delta >= 0.0, 0.125, 0.0), float4(1.0));
+    const float4 front = max(max(a.delta, b.delta), 0.0), back = max(max(-a.delta, -b.delta), 0.0);
+    return dot(select(back <= 0.0, 1.0, front / max(front + back, 1e-20)), float4(0.25));
 }
 
 Sight sight(Piece i, Cover k, float2 x, float z) {
@@ -124,8 +134,11 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
     const float2 at = x - normalize(i.l0.xy + i.l1.xy) * (k.off * (1.0 - k.thin)) + float(g.p->margin);
     const float half = max(lerp(i.z.z, i.z.w, k.s), 0.5) * (g.head->perspective != 0u ? z : 1.0) / camera.focal, front = z - half;
     const float2 during = i.more.z + i.more.w * (2.0 * k.during - 1.0);  // of the shutter
-    const float going = i.more.w > 1e-4 ? i.more.y / (2.0 * i.more.w) : 0.0, middle = 0.5 * (during.x + during.y);
+    const float middle = 0.5 * (during.x + during.y), all_ = max(during.y - during.x, 1e-5);
     const bool still = (word & 0xffffu) == 0u, one = onlyFirst(tile), layered = (g.p->flags & LAYERED) != 0u && (word & kSees) != 0u;
+    // How far away what passes the pixel is: where on the piece that is changes as the piece goes along itself, and so does its distance.
+    const float going = (i.more.y + (i.z.y - i.z.x) * k.slides) / max(2.0 * i.more.w, 1e-4);
+    const bool rests = k.goes < 0.1 && abs(going) * all_ <= 1e-6 * z;
     uint cardLooks = 0u;
 #ifndef GIVEN
     if ((g.flags & CARDED) != 0u) {
@@ -133,22 +146,24 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
         if (cards.word != 0u && !cards.still()) cardLooks = still || one ? cards.moments() : (cards.moments() + 1u) / 2u;
     }
 #endif
-    Looks sum = { 0.0, 0.0, 0.0, 0.0 };
+    float seen = 0.0, light = 0.0, open = 0.0, hidden = 0.0, shows = 0.0;
     [loop] for (uint v = 0; v < g.p->views; ++v) {
         const ViewRef r = g.views[v];
-        const float2 whole = still ? (v == 0u ? float2(-1.0, 2.0) : float2(2.0, 2.0)) : one ? (v == 0u ? float2(-1.0, 2.0) : float2(2.0, 2.0)) : v == 0u ? float2(-1.0, 0.5) : float2(0.5, 2.0);
-        float2 part = clamp(during, whole.x, whole.y);
-        const float all_ = max(during.y - during.x, 1e-5);
-        if (part.y - part.x < 1e-5) {
-            if (during.y - during.x >= 1e-5 || middle < whole.x || middle >= whole.y) continue;
-            part = middle + float2(-0.5e-5, 0.5e-5);
+        if ((still || one) && v != 0u) break;
+        float2 part = during;
+        if (!still && !one) {
+            part = v == 0u ? min(during, 0.5) : max(during, 0.5);
+            if (part.y <= part.x && (during.y > during.x || (during.x < 0.5) != (v == 0u))) continue;
         }
+        const float share = during.y > during.x ? (part.y - part.x) / (during.y - during.x) : 1.0;
         uint n = 1u;
-        if (!still || (g.flags & CARDED) != 0u) n = clamp(uint(ceil(float(max(instants(v, tile), cardLooks)) * (part.y - part.x) * (one ? 1.0 : 2.0) - 0.01)), 1u, kMostLooks);
+        if (!still || cardLooks != 0u) n = clamp(uint(ceil(float(max(instants(v, tile), cardLooks)) * (part.y - part.x) * (one || still ? 1.0 : 2.0) - 0.01)), 1u, kMostLooks);
         Starts starts;
         if (!still && !one) starts = startsOf<GLASS>(v, tile, xy);
-        for (uint j = 0; j < n; ++j) {
-            const float t = lerp(part.x, part.y, (float(j) + 0.5) / float(n)), share = (part.y - part.x) / (all_ * float(n));
+        const bool once = still && rests && cardLooks == 0u;
+        Look last = (Look)0;
+        for (uint j = 0; j <= n; ++j) {
+            const float t = once ? middle : lerp(part.x, part.y, float(j) / float(n));
             float2 on = at, sheet = at;
             uint from = v, of = v;
             bool under = layered;
@@ -164,11 +179,23 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
                     sheet = hit.at, under = hit.near != kNone;
                 }
             }
+            Look now = last;
             [loop] for (uint w = 0; w < g.p->views; ++w)
-                if (w == from) lookPast(tile, xy, w, on, t, front + going * (t - middle), front + going * (g.views[w].time.x - middle), under, sheet, of, share, sum);
+                if (w == from) now = lookPast(tile, xy, w, on, t, front + going * (t - middle), front + going * (g.views[w].time.x - middle), under, sheet, of);
+            if (once) last = now;
+            if (j != 0u || once) {
+                const float so = once ? share : share / float(n), part = so * seenBetween(last, now);
+                seen += part;
+                light += part * 0.5 * (last.light + now.light);
+                open += part * 0.5 * (last.open + now.open);
+                hidden += part * 0.5 * (last.hidden + now.hidden);
+                shows += so * 0.5 * (last.all_ + now.all_);
+            }
+            if (once) break;
+            last = now;
         }
     }
-    const float seen = saturate(sum.seen);
-    if (seen <= 0.0) return { 0.0, 1.0, 1.0 };
-    return { seen, saturate(sum.through / seen), sum.all_ > 1e-6 ? clamp(sum.hidden / (seen * sum.all_), 0.0, 8.0) : 1.0 };
+    seen = saturate(seen);
+    if (seen <= 0.0) return { 0.0, 1.0, 1.0, 1.0 };
+    return { seen, saturate(light / seen), saturate(open / seen), shows > 1e-6 ? clamp(hidden / (seen * shows), 0.0, 8.0) : 1.0 };
 }
