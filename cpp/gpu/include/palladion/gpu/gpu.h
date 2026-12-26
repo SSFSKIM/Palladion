@@ -182,8 +182,9 @@ struct DeviceOptions {
     //  - textures, whose access is by index, and samplers;
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
-    // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). None given: where it
-    // has been measured to pay, which is Vulkan. Never under poison or guard, whose memory is each slot's own.
+    // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
+    // and waits more: every frame's work there for the frame before it. None given: off, or on under
+    // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
     // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
     // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
@@ -497,8 +498,7 @@ public:
     RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
     // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
     //  - an admission: the most it would add to one budget on its chain. That is its frame charge (Device::frameCharge,
-    //    each part at its chunk size), what a frame admitted without loans has to reserve of its share as its own included;
-    //    and what its share's charge (Device::queueCharge) is above the most that a frame there is charged already for the
+    //    each part at its chunk size), and what its share's charge (Device::queueCharge) is above the most that a frame there is charged already for the
     //    chunk it would join, or all of it for a chunk to be made or taken from the idle;
     //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
@@ -985,10 +985,13 @@ struct SurfaceAnswer {
 //    the same chunk again, unless it is more than twice what is asked, or leaves no room for the rest of its request.
 //  - A share may join a larger chunk than it is charged for, which is then as a loan is: where its frame alone holds that
 //    chunk, and a request of the frame's would fit the pool without what is beyond its charge, the answer is
-//    OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from the idle, a chunk of
-//    its own share's size class alone. Where a larger one stands it has no share, and what it asked for is reserved as
-//    its own memory, charged with the rest (so Frame::reserved is then more than Device::frameCharge of what it asked);
-//    but it joins one that a frame beside it holds (Reservation::beside), which stays for as long as it would wait.
+//    OwnEvent(LoansEnd).
+//  - A frame admitted without loans (Reservation::noLoan) is never answered so. It joins, or takes from the idle, a chunk of
+//    its share's own size class alone. Where a larger one stands, its admission takes or makes one of that size class for
+//    this frame: it stands for no other share, and neither waits for another's make nor keeps one waiting. It is charged
+//    as any share is, and since no other frame holds it, that is in full. It is idle from the frame's finish on. Under a
+//    lowered limit of the system's ("The system's budget") it counts as any chunk of the frame's: with the request that asks
+//    for it, then among the memory in use, and as an asker's own where that names this frame (Reservation::beside).
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
 // queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each

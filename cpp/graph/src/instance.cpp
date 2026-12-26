@@ -444,6 +444,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   gpu::PassGraph out;
   out.slots = std::move(g.slots);
   out.segments = std::move(g.segments);
+  out.pieces = g.pieces;
   std::vector<UsePart> parts;
   std::vector<std::string> labels;
   std::vector<PassSite> sites;

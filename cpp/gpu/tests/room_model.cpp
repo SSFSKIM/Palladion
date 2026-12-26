@@ -138,9 +138,7 @@ std::string digest(std::string* err) {
 // The queue's memory (gpu.h): an admission may ask a share, and a placement's frame may hold one. A chunk of kind 0 that the
 // shares take in turn stands while a frame holds it; a share no larger joins it, a larger one takes an idle chunk or makes
 // one beside it, one at a time. Its holders are charged together the largest share under each node. A frame admitted
-// without loans joins its own size alone and else reserves the share as its own part. A size here is its own size class,
-// so what such a frame needs is the same either way, and it never waits for the larger chunk to go (a budget that could hold
-// the one form and not the other: queue_memory_test.cpp).
+// without loans joins its own size alone, and beside a larger chunk that stands has one of its own that no other joins.
 // The gate form (ruled): a retry revalidates and runs its ungated parts first; a contender then enters the gate only as
 // its lineage's first gated entry or after a moved mark the gate reads; otherwise it is answered the standing refusal
 // without entering: AHolderEnds while the scope is stalled with it counted, never when nothing but what it holds for
@@ -208,7 +206,8 @@ const char* formName(Form f) { return f == Form::Fourth ? "fourth" : f == Form::
 // (P1). 61 a Device refusal counted against a stall before its recovery runs (E17).
 // The queue's memory: 62 an undone commit's share is a credit (its own rollback lets it into the gate again); 63 a holder's
 // end that leaves the chunk others hold calls nobody, though a node's charge fell; 64 the end of the make that others wait
-// for calls nobody; 65 a chunk larger than its lone holder's share is no loan of that frame.
+// for calls nobody; 65 a chunk larger than its lone holder's share is no loan of that frame; 66 a frame readmitted without
+// loans joins a larger chunk.
 // Redundancies and retired arms. 2 is redundant since its cohort's recovery left
 // the lineage value: the drain end's extra call meets a held-back retry. 8 and 10 are retired by ruling: the
 // own-rollback exclusion is gone and never has one judgement, the standing refusal's; 10 restores the old judgement at
@@ -364,9 +363,8 @@ struct State {
     uint8_t spun = 0;                    // a spinner's arrivals after its first
     uint8_t ord = 0;                     // the frames' admission order (olderThan)
     // The queue's memory: its chunks' bytes (0: none), which stands, which owner makes one (each + 1), the size of the last
-    // that stood; per owner, the chunk its frame holds (+ 1) and what its share is charged; the owners whose share is
-    // reserved as their own part (bits).
-    uint8_t qb[kN] = {}, qs = 0, qm = 0, ql = 0, qc[kN] = {}, qn[kN] = {}, fold = 0;
+    // that stood; per owner, the chunk its frame holds (+ 1) and what its share is charged.
+    uint8_t qb[kN] = {}, qs = 0, qm = 0, ql = 0, qc[kN] = {}, qn[kN] = {};
 };
 static_assert(std::is_trivially_copyable_v<State>);
 std::string key(const State& s) { return std::string(reinterpret_cast<const char*>(&s), sizeof s); }
@@ -435,8 +433,6 @@ void leaveShare(State& s, const World& w, int i, bool undone);
 // Of the chunk that owner i's frame holds, the bytes past its charge: its loan, when it alone holds it.
 int beyondOf(const State& s, int i) { return s.qc[i] ? s.qb[s.qc[i] - 1] - s.qn[i] : 0; }
 int loneBeyond(const State& s, int i) { return s.qc[i] && holdersOf(s, s.qc[i] - 1) == 1 ? beyondOf(s, i) : 0; }
-// Part k of an admission: its own, with its share where that is reserved as its own.
-int partOf(const State& s, const World& w, int i, int k) { return w.o[i].sz[k] + (k == 0 && (s.fold >> i & 1) ? w.o[i].share : 0); }
 // With no recording binding the old generation a resize needs room for the difference, but reserves the
 // entire new generation until publish (the old stays charged beside it).
 int resizeNeed(const State& s, const Spec& sp) { return std::max(0, int(sp.sz[0]) - int(s.prod)); }
@@ -721,7 +717,7 @@ void uncharge(State& s, const World& w, int r, int bytes) {
 }
 // A frame lets its share go: what each node is charged for the chunk falls to the largest that is left. A credit where the
 // root's falls (an undone commit's own is none), and a mark in any case. With its last holder the chunk is idle; one never
-// made is nothing (its reservation is its caller's to release).
+// made is nothing (its reservation is its caller's to release): the last of its admission's makes, so any that is undone.
 void leaveShare(State& s, const World& w, int i, bool undone) {
     if (!s.qc[i]) return;
     const int c = s.qc[i] - 1, charge = s.qn[i];
@@ -737,8 +733,8 @@ void leaveShare(State& s, const World& w, int i, bool undone) {
         else mark(s, w, kF);
     }
     if (!last) return;
-    if (s.qm != i + 1) pushIdle(s, chunk(0, 0, s.qb[c])), s.ql = s.qb[c];
-    if (s.qs == c + 1) s.qs = 0;
+    if (!undone || !(s.o[i].fresh & 4)) pushIdle(s, chunk(0, 0, s.qb[c]));
+    if (s.qs == c + 1) s.qs = 0, s.ql = s.qb[c];
     s.qb[c] = 0;
 }
 // The acknowledgement of every free the backend released (noteReleases): grouped.
@@ -1328,17 +1324,17 @@ Asked ask(State& s, const World& w, int i) {
     }
     if (sp.kind == KAdm) {
         const int stands = s.qs ? s.qb[s.qs - 1] : 0;
-        // Without loans a share joins its own size alone; where a larger one stands it is a part of the frame's own.
-        const bool folded = sp.share && sp.nol && stands > sp.share;
-        const int share = folded ? 0 : sp.share;
-        const uint64_t parts[4] = {uint64_t(sp.sz[0] + (folded ? sp.share : 0)), sp.sz[1], 0, 0};
+        // Without loans a share joins its own size alone; beside a larger one that stands it has a chunk of its own.
+        const int share = sp.share;
+        const bool apart = share && sp.nol && stands > share;
+        const uint64_t parts[4] = {sp.sz[0], sp.sz[1], 0, 0};
         const int total = int(parts[0] + parts[1]);
         if (!chainLimitsHold(s, sp.root, total + share)) return never();
         if (heldBehindGrowth(s, w, -1, sp.root)) return wait(np::Obstacle::Growth);
-        int c = share && stands >= share ? s.qs - 1 : -1;
+        int c = share && stands >= share && !apart ? s.qs - 1 : -1;
         if (!shareFits(s, w, sp.root, total, share, c)) return wait(np::Obstacle::Budget);
         const bool needsOne = share && c < 0;
-        if (needsOne && s.qm) return wait(np::Obstacle::Bound);  // one is made at a time; its end marks the root
+        if (needsOne && !apart && s.qm) return wait(np::Obstacle::Bound);  // one is made at a time; its end marks the root
         // Of the idle: the last that stood, unless it is more than twice the share or leaves the rest no room, else one of
         // the share's own size; out of the decision's sight, and back where it was unless the call commits.
         int tookAt = -1;
@@ -1387,11 +1383,11 @@ Asked ask(State& s, const World& w, int i) {
         }
         s.held = uint8_t(s.held + freshBytes);
         chainCharge(s, sp.root, total);
-        if (folded) s.fold = uint8_t(s.fold | 1u << i);
         if (share) {
             if (c < 0) {
                 c = newQueueChunk(s, more ? share : sizeOf(tookChunk));
-                if (more) s.qm = uint8_t(i + 1);
+                if (apart) {}
+                else if (more) s.qm = uint8_t(i + 1);
                 else s.qs = uint8_t(c + 1);
             }
             joinShare(s, w, i, c, share);
@@ -1459,6 +1455,7 @@ Asked ask(State& s, const World& w, int i) {
         if (l == 2 && gMut == 22) return never();
         if (l == 2 && gMut != 21) {
             unclaim();
+            if (o.noLoan == 2) a.bad = who(i) + " told LoansEnd though it was admitted without loans";
             dropFrame(s, w, i);
             o = Own{};
             o.ph = Ended, o.noLoan = 2;
@@ -1479,6 +1476,7 @@ Asked ask(State& s, const World& w, int i) {
             mark(s, w, kF);
             return ask(s, w, i);
         }
+        if (o.noLoan == 2) a.bad = who(i) + " told LoansEnd though it was admitted without loans";
         dropFrame(s, w, i);
         o = Own{};
         o.ph = Ended, o.noLoan = 2;
@@ -1597,9 +1595,9 @@ void leaveCall(State& s, const World& w, int i, np::Exit x, int spec) {
     setPressure(s, p);
     if (gMut == 2 && x == np::Exit::Refused && o.gated) s.recovering = 1, o.cohort = 1;
 }
-int makeSize(const State& s, const World& w, int i, int mk) {
+int makeSize(const World& w, int i, int mk) {
     const Spec& sp = w.o[i];
-    return sp.kind == KPlc ? sp.sz[0] : sp.kind == KAdm ? (mk == 2 ? sp.share : partOf(s, w, i, mk)) : sp.sz[mk];
+    return sp.kind == KPlc ? sp.sz[0] : sp.kind == KAdm ? (mk == 2 ? sp.share : sp.sz[mk]) : sp.sz[mk];
 }
 int nextMake(const Spec& sp, const Own& o) {
     if (sp.kind == KAdm) {  // its parts, then the queue's chunk
@@ -1618,7 +1616,7 @@ std::pair<int, int> rollBack(State& s, const World& w, int i) {
     int own = 0, n = 0;
     if (sp.kind == KAdm) {
         for (int k = 0; k < 2; ++k) {
-            const int size = partOf(s, w, i, k);
+            const int size = sp.sz[k];
             if (!size) continue;
             if (o.took[k]) {
                 pushIdle(s, chunk(k, 0, o.took[k]));
@@ -1629,10 +1627,9 @@ std::pair<int, int> rollBack(State& s, const World& w, int i) {
         }
         if (o.fresh & 4) s.held = uint8_t(s.held - sp.share);  // the last make, so never made
         mark(s, w, kF);  // taken chunks idle again, a released reservation
-        chainCharge(s, sp.root, -(partOf(s, w, i, 0) + partOf(s, w, i, 1)));
+        chainCharge(s, sp.root, -sp.total());
         leaveShare(s, w, i, true);
         if (s.qm == i + 1) s.qm = 0;
-        s.fold = uint8_t(s.fold & ~(1u << i));
     } else if (sp.kind == KCre) {
         for (int k = 0; k < 2; ++k)
             if (o.made & (1 << k)) retire(s, sp.sz[k], true, false), own += sp.sz[k], ++n;
@@ -1861,7 +1858,7 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     doAsk(s0, T::Recheck);
                     break;
                 }
-                const int size = makeSize(s0, w, i, o.mk);
+                const int size = makeSize(w, i, o.mk);
                 if (o.sub == 0) {
                     // A limit cut since the commit: no new chunk until the pool is within it; the call is undone.
                     if (sp.kind != KCre && s0.held > s0.L[kF]) {
@@ -2012,11 +2009,11 @@ std::vector<Next> successors(const State& s0, const World& w) {
                     emit(x, T::Redo, i, false, idealFits(s0, w, i) ? who(i) + " answered never though it fits" : "");
                     break;
                 }
-                // Its share, as its first admission took it; without loans, only of a chunk of its size (it waits here for a
-                // larger one to go, where the layer reserves it as the frame's own: the model's frame keeps its size).
+                // Its share, as its first admission took it; without loans, of a chunk of its size alone.
                 const int stands = s0.qs ? s0.qb[s0.qs - 1] : 0;
-                if (sp.share && ((o.noLoan == 2 && stands > sp.share) || (stands < sp.share && s0.qm))) break;
-                const int join = sp.share && stands >= sp.share ? s0.qs - 1 : -1;
+                const bool apart = sp.share && o.noLoan == 2 && stands > sp.share && gMut != 66;
+                if (sp.share && stands < sp.share && s0.qm) break;
+                const int join = sp.share && stands >= sp.share && !apart ? s0.qs - 1 : -1;
                 if (!shareFits(s0, w, sp.root, res, sp.share, join)) break;  // waits at admission, holding nothing
                 State x = s0;
                 Own& y = x.o[i];
@@ -2034,7 +2031,10 @@ std::vector<Next> successors(const State& s0, const World& w) {
                         }
                         x.held = uint8_t(x.held + sp.share), x.phys = uint8_t(x.phys + sp.share);
                     }
-                    if (c < 0) c = newQueueChunk(x, sp.share), x.qs = uint8_t(c + 1);
+                    if (c < 0) {
+                        c = newQueueChunk(x, sp.share);
+                        if (!apart) x.qs = uint8_t(c + 1);
+                    }
                     joinShare(x, w, i, c, sp.share);
                 }
                 const int ex = findExact(x, 0, size), plain = o.noLoan ? -1 : findExact(x, 0, sp.frame);
@@ -2064,11 +2064,10 @@ std::vector<Next> successors(const State& s0, const World& w) {
                 State s = s0;
                 Own& x = s.o[i];
                 if (sp.kind == KAdm) {
-                    const int size[2] = {partOf(s, w, i, 0), partOf(s, w, i, 1)};
+                    const int size[2] = {sp.sz[0], sp.sz[1]};
                     for (int k = 0; k < 2; ++k)
                         if (size[k]) pushIdle(s, chunk(k, 0, x.took[k] ? x.took[k] : size[k]));
                     leaveShare(s, w, i, false);
-                    s.fold = uint8_t(s.fold & ~(1u << i));
                     if (size[0] + size[1]) {
                         mark(s, w, kF);
                         chainCharge(s, sp.root, -(size[0] + size[1]));
@@ -2244,20 +2243,19 @@ bool feasibleNow(const State& s, const World& w, int i) {
         return s.held + sp.sz[0] <= s.L[kF] && device(sp.sz[0]);
     }
     if (sp.kind == KAdm) {  // every part not taken whole from an idle chunk is made
-        int own = sp.sz[0], share = sp.share, fresh = 0;
-        const int stands = s.qs ? s.qb[s.qs - 1] : 0;
-        if (share && sp.nol && stands > share) own += share, share = 0;
-        const bool joins = share && stands >= share;
-        if (!shareFits(s, w, sp.root, own + sp.sz[1], share, joins ? s.qs - 1 : -1)) return false;
+        const int share = sp.share, stands = s.qs ? s.qb[s.qs - 1] : 0;
+        const bool apart = share && sp.nol && stands > share, joins = share && stands >= share && !apart;
+        int fresh = 0;
+        if (!shareFits(s, w, sp.root, sp.total(), share, joins ? s.qs - 1 : -1)) return false;
         State t = s;  // the idle chunks, each taken once
         if (share && !joins) {
-            if (s.qm) return false;
+            if (s.qm && !apart) return false;
             int at = findExact(t, 0, share);
             if (at < 0 && !sp.nol && s.ql > share && s.ql <= 2 * share) at = findExact(t, 0, s.ql);
             if (at >= 0) removeIdle(t, at);
             else fresh += share;
         }
-        const int size[2] = {own, sp.sz[1]};
+        const int size[2] = {sp.sz[0], sp.sz[1]};
         for (int k = 0; k < 2; ++k) {
             if (!size[k]) continue;
             const int at = findExact(t, k, size[k]);
@@ -2794,7 +2792,7 @@ std::vector<Named> namedWorlds() {
         w.cut = uint8_t(cut);
         v.push_back({w, Form::Fourth, KStrand, -1});
     }
-    // Without loans: beside a larger chunk that may stand for good it reserves its share as its own; else it takes one of its size.
+    // Without loans: beside a larger chunk that may stand for good it has one of its own size, so both stand; else its own stands.
     {
         World w = world("Q7 without loans beside a larger chunk", sharing(adm(0, 0), 2, kF, false, true), sharing(adm(1, 0), 1, kF, true), 4, 4);
         v.push_back({w, Form::Fourth, KStrand, -1});
@@ -2812,6 +2810,13 @@ std::vector<Named> namedWorlds() {
         // And with another holder, whose end may be what makes the room: a wait, then the same.
         w.name = "Q12 two holders of a larger chunk", w.o[1] = sharing(plc(0, 0), 2);
         v.push_back({w, Form::Fourth, KTerminal, -1});
+    }
+    // The same frame readmitted without loans, while another has the larger chunk: it takes one of its own size, and is told
+    // LoansEnd no more.
+    {
+        World w = world("Q14 readmitted without loans beside a larger chunk", sharing(plc(1, 1, 1), 1), sharing(adm(0, 0), 2), 4, 3);
+        w.q0 = 2;
+        v.push_back({w, Form::Fourth, KNever, 66});
     }
     // A frame that holds nothing but a share holds memory: it and another wait for each other's, and a stall is told.
     {

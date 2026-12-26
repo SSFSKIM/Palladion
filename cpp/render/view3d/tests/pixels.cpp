@@ -1074,7 +1074,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto a = (cycle.capacity_only || cycle.compare_policy) ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
-  result.initial_bytes = inst.instance->units.front().reservation.total();
+  result.initial_bytes = need.total() + need.queueScratch + need.queueTextures;
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
   result.middle = bounds;
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
