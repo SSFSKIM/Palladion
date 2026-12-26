@@ -550,6 +550,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     b.add_rendered(counts.rendered);
     b.add_reused(counts.reused);
     b.add_bitstream_bytes(counts.bitstream_bytes);
+    b.add_frame_bytes_read_on_cpu(counts.frame_bytes_read_on_cpu);
     b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
     b.add_backend_errors(path.errors());
     b.add_store_error(se);

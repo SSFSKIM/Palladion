@@ -47,10 +47,10 @@
 //     until none finds another; Instance::reports then names the product and the rule:
 //       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
 //       - a unit of the instance reads a product that is not trusted (Resolution::trusted), one that structures it reads
-//         name included (Form::names_inputs): nothing is hosted. A frame that hosts so waits for no other frame, and no
-//         circle of waits closes through it: with q made from p, frame A hosting p, frame B giving q a unit of its own
-//         that reads A's p, and A then told to read q, each would wait for the other. One that no unit reads
-//         (ProductAnswer::left_out) says nothing of the others;
+//         name included (Form::names_inputs): nothing is hosted. No circle of waits so closes through a frame that
+//         hosts: with q made from p, frame A hosting p, frame B giving q a unit of its own that reads A's p, and A then
+//         told to read q, each would wait for the other. One that no unit reads (ProductAnswer::left_out) says nothing
+//         of the others;
 //       - a unit of its own reads it: that unit comes before the frame's.
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
@@ -214,9 +214,10 @@ struct Resolution {
   /// these the frame's unit writes, and any may still be given a unit of its own (L4 has the rules). Unit::products is
   /// the only record of what it hosts.
   bool own_unit = true;
-  /// Read: whether the product was trusted when this was answered: every submission that wrote it is final and clean. It
-  /// never goes back. An instance hosts (own_unit) only if every product it reads from the store was; false is always
-  /// safe and costs only the hosting. Not read on Publish and Keep.
+  /// Read: whether no circle of waits can close through this read: every submission that wrote the product is final and
+  /// clean, or whoever makes it waits for nothing that this instance's maker makes, now or later (a frame loop's frames
+  /// that each wait only for earlier ones). An instance hosts (own_unit) only if that holds of every product it reads from
+  /// the store; false is always safe and costs only the hosting. Not read on Publish and Keep.
   bool trusted = false;
 };
 
@@ -392,6 +393,9 @@ struct InstanceContext {
   /// are seldom made again. It changes no byte of any product. Each attempt goes by its own: a retry with this off keeps
   /// for the next one.
   bool keep_roots_only = false;
+  /// Every segment of a unit's recording is submitted in one gpu::Device::submit, one after another, so its temporaries
+  /// may all lie in the queue's memory (gpu.h). Off: the segments may go apart (gpu::PassGraph::pieces).
+  bool submitted_whole = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work

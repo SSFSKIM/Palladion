@@ -93,6 +93,8 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
+# C3 names (schema 73): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
+# are the package's, as a traced one's, and nothing is read for them.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a

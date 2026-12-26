@@ -28,7 +28,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
 from . import depth, shapes
-from .coloring import SurfaceHandle, surface_look
+from .coloring import SpaceHandle, SurfaceHandle, surface_look
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -140,10 +140,21 @@ class Solid(_Closed):
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
-        self._made = tuple(place), tuple(turn), tuple(size)
+        self._made = self._stood = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
         if inside is not None:
             self.inside = inside
+
+    def _made_at(self, p) -> tuple:
+        place, turn, size = self._stood  # the mesh is one of size 1, which these make the thing that was asked for
+        if is_live(*place, *turn, *size):
+            _refuse(f"{type(self).__name__}.point_at(...): its size, place or direction follows a value, so it was made nowhere in "
+                    "particular: give the point as one of the world that follows the value too")
+        x, y, z, w = np.array(turn, float) / np.linalg.norm(np.array(turn, float))
+        back = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+                         [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+                         [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
+        return tuple(back @ (np.array(p, float) - np.array(place, float)) / np.array(size, float))
 
 
 class Sphere(Solid):
@@ -325,6 +336,8 @@ class _Tip(_Rod):
 
 class Solids(depth.Deep, Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
 
     def __init__(self, node, *parts, **kwargs):
         super().__init__(node, *parts, **kwargs)

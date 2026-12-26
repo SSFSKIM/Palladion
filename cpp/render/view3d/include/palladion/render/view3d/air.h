@@ -55,6 +55,7 @@ struct BodyArea {
   std::uint32_t across = 0, tiles = 0; // tiles of kBodySide texels: in a row, and in all
   std::vector<std::uint32_t> list;     // first `walked` that may show it, then those around them, which are nothing
   std::uint32_t walked = 0;
+  bool nothing = false;                // of it is in the picture of its walk, which goes through one tile all the same
   float near = 0, far = 0;             // along the view; near > 0
   std::vector<bool> shows;             // the air's tiles (abi::kAirTile) that ask it
   /// A walk serves several steps of the shutter where it may: that of `step`, whose picture is `wide` times as wide and high as

@@ -536,10 +536,10 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
         for (U i = px(x) / abi::kAirTile; i <= std::min((px(x + 1) - 1) / abi::kAirTile, columns - 1); ++i) any = any || a.shows[std::size_t(j) * columns + i];
       if (any) walked[std::size_t(y) * a.across + x] = true, a.list.push_back(y * a.across + x);
     }
-  if (a.list.empty()) walked[0] = true, a.list.push_back(0);  // nothing of it is in the picture, and a pass has to write something
+  if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
   const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
-  for (U y = 0; y < down && a.walked; ++y)
+  for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
       bool beside = shared;  // another step may ask for any of them
@@ -548,7 +548,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       if (beside) a.list.push_back(y * a.across + x);
     }
   // Of one that is outside what the walk sees nothing is written: a step that has its edge within the texels round it shows none of it.
-  if (!a.walked || (step == read && by.wide == 1)) return a;
+  if (a.nothing || (step == read && by.wide == 1)) return a;
   // Where the step itself has it, and how its lines of sight lie in the walk's picture.
   const Sight own = sight(at_step(d.view->steps, read), p);
   const auto [marks, size] = marks_of(d, of, own, read);

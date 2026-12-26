@@ -1221,6 +1221,7 @@ struct SceneEvaluator::Impl {
     S::PropertyId property = S::PropertyId::Translation;
     bool morph = false;  // a Morph path source: `node` alone names it
     S::ClipContent kind = S::ClipContent::Spring;  // else the clip's: a Spring or a StepClip (C3 AD13)
+    bool planned = false;  // a StepClip that the plan of names writes: 1 until then, and no node is masked by it
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
@@ -1273,7 +1274,7 @@ struct SceneEvaluator::Impl {
   /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
   /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.
-  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false, std::span<const std::uint32_t> placed = {}) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
@@ -1384,6 +1385,11 @@ struct SceneEvaluator::Impl {
   /// nodes_at takes it.
   std::shared_ptr<const EvaluatedScene> steps_at(std::int64_t t, const Activation& activation, std::vector<std::uint32_t> from,
                                                  std::uint32_t domain = 0) const;
+  /// The steps of `order`, ascending, that `from` (positions in ReadGraph::order) are and wait for: what steps_at runs, for
+  /// one that asks for the same ones at many instants.
+  std::vector<std::uint32_t> steps_of(std::vector<std::uint32_t> from) const;
+  std::shared_ptr<const EvaluatedScene> run_at(std::int64_t t, const Activation& activation, std::span<const std::uint32_t> steps,
+                                               std::uint32_t domain = 0) const;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
