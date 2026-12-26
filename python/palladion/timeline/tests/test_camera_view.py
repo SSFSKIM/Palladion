@@ -35,16 +35,18 @@ def square(side=1.0, at=(0.0, 0.0), key=None) -> M.VMobject:
     return m
 
 
-class Pan(Animation):
-    """The camera panned to (-0.5, -0.25) and zoomed to height 4 (magnification 2) over the
-    animation (`frame_changes`, a stand-in for `V5`'s camera animations), linear."""
+def Frame(scene, *, run_time=1.0, rate_func=linear, height=None, factor=None, center=None, by=None):  # noqa: N802
+    """An animation of the camera's frame, linear in its time."""
+    move = scene.camera.frame.animate(run_time=run_time, rate_func=rate_func)
+    for value, what in ((height, move.set_height), (factor, move.scale), (center, move.move_to)):
+        if value is not None:
+            what(value)
+    return move if by is None else move.shift(by)
 
-    def __init__(self, scene, carrier, **kw):
-        super().__init__(carrier, rate_func=linear, **kw)
-        self.scene = scene
 
-    def changes(self):
-        return V.frame_changes(self.scene, center=(-0.5, -0.25), height=4.0)
+def Pan(scene, **kw):  # noqa: N802
+    """The camera panned to (-0.5, -0.25) and zoomed to height 4 (magnification 2) over the animation, linear."""
+    return Frame(scene, center=(-0.5, -0.25), height=4.0, **kw)
 
 
 def follower_scene(*, camera=None):
@@ -62,7 +64,7 @@ def follower_scene(*, camera=None):
     elif camera == "moved":
         V.set_frame(s, center=(-0.25, 0.125), height=4.0)
     elif camera == "pan":
-        items.append(Pan(s, a, run_time=1.0))
+        items.append(Pan(s, run_time=1.0))
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(*items), TL.Wait(1 / FPS))
     return s, {"a": a, "b": b}
 
@@ -186,7 +188,7 @@ class Stretch(Flip):
 
 
 # The three refusals' words. The author's surface is `V7`'s (`scene.camera.frame`, not on this
-# base): a remedy here is applied through `set_frame` and `frame_changes`, what that surface calls.
+# base): a remedy here is applied through `set_frame`, what that surface calls.
 STATED = "set the camera through `scene.camera.frame`"
 ANIMATED = "animate the camera through `scene.camera.frame.animate`"
 READ_FACT = "which only the camera's own reads may do"
@@ -210,7 +212,7 @@ def test_a_scale_written_on_the_group_but_by_the_cameras_calls_is_refused(write)
     assert (STATED if write in values else ANIMATED) in str(e.value)
     s, h = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(-0.25, 0.125), height=4.0)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Pan(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Pan(s, run_time=1.0), TL.Wait(1 / FPS))
     s.to_wire()
 
 
@@ -219,7 +221,7 @@ def test_a_frame_of_no_height_is_refused_at_the_call() -> None:
     with pytest.raises(ValueError, match="positive height"):
         V.set_frame(s, height=0.0)
     with pytest.raises(ValueError, match="positive height"):
-        V.frame_changes(s, height=-1.0)
+        s.camera.frame.animate.set_height(-1.0)
 
 
 # -- against the engine ---------------------------------------------------------------------
@@ -282,16 +284,12 @@ def test_a_stroke_thickens_with_the_zoom_as_manims_does(pld_ir) -> None:
     assert np.isclose(np.linalg.norm(_world(frames[-1], ids[V.VIEW_TYPE])[:3, 0]), 2.0)
 
 
-# -- the frame, as Manim moves it ----------------------------------------------------------
-class Frame(Animation):
-    """The camera's frame animated as `camera.frame.animate...` does (`frame_changes`)."""
-
-    def __init__(self, scene, carrier, **to):
-        super().__init__(carrier, rate_func=linear, **{k: to.pop(k) for k in ("run_time",) if k in to})
-        self.scene, self.to = scene, to
-
-    def changes(self):
-        return V.frame_changes(self.scene, **self.to)
+# -- the frame, through the views that Manim's passes, at its own pace --------------------------
+def paced(p, h0, h1) -> tuple[float, float]:
+    """(the height, the share of its way that it has come) where Manim's zoom, linear in its rated progress, has come by
+    `p`: by equal ratios in equal shares. The centre has come by the same share, so the view is one of Manim's."""
+    h = h0 * (h1 / h0) ** p
+    return h, (h - h0) / (h1 - h0) if h1 != h0 else p
 
 
 def test_set_frame_places_the_group_as_the_inverse_of_the_frame() -> None:
@@ -308,20 +306,31 @@ def test_set_frame_places_the_group_as_the_inverse_of_the_frame() -> None:
     ({"height": 4.0}, (2.0, 1.3333333333333333)),
     ({"height": 4.0, "center": (2.0, 1.0)}, (0.6666666666666666, 0.6666666666666666)),
 ])
-def test_halfway_through_a_zoom_a_point_is_where_manim_shows_it(pld_ir, to, manim) -> None:
+def test_a_zoom_passes_the_view_that_manims_has_halfway(pld_ir, to, manim) -> None:
     """Manim CE 0.20.1, `MovingCamera`, `frame.animate(rate_func=linear).scale(0.5)` (and
-    `.move_to([2, 1, 0])`) interpolated to 0.5: the frame is 6 high (not the 1.5x zoom a
-    tween of the magnification gives) about (0, 0) (and (1, 0.5)), and the point (1.5, 1)
-    shows at `manim` in frame units (8 high), from its pixel coordinates as from the
-    frame's centre and height."""
+    `.move_to([2, 1, 0])`) interpolated to 0.5: the frame is 6 high about (0, 0) (and (1, 0.5)), and the point (1.5, 1)
+    shows at `manim` in frame units (8 high). By equal ratios it is that high after log2(8/6) of its way."""
     s, h = follower_scene()
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, **to), TL.Wait(1 / FPS))
+    p = np.log2(8 / 6)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, rate_func=lambda q: 2 * p * q, **to), TL.Wait(1 / FPS))
     ids, frames = _evaluate(pld_ir, s, "zoom")
-    mid = frames[1 + FPS // 2]  # the frame at progress 0.5
-    shown = _world(mid, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
+    shown = _world(frames[1 + FPS // 2], ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
     np.testing.assert_allclose(shown[:2], manim, atol=1e-12)
-    end = _world(frames[-1], ids[V.VIEW_TYPE])
-    np.testing.assert_allclose(end[0, 0], 2.0, atol=1e-12)
+
+
+def test_a_zoom_takes_as_long_for_each_doubling_and_keeps_its_fixed_point(pld_ir) -> None:
+    """In and back out by a million times."""
+    s, h = follower_scene()
+    s.timeline = TL.Sequential(Frame(s, run_time=1.0, height=8e-6, center=(1.5, 1.0)), TL.Wait(1 / FPS),
+                               Frame(s, run_time=1.0, height=8.0, center=(0.0, 0.0)), TL.Wait(1 / FPS))
+    ids, frames = _evaluate(pld_ir, s, "deep")
+    ks = [_world(f, ids[V.VIEW_TYPE])[0, 0] for f in frames]
+    np.testing.assert_allclose(ks[:FPS + 1], [10 ** (6 * k / FPS) for k in range(FPS + 1)], rtol=1e-9)
+    np.testing.assert_allclose(ks[FPS + 1:2 * FPS + 2], ks[FPS::-1], rtol=1e-9)
+    still = np.array([1.5, 1.0]) / (1 - 1e-6)  # the point that both ends show at one place
+    for k, f in enumerate(frames):
+        shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([*still, 0.0, 1.0])
+        np.testing.assert_allclose(shown[:2], still, atol=2e-9, err_msg=f"frame {k}")
 
 
 # -- the engine's rule: every World or box read of camera content is framed at the group -----
@@ -361,7 +370,7 @@ def test_every_read_of_a_scene_of_placements_braces_axes_and_trackers_is_framed_
     c.always.move_to(rect)
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(a.animate(run_time=1.0).shift(C.RIGHT),
                                                              rect.animate(run_time=1.0).shift(C.DOWN),
-                                                             Pan(s, a, run_time=1.0)), TL.Wait(1 / FPS))
+                                                             Pan(s, run_time=1.0)), TL.Wait(1 / FPS))
     t.node.key = "t"
     c.node.opacity = 1.0 + 0.0 * t.get_value() + 0.0 * t.node.read_world(12)  # the tracker on the scene, read
     m = Model(s.to_wire())
@@ -411,7 +420,7 @@ def test_a_zoom_inside_any_group_kind_builds(pld_ir, kind) -> None:
     dot = square(0.2, key="dot")
     s.add(dot)
     group = getattr(P, kind)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), group(Frame(s, dot, run_time=1.0, height=4.0),
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), group(Frame(s, run_time=1.0, height=4.0),
                                                        dot.animate(run_time=1.0).shift(C.RIGHT)),
                                TL.Wait(1 / FPS))
     ids, frames = _evaluate(pld_ir, s, "grouped")
@@ -452,61 +461,16 @@ def test_a_frame_given_its_height_keeps_a_centre_that_follows(pld_ir) -> None:
     np.testing.assert_allclose(_world(frames[0], ids[V.VIEW_TYPE])[0, 0], 2.0, atol=1e-12)
 
 
-class Zoom(Animation):
-    """`camera.frame.animate.set(height=...)` as `V5` plays it: the animation's own
-    `rate_func` (Manim's default, `smooth`, when none is given) is the frame's rate."""
-
-    def __init__(self, scene, carrier, run_time=1.0, **to):
-        rate = {k: to.pop(k) for k in ("rate_func",) if k in to}
-        super().__init__(carrier, run_time=run_time, **rate)
-        self.scene, self.to = scene, to
-
-    def changes(self):
-        return V.frame_changes(self.scene, rate=self.rate_func, **self.to)
-
-
-def test_a_rate_that_overshoots_is_refused_and_removing_it_builds(pld_ir) -> None:
-    """The frame's height is `(1 - r(p)) h0 + r(p) h1`; with `r` in [0, 1] it lies between
-    two positive heights. A rate that leaves [0, 1] could take it through 0 (from 8 to 0.65
-    with `ease_out_back` the picture would flip), and the start height `h0` is the frame's
-    when the animation starts, which only the build's solve places: refused, and the
-    remedy is to remove `rate_func` (Manim's default, `smooth`)."""
+def test_a_zoom_plays_under_any_rate_and_never_turns_over(pld_ir) -> None:
+    """The height goes by ratios, so a rate that leaves [0, 1] leaves it above 0."""
     from palladion import rate as R
 
-    for bad in (R.ease_out_back, R.ease_in_back, R.ease_out_elastic, R.running_start, R.wiggle, lambda p: p):
+    for rate in (R.ease_out_back, R.ease_in_back, R.ease_out_elastic, R.running_start, R.wiggle, lambda p: p, R.there_and_back):
         s, h = follower_scene()
-        s.timeline = TL.Sequential(TL.Wait(1 / FPS), Zoom(s, h["a"], height=0.65, rate_func=bad), TL.Wait(1 / FPS))
-        with pytest.raises(ValueError, match="overshoot") as e:
-            s.to_wire()
-        assert "remove `rate_func` (Manim's default, `smooth`)" in str(e.value)
-        s.timeline = TL.Sequential(TL.Wait(1 / FPS), Zoom(s, h["a"], height=0.65), TL.Wait(1 / FPS))  # removed
-        ids, frames = _evaluate(pld_ir, s, "unrated")
-        np.testing.assert_allclose(_world(frames[-1], ids[V.VIEW_TYPE])[0, 0], 8.0 / 0.65, rtol=1e-12)
-
-
-def test_a_rate_is_admitted_by_identity_not_by_equality() -> None:
-    from palladion import rate as R
-
-    class Equal:
-        def __eq__(self, other):
-            return True
-
-        __hash__ = object.__hash__
-
-        def __call__(self, p):
-            return R.linear(p)
-
-    s, _ = follower_scene()
-    with pytest.raises(ValueError, match="overshoot"):
-        V.frame_changes(s, height=4.0, rate=Equal())
-    V.frame_changes(s, height=4.0, rate=R.linear)
-
-
-def test_the_rates_taken_as_staying_in_the_unit_interval_do() -> None:
-    p = np.linspace(0.0, 1.0, 20001)
-    for f in V._IN_UNIT:
-        v = np.array([float(f(x)) for x in p])
-        assert v.min() >= -1e-12 and v.max() <= 1.0 + 1e-12, f.__name__
+        s.timeline = TL.Sequential(Frame(s, height=0.65, rate_func=rate), TL.Wait(1 / FPS))
+        ids, frames = _evaluate(pld_ir, s, "rated")
+        got = [_world(f, ids[V.VIEW_TYPE])[0, 0] for f in frames]
+        np.testing.assert_allclose(got, [(8 / 0.65) ** float(rate(min(k / FPS, 1.0))) for k in range(len(got))], rtol=1e-9)
 
 
 def test_a_read_of_the_roots_box_answers_the_contents_box_under_a_moved_camera(pld_ir) -> None:
@@ -520,7 +484,7 @@ def test_a_read_of_the_roots_box_answers_the_contents_box_under_a_moved_camera(p
         items = [a.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT)]
         if camera:
             V.set_frame(s, center=(0.5, 0.0), height=6.0)
-            items.append(Frame(s, a, run_time=1.0, height=4.0))
+            items.append(Frame(s, run_time=1.0, height=4.0))
         s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(*items), TL.Wait(1 / FPS))
         return s
 
@@ -549,7 +513,7 @@ def test_the_zoom_is_the_one_read_of_the_group_an_emitter_writes(pld_ir) -> None
     the zoom (here, opacity 0.25 per unit of zoom, 1 to 2)."""
     s, h = follower_scene()
     h["b"].node.opacity = 0.25 * V.zoom_of(s)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=4.0), TL.Wait(1 / FPS))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=4.0), TL.Wait(1 / FPS))
     ops = []
     _evaluate(pld_ir, s, "zoomed")
     for k in (0, 12):
@@ -578,7 +542,7 @@ def test_a_read_naming_the_group_is_refused(camera, read) -> None:
 
 def test_a_camera_first_made_during_the_compile_is_rolled_back() -> None:
     s, h = follower_scene()
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=4.0), TL.Wait(1 / FPS))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=4.0), TL.Wait(1 / FPS))
     first = s.to_wire()
     assert s.__dict__.get("_view") is None
     assert s.to_wire() == first
@@ -638,7 +602,7 @@ def test_a_followed_centre_keeps_through_a_zoom_and_after_it(pld_ir, follow) -> 
     else:
         V.set_frame(s, center=dot.live.get_center()[:2])
     V.set_frame(s, height=4.0)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, dot, run_time=1.0, height=2.0), TL.Wait(0.5))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=2.0), TL.Wait(0.5))
     ids, frames = _evaluate(pld_ir, s, "followed-zoom")
     for k, f in enumerate(frames):
         view = _world(f, ids[V.VIEW_TYPE])
@@ -677,12 +641,12 @@ def test_a_zoom_written_on_the_group_is_not_kept() -> None:
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         V.set_frame(s, center=(0.0, 0.0))
     assert STATED in str(e.value)
-    s.timeline = TL.Sequential(t.animate(run_time=1.0).set_value(-1.0), Frame(s, h["a"], run_time=1.0, height=4.0))
+    s.timeline = TL.Sequential(t.animate(run_time=1.0).set_value(-1.0), Frame(s, run_time=1.0, height=4.0))
     with pytest.raises(NotImplementedError, match="the 2D camera's view group"):
         s.to_wire()
     s, h = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(0.0, 0.0), height=8.0)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=4.0))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=4.0))
     s.to_wire()
 
 
@@ -692,7 +656,7 @@ def test_a_zoom_to_a_tiny_height_ends_on_it_exactly(pld_ir) -> None:
     s = TL.Scene(fps=FPS)
     dot = square(0.2, key="dot")
     s.add(dot)
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), P.AnimationGroup(Frame(s, dot, run_time=1.0, height=1e-16),
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), P.AnimationGroup(Frame(s, run_time=1.0, height=1e-16),
                                                                    dot.animate(run_time=1.0).shift(C.RIGHT)),
                                TL.Wait(0.3))
     ids, frames = _evaluate(pld_ir, s, "tiny")
@@ -721,7 +685,7 @@ class _Wraps(TL.Wait):
         self.scene, self.carrier, self.fails = scene, carrier, fails
 
     def _stands_for(self):
-        pan = Pan(self.scene, self.carrier, run_time=1.0)
+        pan = Pan(self.scene, run_time=1.0)
         if self.fails:
             raise RuntimeError("the stand-in fails")
         return pan
@@ -760,7 +724,7 @@ def test_a_translation_written_on_a_following_camera_is_refused() -> None:
         s.to_wire()
     s, h = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(t.get_value(), 0.0))
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=4.0))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=4.0))
     s.to_wire()
 
 
@@ -867,11 +831,11 @@ def test_nothing_the_compile_writes_on_a_group_made_while_indexing_survives() ->
 
 def test_a_height_whose_magnification_is_not_finite_is_refused(pld_ir) -> None:
     s, h = follower_scene()
-    for call in (lambda: V.set_frame(s, height=1e-308), lambda: V.frame_changes(s, height=1e-308)):
+    for call in (lambda: V.set_frame(s, height=1e-308), lambda: s.camera.frame.animate.set_height(1e-308)):
         with pytest.raises(ValueError, match="give a larger height"):
             call()
     V.set_frame(s, height=1e-3)  # the remedy as worded
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=1e-4), TL.Wait(1 / FPS))
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, height=1e-4), TL.Wait(1 / FPS))
     ids, frames = _evaluate(pld_ir, s, "small")
     for f in frames:
         assert np.all(np.isfinite(_world(f, ids[V.VIEW_TYPE])))
@@ -879,18 +843,25 @@ def test_a_height_whose_magnification_is_not_finite_is_refused(pld_ir) -> None:
 
 @pytest.mark.parametrize("method", ["move_to", "shift"])
 @pytest.mark.parametrize("zoom", [False, True])
-def test_native_pan_cannot_silently_override_a_follow(method, zoom):
+def test_a_pan_of_a_frame_that_follows(pld_ir, method, zoom):
+    """The dot goes on while the pan goes: `move_to` leaves it by and by, `shift` stays that far from it."""
     s = TL.Scene(fps=FPS)
     dot = square(0.2, at=(1.9, -.1), key="dot")
     s.add(dot)
     frame = s.camera.frame
     frame.move_to(dot.live.get_center())
-    pan = getattr(frame.animate, method)(C.RIGHT)
-    if zoom:
-        pan.set(height=2)
-    with pytest.raises(ValueError, match="camera.*follow.*ValueTracker"):
-        s.play(pan)
-        s.to_wire()
+    s.play(dot.animate(run_time=1, rate_func=linear).shift(C.RIGHT))
+    pan = getattr(frame.animate(run_time=1, rate_func=linear), method)((5., 1., 0.) if method == "move_to" else (2., 1., 0.))
+    s.play(pan.set(height=2) if zoom else pan, dot.animate(run_time=1, rate_func=linear).shift(3 * C.RIGHT))
+    s.wait(.2)
+    ids, frames = _evaluate(pld_ir, s, "pan-after-follow")
+    for k, f in enumerate(frames):
+        p = min(max(k / FPS - 1, 0), 1)
+        h, share = paced(p, 8.0, 2.0 if zoom else 8.0)
+        dot = 2 + min(k / FPS, 1) + 3 * p
+        at = (dot + 2 * share if method == "shift" else 5 - (1 - share) * (5 - dot), share, 0.0, 1.0)
+        np.testing.assert_allclose(_world(f, ids[V.VIEW_TYPE]) @ np.array(at), (0, 0, 0, 1), atol=1e-9, err_msg=f"frame {k}")
+        np.testing.assert_allclose(_world(f, ids[V.VIEW_TYPE])[0, 0], 8 / h, rtol=1e-9)
 
 
 def test_an_explicit_offset_follow_combines_pan_motion_and_zoom(pld_ir):
@@ -910,7 +881,7 @@ def test_an_explicit_offset_follow_combines_pan_motion_and_zoom(pld_ir):
     for k, f in enumerate(frames):
         u = min(k / FPS, 1.)
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([2. + 2*u, 0., 0., 1.])
-        assert shown[0] == pytest.approx(1.5*u * 8. / (4. - 2*u), abs=1e-9)
+        assert shown[0] == pytest.approx(1.5*u * 8. / paced(u, 4., 2.)[0], abs=1e-9)
 
 
 def _following():
@@ -926,25 +897,17 @@ def _following():
 @pytest.mark.parametrize("moves", [False, True], ids=["the point rests", "the point moves"])
 def test_a_camera_that_follows_a_point_stays_on_it_as_it_zooms(pld_ir, moves) -> None:
     s, dot, carrier = _following()
-    zoom = Frame(s, carrier, run_time=1.0, height=2.0)
+    zoom = Frame(s, run_time=1.0, height=2.0)
     s.timeline = TL.Sequential(TL.Parallel(zoom, dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT))
                                if moves else zoom, TL.Wait(0.3))
     ids, frames = _evaluate(pld_ir, s, "followed")
     assert len(frames) >= 13
     for k, f in enumerate(frames):
         p = min(k / 10, 1)
-        cx, h = 2.0 + 2.0 * p * moves, 4.0 - 2.0 * p
+        cx, h = 2.0 + 2.0 * p * moves, paced(p, 4.0, 2.0)[0]
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
         np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, 1.0 * 8.0 / h), atol=1e-9,
                                    err_msg=f"frame {k}")
-
-
-@pytest.mark.parametrize("to", [{"center": (-3.0, 0.0)}, {"center": (-3.0, 0.0), "height": 2.0}, {"by": (1.5, -0.5)}])
-def test_a_pan_asked_of_a_camera_that_follows_a_point_is_refused(to) -> None:
-    s, _, carrier = _following()
-    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, **to))
-    with pytest.raises(ValueError, match="already follows a live centre.*add a ValueTracker offset"):
-        s.to_wire()
 
 
 # -- building twice -------------------------------------------------------------------------
@@ -975,7 +938,7 @@ def _authored(s) -> list:
 
 
 def test_a_scene_with_a_moved_camera_and_a_follower_builds_twice_alike(pld_ir) -> None:
-    """Set off centre and zoomed, then panned and zoomed (`frame_changes`), with `b` kept
+    """Set off centre and zoomed, then panned and zoomed, with `b` kept
     above `a` (box reads `_choose_frames` frames at the group) and strokes that follow the
     zoom (`emit`'s `stroke_scale`): the second `to_wire()` gives the first's bytes, is not
     refused, and meets the scene as authored, nothing the first build wrote left on it."""
@@ -1006,7 +969,7 @@ def test_a_scene_with_a_moved_camera_and_a_follower_builds_twice_alike(pld_ir) -
 # -- relative frame changes (V7's `frame.animate.scale(f)`, `.shift(d)`) ---------------------
 # Pinned Manim (CE 0.20.1, `MovingCameraScene`, 10 fps, linear, run_time 1, then a 0.3 s wait),
 # the frame first set to centre (1, 0.5) and height 6 (`frame.set(height=6).move_to([1, 0.5, 0])`):
-# its centre and height at each frame the camera captured. "scale and move":
+# its centre and height at each frame the camera captured, which ours has where it has come as far (`paced`). "scale and move":
 # `frame.animate.scale(0.28).move_to([2, -1, 0])`; "shift": `frame.animate.shift([1.5, -0.5, 0])`;
 # "scale and shift": `frame.animate.scale(0.5).shift([1.5, -0.5, 0])`. Manim interpolates the
 # frame's points, so the centre and the height are linear in the progress.
@@ -1020,19 +983,21 @@ MANIM_RELATIVE = {
 
 
 @pytest.mark.parametrize("case", sorted(MANIM_RELATIVE))
-def test_a_relative_frame_change_draws_what_manim_draws(pld_ir, case) -> None:
-    """`frame_changes(factor=f)` ends at f times the height at the start, `by=d` at the centre
+def test_a_relative_frame_change_goes_through_what_manim_draws(pld_ir, case) -> None:
+    """`scale(f)` ends at f times the height at the start, `shift(d)` at the centre
     at the start plus d: from a frame set off centre and zoomed, as pinned Manim draws."""
     to, manim = MANIM_RELATIVE[case]
     s = TL.Scene(fps=FPS)
     carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
     s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)
     V.set_frame(s, center=(1.0, 0.5), height=6.0)
-    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, **to), TL.Wait(0.3))
+    s.timeline = TL.Sequential(Frame(s, run_time=1.0, **to), TL.Wait(0.3))
     ids, frames = _evaluate(pld_ir, s, "relative")
     assert len(frames) >= len(manim) + 2
     for k, f in enumerate(frames):
-        cx, cy, h = manim[min(k, len(manim) - 1)]
+        (x0, y0, h0), (x1, y1, h1) = manim[0], manim[-1]
+        h, share = paced(min(k / (len(manim) - 1), 1.0), h0, h1)
+        cx, cy = x0 + share * (x1 - x0), y0 + share * (y1 - y0)
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
         np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, (1.0 - cy) * 8.0 / h), atol=1e-9,
                                    err_msg=f"frame {k}")
@@ -1042,87 +1007,9 @@ def test_a_relative_frame_change_draws_what_manim_draws(pld_ir, case) -> None:
 def test_a_factor_that_is_not_a_finite_positive_number_is_refused_at_the_call(bad) -> None:
     s, h = follower_scene()
     with pytest.raises(ValueError, match="give a factor that is a finite positive number, such as 0.5"):
-        V.frame_changes(s, factor=bad)
-    s.timeline = TL.Sequential(Frame(s, h["a"], run_time=1.0, factor=0.5))  # the remedy as worded
+        s.camera.frame.animate.scale(bad)
+    s.timeline = TL.Sequential(Frame(s, run_time=1.0, factor=0.5))  # the remedy as worded
     s.to_wire()
-
-
-@pytest.mark.parametrize("both", [{"factor": 0.5, "height": 4.0}, {"by": (1.0, 0.0), "center": (1.0, 0.0)}])
-def test_a_relative_and_an_absolute_change_of_one_thing_are_refused_together(both) -> None:
-    s, h = follower_scene()
-    relative = "factor" if "factor" in both else "by"
-    with pytest.raises(ValueError, match="give either") as e:
-        V.frame_changes(s, **both)
-    assert f"`{relative}=`" in str(e.value)
-    kept = {k: v for k, v in both.items() if k == relative}  # the remedy as worded: one of the two
-    s.timeline = TL.Sequential(Frame(s, h["a"], run_time=1.0, **kept))
-    s.to_wire()
-
-
-def test_a_factor_takes_the_closed_rate_list() -> None:
-    from palladion import rate as R
-
-    s, h = follower_scene()
-    with pytest.raises(ValueError, match="remove `rate_func`"):
-        V.frame_changes(s, factor=0.5, rate=R.ease_out_back)
-    s.timeline = TL.Sequential(Zoom(s, h["a"], factor=0.5))  # removed: Manim's default, smooth
-    s.to_wire()
-
-
-# Pinned Manim, the shape of the owner's scene amc10-u2c08 `S14_P14Solve` on the default frame:
-# `frame.animate.scale(0.28).move_to([0.5, 1.2, 0])` over 1.6 s, then
-# `frame.animate.scale(1 / 0.28).move_to(ORIGIN)` over 1.4 s, Manim's default rate (`smooth`),
-# 10 fps: the frame's centre x, y and height at each capture, at times 0, 0.1, ..., 2.9 (30).
-MANIM_S14 = [
-    (0.0, 0.0, 8.0),
-    (0.002908330002744819, 0.006979992006586722, 7.966496038368383),
-    (0.008252728049984892, 0.019806547319963563, 7.904928572864176),
-    (0.017937545126627708, 0.043050108303905654, 7.793359480141254),
-    (0.03505185827255408, 0.08412445985412975, 7.596202592700177),
-    (0.06399227616614356, 0.15358146279874463, 7.262808978566026),
-    (0.10946896284887941, 0.2627255108373103, 6.73891754798091),
-    (0.17329582849668812, 0.4159099883920514, 6.003632055718154),
-    (0.25, 0.6000000000000001, 5.12),
-    (0.3267041715033123, 0.7840900116079488, 4.236367944281846),
-    (0.3905310371511208, 0.9372744891626899, 3.50108245201909),
-    (0.43600772383385644, 1.0464185372012553, 2.9771910214339745),
-    (0.4649481417274458, 1.1158755401458704, 2.643797407299823),
-    (0.48206245487337285, 1.1569498916960945, 2.446640519858747),
-    (0.49174727195001533, 1.1801934526800364, 2.335071427135826),
-    (0.4970916699972554, 1.1930200079934132, 2.273503961631617),
-    (0.5000000000000001, 1.2000000000000002, 2.24),
-    (0.49651126786204236, 1.1916270428689009, 2.2801901942292764),
-    (0.4895329228906392, 1.1748790149375339, 2.3605807282998383),
-    (0.4758667519325538, 1.142080204638129, 2.5180150177369818),
-    (0.45017924720928204, 1.0804301933022773, 2.81393507214907),
-    (0.405419717093245, 0.9730073210237876, 3.32956485908582),
-    (0.3368360887348658, 0.808406612963678, 4.119648257774347),
-    (0.25, 0.5999999999999998, 5.120000000000003),
-    (0.16316391126513397, 0.39159338703632196, 6.1203517422256555),
-    (0.09458028290675546, 0.22699267897621223, 6.910435140914181),
-    (0.04982075279071818, 0.11956980669772288, 7.4260649278509305),
-    (0.024133248067446544, 0.057919795361871085, 7.721984982263018),
-    (0.0104670771093609, 0.025120985062466072, 7.879419271700162),
-    (0.0034887321379577507, 0.008372957131099312, 7.959809805770724),
-]
-
-
-def test_the_s14_zoom_in_and_back_draws_what_manim_draws(pld_ir) -> None:
-    """`factor=0.28` with a centre, then `factor=1 / 0.28` back to the origin, each at its
-    animation's default rate (Manim's `smooth`): pinned Manim's picture on every frame."""
-    s = TL.Scene(fps=FPS)
-    carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
-    s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)
-    s.timeline = TL.Sequential(Zoom(s, carrier, run_time=1.6, factor=0.28, center=(0.5, 1.2)),
-                               Zoom(s, carrier, run_time=1.4, factor=1 / 0.28, center=(0.0, 0.0)))
-    ids, frames = _evaluate(pld_ir, s, "s14")
-    assert len(frames) >= len(MANIM_S14)
-    for k, (cx, cy, h) in enumerate(MANIM_S14):
-        shown = _world(frames[k], ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
-        np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, (1.0 - cy) * 8.0 / h), atol=1e-9,
-                                   err_msg=f"frame {k}")
-    end = _world(frames[-1], ids[V.VIEW_TYPE])
-    np.testing.assert_allclose(end[:2, :2], np.identity(2), atol=1e-12)
 
 
 # -- the refusals keyed by site (V7's names) -------------------------------------------------
@@ -1131,7 +1018,7 @@ def test_each_refusal_names_the_placement_the_animation_or_the_fact() -> None:
     to set the camera through `scene.camera.frame`; a clip names its animation and where,
     with the one instruction to animate it through `scene.camera.frame.animate`; a read
     states the fact, with no remedy. (The author's surface is `V7`'s; the remedies are
-    applied here through `set_frame` and `frame_changes`, what it calls.)"""
+    applied here through `set_frame`, what it calls.)"""
     import inspect
     import re as _re
 
@@ -1160,7 +1047,7 @@ def test_each_refusal_names_the_placement_the_animation_or_the_fact() -> None:
         s.to_wire()
     assert str(e.value) == (f"the 2D camera's view group has a progress clip of its scale written by Stretch at "
                             f"{stretch.site[0]}:{stretch.site[1]}: {ANIMATED}")
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, factor=0.5))  # as worded
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, run_time=1.0, factor=0.5))  # as worded
     s.to_wire()
     s, h = follower_scene(camera="moved")
     h["b"].node.z_index = 0.0 * V.view_group(s).read_world(12)
@@ -1175,8 +1062,7 @@ def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> 
     """`SAVE_STATE_FRAME`, the text `V7`'s `CameraFrame` raises for `save_state` and
     `Restore`, applied as worded: the centre and height kept (here `frame_of`, what
     `frame.get_center()` and `frame.height` read), the frame zoomed away, then played back to
-    them (`frame_changes(center=c, height=h)`, what `frame.animate.move_to(c).set(height=h)`
-    calls): it builds and ends on the kept centre and height."""
+    them: it builds and ends on the kept centre and height."""
     from palladion.compat.table import SAVE_STATE_FRAME
 
     assert SAVE_STATE_FRAME == (
@@ -1189,8 +1075,8 @@ def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> 
     s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)
     V.set_frame(s, center=(1.0, 0.5), height=6.0)
     c, h = V.frame_of(s)
-    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, center=(3.0, -1.0), height=2.0),
-                               Frame(s, carrier, run_time=1.0, center=c, height=h))
+    s.timeline = TL.Sequential(Frame(s, run_time=1.0, center=(3.0, -1.0), height=2.0),
+                               Frame(s, run_time=1.0, center=c, height=h))
     ids, frames = _evaluate(pld_ir, s, "restore")
     away = _world(frames[FPS], ids[V.VIEW_TYPE])
     np.testing.assert_allclose(away[0, 0], 4.0, atol=1e-12)
@@ -1209,7 +1095,7 @@ def test_a_frame_set_once_to_its_default_is_a_camera_call() -> None:
 
 def test_a_frame_change_is_a_camera_call_once_it_is_played() -> None:
     s = TL.Scene(fps=FPS)
-    V.frame_changes(s, height=4.0)  # never played: its changes wrote nothing
+    Frame(s, height=4.0)  # never played: its changes wrote nothing
     assert not V.camera_written(s)
     s, _ = follower_scene(camera="pan")
     assert not V.camera_written(s)
@@ -1223,3 +1109,74 @@ def test_a_read_of_the_frame_alone_is_no_camera_call() -> None:
     V.frame_of(s)
     assert s.__dict__.get("_view") is not None
     assert not V.camera_written(s)
+
+
+# -- a size that follows a value ---------------------------------------------------------------
+def _shown(pld_ir, s, name) -> list[tuple[float, float, float]]:
+    """The frame's centre and height at each frame."""
+    ids, frames = _evaluate(pld_ir, s, name)
+    out = []
+    for f in frames:
+        w = _world(f, ids[V.VIEW_TYPE])
+        out.append((-w[0, 3] / w[0, 0], -w[1, 3] / w[0, 0], 8 / w[0, 0]))
+    return out
+
+
+def test_a_frame_goes_to_a_value_and_goes_on_with_it_and_leaves_it(pld_ir) -> None:
+    import palladion as P
+
+    s, h, x = TL.Scene(fps=FPS), P.ValueTracker(4.0), P.ValueTracker(1.0)
+    s.add(square(0.2, key="dot"))
+    frame, W = s.camera.frame, 128 / 9
+    s.play(frame.animate(run_time=1, rate_func=linear).set(height=h.get_value()).move_to((x.get_value(), 0, 0)))
+    s.play(h.animate(run_time=1, rate_func=linear).set_value(2.0), x.animate(run_time=1, rate_func=linear).set_value(3.0))
+    assert isinstance(frame.height, V.X.Expr)
+    s.play(frame.animate(run_time=1, rate_func=linear).scale(4), h.animate(run_time=1, rate_func=linear).set_value(7.0))
+    s.play(frame.animate(run_time=1, rate_func=linear).set(width=W))
+    assert frame.width == pytest.approx(W) and type(frame.width) is float
+    s.wait(.2)
+    for k, got in enumerate(_shown(pld_ir, s, "to-a-value")):
+        a, b, c, d = (min(max(k / FPS - i, 0), 1) for i in range(4))
+        first, share = paced(a, 8, 4)
+        want = first if k <= FPS else 4 - 2 * b if k <= 2 * FPS else (2 + 5 * c) * 4 ** c if k <= 3 * FPS else 28 * (8 / 28) ** d
+        np.testing.assert_allclose(got, (share if k <= FPS else 1 + 2 * b, 0, want), atol=1e-9, err_msg=f"frame {k}")
+
+
+def test_a_size_follows_a_value_from_a_line_on_and_through_a_million_times(pld_ir) -> None:
+    import palladion as P
+
+    s, v = TL.Scene(fps=FPS), P.ValueTracker(0.0)
+    s.add(square(0.2, key="dot"))
+    s.wait(.5)
+    s.camera.frame.set(height=8 * V.X.exp(-v.get_value() * np.log(1e6)))
+    s.camera.frame.move_to((.1, .1, 0))
+    s.play(v.animate(run_time=1, rate_func=linear).set_value(1.0))
+    s.wait(.2)
+    for k, got in enumerate(_shown(pld_ir, s, "from-a-line")):
+        np.testing.assert_allclose(got, (0, 0, 8) if k < 5 else (.1, .1, 8 * 1e-6 ** min((k - 5) / FPS, 1)), rtol=1e-9, err_msg=f"frame {k}")
+
+
+def test_a_zoom_beside_a_pan_leaves_each_its_own(pld_ir) -> None:
+    s = TL.Scene(fps=FPS)
+    s.add(square(0.2, key="dot"))
+    frame = s.camera.frame
+    s.play(frame.animate(run_time=1, rate_func=linear).move_to((2, 0, 0)), frame.animate(run_time=2, rate_func=linear).set(height=2))
+    s.wait(.2)
+    for k, got in enumerate(_shown(pld_ir, s, "beside")):
+        np.testing.assert_allclose(got, (2 * min(k / FPS, 1), 0, paced(min(k / FPS / 2, 1), 8, 2)[0]), atol=1e-9, err_msg=f"frame {k}")
+
+
+def test_a_frame_of_no_size_is_refused_by_the_engine_with_the_moment(pld_ir, tmp_path) -> None:
+    import palladion as P
+
+    s, v = TL.Scene(fps=FPS), P.ValueTracker(1.0)
+    s.add(square(0.2, key="dot"))
+    s.camera.frame.set(height=8 * v.get_value())
+    s.play(v.animate(run_time=1, rate_func=linear).set_value(-1.0))
+    wire, package = tmp_path / "s.wire", tmp_path / "s.pldn"
+    wire.write_bytes(s.to_wire())
+    subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(package)], check=True, capture_output=True)
+    for frame, said in ((4, None), (5, "frame 5, at 0.500 s: the camera's frame is 0 wide and 0 high"),
+                        (8, "frame 8, at 0.800 s: the camera's frame is -8.53333 wide and -4.8 high")):
+        r = subprocess.run([pld_ir.exe, "snapshot", str(package), "--frame", str(frame)], capture_output=True, text=True)
+        assert (r.returncode == 0) == (said is None) and (said is None or "FRAME_SIZE_INVALID" in r.stderr and said in r.stderr), r.stderr

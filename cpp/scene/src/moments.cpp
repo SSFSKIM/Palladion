@@ -47,7 +47,7 @@ bool alike(const PictureUse* a, const PictureUse* b) {
                              a->tinted == b->tinted && a->inverse == b->inverse && a->pixelated == b->pixelated && !a->kept == !b->kept &&
                              a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v));
 }
-/// A field, a form under light, a soft edge and a drawing at rest: only one that holds still. One that changes has the frame described at each
+/// A field, a form under light, a soft edge, a drawing at rest and a shader: only one that holds still. One that changes has the frame described at each
 /// of its steps.
 template <class T>
 bool same(const std::shared_ptr<const T>& a, const std::shared_ptr<const T>& b) {
@@ -58,7 +58,7 @@ bool alike(const Draw2& a, const Draw2& b) {
   return a.entity == b.entity && a.place == b.place && !a.scene_map == !b.scene_map && a.fill_rule == b.fill_rule &&
          a.paint == b.paint && a.blend == b.blend && alike(a.geometry, b.geometry) && alike(a.stroke, b.stroke) &&
          alike(a.gradient.get(), b.gradient.get()) && alike(a.picture.get(), b.picture.get()) && same(a.field, b.field) &&
-         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest);
+         same(a.form, b.form) && same(a.edge, b.edge) && same(a.rest, b.rest) && same(a.shader, b.shader);
 }
 bool alike(const DrawGroup& a, DrawGroup b) { return b.opacity = a.opacity, a == b; }
 
@@ -493,7 +493,8 @@ static Mat4 narrow(const Between::Place& m) {
 EyeBetween::EyeBetween(const std::vector<CameraStep>& steps) : a_(steps.front()), b_(steps.back()), still_(reversed(wide(a_.view_from_world))) {
   if (steps.size() < 2) return;
   way_.emplace(still_, reversed(wide(b_.view_from_world)));
-  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far;
+  zooms_ = a_.vertical_fov != b_.vertical_fov || a_.ortho_height != b_.ortho_height || a_.near != b_.near || a_.far != b_.far ||
+           a_.shift != b_.shift || a_.aperture != b_.aperture || a_.focus != b_.focus;
 }
 CameraStep EyeBetween::lens(double sixteenths) const {
   CameraStep out = a_;
@@ -502,6 +503,10 @@ CameraStep EyeBetween::lens(double sixteenths) const {
   const auto between = [&](float a, float b) { return a == b ? a : float(shown<double>(a, b, t)); };
   out.vertical_fov = between(a_.vertical_fov, b_.vertical_fov), out.ortho_height = between(a_.ortho_height, b_.ortho_height);
   out.near = between(a_.near, b_.near), out.far = between(a_.far, b_.far);
+  for (std::size_t k = 0; k < 2; ++k) out.shift[k] = mix(a_.shift[k], b_.shift[k], t);
+  out.aperture = between(a_.aperture, b_.aperture);
+  // A step without a lens has no focus: that of the other then.
+  out.focus = out.aperture == 0 ? 0 : a_.aperture == 0 ? b_.focus : b_.aperture == 0 ? a_.focus : between(a_.focus, b_.focus);
   return out;
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
@@ -548,8 +553,15 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
-    for (Card& c : scene->cards)
-      if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Card& c : scene->cards) {
+      if (c.plane.size() != 2) continue;
+      Mat4 between;
+      if (c.layer)  // which may be no body that moves: its numbers in their own scale
+        for (std::size_t k = 0; k < between.size(); ++k) between[k] = float((double(c.plane[0][k]) + double(c.plane[1][k])) / 2);
+      else
+        between = narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8));
+      c.plane.insert(c.plane.begin() + 1, between), c.leaf = named(c.leaf);
+    }
     for (Cutter& c : scene->cutters) {
       if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
       c.exact.clear();  // so that a body's are not asked for either: they have no middle

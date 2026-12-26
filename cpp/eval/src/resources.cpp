@@ -11,6 +11,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/mapped_path.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
@@ -262,6 +263,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       std::string why;
       if (const auto* e = p.source_as_ExprPath()) why = expr_path_refusal(*e, count, resource);
       if (const auto* l = p.source_as_LinearPath()) why = linear_path_refusal(*l, bake, count, resource);
+      if (const auto* m = p.source_as_MappedPath()) why = mapped_path_refusal(*m, count, resource);
       if (!why.empty())
         refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
                " (node " + std::to_string(i) + ")" + which + ": " + why);
@@ -289,6 +291,9 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
       if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
+    } else if (const S::Rig* rig = n.kind_as_Rig()) {
+      check(rig->program(), "program", rig_program_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {

@@ -105,6 +105,7 @@ struct Shot {
   double bloom = 0;  // the share of the light that the lens scatters
   bool veil = false;  // the left half of the picture is grey for the first half of the shutter
   D2 lamp{0, 0};     // how strong a lamp is as the shutter opens and as it closes, which nothing here shows
+  D2 lens{0, 0};     // by how many pixels the lens moves the picture, to the right and down
 };
 
 struct Drawing : eval::test::Rows {
@@ -117,6 +118,7 @@ struct Drawing : eval::test::Rows {
     if (s.camera == D3{}) base(cam, P::Translation, constant({0, 0, kEye}));
     else tween(cam, P::Translation, frames(1), constant({0, 0, kEye}), constant({s.camera[0], s.camera[1], kEye + s.camera[2]}));
     base(cam, P::VerticalFov, constant({kFov}));
+    if (s.lens != D2{}) base(cam, P::LensShift, constant({8 * s.lens[0] / s.shape.height, -8 * s.lens[1] / s.shape.height}));
     for (const Panel& p : s.panels) {
       const U n = mesh(0);
       const D3 b = p.at + p.u, c = b + p.v, d = p.at + p.v;
@@ -1304,6 +1306,31 @@ TEST_F(LinesOnTheGpu, WhileTheCameraGoes) {
   for (Panel& p : s.panels) p.goes = {};
   s.camera = {.7, .3, -.4};
   EXPECT_LT(against(s, "camera").mean, 6);
+}
+
+/// A lens that moves the picture moves the lines with it, and what hides them.
+TEST_F(LinesOnTheGpu, ThroughAShiftedLens) {
+  constexpr int right = 16, down = 8;
+  for (const U steps : {1u, 8u}) {
+    Shot s = crossing(steps > 1, steps);
+    std::vector<std::uint8_t> straight, shifted;
+    ASSERT_NO_FATAL_FAILURE(draw(s, straight, nullptr, steps > 1));
+    s.lens = {right, down};
+    ASSERT_NO_FATAL_FAILURE(draw(s, shifted, nullptr, steps > 1));
+    ASSERT_EQ(straight.size(), shifted.size());
+    const std::size_t each = straight.size() / (std::size_t(s.shape.width) * s.shape.height);
+    int off = 0;
+    double all = 0;
+    std::size_t n = 0;
+    for (U y = 0; y + down < s.shape.height; ++y)
+      for (U x = 0; x + right < s.shape.width; ++x)
+        for (std::size_t c = 0; c < 3; ++c, ++n) {
+          const int by = std::abs(int(shifted[((y + down) * std::size_t(s.shape.width) + x + right) * each + c]) - int(straight[(y * std::size_t(s.shape.width) + x) * each + c]));
+          off = std::max(off, by), all += by;
+        }
+    std::printf("through a shifted lens, %u steps   most %d  mean %.3f\n", steps, off, all / double(n));
+    EXPECT_LT(all / double(n), .2) << steps;
+  }
 }
 
 TEST_F(LinesOnTheGpu, OfLightInMotion) {

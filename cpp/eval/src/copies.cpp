@@ -98,6 +98,10 @@ std::string not_its_own_2d(const S::Composition& comp, const S::Node& n, S::Prop
 
 }  // namespace
 
+std::array<std::uint32_t, kCloudColumns> cloud_columns(const S::CloudOf& c) {
+  return {c.place(), c.radius(), c.flat(), c.heads(), c.torn(), c.thin(), c.streaks(), c.came(), c.life(), c.rises(), c.spreads(), c.drawn()};
+}
+
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
   bool found = false;
   each_reached(graph, outputs, [&](const ExprNode& n) { found = found || (n.op == ExprOp::Column && n.a == kNone); });
@@ -162,6 +166,28 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     if (const S::Surface* f = n.kind_as_Surface(); over[i] >= 0 && f && f->source_as_SampledMesh())
       refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + check.named(std::uint32_t(over[i])) +
                                                ", and only meshes that keep their shape can be copied yet");
+    if (const S::Density* a = n.kind_as_Density(); a && a->cloud()) {
+      const S::CloudOf& c = *a->cloud();
+      const auto wrong = [&](const std::string& what) { refuse(ir::code("DENSITY_INVALID"), i, "is a Cloud that " + what); };
+      const S::Table* t = c.table() < count ? nodes->Get(c.table())->kind_as_Table() : nullptr;
+      if (!t) {
+        wrong("names node " + std::to_string(c.table()) + " as its table, which is no Table");
+        continue;
+      }
+      if (c.place() == kNone || c.radius() == kNone) wrong("has no column for where its balls are, or for how large");
+      if (t->rows() > kMostPuffs)
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a Cloud of " + std::to_string(t->rows()) + " balls, and at most " + std::to_string(kMostPuffs) + " are drawn yet");
+      constexpr const char *one = "a Number 1 wide", *three = "a Number 3 wide";
+      const auto at = cloud_columns(c);
+      using K = S::ColumnKind;
+      std::vector<RowChecks::Wanted> wanted{{"place", at[0], {{K::Place, 3}}, "a Place 3 wide"}};
+      constexpr std::array names{"place", "radius", "flat", "heads", "torn", "thin", "streaks", "came", "life", "rises", "spreads", "drawn"};
+      for (std::size_t k = 1; k < at.size(); ++k) {
+        const std::uint32_t wide = k == 8 ? 4 : k == 7 || k == 9 || k == 10 ? 3 : 1;
+        wanted.push_back({names[k], at[k], {{K::Number, wide}}, wide == 4 ? "a Number 4 wide" : wide == 3 ? three : one});
+      }
+      check.columns(ir::code("DENSITY_INVALID"), i, c.table(), wanted);
+    }
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;
     if (!check.table_of(ir::code("COPIES_INVALID"), i, c->table())) continue;

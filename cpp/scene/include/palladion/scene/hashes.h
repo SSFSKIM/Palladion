@@ -44,6 +44,7 @@ inline constexpr std::string_view kSoftPictureDomain = "palladion.scene.soft-pic
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v2";
 inline constexpr std::string_view kRun3Domain = "palladion.scene.run3.v1";
 inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
+inline constexpr std::string_view kCardGroupsDomain = "palladion.scene.card-groups.v1";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
@@ -52,6 +53,7 @@ inline constexpr std::string_view kDrawLampsDomain = "palladion.scene.draw-lamps
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
 inline constexpr std::string_view kCloudDomain = "palladion.scene.cloud.v1";
 inline constexpr std::string_view kCloudsDomain = "palladion.scene.clouds.v1";
+inline constexpr std::string_view kCloudsLightDomain = "palladion.scene.clouds-light.v1";
 inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kLinesDomain = "palladion.scene.lines.v1";
@@ -176,16 +178,19 @@ void put_draw3(const Draw3& d, std::uint8_t* out);
 /// H("palladion.scene.run3.v1", vec(draw's hash)), as stored.
 Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 
-/// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
+/// L2("palladion.scene.card-content.v3", Q(its records in paint order)); with groups,
+/// H("palladion.scene.card-groups.v1", vec(the groups as an overlay step's), that).
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups = {}, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
-/// stored.
+/// stored. Of a layer then u8 2, f32 opacity, f32 brightness, u8 blend, f32 nearest, u32 rank,
+/// u32 ground.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.view.v1", f32x3 background, f32x2 frame_size, f32 exposure_ev100,
 ///   vec(f32x16 view_from_world, u8 projection, f32 vertical_fov, f32 ortho_height, f32 near,
-///   f32 far)). The look is not in it (sections_digest).
+///   f32 far)), and where one of its steps has a lens (CameraStep::lens), of each f32x2 shift, f32 aperture, f32 focus. The
+/// look is not in it (sections_digest).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.scene3.v3", vec(f32x3 direction, f32x3 color, f32 illuminance),
@@ -202,6 +207,8 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
 /// Of the frame's clouds: all that a walk through them reads but the camera.
 Hash clouds_hash(const Scene3&);
+/// Of the light in those that are lit, at a step of the shutter: from the same clouds under the same lamps, wherever the camera is.
+Hash clouds_light_hash(const Scene3&, std::size_t step);
 /// Of one of the frame's densities, as a view sees it.
 Hash density_hash(const Scene3&, const Density&);
 /// Of their shapes alone (Cloud::hash), in order.
@@ -235,7 +242,8 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
                        const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false, bool above = false);
 
 /// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
-///   f32 blur, f32 opacity, f32 brightness, u8 blend).
+///   f32 blur, f32 opacity, f32 brightness, u8 blend), and where it has a rank u32 rank, u32 ground, f32x2 ends.
+/// Of one that is a card (SeenLayer::leans), a hash of zeros and an empty vector.
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the

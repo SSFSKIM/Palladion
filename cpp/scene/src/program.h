@@ -18,6 +18,7 @@
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
@@ -160,8 +161,9 @@ struct SharedStanding {
 class Varies {
  public:
   /// `carry`: D19's analysis, when on (else D5's pass as at M3b; `every_step` is D19 off).
+  /// `views`: the scenes of the views it shows. One at the scene's own time changes when its scene does.
   Varies(const EvalImpl& e, bool every_step, const Carry* carry = nullptr,
-         std::int64_t unknown_read = -1);
+         std::int64_t unknown_read = -1, std::span<const OpenedScene::View> views = {});
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
@@ -253,7 +255,8 @@ class Varies {
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
   /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
-  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden. A layer's too, and all that
+  /// it is within, where something that lies or stands on it is present: there how it stands is read as well.
   const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
@@ -632,14 +635,25 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
   std::vector<std::uint32_t> lines;
+  /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
+  /// alone, from where each has come, which is where it was first.
+  struct CloudUse {
+    std::shared_ptr<const Puffs> puffs;
+    std::shared_ptr<const Cloud> cloud;
+    std::optional<CloudBox> always;
+    std::vector<std::array<float, 3>> from;
+  };
+  std::map<std::uint32_t, CloudUse> clouds;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.
   struct FootageUse {
     std::uint32_t node;
     std::vector<std::uint32_t> draws, pictures;
+    std::vector<std::uint32_t> users;  // of a view: the nodes that paint with it
   };
   std::vector<FootageUse> footage;
+  std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

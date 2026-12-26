@@ -109,10 +109,13 @@ constexpr PropertyInfo kRows[] = {
     {P::Sheen, "sheen", 3, {0, 0, 0}},
     {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
     {P::CutColor, "cut_color", 3, {0, 0, 0}},
+    {P::LightShadowed, "light_shadowed", 1, {0}},
+    {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
     {P::Glare, "glare", 1, {0}},
     {P::Vignette, "vignette", 1, {0}},
     {P::MotionBlur, "motion_blur", 1, {1}},
     {P::ScaleRange, "scale_range", 2, {0, 1}},
+    {P::Age, "age", 1, {1}},
 };
 
 // Its place in kRows plus one, or 0: some ids have no property (package.fbs PropertyId).
@@ -190,7 +193,7 @@ std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const
 
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out) {
-  if (id != P::Rotation) {
+  if (!is_turn(id)) {
     for (std::size_t j = 0; j < out.size(); ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
     return;
   }

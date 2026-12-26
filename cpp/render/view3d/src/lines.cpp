@@ -254,9 +254,17 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     const M34 view = of_columns(camera.view_from_world);
     const double unit = unit_of(view);
     seen.push_back(looked_at(view, unit));
+    const double focal = h.perspective ? own / 2. / std::tan(double(camera.vertical_fov) / 2) : own / double(camera.ortho_height) / unit;
+    // The lens moves the picture: as much as a view is seen aside that leans, the more the farther off, or that stands aside.
+    for (std::size_t r = 0; r < 2; ++r) {
+      const double by = (r == 0 ? 1. : -1.) * double(camera.shift[r]) * own / focal;
+      if (h.perspective)
+        for (std::size_t c = 0; c < 4; ++c) seen.back()[r][c] += by * seen.back()[2][c];
+      else seen.back()[r][3] += by;
+    }
     abi::LineCamera c{};
     put(c.view, seen.back()), put(c.back, inverse(seen.back()));
-    c.focal = float(h.perspective ? own / 2. / std::tan(double(camera.vertical_fov) / 2) : own / double(camera.ortho_height) / unit);
+    c.focal = float(focal);
     const auto depth = raster_depth(camera);
     c.depth[0] = depth[0], c.depth[1] = depth[1];
     c.near = float(std::max(double(camera.near), 1e-6) * unit);

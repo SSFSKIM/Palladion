@@ -184,7 +184,7 @@ TEST(Jobs, ALightThatThereIsNoneOfIsRefused) {
                                             std::tuple{"quick", 16u, "light: \"quick\" leaves light out"}}) {
     SCOPED_TRACE(why);
     const auto settings = [&](flatbuffers::FlatBufferBuilder& b) {
-      return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, nullptr, nullptr, samples, light);
+      return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples, light);
     };
     flatbuffers::FlatBufferBuilder f, r, p;
     f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f), 0, out.c_str()));

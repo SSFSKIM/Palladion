@@ -64,6 +64,9 @@ void each_moving(const SceneEvaluator::Impl& e, std::uint32_t read, F&& take) {
       return;
     }
     case S::ReadChannel::World: up_from(std::int32_t(r.node), r.frame); return;
+    case S::ReadChannel::RigNumber:
+      if (e.nodes[r.node].rig->timed) take(r.node);
+      return;
     case S::ReadChannel::Seen:
     case S::ReadChannel::PlaceIn: {
       // How a layer is laid out is the same at all times (captures.h): what differs is what places the eye or the two nodes,
@@ -306,7 +309,7 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
-    if (const NodePrep::RowsPrep* rows = p.by_rows(); rows && !rows->tables.empty()) {
+    if (const NodePrep::RowsUse* rows = p.uses_rows(); rows && !rows->tables.empty()) {
       constexpr P stands[] = {P::SampleTime};
       const auto each = [&](auto&& take) {
         for (const std::uint32_t t : rows->tables)
@@ -314,12 +317,14 @@ bool SceneEvaluator::Impl::prepare_domains(
       };
       const std::uint32_t c = b == 0 ? kHere : seen(b, each);
       if (const bool in = further_in(b, each); c != kHere || in) {
-        const auto from = [&](auto& own) {
-          auto other = std::make_shared<std::remove_cvref_t<decltype(*own)>>(*own);
+        const auto stood = [&](auto& of) {
+          auto other = std::make_shared<std::remove_cvref_t<decltype(*of)>>(*of);
           other->seen_from = c, other->further_in = in;
-          own = std::move(other);
+          of = std::move(other);
         };
-        if (p.copies) from(p.copies); else from(p.space_lines);
+        if (p.copies) stood(p.copies);
+        else if (p.space_lines) stood(p.space_lines);
+        else stood(p.density.cloud);
       }
     }
     if (!p.shader_values.empty()) {
@@ -489,7 +494,7 @@ bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (step.kind == EvalStep::Kind::Geometry) {
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
-    if (const auto* rows = nodes[step.node].by_rows(); rows && rows->seen_from != kHere) return true;
+    if (const NodePrep::RowsUse* rows = nodes[step.node].uses_rows(); rows && rows->seen_from != kHere) return true;
   }
   return !d.seen_from.empty() &&
          std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });

@@ -109,8 +109,8 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        places = contribution(whole, at, shares);
-    } else places = contribution(solidView(), at, shares);
+        places = contribution(whole, at, liesEven(ov));
+    } else places = contribution(solidView(), at, liesEven(ov));
     if (lined)
         for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
             const Parts p = places.at[j];

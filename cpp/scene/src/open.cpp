@@ -16,10 +16,12 @@
 #include <utility>
 
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
 #include "around.h"
+#include "cloud_rows.h"
 #include "program.h"
 #include "shaders.h"
 #include "still.h"
@@ -37,6 +39,24 @@ double ms_since(Clock::time_point t0) {
 std::size_t scene_bytes(const eval::EvaluatedScene& s) {
   return s.nodes.capacity() * sizeof(eval::EvaluatedNode) + s.reads.capacity() * sizeof(double) +
          s.has_read.capacity() + s.in_frame.size() * (sizeof(eval::Mat4) + 32);
+}
+
+/// What there is of the Cloud at node i before a frame asks (Impl::clouds).
+void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  const eval::NodePrep& p = e.nodes[i];
+  OpenedScene::Impl::CloudUse use;
+  use.from = first_places(*e.rows, *p.density.cloud);
+  if (p.density.boxed) use.always = CloudBox{p.density.low, p.density.high};
+  const auto [time, reads] = e.taken_by(i, o.resident);
+  const auto& along = o.resident.nodes[i].along;
+  Puffs now = puffs_at(*e.rows, *p.density.cloud, {time, reads, along ? std::span<const double>(*along) : std::span<const double>{}}, use.from);
+  if (!p.density.cloud->time && !along) {
+    const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return x.second.cloud && *x.second.puffs == now; });
+    if (same != o.clouds.end()) use.puffs = same->second.puffs, use.cloud = same->second.cloud;
+    else use.puffs = std::make_shared<const Puffs>(std::move(now)), use.cloud = std::make_shared<const Cloud>(cloud_of(*use.puffs));
+  }
+  o.clouds.emplace(i, std::move(use));
 }
 
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
@@ -174,7 +194,9 @@ const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 // What the arrays counted here point to is about as much again.
 std::size_t OpenedScene::held_bytes() const {
-  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes);
+  std::size_t views = 0;
+  for (const View& v : impl_->views) views += v.scene->held_bytes();  // of one that several show, more than once
+  return 2 * (impl_->package->held_bytes() + impl_->counts.resident_scene_bytes) + views;
 }
 
 std::vector<ir::Hash> OpenedScene::meshes() const {
@@ -191,6 +213,7 @@ bool OpenedScene::may_layer() const { return impl_->e->overlaid; }
 bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::has_planes() const { return impl_->e->planes; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }
@@ -286,8 +309,20 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
+struct OpenedScene::Beside {
+  std::map<std::uint32_t, std::shared_ptr<const OpenedScene>> made;  // by the Footage
+};
+
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
                                                      ir::Diagnostics& diagnostics, const OpenOptions& options) {
+  Beside none;
+  return open(std::move(package), diagnostics, options, none);
+}
+
+const std::vector<OpenedScene::View>& OpenedScene::views() const { return impl_->views; }
+
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options, Beside& beside) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
   o.package = std::move(package);
@@ -309,9 +344,20 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
   }
 
+  for (const std::uint32_t node : o.package->views()) {
+    auto& seen = beside.made[node];
+    if (!seen) {
+      auto of = eval::OpenedPackage::view(o.package, node, diagnostics);
+      auto made = of ? open(std::move(of), diagnostics, options, beside) : nullptr;
+      if (!made) return nullptr;
+      beside.made[node] = std::move(made);
+    }
+    o.views.push_back({node, beside.made[node]});
+  }
+
   t = Clock::now();
   const detail::Carry carry = detail::carry_of(e, options);
-  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read);
+  o.varies = std::make_unique<detail::Varies>(e, options.every_step_varies, &carry, options.unknown_read, o.views);
   o.stages.analysis_ms = ms_since(t);
 
   t = Clock::now();
@@ -331,7 +377,14 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
     if (e.holds_density(i)) o.densities.push_back(i);
     if (p.space_lines) o.lines.push_back(i);
+    if (p.density.cloud) open_cloud(o, i);
   }
+  std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
+  for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
+  for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)
+    if (const detail::EvalStep& step = e.order[s]; step.kind == detail::EvalStep::Kind::Property && step.property == schema::PropertyId::Age && o.varies->step_ever(s)) ages[step.node] = 1;
+  for (auto& [i, cloud] : o.clouds)
+    if (ages[i] && !cloud.always && cloud.cloud) cloud.always = cloud_box(*cloud.puffs);
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   for (const std::uint32_t i : o.parts3.nodes)
@@ -414,7 +467,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
-    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    OpenedScene::Impl::FootageUse use{i, {}, {}, {}};
+    for (std::uint32_t n = 0; e.nodes[i].footage->view && n < count; ++n)
+      e.nodes[n].each_paint([&](const eval::PaintPrep& paint) {
+        if (paint.footage == i) use.users.push_back(n);
+      });
     for (const std::uint32_t s : o.varies->led_by(i)) {
       const std::uint32_t n = e.order[s].node;
       if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));

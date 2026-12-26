@@ -247,6 +247,7 @@ class Curve3D(LineHandle):
         """The mesh of a tube along straight pieces."""
         self._line = line, r, shapes.sides_for(r), closed, shares
         self._through = line, closed
+        self._centre = np.vstack([line, line[:1]]) if closed else line
         node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, shuts=True, **look)
         node.closed = True
         return node
