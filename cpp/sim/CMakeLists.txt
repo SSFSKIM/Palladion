@@ -31,6 +31,7 @@ target_include_directories(pld_sim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 pld_test(pld_sim_run_test SOURCES tests/run_test.cpp DEPS pld_sim)
 # A flag on the card: the same bits in one go, stopped and gone on with, and with what nobody wrote filled.
 pld_test(pld_sim_cloth_gpu_test SOURCES tests/cloth_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
+pld_test(pld_sim_cloth_test SOURCES tests/cloth_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_test SOURCES tests/gas_test.cpp DEPS pld_sim)
 pld_test(pld_sim_gas_gpu_test SOURCES tests/gas_gpu_test.cpp DEPS pld_sim pld_gpu_testkit LABELS gpu)
 if(APPLE)  # Metal reads its validation switches when the process starts

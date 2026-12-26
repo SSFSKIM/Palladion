@@ -9,10 +9,11 @@
 
 namespace palladion::sim::cloth {
 
-constexpr std::uint32_t kMostPoints = 224, kMostFaces = 224, kMostHinges = 400;  // of a tile: shaders/sim/cloth_step.slang
+constexpr std::uint32_t kMostPoints = 224, kMostFaces = 224, kMostHinges = 400;  // of a tile, its rim with it: shaders/sim/cloth_step.slang
+constexpr std::uint32_t kMostTouching = 256;  // points, rim and all, faces and edges of any tile in contact, the bodies' too: cloth_scene.slang's tileAt, cloth_touch.slang
 
 struct Tile {  // cloth_scene.slang
-  std::uint32_t own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, solid, none;
+  std::uint32_t own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, none[2];
 };
 using Hinge = std::array<std::uint32_t, 4>;  // an edge of two faces, and the point across it in each
 

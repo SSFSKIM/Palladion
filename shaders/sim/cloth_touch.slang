@@ -63,7 +63,7 @@ bool beside(uint a, uint b) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void clothPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
-    const uint a = gid.x;
+    const uint a = P.first + gid.x;
     if (a >= G.clothTiles) return;
     const Box A = G.boxes[a];
     for (uint b = a + l; b < min(G.tileN, 65536); b += 64) {
@@ -77,6 +77,8 @@ void clothPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         if (at < G.maxPairs) G.pairs[2 * at] = a, G.pairs[2 * at + 1] = b;
     }
 }
+static const uint kAcross = 65535;  // groups along one axis of a dispatch: some cards take no more
+uint inRows(uint2 id) { return id.x + 64 * kAcross * id.y; }
 // P.which 0: the pairs of tiles are known; 1: those of points and faces, edges and edges.
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -84,8 +86,8 @@ void clothArgs() {
     const uint o = 4 * P.which, all = P.which == 0 ? G.count[0] : G.count[7];
     // What the step goes on to after something ran over or strayed is no cloth, and says nothing of how long a list has to be.
     const bool over = G.count[1] > G.maxPairs || G.count[2] > G.maxHits || (G.count[3] != 0 && G.subs > 1);  // periods of one step are taken as they come
-    G.turns[o] = over ? 0 : P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
-    G.turns[o + 1] = 1, G.turns[o + 2] = 1;
+    const uint groups = over ? 0 : P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
+    G.turns[o] = min(groups, kAcross), G.turns[o + 1] = max((groups + kAcross - 1) / kAcross, 1), G.turns[o + 2] = 1;
     if (!over) G.count[1 + P.which] = max(G.count[1 + P.which], all);
     G.count[P.which == 0 ? 7 : 0] = 0;
 }
@@ -245,9 +247,18 @@ void clothFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
 
 // ---- What a pair does in a small step --------------------------------------------------------------------------------
 
+// As much as goes into 32 bits when all the pairs that a point is in push it one way: a sum that ran over would push it the other way.
+float mostOf(uint v) { return 2.1e9 / max(G.among[v], 1); }
+// A push that is more is put down in two parts, what it has of whole 65536ths and the rest, and so no sum is another for it.
 void give(uint v, float3 f) {
-    const float3 q = clamp(f / G.quantum, -5e8, 5e8);
-    for (int k = 0; k < 3; k++) InterlockedAdd(G.F[4 * v + k], int(round(q[k])));
+    const float share = mostOf(v), most = G.among[v] > 30000 ? share : 5e8;  // of so many even the parts would not fit
+    const int3 q = int3(round(clamp(f / G.quantum, -most, most)));
+    const bool parts = any(abs(q) > int(share));
+    for (int k = 0; k < 3; k++) {
+        InterlockedAdd(G.F[4 * v + k], parts ? q[k] & 0xFFFF : q[k]);
+        if (parts) InterlockedAdd(G.wide[3 * v + k], q[k] >> 16);
+    }
+    if (parts) InterlockedAdd(G.F[4 * v + 3], kWide);
 }
 float3 skin(uint v) {  // which way it faces at a point, of a body
     float3 n = 0;
@@ -260,7 +271,8 @@ float3 skin(uint v) {  // which way it faces at a point, of a body
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void clothTouch(uint i : SV_DispatchThreadID) {
+void clothTouch(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
     if (i >= min(G.count[7], G.maxHits)) return;
     Contact* L = list();
     State* S = now();
@@ -341,7 +353,8 @@ void clothTouch(uint i : SV_DispatchThreadID) {
                 if (much == 0) continue;
                 float3 there = goes;
                 if (a || b) there += float3(dot(float3(W[0], W[1], W[2]), x[j] - q), dot(float3(W[3], W[4], W[5]), x[j] - q), dot(float3(W[6], W[7], W[8]), x[j] - q));
-                const int4 ride = int4(int3(round(clamp(there, -100, 100) / kRide * much)), int(much * 100));
+                const float quick = min(100, mostOf(id[j]) * kRide / 100);
+                const int4 ride = int4(int3(round(clamp(there, -quick, quick) / kRide * much)), int(much * 100));
                 for (int e = 0; e < 4; e++) InterlockedAdd(G.ride[8 * id[j] + 4 * kind + e], ride[e]);
             }
     }
@@ -387,7 +400,8 @@ uint slot(uint4 k) {
 uint4 name(Contact c) { return uint4(c.a, c.b & 0x7FFFFFFFu, c.c & 0x7FFFFFFFu, c.d); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void clothRemember(uint i : SV_DispatchThreadID) {
+void clothRemember(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
     if (i >= min(G.count[7], G.maxHits)) return;
     const Contact c = last()[i];
     if (all(of(c.rub) == 0)) return;
@@ -401,9 +415,14 @@ void clothRemember(uint i : SV_DispatchThreadID) {
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void clothRecall(uint i : SV_DispatchThreadID) {
+void clothRecall(uint2 id2 : SV_DispatchThreadID) {
+    const uint i = inRows(id2);
     if (i >= min(G.count[7], G.maxHits)) return;
     const uint4 k = name(list()[i]);
+    for (int j = 0; j < 4; j++) {
+        const uint v = k[j] & 0x7FFFFFFFu;
+        if (v < G.cloth) InterlockedAdd(G.among[v], 1);
+    }
     uint h = slot(k);
     for (int n = 0; n < 128; n++) {
         const uint j = G.table[h];
@@ -418,10 +437,27 @@ void clothRecall(uint i : SV_DispatchThreadID) {
 }
 
 // ---- Where a body's skin has folded into itself ----------------------------------------------------------------------
-// A point is left out if the place P.b.x metres outside of it lies inside the same body: its winding number there, near
-// pieces face by face, far ones as one small magnet each. P.which: at the step's beginning, or its end.
+// A point is left out if the place P.b.x metres outside of it lies inside the same body: its winding number there, near pieces face by
+// face, far ones as one small magnet each. Told before the step, at its beginning and its end (P.which 0 and 1): clothBodies has gone
+// over the whole step, so S0 has the way from the one to the other. One body at a time.
 
-float3 posed(uint v) { return bodyAt(v - G.base, P.which == 0 ? 0 : 1); }
+uint rank(float x) { const uint b = asuint(x); return (b >> 31) != 0 ? ~b : b | 0x80000000u; }  // in their order as whole numbers
+float ranked(uint r) { return asfloat((r >> 31) != 0 ? r & 0x7FFFFFFFu : ~r); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothSpan(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const uint v = 64 * gid.x + l, u = v < G.cloth ? v : 0;
+    gx[l] = placeOf(u) + of(now()[u].u), gv[l] = of(G.way[u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (l != 0) return;
+    float3 low = gx[0], high = gx[0];
+    float fast = 0;
+    for (uint i = 0; i < 64; i++) low = min(low, gx[i]), high = max(high, gx[i]), fast = max(fast, dot(gv[i], gv[i]));
+    for (uint k = 0; k < 3; k++) InterlockedMin(G.span[k], rank(low[k])), InterlockedMax(G.span[3 + k], rank(high[k]));
+    InterlockedMax(G.span[6], rank(fast));
+}
+
+float3 posed(uint v) { return placeOf(v) + float(P.which) * of(G.S0[v].v); }
 uint3 facesOf(Tile t, uint k) {
     const uint3 e = bytes3(G.otri[t.otri0 + k]);
     uint3 v;
@@ -431,10 +467,9 @@ uint3 facesOf(Tile t, uint k) {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void clothLumps(uint i : SV_DispatchThreadID) {
-    const uint k = G.clothTiles + i;
-    if (k >= G.tileN) return;
+    const uint k = P.first + i;
+    if (k >= min(G.tileN, P.end)) return;
     const Tile t = tileAt(k);
-    if (t.solid == 0) return;
     float3 across = 0, middle = 0;
     float w = 0, r = 0;
     for (uint j = 0; j < t.otris; j++) {
@@ -452,16 +487,21 @@ void clothLumps(uint i : SV_DispatchThreadID) {
     l.n = to(across), l.c = to(middle), l.r = r;
     G.lumps[k] = l;
 }
+// The body's points from P.sub on, over its tiles from P.first to before P.end. P.c.x: these are the first of them; P.c.y: the last.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void clothFolded(uint i : SV_DispatchThreadID) {
-    if (i >= G.bodies) return;
-    const uint v = G.base + i, k = v / 64, solid = k < G.tileN ? tileAt(k).solid : 0;
-    const float3 at = posed(v);
-    if (solid == 0 || any(at < P.b.yzw) || any(at > P.c.xyz)) {  // far from where the cloth is
-        if (P.which == 0) G.away[i] = 0;
+void clothFolded(uint d : SV_DispatchThreadID) {
+    const uint i = P.sub + d, v = G.base + i;
+    if (i >= G.bodies || G.bodyOf[i] == ~0u) return;
+    // Far from where the cloth is or may get to, what the skin does is all the same.
+    const float3 a0 = placeOf(v), a1 = a0 + of(G.S0[v].v);
+    const float far = .05 + 2 * P.a.x * sqrt(ranked(G.span[6]));
+    const float3 low = float3(ranked(G.span[0]), ranked(G.span[1]), ranked(G.span[2])) - far, high = float3(ranked(G.span[3]), ranked(G.span[4]), ranked(G.span[5])) + far;
+    if (any(max(a0, a1) < low) || any(min(a0, a1) > high)) {
+        G.away[i] = 0;
         return;
     }
+    const float3 at = posed(v);
     float3 m = 0;
     for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
         const uint f = 3 * G.fgat[j];
@@ -469,10 +509,9 @@ void clothFolded(uint i : SV_DispatchThreadID) {
         m += cross(posed(G.faces[f + 1]) - a, posed(G.faces[f + 2]) - a);
     }
     const float3 q = at + m / max(length(m), 1e-20) * P.b.x;
-    float w = 0;
-    for (uint o = G.clothTiles; o < min(G.tileN, 65536); o++) {
+    float w = P.c.x != 0 ? 0 : G.wound[i];
+    for (uint o = P.first; o < min(min(G.tileN, P.end), P.first + 65536); o++) {
         const Tile t = tileAt(o);
-        if (t.solid != solid || t.otris == 0) continue;
         const Lump l = G.lumps[o];
         const float3 d = of(l.c) - q;
         const float s = length(d);
@@ -487,6 +526,8 @@ void clothFolded(uint i : SV_DispatchThreadID) {
             w += 2 * atan2(dot(a, cross(b, c)), A * B * C + dot(a, b) * C + dot(b, c) * A + dot(c, a) * B);
         }
     }
-    const uint r = w > 2 * 3.14159265f ? 1 : 0;
+    G.wound[i] = w;
+    if (P.c.y == 0) return;
+    const uint r = w > 2 * 3.14159265f ? 1 : 0;  // more than half round it
     G.away[i] = P.which == 0 ? r : max(G.away[i], r);
 }
