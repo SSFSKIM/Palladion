@@ -690,7 +690,7 @@ std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays:
 std::shared_ptr<const rays::FrameData> Lit::around(const std::shared_ptr<const view3d::FrameData>& view) const { return record_ ? rays_of(all_, view) : nullptr; }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
-                            const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews& kept) const {
+                            const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, const std::shared_ptr<const shapes::Residents>& samples, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
@@ -698,7 +698,17 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     const Node& n = g.nodes()[g.resolved(scene)];
     out.emplace(n.hash, data);
     for (const auto& port : n.inputs)
-      for (const Input& part : port) out.emplace(g.nodes()[part.node.index].hash, data);
+      for (const Input& part : port) {
+        const Node& structures = g.nodes()[part.node.index];
+        out.emplace(structures.hash, data);
+        // What a mesh whose points are data over time is refitted from is made of points that no picture of it shows.
+        if (structures.kind->id != rays::kPosedRays || !data->producers.shapes) continue;
+        for (const Input& rest : structures.inputs[1]) {
+          const Node& at = g.nodes()[rest.node.index];
+          out.emplace(at.hash, data);
+          for (const Input& points : at.inputs[0]) out.emplace(g.nodes()[points.node.index].hash, data);
+        }
+      }
   };
   if (all_at_) {
     std::vector<std::pair<std::shared_ptr<const rays::Casters>, NodeRef>> own{{all_, *all_at_}};
@@ -706,17 +716,19 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     for (const auto& [casters, node] : own) {
       regions::Producers data;
       data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
+      if (samples) data.shapes = shapes::FrameData::make(*d_->scene3, samples);
       give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
   }
   for (const Key& k : keys_) {
     if (!k.light) continue;
+    const bool shaped = samples && std::ranges::any_of(k.seen->scene3->runs, [](const auto& placed) { return placed.run->sampled; });
     // Of the frame's set of meshes too, whose places it holds.
     struct {
       ir::Hash seen;
-      const void *residents, *formulas;
+      const void *residents, *formulas, *samples;
       U width, height, divide, pad;
-    } what{k.seen->digest, view->residents().get(), formulas.get(), settings_.output_width, settings_.output_height, divide_, 0};
+    } what{k.seen->digest, view->residents().get(), formulas.get(), shaped ? samples->set().get() : nullptr, settings_.output_width, settings_.output_height, divide_, 0};
     const auto data = kept.get(hash_of(&what, sizeof what), [&] {
       schema::PresetSettingsT small = settings_;
       small.output_width = (small.output_width + divide_ - 1) / divide_, small.output_height = (small.output_height + divide_ - 1) / divide_;
@@ -726,6 +738,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.rays = rays_of(k.casters, data.view), data.rows = rows;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
       if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
+      if (shaped) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);

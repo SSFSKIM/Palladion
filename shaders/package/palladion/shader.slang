@@ -472,7 +472,7 @@ public struct MaterialPoint {
     public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
                                                    // width that is a share of it looks alike near and far, in a preview and a master
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
-    // mirrors; a hand of 0 where the mesh has none.
+    // mirrors; its triangle's own where the mesh has none, and a hand of 0 where its (u, v) say no way.
     public float4 tangent;
     public float steps;                            // for the engine: how many of ...X and ...Y go to a pixel: 1, and 1024 where a
                                                    // place is asked for without its pixel (docs/doperpowers/specs/2026-12-25-materials-exactly.md)
@@ -489,22 +489,11 @@ public struct MaterialPoint {
         return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
-    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
     // its strength. The map belongs to the front: from behind, what rises there sinks.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
-        float3 t = tangent.xyz, b;
-        if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
-        else {
-            // As a mesh's tangents are made (MikkTSpace): t where u alone rises, b square to it on falling v's side.
-            const float turn = uvX.x * uvY.y - uvX.y * uvY.x < 0.0 ? -1.0 : 1.0;
-            t = (positionX * uvY.y - positionY * uvX.y) * turn;
-            t -= normal * dot(normal, t);
-            const float size = dot(t, t);
-            t *= size > 0.0 ? rsqrt(size) : 0.0;
-            b = cross(normal, t);
-            if (dot(b, positionY * uvX.x - positionX * uvY.x) * turn > 0.0) b = -b;
-        }
+        const float3 t = tangent.xyz, b = cross(normal * side, t) * tangent.w;
         SpreadNormal o;
         const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;
         o.direction = dot(turned, turned) > 1e-12 ? turned : normal;

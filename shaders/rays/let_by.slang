@@ -16,7 +16,8 @@ struct RayImage {
     uint* mesh;       // six words a vertex, a position first; 0 for a surface given as a formula
     uint uv;          // from there to the image's u and v, in words, two a vertex
     uint indices;     // and to the indices; of a formula 1 where its triangles wind the other way about (expr/abi.h, I)
-    uint across, down;  // of a formula, the samples of its grid
+    uint across, down;  // of a formula, the samples of its grid; of a mesh, 0 and 0; or where its places are not there but the frame's
+                        // own, how much of u and v a square unit of it has in the mean, as a float's bits
     uint more;        // whether another image of the same surface follows
     float opacity;
 };
@@ -64,13 +65,19 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
             const uint3 i = uint3(corners[0], corners[1], corners[2]);
             float2* uv = (float2*)(h->mesh + h->uv);
             a = uv[i.x], b = uv[i.y] - a, c = uv[i.z] - a;
-            float* v = (float*)h->mesh;
-            const float3 o = float3(v[6u * i.x], v[6u * i.x + 1u], v[6u * i.x + 2u]);
-            const float3 p = mul(placed, float4(float3(v[6u * i.y], v[6u * i.y + 1u], v[6u * i.y + 2u]) - o, 0.0));
-            const float3 q = mul(placed, float4(float3(v[6u * i.z], v[6u * i.z + 1u], v[6u * i.z + 2u]) - o, 0.0));
-            const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
-            const float area = length(cross(p, q));
-            if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+            if (h->down == 0u) {
+                float* v = (float*)h->mesh;
+                const float3 o = float3(v[6u * i.x], v[6u * i.x + 1u], v[6u * i.x + 2u]);
+                const float3 p = mul(placed, float4(float3(v[6u * i.y], v[6u * i.y + 1u], v[6u * i.y + 2u]) - o, 0.0));
+                const float3 q = mul(placed, float4(float3(v[6u * i.z], v[6u * i.z + 1u], v[6u * i.z + 2u]) - o, 0.0));
+                const float2 s = float2(dot(m.u.xy, b), dot(m.v.xy, b)), t = float2(dot(m.u.xy, c), dot(m.v.xy, c)), n = texelsOf(m);
+                const float area = length(cross(p, q));
+                if (area > 0.0) finer = sqrt(abs(s.x * t.y - s.y * t.x) * n.x * n.y / area);
+            } else {
+                const float2 n = texelsOf(m);
+                const float larger = abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz)));  // what it holds, by the way it is placed
+                if (larger > 0.0) finer = sqrt(abs(m.u.x * m.v.y - m.u.y * m.v.x) * n.x * n.y * asfloat(h->down)) / pow(larger, 1.0 / 3.0);
+            }
         }
         const float level = log2(max(wide * finer, 1.0));
         const float4 over = nonuniform(m.image).SampleLevel(nonuniform(m.sampler), imageAt(m, a + b * corner.x + c * corner.y), level);

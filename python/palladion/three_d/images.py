@@ -75,7 +75,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         if image.alpha_cutoff is not None:
             node.maps = tuple(sorted((*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), key=lambda m: SURFACE_MAPS[m.kind]))
             node.cut = image.alpha_cutoff
-    if alpha or image.alpha_cutoff is not None:
+    if (alpha or image.alpha_cutoff is not None) and not node.sides_stated:
         node.double_sided = True
 
 
