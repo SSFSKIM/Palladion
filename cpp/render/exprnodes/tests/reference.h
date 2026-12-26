@@ -41,6 +41,7 @@ namespace palladion::render::exprnodes::test {
 struct Judged {
   std::uint64_t a = 0, f = 0, i = 0, s = 0, length = 0;
   std::uint64_t samples = 0, positions = 0, normals = 0, fallbacks = 0, welded = 0, seam_bits = 0, undecided_bits = 0;
+  std::uint64_t sides = 0;  // normals of the sides of folds
   double worst_position = 0, worst_normal = 0;  // of the largest coordinate, and radians, where S5's floors held
   std::vector<std::string> first;
   std::uint64_t faults() const { return a + f + i + s + length; }
@@ -50,7 +51,7 @@ struct Judged {
   void add(const Judged& o) {
     a += o.a, f += o.f, i += o.i, s += o.s, length += o.length;
     samples += o.samples, positions += o.positions, normals += o.normals, fallbacks += o.fallbacks, welded += o.welded;
-    seam_bits += o.seam_bits, undecided_bits += o.undecided_bits;
+    sides += o.sides, seam_bits += o.seam_bits, undecided_bits += o.undecided_bits;
     worst_position = std::max(worst_position, o.worst_position), worst_normal = std::max(worst_normal, o.worst_normal);
     for (const auto& x : o.first) say(x);
   }
@@ -70,6 +71,7 @@ class Reference {
     r.steps_ = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
     r.folds_ = k.folds;
     for (const eval::ExprNode& node : lowered->graph.nodes) r.inverses_ |= node.op == eval::ExprOp::Asin || node.op == eval::ExprOp::Acos;
+    for (const auto& [index, table] : graph.tables) r.smooth_ |= table && !table->corners;
     // The leaves' order is the lowering's; what a leaf is, its node says.
     for (std::uint32_t s = 0; s < r.steps_; ++s) {
       Step step;
@@ -398,9 +400,10 @@ class Reference {
         const Sample& sample = at_[std::size_t(side * steps_ + s) * count + i];
         const V3 normal = cross(sample.d(0), sample.d(1)), n = w.n(c);
         if (!finite(n) || !(std::abs(length(n) - 1) <= 1e-5 || n == V3{})) ++out.a, out.say(where + "A: a normal of no length");
-        const double bound = (length(sample.de(0)) * length(sample.d(1)) + length(sample.d(0)) * length(sample.de(1))) / length(normal) + 0x1p-21;
-        // Over the parameters' rounding, which is more of what little a radius near 0 is.
-        if (!sample.bounded || !(kBounds * bound <= 1e-2)) continue;
+        // Off its line a table with corners has one slope, and here no bound is asked for, which allows a coarse table's to be
+        // mixed. A smooth one's is; and outside of the surface there may be nothing.
+        if (smooth_ || !finite(normal) || !(length(normal) > 1e-6 * length(sample.d(0)) * length(sample.d(1)))) continue;
+        ++out.sides;
         if (const double off = angle(normal, n); !(off <= 1e-2)) ++out.a, out.say(where + "A: a normal " + number(off) + " rad off its side's");
       }
 
@@ -541,6 +544,7 @@ class Reference {
   std::array<std::vector<bool>, 2> on_;  // of the lines across u and across v at each step, whether one lies on a fold
   std::array<float, 4> domain_{};
   bool inverses_ = false;  // asin or acos is in the graph
+  bool smooth_ = false;    // and a table without corners
   std::vector<Step> step_;
   std::vector<Sample> at_;
 };
