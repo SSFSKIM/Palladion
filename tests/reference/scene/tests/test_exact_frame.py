@@ -225,7 +225,7 @@ def test_a_lid_under_a_sky(tmp_path):
         sky = Light(kind="environment", key="sky", casts_shadows=casts)
         sky.color, sky.illuminance = (1.0, 1.0, 1.0), 0.4
         lid = Surface(positions=[(x, y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="lid")
-        lid.base_color = (0.0, 0.0, 0.0)
+        lid.base_color, lid.specular = (0.0, 0.0, 0.0), 0.0
         floor = sheet()
         floor.base_color, floor.metalness, floor.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
         return draw(tmp_path, floor, lid, sky, camera(), options=("--surface", "defined"))
@@ -626,7 +626,7 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     table = Table(n)
     for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
         table.constant(name, values, kind)
-    own = tuple(table.read("color", k) for k in range(3))
+    own = tuple(table.cell("color", k) for k in range(3))
     copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
     copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
     run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))

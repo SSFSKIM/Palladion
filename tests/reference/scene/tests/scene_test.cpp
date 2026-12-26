@@ -73,6 +73,16 @@ struct Paper {
   }
 };
 
+/// What a surface sends towards v of a stated fill of which `gives` arrives along a direction. What is matte gets more of it than
+/// arrives: what stands near has its colour too, and sends light on.
+Vec of_fill(const Paper& p, const Vec& v, const Vec& fill, const std::function<double(const Vec&)>& gives) {
+  double open = 0;
+  p.around([&](const Vec& l, double solid) { open += gives(l) * l.z / kPi * solid; });
+  const auto more = [&](double c) { return open / (1 - 0.9 * c * (1 - open)) - open; };
+  const double m = 1 - p.metalness;
+  return p.under(v, [&](const Vec& l) { return fill * gives(l); }) + p.answer(v).matte * fill * Vec{more(p.color.x * m), more(p.color.y * m), more(p.color.z * m)};
+}
+
 Body quad(const std::string& name, const Vec& middle, const Vec& right, const Vec& up) {
   auto s = std::make_shared<Shape>();
   s->points = {middle - right - up, middle + right - up, middle + right + up, middle - right + up};
@@ -442,19 +452,9 @@ TEST(ExactScene, TheFillBesideAWall) {
   w.fill = {.radiance = {0.5, 0.5, 0.6}, .reach = 1.2};
   w.sky = {{0.1, 0.2, 0.3}, {0.1, 0.2, 0.3}, {}};
   w.camera = looking(v, 1e-6);
-  const Vec want = p.under(v, [&](const Vec& l) {
-    const double s = l.x > 0 ? 0.5 / l.x : 1e300;
-    return (s < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}) + w.fill.radiance * (s < 1.2 ? s / 2.4 : 1);
-  });
-  // What is matte there gets more of the fill: what stands near has its colour, and sends light on too.
-  double open = 0;
-  constexpr int n = 1000;
-  for (int i = 0; i < n * n; ++i) {
-    const double x = std::sqrt((i % n + 0.5) / n) * std::cos(2 * kPi * (i / n + 0.5) / n), s = x > 0 ? 0.5 / x : 1e300;
-    open += (s < 1.2 ? s / 2.4 : 1) / (n * n);
-  }
-  const auto more = [&](double c) { return open / (1 - 0.9 * c * (1 - open)) - open; };
-  expect_everywhere(w, want + p.answer(v).matte * w.fill.radiance * Vec{more(0.7), more(0.6), more(0.5)}, "beside a wall", 0.05);
+  const auto off = [](const Vec& l) { return l.x > 0 ? 0.5 / l.x : 1e300; };
+  const Vec sky = p.under(v, [&](const Vec& l) { return off(l) < 1e299 ? Vec{} : Vec{0.1, 0.2, 0.3}; });
+  expect_everywhere(w, sky + of_fill(p, v, w.fill.radiance, [&](const Vec& l) { return off(l) < 1.2 ? off(l) / 2.4 : 1; }), "beside a wall", 0.05);
 }
 
 TEST(ExactScene, ALitSphere) {
@@ -824,7 +824,7 @@ TEST(ExactScene, LightThroughGlass) {
     w.bodies = std::move(bodies);
     if (light == 0) w.lamps = {{.to = unit({0.1, 0.2, 1}), .lux = 2}};
     if (light == 1) w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {}};
-    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}};  // `low` is as good as at no distance
+    if (light == 2) w.fill = {.radiance = {0.5, 0.5, 0.5}}, w.surfaces = Surfaces::Matte;  // `low` is as good as at no distance
     w.camera = looking({0, 0, 1}, 1e-6);
     w.camera.place.at.z = 5e-5;  // under both panes
     w.look = "none";
@@ -836,9 +836,10 @@ TEST(ExactScene, LightThroughGlass) {
   for (const int light : {0, 1, 2}) {
     const double bare = of({floor}, light);
     ASSERT_GT(bare, 0.1);
-    EXPECT_NEAR(of({floor, low}, light) / bare, 0.6, 1e-3) << light;
+    const double through = light == 2 ? 0.6 / (1 - 0.9 * 0.6 * 0.4) : 0.6;  // a fill's is lifted by what stands near
+    EXPECT_NEAR(of({floor, low}, light) / bare, through, 1e-3) << light;
     EXPECT_NEAR(of({floor, high}, light) / bare, light == 2 ? 1 : 0.7, 1e-3) << light;
-    EXPECT_NEAR(of({floor, high, low}, light) / bare, light == 2 ? 0.6 : 0.42, 1e-3) << light;
+    EXPECT_NEAR(of({floor, high, low}, light) / bare, light == 2 ? through : 0.42, 1e-3) << light;
     Body still = low;
     still.casts_shadows = false;
     EXPECT_NEAR(of({floor, still}, light) / bare, 1, 1e-3) << light;
@@ -875,19 +876,19 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
     w.bodies = {floor_of(p), wall};
     w.fill = {.radiance = {0.5, 0.5, 0.5}, .reach = 1.2};
     w.camera = looking(v, 1e-6);
-    const Vec want = p.under(v, [&](const Vec& l) {
+    const Vec want = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300;
-      return Vec{0.5, 0.5, 0.5} * (t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1);
+      return t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1;
     });
     expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
     // A second one behind it, given first, takes of what the first lets through.
     Body second = quad("second", {0.8, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
     second.opacity = 0.6;
     w.bodies = {floor_of(p), second, wall};
-    const Vec both = p.under(v, [&](const Vec& l) {
+    const Vec both = of_fill(p, v, w.fill.radiance, [&](const Vec& l) {
       const double t = l.x > 0 ? 0.5 / l.x : 1e300, u = l.x > 0 ? 0.8 / l.x : 1e300;
       const auto gives = [](double at) { return at < 1.2 ? at / 2.4 : 1; };
-      return Vec{0.5, 0.5, 0.5} * (gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4));
+      return gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4);
     });
     expect_everywhere(w, both, "two, opacity " + std::to_string(opacity), 0.05);
   }
