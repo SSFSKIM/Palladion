@@ -353,7 +353,7 @@ def _chosen(of, values: list):
 
 
 def _unit(v, otherwise=None) -> tuple:
-    long = X.sqrt(X.lift(_dot(v, v)))
+    long = X.sqrt(sum((X.lift(c) * c for c in v[1:]), X.lift(v[0]) * v[0]))
     if otherwise is None:
         return tuple(fold(X.lift(c) / long) for c in v)
     return tuple(X.where(long > 1e-6, X.lift(c) / X.maximum(long, 1e-6), o) for c, o in zip(v, otherwise, strict=True))

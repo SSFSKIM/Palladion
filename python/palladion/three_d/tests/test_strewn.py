@@ -1,0 +1,143 @@
+"""Rows that lie on a thing and stay on it (`three_d/strewn.py`), against the thing's own points."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.core.lighting import _Start
+from palladion.expr import Op
+from palladion.ir.diagnostics import DiagnosticError
+
+
+class _Now(_Start):
+    """A row's formula by numbers: one moment, and where each node stands then."""
+
+    def __init__(self, table, row: int, time: float = 0.0):
+        super().__init__()
+        self.table, self.row, self.time = table, row, time
+
+    def value(self, e, frame):
+        if e.op == Op.Time:
+            return np.float64(self.time)
+        if e.op == Op.Column:
+            c = self.table.columns[e.owner.column]
+            return np.float64(c.values[self.row, e.owner.component]) if c.values is not None else self.at_start(c.formula[e.owner.component])
+        if e.op == Op.Read and e.owner.channel == "world":
+            M, n = np.eye(4), e.owner.node
+            while n is not None:
+                M, n = self.placed(n) @ M, n.parent
+            j, i = divmod(e.owner.component, 4)
+            return M[i, j]
+        return super().value(e, frame)
+
+
+def of(rows, name, row, time=0.0):
+    now = _Now(rows.table, row, time)
+    asked = [X.lift(rows.table.read(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
+    return np.array([float(now.at_start(e)) for e in asked])
+
+
+def turn(q):
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def test_they_lie_on_a_ball_and_stay_there():
+    ball = P.Sphere((1, 0, 0), 2)
+    rows = P.Rows.on(ball, 40)
+    ball.scale(.5).rotate(1, P.UP).shift((0, 3, 0))
+    for k in range(5):
+        at, n = of(rows, "place", k) - (1, 3, 0), of(rows, "normal", k)
+        assert np.linalg.norm(at) == pytest.approx(1, abs=2e-3)
+        assert n @ at == pytest.approx(1, abs=2e-3)
+        np.testing.assert_allclose(turn(of(rows, "turn", k)) @ (0, 0, 1), n, atol=1e-6)
+        assert of(rows, "size", k) == pytest.approx(.5)
+
+
+def test_they_lie_on_a_formula_as_it_moves():
+    hill = P.ParametricSurface(lambda u, v: (u, v, u * X.time() + .1 * v * v), u_range=(-1, 1), v_range=(-1, 1)).shift(P.OUT)
+    rows = P.Rows.on(hill, 20)
+    for k in range(5):
+        for t in (0.0, 1.5):
+            x, y, z = of(rows, "place", k, t)
+            assert z == pytest.approx(1 + x * t + .1 * y * y, abs=1e-9)
+            n = np.array([-t, -.2 * y, 1])
+            np.testing.assert_allclose(of(rows, "normal", k, t), n / np.linalg.norm(n), atol=1e-9)
+
+
+def test_a_larger_count_begins_with_the_same_ones():
+    ball = P.Sphere()
+    few, many = (P.Rows.on(ball, n, gap=.05, where=lambda r: r.normal[2] > 0) for n in (30, 300))
+    assert (few.stood == many.stood[:30]).all()
+    assert (many.stood[:, 2] > 0).all()
+    assert not (P.Rows.on(ball, 30, seed=1).stood == few.stood).any()
+
+
+def test_no_two_come_nearer_than_the_gap():
+    at = P.Rows.on(P.Box(2, 2, .1), gap=.1).stood
+    top = at[at[:, 2] > .049]
+    apart = np.linalg.norm(top[:, None] - top[None], axis=2) + 9 * np.eye(len(top))
+    assert apart.min() >= .1
+    assert len(top) > .9 * .547 * 4 / (np.pi * .05 ** 2)  # as thick as places dealt by chance come
+    with pytest.raises(DiagnosticError, match="fit the gap of 0.5"):
+        P.Rows.on(P.Box(1, 1, 1), 1000, gap=.5)
+
+
+def test_by_area_over_all_of_a_group():
+    parts = P.Group(P.Box(1, 1, 1), P.Box(1, 1, 1).scale(3).shift(9 * P.RIGHT))
+    at = P.Rows.on(parts, 4000).stood
+    assert (at[:, 0] > 4).mean() == pytest.approx(.9, abs=.03)
+
+
+def test_up_and_along():
+    slope = P.Box(1, 1, .1).rotate(.5, P.RIGHT)
+    rows = P.Rows.on(slope, 5, up=P.OUT, along=lambda r: (X.cos(X.time()), X.sin(X.time()), 0))
+    for k in range(5):
+        T = turn(of(rows, "turn", k, 1.0))
+        np.testing.assert_allclose(T[:, 2], (0, 0, 1), atol=1e-9)
+        np.testing.assert_allclose(T[:, 0], (np.cos(1), np.sin(1), 0), atol=1e-9)
+
+
+def test_a_stated_column_may_read_ours():
+    rows = P.Rows.on(P.Sphere(), 5, place=lambda r: r.place + .5 * r.normal, size=lambda r: 2 * r.size, far=lambda r: r.place[0])
+    assert np.linalg.norm(of(rows, "place", 0)) == pytest.approx(1.5, abs=2e-3)
+    assert of(rows, "size", 0) == pytest.approx(2)
+    assert of(rows, "far", 0) == pytest.approx(of(rows, "place", 0)[0])
+
+
+def test_what_lies_there_comes_along():
+    sheet = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], uvs=[(0, 0), (1, 0), (0, 1)])
+    rows = P.Rows.on(sheet, 5)
+    np.testing.assert_allclose(of(rows, "uv", 2), rows.stood[2, :2], atol=1e-6)
+    assert set(rows.columns()) >= {"place", "turn", "normal", "uv", "chance", "size", "color"}
+
+
+def test_copies_go_by_the_thing_alone():
+    ball = P.Sphere()
+    fur = P.Copies(P.Cone(.1, .2), P.Rows.on(ball, 10))
+    P.Group(ball, fur).shift(P.UP).scale(2)
+    by, table = fur.node.by, fur.rows.table
+    for k in range(3):
+        now = _Now(table, k)
+        asked = [table.read(by["place"], i) for i in range(3)] + [table.read(by["size"], 0)]
+        *at, size = (float(now.at_start(e)) for e in asked)
+        M = now.placed(fur.node)
+        scene = M[:3, :3] @ at + M[:3, 3]
+        np.testing.assert_allclose(scene, of(fur.rows, "place", k), atol=1e-6)
+        assert size * np.cbrt(np.linalg.det(M[:3, :3])) == pytest.approx(2)
+    s = P.Scene()
+    s.add(ball, fur)
+    s.play(ball.animate.shift(P.OUT))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("ask", [lambda: P.Rows.on(P.Circle(), 5), lambda: P.Rows.on(P.Sphere(), 5, where=lambda r: r.tint),
+                                 lambda: P.Rows.on(P.Sphere(), 5, where=lambda r: r.place)])
+def test_what_has_no_meaning_is_refused(ask):
+    with pytest.raises(DiagnosticError):
+        ask()
+    with pytest.raises(TypeError):
+        P.Rows.on(P.Sphere())
