@@ -54,14 +54,49 @@ Two nodes and a test, and no new kernel that asks rays:
 2. `engine.lamp_shares` runs on that as it is, with a camera of twice the pixel.
 3. The kernel by which a shutter's second view takes the first one's light (`from_first.slang`) takes it from there: a surface gets what lies between the four places about it that are on its own thing and plane. Where a lamp's shares there differ by more than a limit, or none is of its thing, it goes on the list and `csOwn` asks for it.
 
-It must know the thing and not only the plane: rails, seams and painted marks lie on others by less than a pixel, and by the plane alone they took the light of what is beneath (`container_port`: .42% of the picture off by more than 16 codes, .13% today).
+It must know the thing and not only the plane: rails, seams and painted marks lie on others by less than a pixel, and by the plane alone they took the light of what is beneath (`container_port`: .42% of the picture off by more than 16 codes; by thing .26%; today's 4K .13%).
 
-Against 256 rays a lamp, at 4K, one frame each, limit .06 of the light; percent of the pixels off by more than so many codes:
+### Still pictures
 
-| | today: >2, >4, >8 | trial: >2, >4, >8 | fresh places: today, trial (at half the size + here) |
-|---|---|---|---:|
-| hub_gear 1050 | .33, .15, .06 | .31, .14, .05 | |
-| classroom 100 | 1.16, .71, .32 | 1.24, .76, .36 | 294 k, 200 + 460 k |
-| gearbox 1000 | 3.05, .98, .29 | 3.71, 1.29, .32 | 236 k, 127 + 603 k |
+Against 256 rays a lamp, one 4K frame each; percent of the pixels off by more than 2, 4 and 8 codes, and in squares of 2 by 2 by more than 4. "Limit": how much of a lamp's light the four places may differ by.
 
-These are of the form that matched by plane alone. Times, `container_port` with things matched, and motion are still to come. In motion a place that goes from read to fresh and back must not swing: 3d-light's trial of the like for the sky was kept back for that.
+| | today | limit .06 | limit .25 |
+|---|---|---|---|
+| container_port 1750 | 1.35, .70, .37; .71 | 1.71, .92, .45; .88 | 1.76, .96, .52; .96 |
+| hub_gear 1050 | .33, .15, .06; .07 | .31, .14, .05; .07 | .35, .16, .06; .08 |
+| classroom 100 | 1.16, .71, .32; .66 | 1.24, .76, .36; .62 | 1.43, .94, .50; .91 |
+| gearbox 1000 | 3.05, .98, .29; .72 | 3.72, 1.29, .32; .80 | 4.10, 1.57, .48; 1.36 |
+
+### In motion
+
+The error against 192 rays, and how much it changes from a frame to the next, over 8 frames (`hub_gear` 4); limit .12. Tiles are of the same part of the picture at either size. "Ever": tiles of 12 pixels whose error ever jumps by more than 4 codes, of 57,600.
+
+| | today's 4K: rms of a pixel, of 4 px, of 12 px; ever | trial | today's 1080p (a pixel is 2 px) |
+|---|---|---|---|
+| classroom 290 | .80, .36, .15; 4 | .90, .40, .22; 99 | 1.06, .63, .28; 166 |
+| gearbox 1000 | 1.01, .54, .21; 61 | 1.14, .66, .31; 260 | 1.38, 1.00, .42; 670 |
+| hub_gear 1050 | .55, .14, .05; 0 | .55, .17, .06; 0 | .77, .38, .13; 1 |
+
+- **Between today's 4K and today's 1080p by every measure.** At the scale of single pixels it is near the 4K, over 12 pixels about in the middle.
+- Four shared rays at half the size in place of two bring nothing, so what swings is not the grain of wide edges. Where it is hasn't been looked at.
+
+### Times
+
+The lamps' shares alone, one step a frame, palladion-l4, the middle of 40 frames, limit .25, ms:
+
+| | 1080p | 4K today | 4K trial | of it: half-size surfaces, the read, own rays |
+|---|---:|---:|---:|---|
+| container_port | 3.53 | 9.33 | 6.81 | .62, 1.72, 1.45 (at both sizes) |
+| hub_gear, 3 nodes | 5.29 | 13.87 | 11.47 | .74, 3.52, 2.76 |
+| classroom | 1.47 | 4.56 | 4.78 | .56, 1.74, .95 |
+| gearbox | 6.22 | 22.75 | 9.52 | .55, 1.59, 1.56 |
+
+- **The read costs too much:** 1.2 to 1.7 ms for each node of three lamps, for it looks for the places anew each time. Which places answer for a surface has no lamp in it. So it is found once a view (`joins.slang`, 12 bits a surface), and each node only reads and mixes four words. Built (bb414ff15d), times still to come.
+- What was at half the size for the lamps can serve the sky by the same words.
+
+## 4. Next
+
+1. The times and pictures with the joins; what still swings; the limit between .06 and .25.
+2. Whole films at 1080p and 4K by pass on the 52nd's joined head, all eight, with the head's one lookup of materials (`c12/n6-light-at-place`), packages built from the same tree.
+3. Blur at 4K (4.8 ms), which nobody has: coarser along the motion only and never across it, or it softens the edges that the eye follows; the step told by the motion itself, smoothly, as C4's bound for moving places is (`c4/look-order` e7b3b70553). The bound first, on the present node; the build on the one-view head that replaces it.
+4. Then what is left of authors' materials at 4K: which textures and patterns have any detail there.
