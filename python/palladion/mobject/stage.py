@@ -69,8 +69,10 @@ class Stage(Owner):
         return super().add(*mobjects)
 
     def remove(self, *mobjects) -> Stage:
-        at_line.stop(self)
-        return super().remove(*mobjects)
+        if mine := [m for m in mobjects if of(m) is self]:  # what stands elsewhere stays there
+            at_line.stop(self)
+            super().remove(*mine)
+        return self
 
     def _line_item(self, name: str, args=(), kwargs=None):
         """After a play: what is put on it stands there from that line on, and what is taken off it up to there."""
@@ -83,7 +85,7 @@ class Stage(Owner):
             made = Add(*args)
             made._structural = lambda: new  # on it for the whole film, and seen from here on
             return made
-        return Remove(*args) if name == "remove" and args else None
+        return Remove(*(m for m in args if of(m) is self)) if name == "remove" else None
 
     @property
     def camera(self):
