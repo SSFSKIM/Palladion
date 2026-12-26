@@ -31,6 +31,7 @@ struct Box {
   bool lit = true;       // else it is a picture's, which no light falls on
   bool endless = false;  // the frame knows no box about it
   bool casts = true;
+  bool sheet = false;    // some light goes through it
 };
 const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
@@ -39,6 +40,7 @@ scene::Draw3 draw_of(const Box& b) {
   w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = b.lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   w.material.base_color = {.5f, .5f, .5f, b.opacity};
+  if (b.sheet) w.material.through = .5f;
   w.translucent = b.opacity < 1, w.casts_shadows = b.casts;
   return w;
 }
@@ -269,6 +271,50 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The light at the other side of a sheet, on which one looks from above: what of the ground's comes past the things under it.
+TEST(SkyGpu, WhatArrivesAtASheetsOtherSide) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  w.behind = true;
+  const std::vector<Box> wall{{{-1.5f, 0, 1}, {.5f, 50, 1}}}, block{{{0, 0, .2f}, {.4f, .4f, .2f}}}, none;
+  for (const auto* things : {&none, &wall, &block})
+    for (const int moves : {0, 1, 2}) {  // nothing, the things, all
+      std::vector<Box> boxes{{{0, 0, 0}, {60, 60, 0}, moves == 2, 1, true, false, true, true}};
+      for (Box b : *things) b.at[2] *= -1, b.moves = moves > 0, boxes.push_back(b);
+      const float tall = things == &block ? 2.5f : 3;
+      const auto eye = from(10, tall);
+      std::vector<Arrives> got;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got));
+      double mean[2]{}, bias[2]{}, worst[2]{}, other = 0;
+      U pixels = 0;
+      for (U y = 3; y < w.height; y += 7)
+        for (U x = 3; x < w.width; x += 7) {
+          const double pixel = tall / w.height;
+          const V at{(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0};
+          if (std::ranges::any_of(*things, [&](const Box& b) { return std::abs(at[0] - b.at[0]) < b.half[0] + 2 * pixel && std::abs(at[1] - b.at[1]) < b.half[1] + 2 * pixel; })) continue;
+          const Arrives e = summed(at, [&](V p, V way) { return nearest(*things, p, way); });  // as over the floor
+          const Arrives& g = got[std::size_t(y) * w.width + x];
+          const double off[]{g[2] - (e[0] + e[1]), g[3] - e[3]};
+          for (int k = 0; k < 2; ++k) mean[k] += std::abs(off[k]), bias[k] += off[k], worst[k] = std::max(worst[k], std::abs(off[k]));
+          other = std::max({other, std::abs(double(g[0])), std::abs(double(g[1]))}), ++pixels;
+        }
+      std::printf("[sky] behind a sheet, %zu, %d: ground %.4f (%+.4f) at most %.3f, fill %.4f (%+.4f) at most %.3f, of %u\n", things->size(), moves, mean[0] / pixels, bias[0] / pixels, worst[0],
+                  mean[1] / pixels, bias[1] / pixels, worst[1], pixels);
+      EXPECT_GT(pixels, 300u);
+      EXPECT_LT(other, 1e-6) << "the sky's own light comes from above";
+      for (int k = 0; k < 2; ++k) {
+        EXPECT_LT(mean[k] / pixels, .012) << moves << ", part " << k;
+        EXPECT_LT(std::abs(bias[k]) / pixels, .006) << moves << ", part " << k;
+        EXPECT_LT(worst[k], .12) << moves << ", part " << k;
+      }
+    }
+  // Of what is no sheet nothing is asked.
+  std::vector<Arrives> got;
+  ASSERT_NO_FATAL_FAILURE(w(frame({kFloor}, from(10, 4), {from(10, 4)}), resources(), got));
+  for (const Arrives& a : got) ASSERT_EQ(a[0] + a[1] + a[2], 0);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
