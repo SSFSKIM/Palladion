@@ -94,8 +94,9 @@ static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };
-struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
-  float own[3][4];
+struct Inside {  // of a cut face; found_point.slang's
+  float own[3][4];     // rows: from a place in the view's space to the one in the space of the body that it belongs to
+  float light[4] = {};  // what the body sends inside, where its skin's shader gives the face its look
 };
 // skin_depth.slang's SkinOf, of a draw's look.
 struct Deep {
@@ -644,6 +645,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
         for (int a = 0; a < 3; ++a) at += double(out.own[r][a]) * (origin[std::size_t(a)] - pose.at[std::size_t(a)]);
         in.own[r][3] = float(at);
       }
+      if (body.cut_light && draw.shader->point == S::ShaderPoint::SurfaceMaterial) std::ranges::copy(*body.cut_light, in.light);
       put(l.tables + l.insides_at * sizeof(U) + i * sizeof in, in);
     }
     const bool given = draw.inside_of && body.cut_color;

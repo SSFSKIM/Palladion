@@ -4,7 +4,8 @@
 #pragma once
 #include "corner_values.slang"
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
-// (scene::Draw3::inside_of), in `after`, how many words past it three rows lie, the way into its body's own space; else 0.
+// (scene::Draw3::inside_of), in `after`, how many words past it three rows lie, the way into its body's own space, and then
+// the light that its body sends inside beside what its shader says; else 0.
 MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);

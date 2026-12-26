@@ -20,6 +20,7 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
+    public float3 light;      // that comes on top of what the author's code says: of a cut face
 };
 // Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
 // `rest`, `k`, `s` and `more`: the view's Surfaces.
@@ -54,7 +55,9 @@ public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uin
     const float2 at = float2(p) + on.place;
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
-    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads), reads, view->none);
+    ImageHead* of = (ImageHead*)(draws + view->heads) + look;
+    o.light = of->after != 0u ? words3((uint*)of + of->after + 12) : 0.0;
+    o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads), reads, view->none);
     if (view->through != 0u) o.at.flatNormal = on.flat;  // which writeThrough has held already
     return o;
 }

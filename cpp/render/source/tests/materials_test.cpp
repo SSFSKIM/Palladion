@@ -663,7 +663,7 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 // one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
 // and by one that is told how deep it lies, in the block and in a `hollow` one.
 enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep };
-std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool hollow = false) {
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool hollow = false, bool glows = false) {
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
@@ -698,14 +698,15 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
     of.body = true;
     if (has == Has::Inside || has == Has::Matter || has == Has::Deep) s.base(n, P::CutColor, constant({0, 1, 0}));
     else if (has != Has::Shader) s.base(n, P::CutColor, constant(flesh));
-    if (has >= Has::Inside) {
+    if (has >= Has::Inside || glows) {
       schema::NodeKindUnion i;
       i.Set(schema::InsideT{});
       const U inside = s.add(std::move(i), 0, "Inside");
       s.pkg->composition->nodes[n]->kind.AsSurface()->inside = inside;
+      if (glows) s.shader_value(inside, "light", {30, 90, 10});
       if (has == Has::Inside) {
         s.shader_value(inside, "color", flesh);
-      } else {
+      } else if (has > Has::Inside) {
         const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? "MatterDeep" : "MatterLeft", kLook);
         s.pkg->composition->nodes[inside]->kind.AsInside()->shader = shader;
         if (has == Has::Left) {
@@ -747,9 +748,9 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, bool 
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
-    const auto drawn = [&](Has has, Pictures& out, bool hollow = false) {
+    const auto drawn = [&](Has has, Pictures& out, bool hollow = false, bool glows = false) {
       Ask ask = as;
-      ask.more = block(has, moves, hollow);
+      ask.more = block(has, moves, hollow, glows);
       draw(ask, out);
     };
     Pictures none, own;
@@ -766,6 +767,11 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, true));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, true));
     expect_alike(plain, deep);
+    Pictures inside, told;  // and what glows inside does beside a skin's shader that knows nothing of it
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, false, true));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, false, true));
+    EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
+    expect_alike(inside, told);
   }
 }
 
