@@ -242,14 +242,16 @@ TEST_F(Assembly, AnMp4SaysWhatItsOutputIs) {
     struct Case {
         ir::OutputTransform output;
         const char* tags;
+        uint32_t bits = 10;
     };
-    for (const Case& c : {Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,center"}, Case{ir::OutputTransform::Rec709, "tv,bt709,bt709,bt709,center"},
-                          Case{ir::OutputTransform::DisplayP3, "tv,bt709,iec61966-2-1,smpte432,center"}, Case{ir::OutputTransform::Pq, "tv,bt2020nc,smpte2084,bt2020,topleft"}}) {
+    for (const Case& c : {Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,center", 8}, Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,left"},
+                          Case{ir::OutputTransform::Rec709, "tv,bt709,bt709,bt709,left"},
+                          Case{ir::OutputTransform::DisplayP3, "tv,bt709,iec61966-2-1,smpte432,left"}, Case{ir::OutputTransform::Pq, "tv,bt2020nc,smpte2084,bt2020,topleft"}}) {
         SCOPED_TRACE(std::string(ir::name(c.output)));
         AssemblyRequest q;
         q.chunks = hevc("nvenc-360p.hevc", 2);
         q.frames = 48;
-        q.output_transform = c.output;
+        q.output_transform = c.output, q.bits = c.bits;
         q.output = at("out.mp4");
         std::string error;
         ASSERT_TRUE(assemble(q, &error)) << error;
@@ -370,6 +372,26 @@ TEST_F(Assembly, ADecodedSoundIsReadInPlace) {
     ASSERT_TRUE(mix({stem(at("decoded.wav"), kS / 3)}, kS, {}, &b, &error, at("no ffmpeg"))) << error;
     EXPECT_EQ(a.samples, b.samples);
     EXPECT_FALSE(decodeSound(at("gone.wav"), at("x.wav"), &error));
+}
+
+// A stem that is there twice reads its file once, and its loudness goes straight from one level to the next.
+TEST_F(Assembly, AStemFollowsItsLevels) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "aevalsrc=0.5:s=48000:d=2", "-c:a", "pcm_f32le", at("dc.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    Stem s = stem(at("dc.wav"), 0), again = stem(at("dc.wav"), 2 * kS);
+    s.levels = {{kS / 2, 1}, {kS, 0.25}, {3 * kS / 2, 0.25}};
+    s.effect = again.effect = true;  // at the gain they have
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({s, again}, 4 * kS, {}, &m, &error)) << error;
+    const auto near = [&](double seconds, double want) { EXPECT_NEAR(m.samples[size_t(seconds * 48000)], 0.5 * want, 2e-3) << seconds; };
+    again.passage = {{0, 0}, {kS, 1}}, again.levels = {{0, 0.5}};
+    Mix rising;
+    ASSERT_TRUE(mix({again}, 4 * kS, {}, &rising, &error)) << error;
+    EXPECT_NEAR(rising.samples[size_t(2.5 * 48000)], 0.5 * 0.25, 2e-3);
+    EXPECT_NEAR(rising.samples[size_t(3.5 * 48000)], 0.5 * 0.5, 2e-3);
+    near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
 }
 
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {

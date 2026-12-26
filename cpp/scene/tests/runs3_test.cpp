@@ -2,6 +2,7 @@
 // run whatever the camera does and whoever describes it, what stops moving is shared from then on, and no hash depends
 // on which frame, worker or order came before. The matrices themselves are held to production's by every case's verify.
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <random>
 #include <set>
@@ -204,6 +205,133 @@ TEST(SceneRuns3, AFramesHashIsItsOwnWhoeverDescribesItAndInWhateverOrder) {
   EXPECT_GT(all.runs3.found, 0u);
   for (const auto& d : held)
     EXPECT_FALSE(validate_description(*d, 8).has_errors() && validate_description(*d, 1).has_errors());
+}
+
+/// A camera that goes through things that shut a space in, in this node order:
+///   20 stones; a room it crosses; a room it passes close by; a room that is stated to be drawn from outside alone; a ball
+///   round everything: a run that stands. A room that rides with the camera, and one that a clip takes over it.
+struct Rooms {
+  static constexpr std::uint32_t kStones = 20;
+  std::uint32_t crossed = 0, passed = 0, outside = 0, ball = 0, riding = 0, falling = 0;  // entities
+  std::unique_ptr<Built> built;
+  std::shared_ptr<const OpenedScene> scene, whole;  // whole: every step taken as varying, so that no run is shared
+};
+Rooms rooms() {
+  Package s;
+  Spans span{s, {}};
+  const auto camera = s.camera();
+  const auto total = span(0, kFrames);
+  s.tween(camera, P::Translation, total, constant({0, 0, 8}), constant({0, 0, -8}));
+  s.light();
+  const auto room = [&](std::array<double, 3> at, double size, bool closed = true) {
+    const auto n = s.mesh(0);
+    S::SurfaceT& surface = *s.pkg->composition->nodes[n]->kind.AsSurface();
+    surface.source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref(eval::test::mesh_data(
+        {-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 1},
+        {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5})));
+    surface.double_sided = false, surface.closed = closed;
+    s.base(n, P::Translation, constant({at[0], at[1], at[2]}));
+    s.base(n, P::Scale, constant({size, size, size}));
+    return n;
+  };
+  for (std::uint32_t k = 0; k < Rooms::kStones; ++k) room({3.0 + k, 1, 0}, 0.3);
+  Rooms out;
+  room({0, 0, 2}, 2), room({2.5, 0, 0}, 2), room({0, 0, 2}, 2.1, false), room({0, 0, 0}, 50);  // crossed, passed, outside, ball
+  const auto riding = room({0, 0, 0}, 1), falling = room({0, 0, 0}, 1);
+  s.tween(riding, P::Translation, total, constant({0, 0, 8}), constant({0, 0, -8}));
+  s.tween(falling, P::Translation, total, constant({0, 9, 5}), constant({0, -9, -5}));
+  span.finish(kFrames);
+  out.built = build(s);
+  if (!out.built) return out;
+  out.scene = open(*out.built);
+  OpenOptions every;
+  every.every_step_varies = true;
+  out.whole = open(*out.built, every);
+  Worker w(out.scene);
+  const auto d = described(w, 0);
+  if (!d || d->scene3->draw_count != Rooms::kStones + 6) {
+    ADD_FAILURE();
+    return out;
+  }
+  std::uint32_t k = Rooms::kStones;
+  for (std::uint32_t* e : {&out.crossed, &out.passed, &out.outside, &out.ball, &out.riding, &out.falling}) *e = d->scene3->draw(k++).entity;
+  return out;
+}
+
+TEST(SceneRuns3, WhatTheCameraIsInIsDrawnFromBothSidesInEveryMode) {
+  const Rooms y = rooms();
+  ASSERT_TRUE(y.scene);
+  expect_same("rooms that a camera goes through", *y.built);
+}
+
+TEST(SceneRuns3, TheCameraGoesInAndOutOfWhatStands) {
+  const Rooms y = rooms();
+  ASSERT_TRUE(y.scene && y.whole);
+  Worker w(y.scene), alone(y.whole);
+  std::set<std::uint64_t> serials;
+  int crossed = 0, falling = 0;
+  for (std::int64_t f = 0; f < kFrames; ++f) {
+    const auto d = described(w, f);
+    const double z = 8 - 16 * double(f) / kFrames;  // of the camera, whose near plane is 0.1 on
+    std::map<std::uint32_t, bool> both;
+    d->scene3->each_draw([&](std::uint32_t, const Draw3& x) { both[x.entity] = x.double_sided; });
+    EXPECT_EQ(both.at(y.crossed), z - 0.1 <= 4 && z >= 0) << "frame " << f;
+    EXPECT_FALSE(both.at(y.passed)) << "frame " << f;
+    EXPECT_FALSE(both.at(y.outside)) << "frame " << f;
+    EXPECT_TRUE(both.at(y.ball)) << "frame " << f;
+    EXPECT_TRUE(both.at(y.riding)) << "frame " << f;
+    crossed += both.at(y.crossed), falling += both.at(y.falling);
+    std::uint32_t sides = 0;
+    for (const auto& [entity, two] : both) sides += two;
+    EXPECT_LE(sides, 4u) << "no stone";
+    const Run3& standing = *d->scene3->runs.at(0).run;
+    EXPECT_EQ(standing.draws.size(), Rooms::kStones + 4);
+    EXPECT_NE(standing.serial, 0u);
+    serials.insert(standing.serial);
+    // As the run would be made anew, and as a frame that shares nothing has it.
+    std::vector<Draw3> draws(standing.draws.begin(), standing.draws.end());
+    EXPECT_EQ(make_run3({draws.begin(), draws.end()})->hash, standing.hash);
+    EXPECT_EQ(described(alone, f)->digest, d->digest) << "frame " << f;
+    EXPECT_FALSE(validate_description(*d, 1).has_errors());
+  }
+  EXPECT_GT(crossed, 1);
+  EXPECT_LT(crossed, int(kFrames) - 1);
+  EXPECT_GT(falling, 0);
+  EXPECT_LT(falling, int(kFrames) - 1);
+  EXPECT_LE(serials.size(), 3u) << "one with the camera in the ball alone, again after it left the room, and one with it in the room";
+}
+
+TEST(SceneRuns3, WorkersHaveOneRunOfWhatTheCameraIsIn) {
+  const Rooms y = rooms();
+  ASSERT_TRUE(y.scene && y.whole);
+  Worker a(y.scene), b(y.scene);
+  const auto one = described(a, 5), two = described(b, 6), again = described(a, 6);
+  EXPECT_EQ(one->scene3->runs[0].run.get(), two->scene3->runs[0].run.get());
+  EXPECT_EQ(one->scene3->runs[0].run.get(), again->scene3->runs[0].run.get());
+  std::map<std::pair<std::int64_t, std::uint32_t>, Hash> want;
+  {
+    Worker w(y.whole);
+    for (std::uint32_t steps : {1u, 8u})
+      for (std::int64_t f = 0; f < kFrames; ++f) want[{f, steps}] = described(w, f, steps)->digest;
+  }
+  std::vector<std::thread> threads;
+  for (unsigned t = 0; t < 4; ++t)
+    threads.emplace_back([&, t] {
+      Worker w(y.scene);
+      std::mt19937 random(t);
+      std::vector<std::pair<std::int64_t, std::uint32_t>> frames;
+      for (const auto& [at, hash] : want) frames.push_back(at);
+      for (int round = 0; round < 3; ++round) {
+        std::shuffle(frames.begin(), frames.end(), random);
+        for (const auto& [f, steps] : frames) {
+          ir::Diagnostics d;
+          const auto got = w.describe(f, {steps}, d);
+          if (!got || got->digest != want.at({f, steps})) ADD_FAILURE() << "frame " << f << " at " << steps << ": " << messages(d);
+        }
+        if (t == 0) y.scene->empty_slots();
+      }
+    });
+  for (std::thread& t : threads) t.join();
 }
 
 TEST(SceneRuns3, AFrameKeepsItsRunsPastTheSceneAndTheWorker) {

@@ -8,6 +8,7 @@
 #include "around.h"
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/cutting.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -78,6 +79,57 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
     const auto f = Worker(o).describe(0, {}, d);
     ASSERT_TRUE(f) << messages(d);
     EXPECT_EQ(f->around != nullptr, filled);
+  }
+}
+
+// What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
+// sends on; of a sky and a fill the matte part gets its light times the one, what is mirrored times the other, each less what
+// the room sends on of the first.
+TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
+  const auto described = [](const std::function<void(Room&)>& with) {
+    Room r;
+    with(r);
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d;
+  };
+  const auto times = [](double specular, double diffuse, bool filled) {
+    return [=](Room& r) {
+      const auto sun = r.light();
+      r.base(sun, P::Illuminance, constant({8}));
+      for (const auto n : {sun, r.sky}) r.base(n, P::LightSpecular, constant({specular})), r.base(n, P::LightDiffuse, constant({diffuse}));
+      r.base(r.sky, P::GroundColor, constant({.2, .5, .6}));
+      if (!filled) return;
+      auto& l = *r.pkg->composition->nodes[r.light(0, S::LightKind::Fill)]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+    };
+  };
+  for (const bool filled : {false, true}) {
+    const auto plain = described(times(1, 1, filled)), parted = described(times(.75, .5, filled)), dark = described(times(0, -1, filled));
+    ASSERT_TRUE(plain && parted && dark);
+    EXPECT_NE(plain->scene3->hash, parted->scene3->hash);
+    EXPECT_EQ(parted->scene3->lamps.at(0).value.at(0).specular, .75f);
+    EXPECT_EQ(parted->scene3->lamps.at(0).value.at(0).diffuse, .5f);
+    EXPECT_TRUE(dark->scene3->lamps.empty() && dark->scene3->sky.dark() && dark->scene3->fill.dark()) << "of which nothing glints and nothing is matte";
+    const SkyValue &all = plain->scene3->sky.at(0), &some = parted->scene3->sky.at(0);
+    const FillValue &sent = plain->scene3->fill.at(0), &less = parted->scene3->fill.at(0);
+    const std::array<Vec3, 3> whole{all.overhead, all.horizon, all.ground}, matte{some.overhead, some.horizon, some.ground};
+    EXPECT_EQ(all.apart, 1) << "told apart wherever it is stated, so that nothing jumps where it starts to move";
+    EXPECT_EQ(all.mirrored, whole);
+    EXPECT_EQ(sent.mirrored, sent.color);
+    for (std::size_t k = 0; k < 3; ++k) {
+      // Half of the matte light, so half of what things send on, of which both parts get as much.
+      EXPECT_FLOAT_EQ(less.color[k], sent.color[k] / 2);
+      EXPECT_EQ(less.mirrored[k], less.color[k]);
+      for (std::size_t side = 0; side < 3; ++side) {
+        EXPECT_FLOAT_EQ(matte[side][k], whole[side][k] / 2);
+        if (filled || whole[side][k] == 0) continue;  // else all of the fill is the sky's
+        const double open = double(whole[side][k]) + sent.color[k];
+        EXPECT_NEAR(some.mirrored[side][k], std::max(.75 * open - .5 * sent.color[k], 0.), 1e-4 * open);
+      }
+    }
   }
 }
 
@@ -175,6 +227,87 @@ TEST(SceneAround, HolesThatWanderMoveAThing) {
     EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
     EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
     if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
+  }
+}
+
+// Nor is a body still while its cutter moves, for it changes its shape; where both rest, a key view has them. A frame drawn
+// alone says what the film's does (AFrameSaysTheSameWhoeverDescribesIt).
+TEST(SceneAround, ACutterThatSweepsMovesItsBody) {
+  for (const bool names : {true, false}) {
+    Room s;
+    const auto n = s.thing(-3, 0, 1);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    s.base(cutter, P::Translation, constant({0, 0, 3}));
+    s.slide(cutter, 60, 60, {0, 0, 3}, {0, 0, 1});
+    if (names) s.pkg->composition->nodes[n]->cut_by = {cutter};
+    const auto o = s.open(180);
+    const auto d = all(o);
+    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !names}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(keys_of(*d[0]->around) == keys_of(*d[179]->around), !names);
+    const auto& seen = *d[0]->around->keys.at(0).seen->scene3;
+    ASSERT_EQ(seen.cutters.size(), 1u);
+    EXPECT_EQ(seen.draw(1).cut_by, names ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{});
+    ir::Diagnostics why;
+    EXPECT_EQ(Worker(o).describe(90, {1}, why)->digest, d[90]->digest);
+  }
+}
+
+// A cutter that goes along with its body, through a tree that turns and moves, lies in it the same in every frame, to far less
+// than binary32 tells; one that slides ever so slowly is seen to.
+TEST(SceneCutters, WhatGoesAlongLiesTheSame) {
+  for (const bool slides : {false, true}) {
+    Room s;
+    const auto car = s.group(), n = s.thing(300, 20, 1);
+    auto& nodes = s.pkg->composition->nodes;
+    nodes[n]->parent = std::int32_t(car);
+    s.base(car, P::Scale, constant({.37, .37, .37}));
+    s.tween(car, P::Rotation, s.span(0, 60), constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+    s.tween(car, P::Translation, s.span(60, 60), constant({0, 0, 0}), constant({900, 5, 0}));
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), n, "HalfSpace");
+    s.base(cutter, P::Rotation, constant({.5, .5, .5, .5}));
+    if (slides) s.slide(cutter, 0, 120, {0, 0, 0}, {.0001, 0, 0});
+    nodes[n]->cut_by = {cutter};
+    const auto o = s.open(120);
+    Worker w(o);
+    std::optional<CutterPlace> first;
+    for (std::int64_t f = 0; f < 120; f += 7) {
+      ir::Diagnostics why;
+      const auto d = w.describe(f, {2}, why);
+      ASSERT_TRUE(d) << messages(why);
+      const Draw3& body = d->scene3->draw(1);
+      const auto now = into_cutter(d->scene3->cutters[0], body, 0);
+      ASSERT_TRUE(now);
+      if (!first) first = now;
+      EXPECT_EQ(cutters_slide(*d), slides) << f;
+      for (std::size_t i = 0; i < 12 && !slides; ++i) EXPECT_NEAR((*now)[i], (*first)[i], 1e-12) << f << ", " << i;
+    }
+  }
+}
+
+// Of a body that several surfaces bound each changes the cut faces that the first has.
+TEST(SceneAround, APartThatMovesMovesItsBody) {
+  for (const bool joined : {true, false}) {
+    Room s;
+    const auto first = s.thing(-3, 0, 1), second = s.thing(-3, 0, 2);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    auto& nodes = s.pkg->composition->nodes;
+    for (const auto n : {first, second}) nodes[n]->cut_by = {cutter}, nodes[n]->kind.AsSurface()->double_sided = false;
+    nodes[first]->kind.AsSurface()->body = true;
+    if (joined) nodes[second]->kind.AsSurface()->body_with = first;
+    s.slide(second, 60, 60, {-3, 0, 2}, {-3, 0, 3});
+    const auto d = all(s.open(180));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !joined, 0}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1, 1}));
+    // What has no face where it is cut shows its inside, whatever its material says.
+    for (const std::uint32_t n : {1u, 2u}) EXPECT_EQ(d[90]->scene3->draw(n).double_sided, n == 2 && !joined);
   }
 }
 

@@ -103,7 +103,9 @@ int main(int argc, char** argv) try {
   require(device != nullptr, why);
   source::Parts parts;
   parts.overlay = "coverage2d";
-  const auto registry = source::add_kernels(*source::make_registry(device->deviceClass(), parts), std::make_shared<const exprnodes::Package>());
+  auto registry = source::add_kernels(*source::make_registry(device->deviceClass(), parts), std::make_shared<const exprnodes::Package>());
+  if (std::any_of(argv + 3, argv + argc, [](const char* file) { return coverage2d::testing::read_wire(file).scene->may_finish(); }))
+    registry = source::add_finish(*registry);
   const graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false};
   for (int f = 3; f < argc; ++f) {
     const std::string file = argv[f];

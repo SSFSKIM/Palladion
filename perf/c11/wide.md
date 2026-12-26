@@ -23,3 +23,17 @@ Written 2026-12-24, before the first round.
 - **Nobody who builds hears a round's films before it is read.** After that its page names for each lack the lead whose part it is.
 
 The real films' pictures stay out of the repository. `wide/ROUND/` has each author's script and report, the judges' words and the figures.
+
+## Changed after the first round
+
+Written 2026-12-26, before the second. In the first our films were their authors' best eight seconds beside whatever stood a quarter, half and three quarters through the real one, and two of the ten won against a scientist in a chair ([its page](wide-1.md)).
+
+- **A second opponent, at its best.** Beside the film that it is drawn from, each shot also meets eight seconds of the same field from people whose films may be copied whole (space agencies' and observatories' visualisation studios, Blender's
+  films, institutes that animate biology). An agent sees all of such a film and picks its best eight seconds before any of ours exists.
+  [75 such films](wide/free.json) stand by field with their terms, and [two stretches of each field](wide/picks.json) with how strong each is, from 1 to 5: a win over a 2 says little. The strong ones are in animals, astronomy, machines and the drawn; letters and mathematics have
+  nothing better than a 2 or a 3. **Which of the two a field's shots meet was drawn by lot once, and stays.**
+- **The first round's films meet the same ones,** so that the second round has something to be compared with.
+- **Those pairs are judged in motion too:** the same strips from both sides, A and B by lot, two more pairs of two real ones, from fields that the round doesn't have.
+- **Three judges, of three families of models** (Claude Opus, Astra, Gemini Neon). The first round's two were of the authors' own family and may like what it likes.
+- **Authors see their pictures drawn on a GPU,** as every user does. Six took soft light out because a processor couldn't draw it in time.
+- **How often ours is preferred over the first opponent is no result any more,** only over the second, by at least two of the three judges.

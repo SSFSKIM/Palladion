@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 
 #include "claims.h"
 #include "elements.h"
@@ -58,6 +59,8 @@ bool shown(const eval::EvaluatedNode& n) {
          (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]));
 }
 
+constexpr double kPoint = 1e-6;  // frame units: a letter no larger has shrunk to nothing
+
 // By node, whether it is ink of a text that a viewer sees: shown, in the frame, and not wholly under
 // something opaque painted later. Letters hide no letters: a copy of one stands where it stood.
 std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
@@ -65,10 +68,11 @@ std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s,
   std::vector<std::pair<std::uint32_t, Box>> under;
   for (std::uint32_t i : paint_order(e.children, e.roots, e.ordered, s)) {
     if (!shown(s.nodes[i])) continue;
-    const S::NodeKind kind = e.nodes[i]->kind_type();
-    if (e.into_text[i] || kind == S::NodeKind::Glyph || kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {
+    const std::uint32_t is = e.shape_of(i, s).node;
+    const S::NodeKind kind = e.nodes[is]->kind_type();
+    if ((is != i && e.text[is] >= 0) || kind == S::NodeKind::Glyph || kind == S::NodeKind::Text || kind == S::NodeKind::Equation) {
       const Box b = ink.box(s, i);
-      if (b.empty() || !std::isfinite(b.y1) || ink.off_frame(s, i)) continue;
+      if (!(std::max(b.width(), b.height()) > kPoint) || !std::isfinite(b.y1) || ink.off_frame(s, i)) continue;
       seen[i] = 1;
       under.emplace_back(i, b);
     } else {
@@ -78,17 +82,25 @@ std::vector<char> letters_seen(const Elements& e, const eval::EvaluatedScene& s,
   return seen;
 }
 
+struct Shown {
+  std::uint32_t node;
+  std::string words;
+  bool whole;  // neither changing into it nor a part of it
+};
+
 // The texts on screen, as displayed, top to bottom.
-std::vector<std::string> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
+std::vector<Shown> texts_on_screen(const Elements& e, const eval::EvaluatedScene& s, Ink& ink) {
   struct Run {
     double top = -std::numeric_limits<double>::infinity(), x = -top;
     std::string words;
+    std::uint32_t node = 0;
+    bool whole = true;
   };
   std::vector<Run> runs;
   const std::vector<char> seen = letters_seen(e, s, ink);
-  std::map<std::uint32_t, std::vector<std::uint32_t>> drawn;  // a text or a letter -> what draws it: itself, morphs into it
+  std::map<std::uint32_t, std::vector<std::uint32_t>> drawn;  // a text or a letter -> what draws it: itself, what has become it
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
-    if (seen[i]) drawn[e.into_text[i] ? e.nodes[i]->kind_as_Path2D()->source_as_Morph()->target() : i].push_back(i);
+    if (seen[i]) drawn[e.shape_of(i, s).node].push_back(i);
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
     const S::Node& n = *e.nodes[i];
     if (n.kind_type() != S::NodeKind::Text && n.kind_type() != S::NodeKind::Equation) continue;
@@ -103,7 +115,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
       for (std::uint32_t d : by->second) {
         x = std::min(x, s.nodes[d].bounds.min[0]);
         run.top = std::max(run.top, s.nodes[d].bounds.max[1]);
-        changing |= e.into_text[d] && s.nodes[d][P::MorphProgress][0] < 1;
+        changing |= e.shape_of(d, s).changing;
       }
       run.x = std::min(run.x, x);
       return x;
@@ -138,6 +150,7 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
     if (run.words.empty()) continue;
     // A live number leaves the slots it has no use for empty (its sign, a higher digit).
     run.words += changing ? " (changing)" : part && !live ? " (part)" : "";
+    run.node = i, run.whole = !changing && !(part && !live);
     runs.push_back(std::move(run));
   }
   // By rows, each of the texts whose top is near its first one's, and in a row from the left.
@@ -147,8 +160,38 @@ std::vector<std::string> texts_on_screen(const Elements& e, const eval::Evaluate
     std::stable_sort(row, next, [](const Run& a, const Run& b) { return a.x < b.x; });
     row = next;
   }
-  std::vector<std::string> out;
-  for (Run& r : runs) out.push_back(std::move(r.words));
+  std::vector<Shown> out;
+  for (Run& r : runs) out.push_back({r.node, std::move(r.words), r.whole});
+  return out;
+}
+
+// By cell, the texts that came after the cell before and were gone again: in neither picture, each with the seconds it was
+// there whole, a word a viewer may not have had the time to read.
+std::vector<std::vector<std::string>> passed_between(const Elements& e, const S::Composition& c, const eval::SceneEvaluator& evaluator,
+                                                     const std::vector<std::int64_t>& cells, const std::vector<std::vector<Shown>>& texts) {
+  const Instants instants(evaluator.grid(), evaluator.duration());
+  std::vector<std::vector<Shown>> at(instants.count());
+  in_parallel(instants.count(), [&] { return Ink(evaluator, c); }, [&](std::size_t k, Ink& ink) {
+    at[k] = texts_on_screen(e, seen_at(evaluator, c, evaluator.grid().frame_start(instants.frame(k))), ink);
+  });
+  std::vector<std::vector<std::string>> out(cells.size());
+  std::size_t k = 0;
+  for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+    std::set<std::uint32_t> pictured;
+    std::set<std::string> read;  // a copy of what is there anyway is no loss
+    for (std::size_t c = cell > 0 ? cell - 1 : 0; c <= cell; ++c)
+      for (const Shown& t : texts[c]) pictured.insert(t.node), read.insert(t.words);
+    std::vector<std::uint32_t> order;
+    std::map<std::uint32_t, std::pair<std::string, std::size_t>> there;
+    for (; k < at.size() && instants.frame(k) <= cells[cell]; ++k)
+      for (Shown& t : at[k]) {
+        if (!t.whole || pictured.contains(t.node) || read.contains(t.words)) continue;
+        auto [x, fresh] = there.try_emplace(t.node);
+        if (fresh) order.push_back(t.node);
+        x->second.first = std::move(t.words), ++x->second.second;
+      }
+    for (const std::uint32_t n : order) out[cell].push_back(fixed(double(there[n].second) * instants.seconds) + " s: " + there[n].first);
+  }
   return out;
 }
 
@@ -222,18 +265,29 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
 
   // What the script calls an interval and where it wrote it, for those that hold its clips.
   std::vector<std::pair<std::string, std::string>> called(intervals.size());
-  auto call = [&](const S::Clip& clip) {
-    const S::Interval* v = intervals.Get(clip.interval());
-    const S::Provenance* p = v->provenance() ? v->provenance() : clip.provenance();
+  auto call = [&](std::uint32_t interval, const S::Provenance* of) {
+    const S::Interval* v = intervals.Get(interval);
+    const S::Provenance* p = v->provenance() ? v->provenance() : of;
     const std::string file = p && p->file() ? p->file()->str() : "";
     std::string label = v->label() ? v->label()->str() : "";
     if (label == "AnimationBuilder") label = "animate";
     return std::pair{label, file.empty() ? "" : file.substr(file.find_last_of('/') + 1) + ":" + std::to_string(p->line())};
   };
+  // A change of shape is no clip: its node's Choice turns, at an instant, to the outline that runs over its interval.
+  std::vector<std::vector<std::uint32_t>> changes(e.nodes.size());
+  eval::each_captured(c, [&](std::uint32_t node, std::uint32_t, const S::OutlineCapture& o) {
+    changes[node].push_back(o.interval());
+    called[o.interval()] = call(o.interval(), e.nodes[node]->provenance());
+  });
+  const auto turns = [&](const S::Track& t, const S::Clip& clip) {
+    const S::SolvedInterval* at = solved->Get(clip.interval());
+    return t.property() == P::Choice && at->start() == at->end() && !changes[t.node()].empty();
+  };
   for (const S::Track* t : *c.tracks())
     if (t->clips())
       for (const S::Clip* clip : *t->clips())
-        if (auto x = call(*clip); x.first != kPlacement && x.first != kPresence) called[clip->interval()] = std::move(x);
+        if (auto x = call(clip->interval(), clip->provenance()); x.first != kPlacement && x.first != kPresence && !turns(*t, *clip))
+          called[clip->interval()] = std::move(x);
   auto time_of = [&](const Edge& x) { return x.second ? solved->Get(x.first)->end() : solved->Get(x.first)->start(); };
   // The action an edge of an interval or a group is: in a sequence that of its first or last member,
   // and of a parallel group's members, those that start or end with it. Empty for a wait.
@@ -299,32 +353,36 @@ std::vector<Action> actions(const Elements& e, const S::ScenePackage& pkg, const
 
   std::map<std::tuple<std::int64_t, std::int64_t, std::string, std::string>, Action> by;
   std::map<std::int64_t, eval::EvaluatedScene> at_frame;
+  auto row = [&](std::uint32_t node, std::uint32_t interval, const S::Provenance* of) {
+    const S::SolvedInterval* at = solved->Get(interval);
+    auto [label, where] = call(interval, of);
+    if (label == kPlacement) return;
+    if (label == kPresence && at->start() < evaluator.duration()) {
+      const auto [s, fresh] = at_frame.try_emplace(at->start());
+      if (fresh) s->second = seen_at(evaluator, c, grid.frame_start(at->start()));
+      const eval::EvaluatedNode& n = s->second.nodes[node];
+      label = n.visible && eval::opacity_shows(n.opacity) ? kShown : kHidden;
+    }
+    // Named as the author made it: a letter by its text, a part of an axis by the axis.
+    const std::string name = e.name(e.text[node] >= 0 ? std::uint32_t(e.text[node]) : e.axes[node] >= 0 ? std::uint32_t(e.axes[node]) : node);
+    Action& a = by.try_emplace({at->start(), at->end(), label, where}, Action{at->start(), at->end(), label, where, "", "", {}}).first->second;
+    if (std::find(a.elements.begin(), a.elements.end(), name) == a.elements.end()) a.elements.push_back(name);
+    if (a.cue.empty()) {
+      a.cue = pinned(interval, false);
+      if (const std::string end = a.end > a.start ? pinned(interval, true) : ""; !end.empty())
+        a.cue += (a.cue.empty() ? "ends at " : ", ends at ") + end;
+    }
+    if (a.follows.empty() && pinned(interval, false).empty()) a.follows = follows(interval);
+  };
   for (const S::Track* t : *c.tracks()) {
     if (!t->clips()) continue;
-    // Named as the author made it: a letter by its text, a part of an axis by the axis.
     const std::uint32_t node = t->node();
-    const std::uint32_t owner = e.text[node] >= 0 ? std::uint32_t(e.text[node]) : e.axes[node] >= 0 ? std::uint32_t(e.axes[node]) : node;
-    const std::string name = e.name(owner);
     for (const S::Clip* clip : *t->clips()) {
-      const S::SolvedInterval* at = solved->Get(clip->interval());
-      auto [label, where] = call(*clip);
-      if (label == kPlacement) continue;
-      if (label == kPresence && at->start() < evaluator.duration()) {
-        const auto [s, fresh] = at_frame.try_emplace(at->start());
-        if (fresh) s->second = seen_at(evaluator, c, grid.frame_start(at->start()));
-        const eval::EvaluatedNode& n = s->second.nodes[node];
-        label = n.visible && eval::opacity_shows(n.opacity) ? kShown : kHidden;
-      }
-      Action& a = by.try_emplace({at->start(), at->end(), label, where}, Action{at->start(), at->end(), label, where, "", "", {}}).first->second;
-      if (std::find(a.elements.begin(), a.elements.end(), name) == a.elements.end()) a.elements.push_back(name);
-      if (a.cue.empty()) {
-        a.cue = pinned(clip->interval(), false);
-        if (const std::string end = a.end > a.start ? pinned(clip->interval(), true) : ""; !end.empty())
-          a.cue += (a.cue.empty() ? "ends at " : ", ends at ") + end;
-      }
-      if (a.follows.empty() && pinned(clip->interval(), false).empty()) a.follows = follows(clip->interval());
+      if (!turns(*t, *clip)) row(node, clip->interval(), clip->provenance());
     }
   }
+  for (std::uint32_t node = 0; node < changes.size(); ++node)
+    for (std::uint32_t interval : changes[node]) row(node, interval, e.nodes[node]->provenance());
 
   // The SDK shows or hides an element with a clip of its own beside the animation that brings it in
   // or takes it out; it is a row only where the script wrote nothing else.
@@ -351,7 +409,11 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
   if (!clips || !solved || evaluator.duration() <= 0) return out;
   const eval::FrameGrid& grid = evaluator.grid();
   const std::int64_t end = grid.frame_start(evaluator.duration());
+  const S::SoundClip* before = nullptr;
   for (const S::SoundClip* c : *clips) {
+    // A video's own sound, once for all its stretches: its rounds, or what is left of it beside a stop.
+    const S::SoundClip* was = std::exchange(before, c);
+    if (was && c->with_picture() && was->with_picture() && was->blob() == c->blob()) continue;
     const S::SolvedInterval* at = solved->Get(c->interval());
     const std::int64_t event = grid.frame_start(c->at_end() ? at->end() : at->start()) + c->offset(), begins = event + c->delay();
     const std::int64_t frame = grid.frame_at(std::clamp<std::int64_t>(std::max(event, begins), 0, end - 1));
@@ -371,8 +433,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   Storyboard out;
   const S::ScenePackage& pkg = *package.package();
   if (!pkg.composition() || !pkg.composition()->nodes()) return out;
-  const Elements e(*pkg.composition());
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(pkg, grid);
   auto seconds = [&](std::int64_t frame) { return eval::FrameGrid::seconds(grid.frame_start(frame)); };
   if (every > 0) {
     // Each step's own frame, not a rounded number of frames after the one before: the times stay even.
@@ -388,14 +450,20 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   const Speech speech(pkg, [&](std::int64_t frame) { return grid.frame_start(frame); });
   const bool spoken = speech.has_words();
 
-  std::vector<std::vector<std::string>> texts(out.frames.size());
+  std::vector<std::vector<Shown>> shown_at(out.frames.size());
   const bool claims = pkg.composition()->claims() && pkg.composition()->claims()->size();
   std::vector<std::vector<char>> drawn(claims ? out.frames.size() : 0);
   in_parallel(out.frames.size(), [&] { return Ink(evaluator, *pkg.composition()); }, [&](std::size_t k, Ink& ink) {
     const eval::EvaluatedScene s = seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k]));
-    texts[k] = texts_on_screen(e, s, ink);
+    shown_at[k] = texts_on_screen(e, s, ink);
     if (claims) drawn[k] = drawn_nodes(e, s, ink);
   });
+
+  std::vector<std::vector<std::string>> texts(out.frames.size());
+  for (std::size_t k = 0; k < texts.size(); ++k)
+    for (const Shown& t : shown_at[k]) texts[k].push_back(t.words);
+  const std::vector<std::vector<std::string>> passed = passed_between(e, *pkg.composition(), evaluator, out.frames, shown_at);
+  const bool passing = std::any_of(passed.begin(), passed.end(), [](const auto& t) { return !t.empty(); });
 
   char apart[32];
   std::snprintf(apart, sizeof apart, "%g", every);
@@ -404,16 +472,18 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
        std::to_string(out.frames.size()) +
        (every > 0 ? " cells, one each " + std::string(apart) + " s and the last frame. What is there between two of them is in none.\n\n## Pictures\n\n"
                   : " cells. A cell is the last moment before something at rest leaves or changes, so together they show everything "
-                    "that rests a second or longer, where it rests. Motion between them is not shown.\n\n## Pictures\n\n") +
+                    "that rests a second or longer, where it rests, and where nothing does the picture each five seconds it changes. Motion between them "
+                    "is not shown. A shader of the scene's own is known only by what it is told: a cell shows what it draws while a number of it rests.\n\n## Pictures\n\n") +
        "A page is one sheet, `<stem>.storyboard.<page>.png`. The table has the texts that came since the cell before, top to "
-       "bottom, and those that went; every other text is still on screen.\n";
+       "bottom, and those that went; every other text is still on screen.\n" +
+       (passing ? "*In no cell* are texts that came and went between two cells, each with how long it stood: ask whether that is enough to read it.\n" : "");
   std::int64_t from = 0;
   for (std::size_t k = 0; k < out.frames.size(); ++k) {
     if (k % kStoryboardPage == 0) {
       md += "\n### Page " + std::to_string(k / kStoryboardPage + 1) + "\n\n";
       if (k > 0 && !texts[k - 1].empty()) md += "On screen before it: " + listed(texts[k - 1]) + "\n\n";
-      md += "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " new texts | gone |\n|--:|--:|--:|--:|" +
-            (spoken ? "---|" : "") + "---|---|\n";
+      md += "| cell | frame | time | since the last |" + std::string(spoken ? " said since the last |" : "") + " new texts | gone |" + (passing ? " in no cell |" : "") + "\n|--:|--:|--:|--:|" +
+            (spoken ? "---|" : "") + "---|---|" + (passing ? "---|" : "") + "\n";
     }
     std::vector<std::string> came = texts[k], went = k > 0 ? texts[k - 1] : std::vector<std::string>{};
     std::erase_if(came, [&](const std::string& t) {
@@ -425,7 +495,7 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
     md += "| " + std::to_string(k + 1) + " | " + std::to_string(out.frames[k]) + " | " + clock(seconds(out.frames[k])) +
           " | " + fixed(seconds(out.frames[k]) - seconds(from)) + " s | " +
           (spoken ? cell(speech.between(grid.frame_start(from), grid.frame_start(out.frames[k])), 400) + " | " : "") + listed(came) +
-          " | " + listed(went) + " |\n";
+          " | " + listed(went) + " |" + (passing ? " " + listed(passed[k]) + " |" : "") + "\n";
     from = out.frames[k];
   }
 

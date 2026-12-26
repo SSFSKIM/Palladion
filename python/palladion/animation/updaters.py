@@ -225,8 +225,8 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   the object and as a copy (`_parted`: an identity test, a handle from the argument kept
   for a later frame); a write through the argument that sets a property and passes through a
   component the live play changes (`_refuse_passed`: `set_x` under a rise; the play's change
-  of the property is dropped whole); an updater on a morph's source across its play, or on a
-  `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
+  of the property is dropped whole); an updater on a replacement's source across its play, or
+  after it; plays that hold the object's updaters where the
   compile places no hold over them (`_refuse_unplaced_hold`); an updater that writes what an
   animation writes while nothing holds its own updaters (`_check_writers`). Refused with its
   facts: pieces the tree does not order (`_refuse_unordered`).
@@ -294,15 +294,14 @@ read past the play, so it is refused there, each refusal ending with its one rem
 (`_check_drawn`); a stateless follower is right again once the play ends, and stays a named
 difference:
 
-- A morph's source (`ReplacementTransform`, `ClockwiseTransform`,
+- A replacement's source (`ReplacementTransform`, `ClockwiseTransform`,
   `CounterclockwiseTransform`, the matched parts of `TransformMatchingShapes`) reads its
   own place and style through the play, where Manim's moves and restyles in place towards
-  the target's.
+  the target's. (A `Transform`'s source changes in place, and so does a `TransformFromCopy`'s
+  target: a read of one is a read of what is drawn.)
 - After a `ReplacementTransform` (or a subclass's) Manim's source, off the scene, keeps the
   target's place and style, and here it keeps its own: a read of it there is refused,
   stateful or not, and the remedy reads the target instead.
-- `TransformFromCopy`'s target reads its own place and style from the play's first frame,
-  where Manim's starts at the source's and morphs to its own.
 - A read of paint opacity (`get_fill_opacity()`, `get_stroke_opacity()`) does not follow a
   fade of its node or an ancestor: the fade writes the node's opacity, which those reads do
   not include, so it is refused unless that opacity is held at 0 through the fade. A read
@@ -1034,7 +1033,7 @@ def _logged_class(cls):
 
 
         def __getattribute__(self, name):
-            val = object.__getattribute__(self, name)
+            val = cls.__getattribute__(self, name)
             if name == "node" and not _internal(sys._getframe(1).f_code.co_filename):
                 # the node behind a view is the engine's, read as it stands at the compile wherever the author's
                 # code takes it (clause 4): palladion's own code reads it unwatched
@@ -1551,9 +1550,11 @@ def _bound(fn, capture, arg_family, split):
     """The updater as the trace runs it: a bound method's `__self__` takes the first
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
-    handles are views there."""
+    handles are views there. An object that is called is the bound method of its class's `__call__`."""
     from palladion.mobject.handle import Mobject, is_view
 
+    if _author_object(fn) and isinstance(getattr(type(fn), "__call__", None), types.FunctionType):
+        fn = fn.__call__
     name = getattr(fn, "__name__", "the updater")
     if not isinstance(fn, types.MethodType):
         return capture.value(fn, name)
@@ -1562,7 +1563,7 @@ def _bound(fn, capture, arg_family, split):
     if isinstance(own, Mobject):
         me = own if is_view(own) else arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
-        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
+        me = capture.made[id(own)][1] if id(own) in capture.made else _stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)
     else:
         me = capture.value(own, "self")
@@ -1686,7 +1687,10 @@ def _components(w: Write) -> tuple:
             return const(held)  # any other leaf held at one value
 
         try:
-            return [float(x) for x in replace_leaves(out, leaf)]
+            known = {}
+            for x in _stops_in(out):  # when its stops are isn't known yet: it is told by what it is made of
+                known[id(x)] = const(sum(float(a) for a in replace_leaves(x.args, leaf, known)))
+            return [float(x) for x in replace_leaves(out, leaf, known)]
         except (TypeError, ValueError, ArithmeticError):
             return None
 
@@ -1705,6 +1709,23 @@ def _components(w: Write) -> tuple:
         grows.append(abs(a[i] - b[i]) > 1e-9 and not through)
         passed.append(through)
     return tuple(grows), tuple(passed)
+
+
+def _stops_in(roots) -> list:
+    """The values through stops at moments of the script (`expr.STOPS`) under `roots`, one inside another first."""
+    from palladion import expr as X
+
+    if not X.moments_made:
+        return []
+    out, done, stack = [], set(), [(r, False) for r in roots if isinstance(r, X.Expr)]
+    while stack:
+        x, ready = stack.pop()
+        if ready:
+            out += [x] if x.op == X.STOPS else []
+        elif id(x) not in done:
+            done.add(id(x))
+            stack += [(x, True), *((a, False) for a in x.args)]
+    return out
 
 
 def _changes_of(fam, chain) -> list:
@@ -1970,14 +1991,14 @@ class _Capture:
         elif isinstance(v, _MUTABLE) and _copyable(v):
             return self._container(v, label, site)
         elif type(v) is types.SimpleNamespace:
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         elif type(v) is tuple:
             return tuple(self.value(x, f"{label}[{i}]", site) for i, x in enumerate(v))
         elif isinstance(v, np.ndarray) and v.dtype != object:
             out = v.copy()
             self.places.append((("array", id(v)), label, v, lambda out=out: out, None))
         elif _author_object(v):
-            out = _Stand(v, self, label)
+            out = _stand(v, self, label)
         else:
             self._pass(v, label)
             return v
@@ -2520,6 +2541,18 @@ class _Stand:
         d["_set"][name] = value
 
 
+class _CalledStand(_Stand):
+    """One of an object that is called as a function."""
+
+    def __call__(self, *args, **kwargs):
+        return self.__getattr__("__call__")(*args, **kwargs)
+
+
+def _stand(obj, capture: _Capture, label: str, family=None) -> _Stand:
+    called = isinstance(getattr(type(obj), "__call__", None), types.FunctionType)
+    return (_CalledStand if called else _Stand)(obj, capture, label, family)
+
+
 def _global_names(code) -> set:
     names = set(code.co_names)
     for c in code.co_consts:
@@ -2529,6 +2562,8 @@ def _global_names(code) -> set:
 
 
 def _updater_name(fn) -> str:
+    if callable(fn) and _author_object(own := getattr(fn, "__self__", fn)) and getattr(fn, "__name__", "__call__") == "__call__":
+        return f"the updater {type(own).__name__}"
     name = getattr(fn, "__name__", None)
     if name and name != "<lambda>":
         return f"the updater {name}"
@@ -2916,8 +2951,9 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
 
 
 # palladion's own files that make and read the trace's views: their touches of a real handle
-# are the views' own (`_RealReads`)
-_VIEW_FILES = tuple(f"{_PKG}{p}" for p in ("mobject/animate.py", "animation/updaters.py"))
+# are the views' own (`_RealReads`). `flow/spot.py` answers a view's `at` from the line's own points, and `three_d/copies.py` one
+# copy's place from its row, under the transform at each moment.
+_VIEW_FILES = tuple(f"{_PKG}{p}" for p in ("mobject/animate.py", "animation/updaters.py", "flow/spot.py", "three_d/copies.py"))
 
 
 _WATCH: list = [None]  # the current trace's `_RealReads`, while its call runs
@@ -3694,7 +3730,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     plain = together.plain
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
-        if _is_transform(it):
+        if _replaces(it):
             fn = _writer_of(fns, h, dt)
             _refuse_transform(it, h, _updater_name(fn), next(e[2] for e in entries if e[1] is fn), fn)
     live = [(it, iv) for it, iv in sus if _kind(compiler, it, h.node) == "live"]
@@ -3795,6 +3831,8 @@ def _play_moves(item, node, prop):
     from palladion.ir.schema_fb import ExprType as Type
 
     try:
+        if prop == "translation" and getattr(item, "_stays", False) and getattr(item, "_shape", None) is not None:
+            return item._shape.goes(node)  # a `Transform`, whose way there is written once every clip is
         changes = [c for c in item.changes() if c.node is node and c.prop == prop]
     except Exception:  # noqa: BLE001  unread: every component taken as moved
         return None
@@ -3840,14 +3878,13 @@ def _refuse_stranded(lists, w: Write, fn, site, s0: _Pt, s1: _Pt) -> None:
         f"{shows} with that write in force: Manim calls {_updater_name(fn)} only while {h!r} is on, so the value "
         "there is not that write.")
 def _refuse_transform(it, h, upd: str, site, fn) -> None:
-    """An updater on a morph's source across its play, or on a `ReplacementTransform`'s
-    source after it (AD15): the object becomes the morph's result, which no step clip may
-    write (the engine refuses a step clip on a Morph, with no author's line)."""
+    """An updater on a replacement's source across its play, or after it (AD15): the target stands
+    in its place from the play's start."""
     target = getattr(it, "target_mobject", None)
     cls = type(it).__name__
     raise UpdaterRefused(
-        f"{upd}, attached to {h!r} at {_where(site)}, steps {h!r}, which {cls}({h!r}, {target!r}) at "
-        f"{_where(it.site)} morphs into its result: the emitter steps no morph's result. Put "
+        f"{upd}, attached to {h!r} at {_where(site)}, steps {h!r}, and {cls}({h!r}, {target!r}) at "
+        f"{_where(it.site)} puts {target!r} in its place, so what it does to {h!r} is not seen from there on. Put "
         f"{ITEMS['add']}({target!r}, {_code_name(fn)}) after the {cls} at {_where(it.site)}.")
 
 
@@ -3865,8 +3902,7 @@ def _refuse_after_replacement(compiler, clock: _Clock, h, start: _Pt, fn, site) 
     its play, from `start`, already cut to the source's spans where the lists can show it
     (`_Lists`, followers included: `_replaced_before`): where the read knows the source left
     at the play's end such a write is gone and nothing is refused (Manim never calls it);
-    where its span is open at a stop, it is refused here, so the engine's message on a step clip of a morph's result never reaches an
-    author. Told by the tree: the write starts at or after the play's end (`clock.le`)."""
+    where its span is open at a stop, it is refused here. Told by the tree: the write starts at or after the play's end (`clock.le`)."""
     from palladion.morph import ReplacementTransform
 
     for it in compiler.items:
@@ -3904,10 +3940,12 @@ def _holds(compiler, anim, node) -> bool:
     return any(n is node for n in suspended(compiler, anim))
 
 
-def _is_transform(item) -> bool:
-    from palladion.morph.morphing import Morphing
+def _replaces(item) -> bool:
+    """Whether another object stands in the place of the one `item` changes."""
+    from palladion.morph.fade import FadeTransform
+    from palladion.morph.transform import ReplacementTransform
 
-    return isinstance(item, Morphing) or type(item).__name__.endswith("Transform")
+    return isinstance(item, (ReplacementTransform, FadeTransform))
 
 
 def _point_text(pt: _Pt) -> str:
@@ -3958,14 +3996,13 @@ _PAINT_OPACITY = ("fill_opacity", "stroke_opacity")
 def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, upd: str, drawn: list,
                  written: set) -> None:
     """Reads of what another node draws (this module's docstring), over the pieces `ivs`:
-    a `ReplacementTransform`'s source read after its play, a morph's source or
-    `TransformFromCopy`'s target read during its play by a stateful write (clause 5's test),
+    a `ReplacementTransform`'s source read after its play, or during it by a stateful write (clause 5's test),
     and a stateful write's read of paint opacity during a fade of the node or an ancestor,
     unless that opacity is held at 0 through the fade; `written` holds `(id(node), prop)` of
     every planned step clip, whose values the compile does not know yet."""
     if not (pw.stateful or any(d[4] == "play_and_after" for d in drawn)):
         return
-    from palladion.morph import ReplacementTransform, Transform, TransformFromCopy
+    from palladion.morph import ReplacementTransform
 
     reads = _reads(pw.write)
     fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
@@ -3985,19 +4022,13 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                        for a, b in ivs):
                 continue
             empty = None
-            persistent = isinstance(it, Transform)
-            kept = _family_ids(tgt) if after and not persistent else set()
+            kept = _family_ids(tgt) if after else set()
             mine = _drawn_nodes(src, tgt, kept)
             if not any(_takes(r, mine) for r in reads):
                 empty = next((m for m in _pointless(src, kept) if id(m) in pw.write.reached), None)
                 if empty is None:
                     continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
-            if persistent:
-                when = "after" if after else "during"
-                raise UpdaterRefused(
-                    f"{head} {src!r} {when} {play}. In Manim this updater reads the source's "
-                    "morphed shape, not the target object. This build cannot represent this updater read in any form.")
             if empty is not None:
                 if after:
                     raise UpdaterRefused(
@@ -4018,9 +4049,6 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             if isinstance(it, ReplacementTransform):
                 raise UpdaterRefused(kept + f"Manim's {src!r} moves and restyles in place towards {tgt!r}, and here "
                                      f"it holds its own place and style. {attach(it, tgt)}")
-            if isinstance(it, TransformFromCopy):
-                raise UpdaterRefused(kept + f"Manim's {src!r} starts at {tgt!r}'s place and style and morphs to its "
-                                     f"own, and here it holds its own from the play's first frame. {attach(it)}")
             raise UpdaterRefused(kept + f"Manim's {src!r} moves and restyles in place, and here it holds its own "
                                  f"place and style. {attach(it)}")
     for n, channel, prop in reads if pw.stateful else ():
