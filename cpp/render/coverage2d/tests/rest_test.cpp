@@ -181,6 +181,47 @@ TEST(Rest, APlaceBesideTheNetIsThatOfTheNearestTriangle) {
   EXPECT_GT(beside, 60);
 }
 
+// Under a form's light a bend shows by how places at rest go by a pixel: that has no step from triangle to triangle, and is each one's own
+// where all of them go one way.
+TEST(Rest, HowPlacesGoHasNoStepInASmoothNet) {
+  const auto bent = [](const Point& p) {
+    const double a = p[1] * .025;
+    return Point{20 + (p[0] + 60) * std::cos(a), 60 + (p[0] + 60) * std::sin(a)};
+  };
+  const auto leaning = [](const Point& p) { return Point{50 + 1.2 * p[0] + .3 * p[1], 30 - .2 * p[0] + .9 * p[1]}; };
+  const auto off = [](const RestPlace& a, const RestPlace& b) {
+    double most = 0;
+    for (size_t i = 0; i < 4; ++i) most = std::max(most, std::fabs(double(a.turn[i]) - double(b.turn[i])));
+    return most;
+  };
+  for (const bool bends : {true, false}) {
+    const auto rest = bends ? grid(5, 60, bent) : grid(5, 60, leaning);
+    Nets nets;
+    ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, W, H), 1u);
+    ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, W, H, true), 2u);
+    ASSERT_EQ(nets.add(*rest, {1, 0, 0, 1, 0, 0}, W, H, true), 2u);
+    double step = 0, was = 0, apart = 0;
+    int inside = 0;
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x + 1 < W; ++x) {
+        const RestPlace p[]{rest_at(nets.placed[0].words, x, y), rest_at(nets.placed[0].words, x + 1, y)};
+        const RestPlace q[]{rest_at(nets.placed[1].words, x, y), rest_at(nets.placed[1].words, x + 1, y)};
+        EXPECT_EQ(p[0].x, q[0].x);
+        EXPECT_EQ(p[0].y, q[0].y);
+        if (std::hypot(p[1].x - p[0].x, p[1].y - p[0].y) > 3) continue;  // over a side of it
+        ++inside, was = std::max(was, off(p[0], p[1])), step = std::max(step, off(q[0], q[1])), apart = std::max(apart, off(p[0], q[0]));
+      }
+    EXPECT_GT(inside, 2000);
+    if (bends) {
+      EXPECT_GT(was, .1);
+      EXPECT_LT(step, .25 * was);
+      EXPECT_LT(apart, 1.5 * was);
+    } else {
+      EXPECT_LT(apart, 1e-4);
+    }
+  }
+}
+
 // Triangles too thin to show, the last in the list, along a net's rim: a row just before it folds over, and corners on one line.
 TEST(Rest, AThinTriangleGivesNoPixelItsPlace) {
   const auto placed = [](std::vector<std::array<scene::Vec2, 3>> thin) {
