@@ -41,6 +41,13 @@ def sent_on(tree):
     return float(said[1]) if said else 0.
 
 
+def as_a_video(tree):
+    """What makes `palladion frame` draw a frame as a video has it. From the 52nd landing on a still cleans the edges of solids and a video doesn't,
+    so a plain still would be scored for a picture that no video shows. A form that says `--edges` itself comes later and is heeded."""
+    jobs = tree/"cpp/daemon/jobs/schema/jobs.fbs"
+    return ("--edges", "samples") if jobs.exists() and re.search(r"^\s*edges: string;", jobs.read_text(), re.M) else ()
+
+
 def draw(tree, scene, first, count, size, out, forms):
     from palladion.ir import container, schema_fb as fb
     out.mkdir(parents=True)
@@ -51,13 +58,13 @@ def draw(tree, scene, first, count, size, out, forms):
     whole = container.read(package.read_bytes())
     rate = fb.ScenePackage.GetRootAs(whole.ir, 0).FrameRate()
     record = dict(scene=scene, first=first, count=count, fps=rate.Num()/rate.Den(), size=size, commit=(tree/".pld-sync-commit").read_text().strip() if (tree/".pld-sync-commit").exists() else None,
-                  package=whole.package_hash.hex(), sky_sent_on=sent_on(tree), forms={})
+                  package=whole.package_hash.hex(), sky_sent_on=sent_on(tree), edges=as_a_video(tree)[1:], forms={})
     with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp", ignore_cleanup_errors=True) as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for name, flags in forms.items():
                 (out/name).mkdir()
-                said = [json.loads(subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, *flags, "--frame", str(first+k),
+                said = [json.loads(subprocess.run([tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, *as_a_video(tree), *flags, "--frame", str(first+k),
                                                    "--png", out/name/f"{first+k}.png", "--no-cache"], check=True, env=env, stdout=subprocess.PIPE).stdout.splitlines()[-1])
                         for k in range(count)]
                 record["forms"][name] = dict(flags=flags, renderer=sorted({s["renderer"] for s in said}))
@@ -67,7 +74,7 @@ def draw(tree, scene, first, count, size, out, forms):
 
 
 def file(tree, package, movie, first, count, out, own=None, screen=None, spread="bilinear"):
-    """Three folders of pictures for `compare`: drawn/ as `palladion frame` gives them, which is what a finished video is made from; file/ as a player shows
+    """Three folders of pictures for `compare`: drawn/ as `palladion frame` gives them with a video's edges, which is what a finished video is made from; file/ as a player shows
     the finished file on a screen of 8 bits; and halved/, the drawn ones with their colour at half the size and back and no other loss.
     `own` is the package's frame that the movie's `first` shows, where the movie is a film of several. With `screen`, WxH, all three are what a
     screen of that size shows of a larger movie. `spread` is bilinear or bicubic, how the player spreads the colour."""
@@ -81,7 +88,7 @@ def file(tree, package, movie, first, count, out, own=None, screen=None, spread=
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
         try:
             for k in range(first, first+count):
-                draw = [tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, "--frame", str(k if own is None else k-first+own), "--png", out/"drawn"/f"{k}.png", "--no-cache"]
+                draw = [tools/"palladion", "frame", package, "--preset", "master-1080p", "--size", size, *as_a_video(tree), "--frame", str(k if own is None else k-first+own), "--png", out/"drawn"/f"{k}.png", "--no-cache"]
                 run = lambda *flags: json.loads(subprocess.run([*draw, *flags], check=True, env=env, stdout=subprocess.PIPE).stdout.splitlines()[-1])
                 if run()["tier1"]:  # a finished video blurs the frames that have 3D in them, and no others
                     run("--shutter-angle", "180")
