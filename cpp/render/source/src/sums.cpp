@@ -1,33 +1,60 @@
 #include "palladion/render/source/sums.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace palladion::render::source {
 
 using U = std::uint32_t;
 
-SumsSource::SumsSource(With with) : with_(std::move(with)), first_{0} {
-  if (with_.ends.empty()) throw std::invalid_argument("a sum of no parts");
-  if (std::uint64_t(with_.has.size()) * with_.ends.size() > UINT32_MAX) throw std::length_error("sums: more parts than a job has positions");
-  for (const bool has : with_.has) first_.push_back(first_.back() + (has ? U(with_.ends.size()) : 1));
-  const auto whole = of(U(with_.ends.size()) - 1);
+SumsSource::SumsSource(With with) : with_(std::move(with)) {
+  if (!with_.most) throw std::invalid_argument("a sum of no parts");
+  const auto whole = of(1);
   for (U frame = 0; frame < with_.has.size(); ++frame) frames_.push_back(whole->frames(0, frame));
+  std::lock_guard l(m_);
+  next_frames();
 }
-std::shared_ptr<loop::JobSource> SumsSource::of(U part) {
-  constexpr std::size_t kKept = 4;  // the parts on their way, and the one after them
+std::shared_ptr<loop::JobSource> SumsSource::of(U sums) {
+  constexpr std::size_t kKept = 4;        // those on their way, and the one after them
   std::shared_ptr<loop::JobSource> gone;  // let go outside the lock
   std::lock_guard l(m_);
-  if (const auto it = std::ranges::find(kept_, part, [](const auto& k) { return k.first; }); it != kept_.end()) {
+  if (const auto it = std::ranges::find(kept_, sums, [](const auto& k) { return k.first; }); it != kept_.end()) {
     std::rotate(it, it + 1, kept_.end());
     return kept_.back().second;
   }
   if (kept_.size() == kKept) gone = std::move(kept_.front().second), kept_.erase(kept_.begin());
-  return kept_.emplace_back(part, with_.of(with_.ends[part])).second;
+  return kept_.emplace_back(sums, with_.of(sums)).second;
 }
-SumsSource::At SumsSource::at(U pos) const {
-  const U frame = U(std::ranges::upper_bound(first_, pos) - first_.begin()) - 1, parts = first_.at(frame + 1) - first_[frame], part = pos - first_[frame];
-  return {frame, parts == 1 ? U(with_.ends.size()) - 1 : part, part + 1 == parts};
+void SumsSource::next_frames() {
+  for (; frame_ < with_.has.size(); ++frame_) {
+    if (with_.has[frame_]) {
+      at_.push_back({frame_, 0}), at_.push_back({frame_, 1}), steps_ = 2;
+      return;
+    }
+    at_.push_back({frame_, 0, 1});
+  }
+}
+U SumsSource::positions() const {
+  std::lock_guard l(m_);
+  return U(at_.size());
+}
+void SumsSource::extend(std::unique_lock<std::mutex> l) {
+  if (!more_) return;  // begin tells of them
+  const auto more = more_;
+  const loop::StreamMore now{.positions = U(at_.size()), .last = frame_ == with_.has.size()};
+  l.unlock();
+  more(now);
+}
+void SumsSource::begin(std::function<void(loop::StreamMore)> more) {
+  std::unique_lock l(m_);
+  more_ = std::move(more);
+  extend(std::move(l));
+}
+std::optional<traced::State> SumsSource::state(U frame) const {
+  std::lock_guard l(m_);
+  const auto it = states_.find(frame);
+  return it == states_.end() ? std::nullopt : std::optional(it->second);
 }
 U SumsSource::begun(U stream, U frame) {
   if (!with_.standing) return 0;
@@ -35,19 +62,54 @@ U SumsSource::begun(U stream, U frame) {
     std::lock_guard l(m_);
     if (const auto found = begun_.find(frame); found != begun_.end()) return found->second;
   }
-  const auto whole = of(U(with_.ends.size()) - 1)->describe(stream, frame);
-  const U sums = whole && whole->refusal.empty() ? with_.standing(*whole) : 0;
-  const U over = U(std::ranges::upper_bound(with_.ends, sums) - with_.ends.begin());
+  U sums = 0;
+  for (U asked = std::min(64u, with_.most);; asked = asked > with_.most / 8 ? with_.most : 8 * asked) {
+    const auto whole = of(asked)->describe(stream, frame);
+    if (whole && whole->refusal.empty()) sums = with_.standing(*whole);
+    if (sums < asked || asked == with_.most) break;
+  }
   std::lock_guard l(m_);
-  return begun_.try_emplace(frame, over ? over - 1 : 0).first->second;
+  return begun_.try_emplace(frame, sums).first->second;
 }
 std::shared_ptr<const loop::Described> SumsSource::describe(U stream, U pos) {
-  const At a = at(pos);
-  return of(a.last ? a.part : std::max(a.part, begun(stream, a.frame)))->describe(stream, a.frame);
+  At a;
+  {
+    std::lock_guard l(m_);
+    a = at_.at(pos);
+  }
+  if (a.sums) return of(a.sums)->describe(stream, a.frame);
+  // One that stands is told of first, and the position beside it, which was asked for before anybody knew, is the same.
+  const U stood = begun(stream, a.frame);
+  return of(std::min(with_.most, stood ? stood + std::max(a.step, 1u) - 1 : a.step + 1))->describe(stream, a.frame);
 }
 U SumsSource::frames(U, U pos) const {
-  const At a = at(pos);
-  return a.last ? frames_.at(a.frame) : 0;
+  std::lock_guard l(m_);
+  const At a = at_.at(pos);
+  return a.sums ? frames_.at(a.frame) : 0;
+}
+void SumsSource::told(U, U pos, std::span<const std::byte> words) {
+  std::unique_lock l(m_);
+  const At a = at_.at(pos);
+  traced::State state;
+  if (words.size() < sizeof state) throw std::logic_error("a sum told less than it has to");
+  std::memcpy(&state, words.data(), sizeof state);
+  if (a.sums) return void(states_[a.frame] = state);
+  if (a.frame != frame_) return;  // its picture is on its way already
+  if (words.size() < traced::told_bytes(state.parts)) throw std::logic_error("a sum told less than it has to");
+  U good = 0;
+  for (; good < state.parts; ++good) {
+    traced::State::After after;
+    std::memcpy(&after, words.data() + sizeof state + good * sizeof after, sizeof after);
+    if (with_.enough(after)) break;
+  }
+  if (good < state.parts || state.parts >= with_.most) {
+    at_.push_back({frame_, 0, std::min(good + 2, with_.most)});
+    ++frame_;
+    next_frames();
+  } else {
+    at_.push_back({frame_, steps_++});
+  }
+  extend(std::move(l));
 }
 
 }  // namespace palladion::render::source

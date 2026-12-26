@@ -218,7 +218,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   const std::vector<std::int64_t> two{3, 9};
   FramesAsk ask;
-  ask.samples = 512, ask.steps = 2;
+  ask.enough = {0, 512}, ask.steps = 2;
   const auto parts = parts_of(ask.width, ask.height, ask.samples);
   const U each = parts.back(), twice = parts[0];  // two positions that begin at once may both make the first of theirs
   ASSERT_GE(parts.size(), 4u);
@@ -327,7 +327,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
     const auto scene = Film().even(many);
     ASSERT_TRUE(scene);
     FramesAsk ask;
-    ask.width = 160, ask.height = 90, ask.samples = 1024;
+    ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
     Pixels seen;
     seen.keep(ask);
     const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
@@ -359,7 +359,7 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 256;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
   Pixels seen;
   seen.keep(ask);
   const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene) {
@@ -402,7 +402,7 @@ TEST(TracedFrames, EachPartOfALightHasItsOwnShare) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 1024;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
   Pixels seen;
   seen.keep(ask);
   for (const bool sky : {false, true}) {
@@ -439,7 +439,7 @@ TEST(TracedFrames, EachStepOfTheShutterIsOpenAsLong) {
   const auto workers = std::make_shared<source::SceneWorkers>(scene);
   for (const U steps : {2u, 3u, 5u}) {
     FramesAsk ask;
-    ask.width = 160, ask.height = 90, ask.samples = 1024, ask.steps = steps;
+    ask.width = 160, ask.height = 90, ask.enough = {0, 1024}, ask.steps = steps;
     Pixels seen;
     seen.keep(ask);
     const auto made = make_frames(*dev, workers, {0}, ask);
@@ -466,7 +466,7 @@ TEST(TracedFrames, EachCopyIsMetWithItsOwnLook) {
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   FramesAsk ask;
-  ask.width = 160, ask.height = 90, ask.samples = 256;
+  ask.width = 160, ask.height = 90, ask.enough = {0, 256};
   Pixels seen;
   seen.keep(ask);
   std::array<std::vector<std::uint8_t>, 2> pictures;

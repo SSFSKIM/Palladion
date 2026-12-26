@@ -206,8 +206,8 @@ class FrameMaker final {
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
   // How a frame that it makes is described.
   Blur blur() const {
-    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.samples);
-    if (roots_.samples) out.all_light = true, out.beside = false;
+    Blur out = blur_of(*preset_, *registry_, flat_ != nullptr, layers_ ? whose_ : Kept::None, roots_.two_views && !roots_.ids && !roots_.sums);
+    if (roots_.sums) out.all_light = true, out.beside = false;
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }

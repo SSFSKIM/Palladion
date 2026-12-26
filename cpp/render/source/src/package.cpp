@@ -506,7 +506,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
-  if (roots.samples) {
+  if (roots.sums) {
     if (!registry_->kind(traced::kLightSum)) return refuse("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan with rays alone");
     if (roots.ids) return refuse("ALL_LIGHT_UNSUPPORTED: a picture with all its light has no entity ids yet");
     if (const std::string why = traced::refusal(*description); !why.empty()) return refuse(why);
@@ -542,12 +542,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
   std::optional<traced::Things> things;
-  if (roots.samples && has_3d(*description)) {
+  if (roots.sums && has_3d(*description)) {
     things = traced::Things::of(description, mesh_bytes);
     if (!things->seen) things.reset();
-    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, settings.output_width, settings.output_height, roots.samples, roots.sums); };
+    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, roots.sums); };
   }
-  if (!roots.samples && description->around && registry_->kind(sky::kSkyLight)) {
+  if (!roots.sums && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
       lit = sky::Lit::of(description, preset, mesh_bytes);
@@ -566,7 +566,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
-  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  if (!roots.sums && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;

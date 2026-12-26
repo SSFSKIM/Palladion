@@ -276,6 +276,7 @@ struct Engine::UnitTrack {
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
   std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
+  std::vector<std::byte> told;            // the words of its nodes for the position's source (graph::kToldPoint)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -296,6 +297,13 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
     return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
+}
+
+// The words in this segment for who asked for the frame.
+std::span<const std::byte> toldIn(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& rec) {
+  for (const graph::JudgedSegment& j : inst.units[unit].judged)
+    if (j.segment == segment && inst.works[j.work].fragment->judged[j.point].name == graph::kToldPoint) return rec.readback(j.readbacks.at(0));
+  return {};
 }
 
 // A recording's event: held until its Recorded is posted, then posted (with a serial, once that submission is heard
@@ -3408,6 +3416,10 @@ void Engine::doRecord(const Effect& e) {
         std::lock_guard l(tr->m);
         tr->rows = std::move(rows);
       }
+      if (const auto told = toldIn(*tr->inst, tr->unit, ev.segment(), *raw); !told.empty()) {
+        std::lock_guard l(tr->m);
+        tr->told.assign(told.begin(), told.end());
+      }
       if (so.verdict.reject) {
         ev.reject("overflowed");
       } else {
@@ -3809,8 +3821,17 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   // What the attempt kept for its output is the commit's from here: taken before the core hears of it, after which the
   // attempt can go.
   KeptSet kept;
+  std::vector<std::byte> told;
   std::optional<std::string> notGiven;  // the surface is not the consumer's, and why
   if (c.commit == CommitResult::Done) {
+    {
+      std::lock_guard l(eM_);
+      if (const auto a = atts_.find(e.att); a != atts_.end())
+        for (const auto& [at, track] : a->second->tracks) {  // the latest round's
+          std::lock_guard t(track->m);
+          if (!track->told.empty()) told = track->told;
+        }
+    }
     kept = takeHolds(e.att);
     if (e.value != kNoSurface && s.sink && s.sink->surface(std::uint32_t(e.value))) {
       // The consumer's now. Before the sink's commit, after which the surface may be back and given by another attempt.
@@ -3824,12 +3845,19 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     }
   }
   const std::uint32_t frames = source ? std::max(s.sink && s.sink->ring() ? 1u : 0u, source->frames(s.local, e.pos)) : 1;
+  std::string untold;
+  if (!told.empty() && source) try {
+      source->told(s.local, e.pos, told);
+    } catch (...) {
+      untold = thrown("the source");
+    }
   source.reset();
   if (onCommitChecked_) onCommitChecked_(e.pos, e.att, c.commit);
   c.ns = now();
   // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
   if (notGiven)
     failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven, &e);
+  if (!untold.empty()) failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + untold);
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (notGiven) {

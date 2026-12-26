@@ -39,8 +39,6 @@ struct TracedMoment {
     uint bit;                          // as the structures have it
 };
 struct TracedFrame {
-    uint first;            // samples a pixel, where there is no sum before
-    uint budget;           // how many a node makes in all, about
     uint seed;
     uint lamps;            // how many
     uint lobes, takes, things;
@@ -48,7 +46,7 @@ struct TracedFrame {
     uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
     uint casting;          // for `casters`, by the first draw of a structure where the others of it are, both counted from here
     uint steps;            // how many of `moment` there are, each for as many samples
-    uint look;             // that the picture is shown by (palladion.schema.Look)
+    uint pad[3];
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };

@@ -1,17 +1,23 @@
-// Frames whose light is a sum of many samples (cpp/render/traced), each made part by part: a part has a position of its own in
-// the job's stream, goes on from the sum that the one before left in the store, and leaves its own. So no work is longer than a
-// part, a picture that someone asks for meanwhile comes between two, and a job that was stopped goes on from the last part that was
-// done. Every part's graph has the whole sum up to its end, by the same nodes: where the store has none of it, it is made from the
-// beginning, and how it was cut changes no byte.
+// Frames whose light is a sum of many samples (cpp/render/traced), each made one sum after another until it is good enough: a sum has
+// a position of its own in the job's stream, goes on from the one that the position before left in the store, and leaves its own. So
+// no work is longer than a sum, a picture that someone asks for meanwhile comes between two, and a job that was stopped goes on
+// from the last sum that was done. How many a frame takes nobody knows before: each sum tells how good it is (traced::State), and
+// the stream stays open until the last frame's picture (loop::StreamSpec::open).
+//
+// A frame's picture is the sum after the first that is good enough: two are on their way at once, or the card would wait for the
+// processors to read what each one tells. That hangs on nothing but the sums, whose bytes hang on the frame alone, so a frame is
+// the same bytes wherever it was stopped and whatever came between.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/traced/traced.h"
 
 namespace palladion::render::source {
 
@@ -20,35 +26,47 @@ class SumsSource final : public loop::JobSource {
   struct With {
     /// The source of the same frames with the first so many of their sums (graph::TodayRoots::sums).
     std::function<std::shared_ptr<loop::JobSource>(std::uint32_t sums)> of;
-    std::vector<std::uint32_t> ends;  // traced::parts_of
     /// By frame, whether it has such a sum: one with nothing in 3D is one position. Its size is how many those sources have.
     std::vector<bool> has;
+    /// When a sum is good enough, and after how many sums a frame ends though none was.
+    traced::Enough enough;
+    std::uint32_t most = 1;
     /// How many sums of a description are in the store (loop::Engine::standing, with the job's own); none: a frame that was begun
-    /// before is made from the first part that the store has no sum of.
+    /// before is made from the beginning.
     std::function<std::uint32_t(const loop::Described&)> standing{};
   };
   explicit SumsSource(With);
+  /// Of the one stream of its job, which is open: the positions that it begins with.
+  std::uint32_t positions() const;
+  /// Once the job is added: `more` is Engine::extend for its stream. From here on, on the threads of the engine.
+  void begin(std::function<void(loop::StreamMore)> more);
+  /// What the sum of a frame's picture said of itself; none of a frame that has none, and before its picture is given out.
+  std::optional<traced::State> state(std::uint32_t frame) const;
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
-  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;  // 0 but for a frame's last part
-  std::uint32_t positions() const { return first_.back(); }
+  std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;  // 0 but for a frame's picture
+  void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) override;
 
  private:
   struct At {
-    std::uint32_t frame = 0, part = 0;
-    bool last = false;
+    std::uint32_t frame = 0, step = 0;
+    std::uint32_t sums = 0;  // of the picture; 0: it is a sum on the way there, the `step`th of the frame's positions
   };
-  At at(std::uint32_t pos) const;
-  // The part whose sum was in the store as the first of a frame's positions was described: those before it have nothing left to
-  // make, and are described as that one.
+  // The sum that stood in the store as the first of a frame's positions was described; 0: none did.
   std::uint32_t begun(std::uint32_t stream, std::uint32_t frame);
+  void next_frames();  // under m_: positions up to and with the next frame that has a sum
+  void extend(std::unique_lock<std::mutex>);
+  // The source of so many sums. A few are kept, those asked for last: each has whole graphs of its frames, as long as their sums.
+  std::shared_ptr<loop::JobSource> of(std::uint32_t sums);
   const With with_;
-  // The source of a part. A few are kept, those asked for last: each has whole graphs of its frames, as long as their sums.
-  std::shared_ptr<loop::JobSource> of(std::uint32_t part);
-  std::vector<std::pair<std::uint32_t, std::shared_ptr<loop::JobSource>>> kept_;
   std::vector<std::uint32_t> frames_;  // each frame's, once it is whole
-  std::vector<std::uint32_t> first_;  // each frame's first position, and one past the last's
-  std::mutex m_;
+  mutable std::mutex m_;
+  std::vector<std::pair<std::uint32_t, std::shared_ptr<loop::JobSource>>> kept_;
+  std::vector<At> at_;                  // by position
+  std::uint32_t frame_ = 0;             // the one that is being made, or past the last
+  std::uint32_t steps_ = 0;             // its positions so far
   std::map<std::uint32_t, std::uint32_t> begun_;  // by frame
+  std::map<std::uint32_t, traced::State> states_;
+  std::function<void(loop::StreamMore)> more_;
 };
 
 }  // namespace palladion::render::source

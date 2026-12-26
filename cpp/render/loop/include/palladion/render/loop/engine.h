@@ -75,6 +75,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -140,6 +141,10 @@ class JobSource {
     (void)stream, (void)pos;
     return 1;
   }
+  // The words that a position's frame has for who asked for it (graph::kToldPoint), once it is committed, on the stream's thread and
+  // in the positions' order; and before the core hears of the commit, so a source that has more to ask for (Engine::extend)
+  // does it before its stream runs dry. Not called for a frame without such words.
+  virtual void told(std::uint32_t stream, std::uint32_t pos, std::span<const std::byte> words) { (void)stream, (void)pos, (void)words; }
 };
 
 // The pool's threads when nobody names a count: the CPUs this process may run on, less one each for the scheduler, the

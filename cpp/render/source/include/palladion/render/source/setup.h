@@ -38,7 +38,7 @@ struct Parts {
   bool rays = false;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
   bool cards = true;
-  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  // And with rays, those that one with TodayRoots::sums asks for: all of the light, followed to its end.
   bool traced = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
@@ -82,7 +82,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
-// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+// The registry with the nodes that a source with TodayRoots::sums asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw

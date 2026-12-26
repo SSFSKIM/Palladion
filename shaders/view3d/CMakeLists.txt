@@ -30,7 +30,7 @@ set(_mirror "")
 foreach(name mirror mirror_images mirror_glass mirror_glass_images mirror_materials mirror_materials_images mirror_materials_glass mirror_materials_glass_images)
   list(APPEND _mirror "${_gen}/${name}.slang")
 endforeach()
-set(_traced "${_gen}/traced_show.slang")
+set(_traced "${_gen}/traced_show.slang" "${_gen}/traced_sums.slang")
 foreach(name traced traced_images traced_glass traced_glass_images)
   list(APPEND _traced "${_gen}/${name}.slang")
 endforeach()
@@ -53,7 +53,7 @@ add_custom_command(OUTPUT ${_modules} ${_mirror} ${_traced} ${_exact} "${_poison
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_show.slang painted_points.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang mirror.slang traced.slang traced_sums.slang traced_show.slang traced_state.slang painted_points.slang lit.slang lamps_of.slang around_light.slang arriving.slang lit_through.slang air.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h

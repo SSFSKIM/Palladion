@@ -441,6 +441,9 @@ struct PassTemplate {
 /// calls the judge with this point's index. In a frame that has none of the slots (Sizes::absent) the point is not
 /// judged: no segment ends there, and what is known of its capacities stands. The other points keep their indices. Which
 /// products the frame's unit hosts is chosen before anything is sized, so there it counts as a point still.
+/// A point of the name kToldPoint has words for whoever asked for the frame: what the node found out of its own product, such as how
+/// good it is, by which the asker decides what it asks for next (loop::JobSource::told). A few kilobytes, one such point a frame.
+inline constexpr char kToldPoint[] = "told";
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots

@@ -16,14 +16,14 @@ struct Place {
 };
 struct State {
     float level;           // to how many codes the next node's samples bring the places that are further off
-    float worst;           // more than this one place in a thousand is off, of those that are at all
+    float worst;           // of the places that are off at all, one in a thousand is by more than this
     float whole;           // and the root of the mean square over these
-    uint places;           // how many these are
-    uint low, high;        // samples of all pixels together
+    float samples;         // that a pixel has, in the mean
+    uint places;           // how many are off at all
     uint parts;            // nodes so far
-    uint pad;
-    float after[1];        // `worst` after each of them
+    uint pad[2];
 };
+struct After { float worst, samples; };  // as they were after a node: these come after a State, one for each
 // Places by how far off they are: so many bins to a doubling, from a 32nd of a code on.
 static const uint kBins = 256u, kBinsEach = 16u;
 uint binOf(float off) { return uint(clamp((log2(off) + 5.0) * float(kBinsEach), 0.0, float(kBins - 1u))); }
@@ -33,9 +33,10 @@ struct More {              // a place that gets samples
 };
 struct Work {
     uint count;            // of the places that get some
-    uint pad[3];
+    uint samples[2];       // of all pixels, summed as below
+    uint pad;
     uint4 groups[kDispatches];  // three words of each indirect dispatch
     uint off[kBins];       // how many places are so far off
     uint round[kBins];     // with those round them: how many
-    uint low[kBins], high[kBins];  // and their samples a pixel, summed in two halves: below 4096, and above
+    uint low[kBins], high[kBins];  // and their samples a pixel, summed in two halves: below 4096, and in 4096ths
 };

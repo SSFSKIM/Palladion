@@ -32,9 +32,11 @@
 // neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
 // degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
 //
-// LIGHT is [--light all [--light-samples N]]. It draws 3D with all of its light: every way that light takes from surface to surface is
-// followed to its end, by N samples a pixel, 1024 where nothing is said. A picture takes seconds to minutes and has a grain that
-// goes as N grows; four times as many leave half of it. Fill lights, which stand for that light, are left out. A frame that
+// LIGHT is [--light all [--light-grain CODES] [--light-samples N]]. It draws 3D with all of its light: every way that light takes
+// from surface to surface is followed to its end, by samples that go where the picture still has grain, until no place of it but one in a
+// thousand is off by more than CODES of 255: 2 where nothing is said, which an eye doesn't find in a still. A picture takes seconds to
+// minutes; half the grain takes four times as long. With --light-samples it ends after N samples a pixel in the mean, however much
+// grain is left, or with both at whichever comes first. Fill lights, which stand for that light, are left out. A frame that
 // shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet and storyboard, by the frame loop on
 // Linux with a GPU that traces rays.
 //
@@ -174,8 +176,8 @@ const char* kUsageText =
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
-    "LIGHT: [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
-    "       to minutes a picture, on Linux with a GPU that traces rays\n";
+    "LIGHT: [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no place\n"
+    "       is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that traces rays\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -193,6 +195,7 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   bool all_light = false;
   std::uint32_t light_samples = 0;  // 0: not given
+  float light_grain = 0;            // likewise
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -287,7 +290,13 @@ Args parse(int argc, char** argv) {
     else if (s == "--light") {
       if (const std::string v = value(); v != "all") throw Usage("--light takes all, got " + v);
       a.all_light = true;
-    } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
+    } else if (s == "--light-samples") a.light_samples = up_to(1 << 16, value(), s);
+    else if (s == "--light-grain") {
+      const std::string v = value();
+      char* end = nullptr;
+      a.light_grain = std::strtof(v.c_str(), &end);
+      if (*end || !(a.light_grain >= .1f && a.light_grain <= 255)) throw Usage("--light-grain takes .1 to 255 codes, got " + v);
+    }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
@@ -351,7 +360,7 @@ Args parse(int argc, char** argv) {
     throw Usage("unknown command " + a.command);
   }
   if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
-  if (a.light_samples && !a.all_light) throw Usage("--light-samples is for --light all");
+  if ((a.light_samples || a.light_grain > 0) && !a.all_light) throw Usage("--light-grain and --light-samples are for --light all");
   if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard")
     throw Usage("--light all is for pictures: palladion render, sheet, frame, keys and storyboard");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
@@ -423,7 +432,8 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.all_light ? a.light_samples ? a.light_samples : 1024 : 0);
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.light_samples,
+                                       a.all_light && !a.light_samples && !(a.light_grain > 0) ? 2.f : a.light_grain);
 }
 
 fs::path project_of(const fs::path& p) {

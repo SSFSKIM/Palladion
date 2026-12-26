@@ -33,10 +33,10 @@ class LoopPictures final : public PicturePath {
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
     for (std::size_t i = 0; i < std::min(packages_.size(), a.files.size()); ++i) packages_[i].name = scene_name(a.files[i]);
-    // How many samples a picture has is in no product's key: more of them go on from where fewer ended.
+    // How good a picture is to be is in no product's key: a better one goes on from where that ended.
     ir::Hash epoch = by_.render_epoch;
-    if (by_.samples) {
-      const std::string text = epoch.hex() + " light samples " + std::to_string(by_.samples);
+    if (by_.light) {
+      const std::string text = epoch.hex() + " light within " + std::to_string(by_.light.codes) + " codes or by samples " + std::to_string(by_.light.samples);
       epoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
     }
     m_ = {epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
@@ -100,7 +100,7 @@ class LoopPictures final : public PicturePath {
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
-    if (by_.samples) throw JobError(why);
+    if (by_.light) throw JobError(why);
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
@@ -188,30 +188,33 @@ class LoopPictures final : public PicturePath {
     return out;
   }
 
-  // What the engine draws them from, and how many positions that has.
+  // What the engine draws them from, and how many positions that has: at first, where they are sums of light.
+  struct Source {
+    std::shared_ptr<loop::JobSource> source;
+    std::uint32_t positions = 0;
+    std::shared_ptr<source::SumsSource> sums{};
+  };
   // `has_3d`: by frame.
-  std::pair<std::shared_ptr<loop::JobSource>, std::uint32_t> source_of(std::vector<std::int64_t> frames, std::vector<bool> has_3d, const graph::TodayRoots& roots,
+  Source source_of(std::vector<std::int64_t> frames, std::vector<bool> has_3d, const graph::TodayRoots& roots,
                                                                        const LoopRequest::Making& by,
                                                                        loop::Engine& engine) {
     const std::shared_ptr<loop::ResidentStore> store = engine.residents();
-    if (roots.samples) {
+    if (roots.sums) {
       if (!mixed_.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a picture made of two");
       // It asks for them while it runs, when this call is over; `by` lasts as long as the request.
-      auto s = by_.in_parts(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+      auto s = by_.by_sums(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
         graph::TodayRoots first = roots;
         first.sums = sums;
         return std::make_shared<source::PackageSource>(scene(), frames, by.registry, by.preset, store, first, source::ViewBounds::Whole, source::Positions::Frames,
                                                        std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
       }, std::move(has_3d), engine);
-      const std::uint32_t positions = s->positions();
-      return {std::move(s), positions};
+      return {s, s->positions(), s};
     }
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
                                                        std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
-      const std::uint32_t positions = s->positions();
-      return {std::move(s), positions};
+      return {s, s->positions(), s};
     }
     std::vector<source::Shot> shots;
     std::map<std::uint32_t, std::uint32_t> by_package;
@@ -253,9 +256,12 @@ class LoopPictures final : public PicturePath {
     if (!sink) throw JobError(why);
     const LoopRequest::Making& by = making();
     Running run(by_);
-    const auto [s, positions] = source_of(std::move(frames), std::move(has_3d), roots, by, run.engine);
+    const Source from = source_of(std::move(frames), std::move(has_3d), roots, by, run.engine);
     by_.lap("engine");
-    run.add(by_.job_of(by, s, positions, sink, as));
+    loop::EngineJob job = by_.job_of(by, from.source, from.positions, sink, as);
+    job.spec.streams[0].open = from.sums != nullptr;
+    const loop::JobId id = run.add(std::move(job));
+    if (from.sums) from.sums->begin([&engine = run.engine, id](loop::StreamMore more) { engine.extend(id, 0, std::move(more)); });
     run.wait();  // the job calls nothing of this request's from here on; the engine lets go of it by itself
     if (thrown) std::rethrow_exception(thrown);
     run.refuse_failure();
@@ -293,7 +299,7 @@ class LoopPictures final : public PicturePath {
 
     dl::RenderStats stats;
     graph::TodayRoots picture{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
-    picture.measured = measured_, picture.samples = measured_ ? 0 : by_.samples;
+    picture.measured = measured_, picture.sums = by_.light && !measured_ ? 1 : 0;
     const loop::Class as = order.many ? loop::Class::Master : loop::Class::Edit;
     // With ids, so many frames at a time that the ids waiting for their pictures take 256 MB.
     const std::size_t pixels = std::size_t(m_.width) * m_.height;

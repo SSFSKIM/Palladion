@@ -1,9 +1,10 @@
 // pld-traced-frames: a package's frames with all of their light, through the frame loop, as raw RGBA.
 //
-//   pld-traced-frames PACKAGE OUT WIDTH HEIGHT SAMPLES FRAMES [STEPS [ANGLE]]
-//       SAMPLES a pixel; FRAMES: first-last or a,b,c; STEPS of the shutter, over ANGLE degrees.
+//   pld-traced-frames PACKAGE OUT WIDTH HEIGHT GOOD FRAMES [STEPS [ANGLE]]
+//       GOOD: so many samples a pixel in the mean, or with a c after it: off by so many codes (traced.h, Enough); FRAMES: first-last or a,b,c;
+//       STEPS of the shutter, over ANGLE degrees.
 //       Writes the frames one after another to OUT, and a line of JSON on standard output for each, with the hash of its bytes, and for all.
-//       PLD_TRACED_WHOLE: each frame's light as one work; PLD_TRACED_PART: so many sums a part; PLD_TRACED_ATTEMPTS: tells each position's works
+//       PLD_TRACED_WHOLE: so many sums of each frame as one work; PLD_TRACED_ATTEMPTS: tells each position's works
 #include <cstdio>
 #include <iostream>
 #include <sstream>
@@ -32,18 +33,19 @@ std::vector<std::int64_t> frames_of(const std::string& text) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-  require(argc >= 7, "usage: pld-traced-frames PACKAGE OUT WIDTH HEIGHT SAMPLES FRAMES [STEPS [ANGLE]]");
+  require(argc >= 7, "usage: pld-traced-frames PACKAGE OUT WIDTH HEIGHT GOOD FRAMES [STEPS [ANGLE]]");
   ir::Diagnostics diagnostics;
   const auto scene = scene::OpenedScene::open_file(argv[1], diagnostics);
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
   require(scene != nullptr, "the package does not open");
   traced::test::FramesAsk ask;
-  ask.width = U(std::stoul(argv[3])), ask.height = U(std::stoul(argv[4])), ask.samples = U(std::stoul(argv[5]));
+  ask.width = U(std::stoul(argv[3])), ask.height = U(std::stoul(argv[4]));
+  const std::string good = argv[5];
+  ask.enough = good.ends_with('c') ? traced::Enough{std::stof(good), 0} : traced::Enough{0, U(std::stoul(good))};
   const std::vector<std::int64_t> asked = frames_of(argv[6]);
   if (argc > 7) ask.steps = U(std::stoul(argv[7]));
   if (argc > 8) ask.angle = std::stof(argv[8]);
-  ask.in_parts = !std::getenv("PLD_TRACED_WHOLE");
-  if (const char* part = std::getenv("PLD_TRACED_PART")) ask.part = std::uint32_t(std::stoul(part));
+  if (const char* whole = std::getenv("PLD_TRACED_WHOLE")) ask.at_once = U(std::stoul(whole));
 
   std::string why;
   gpu::DeviceOptions options;
@@ -64,8 +66,12 @@ int main(int argc, char** argv) try {
   require(written, "cannot write " + to);
   require(!device->errorCount(), "GPU errors");
   if (out) std::fclose(out);
-  for (std::size_t k = 0; k < asked.size(); ++k) std::printf("{\"frame\":%lld,\"bytes\":\"%s\"}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str());
-  std::printf("{\"frames\":%zu,\"samples\":%u,\"seconds\":%.3f}\n", asked.size(), ask.samples, made.seconds);
+  for (std::size_t k = 0; k < asked.size(); ++k) {
+    const traced::State s = k < made.states.size() ? made.states[k] : traced::State{};
+    std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"sums\":%u,\"samples\":%.1f,\"worst\":%.3f,\"whole\":%.3f,\"places\":%u}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(), s.parts,
+                s.samples, s.worst, s.whole, s.places);
+  }
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f}\n", asked.size(), made.seconds);
   device->wait(device->mark());
   return 0;
 } catch (const std::exception& e) {

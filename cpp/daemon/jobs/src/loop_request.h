@@ -124,7 +124,7 @@ class LoopRequest {
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false; } const how;
-  const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
+  const render::traced::Enough light;  // with all the light, until it is good enough (W::RenderSettings); false: as it is drawn otherwise
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
@@ -156,9 +156,9 @@ class LoopRequest {
   // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
   // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
   std::uint32_t window() const;
-  // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
-  // frame, whether it has 3D.
-  std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
+  // `of`, a source of frames with the first so many of their sums, as the source of them made one sum after another (source/sums.h).
+  // `has`: by frame, whether it has 3D.
+  std::shared_ptr<render::source::SumsSource> by_sums(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,
                                                       std::vector<bool> has, render::loop::Engine&) const;
   static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
