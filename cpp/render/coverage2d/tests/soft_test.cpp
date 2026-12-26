@@ -156,7 +156,7 @@ TEST(Soft, AFlipSqueezesItFlat) {
   for (const double degrees : {0., 40., 70., 80., 85., 88., 89., 89.9, 95., 150.}) {
     const double by = std::cos(degrees * std::numbers::pi / 180);
     const bool thin = std::fabs(by) < .1;
-    const auto card = [&](const scene::Affine2d& m) { return Case{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, m, thin ? 128 : 8}; };
+    const auto card = [&](const scene::Affine2d& m) { return Case{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, m, {}, thin ? 128 : 8}; };
     EXPECT_LT(worst(card({5 * by, 0, 0, 1.6, .37, .21}), thin ? 32 : 256, 64, &store), 1.5) << degrees;
     EXPECT_LT(worst(card(turned(30, 3 * by, 1.6, .37, .21)), thin ? 48 : 192, 96, &store), 3 * std::fabs(by) < .7 ? 3 : 1.5) << degrees << ", turned";
   }

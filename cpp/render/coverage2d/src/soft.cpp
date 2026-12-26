@@ -795,12 +795,13 @@ PlacedPicture place_blurred(const Blurred& of, const std::array<double, 2>& sigm
 }
 
 // A corner of a convex piece of the picture's space, and the piece's part where f >= 0, for f a x + b y + c.
-using Corners = std::vector<scene::Vec2d>;
+using Corner = std::array<double, 2>;
+using Corners = std::vector<Corner>;
 Corners cut(const Corners& from, double a, double b, double c) {
   Corners out;
-  const auto at = [&](const scene::Vec2d& p) { return a * p[0] + b * p[1] + c; };
+  const auto at = [&](const Corner& p) { return a * p[0] + b * p[1] + c; };
   for (size_t i = 0; i < from.size(); ++i) {
-    const scene::Vec2d &p = from[i], &q = from[(i + 1) % from.size()];
+    const Corner &p = from[i], &q = from[(i + 1) % from.size()];
     const double f = at(p), g = at(q);
     if (f >= 0) out.push_back(p);
     if ((f >= 0) != (g >= 0)) out.push_back({p[0] + (q[0] - p[0]) * f / (f - g), p[1] + (q[1] - p[1]) * f / (f - g)});
