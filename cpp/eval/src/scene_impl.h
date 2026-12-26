@@ -165,14 +165,16 @@ struct Activation {
   /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
   /// evaluated (ReadsAhead).
   std::optional<std::int64_t> as_of = std::nullopt;
+  /// DomainState::opening; without it, of the scene's own time the start of the frame, and of another domain's the instant.
+  std::optional<std::int64_t> opening = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
 
 /// A domain's instant as an activation, and the reverse.
-inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of}; }
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of, d.opening}; }
 inline DomainState state_of(std::int64_t t, const Activation& a) {
   DomainState out;
-  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
+  out.time = t, out.opening = a.opening.value_or(t), out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
   return out;
 }
 
@@ -273,6 +275,8 @@ struct TimeDomain {
   std::vector<std::uint32_t> chain;
   std::int32_t held = -1;
   bool by_reads = false;
+  bool at_opening = false;      // package.fbs Node.at_opening
+  bool under_opening = false;   // that, or below one
   /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
   /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
   std::vector<std::uint32_t> seen_from;
@@ -1537,6 +1541,14 @@ struct SceneEvaluator::Impl {
   std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
   /// Where domain `d` stands in a scene that domain `from` sees at `at`.
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
+  /// Where domain `d` stands as the film shows instant `t`.
+  DomainState shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const;
+  bool by_openings = false;             // whether a domain is at_opening
+  /// What a step takes from outside its own domain of what goes by the film's frame: nothing, something, or all that it
+  /// takes from there, which is then the same over a whole frame.
+  enum class Opened : char { None, Some, All };
+  Opened opened(std::size_t s) const { return opened_outside.empty() ? Opened::None : opened_outside[s]; }
+  std::vector<Opened> opened_outside;   // per step, or empty
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
   std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
   /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one

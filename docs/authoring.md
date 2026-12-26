@@ -1067,7 +1067,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 |---|---|
 | **Text and numbers** | |
 | put changing numbers in a line of words that stands still | `P.Readout("angle ", P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 180)), "°")` |
-| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts |
+| show one changing number | `P.DecimalNumber(v.value, value_range=(0, 100), edge_to_fix=P.RIGHT)`; placed in an area or given to a `Flex`, it keeps the room of its widest value, and its digits stand still as it counts. With motion blur each frame shows one number, the one its still shows, in a layer with time of its own too, while what moves the number blurs |
 | set text on a background | `P.Text(...).add_background_rectangle()`; for a number `include_background_rectangle=True` |
 | make a table or a matrix | `P.Table(rows, col_labels=[...])`, `.get_rows()`, `.get_cell((2, 1))`, drawn on by `scene.play(table.create())`; `P.Matrix(rows)`, `.get_entries()`, `.get_columns()`; for a list to reveal by rows, `P.Grid(*cells, columns=2)` |
 | set a typeface, a file of your own too | `P.set_theme(font="fonts/Outfit", number_font="fonts/Mono.ttf")` for the scene, `P.Text("…", font="fonts/Recoleta.otf", weight=600)` for one text; a folder holds a family's weights |

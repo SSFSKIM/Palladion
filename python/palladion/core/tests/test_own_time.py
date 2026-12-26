@@ -12,7 +12,10 @@ import pytest
 
 from palladion.core import Path, Scene
 from palladion.core import nodes as N
+from palladion.core import scene as core_scene
 from palladion.expr import floor, param, time
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 
 ROOT = File(__file__).resolve().parents[4]
 PLD_IR = File(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
@@ -168,3 +171,63 @@ def test_a_time_that_is_no_number_is_refused(scene, film) -> None:
     n.own_time = lambda t: 1 / (t - t)
     refusal = film(scene)
     assert "OWN_TIME_INVALID" in refusal and "walker" in refusal
+
+
+# -- trackers worked out at the opening of a frame, written in one group that says so for them ------------------------------
+def counting(scene: Scene, key: str) -> list[N.Node]:
+    """A square that stands at how far a clock is, in frames, and the tracker that it reads, which is worked out at a frame's opening."""
+    clock, shown, n = N.Tracker(), N.Tracker(), square(key)
+    clock.tween("value", start=(0, 0), to=(40, 0), during=scene.timeline.children[0])
+    shown.value = (clock.read("value"), 0.)
+    shown.at_opening = True
+    n.translation = (shown.read("value"), 0, 0)
+    return [clock, shown, n]
+
+
+@built
+def test_only_trackers_go_by_the_opening_of_a_frame(film, scene) -> None:
+    clock, shown, n = counting(scene, "dot")
+    around = N.Group(clock, shown, n, key="number")
+    around.at_opening = True
+    scene.add(around)
+    refusal = film(scene)
+    assert "PACKAGE_INVALID" in refusal and "number" in refusal and "dot" in refusal and "at_opening" in refusal
+
+
+def written(scene: Scene) -> list:
+    """Of the nodes of its wire: the type name, its parent's place, and whether it opens a time."""
+    comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
+    nodes = [comp.Nodes(i) for i in range(comp.NodesLength())]
+    return [(n.TypeName().decode(), n.Parent(), n.ShownFrame() is not None or n.OwnTime() is not None or n.AtOpening()) for n in nodes]
+
+
+def test_trackers_of_a_frames_opening_are_written_in_one_group(scene) -> None:
+    layer, late = N.Group(*counting(scene, "c"), N.Group(*counting(scene, "d"))), N.Group(*counting(scene, "e"))
+    layer.shown_frame, late.own_time = (lambda k: 2 * floor(k / 2)), (lambda t: t - .2)
+    row = N.Flex(*counting(scene, "f"))
+    row.own_time = lambda t: t / 2
+    scene.add(*counting(scene, "a"), N.Group(*counting(scene, "b")), layer, late, row)
+    before = [n for top in scene.root.children for n in (top, *top.children)]
+    nodes = written(scene)
+    assert [n for top in scene.root.children for n in (top, *top.children)] == before  # the scene has no group more
+    groups = {i: parent for i, (name, parent, _) in enumerate(nodes) if name == "Numbers"}
+    held = [parent for name, parent, _ in nodes if name == "Tracker" and parent in groups]
+    # One in the scene's time for two of them, one on twos for two, one that is late; what is laid out in a row is left there.
+    assert [held.count(i) for i in groups] == [2, 2, 1] and groups[held[0]] == 0
+    assert [nodes[i][2] for i in groups.values()] == [False, True, True]
+    assert sum(own for *_, own in nodes) == 3 + len(groups) + 1
+    assert all(parent < i for i, (_, parent, _) in enumerate(nodes))
+
+
+@built
+def test_together_they_show_what_each_shows(scene, film, monkeypatch) -> None:
+    layer, late = N.Group(*counting(scene, "c")), N.Group(*counting(scene, "e"))
+    layer.shown_frame, late.own_time = (lambda k: 2 * floor(k / 2)), (lambda t: t - .2)
+    scene.add(*counting(scene, "a"), N.Group(*counting(scene, "b")), layer, late)
+    want = [{"a": 4 * k, "b": 4 * k, "c": 4 * (k // 2 * 2), "e": 4 * max(k - 2, 0)} for k in range(6)]
+    draws = film(scene)
+    assert [draws(k) for k in range(6)] == want
+    assert "Numbers" in {name for name, *_ in written(scene)}
+    monkeypatch.setattr(core_scene._Emitter, "gathers", False)
+    draws = film(scene)
+    assert [draws(k) for k in range(6)] == want

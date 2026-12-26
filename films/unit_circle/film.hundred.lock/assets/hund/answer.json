@@ -1,0 +1,60 @@
+{
+  "approval": {"at": "2026-12-23T19:16:54Z", "blob": "sha256:c34bc0e72b92eba183dd2e131dc36a4b27d8554214167f2c8c9fdea32a86dd35", "by": "policy:speech-auto"},
+  "blob": "sha256:c34bc0e72b92eba183dd2e131dc36a4b27d8554214167f2c8c9fdea32a86dd35",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6127606800, "sample_rate": 24000, "samples": 208422},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-fa62772edb6abfc2718614cd3e3cbd3c",
+    "cost": {"amount": "56", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:16:54Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:76aa0db3c65b11a7decdec9b11a92392e8d8b681bf686a3ccb79deed9bff654b",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "ZGheqFivzdHglnhqCEOa", "request-id": "7ygYSroXhxAJPtjrHtg3"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "And the height of this point is minus zero point five zero six. The calculator never had a triangle in mind. It knew where one hundred lands.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:76aa0db3c65b11a7decdec9b11a92392e8d8b681bf686a3ccb79deed9bff654b",
+  "size": 416888,
+  "speech": {
+    "alignment_blob": "sha256:42cb29e4d1219a1d60a462ffecaaa43277e1b0401309f0860d8ea89fc7147f8f",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 106545600, "w": "And"},
+      {"c0": 4, "c1": 7, "t0": 139003200, "t1": 188395200, "w": "the"},
+      {"c0": 8, "c1": 14, "t0": 229320000, "t1": 385257600, "w": "height"},
+      {"c0": 15, "c1": 17, "t0": 409248000, "t1": 450878400, "w": "of"},
+      {"c0": 18, "c1": 22, "t0": 474868800, "t1": 573652800, "w": "this"},
+      {"c0": 23, "c1": 28, "t0": 622339200, "t1": 794505600, "w": "point"},
+      {"c0": 29, "c1": 31, "t0": 835430400, "t1": 901051200, "w": "is"},
+      {"c0": 32, "c1": 37, "t0": 950443200, "t1": 1163534400, "w": "minus"},
+      {"c0": 38, "c1": 42, "t0": 1204459200, "t1": 1384387200, "w": "zero"},
+      {"c0": 43, "c1": 48, "t0": 1433779200, "t1": 1565020800, "w": "point"},
+      {"c0": 49, "c1": 53, "t0": 1605945600, "t1": 1794340800, "w": "five"},
+      {"c0": 54, "c1": 58, "t0": 1826798400, "t1": 2023660800, "w": "zero"},
+      {"c0": 59, "c1": 63, "t0": 2089281600, "t1": 2375755200, "w": "six."},
+      {"c0": 64, "c1": 67, "t0": 2777241600, "t1": 2859091200, "w": "The"},
+      {"c0": 68, "c1": 78, "t0": 2891548800, "t1": 3317731200, "w": "calculator"},
+      {"c0": 79, "c1": 84, "t0": 3367123200, "t1": 3506126400, "w": "never"},
+      {"c0": 85, "c1": 88, "t0": 3539289600, "t1": 3628900800, "w": "had"},
+      {"c0": 89, "c1": 90, "t0": 3653596800, "t1": 3678292800, "w": "a"},
+      {"c0": 91, "c1": 99, "t0": 3710750400, "t1": 4038854400, "w": "triangle"},
+      {"c0": 100, "c1": 102, "t0": 4063550400, "t1": 4112236800, "w": "in"},
+      {"c0": 103, "c1": 108, "t0": 4161628800, "t1": 4448102400, "w": "mind."},
+      {"c0": 109, "c1": 111, "t0": 4743043200, "t1": 4849588800, "w": "It"},
+      {"c0": 112, "c1": 116, "t0": 4890513600, "t1": 5037984000, "w": "knew"},
+      {"c0": 117, "c1": 122, "t0": 5071147200, "t1": 5201683200, "w": "where"},
+      {"c0": 123, "c1": 126, "t0": 5234846400, "t1": 5341392000, "w": "one"},
+      {"c0": 127, "c1": 134, "t0": 5366088000, "t1": 5554483200, "w": "hundred"},
+      {"c0": 135, "c1": 141, "t0": 5595408000, "t1": 5890348800, "w": "lands."}
+    ]
+  },
+  "tier": "final"
+}

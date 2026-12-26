@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <mutex>
 #include <utility>
 
 #include "mixed.h"
@@ -16,8 +17,9 @@ using namespace std::chrono_literals;
 namespace {
 
 // Frames that one thread describes at a time, one after another: the first costs the most, since the others are described
-// by what changed. Under a chunk's length over the threads, so that the first chunk is soon there.
-constexpr std::int64_t kBlock = 24;
+// by what changed. Under a chunk's length over the threads, so that the first chunk is soon there. In a short film, and
+// towards the end of any, fewer, so that every thread has some; but no fewer than kFewest, nor than one first frame costs.
+constexpr std::int64_t kBlock = 24, kFewest = 4;
 // Pictures still to be drawn of the chunks that the draw has, for it not to wait for the next: some windows of the engine's.
 constexpr std::size_t kEnough = 128;
 
@@ -52,29 +54,88 @@ class PlanAhead::Describing {
   const eval::Shutter proves;  // of frames that need not all be under the shutter, what the frame's start alone would
 };
 
+// A block that a thread is at: it takes the frames one by one, and another thread may be given the later half of what is left.
+// Every frame is one thread's.
+class PlanAhead::Running {
+ public:
+  Running(const Block& b, Cost& cost) : block(b), cost_(cost), end_(b.first + b.count), at_(b.first), since_(Clock::now()) {}
+  const Block block;
+
+  // The next frame, or none.
+  std::optional<std::int64_t> take() {
+    std::lock_guard l(m_);
+    if (at_ == end_) return std::nullopt;
+    return at_++;
+  }
+  // Nanoseconds that another thread would take from this one, over what its first frame costs it: none where that isn't known.
+  double worth() const {
+    std::lock_guard l(m_);
+    const double pace = std::max(cost_.next(), nexts_ ? double(next_ns_) / double(nexts_) : 0);
+    return cost_.first() > 0 ? double(half()) * pace - cost_.first() : 0;
+  }
+  Block split() {
+    std::lock_guard l(m_);
+    Block out = block;
+    out.count = half(), out.first = end_ -= out.count;
+    out.goes_on = block.goes_on || out.first > block.first;  // all of it, where its thread hasn't begun
+    out.order += std::uint64_t(out.first - block.first);
+    return out;
+  }
+  // The frame it took is known. `described`: not by the frame before alone.
+  void told(bool described) {
+    std::lock_guard l(m_);
+    const auto now = Clock::now();
+    const std::int64_t took = std::chrono::nanoseconds(now - std::exchange(since_, now)).count();
+    if (went_) {
+      cost_.next_ns += took, ++cost_.nexts;
+      next_ns_ += took, ++nexts_;
+    } else if (described) {
+      cost_.first_ns += took, ++cost_.firsts;
+      went_ = true;
+    }
+  }
+  void waited() { since_ = Clock::now(); }  // for others, which is no frame's cost
+
+ private:
+  // Its thread is in the middle of a frame, so of an odd number the other has one more.
+  std::int64_t half() const { return (end_ - at_ + 1) / 2; }
+  Cost& cost_;
+  mutable std::mutex m_;
+  std::int64_t end_, at_;
+  std::int64_t next_ns_ = 0, nexts_ = 0;  // of its frames after the first it described
+  bool went_ = false;                     // that one is done
+  Clock::time_point since_;               // its thread's
+};
+
 PlanAhead::PlanAhead(With with)
     : with_(std::move(with)), processors_(render::loop::usableCpus()), few_(std::max<std::size_t>(1, processors_ / 4)),
-      most_held_(memory_share()), plans_(with_.packages.size()) {
+      most_held_(memory_share()), plans_(with_.packages.size()), costs_(std::make_unique<Cost[]>(with_.packages.size())) {
   for (const Part& p : with_.parts) {
     Progress at;
     at.of = p;
     const auto part = std::uint32_t(parts_.size());
-    const auto shows = [&](std::uint32_t package, std::int64_t frame) {
+    // These frames, and those they may be made from.
+    const auto shows = [&](std::uint32_t package, std::int64_t from, std::int64_t count) {
+      const std::int64_t reach = with_.blur.beside ? graph::kRecordOffsets.back() : 0;
+      const std::int64_t first = std::max<std::int64_t>(0, from - reach);
+      const std::int64_t end = std::min(with_.packages[package].facts.frames, from + count + reach);
       if (!stretches_.empty())
-        if (Stretch& s = stretches_.back(); s.part == part && s.package == package && frame == s.first + s.count) return void(++s.count);
-      stretches_.push_back({part, package, frame, 1});
+        if (Stretch& s = stretches_.back(); s.part == part && s.package == package && first >= s.first && first <= s.first + s.count)
+          return void(s.count = std::max(s.count, end - s.first));
+      stretches_.push_back({part, package, first, end - first});
     };
     if (p.mixed.empty()) {
       for (const std::int64_t b : with_.packages[p.package].facts.beats) at.beats.push_back(b - p.first);
-      stretches_.push_back({part, p.package, p.first, p.count});
+      shows(p.package, p.first, p.count);
     } else {
       at.mixed.resize(p.mixed.size());
-      for (const W::MixedFrame& m : p.mixed) shows(m.package(), m.frame());
+      for (const W::MixedFrame& m : p.mixed) shows(m.package(), m.frame(), 1);
       for (const W::MixedFrame& m : p.mixed)
-        if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame());
+        if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame(), 1);
     }
     parts_.push_back(std::move(at));
   }
+  for (const Stretch& s : stretches_) to_describe_ += s.count;
   for (std::size_t t = 0; t < processors_; ++t) threads_.emplace_back([this, t] { work(t); });
 }
 
@@ -111,21 +172,36 @@ void PlanAhead::fail(Failure f) {
 }
 
 std::optional<PlanAhead::Block> PlanAhead::next(std::size_t thread) {
-  if (stretch_ == stretches_.size() || failure_) return std::nullopt;  // those before the failure are under way
+  if (failure_) return std::nullopt;  // those before it are under way
+  const std::size_t to_draw = to_draw_ + ready_pictures_, threads = to_draw < kEnough ? processors_ : few_;
+  if (thread >= threads) return std::nullopt;
+  if (stretch_ == stretches_.size()) return share();
   Stretch& s = stretches_[stretch_];
   if (!plans_[s.package]) return std::nullopt;
-  const std::size_t to_draw = to_draw_ + ready_pictures_;
-  if (thread >= (to_draw < kEnough ? processors_ : few_)) return std::nullopt;
   std::erase_if(blocks_, [](const auto& b) { return b.use_count() == 1 && !b->counts().held; });
   const bool full = held() >= most_held_;
   if (full && to_draw) return std::nullopt;  // the draw makes room
+  const Cost& cost = costs_[s.package];
+  const std::int64_t fewest = cost.next() > 0 ? std::clamp(std::int64_t(cost.first() / cost.next()), kFewest, kBlock) : kFewest;
+  const std::int64_t each = std::clamp((to_describe_ + std::int64_t(threads) - 1) / std::int64_t(threads), fewest, kBlock);
   Block b;
-  static_cast<Stretch&>(b) = {s.part, s.package, s.first + at_, std::min(kBlock, s.count - at_)};
-  b.order = order_, b.keep = !full;
-  order_ += std::uint64_t(b.count);
+  static_cast<Stretch&>(b) = {s.part, s.package, s.first + at_, std::min(each, s.count - at_)};
+  b.order = order_, b.keep = !full, b.goes_on = at_ > 0;
+  order_ += std::uint64_t(b.count), to_describe_ -= b.count;
   last_part_ = std::max<std::size_t>(last_part_, s.part);
   if ((at_ += b.count) == s.count) ++stretch_, at_ = 0;
   return b;
+}
+
+// Where another thread takes the most.
+std::optional<PlanAhead::Block> PlanAhead::share() {
+  Running* of = nullptr;
+  double most = 0;
+  for (Running* r : running_)
+    if (const double worth = r->worth(); worth > most) of = r, most = worth;
+  if (!of) return std::nullopt;
+  Block b = of->split();
+  return b.count ? std::optional(b) : std::nullopt;  // its thread may have come to the end meanwhile
 }
 
 void PlanAhead::advance() {
@@ -219,20 +295,29 @@ void PlanAhead::open(std::uint32_t package) {
   plans_[package] = std::move(plan);
 }
 
-bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failure& f) {
+bool PlanAhead::describe(Running& running, std::unique_ptr<Describing>& at, Failure& f) {
+  const Block& b = running.block;
   PlannedFrames* plan = nullptr;
   {
     std::lock_guard l(m_);
     plan = plans_[b.package].get();
   }
   f.part = b.part, f.package = b.package;
-  std::optional<ir::Hash> last;  // of the frame before, if this block has it
-  for (std::int64_t frame = b.first; frame < b.first + b.count && !stop_; ++frame) {
-    if (plan->known(std::size_t(frame))) {
-      last = plan->keys()[std::size_t(frame)];
+  // Of a frame that is only read, no description is kept. (A passage may keep some, three to each side: they go with the plan.)
+  const auto& shown = with_.parts[b.part];
+  const auto drawn = [&](std::int64_t frame) { return !shown.mixed.empty() || (frame >= shown.first && frame < shown.first + shown.count); };
+  std::optional<Shown> last;  // of the frame before, if this block has it
+  if (b.goes_on && plan->told(std::size_t(b.first - 1))) last = plan->shown(std::size_t(b.first - 1));
+  while (const std::optional<std::int64_t> taken = stop_ ? std::nullopt : running.take()) {
+    const std::int64_t frame = *taken;
+    if (plan->told(std::size_t(frame))) {
+      last = plan->shown(std::size_t(frame));
       continue;
     }
-    while (with_.give_way && with_.give_way() && !stop_) std::this_thread::sleep_for(1ms);
+    if (with_.give_way && with_.give_way()) {
+      while (!stop_ && with_.give_way()) std::this_thread::sleep_for(1ms);
+      running.waited();
+    }
     if (!at || at->package != b.package) {
       at.reset();
       at = std::make_unique<Describing>(b.package, opened_scene(with_.packages[b.package].file), with_.blur);
@@ -241,6 +326,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
     }
     if (last && at->scene->holds_between(frame - 1, frame, at->proves)) {
       plan->tell_as_before(std::size_t(frame), *last);
+      running.told(false);
       continue;
     }
     const auto description = at->worker.describe(frame, with_.blur, f.said);
@@ -248,15 +334,16 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
-    const ir::Hash key = shown_by(*at->scene, *description).key;
-    if (b.keep && key != last) {
+    const Shown now = shown_by(*at->scene, *description, with_.blur);
+    if (b.keep && !(last && last->key == now.key) && drawn(frame)) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);
       if (kept_.try_emplace({b.package, frame}, Kept{description, bytes}).second) kept_bytes_ += bytes;
     }
     // Last: from here on the frame may be settled, and its description asked for.
-    plan->tell(std::size_t(frame), key, description->loose);
-    last = key;
+    plan->tell(std::size_t(frame), now, description->loose);
+    running.told(true);
+    last = now;
   }
   return true;
 }
@@ -303,7 +390,10 @@ void PlanAhead::work(std::size_t thread) {
       settle(c, there);
       moved_.notify_all();
     } else if (const std::optional<Block> b = next(thread)) {
-      unlocked(b->order, [&](Failure& f) { return describe(*b, at, f); });
+      Running running(*b, costs_[b->package]);
+      running_.push_back(&running);
+      unlocked(b->order, [&](Failure& f) { return describe(running, at, f); });
+      std::erase(running_, &running);
     } else {
       // Some of what it waits for is told by nobody: memory the draw let go of, and frames that another request describes.
       moved_.wait_for(l, 10ms);
