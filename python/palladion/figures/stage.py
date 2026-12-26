@@ -1119,6 +1119,7 @@ class Figure(Hands, Posable, SpaceHandle):
         F, c, says = self.plain, self._controls, plain[t]
         of = lambda kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: E731
         told, on = {d for d, v in of("drawing").items() if v}, next((g for g, v in of("on").items() if v), None)
+        told -= {"relaxed"} if len(told) > 1 else set()  # what half a word leaves over
         if of("curl") or says.get((hand, ("with", "wrist"))) or again and not told and not of("with"):  # it goes on having it as it did
             return None
         thing = takes.of if takes is not None else on.at.of if on is not None and isinstance(on.at, Follows) else None
