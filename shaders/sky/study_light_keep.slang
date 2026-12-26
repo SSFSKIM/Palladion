@@ -212,7 +212,7 @@ void csFast(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     float3 at = 0.0;
     if (count == 1u) at = surfacePoint(&f->camera, p, s);
-    if (mixed == 0u && count == 1u && (lane == 0u || lane == 7u || lane == 56u || lane == 63u)) {
+    if (mixed == 0u && count == 1u && f->level[7].z == 0.0 && (lane == 0u || lane == 7u || lane == 56u || lane == 63u)) {
         const Arrives a = readKey(f, first, g.planeA, g.sharesA, g.roundA, whose, at, s.flat), b = readKey(f, second, g.planeB, g.sharesB, g.roundB, whose, at, s.flat);
         if (a.weight < .98 || b.weight < .98) InterlockedOr(mixed, 1u);
     }
@@ -454,4 +454,93 @@ void csStore(uint3 id : SV_DispatchThreadID) {
     c.plane.Store(p, uint2(w[0], w[1]));
     c.shares.Store(p, uint4(w[2], w[3], w[4], 0u));
     c.round.Store(p, uint4(w[6], w[7], w[8], w[9]));
+}
+
+// Three marks at one place in sixteen that a level's two keys agree on, against the truth of the frame, by part, and apart for things at
+// rest and things that go: its light is another now (the frame's own light by many rays), the closing's, and that something which moves
+// stands in the way to the light at one of the frames between the two keys (csProve). Counted alone; the picture is the frame's own.
+struct ProveLamp { float4 at; uint kind, moves, pad0, pad1; };  // kind 1: a panel, its middle and the radius about it; 0: a sun, where it is and its tangent
+struct ProveBox { float4 row[3]; float4 half; };
+struct Prove {
+    SurfaceCamera camera;
+    uint width, height, draws, chunksAt;
+    uint movesAt, boxesAt, boxes, casting;   // in words from here: whether a draw moves between the keys, a word each
+    ProveLamp lamp[9];
+};
+struct ProvePush {
+    Prove* f;
+    uint* words;      // 2 x 10 x 8
+    uint* rest;       // of the light kept: the maps lie behind its records
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<float4>> kept;
+    DescriptorHandle<Texture2D<uint4>> shares;
+    DescriptorHandle<Texture2D<uint4>> round;
+    DescriptorHandle<Texture2D<uint>> own0;
+    DescriptorHandle<Texture2D<uint>> own1;
+    DescriptorHandle<Texture2D<uint>> own2;
+    DescriptorHandle<Texture2D<float4>> part;
+    uint room, nodes, hasRound;
+    float by;
+};
+[[vk::push_constant]] ConstantBuffer<ProvePush> v;
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void csProve(uint3 id : SV_DispatchThreadID) {
+    Prove* f = v.f;
+    const int2 p = int2(id.xy) * 4 + int2(1, 2);
+    if (any(p >= int2(f->width, f->height)) || v.kept.Load(int3(p, 0)).a == 0.0) return;
+    const uint2 kk = v.k.Load(int3(p, 0));
+    if (kk.y >> 28 != 1u) return;
+    const Surface s = unpackSurface(kk, v.s.Load(int3(p, 0)), kFirstSurface);
+    if (!s.lit) return;
+    const float3 at = surfacePoint(&f->camera, p, s);
+    const uint draw = min(drawIn((uint*)f + f->chunksAt, s.triangle), f->draws);
+    const bool goes = draw >= f->draws || ((uint*)f)[f->movesAt + draw] != 0u;
+    const uint4 shares = v.shares.Load(int3(p, 0)), round = v.round.Load(int3(p, 0));
+    uint truth = 0u;
+    for (uint k = 0; k < f->casting; ++k) {
+        const uint own = k < 3u ? v.own0.Load(int3(p, 0)) : k < 6u ? v.own1.Load(int3(p, 0)) : v.own2.Load(int3(p, 0));
+        if (abs(float(own >> 10u * (k % 3u) & 1023u) - float(shares[k / 3u] >> 10u * (k % 3u) & 1023u)) > 1023.0 * v.by) truth |= 1u << k;
+    }
+    if (v.hasRound != 0u) {
+        const float4 a = abs(v.part.Load(int3(p, 0)) - float4(floats(round.x), floats(round.y)));
+        if (max(max(a.x, a.y), max(a.z, a.w)) > v.by) truth |= 1u << 9;
+    }
+    const uint2 tile = uint2(p) / 8u;
+    const uint closed = v.rest[8u * v.room + tile.y * ((f->width + 7u) / 8u) + tile.x];
+    uint passed = 0u;
+    for (uint k = 0; k < f->casting; ++k) if (f->lamp[k].moves != 0u) passed |= 1u << k;
+    ProveBox* boxes = (ProveBox*)((uint*)f + f->boxesAt);
+    for (uint b = 0; b < f->boxes; ++b) {
+        const ProveBox box = boxes[b];
+        const float4 one = float4(at, 1.0);
+        const float3 q = float3(dot(box.row[0], one), dot(box.row[1], one), dot(box.row[2], one));  // the place in the box's own axes
+        const float size = length(box.half.xyz), far = length(q);
+        for (uint k = 0; k < f->casting; ++k) {
+            if ((passed >> k & 1u) != 0u) continue;
+            const ProveLamp lamp = f->lamp[k];
+            const float3 way = lamp.kind != 0u ? lamp.at.xyz - at : lamp.at.xyz;
+            const float3 d = float3(dot(box.row[0].xyz, way), dot(box.row[1].xyz, way), dot(box.row[2].xyz, way));
+            const float most = lamp.kind != 0u ? 1.0 : 1e9, long = dot(d, d);
+            const float t = clamp((-dot(q, d) / sqrt(long) + size) / sqrt(long), 0.0, most);  // the box ends there at the latest
+            const float3 h = box.half.xyz + lamp.at.w * t;
+            const float3 slope = 1.0 / select(abs(d) < 1e-12, 1e-12, d), a = (-h - q) * slope, c = (h - q) * slope;
+            const float3 low = min(a, c), high = max(a, c);
+            if (max(max(low.x, low.y), max(low.z, 0.0)) <= min(min(high.x, high.y), min(high.z, most))) passed |= 1u << k;
+        }
+        if (v.hasRound != 0u && (passed >> 9 & 1u) == 0u) {
+            // How much of the half sphere it hides, by cosine: its outline over the square of how far it is.
+            const float3 n = float3(dot(box.row[0].xyz, s.flat), dot(box.row[1].xyz, s.flat), dot(box.row[2].xyz, s.flat));
+            const float3 to = -q / max(far, 1e-6), h = box.half.xyz;
+            const float outline = 4.0 * (abs(to.x) * h.y * h.z + abs(to.y) * h.x * h.z + abs(to.z) * h.x * h.y);
+            const float top = dot(n, -q) + dot(abs(n), h);  // how high above the surface it reaches
+            if (top > 0.0 && (far < 1.5 * size || outline * max(saturate(dot(n, to)), top / max(far, 1e-6) * .5) > .012 * 3.14159 * far * far)) passed |= 1u << 9;
+        }
+    }
+    for (uint k = 0; k < 10u; ++k) {
+        if (k < 9u ? k >= f->casting : v.hasRound == 0u) continue;
+        const uint which = (truth >> k & 1u) | (closed >> k & 1u) << 1 | (passed >> k & 1u) << 2;
+        InterlockedAdd(v.words[(goes ? 80u : 0u) + 8u * k + which], 1u);
+    }
 }
