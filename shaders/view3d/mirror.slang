@@ -28,6 +28,7 @@
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
 #define VIEW_AROUND
+import palladion.gpu.push;
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -127,6 +128,7 @@ struct Mirror {
     Ray* more;           // of the list, `own` each; and in a view then an Apart for each surface in it, and twice what those have heard, a Kept each
     uint64_t table;      // MirrorTable
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
+    [MayBeNullIn("csJoin")]  // of a record: `records` is 0
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
     uint pass;           // csOver's, and csEven's
