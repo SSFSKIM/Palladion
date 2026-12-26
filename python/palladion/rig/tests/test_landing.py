@@ -72,13 +72,9 @@ SCARF = dict(bones=[(0.0, -.36)] * 6, how=P.Spring(1.45, .3, air=1.2, inertia=1.
 HEAD, CHEST = (lambda t: (.02, 3.44, .02, 3.66, 0.0, .56, .56, 0)), (lambda t: (0.0, 2.15, 0.0, 1.55, 0.0, .61, .61, 0))
 
 
-HOOK = {2: 20, 3: 60, 4: 60, 5: 40}
-
-
-def throw(up=140, until=.75):
-    """The scarf thrown up before the face with its end over the crown, and let go."""
-    much = lambda t: ease(t, .15, .2) - ease(t, until, .1)  # noqa: E731
-    return dict(posed=lambda t: up * D * much(t), turns=lambda t: {i: v * D * much(t) for i, v in HOOK.items()})
+def throw(up=185, until=.8):
+    """The scarf thrown up before the face and over the crown, and let go."""
+    return dict(posed=lambda t: up * D * (ease(t, .15, .2) - ease(t, until, .1)))
 
 
 def through(joints: np.ndarray, thing, thick=0.0) -> float:
@@ -227,7 +223,7 @@ def woman(paint="drawn", lands=True, **how):
     return r.lands("scarf", **how) if lands else r
 
 
-THROW = {0: {}, (.15, .35): {"s0": 185 * D, **{f"s{i}": v * D for i, v in HOOK.items()}}, (.8, .9): {f"s{i}": 0 for i in range(7)}}
+THROW = {0: {}, (.15, .35): {"s0": 185 * D}, (.8, .9): {"s0": 0}}
 SEEN = [f"s{i}" for i in range(7)] + ["head"]
 
 
@@ -276,7 +272,7 @@ def test_it_lies_on_what_is_named(tmp_path, pld_ir):  # noqa: F811
     rope.lands("rope", on=table, ground=0.0)
     s = P.Scene(fps=24)
     s.add(table, rope)
-    s.play(P.Act(rope, {0: {}, (.1, .5): {"r0": {"shift": (0, -.9)}}}))
+    s.play(P.Act(rope, {0: {}, (.1, 1.2): {"r0": {"shift": (0, -.9)}}}))
     s.wait(4)
     seen = watched(s, *(rope[f"r{i}"] for i in range(8)))
     a = np.array([[place(g, k)[:2] for k in seen] for g in values(s, tmp_path, pld_ir)])[-1]

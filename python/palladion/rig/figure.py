@@ -581,6 +581,8 @@ class Rig(Sees):
                 nodes = [t.node for t in self._swings[j]]
                 turn, writes = bone(nodes, i, s.bone(j), (up.x, up.y), up.turn, how, stage, lies, put=write)
                 if j in landing:
+                    if landing.get(p := s.parent[j]) == landing[j]:  # a pose of the joint before it turns this bone on that one
+                        lies = lies + s.side[p] * moves.turn.get(p, 0.0)
                     hung.setdefault(landing[j], []).append((s.bone(j), up, lies, nodes))
                     return turn
                 stepped = Stepped(writes)

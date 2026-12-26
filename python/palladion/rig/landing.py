@@ -59,8 +59,6 @@ EVENS = .08
 SOON, LATE = .06, .5
 #: A pose that turns a bone so far from how it hangs (radians) has it and what hangs on it: they go as posed, and none of that is limp. A throw is a pose, and what is posed to lie there does.
 ASKS = 1.0
-#: A first bone so much shorter than the others are is what ties it to the joint it hangs from, and never limp: a pose of the next turns that from there.
-LINK = .5
 #: From so much of that on it is led: it goes on before a limb that it comes to and lies on it only when let go. The floor always holds it.
 LED = .5
 #: One that is turned back faster than this (radians a second) has let go of it.
@@ -170,7 +168,6 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
     figure into the scene, and how far that turns. `rub`: how much of what presses holds; `limp`: how far what lies falls by its own weight."""
     n, many, rope = len(bones), max(1, round(RATE * dt)), how.weight >= 1  # what hangs by its whole weight falls and swings as a rope does, touched or not
     h, sizes, bits = dt / many, [math.hypot(*b) for b in bones], len(ons) + 1
-    link = n > 1 and sizes[0] < LINK * sum(sizes) / n
     a_, b_, c_, d_ = linear
     det = a_ * d_ - b_ * c_
     outwards = lambda x, y: (a_ * x + c_ * y, b_ * x + d_ * y)  # noqa: E731
@@ -178,7 +175,8 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
     w, size = 2 * math.pi * how.frequency, sum(sizes) / n * m.sqrt(abs(det))
     falls = w * w * size * n / SWINGS * h * h
     air = 2 * how.damping_ratio * w * how.air * h
-    slows, soon, late, evens = math.exp(-2 * how.damping_ratio * w * h), *(1 - math.exp(-h / v) for v in (SOON, LATE, EVENS))
+    slows, calms = math.exp(-2 * how.damping_ratio * w * h), 1 - math.exp(-2 * max(1 - how.damping_ratio, 0.0) * w * h)
+    soon, late, evens = (1 - math.exp(-h / v) for v in (SOON, LATE, EVENS))
 
     def way(i: int, turn) -> tuple:
         """A bone in the scene, and which way its end goes as it turns."""
@@ -191,14 +189,14 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
         between = lambda p, s=(k + 1) / many: p[0] + s * (p[1] - p[0])  # noqa: E731
         root = tuple(map(between, hangs.root))
         # What a pose has: the bone that it turns and what hangs on that; where it throws, all of it.
-        asked, thrown, has = [], 0.0, 0.0
+        asked, posed, thrown, has = [], [], 0.0, 0.0
         for turn in (hangs.posed, *hangs.lies):
             much, lets_go = abs(between(turn)), abs(turn[0]) - abs(turn[1]) > LETS * dt
             has, thrown = m.maximum(has, m.where(lets_go, 0.0, m.minimum(much / ASKS, 1.0))), m.maximum(thrown, m.where(much > THROWN, m.where(lets_go, .5, 1.0), 0.0))
             asked.append(has)
-        for i, has in enumerate(asked[1:]):
+        for has in asked[1:]:
             has = m.where(thrown > .5, 1.0, has)
-            lies.append(0.0 if link and not i else limp * (1.0 if rope else st[-1]) * (1 - has)), at_large.append(has < LED)
+            lies.append(limp * (1.0 if rope else st[-1]) * (1 - has)), at_large.append(has < LED), posed.append(has)
         # How it falls: every place goes on as it went and down, a jolt of what it hangs from leaves it behind and the air holds it back, as far as the bones let it.
         speeds = [s[1] for s in swung]
         beside_it = [sum(near) / len(near) for i in range(n) if (near := speeds[max(i - 1, 0):i] + speeds[i + 1:i + 2] or speeds[:1])]
@@ -227,6 +225,8 @@ def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt,
         for i, b in enumerate(bones):
             t, speed, to, *more = swung[i]
             it = swing(i, b, how, h, places[-1], carrier, between(hangs.lies[i]), Swung(t, speed, to, tuple(more[:2]), tuple(more[2:])), inwards, tilt, elapsed - dt + (k + 1) * h, m)
+            goes_by = (it.to - to) / h  # what a pose has comes to where that has it and doesn't swing past
+            it = it._replace(speed=it.speed - posed[i] * calms * (it.speed - goes_by))
             off = it.turn - falling[i]
             round_ = math.tau * m.floor(off / math.tau + .5)
             now = falling[i] + (1 - lies[i]) * (off - round_)
