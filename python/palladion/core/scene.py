@@ -40,6 +40,7 @@ from . import footage
 from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
+from .pictures import together
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -1854,6 +1855,7 @@ class _Emitter:
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
         # A video's file last, when every blob is known: it is written by its place among them.
         self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
+        together([n.unread for n, _ in order if isinstance(n, N.ImagePaint) and n.unread is not None])
         node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
         node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 

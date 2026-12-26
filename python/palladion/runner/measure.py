@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import hashlib
 import marshal
+import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 from palladion import files
-from palladion.client import DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
+from palladion.client import Client, DaemonError, JobFailed, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
 from palladion.ir.diagnostics import DiagnosticError
@@ -218,6 +220,39 @@ class DaemonMeasure(VectorProvider):
             return self._call(lambda client: getattr(client, name)(*args, **options), name)
         except JobFailed as e:
             raise VectorRefused(e.message) from None
+
+    @property
+    def build_id(self) -> str:
+        with self._lock:
+            return self._connect().build_id
+
+    def _side_by_side(self, ask, of):
+        """Over connections of their own: the daemon does as many such jobs at once as its machine has processors for."""
+        if (several := min(len(of), _AT_ONCE)) < 2:
+            return super()._side_by_side(ask, of)
+        with self._lock:
+            c = self._connect()
+        free, clients = queue.SimpleQueue(), [Client(roots=c.roots, daemon=c.daemon, socket=c.socket, daemon_args=c.daemon_args,
+                                                     report=c.report, no_edit=c.no_edit) for _ in range(several)]
+
+        def one(x):
+            provider = free.get()
+            try:
+                return ask(provider, x)
+            finally:
+                free.put(provider)
+
+        for client in clients:
+            free.put(DaemonMeasure(client.connect))
+        try:
+            with ThreadPoolExecutor(several) as pool:
+                return list(pool.map(one, of))
+        finally:
+            for client in clients:
+                client.close()
+
+
+_AT_ONCE = 8  # palladiond's most (job_queue.cpp processors_here)
 
 
 class _GridIndex(NamedTuple):

@@ -34,6 +34,22 @@ class VectorProvider:
         """`palladion.client.Client.import_svg`; `name` is what a message calls the file."""
         return self._asked("import_svg", f"{name}: ", (file,), {"width": width, "height": height})
 
+    build_id = ""  # of the engine that answers, where it says
+
+    def import_svgs(self, files: Sequence[bytes]) -> list[SvgPicture | Exception]:
+        """`import_svg` of each, side by side where the provider can; what one of them can't be read for in its place."""
+        def one(provider, file):
+            try:
+                return provider._vector("import_svg", (file,), {"width": None, "height": 1})
+            except VectorRefused as e:
+                return e
+
+        return self._side_by_side(one, files)
+
+    def _side_by_side(self, ask, of: Sequence) -> list:
+        """`ask(a provider, x)` for each x of `of`."""
+        return [ask(self, x) for x in of]
+
     def trace_picture(self, file: bytes, labels: bytes | None = None, *, name: str = "the picture", **how) -> bytes:
         """`palladion.client.Client.trace_picture`; `name` is what a message calls the picture."""
         return self._asked("trace_picture", f"{name}: ", (file, labels), how)

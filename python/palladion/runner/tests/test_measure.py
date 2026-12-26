@@ -7,15 +7,18 @@ import inspect
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from palladion import runner
 from palladion.client import Client, DaemonError, Math, ProtocolError, Roots, Text
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.picture import _found, _read
 from palladion.mobject.typeset import (RecordedBoxes, TypesetRequest, current_measure_provider, measure_provider,
                                        using_measure_provider)
 from palladion.runner.measure import DaemonMeasure
 from palladion.tex import MathTex
+from palladion.three_d.tests.gltf_maker import png
 from palladion.timeline import Scene
 
 from .test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
@@ -45,6 +48,23 @@ def test_a_refused_measurement_is_the_builds_diagnostic_at_the_authors_line(clie
         p.ink_box(TypesetRequest("text", "x 中"))
     assert e.value.code == "TYPESET_GLYPH" and e.value.file == __file__
     assert e.value.line == e.traceback[0].lineno + 1  # the line inside the `with`, as a scene's would be
+
+
+@needs_daemon
+def test_pictures_are_read_side_by_side_and_come_back_in_their_order(client, tmp_path):
+    rng = np.random.default_rng(5)
+    given = [rng.integers(0, 256, (3 + k, 20, 4), np.uint8) for k in range(25)]
+    given.insert(7, None)
+    for k, a in enumerate(given):
+        (tmp_path / f"{k}.png").write_bytes(b"\x89PNG" + bytes(60) if a is None else png(a))
+    p = DaemonMeasure(lambda: client)
+    files = [_found(tmp_path / f"{k}.png") for k in range(len(given))]
+    with using_measure_provider(p):
+        with pytest.raises(DiagnosticError, match="PICTURE_UNREADABLE.*7.png"):
+            _read(files)
+        for got, a in zip(_read(files[:7] + files[8:]), given[:7] + given[8:], strict=True):
+            assert np.array_equal(got, a)
+    assert p.ink_box(TypesetRequest("math", "x"))  # its own connection is as it was
 
 
 def test_external_tex_is_refused_before_the_daemon_is_asked():

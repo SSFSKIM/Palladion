@@ -1,17 +1,25 @@
 """`ImageMobject`: a picture file, or an array of pixels, as an object (C2; package.fbs ImagePaint).
 
 A rectangle painted with an image: it is placed, turned, faded, clipped and masked as any shape is, and `Create` or a corner
-radius have no part in it. The pixels are the file's, decoded by the engine's own importer, as an `<image>` of an SVG is."""
+radius have no part in it. The pixels are the file's, decoded by the engine's own importer, as an `<image>` of an SVG is, when
+something asks for them: until then a picture is as large as its file says."""
 
 from __future__ import annotations
 
 import base64
+import functools
+import hashlib
 import os
+import struct
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from palladion import claims
 from palladion.core import ImagePaint, PaintUse
+from palladion.core.pictures import Unread
+from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint.opaque import outline
 
 from .svg import PaintedShape, _file
@@ -19,20 +27,97 @@ from .svg import PaintedShape, _file
 _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp"))
 
 
-def _decoded(given) -> np.ndarray:
-    from .typeset import measure_provider
+@dataclass(frozen=True, eq=False)
+class _File:
+    """A picture's file, or a part of the picture (`_box`), its colours turned over where it is `inverted`."""
 
+    name: str
+    data: bytes
+    kind: str
+    site: tuple
+    crop: tuple | None = None
+    inverted: bool = False
+
+
+def _found(given) -> _File:
     name, data = _file(given)
     kind = next((k for start, k in _KINDS if data.startswith(start)), None)
     if kind is None:
         raise ValueError(f"{name}: a picture is a PNG, a JPEG, a GIF or a WebP file"
                          + ("; for an SVG file there is `P.SVGMobject`" if data.lstrip()[:1] == b"<" else ""))
-    svg = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" '
-           b'href="data:image/' + kind.encode() + b";base64," + base64.b64encode(data) + b'"/></svg>')
-    images = measure_provider().import_svg(svg, name=name, height=1).images
-    if not images:
-        raise ValueError(f"{name} cannot be read as a picture")
-    return np.frombuffer(images[0].pixels, np.uint8).reshape(images[0].height, images[0].width, 4)
+    return _File(name, data, kind, call_site())
+
+
+def _size(file: _File) -> tuple[int, int] | None:
+    """How wide and high a picture's file says it is; None where it doesn't say so where it should."""
+    d = file.data
+    try:
+        if file.kind == "png":
+            wide, high = struct.unpack(">II", d[16:24]) if d[12:16] == b"IHDR" else (0, 0)
+        elif file.kind == "gif":
+            wide, high = struct.unpack("<HH", d[6:10])
+        elif file.kind == "jpeg":
+            at = 2
+            while not (0xC0 <= (mark := d[at + 1]) <= 0xCF and mark not in (0xC4, 0xC8, 0xCC)):  # the frame's own header
+                if d[at] != 0xFF or mark == 0xDA:
+                    return None
+                at += 1 if mark == 0xFF else 2 + struct.unpack(">H", d[at + 2:at + 4])[0]
+            high, wide = struct.unpack(">HH", d[at + 5:at + 9])
+        elif len(d) < 30:
+            return None
+        elif d[12:16] == b"VP8X":
+            wide, high = (1 + int.from_bytes(d[k:k + 3], "little") for k in (24, 27))
+        elif d[12:16] == b"VP8L":
+            bits = int.from_bytes(d[21:25], "little")
+            wide, high = 1 + (bits & 0x3FFF), 1 + (bits >> 14 & 0x3FFF)
+        else:
+            wide, high = (v & 0x3FFF for v in struct.unpack("<HH", d[26:30]))
+    except (IndexError, struct.error):
+        return None
+    return (wide, high) if wide and high else None
+
+
+def _read(files) -> list[np.ndarray]:
+    """The pixels of each. A file that several show parts of is read once, those not kept from an earlier run
+    (palladion/results) side by side, by the engine's own importer."""
+    from palladion import results
+
+    from .typeset import measure_provider
+
+    names = [hashlib.sha256(f.data).hexdigest() for f in files]
+    each = {name: f for name, f in zip(names, files, strict=True)}
+    provider = measure_provider()
+
+    def read(missing) -> list[np.ndarray]:
+        some = [each[name] for name in missing]
+        made = provider.import_svgs([
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><image width="1" height="1" preserveAspectRatio="none" '
+            b'href="data:image/' + f.kind.encode() + b";base64," + base64.b64encode(f.data) + b'"/></svg>' for f in some])
+        return [_whole(f, picture) for f, picture in zip(some, made, strict=True)]
+
+    order, engine = list(each), provider.build_id
+    kept = functools.partial(results.each_by_content, "images", [f"{engine}-{name}" for name in order]) if engine else (
+        lambda make: make(range(len(order))))
+    whole = dict(zip(order, kept(lambda which: read([order[k] for k in which])), strict=True))
+    return [_part(whole[name], f) for name, f in zip(names, files, strict=True)]
+
+
+def _whole(f: _File, picture) -> np.ndarray:
+    image = None if isinstance(picture, Exception) or not picture.images else picture.images[0]
+    if image is None or (image.width, image.height) != _size(f):
+        raise DiagnosticError("PICTURE_UNREADABLE", f"{f.name} cannot be read as a picture", *f.site)
+    return np.frombuffer(image.pixels, np.uint8).reshape(image.height, image.width, 4)
+
+
+def _part(pixels: np.ndarray, f: _File) -> np.ndarray:
+    if f.crop is not None:
+        left, top, wide, high = f.crop
+        pixels = pixels[top:top + high, left:left + wide]
+    return _turned_over(pixels) if f.inverted else pixels
+
+
+def _turned_over(pixels: np.ndarray) -> np.ndarray:
+    return np.dstack([255 - pixels[:, :, :3], pixels[:, :, 3]])
 
 
 def _pixels(given) -> np.ndarray:
@@ -109,25 +194,36 @@ class ImageMobject(_Picture):
                  width: float | None = None, crop=None, pixelated: bool = False, opacity: float = 1, source=None, unit=None, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a picture keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
-        read = _decoded if isinstance(filename_or_array, (str, bytes, os.PathLike)) else _pixels
-        pixels = read(filename_or_array)
+        if isinstance(filename_or_array, (str, bytes, os.PathLike)):
+            pixels, file = None, _found(filename_or_array)
+            if (size := _size(file)) is None:
+                raise DiagnosticError("PICTURE_UNREADABLE", f"{file.name} cannot be read as a picture", *file.site)
+            wide, high = size
+        else:
+            pixels = _pixels(filename_or_array)
+            high, wide = pixels.shape[:2]
         left, top = 0, 0
         if crop is not None:
             left, top, w, h = box = _box(crop)
-            if left + w > pixels.shape[1] or top + h > pixels.shape[0]:
-                raise ValueError(f"crop={box}: the picture is {pixels.shape[1]} by {pixels.shape[0]} pixels")
-            pixels = np.ascontiguousarray(pixels[top:top + h, left:left + w])
-        if invert:
-            pixels = np.dstack([255 - pixels[:, :, :3], pixels[:, :, 3]])
+            if left + w > wide or top + h > high:
+                raise ValueError(f"crop={box}: the picture is {wide} by {high} pixels")
+            wide, high, crop = w, h, box
+        if pixels is None:
+            pixels = Unread((high, wide, 4), replace(file, crop=crop, inverted=bool(invert)), _read)
+        else:
+            if crop is not None:
+                pixels = np.ascontiguousarray(pixels[top:top + high, left:left + wide])
+            if invert:
+                pixels = _turned_over(pixels)
         super().__init__(fill_opacity=opacity, stroke_width=0, stroke_opacity=0, **kwargs)
         self._name = None if isinstance(filename_or_array, np.ndarray) else str(filename_or_array)
-        high, wide = pixels.shape[:2]
         if height is None:
             height = 8 * high / scale_to_resolution if width is None else width * high / wide
         x, y = height * wide / high / 2, height / 2
         self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         paint = ImagePaint(pixels, pixelated=pixelated)
-        paint.pixels.flags.writeable = False
+        if paint.unread is None:
+            paint.pixels.flags.writeable = False
         paint.claims = claims.whole("ImageMobject(...)", source, unit)
         self._shows(paint, 2 * x, 2 * y)
         self._whole = left, top, wide, high

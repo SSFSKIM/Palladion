@@ -219,28 +219,45 @@ def by_content(kind: str, key: str, make):
     """What `make()` gives, which follows from what `key` is a digest of and from nothing else: read from the store where
     a run before this one made it. For the SDK's own slow steps, as `cached` is for a script's; each `kind` has a folder of
     its own beside `results/`, a quarter as large, so that it can't push out what took a script half a minute."""
-    from .store import Packed
+    return each_by_content(kind, [key], lambda _: [make()])[0]
 
+
+def each_by_content(kind: str, keys: list[str], make) -> list:
+    """`by_content` for several keys, all different: `make(which)` gives at once what isn't kept, by its places in the list.
+    What doesn't fit into the store beside the others of the list isn't kept: written, it would push those out, and be pushed out
+    itself, at every run."""
+    from .store import Packed, holds
+
+    kept, found = None, {}
     with _hushed():
-        if (beside := _store()) is None:
-            return make()
-        store = beside.beside(kind, .25)
-        path = store.path(kind, key)
-        found = store.load(path)
-        if found and os.environ.get("PALLADION_CACHED") != "check":
-            with contextlib.suppress(Exception):
-                return found[1].result()
+        if beside := _store():
+            kept, room = beside.beside(kind, .25), .25 * holds()
+            for k, key in enumerate(keys):
+                if there := kept.load(kept.path(kind, key)):
+                    with contextlib.suppress(Exception):  # a class it needs is gone: as good as none
+                        found[k] = there[1], there[1].result()
+                        room -= there[1].size()
+    checks = os.environ.get("PALLADION_CACHED") == "check"
+    missing = [k for k in range(len(keys)) if checks or k not in found]
+    out = [found[k][1] if k in found else None for k in range(len(keys))]
     began = time.perf_counter()
-    result = make()
-    seconds = time.perf_counter() - began
-    with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
-        packed = Packed.of(result, None)
-        if found and packed.arrays != found[1].arrays:
-            raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, {path}")
-        if not found:
-            store.save(path, packed, {}, seconds, [])
-        result = packed.result()
-    return result
+    made = make(missing) if missing else []
+    seconds = (time.perf_counter() - began) / max(len(missing), 1)
+    with _hushed():
+        for k, result in zip(missing, made, strict=True):
+            out[k] = result
+            if kept is None or k not in found and getattr(result, "nbytes", 0) > room:
+                continue
+            with contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
+                packed = Packed.of(result, None)
+                if k in found and packed.arrays != found[k][0].arrays:
+                    raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, "
+                                        f"{kept.path(kind, keys[k])}")
+                if k not in found and packed.size() <= room:
+                    kept.save(kept.path(kind, keys[k]), packed, {}, seconds, [])
+                    room -= packed.size()
+                out[k] = packed.result()
+    return out
 
 
 def _store(f=None):

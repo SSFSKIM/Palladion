@@ -736,3 +736,25 @@ def test_a_picture_saved_while_it_is_read_is_kept_as_what_was_read(tmp_path, mon
     file.write_bytes(picture(10))
     assert source.decoded(file, "it")[0, 0, 0] == 10
     assert len(list((tmp_path / "cache" / "pictures").iterdir())) == 1 and not store.root.exists()
+
+
+def test_several_are_made_at_once_and_those_that_do_not_fit_push_none_out(tmp_path, monkeypatch):
+    store, asked = Store(tmp_path / "cache" / "results"), []
+    monkeypatch.setattr(results, "_store", lambda f=None: store)
+    monkeypatch.setenv("PALLADION_RESULTS_GB", str(4 * 2.5 * 8000 / 1e9))  # two and a half of them, in a folder that has a quarter
+
+    def make(which):
+        asked.append(list(which))
+        return [np.full(1000, k, np.float64) for k in which]
+
+    for expected in ([[0, 1, 2, 3]], [[2, 3]], [[2, 3]]):
+        asked.clear()
+        got = results.each_by_content("numbers", list("abcd"), make)
+        assert asked == expected and [a[0] for a in got] == [0, 1, 2, 3] and not any(a.flags.writeable for a in got[:2])
+    asked.clear()
+    assert results.each_by_content("numbers", ["a"], make)[0][0] == 0 and not asked
+    monkeypatch.setenv("PALLADION_CACHED", "check")
+    results.each_by_content("numbers", ["a", "b"], make)
+    assert asked == [[0, 1]]
+    with pytest.raises(results.ResultDiffers):
+        results.each_by_content("numbers", ["b"], make)

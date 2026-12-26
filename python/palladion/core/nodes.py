@@ -29,6 +29,7 @@ from types import FunctionType, MappingProxyType
 import numpy as np
 
 from palladion.core import meshes
+from palladion.core.pictures import Unread
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, reads_in, time, trace
@@ -1237,9 +1238,10 @@ class SoftPicture(_Paint):
 
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
-    of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
-    of SPREADS; its translation, angle and scale move it before a use's place. `footage` (`core/footage.py`): the video
-    whose frame it shows instead of `pixels`, which are None then."""
+    of encoded sRGB and straight alpha, the first row the top one; or an `Unread` of them (`core/pictures.py`), whose file is
+    read when they are asked for. `wrap`: what lies past its edges across and along, two of SPREADS; its translation, angle
+    and scale move it before a use's place. `footage` (`core/footage.py`): the video whose frame it shows instead of
+    `pixels`, which are None then."""
 
     KIND = fb.NodeKind.ImagePaint
     NAMES = ("footage",)
@@ -1253,10 +1255,20 @@ class ImagePaint(_Paint):
                 raise ValueError("a paint shows an image or a video, one of the two")
             self.pixels, self.pixelated, self.tinted = None, bool(pixelated), bool(tinted)
             return
-        pixels = np.asarray(pixels)
-        if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
-            raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
-        self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+        if not isinstance(pixels, Unread):
+            pixels = np.asarray(pixels)
+            if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
+                raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
+            pixels = np.ascontiguousarray(pixels)
+        self.pixels, self.pixelated, self.tinted = pixels, bool(pixelated), bool(tinted)
+
+    @property
+    def pixels(self) -> np.ndarray | None:
+        return self.unread.pixels if self.unread is not None else self._pixels
+
+    @pixels.setter
+    def pixels(self, pixels) -> None:
+        self.unread, self._pixels = (pixels, None) if isinstance(pixels, Unread) else (None, pixels)
 
 
 class FormPiece:

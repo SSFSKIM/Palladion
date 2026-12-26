@@ -10,6 +10,7 @@ import palladion as P
 from palladion.core import ImagePaint, LinearPath
 from palladion.core.tests.test_dash_bytes import pld_ir, tables  # noqa: F401 (fixture)
 from palladion.paint.opaque import outline
+from palladion.three_d.tests.gltf_maker import png
 
 
 def leaning(h=300, w=200) -> np.ndarray:
@@ -99,10 +100,9 @@ def test_painted_drawings_change_places_and_bend_by_their_marks() -> None:
     s.to_wire()
 
 
-def test_drawings_from_files_stand_in_a_row_by_the_numbers_in_their_names(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr("palladion.mobject.picture._decoded", lambda _: leaning())
+def test_drawings_from_files_stand_in_a_row_by_the_numbers_in_their_names(tmp_path) -> None:
     for k in (1, 2, 10):
-        (tmp_path / f"splash-{k}.png").touch()
+        (tmp_path / f"splash-{k}.png").write_bytes(png(leaning()))
     splash = P.Drawings(tmp_path / "splash-*.png", height=2)
     assert splash.names == (0, 1, 2) and [splash._ones[k][0]._name[-6:] for k in (0, 1, 2)] == ["-1.png", "-2.png", "10.png"]
     splash.set(drawing=2)
