@@ -77,9 +77,10 @@ HELD_IN = .11, .08, .02
 #: What a start does at its most: head, chest and hips nod and the shoulders come up, in radians; how far the knees give, in legs; how far a hand that is held up in the air jerks
 #: up, in arms; how far fingers open, as a share of a fist; and how a hand that hangs comes up: by how much of its arm that is shorter, forward and out, in arms.
 START = {"head": -.21, "chest": -.13, "hips": -.06, "shoulders": .34, "knees": .036, "held": .06, "fingers": .28, "hangs": (.15, .20, .03)}
-#: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, how much it leans for each length of the trunk
+#: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, and how many more if it is not its wrist but the hand itself that is to be there, as far as the place
+#: is not much further than that, from where on and within how many; how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
-BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = 1.08, (.80, .72), 1.45, .52, .76, .20
+BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = (1.08, .20, 1.28, .35), (.80, .72), 1.45, .52, .76, .20
 #: How far a heel comes up for that, in radians: as one stretches up, and as one squats, from what share of a leg on.
 TIPTOE, SQUATS_ON = .85, (.55, .22)
 #: From what share of its length on an arm that is told to go further goes there less and less, and how much longer than it is it gets.
@@ -474,7 +475,7 @@ class Figure:
         return min(low, default=float(self.rig.bones[bone]["rest"][2, 3]))
 
     def _wanted(self, S, values, n):
-        """Where each hand is to be that is put on something of the scene: from its shoulder, how much of it is, and how long the arm is. The body is ahead of the hand."""
+        """Where each hand is to be that is put on something of the scene: from its shoulder, how much of it is, how long the arm is, and how much of it is there by its wrist. The body is ahead of the hand."""
         out = {}
         for side in ("left", "right"):
             limb = f"{side} hand"
@@ -489,7 +490,7 @@ class Figure:
                     v = v + LEADS * np.asarray(values[limb, ("rate", g)], float)
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
                 rows.append((np.clip(v, 0.0, 1.0), self.where(g, S, values) + by - first))
-            out[side] = rows, float(np.linalg.norm(hand - arm))
+            out[side] = rows, float(np.linalg.norm(hand - arm)), np.clip(np.asarray(values.get((limb, ("with", "wrist")), 0.0), float) * np.ones(n), 0.0, 1.0)
         return out
 
     def _goes_for(self, out, values, n, sits, steps):
@@ -500,11 +501,12 @@ class Figure:
             return None, steps
         S = self._so_far(out, n)
         short, much = 0.0, 1e-6
-        for rows, long in self._wanted(S, values, n).values():
+        for rows, long, wrist in self._wanted(S, values, n).values():
             by = 0.0
             for v, p in rows:
                 r = np.linalg.norm(p, axis=1)
-                over = r / long - BEYOND
+                over = r / long
+                over = over - BEYOND[0] - BEYOND[1] * (1 - wrist) * np.exp(-(np.maximum(over - BEYOND[2], 0.0) / BEYOND[3]) ** 2)
                 by = by + (v * .5 * long * (over + np.sqrt(over * over + .004)) / np.maximum(r, 1e-6))[:, None] * p
             size = np.sqrt((by * by).sum(-1) + 1e-12)
             short, much = short + size[:, None] * by, much + size
@@ -558,7 +560,7 @@ class Figure:
     def _reaches(self, out, values, n):
         """What the body does for its hands: shoulder and chest go along wherever a hand goes, and set out before it; and the further away something of the
         scene lies that it is put on, the more they go after it."""
-        S, c, chest, went = None, self.card.body, 0.0, 0.0
+        S, c, chest, went = None, self.card.body, [], 0.0
         for side in ("right", "left"):
             limb, x = f"{side} hand", 1 if side == "left" else -1
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
@@ -597,11 +599,13 @@ class Figure:
                     A = S.matrix(above)[:, :3, :3] @ self.rig.bones[above]["rest"][:3, :3].T
                     turn = np.einsum("nji,nj->ni", A, np.cross(r, share * by)) / np.maximum((r * r).sum(-1, keepdims=True), .02)
                     if part == "chest":
-                        chest = chest + turn
+                        chest.append(turn)
                     else:
                         self._turn(out, bone, _rolled(turn))
         if S is None:
             return None
+        much = [np.sqrt((v * v).sum(-1, keepdims=True) + 1e-12) for v in chest]
+        chest = sum(chest) * sum(m * m for m in much) / sum(much) ** 2  # for two hands that go the same way it goes as far as for one
         self._turn(out, c["chest"], _rolled(chest))
         if "hips" in c and "foot" in c:  # its weight goes after it, over the feet that stay
             self._shift(out, c["hips"], WEIGHT * went * np.array([1.0, 1.0, -.25]))
@@ -1223,6 +1227,34 @@ class Figure:
         front, high = float(near[:, 1].min()), float(near[:, 2].max())
         thick = .10 * float(numpy.linalg.norm(numpy.asarray(B[c.side(c.body["hand"], "left")]["rest"], float)[:3, 3] - numpy.asarray(B[c.side(c.body["arm"], "left")]["rest"], float)[:3, 3])) if "arm" in c.body else 0.0
         return last, numpy.array([x, front + 1.1 * wide, (low + high) / 2]), numpy.array([wide, 1.1 * wide, (high - low) / 2]) + thick
+
+    @functools.cached_property
+    def trunk(self) -> list:
+        """The body between its hips and its shoulders, which its arms keep out of, as balls: `[(a bone, where at rest, how large)]`."""
+        c, B = self.card, self.rig.bones
+        if not {"hips", "chest", "arm"} <= set(c.body):
+            return []
+        at = lambda b: numpy.asarray(B[b]["rest"], float)[:3, 3]  # noqa: E731
+        a, b = (at(c.side(c.body["arm"], side)) for side in ("left", "right"))
+        low, high, middle, half = float(at(c.body["hips"])[2]), float((a[2] + b[2]) / 2), (a + b) / 2, abs(float(a[0] - b[0])) / 2
+        out, P = [], self.points
+        if not high - low > .3 * half:
+            return []
+        for k in range(4):
+            z = low + (k + .5) / 4 * (high - low)
+            skin = P[(abs(P[:, 2] - z) < .15 * (high - low)) & (abs(P[:, 0] - middle[0]) < .9 * half) & (abs(P[:, 1] - middle[1]) < 1.5 * half)]
+            if len(skin) < 12:
+                continue
+            front, back = numpy.quantile(skin[:, 1], (.04, .96))
+            wide = min(float(numpy.quantile(abs(skin[:, 0] - middle[0]), .92)), .8 * half)
+            r = min(float(back - front) / 2, wide)
+            for x in (0.0,) if wide - r < .3 * r else (r - wide, wide - r):
+                out.append((c.body["chest" if k else "hips"], numpy.array([middle[0] + x, (front + back) / 2, z]), r))
+        return out
+
+    def trunk_at(self, S) -> list:
+        """The same of a rig that stands so, for one moment: `[(where, how large)]`."""
+        return [(self._goes(S, bone, p)[0], r) for bone, p, r in self.trunk]
 
     @functools.cached_property
     def _leg(self):
@@ -2589,7 +2621,7 @@ class Acting:
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
             what = c[1]
-            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "along", "was", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted", "joint", "leans") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "along", "was", "fingers", "palm", "bows", "sinks", "readies", "drawn", "fitted", "eased", "joint", "leans") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
                 part = "" if c[0] == "face" else c[0] + " "
                 out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
             elif abs(x - y) > .02 and what[0] != "drawing":

@@ -340,7 +340,7 @@ class SolidControls(Controls):
             v.pop("at"), v.pop("by", None)
             out[name, ("off",)] = 1.0
         if name not in self.hands:
-            self._parts(name, v, ("at", "by", "holds", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
+            self._parts(name, v, ("at", "by", "gives", "holds", *(("with",) if "with" in v and not isinstance(v["with"], str) else ()), *(("aims",) if self.more.get(name) == "hand" else ()), *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:
             out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
@@ -356,6 +356,10 @@ class SolidControls(Controls):
                 out |= {(name, ("with", k)): float(k == part) for k in GRIPS}
         if (way := v.pop("aims", None)) is not None:
             out |= {(name, ("aims", i)): x for i, x in enumerate(_way(f"{name}: aims", way, name.split(" ")[0]))}
+        if "gives" in v:
+            if "at" in v or not hasattr(to := v.pop("gives"), "get_center"):
+                raise ValueError(f"{name}: `gives` is to whom it holds out what it has, a figure or a thing of the scene, and where that is follows from the two; to have it at a place of your own say `at` alone")
+            out[name, ("gives", Follows(to), tuple(by or (0.0, 0.0, 0.0)))] = 1.0
         if "at" in v:
             out |= self._put(name, v.pop("at"), by, number)
         if "holds" in v:

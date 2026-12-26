@@ -308,7 +308,7 @@ head = [["neck", 0.3], ["head", 0.7]]
     assert np.allclose(S.matrix("rightLowerArm")[0, :3, :3], np.eye(3) @ it.rig.bones["rightLowerArm"]["rest"][:3, :3], atol=1e-6)
     p = it.pose({"left hoof": {"at": (.1, 0, 0), "bends": "out", "turn": .2}})
     assert dict(p.mirrored().mirrored()) == dict(p) and any(c[0] == "right hoof" for c in p.mirrored())
-    with pytest.raises(ValueError, match="says at, by, holds, bends"):
+    with pytest.raises(ValueError, match="says at, by, gives, holds, bends"):
         it.pose({"left feeler": {"at": (0, 0, 1), "turn": 1}})
     with pytest.raises(ValueError, match="does not hang from"):
         limbs.read({"x": {"bones": ["leftFoot", "leftUpperLeg"]}}, it.rig.bones, None)

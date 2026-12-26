@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from . import skin
+from . import arms, skin, usual
 from . import turns as T
 from .words import HANDS
 
@@ -36,6 +36,10 @@ HOOKS, ASIDE = (.3, .6), (-.5, -.25, 0.0, .25, .5)
 EFFORT, RUBS, TURNED, BENT, IDLE, OPENED = .22, .5, .55, 1.5, (.06, .3), (.25, .8)
 #: And a finger or a thumb that is through a ring, or in a cup, unless it hangs there or was told to be.
 IN_IT = .15, .3
+#: One that is in what a cup, a bowl or a jar has in it, if it is upright: that is for what is drunk from it.
+IN_CUP = 1.2
+#: And a hand that is over it, as a lid is, as much of it as is.
+OVER_CUP = .8
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
 #: How much of a wrist's way a hand turns by itself to have a thing better, where a pose says how it is held.
@@ -44,17 +48,19 @@ HELD_SO = .35
 AT_LEAST, ALMOST = .12, .25
 #: What a hand's length more than the arm is long costs.
 OUT_OF_REACH = 6.0
-#: Where a hand brings a thing: what it costs that an elbow goes round to a side for it, by the square of that, and an upper arm that is raised, by its sine from half down on; how far a wrist bends easily, and what a hand's length of it in its own face costs.
-ROUND, RAISED, EASY, IN_FACE = .35, .5, .5, 2.0
 #: Of what is aimed, about the line that is aimed, how many ways round are tried; what it costs that it doesn't stand as it was made to stand, on its side, where that shows; and that it is
 #: rolled at all, and how far once it has been aimed.
-ROLLED, STANDS, ROLLS_ROUND = 16, 2.0, (.25, .8)
+ROLLED, STANDS, ROLLS_ROUND = 16, 6.0, (.25, .8)
 #: The same of what is only carried, upright as it stood, about what is up: that it is turned at all, and how far.
 CARRIED_ROUND = .4, .15
 #: How far above a thing's weight it is held where it hangs, by hands' lengths.
 HANGS = .3
 #: How many turns of a hand are tried in one go.
 AT_ONCE = 5
+#: How ill a usual hold may fit a thing, and what it may cost with the force that it takes, so that nothing else is looked for; and of how many that is reckoned.
+USUAL, RECKONED = (1.5, 5.0), 10
+#: What it costs that a hand is at a place of a thing that it is to stay off.
+LEAVES = 1.2
 #: From how well fingers lie on a thing on that they are no better there.
 ENOUGH = 3.5
 #: What a hand holds a thing by, if a pose doesn't say it: its palm or a hook, with all fingers, or the pads of thumb and forefinger.
@@ -151,8 +157,9 @@ class Task:
     told: bool = False  # whether a pose says by what part of it, or where on it, a hand has it
     away: float = .15  # how much it counts if a hand has it elsewhere than there, by hands' lengths
     reach: tuple | None = None  # where the shoulder is from the wrist that would have it `at` there, and how long the arm
-    later: np.ndarray | None = None  # where the hand brings it: a row of 17 for each place, all as the thing is turned: from its own place the shoulder, the way the elbow goes out, from its place the head, which way is up; and how long upper and lower arm are, and how much room a head takes. Two more: what that place costs besides, and which place it is: of several rows of one, the ways round that a thing may be there, one counts
-
+    later: arms.Places | None = None  # where the hand has it as it takes it, if a pose doesn't say how it is turned there, and where it brings it
+    what: tuple | None = None  # how much it is held for each of `usual.FOR`
+    leaves: np.ndarray | None = None  # places of it, n x 3, that the hand stays off: what of it is put somewhere, and where who is given it would have it
     stays: bool = False  # nobody carries it: it bears the hand, wherever that has hold of it
     other: tuple | None = None  # another hand has it from the other side: a place and the way through that by which the two mirror each other
 
@@ -161,7 +168,7 @@ class Task:
         turned = lambda f: None if f is None else f.turned(L)  # noqa: E731
         return Task(turned(self.field), self.at @ L, self.weight @ L, self.down @ L, None if self.elbow is None else self.elbow @ L, turned(self.beside), self.heavy, self.told, self.away,
                     None if self.reach is None else (*(np.asarray(self.reach[:3], float) @ L), self.reach[3]),
-                    None if self.later is None else np.concatenate([(self.later[:, :12].reshape(-1, 4, 3) @ L).reshape(-1, 12), self.later[:, 12:]], 1), self.stays, None if self.other is None else tuple(v @ L for v in self.other))
+                    None if self.later is None else self.later.turned(L), self.what, None if self.leaves is None else self.leaves @ L, self.stays, None if self.other is None else tuple(v @ L for v in self.other))
 
     def arm(self, L) -> np.ndarray | None:
         """Spots of the lower arm next to the hand, for its turns: they are no more in a thing than the hand is."""
@@ -321,6 +328,11 @@ def _round(task, rows, hand, begin: dict) -> tuple:
     return angles, touch
 
 
+def straight(hand, f: str, a) -> np.ndarray:
+    """A finger's joints opened as far as it goes to be off what lies beside a thing."""
+    return np.minimum(row("open", f, hand) - (0.0 if f == "thumb" and hand.swings else np.r_[LIES_BACK, np.zeros(np.shape(a)[-1] - 1)]), a)
+
+
 def cleared(task, rows, hand, angles: dict) -> tuple:
     """The fingers of a hand that has a thing, each opened as little as takes it out of what lies beside that, a table that the thing is still on: `({finger: angles}, how far
     each is opened, 0 to 1, how deep they and the hand still are in it)`. They close under the thing as it leaves that."""
@@ -329,7 +341,7 @@ def cleared(task, rows, hand, angles: dict) -> tuple:
     many, k = Rows(np.repeat(rows.at, len(some), 0), np.repeat(rows.L, len(some), 0)), np.arange(n)
     for f, a in angles.items():
         of_palm = f == "thumb" and hand.swings
-        back = np.minimum(row("open", f, hand) - (0.0 if of_palm else np.r_[LIES_BACK, np.zeros(a.shape[1] - 1)]), a)
+        back = straight(hand, f, a)
         every = (a[:, None] + some[:, None] * (back - a)[:, None]).reshape(-1, a.shape[1])
         d = ((1 - PRESSED) * hand.flesh[f][1] - many.far(task.beside, np.concatenate(_spots(places(hand, f, every))[int(of_palm):], 1))).max(1).reshape(n, len(some))
         clear = d <= 0
@@ -479,7 +491,14 @@ def effort(task, one, hand, angles: dict) -> tuple:
     return .4 * float(min(much, 1.2)) + .15 * float(sum(min(nnls(A, np.r_[up + lean, 0, 0, 0, 0])[1], 1.2) for lean in (.35 * side, -.35 * side, .35 * other, -.35 * other))), False
 
 
-def _dear(task, one, hand, angles: dict) -> float:
+def _over_opening(task, spots, long: float) -> float:
+    """How much of a hand is right over what a cup or a bowl has in it: below it there is the thing's hollow, and its skin only then."""
+    under = spots[:, None] + np.linspace(.05, .8, 7)[None, :, None] * long * task.down
+    off, deep = task.field(under), task.field.within(under)
+    return float(((np.where(off > 0, deep, 0.0) > .12 * long).any(1) & (task.field(spots) > 0)).mean())
+
+
+def _dear(task, one, hand, angles: dict, idle: bool = True) -> float:
     """What a way of having a thing costs besides how it was found: its effort, bones that go through a skin, fingers that touch nothing."""
     joints = {f: places(hand, f, np.asarray(a, float)[None])[0] for f, a in angles.items()}
     roots = np.stack([j[0] for f, j in joints.items() if f != "thumb"])  # the hand itself is from the wrist to these, and from each of them to the next
@@ -492,50 +511,22 @@ def _dear(task, one, hand, angles: dict) -> float:
         spots, thick = one.of_thing(np.concatenate(_spots(j[None]), 1)), hand.flesh[f][1]
         off = task.field(spots)
         far = float(off.min()) - thick
-        cost += IDLE[f == "thumb"] * min(max(far, 0.0) / (.3 * thick), 1.0)
+        cost += idle * IDLE[f == "thumb"] * min(max(far, 0.0) / (.3 * thick), 1.0)
         if not task.told and not (hangs and f != "thumb"):
-            cost += IN_IT[f == "thumb"] * float(np.clip(np.where(off > 0, task.field.within(spots), 0.0) / thick, 0.0, 1.0).max())
+            deep = np.clip(np.where(off > 0, task.field.within(spots), 0.0)[0] / thick, 0.0, 1.0)
+            cost += IN_IT[f == "thumb"] * float(deep.max())
+            if (in_it := deep > .3).any():
+                p, far_ = spots[0][in_it], 3 * _long(hand) * task.down * (-1 if task.stays else 1)
+                cost += IN_CUP * float((deep[in_it] * (task.field.through(p, p + far_) & ~task.field.through(p, p - far_))).max())
+    if not idle and not task.stays:
+        cost += OVER_CUP * min(3 * _over_opening(task, one.of_thing(np.concatenate([hand.inside, *(np.concatenate(_spots(j[None]), 1)[0] for j in joints.values())]))[0], _long(hand)), 1.0)
     if task.beside is not None:
         _, wide, deep = cleared(task, one, hand, {f: np.asarray(a, float)[None] for f, a in angles.items()})
-        cost += float(sum(OPENED[f == "thumb"] * w[0] for f, w in wide.items()) + 12 * deep[0] / _long(hand))
+        takes = task.what is not None and task.what[usual.FOR.index("take")] > .3  # and what is beside is somebody's hand
+        cost += float(sum(OPENED[f == "thumb"] * (1.0 if idle else .3) * w[0] for f, w in wide.items()) + (12 if idle or takes else 3) * deep[0] / _long(hand))
+        if not (idle or takes):  # fingers may be in a table a little for the moment until they lift the thing, the hand itself not
+            cost += 9 * float(_deep(task.beside, one, hand.inside)[0]) / _long(hand)
     return cost
-
-
-def eased(bend):
-    """How far round an elbow goes, at most, for a wrist that bends so much: `Figure._at_ease` in numbers."""
-    much = np.clip((bend - .6) / .9, 0.0, 1.0)
-    return .9 * much * much * (3 - 2 * much)
-
-
-def used(task, hand, at, L) -> np.ndarray:
-    """What it costs, for rows of places of a thing in the hand and turns of that, that the hand goes on having it so to all the places where it is brought (`Task.later`): a wrist that
-    bends there, an arm too short for it, a head in the way. Who takes a cup to drink from it takes it as it will be held at the mouth."""
-    if task.later is None or not len(task.later):
-        return np.zeros(len(at))
-    long, (shoulder, way, head, up), (upper, lower, room, more, which) = _long(hand), (np.einsum("kj,njm->nkm", task.later[:, i:i + 3], L) for i in (0, 3, 6, 9)), task.later[:, 12:].T
-    shoulder, head = shoulder + at[:, None], head + at[:, None]  # all from the wrist, in the hand's frame
-    d = -shoulder
-    far = np.linalg.norm(d, axis=-1)
-    over, near = np.maximum(far - upper - lower, 0.0), np.clip(far, abs(upper - lower) * 1.0001 + 1e-6, (upper + lower) * (1 - 1e-6))
-    d = d / np.maximum(far, 1e-9)[..., None]
-    out = way - (way * d).sum(-1)[..., None] * d
-    out = out / np.maximum(np.linalg.norm(out, axis=-1), 1e-6)[..., None]
-    lean = np.arccos(np.clip((upper ** 2 + near ** 2 - lower ** 2) / (2 * upper * near), -1, 1))
-    aside = np.cross(d, out)
-
-    def bends(to):
-        """Where the elbow is that goes out that way, and how far the wrist then bends."""
-        elbow = d * np.cos(lean)[..., None] + to * np.sin(lean)[..., None]
-        low = d * near[..., None] - elbow * upper[:, None]
-        return elbow, np.arccos(np.clip(low[..., 0] / np.maximum(np.linalg.norm(low, axis=-1), 1e-9), -1, 1))
-
-    by = -eased(bends(out)[1]) * aside[..., 0]  # it goes round as `Figure._at_ease` has it
-    elbow, bend = bends(out * np.cos(by)[..., None] + aside * np.sin(by)[..., None])
-    bent = BENT * np.maximum(bend - EASY, 0.0) ** 2 + ROUND * by * by + RAISED * np.maximum((elbow * up).sum(-1) + .5, 0.0)
-    spots = np.linspace(-.6, 1.6, 8)[:, None] * (long, 0.0, 0.0)  # the lower arm's end, the hand and its fingers
-    deep = np.maximum(room[:, None] - np.linalg.norm(spots - head[..., None, :], axis=-1), 0.0).max(-1)
-    cost = bent + OUT_OF_REACH * over / long + IN_FACE * deep / long + more
-    return np.max([cost[:, which == k].min(1) for k in np.unique(which)], 0)
 
 
 def _tried(task, hand, ways, turned, free, best_yet=np.inf) -> list:
@@ -578,11 +569,11 @@ def _tried_these(task, hand, ways, turned, free, best_yet) -> list:
     if task.reach is not None:  # it is no hold where the arm doesn't come
         shoulder, much = np.asarray(task.reach[:3]), task.reach[3]
         for k, L in enumerate(Ls):
-            got[k] = [(cost + OUT_OF_REACH * max(float(np.linalg.norm(task.at - one.at[0] @ L.T - shoulder)) - much, 0.0) / long, one, angles) for cost, one, angles in got[k]]
+            got[k] = [(cost + arms.OUT_OF_REACH * max(float(np.linalg.norm(task.at - one.at[0] @ L.T - shoulder)) - much, 0.0) / long, one, angles) for cost, one, angles in got[k]]
     if task.later is not None:
         for k, L in enumerate(Ls):
             if got[k]:
-                got[k] = [(cost + more, one, angles) for (cost, one, angles), more in zip(got[k], used(task, hand, np.concatenate([one.at for _, one, _ in got[k]]), np.repeat(L[None], len(got[k]), 0)))]
+                got[k] = [(cost + more, one, angles) for (cost, one, angles), more in zip(got[k], arms.cost(task.later, long, np.concatenate([one.at for _, one, _ in got[k]]), np.repeat(L[None], len(got[k]), 0)))]
     every = sorted(((cost + own[k], k, one, angles) for k, rows in enumerate(got) for cost, one, angles in rows), key=lambda g: g[0])
     best: dict = {}
     for cost, k, one, angles in every:  # what it costs besides is not nothing, so what is dear already needs no closer look
@@ -612,9 +603,47 @@ def _sides(task, hand) -> np.ndarray:
     return np.concatenate([under, _toward(-task.beside.out(task.weight[None], .05 * _long(hand))[0], (.5, .75, 1.0), (-1.6, -.8, 0.0, .8, 1.6))])
 
 
+def _as_usual(task, hand, ways, free: float) -> tuple | None:
+    """The best of the usual holds that fit a thing (`usual.py`), as `_tried` gives it: easy for the arm there and wherever that goes with it, or, where a pose says how the hand is turned, near that."""
+    long, at_ease = _long(hand), task.later is not None and free == 1.0
+
+    def turned(rows, rough=False):
+        more = arms.cost(task.later, long, rows.at, rows.L, not rough, arms.ROUND_TO[::3] if rough else arms.ROUND_TO)
+        if task.leaves is not None:
+            fingers = rows.of_thing(np.array([[(1.3 * long, 0.0, .4 * long)]]))
+            more = more + LEAVES * np.maximum(1.0 - np.linalg.norm(fingers - task.leaves, axis=2).min(1) / long, 0.0)
+        if at_ease:
+            return more
+        v = _vector(rows.L)
+        more = more + TURNED * (v ** 2 * ROLLS).sum(1) / max(free, 1e-9)
+        if task.elbow is not None:
+            more += BENT * np.maximum(np.arccos(np.clip(-T.unit(np.einsum("j,njk->nk", task.elbow, rows.L))[:, 0], -1, 1)) - .9, 0.0) ** 2
+        if task.reach is not None:
+            more += arms.OUT_OF_REACH * np.maximum(np.linalg.norm(task.at - np.einsum("nj,nkj->nk", rows.at, rows.L) - np.asarray(task.reach[:3]), axis=1) - task.reach[3], 0.0) / long
+        return more
+
+    got = [(cost + _dear(task, one, hand, angles, idle=False), one, angles, cost) for cost, one, angles in usual.fitted(task, hand, ways, turned, task.what)[:RECKONED]]
+    if not got:
+        return None
+    cost, one, angles, fits = min(got, key=lambda g: g[0])
+    arm = float(turned(one)[0])
+    return None if fits - arm > USUAL[0] or cost - arm > USUAL[1] else (cost, one, angles, _vector(one.L)[0])
+
+
+def _vector(L) -> np.ndarray:
+    """Turns as vectors."""
+    q = T.to_quat(L)
+    q = q * np.where(q[:, :1] < 0, -1.0, 1.0)
+    sine = np.linalg.norm(q[:, 1:], axis=1)
+    return q[:, 1:] / np.maximum(sine, 1e-9)[:, None] * 2 * np.arctan2(sine, q[:, 0])[:, None]
+
+
 def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     """How a hand holds a thing: `(its place in the hand, {finger: angles}, the turn of the hand that this takes, as a vector in its own frame, what it costs, and its fingers as what lies beside the thing leaves them)`. The hand is turned as
     little as helps, `free` to: 0 not at all, 1 as far as a wrist goes. None where nothing of the thing is at hand."""
+    if free and (got := _as_usual(task, hand, ways, free)) is not None:
+        cost, one, angles, v = got
+        return one.at[0], angles, v, cost, clear_of(task, one, hand, angles)
     best = _tried(task, hand, ways, np.zeros((1, 3)), 1.0)
     if free:
         some = np.concatenate([.7 * WAYS_ROUND, 1.4 * WAYS_ROUND[[0, 3]], _sides(task, hand)])
@@ -634,10 +663,10 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
     return one.at[0], angles, v, cost, clear_of(task, one, hand, angles)
 
 
-def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None) -> tuple | None:
+def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None, what=None, leaves=None) -> tuple | None:
     """How a hand has a thing by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm): the
     new place, the fingers' joints and the hand's own turn. `still`: the hand is not on it, and only its fingers go there; "kept", they do and the thing stays where it is in the hand. `flat`: how much of which drawings a hand is held in that
-    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place (`Task.later`). `stays`, `other`: as a `Task` has them."""
+    it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place. `later`, `stays`, `other`, `what`, `leaves`: as a `Task` has them."""
     long, palm = _long(hand), hand.grip("palm", None)  # of a limb of its own too
     start = np.asarray(at, float) if at is not None else palm
     off = skin.nearest(tris, palm - start) - (palm - start)
@@ -655,7 +684,7 @@ def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: f
     near = None if beside is None or flat else field(beside)
     task = Task(field(tris), start + middle, weight - middle, down, elbow, near if near is not None and len(near.near) else None, heavy, away > .15, away,
                 None if reach is None or at is None else (*(np.asarray(reach[:3]) - at + start), reach[3]),
-                None if later is None else later - np.r_[middle, 0.0, 0.0, 0.0, middle, np.zeros(8)], stays, None if other is None else (other[0] - middle, other[1]))
+                None if later is None else later.about(middle), what, None if leaves is None else leaves - middle, stays, None if other is None else (other[0] - middle, other[1]))
     if flat:
         if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
             return on_it - middle, {}, nothing
