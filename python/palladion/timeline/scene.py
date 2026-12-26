@@ -139,8 +139,8 @@ class Scene:
         "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
         the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
         what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
-        `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
-        `scene.sky`, there throughout and no part of `scene.mobjects`."""
+        `sky` is what lights the scene from all round and stands behind it: "clear" or "sunset" (`ClearSky`, whose words say
+        more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`."""
         _refuse_words(gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
