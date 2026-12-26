@@ -244,7 +244,9 @@ class Cloud(InTheAir):
 
     The puffs may be the rows of a table too, `P.Cloud(rows)`: `place` and `radius`, and any of `flat`, `heads`, `torn`, `thin` and
     `streaks` as `P.Puffs.puff` has them. So smoke is what the particles of a simulation carry, `P.Rows.from_samples(...)`, or what a
-    function of the row and the time says. Of rows by a function `width` says about how wide it is, since nobody else can.
+    function of the row and the time says. Of rows by a function `width` says about how wide it is, since nobody else can. Then the
+    heads on it stand still while the puffs go through them, unless `came` says how far the wind has taken all of it by now, a vector:
+    `came=lambda r: (2*P.time(), 0, 0)`. Of samples the engine sees it.
 
     The scene's sun, lamps, sky and fill light it, and it shades itself: let the sun come from one side, for the light draws it.
     Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
