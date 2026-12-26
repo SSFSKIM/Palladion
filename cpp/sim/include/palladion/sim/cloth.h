@@ -92,6 +92,7 @@ struct Cloth {
   double step = 1. / 60;          // seconds
   std::uint32_t steps = 1, settle = 0;
   double unit = 1;                // metres in one of what the samples are drawn in
+  std::array<float, 12> home{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // rows of what takes the space that it is worked out in to the one that they lie in, both in metres: a turn and a way
   double calm = 0;                // seconds from the start in which no point goes fast: for one that begins under strain
 };
 

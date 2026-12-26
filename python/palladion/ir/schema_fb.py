@@ -10056,8 +10056,15 @@ class Bake(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Bake
+    def With(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def BakeStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(18)
 
 def BakeAddSolverType(builder, solverType):
     builder.PrependUint8Slot(0, solverType, 0)
@@ -10115,6 +10122,9 @@ def BakeAddMetres(builder, metres):
 
 def BakeAddFromRest(builder, fromRest):
     builder.PrependBoolSlot(16, fromRest, 0)
+
+def BakeAddWith(builder, with_):
+    builder.PrependUint32Slot(17, with_, 4294967295)
 
 def BakeEnd(builder):
     return builder.EndObject()
@@ -10332,7 +10342,7 @@ def BakePinEnd(builder):
 
 
 # What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
-# outside; of an open one on the side on which it is.
+# outside; of an open one on the side on which it is. Or a Surface of one of the things of the run that it is worked out `with`: then each moves the other.
 class BakeBody(object):
     __slots__ = ['_tab']
 

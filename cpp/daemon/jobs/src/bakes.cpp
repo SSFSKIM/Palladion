@@ -20,6 +20,7 @@
 #include "palladion/sim/cloth.h"
 #include "palladion/sim/gas.h"
 #include "palladion/sim/stiff.h"
+#include "palladion/sim/together.h"
 #include "palladion/daemon/jobs/points_text.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -567,7 +568,58 @@ std::pair<std::size_t, std::size_t> inside(const sim::ClothBody& body, const std
   return {in, asked};
 }
 
-std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solver) {
+/// Stiff bodies as a run has them (stiff_run), and which of them a surface is.
+struct StiffRun {
+  sim::Stiff run;
+  std::function<sim::StiffGiven(std::uint32_t)> given;
+  Pose space;                      // that they lie in, which stands
+  std::vector<std::string> names;  // of each
+  std::map<std::uint32_t, std::vector<std::uint32_t>> of;
+};
+/// And a cloth: by itself, or `beside` those, in whose space it then is.
+struct ClothRun {
+  sim::Cloth cloth;
+  std::function<sim::ClothGiven(std::uint32_t)> given;
+  std::function<sim::ClothPoints(std::uint32_t, const ir::Hash&)> points;
+  std::vector<char> meets;         // of each of those, whether it meets it
+};
+
+/// A stiff body as a closed skin where it begins, for whoever asks what lies inside: what is told by its numbers is a box, or a ball or a can of a few faces.
+sim::ClothBody solid(const sim::Stiff& run, std::uint32_t body) {
+  using Kind = sim::StiffShape::Kind;
+  const sim::StiffBody& b = run.bodies[body];
+  const sim::StiffShape& s = run.shapes[b.shape];
+  sim::ClothBody out{.points = s.points, .faces = s.faces, .open = s.open};
+  const auto [x, y, z] = s.size;
+  if (s.kind == Kind::Box) {
+    for (int k = 0; k < 8; ++k) out.points.push_back({k & 1 ? x : -x, k & 2 ? y : -y, k & 4 ? z : -z});
+    out.faces = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
+  } else if (s.kind != Kind::Mesh) {
+    constexpr std::uint32_t kRound = 24;
+    const std::uint32_t rings = s.kind == Kind::Ball ? 11 : 2;
+    for (std::uint32_t r = 0; r < rings; ++r)
+      for (std::uint32_t k = 0; k < kRound; ++k) {
+        const double up = s.kind == Kind::Ball ? 3.14159265358979 * (r + 1) / (rings + 1) : 0, round = 6.28318530717959 * k / kRound, wide = s.kind == Kind::Ball ? x * std::sin(up) : x;
+        out.points.push_back({float(wide * std::cos(round)), float(wide * std::sin(round)), s.kind == Kind::Ball ? float(-x * std::cos(up)) : r ? y : -y});
+      }
+    const float end = s.kind == Kind::Ball ? x : y;
+    out.points.push_back({0, 0, -end}), out.points.push_back({0, 0, end});
+    for (std::uint32_t k = 0; k < kRound; ++k) {
+      const std::uint32_t l = (k + 1) % kRound, top = kRound * (rings - 1);
+      out.faces.push_back({kRound * rings, l, k}), out.faces.push_back({kRound * rings + 1, top + k, top + l});
+      for (std::uint32_t r = 0; r + 1 < rings; ++r) out.faces.push_back({kRound * r + k, kRound * r + l, kRound * (r + 1) + l}), out.faces.push_back({kRound * r + k, kRound * (r + 1) + l, kRound * (r + 1) + k});
+    }
+  }
+  const auto& q = b.start.turn;
+  for (auto& p : out.points) {
+    const V3 v{p[0] * b.size, p[1] * b.size, p[2] * b.size}, t{2 * (q[2] * v[2] - q[3] * v[1]), 2 * (q[3] * v[0] - q[1] * v[2]), 2 * (q[1] * v[1] - q[2] * v[0])};
+    const V3 c{q[2] * t[2] - q[3] * t[1], q[3] * t[0] - q[1] * t[2], q[1] * t[1] - q[2] * t[0]};
+    for (std::size_t k = 0; k < 3; ++k) p[k] = float(v[k] + q[0] * t[k] + c[k] + b.start.place[k]);
+  }
+  return out;
+}
+
+ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun* beside) {
   const S::Bake& b = u.bake;
   if (solver.parts()->size() != 1) not_yet("works out several cloths that touch each other, which is not done yet; give each a run of its own");
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
@@ -575,7 +627,9 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   const S::SampledMesh& drawn = *u.comp.nodes()->Get(b.gives()->Get(0))->kind_as_Surface()->source_as_SampledMesh();
   const S::ShapeMesh& mesh = *resource<S::ShapeMesh>(u.container, drawn.mesh());
 
-  sim::Cloth cloth;
+  ClothRun out;
+  sim::Cloth& cloth = out.cloth;
+  if (beside) out.meets.assign(beside->run.bodies.size(), 0);
   // Its triangles are the mesh's that is drawn, or its own.
   const auto* own = part.faces() ? resource<S::RowList>(u.container, part.faces())->rows() : nullptr;
   const auto* laid = part.faces() ? resource<S::ColumnData>(u.container, part.start())->singles() : nullptr;
@@ -631,7 +685,9 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
       continue;
     }
     if (const S::BakeBody* q = r.what_as_BakeBody()) {
-      bodies.push_back(q->node());
+      if (!beside || !beside->of.count(q->node())) bodies.push_back(q->node());
+      else
+        for (const std::uint32_t i : beside->of.at(q->node())) out.meets[i] = 1;
       continue;
     }
     const S::BakePin& p = *r.what_as_BakePin();
@@ -701,6 +757,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
 
   // The space that the cloth lies in, in metres. What is drawn of it is scaled with it, so its size has to stay.
   const bool sails = space == 0 && goes[0];
+  if (beside && sails) not_yet("lies in something that moves, in one run with loose things, which is not done yet: let it lie in the scene itself, as they do, and pin it to what moves it");
   const auto space_at = [&](std::int64_t t) -> std::pair<Pose, double> {
     if (space < 0) return {{}, 1};
     const auto p = pose_of(see[t].world[0]);
@@ -710,6 +767,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   const double metres = space_at(before).second;
   std::map<std::int64_t, Pose> real;  // where it is; while it stands still, but once
   const auto pose = [&](std::int64_t t) -> const Pose& {
+    if (beside) return beside->space;
     const std::int64_t at = sails ? t : before;
     const auto it = real.find(at);
     if (it != real.end()) return it->second;
@@ -724,6 +782,18 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     for (sim::ClothPin& p : cloth.pins) {
       for (auto& at : p.at) for (float& x : at) x = float(x * metres);
       for (float& far : p.far) far = float(far * metres);
+    }
+  }
+  if (beside) {  // it is worked out where they are, and drawn where it is
+    const Pose its = space_at(before).first, &there = beside->space;
+    const Pose to{after(transposed(there.turn), its.turn), turned_back(there.turn, less(its.at, there.at))};
+    const auto moved = [&](std::array<float, 3>& p) { p = three(plus(turned(to.turn, {p[0], p[1], p[2]}), to.at), kPlace); };
+    for (auto& p : cloth.mesh.start) moved(p);
+    for (sim::ClothPin& p : cloth.pins) std::ranges::for_each(p.at, moved);
+    const V3 home = turned_back(to.turn, to.at);
+    for (std::size_t r = 0; r < 3; ++r) {
+      for (std::size_t c = 0; c < 3; ++c) cloth.home[4 * r + c] = float(held(to.turn[c][r], kPlace));
+      cloth.home[4 * r + 3] = float(held(-home[r], kPlace));
     }
   }
 
@@ -867,15 +937,28 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     cloth.pins[p].at = picked(k, at, {}).at;
     bent.push_back(k);
   }
-  if (!bodies.empty() && !b.from_rest()) {  // a figure's clothes lie on it as they were made, and come loose
+  if (!b.from_rest()) {  // a figure's clothes lie on it as they were made, and come loose
     std::vector<char> pinned(points, 0);
     for (const sim::ClothPin& p : cloth.pins)
       for (const std::uint32_t v : p.points) pinned[v] = 1;
-    for (std::size_t q = 0; q < bodies.size(); ++q)
-      if (!cloth.bodies[q].open)
-        if (const auto [in, asked] = inside(cloth.bodies[q], cloth.mesh.start, pinned); in)
-          refuse("begins with " + std::to_string(std::max<std::size_t>(1, 100 * in / asked)) + " % of it inside " + called(u.comp, bodies[q]) +
-                 ", which it touches and so can't get out of. Begin with it outside, as by cloth.next_to(table, P.OUT, buff=.1)");
+    const auto outside = [&](const sim::ClothBody& body, const std::string& name) {
+      if (body.open) return;
+      if (const auto [in, asked] = inside(body, cloth.mesh.start, pinned); in)
+        refuse("begins with " + std::to_string(std::max<std::size_t>(1, 100 * in / asked)) + " % of it inside " + name + ", which it touches and so can't get out of. Begin with it outside, as by cloth.next_to(table, P.OUT, buff=.1)");
+    };
+    for (std::size_t q = 0; q < bodies.size(); ++q) outside(cloth.bodies[q], called(u.comp, bodies[q]));
+    if (beside && !out.meets.empty()) {  // of thousands only those that lie where it does
+      std::array<float, 3> low = cloth.mesh.start[0], high = low;
+      for (const auto& p : cloth.mesh.start)
+        for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], p[k]), high[k] = std::max(high[k], p[k]);
+      for (std::uint32_t i = 0; i < out.meets.size(); ++i) {
+        if (!out.meets[i]) continue;
+        const sim::ClothBody body = solid(beside->run, i);
+        bool far = false;
+        for (std::size_t k = 0; k < 3; ++k) far = far || std::ranges::all_of(body.points, [&](const auto& p) { return p[k] < low[k]; }) || std::ranges::all_of(body.points, [&](const auto& p) { return p[k] > high[k]; });
+        if (!far) outside(body, beside->names[i]);
+      }
+    }
   }
   const auto rate = [&](std::size_t p, std::int64_t a, std::int64_t c) {
     const Mat4 m0 = times(seen_from(p, a), from_start[p]), m1 = times(seen_from(p, c), from_start[p]);
@@ -953,7 +1036,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     for (const sim::ClothHold& h : now.holds)
       if (!finite(h)) refuse("is pinned to something, or touches it, that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
   }
-  const auto points_by_name = [u, bent, named = std::move(named)](std::uint32_t body, const ir::Hash& which) {
+  out.points = [u, bent, named = std::move(named)](std::uint32_t body, const ir::Hash& which) {
     const Bent& k = *std::ranges::find(bent, body, &Bent::body);
     const Moment& m = named.at({body, which});
     std::vector<V3> at, speed;
@@ -964,7 +1047,8 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
         if (!std::isfinite(out.at[v][r]) || !std::isfinite(out.speed[v][r])) throw std::runtime_error("a point of " + called(u.comp, k.node) + ", which it touches or hangs from, is nowhere");
     return out;
   };
-  return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); }, points_by_name);
+  out.given = [given = std::move(given)](std::uint32_t n) { return given.at(n); };
+  return out;
 }
 
 // ---- A run of smoke ------------------------------------------------------------------------------------------------------
@@ -1243,7 +1327,7 @@ void told_by_numbers(sim::StiffShape& s) {
     return is(Kind::Can, {r, half[2], 0});
 }
 
-std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told, std::string& overlaps) {
+StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told) {
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   if (b.settle()) refuse("has things that fall before the scene begins");
@@ -1254,7 +1338,8 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     return m;
   };
   // The space that they lie in stands: its turn and its size are not theirs.
-  Pose space;
+  StiffRun out;
+  Pose& space = out.space;
   told.unit = b.metres();
   if (b.space() != kNone) {
     const auto p = pose_of(in_metres(begins.nodes[b.space()].world));
@@ -1277,7 +1362,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     return m;
   }();
 
-  sim::Stiff run;
+  sim::Stiff& run = out.run;
   run.step = eval::FrameGrid::seconds(b.step()), run.steps = b.steps();
   told.body.resize(b.gives()->size());
   for (std::size_t g = 0; g < told.body.size(); ++g) told.body[g].resize(u.comp.nodes()->Get(b.gives()->Get(std::uint32_t(g)))->kind_as_Table()->rows());
@@ -1371,6 +1456,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         one.start = stiff(l.at);
       }
       told.body[t.to()][t.rows()->Get(j)] = body;
+      for (const std::uint32_t look : *t.of()) out.of[look].push_back(body);
       for (const float v : one.start.place) told.start.push_back(v);
       for (const std::size_t a : {1, 2, 3, 0}) told.start.push_back(one.start.turn[a]);
       for (const float v : one.going.speed) told.start.push_back(v);
@@ -1544,6 +1630,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
       Mat4 shift{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, one.start.place[0], one.start.place[1], one.start.place[2], 1};
       moved.push_back({std::uint32_t(run.bodies.size()), at, times(*to_first, shift)});
     }
+    out.of[node].push_back(std::uint32_t(run.bodies.size()));
     run.bodies.push_back(one);
   }
 
@@ -1620,13 +1707,12 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   }
   for (const Lead& l : leads)
     if (until[l.body]) run.bodies[l.body].going = {};  // it goes as it is led
-  std::vector<sim::StiffOverlap> into_each_other;
-  const std::size_t bodies = run.bodies.size();
-  std::vector<std::string> names(bodies);
+  std::vector<std::string>& names = out.names;
+  names.resize(run.bodies.size());
   for (const S::StiffThing* t : *solver.things())
     for (const std::uint32_t row : *t->rows()) names[told.body[t->to()][row]] = called(u.comp, t->within()) + " at line " + std::to_string(line_of(u.comp, t->within())) + (t->rows()->size() > 1 ? ", copy " + std::to_string(row) : "");
   for (std::size_t q = 0; q < touched.size(); ++q) names[loose + q] = called(u.comp, touched[q]->node()) + " at line " + std::to_string(line_of(u.comp, touched[q]->node()));
-  const auto told_at = [given = std::move(given), many = std::move(many), of_many = std::move(of_many)](std::uint32_t n) {
+  out.given = [given = std::move(given), many = std::move(many), of_many = std::move(of_many)](std::uint32_t n) {
     sim::StiffGiven now = given.at(n);
     for (std::size_t k = 0; k < many.size(); ++k) {
       const Many& m = many[k];
@@ -1640,14 +1726,18 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
     std::ranges::sort(now.led, {}, &sim::StiffLed::body);
     return now;
   };
-  auto plan = sim::stiff_plan(std::move(run), told_at, &into_each_other);
+  return out;
+}
+/// Which of them reach into each other where they begin.
+std::string overlaps_of(const std::vector<sim::StiffOverlap>& into_each_other, const std::vector<std::string>& names) {
+  std::string overlaps;
   for (std::size_t k = 0; k < into_each_other.size() && k < 4; ++k) {
     char deep[32];
     std::snprintf(deep, sizeof deep, "%.3g mm", 1000 * into_each_other[k].deep);
     overlaps += (k ? "; " : "") + names[into_each_other[k].a] + " (" + std::to_string(into_each_other[k].a) + ") and " + names[into_each_other[k].b] + " (" + std::to_string(into_each_other[k].b) + ") by " + deep;
   }
   if (into_each_other.size() > 4) overlaps += "; and " + std::to_string(into_each_other.size() - 4) + " pairs more";
-  return plan;
+  return overlaps;
 }
 
 /// Puts samples of a table's four columns into the package, 64 moments a piece, as a table is loaded in pieces. `of`: the bodies' numbers at a moment.
@@ -1709,27 +1799,49 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
     const S::Node& n = *comp.nodes()->Get(i);
     const S::Bake* b = n.kind_as_Bake();
     if (!b) continue;
+    std::uint32_t at = i;  // what is spoken of
     try {
+      if (b->with() != kNone) continue;  // it is in that one's run
       BakeRun run;
       run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
-      run.gives.assign(b->gives()->begin(), b->gives()->end());
-      run.state.own_time = own_clock(comp, as_of(*b)) >= 0;
+      run.bakes = {i}, run.as_of = as_of(*b);
+      const S::StiffSolver* const stiff = b->solver_as_StiffSolver();
+      if (stiff) run.rows.tables.assign(b->gives()->begin(), b->gives()->end());
+      else run.shapes.assign(b->gives()->begin(), b->gives()->end());
+      run.state.own_time = own_clock(comp, run.as_of) >= 0;
       const Setup u{comp, container, evaluator, blobs, *b, i};
-      if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
-      else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
-      else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
-        std::string overlaps;
-        run.plan = stiff_run(u, *stiff, run.rows, overlaps);
-        if (!overlaps.empty()) d.add(ir::code("BAKE_OVERLAP"), "where they begin, some things of P.Loose reach into each other: " + overlaps).node_id = n.id();
+      if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) {
+        ClothRun its = cloth_run(u, *cloth, nullptr);
+        run.plan = sim::cloth_plan(std::move(its.cloth), std::move(its.given), std::move(its.points));
+      } else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
+      else if (stiff) {
+        StiffRun its = stiff_run(u, *stiff, run.rows);
+        for (std::uint32_t k = 0; k < comp.nodes()->size(); ++k)
+          if (const S::Bake* c = comp.nodes()->Get(k)->kind_as_Bake(); c && c->with() == i) run.bakes.push_back(k);
+        std::vector<sim::StiffOverlap> overlaps;
+        if (run.bakes.size() > 2) not_yet("meets several cloths, and in one run there is one of them yet: sew them into one, or let the others be without these things");
+        if (run.bakes.size() == 2) {
+          at = run.bakes[1];
+          const S::Bake& c = *comp.nodes()->Get(at)->kind_as_Bake();
+          if (own_clock(comp, as_of(c)) != own_clock(comp, run.as_of)) not_yet("has another time of its own than the loose things that it meets");
+          ClothRun cloth = cloth_run(Setup{comp, container, evaluator, blobs, c, at}, *c.solver_as_ClothSolver(), &its);
+          at = i;
+          run.shapes.assign(c.gives()->begin(), c.gives()->end()), run.rows.sample = 1;
+          run.state.called = called(comp, run.shapes[0]) + " with " + run.state.called;
+          run.plan = sim::together_plan({std::move(cloth.cloth), std::move(its.run), std::move(cloth.meets)}, std::move(cloth.given), std::move(its.given), std::move(cloth.points), &overlaps);
+        } else {
+          run.plan = sim::stiff_plan(std::move(its.run), std::move(its.given), &overlaps);
+        }
+        if (!overlaps.empty()) d.add(ir::code("BAKE_OVERLAP"), "where they begin, some things of P.Loose reach into each other: " + overlaps_of(overlaps, its.names)).node_id = n.id();
       }
       else not_yet("has a solver that there is not");
       run.names = std::make_unique<const sim::Names>(*run.plan);
       out.push_back(std::move(run));
     } catch (const std::runtime_error& e) {
       const auto* refused = dynamic_cast<const Refused*>(&e);
-      ir::Diagnostic& x = d.add(refused ? refused->code : ir::code("BAKE_INVALID"), called(comp, b->gives()->Get(0)) + (refused ? " " : ": ") + e.what());
-      x.node_id = n.id();
-      if (const auto* p = n.provenance()) {
+      ir::Diagnostic& x = d.add(refused ? refused->code : ir::code("BAKE_INVALID"), called(comp, comp.nodes()->Get(at)->kind_as_Bake()->gives()->Get(0)) + (refused ? " " : ": ") + e.what());
+      x.node_id = comp.nodes()->Get(at)->id();
+      if (const auto* p = comp.nodes()->Get(at)->provenance()) {
         if (p->file()) x.file = p->file()->str();
         x.line = p->line();
       }
@@ -1808,10 +1920,9 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
   for (std::uint32_t i = 0; i < object.blobs.size(); ++i) known[digest(*object.blobs[i])] = i;
   bool grown = false;
   for (BakeRun& run : runs) {
-    S::BakeT& bake = *object.composition->nodes[run.state.node]->kind.AsBake();
     const ir::Hash& start = run.names->names[0];
-    bake.run = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(start.bytes));
-    const auto table = [&](std::size_t g) -> S::TableT& { return *object.composition->nodes[run.gives[g]]->kind.AsTable(); };
+    for (const std::uint32_t i : run.bakes) object.composition->nodes[i]->kind.AsBake()->run = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(start.bytes));
+    const auto table = [&](std::size_t g) -> S::TableT& { return *object.composition->nodes[run.rows.tables[g]]->kind.AsTable(); };
     for (std::size_t g = 0; g < run.rows.body.size(); ++g) put_rows(build, table(g), run.rows.body[g], run.rows.unit, 1, [&](std::uint32_t) { return run.rows.start; });
     if (root.empty()) continue;  // the blob stage says what is missing then
     const std::unique_ptr<const sim::List> kept = list_of(root, start, *container->package()->composition()->nodes()->Get(run.state.node), run.state.called, d);
@@ -1820,12 +1931,13 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     const std::uint32_t reach = list.reach(*run.names), first = run.plan->settle;
     run.state.before = first - std::min(reach, first);
     if (reach <= first) continue;
-    run.state.done = bake.done = reach - first;
+    run.state.done = reach - first;
+    for (const std::uint32_t i : run.bakes) object.composition->nodes[i]->kind.AsBake()->done = run.state.done;
     if (!run.rows.body.empty()) {
       try {
         for (std::size_t g = 0; g < run.rows.body.size(); ++g)
-          put_rows(build, table(g), run.rows.body[g], run.rows.unit, bake.done, [&](std::uint32_t n) {
-            const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(0).digest});
+          put_rows(build, table(g), run.rows.body[g], run.rows.unit, run.state.done, [&](std::uint32_t n) {
+            const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(run.rows.sample).digest});
             if (file.bytes.size() < run.rows.start.size() * sizeof(float)) throw std::runtime_error("sample " + std::to_string(n) + " of " + run.state.called + " is of fewer things than there are");
             std::vector<float> all(run.rows.start.size());
             std::memcpy(all.data(), file.bytes.data(), all.size() * sizeof(float));
@@ -1835,10 +1947,9 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
         d.add(ir::code("LOCK_BLOB_MISSING"), "what was worked out of " + run.state.called + " can't be read: " + e.what()).node_id = container->package()->composition()->nodes()->Get(run.state.node)->id();
         return false;
       }
-      continue;
     }
-    for (std::size_t g = 0; g < run.gives.size(); ++g) {
-      S::NodeT& to = *object.composition->nodes[run.gives[g]];
+    for (std::size_t g = 0; g < run.shapes.size(); ++g) {
+      S::NodeT& to = *object.composition->nodes[run.shapes[g]];
       S::SampledMeshT* mesh = to.kind.AsSurface() ? to.kind.AsSurface()->source.AsSampledMesh() : nullptr;
       S::GasOfT* gas = mesh ? nullptr : to.kind.AsDensity()->gas.get();
       if (mesh) mesh->samples.clear();

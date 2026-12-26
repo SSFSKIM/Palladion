@@ -17,6 +17,14 @@ namespace palladion::eval {
 
 namespace S = schema;
 
+namespace {
+/// Whether a surface is one of a stiff run's things.
+bool has(const S::Bake* run, std::uint32_t surface) {
+  const S::StiffSolver* stiff = run ? run->solver_as_StiffSolver() : nullptr;
+  return stiff && stiff->things() && std::ranges::any_of(*stiff->things(), [&](const S::StiffThing* t) { return t->of() && std::ranges::find(*t->of(), surface) != t->of()->end(); });
+}
+}  // namespace
+
 bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -62,6 +70,13 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (b->gravity() && !number(b->gravity())) wrong("has a gravity that is no number");
     if (b->space() != kNone && b->space() >= count) wrong("lies in the space of " + called(b->space()));
     if (b->done() > b->steps() + 1u) wrong("has more samples than steps");
+
+    if (b->with() != kNone) {
+      const S::Bake* w = b->with() < count ? nodes->Get(b->with())->kind_as_Bake() : nullptr;
+      if (!b->solver_as_ClothSolver() || !w || !w->solver_as_StiffSolver()) wrong("is worked out with " + called(b->with()) + ", and only a cloth is, with stiff bodies");
+      else if (w->step() != b->step() || w->steps() != b->steps() || w->begin() != b->begin() || w->moments() != b->moments() || w->metres() != b->metres())
+        wrong("is worked out with " + called(b->with()) + ", which goes in other steps");
+    }
 
     const std::uint32_t gives = b->gives() ? b->gives()->size() : 0;
     if (!gives) wrong("gives nothing");
@@ -471,7 +486,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
         if (!b->solver_as_StiffSolver()) ask(p->node(), K::Property, P::Slack);
         if (p->with() < nodes.size()) p->among() ? surface(p->with()) : ask(p->with(), K::Transform);
       } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
-        surface(q->node());
+        if (!has(b->with() < nodes.size() ? nodes.Get(b->with())->kind_as_Bake() : nullptr, q->node())) surface(q->node());  // those move each other
       } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
         for (const P id : {P::Velocity, P::Outward, P::Strength, P::Heat}) ask(v->node(), K::Property, id);
         ask(v->node(), K::Transform), ask(v->node(), K::Paint);

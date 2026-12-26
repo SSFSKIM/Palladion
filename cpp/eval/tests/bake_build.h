@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <memory>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,42 @@ struct Changing : Package {
     set(node, id, a);
     tween(node, id, way, constant(a), constant(b));
   }
+  void along_time(std::uint32_t surface) { base(surface, S::PropertyId::SampleTime, expr({b.time().id})); }
+  /// A cloth of nx by nz points in x and z, a metre wide and as high as they make it, and what its run says of it. Its one sample names a blob.
+  std::pair<std::uint32_t, std::unique_ptr<S::ClothPartT>> sheet(std::array<std::uint8_t, 32> start_blob, std::uint64_t size, std::uint32_t nx, std::uint32_t nz) {
+    const float gap = 1.f / float(nx - 1);
+    std::vector<float> start, pattern;
+    std::vector<std::uint32_t> faces;
+    for (std::uint32_t j = 0; j < nz; ++j)
+      for (std::uint32_t i = 0; i < nx; ++i) {
+        start.insert(start.end(), {gap * float(i), 0, gap * float(j)}), pattern.insert(pattern.end(), {gap * float(i), gap * float(j)});
+        const std::uint32_t a = j * nx + i;
+        if (i + 1 < nx && j + 1 < nz) faces.insert(faces.end(), {a, a + 1, a + nx + 1, a, a + nx + 1, a + nx});
+      }
+    auto file = std::make_unique<S::BlobT>();
+    file->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(start_blob));
+    file->size = size, file->role = "shape";
+    pkg->blobs.push_back(std::move(file));
+    S::SampledMeshT m;
+    flatbuffers::FlatBufferBuilder fbb;
+    m.mesh = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateShapeMeshDirect(fbb, nx * nz, &faces))));
+    m.sample_step = frame;
+    S::ShapeSampleT at;
+    at.points = std::uint32_t(pkg->blobs.size() - 1);
+    at.low = std::make_unique<S::Vec3>(0, 0, 0), at.high = std::make_unique<S::Vec3>(1, 0, gap * float(nz - 1));
+    m.samples.push_back(std::make_unique<S::ShapeSampleT>(at));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    auto part = std::make_unique<S::ClothPartT>();
+    part->pattern = std::make_unique<S::ResourceRef>(ref(column_data(pattern))), part->start = std::make_unique<S::ResourceRef>(ref(column_data(start)));
+    part->fabric = std::make_unique<S::FabricT>();
+    S::FabricT& f = *part->fabric;
+    f.weight = .12, f.stretch_warp = 200, f.stretch_weft = 200, f.shear = 20, f.bend_warp = f.bend_weft = 2e-5, f.friction = .35, f.loss = .003;
+    return {add(std::move(k), 0, "Cloth"), std::move(part)};
+  }
 };
 
 /// A cloth of nx by nz points, a metre wide and as high as they make it, whose left edge goes along with a pole; one step a
@@ -54,48 +91,15 @@ struct Flag : Changing {
     pin = add(std::move(k), 0, "Pin");
     base(pin, S::PropertyId::Strength, constant({1}));
 
-    // The sheet, in x and z.
-    const float gap = 1.f / float(nx - 1);
-    std::vector<float> start, pattern;
-    std::vector<std::uint32_t> faces, edge;
-    for (std::uint32_t j = 0; j < nz; ++j)
-      for (std::uint32_t i = 0; i < nx; ++i) {
-        start.insert(start.end(), {gap * float(i), 0, gap * float(j)}), pattern.insert(pattern.end(), {gap * float(i), gap * float(j)});
-        const std::uint32_t a = j * nx + i;
-        if (i == 0) edge.push_back(a);
-        if (i + 1 < nx && j + 1 < nz) faces.insert(faces.end(), {a, a + 1, a + nx + 1, a, a + nx + 1, a + nx});
-      }
-    {
-      auto b = std::make_unique<S::BlobT>();
-      b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(start_blob));
-      b->size = start_size, b->role = "shape";
-      pkg->blobs.push_back(std::move(b));
-      S::SampledMeshT m;
-      flatbuffers::FlatBufferBuilder fbb;
-      m.mesh = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateShapeMeshDirect(fbb, nx * nz, &faces))));
-      m.sample_step = frame;
-      S::ShapeSampleT at;
-      at.points = std::uint32_t(pkg->blobs.size() - 1);
-      at.low = std::make_unique<S::Vec3>(0, 0, 0), at.high = std::make_unique<S::Vec3>(1, 0, gap * float(nz - 1));
-      m.samples.push_back(std::make_unique<S::ShapeSampleT>(at));
-      S::SurfaceT s;
-      s.source.Set(std::move(m));
-      s.double_sided = true;
-      k = {};
-      k.Set(std::move(s));
-      cloth = add(std::move(k), 0, "Cloth");
-    }
+    std::unique_ptr<S::ClothPartT> part;
+    std::vector<std::uint32_t> edge;
+    for (std::uint32_t j = 0; j < nz; ++j) edge.push_back(j * nx);
+    std::tie(cloth, part) = sheet(start_blob, start_size, nx, nz);
     base(cloth, S::PropertyId::Translation, constant({-1, 0, 2}));
     along_time(cloth);
 
     S::BakeT run;
     S::ClothSolverT solver;
-    auto part = std::make_unique<S::ClothPartT>();
-    part->pattern = std::make_unique<S::ResourceRef>(ref(column_data(pattern)));
-    part->start = std::make_unique<S::ResourceRef>(ref(column_data(start)));
-    part->fabric = std::make_unique<S::FabricT>();
-    S::FabricT& f = *part->fabric;
-    f.weight = .12, f.stretch_warp = 200, f.stretch_weft = 200, f.shear = 20, f.bend_warp = f.bend_weft = 2e-5, f.friction = .35, f.loss = .003;
     solver.parts.push_back(std::move(part));
     run.solver.Set(std::move(solver));
     run.space = cloth, run.gives = {cloth};
@@ -115,7 +119,6 @@ struct Flag : Changing {
     bake = add(std::move(k), 0, "Cloth");
     t().root = frames(length);
   }
-  void along_time(std::uint32_t surface) { base(surface, S::PropertyId::SampleTime, expr({b.time().id})); }
   S::BakeT& run() { return *pkg->composition->nodes[bake]->kind.AsBake(); }
   S::ClothPartT& part() { return *run().solver.AsClothSolver()->parts[0]; }
   S::SampledMeshT& shape() { return *pkg->composition->nodes[cloth]->kind.AsSurface()->source.AsSampledMesh(); }
@@ -310,6 +313,28 @@ struct Blocks : Changing {
     run().reads.push_back(std::make_unique<S::BakeReadT>());
     run().reads.back()->to = to, run().reads.back()->what.Set(std::move(holds));
   }
+  /// A cloth a metre square that lies level, `high` over the floor and about its middle, and meets the things of these surfaces in one run with them; its Bake.
+  std::uint32_t covered(std::vector<std::uint32_t> of, double high, std::array<std::uint8_t, 32> start_blob = {1}, std::uint64_t size = 64, std::uint32_t across = 9) {
+    auto [node, part] = sheet(start_blob, size, across, across);
+    cloth = node;
+    base(cloth, S::PropertyId::Translation, constant({-.5, -.5, high})), base(cloth, S::PropertyId::Rotation, constant({-.7071067811865476, 0, 0, .7071067811865476}));
+    along_time(cloth);
+    S::BakeT its;
+    S::ClothSolverT solver;
+    solver.parts.push_back(std::move(part));
+    its.solver.Set(std::move(solver));
+    its.space = cloth, its.gives = {cloth}, its.with = bake, its.gravity = std::make_unique<S::Vec3>(0, 0, -9.81), its.step = frame;
+    of.push_back(floor);
+    for (const std::uint32_t n : of) {
+      S::BakeBodyT q;
+      q.node = n;
+      its.reads.push_back(std::make_unique<S::BakeReadT>()), its.reads.back()->to = 0, its.reads.back()->what.Set(std::move(q));
+    }
+    S::NodeKindUnion k;
+    k.Set(std::move(its));
+    return add(std::move(k), 0, "Cloth");
+  }
+  std::uint32_t cloth = 0;
   S::BakePinT& held() { return *run().reads[1]->what.AsBakePin(); }
   S::BakeBodyT& on() { return *run().reads[0]->what.AsBakeBody(); }
 };

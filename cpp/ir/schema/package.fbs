@@ -1682,6 +1682,7 @@ table Bake {
   gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts, or tables
   metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
   from_rest:bool (id: 16);        // in `settle` the figures that it touches or hangs from go from their rest, as their rigs have it, to their first pose
+  with:uint = 4294967295 (id: 17);  // of a cloth: the Bake of the stiff bodies in whose run it is worked out, as they push each other, step by step alike; 0xFFFFFFFF: by itself
   draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
   // Written by the build.
   run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
@@ -1712,7 +1713,7 @@ table BakePin {
 }
 
 /// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
-/// outside; of an open one on the side on which it is.
+/// outside; of an open one on the side on which it is. Or a Surface of one of the things of the run that it is worked out `with`: then each moves the other.
 table BakeBody {
   node:uint (id: 0);
   friction:double = 0.5 (id: 1);  // to stiff bodies: as theirs

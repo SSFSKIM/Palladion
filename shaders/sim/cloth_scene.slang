@@ -97,6 +97,7 @@ struct Scene {
     float rub;                         // the share of all speed that goes in a second, while what it hangs from is brought to where a story begins
     uint waits;                        // 1: the stiff bodies don't move yet, however fast they will begin
     float beat, mass;                  // the small step that contact's stiffness goes by, however short they are; a point's
+    float home[12];                    // rows of what takes this space to the one that samples lie in
     Space space;
     Gust winds[4];
 };

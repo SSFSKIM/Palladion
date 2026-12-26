@@ -925,4 +925,76 @@ TEST(Loose, TheBuildPutsInWhereTheyAre) {
   EXPECT_EQ(names(some), all);
 }
 
+// ---- A cloth and stiff bodies in one run ---------------------------------------------------------------------------------
+
+TEST(Together, OneRunGivesTheClothAndTheThings) {
+  Folder f;
+  const sim::Digest start = f.put(1);
+  Blocks blocks(2, 20);
+  const std::uint32_t with = blocks.covered({blocks.blocks[1]}, .6, start);
+  const Built none = packed(blocks, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].called, "Cloth with Loose"); EXPECT_EQ(none.states[0].of, 21u);
+  const auto all = names(none);
+  ASSERT_EQ(all.size(), 1u + 24 + 20);
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 24 + 6; ++n) {
+      std::vector<std::uint8_t> rows(4 * 13 * 3, 0);
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here";
+      e.samples.push_back({f.put(std::uint8_t(n)), 64, {0, 0, 0}, {1, 1, float(n)}, {}}), e.samples.push_back({f.store.put(rows), rows.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(blocks, f.at);
+  const auto& nodes = *some.container->package()->composition()->nodes();
+  const S::Bake &its = *nodes.Get(with)->kind_as_Bake(), &theirs = *nodes.Get(blocks.bake)->kind_as_Bake();
+  EXPECT_EQ(its.done(), 6u); EXPECT_EQ(theirs.done(), 6u);
+  EXPECT_TRUE(std::ranges::equal(*its.run()->bytes(), *theirs.run()->bytes()));
+  EXPECT_EQ(some.table(blocks).samples()->Get(0)->count(), 6u);
+  const auto& drawn = *nodes.Get(blocks.cloth)->kind_as_Surface()->source_as_SampledMesh();
+  ASSERT_EQ(drawn.samples()->size(), 6u);
+  EXPECT_EQ(some.blob(drawn.samples()->Get(2)->points()), f.put(26)); EXPECT_EQ(drawn.samples()->Get(2)->high()->z(), 26);
+}
+
+TEST(Together, TheirNamesHangOnAllOfBoth) {
+  const auto run = [](const std::function<void(Blocks&, S::BakeT&)>& change = {}) {
+    Blocks f(2, 20);
+    const std::uint32_t its = f.covered({f.blocks[0], f.blocks[1]}, .6, kStart);
+    if (change) change(f, *f.pkg->composition->nodes[its]->kind.AsBake());
+    return names(packed(f));
+  };
+  const auto plain = run();
+  EXPECT_EQ(plain, run());
+  const auto same = [&](const std::function<void(Blocks&, S::BakeT&)>& change) { return shared(plain, run(change)); };
+  EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.thing(1).density = 900; }), 0u);
+  EXPECT_EQ(same([](Blocks&, S::BakeT& b) { b.solver.AsClothSolver()->parts[0]->fabric->weight = .3; }), 0u);
+  EXPECT_EQ(same([](Blocks&, S::BakeT& b) { b.reads.erase(b.reads.begin()); }), 0u) << "which of them it meets";
+  EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.4, .6}); }), 0u) << "where it lies among them";
+  EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.turns(f.floor, P::Translation, {0, 0, -.05}, {0, 0, .3}, 10, 20); }), 24u + 11);
+  EXPECT_EQ(same([](Blocks& f, S::BakeT&) { f.set(f.cloth, P::BaseColor, {1, 0, 0}); }), plain.size());
+}
+
+TEST(Together, WhatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  const std::vector<std::pair<std::function<void(Blocks&, S::BakeT&)>, std::string>> cases = {
+      {[](Blocks&, S::BakeT&) {}, ""},
+      {[](Blocks& f, S::BakeT& b) { b.with = f.floor; }, "only a cloth is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { f.run().with = b.with; }, "only a cloth is, with stiff bodies"},
+      {[](Blocks& f, S::BakeT& b) { b.step = f.frame / 2, f.pkg->composition->nodes[f.cloth]->kind.AsSurface()->source.AsSampledMesh()->sample_step = f.frame / 2; }, "which goes in other steps"},
+      {[](Blocks& f, S::BakeT& b) { b.with = 0xFFFFFFFFu; (void)f; }, "one simulation that goes by another's is not done yet"},
+      {[](Blocks& f, S::BakeT&) { f.set(f.cloth, P::Translation, {-.5, -.5, .43}); }, "inside Box at line"},
+      {[](Blocks& f, S::BakeT&) { f.turns(f.cloth, P::Translation, {-.5, -.5, .6}, {0, 0, .6}, 5, 10); }, "lies in something that moves"},
+      {[](Blocks& f, S::BakeT&) { f.covered({f.blocks[0]}, .8, kStart); }, "meets several cloths"},
+  };
+  for (const auto& [change, why] : cases) {
+    Blocks f(2, 20);
+    const std::uint32_t its = f.covered({f.blocks[0], f.blocks[1]}, .6, kStart);
+    change(f, *f.pkg->composition->nodes[its]->kind.AsBake());
+    const std::string said = refused(f);
+    if (why.empty()) EXPECT_EQ(said, "");
+    else EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
 }  // namespace

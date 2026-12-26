@@ -700,6 +700,7 @@ class ClothSolver final : public ClothPartner {
     s.dt = dt_, s.gap = float(f_.gap), s.slack = float(f_.ahead), s.mu = float(b.friction), s.hard = float(kHard), s.soak = float(kSoak);
     s.airN = float(kAcross), s.airT = float(kAlong), s.lean = float(.5 * kAir * kLean), s.stand = float(.5 * kAir * kStand), s.crowded = float(f_.crowded), s.even = float(kEven), s.quantum = quantum_, s.still = float(kStill), s.calm = calm_, s.rub = std::min(given_.rub, .5f / dt_), s.space = given_.space;
     if (beside_) s.eases = state(o_.eases), s.stiff = p.record + whole_bytes(sizes().record), s.waits = waits_, s.beat = beat_, s.mass = float(f_.mass);
+    std::ranges::copy(f_.cloth.home, s.home);
     std::copy(given_.winds.begin(), given_.winds.end(), s.winds);
     std::memcpy(to.data(), &s, sizeof s);
     if (!given_.holds.empty()) std::memcpy(to.data() + sizeof s, given_.holds.data(), given_.holds.size() * sizeof(ClothHold));
@@ -845,6 +846,7 @@ class ClothPlan final : public Plan {
     }
     const Fabric& b = f_.cloth.fabric;
     for (const double v : {b.weight, b.stretch_warp, b.stretch_weft, b.shear, b.bend_warp, b.bend_weft, b.friction, b.loss, f_.cloth.step, f_.cloth.unit, f_.cloth.calm, double(f_.cloth.settle)}) number(v);
+    add(f_.cloth.home.data(), sizeof f_.cloth.home);
     const ClothMesh& m = f_.cloth.mesh;
     number(m.points), number(double(m.faces.size())), number(double(m.layers.size()));
     add(m.faces.data(), m.faces.size() * 12), add(m.pattern.data(), m.pattern.size() * 16), add(m.start.data(), m.start.size() * 12), add(m.layers.data(), m.layers.size() * 8);

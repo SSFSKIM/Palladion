@@ -53,10 +53,11 @@ struct Scene {
   float rub;
   std::uint32_t waits;
   float beat, mass;
+  float home[12];
   ClothSpace space;
   ClothGust winds[4];
 };
-static_assert(sizeof(Scene) == 54 * 8 + 16 * 4 + 25 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
+static_assert(sizeof(Scene) == 54 * 8 + 16 * 4 + 37 * 4 + 156 + 4 * 68 && sizeof(Scene) % 8 == 0);
 
 struct Push {
   std::uint64_t scene = 0;

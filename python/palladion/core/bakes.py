@@ -194,12 +194,13 @@ class Bake(Tracker):
 
     KIND = fb.NodeKind.Bake
 
-    def __init__(self, gives: Surface | Density | tuple[Table, ...], winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node | None], ...] = (), **kw):
+    def __init__(self, gives: Surface | Density | tuple[Table, ...], winds: list[Wind], *, step: int, settle: int, things: tuple[tuple[Node, Node | None], ...] = (), beside: Bake | None = None, **kw):
         super().__init__(**kw)
         self.gives, self.winds, self.step, self.settle, self.things = gives, winds, step, settle, things
+        self.beside = beside  # of a cloth, the stiff bodies' that it meets, which are worked out with it; and of these the cloth's
 
 
-def _let_loose(core, run: Loose, things: list[Node]) -> None:
+def _let_loose(core, run: Loose, things: list[Node]) -> Bake:
     """The run of stiff bodies: each goes by its row of a table, and until it is let go as another node does, which takes over how the scene moves it."""
     from .scene import SceneInvalid
 
@@ -220,6 +221,7 @@ def _let_loose(core, run: Loose, things: list[Node]) -> None:
     bake = Bake(tables, [], step=step, settle=0, things=(*zip(singles, leads, strict=True), *((n, None) for n in copied)), type_name="Loose")
     bake.site = things[0].site
     core.root.add(bake)
+    return bake
 
 
 def _place_copies(n: Copies, step: int) -> None:
@@ -284,8 +286,9 @@ def settle(core) -> None:
     for n in nodes:
         if (thing := n.__dict__.get("loose")) is not None:
             loose.setdefault(id(thing.run), []).append(n)
-    for things in loose.values():
-        _let_loose(core, things[0].loose.run, things)
+    cloths = [n for n in nodes if n.__dict__.get("cloth") is not None]
+    beside = _together(cloths, loose) if loose else {}
+    runs = {run: _let_loose(core, things[0].loose.run, things) for run, things in loose.items()}
     frame = core.frame
     step = frame * max(1, math.ceil(FLICKS_PER_SECOND / frame / 30 - 1e-9))  # 24, 25 or 30 samples a second
     for n in nodes:
@@ -293,21 +296,53 @@ def settle(core) -> None:
         if cloth is None and smoke is None:
             continue
         blows = [w for w in winds if (w.only is None or n in w.only) and (w.exclude is None or n not in w.exclude)]
+        with_it = beside.get(id(n)) and runs[id(beside[id(n)][0].loose.run)]
+        its = with_it.step if with_it else step  # in one go they take the same steps, and what is knocked turns at once
         if cloth is not None:
             seconds = cloth.settle if cloth.settle is not None else 2.0 if blows and cloth.pins else 0.0
-            n.shape.step = step
+            n.shape.step = its
             for pin in cloth.pins:
                 if pin.parent is None:
                     core.root.add(pin)
         else:
             seconds, n.sample_step = smoke.settle, step
-        run = Bake(n, blows, step=step, settle=math.ceil(seconds * FLICKS_PER_SECOND / step - 1e-6), type_name=n.type_name)
+        run = Bake(n, blows, step=its, settle=math.ceil(seconds * FLICKS_PER_SECOND / its - 1e-6), beside=with_it, type_name=n.type_name)
         run.site = n.site
+        if with_it:
+            with_it.beside = run
         core.root.add(run)
 
 
-def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset = frozenset()) -> list[Surface]:
-    """The surfaces of the things that a run `does` something with, each once, in the order it names them, and none under the nodes of the ids `but`."""
+def _together(cloths: list[Surface], loose: dict[int, list[Node]]) -> dict[int, tuple[Node, ...]]:
+    """By a cloth's id, which loose things it meets, if any: those that it names, and all of a run that names it. What meets is worked out in one go."""
+    out, taken = {}, {}
+    for n in cloths:
+        named = {id(run := t.loose.run): run for q in (*n.cloth.touches, *n.cloth.met) if (t := _loose_at(q, loose)) is not None}
+        for things in loose.values():
+            if any(n is q or _in(n, q) for q in things[0].loose.run.touches):
+                named[id(things[0].loose.run)] = things[0].loose.run
+        if len(named) > 1:
+            raise NotImplementedError(f"P.{n.type_name}: it meets the things of {len(named)} P.Loose. Things that meet one cloth meet each other too: name them all in one P.Loose")
+        for run in named:
+            if (other := taken.setdefault(run, n)) is not n:
+                raise NotImplementedError(f"P.{n.type_name}: the loose things that it meets meet another cloth, P.{other.type_name}, too, and in one run there is one cloth yet: "
+                                          "sew the two into one, or leave these things out of the touches= of one")
+            out[id(n)] = loose[run]
+    return out
+
+
+def _in(n: Node, q: Node) -> bool:
+    return any(a is q for a in _above(n))
+
+
+def _loose_at(q: Node, loose) -> Node | None:
+    """A loose thing that a node is, is part of, or holds."""
+    return next((a for a in _above(q) if a.__dict__.get("loose") is not None), None) or next((n for things in loose.values() for n in things if _in(n, q)), None)
+
+
+def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset = frozenset(), loose: Loose | None = None) -> list[Surface]:
+    """The surfaces of the things that a run `does` something with, each once, in the order it names them, and none under the nodes of the ids `but`. Copies that
+    are `loose` in that run are each there."""
     from .scene import SceneInvalid
 
     out = {}
@@ -321,7 +356,7 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset
                 found = True
                 continue
             stack.extend(reversed(q.children))
-            if does != "has" and (copies := next((a for a in _above(q) if isinstance(a, Copies)), None)) is not None:
+            if does != "has" and (copies := next((a for a in _above(q) if isinstance(a, Copies)), None)) is not None and (loose is None or (t := copies.__dict__.get("loose")) is None or t.run is not loose):
                 raise NotImplementedError(f"P.{n.type_name}: {copies.type_name}, which it {does}, is copied, and that is not worked out yet: only what stands for itself is. Say each of them, P.Group(*[thing.copy().move_to(place) for place in places])")
             if isinstance(q, Surface) and q is not n:
                 if q.__dict__.get("cloth") is not None:
@@ -381,7 +416,13 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     cloth = isinstance(n.gives, Surface)
     said = n.gives.cloth if cloth else n.gives.smoke
     solver = (_cloth if cloth else _smoke)(emitter, n, read)
-    for q in _skins(emitter, n.gives, (*said.touches, *said.met) if cloth else said.touches, "touches"):
+    around, loose = (*said.touches, *said.met) if cloth else said.touches, None
+    if cloth and n.beside is not None:
+        things = [thing for thing, _ in n.beside.things]
+        loose = things[0].loose.run
+        if any(_in(n.gives, q) for q in loose.touches):
+            around = (*around, *things)
+    for q in _skins(emitter, n.gives, around, "touches", loose=loose):
         fb.BakeBodyStart(b)
         fb.BakeBodyAddNode(b, emitter.node_index[id(q)])
         read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
@@ -404,6 +445,8 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
     fb.BakeAddSettle(b, n.settle)  # and as many steps as the scene is long: the build counts them
     fb.BakeAddMoments(b, 1)
     fb.BakeAddGives(b, gives)
+    if n.beside is not None:
+        fb.BakeAddWith(b, emitter.node_index[id(n.beside)])
     return n.KIND, fb.BakeEnd(b)
 
 
@@ -485,7 +528,7 @@ def _stiff(emitter, n: Bake) -> int:
             fb.BakePinAddNode(b, at[id(pin)])
             fb.BakePinAddPoints(b, fb.CreateResourceRef(b, points))
             read(fb.BakeInput.BakePin, fb.BakePinEnd(b), 0 if copied is None else tables[id(thing.table)])
-    own = frozenset(id(thing) for thing, _ in n.things)
+    own = frozenset((*(id(thing) for thing, _ in n.things), *(() if n.beside is None else (id(n.beside.gives),))))
     for touched in run.touches:
         friction, bounce = run.stuffs.get(id(touched), (.5, .2))
         for q in _skins(emitter, n, (touched,), "touches", own):

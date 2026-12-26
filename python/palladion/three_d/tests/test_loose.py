@@ -223,3 +223,75 @@ def test_gravity_is_the_scenes():
     with pytest.raises(ValueError, match="1.62 on the moon"):
         P.Scene(gravity="down")
     assert P.Scene(gravity=(1, 0, -2)).core.gravity == (1, 0, -2)
+
+
+def spread(cloth=(), loose=(), **more):
+    """A cloth over two boxes on a table: what the cloth and the boxes each say they touch."""
+    scene = P.Scene(fps=24)
+    table, boxes = P.Box(4, 4, .1).shift((0, 0, -.05)), P.Group(P.Box(.2, .2, .2).shift((-.3, 0, .1)), P.Box(.2, .2, .2).shift((.3, 0, .1)))
+    named = {"table": table, "boxes": boxes, "one": boxes[0]}
+    sheet = P.Cloth(width=1, depth=1, spacing=.1, touches=[named[k] for k in cloth]).shift((0, 0, .5))
+    named["sheet"] = sheet
+    things = P.Loose(boxes, touches=[named[k] for k in loose], **more)
+    scene.add(table, things, sheet)
+    scene.play(P.Wait(1))
+    return scene
+
+
+def pair(package):
+    """The stiff bodies' Bake and the cloth's, by where they are, and the names of what each touches."""
+    found = {}
+    for k, n in enumerate(package.nodes):
+        if n.KindType() == fb.NodeKind.Bake:
+            bake = package.table(fb.Bake, n.Kind())
+            found[bake.SolverType()] = (k, bake, [r.Node() for r in package.reads(bake) if isinstance(r, fb.BakeBody)])
+    return found[fb.BakeSolver.StiffSolver], found[fb.BakeSolver.ClothSolver]
+
+
+@pytest.mark.parametrize("cloth, loose, meets", [(("table", "boxes"), ("table",), 3), (("table",), ("table", "sheet"), 3), (("table", "one"), ("table",), 2), (("boxes",), ("table", "sheet"), 2)])
+def test_a_cloth_and_the_things_that_it_meets_are_one_run_whoever_names_the_other(cloth, loose, meets):
+    p = Package(spread(cloth, loose))
+    (at, stiff, floor), (_, its, on) = pair(p)
+    assert its.With() == at and stiff.With() == 0xFFFFFFFF and its.Step() == stiff.Step()
+    assert len(floor) == 1 and len(on) == meets and sum(p.nodes[n].TypeName() == b"Box" for n in on) == meets
+
+
+def test_a_cloth_that_meets_none_of_them_is_a_run_of_its_own():
+    p = Package(spread(("table",), ("table",)))
+    (_, stiff, _), (_, its, _) = pair(p)
+    assert its.With() == 0xFFFFFFFF
+
+
+def test_together_they_go_in_the_finer_steps():
+    scene = P.Scene(fps=60)
+    ball = P.Sphere(radius=.1).shift((0, 0, 1))
+    scene.add(P.Loose(ball), P.Cloth(width=1, depth=1, spacing=.1, touches=ball, settle=1))
+    scene.play(P.Wait(1))
+    p = Package(scene)
+    (_, stiff, _), (_, its, _) = pair(p)
+    assert its.Step() == stiff.Step() == FLICKS // 60 and its.Settle() == 60
+    mesh = next(p.table(fb.Surface, n.Kind()) for n in p.nodes if n.TypeName() == b"Cloth" and n.KindType() == fb.NodeKind.Surface)
+    assert p.table(fb.SampledMesh, mesh.Source()).SampleStep() == FLICKS // 60
+
+
+def test_a_cloth_meets_every_one_of_loose_copies():
+    scene = P.Scene(fps=24)
+    _, _, copies = heap()
+    scene.add(P.Loose(copies), P.Cloth(width=1, depth=1, spacing=.1, touches=copies))
+    scene.play(P.Wait(1))
+    (_, _, _), (_, _, on) = pair(Package(scene))
+    assert len(on) == 3  # the coin, and the ball of two
+
+
+def test_one_run_has_one_cloth_yet():
+    scene = P.Scene(fps=24)
+    box = P.Box(.1, .1, .1)
+    scene.add(P.Loose(box), *[P.Cloth(width=1, depth=1, spacing=.1, touches=box).shift((0, 0, 1 + k)) for k in range(2)])
+    scene.play(P.Wait(1))
+    with pytest.raises(NotImplementedError, match="one cloth yet"):
+        Package(scene)
+    scene, boxes = P.Scene(fps=24), [P.Box(.1, .1, .1).shift((k, 0, 0)) for k in range(2)]
+    scene.add(*[P.Loose(b) for b in boxes], P.Cloth(width=1, depth=1, spacing=.1, touches=boxes).shift((0, 0, 1)))
+    scene.play(P.Wait(1))
+    with pytest.raises(NotImplementedError, match="name them all in one P.Loose"):
+        Package(scene)

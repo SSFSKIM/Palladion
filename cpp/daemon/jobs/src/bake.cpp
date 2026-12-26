@@ -56,7 +56,7 @@ JobReply bake_job(const JobRequest& q) {
           continue;
         }
         w.reached = w.list->reach(*w.run.names);
-        const std::int64_t past = std::max<std::int64_t>(own_until(*evaluator, *package->container().package()->composition(), w.run.gives[0], r.until()) - w.run.state.begin, 0);
+        const std::int64_t past = std::max<std::int64_t>(own_until(*evaluator, *package->container().package()->composition(), w.run.as_of, r.until()) - w.run.state.begin, 0);
         const std::int64_t samples = past / w.run.state.step + (past % w.run.state.step != 0);  // the one after a time between two too
         w.until = std::uint32_t(std::min<std::int64_t>(w.run.plan->settle + std::min<std::int64_t>(samples, w.run.plan->steps), w.run.plan->moments()));
         all.push_back(std::move(w));
