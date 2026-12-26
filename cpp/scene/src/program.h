@@ -18,6 +18,7 @@
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
@@ -606,6 +607,15 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
+  /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples
+  /// alone, from where each has come, which is where it was first.
+  struct CloudUse {
+    std::shared_ptr<const Puffs> puffs;
+    std::shared_ptr<const Cloud> cloud;
+    std::optional<CloudBox> always;
+    std::vector<std::array<float, 3>> from;
+  };
+  std::map<std::uint32_t, CloudUse> clouds;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a
   /// step may have been written after the picture had changed already, so no step that runs tells when it is to be written again.

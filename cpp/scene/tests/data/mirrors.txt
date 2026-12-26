@@ -70,7 +70,9 @@ frame_snapshot.cpp	5ccc28698b6b1b31d79ede0a8169c22e
 # (Node.at_opening) does not vary within one; from frame to frame varies.cpp asks whether its own time rests (OwnTimes::rests).
 # N6 read (schema 71): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
 # refuses every Density, so varies.cpp has nothing to follow.
-static_path.cpp	4130d438e7629225367ddce3683e4bed
+# C12-densities (schema 74): a Cloud stands by the rows of its table as a Copies does (NodePrep::uses_rows), in static_path.cpp, the
+# read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
+static_path.cpp	39d02a8612c125e09134d40772b90456
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -97,7 +99,8 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	e8abd68ceaf3b681cf3daaee603d3a6d
+# C12-densities (schema 74): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+read_graph	7bb503cf3fded9fed438b4a79b5a5082
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -124,5 +127,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # C3 (Copies' tables; N1's read of it is owed): a Copies' step leaves where its tables stand in the node (EvaluatedNode::along); no memo
 # holds it, for a memo holds only what draws in 2D (open.cpp geometry_slot).
 run_geometry	ac5cead816e11b8ff351704594d401a1
-run_step's geometry case	52580a7cff3f74fd5fb7e38d0787c542
+# C12-densities (schema 74): and so does a Cloud's; a Cloud draws nothing in 2D either.
+run_step's geometry case	afa66adf39cd21561d35b0ee991980cf
 warp	4f932bc16783ca59422dd96c69fcdee8

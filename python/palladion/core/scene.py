@@ -1307,13 +1307,32 @@ class _Emitter:
         if isinstance(n, N.Density):
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the shader of a thing in space", n.shader), n.site)
+            cloud = None
+            if n.cloud is not None:
+                names, look = [c.name for c in n.table.columns], n.cloud
+                fb.CloudOfStart(b)
+                fb.CloudOfAddTable(b, self.node_index[id(n.table)])
+                for name in N.CloudLook.COLUMNS:
+                    if name in names:
+                        getattr(fb, f"CloudOfAdd{name.capitalize()}")(b, names.index(name))
+                fb.CloudOfAddHeadsWide(b, float(look.heads))
+                fb.CloudOfAddEdge(b, float(look.edge))
+                fb.CloudOfAddThick(b, float(look.thick))
+                fb.CloudOfAddRagged(b, float(look.ragged))
+                fb.CloudOfAddBase(b, bool(look.base))
+                fb.CloudOfAddWind(b, float(look.wind))
+                fb.CloudOfAddSeed(b, fb.CreateVec3(b, *look.seed))
+                cloud = fb.CloudOfEnd(b)
             fb.DensityStart(b)
+            if cloud is not None:
+                fb.DensityAddCloud(b, cloud)
+                fb.DensityAddDetail(b, n.detail)
             if n.shader is not None:
                 fb.DensityAddShader(b, self.node_index[id(n.shader)])
                 fb.DensityAddDetail(b, n.detail)
-                if n.box is not None:
-                    fb.DensityAddLow(b, fb.CreateVec3(b, *n.box[0]))
-                    fb.DensityAddHigh(b, fb.CreateVec3(b, *n.box[1]))
+            if n.box is not None:
+                fb.DensityAddLow(b, fb.CreateVec3(b, *n.box[0]))
+                fb.DensityAddHigh(b, fb.CreateVec3(b, *n.box[1]))
             fb.DensityAddKind(b, n.density_kind)
             fb.DensityAddCovers(b, n.covers)
             if n.core is not None:

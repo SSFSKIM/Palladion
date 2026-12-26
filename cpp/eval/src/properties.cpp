@@ -107,6 +107,7 @@ constexpr PropertyInfo kRows[] = {
     {P::Sheen, "sheen", 3, {0, 0, 0}},
     {P::SheenRoughness, "sheen_roughness", 1, {0.3}},
     {P::CutColor, "cut_color", 3, {0, 0, 0}},
+    {P::Age, "age", 1, {1}},
 };
 
 constexpr bool in_order() {
