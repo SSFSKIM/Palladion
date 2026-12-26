@@ -32,8 +32,11 @@ from .spring import Spring
 CLOTH = Spring(1.15, .34, weight=1.0, air=.55, inertia=.8, bend=8.0, limit=1.0, slower=1.25)
 #: What reaches so far below the hips, in lengths of the thigh, hangs from them; less is the body's own seat.
 DEEP = .3
-#: How far above the joint it begins to leave the body, in shares of the bone up from there; and how far below it hangs altogether, in shares of its length.
-RISE, LETS_GO = .3, .3
+#: How far up from the joint its drawing is looked at, in shares of the bone there; between which of these it can begin to leave the body; and how far below the joint
+#: it hangs altogether, in shares of its length.
+RISE, LEAVES, LETS_GO = 1.0, (.25, .85), .3
+#: It leaves the body where it begins to be wider than where it is narrowest, by so much: a bell at the shoulders, a dress at its waist.
+WIDER = 1.07
 #: It has a second bone below the knee if so much of the shin is under it.
 SHIN = .12
 #: Places along a thread, at which the drawing is held.
@@ -43,11 +46,11 @@ THICK = .075
 #: How soft it comes to lie on something, in radians.
 SOFT = .06
 #: How much of its length a thread that comes to the ground keeps before it is pushed aside there: the rest is taken up by folds.
-FOLDS = .55
+FOLDS = .35
 #: How far past its edge a drawing goes on opening as it does up to there, in shares of its half width.
 PAST = 1.2
 #: How many heights its edges are looked up at.
-HEIGHTS = 24
+HEIGHTS, ROUND = 24, 3
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,7 @@ class Hem(NamedTuple):
             far = np.interp(np.arange(HEIGHTS), known, far[known])
             for _ in range(3):  # a notch or a pocket is no edge
                 far = np.maximum(far, np.convolve(np.pad(far, 1, mode="edge"), (.25, .5, .25), "valid"))
+            far[-ROUND:] = np.maximum(far[-ROUND:], far[-ROUND - 1])  # nor is the round corner of a hem
             edges.append(tuple((side * far).tolist()))
         return Hem(deep, *edges)
 
@@ -124,13 +128,16 @@ class Hem(NamedTuple):
 
 class Threads:
     """The way of bending that this is, at rest: `at` the joint, `rise` how far above it the cloth begins to leave the body, `hem` what is drawn past it, `knee`
-    how far below the joint the threads bend, None where they end before that. One value for each place on the left, the middle and the right
+    how far below the joint the threads bend, None where they end before that. It leaves the body where it begins to be wider. One value for each place on the left, the middle and the right
     thread: how far it is from where the back has it."""
 
     def __init__(self, at: Sequence[float], rise: float, hem: Hem, knee: float | None):
-        self.at, self.rise, self.hem, self.knee = np.array(tuple(at)[:2], float), float(rise), hem, knee
+        self.at, self.hem, self.knee, self._from = np.array(tuple(at)[:2], float), hem, knee, float(rise)
+        self._heights = np.linspace(-self._from, hem.deep, HEIGHTS)
+        up = -np.linspace(*LEAVES, 25) * self._from  # from the joint upwards
+        wide = np.interp(up, self._heights, np.subtract(hem.right, hem.left))
+        self.rise = -float(up[np.argmax(wide <= WIDER * wide.min())])
         self.long = self.rise + hem.deep
-        self._heights = np.linspace(0, 1, HEIGHTS)
         #: The places on the threads, as shares of their length: closer where it leaves the body.
         self.shares = np.linspace(0, 1, PLACES + 1)[1:]
         q = np.r_[0.0, self.shares]
@@ -143,8 +150,8 @@ class Threads:
 
     def _edges(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Where the drawing's two edges are at shares of the way down."""
-        u = np.clip(q, 0, 1)
-        return tuple(self.at[0] + _through(self._heights, np.array(e), u)[0] for e in (self.hem.left, self.hem.right))
+        h = np.clip(q, 0, 1) * self.long - self.rise
+        return tuple(self.at[0] + _through(self._heights, np.array(e), h)[0] for e in (self.hem.left, self.hem.right))
 
     def _down(self, q: np.ndarray) -> np.ndarray:
         """How much of what each place on a thread does a height takes: a smooth way through them that sets out from nothing, and goes on straight below."""
@@ -206,7 +213,7 @@ class Threads:
         return out
 
     def _swung(self, k: int, angle: float) -> np.ndarray:
-        on = np.clip(self.shares / max(2 * self.rise / self.long, .2), 0, 1) * angle
+        on = np.clip((self.shares * self.long / self.rise - .5), 0, 1) * angle
         d = np.diff(self.rest[k], axis=0)
         c, s = np.cos(on), np.sin(on)
         return self.rest[k, 0] + np.cumsum(np.c_[c * d[:, 0] - s * d[:, 1], s * d[:, 0] + c * d[:, 1]], axis=0)
@@ -255,12 +262,14 @@ class Falling:
         self.spots = tuple(own(pair()) for _ in range(len(threads)))
         count = len(threads.bones(0))
         self.swings = tuple(tuple(tuple(own(pair()) for _ in range(3)) for _ in range(count)) for _ in range(2))
+        self.turned, self.pins = (tuple(own(pair()) for _ in range(2)) for _ in range(2))  # how the back is there, and where they hang from
+        self.wide = tuple(own(pair()) for _ in range(2))  # how far aside the ground sends them
         self.short = tuple(own(pair(1.0)) for _ in range(2))  # how much of their length they have left
         self.least = tuple(tuple(own(pair()) for _ in range(count)) for _ in range(2))
 
     @property
     def trackers(self) -> tuple:
-        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), *self.short, *(t for side in self.least for t in side))
+        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), *self.turned, *self.pins, *self.wide, *self.short, *(t for side in self.least for t in side))
 
     def fall(self, base: Callable, placed: Mapping, ground, stage: Stage, put: Callable) -> None:
         """Writes the values: `base(places)` where the back has places of the drawing, `placed` the joints, `ground` how high the ground is, None for none."""
@@ -272,13 +281,27 @@ class Falling:
             (px, py), = base([t.start(k)])
             (tx, ty), (wx, wy) = tops[k], (float(v) for v in t.start(k) - t.rest[k, 0])
             body = X.arctan2(wx * (py - ty) - wy * (px - tx), wx * (px - tx) + wy * (py - ty))  # how the back has turned there
-            at, carrier, swung = (px, py), body, []
+            put(self.turned[n].node, "value", (body, 0.0))
+            body = read(self.turned[n])
+            # Down to the joint the body holds what lies on it, and what is under it hangs away from it.
+            px, py = tx, ty
+            above = np.r_[q[q < t.rise / t.long], t.rise / t.long]
+            ways = np.diff(np.stack([np.interp(above, q, t.rest[k, :, c]) for c in (0, 1)], axis=1), axis=0).tolist()
+            for turn, (dx, dy) in zip(self._along((above[1:] + above[:-1]) / 2, side, body, [-stage.tilt * self.how.much + (1 - self.how.much) * body]), ways):
+                co, si = X.cos(turn), X.sin(turn)
+                px, py = px + co * dx - si * dy, py + si * dx + co * dy
+            put(self.pins[n].node, "value", (px, py))
+            px, py = read(self.pins[n], 0), read(self.pins[n], 1)
+            at, carrier, swung, wide = (px, py), body, [], None
+            if ground is not None:  # so little is left under it that folds don't take up the rest: it goes aside
+                put(self.wide[n].node, "value", (spreads(py - ground, FOLDS * t.hem.deep), 0.0))
+                wide = read(self.wide[n])
             for i, (_, _, way) in enumerate(t.bones(k)):
                 x, y = (float(v) for v in way)
                 long, lies = math.hypot(x, y), math.atan2(side * x, -y)
                 least = [leans(at, placed[a], placed[b], thick, long, side) for (a, b), thick in zip((leg[i:i + 2] for leg in self.legs.joints), self.legs.thick[n][i])]
-                if ground is not None:
-                    least.append(spreads(at, ground, FOLDS * long * math.cos(lies)) + lies)
+                if wide is not None:
+                    least.append(wide + lies)
                 within = None
                 if least:
                     most = least[0]
@@ -295,10 +318,10 @@ class Falling:
                 co, si = X.cos(turn), X.sin(turn)
                 at, carrier = (at[0] + co * x - si * y, at[1] + si * x + co * y), turn
                 swung.append(turn)
-            turns.append(self._along(middles, body, swung))
+            turns.append(self._along(middles, side, body, swung))
             short = 1.0
             if ground is not None:
-                put(self.short[n].node, "value", (X.clip((py - ground) / X.maximum(py - at[1], 1e-6), FOLDS, 1.0), 0.0))
+                put(self.short[n].node, "value", (X.clip((ty - ground) / X.maximum(ty - at[1], 1e-6), FOLDS, 1.0), 0.0))
                 short = read(self.short[n])
             shorts.append(short)
         turns.insert(1, [(a + b) / 2 for a, b in zip(*turns)])
@@ -317,16 +340,21 @@ class Falling:
                 bx, by = next(there)
                 put(self.values[k * PLACES + m].node, "value", (x - bx, y - by))
 
-    def _along(self, shares: np.ndarray, body, swung: Sequence) -> list:
-        """How a thread is turned at shares of its length: as the back where it leaves it, and then as its bones, round from the one to the next."""
+    def _along(self, shares: np.ndarray, side: int, body, swung: Sequence) -> list:
+        """How a thread is turned at shares of its length: as the back where it leaves it, and then as its bones, round from the one to the next. What turns
+        outwards does so from the top on, and what would turn inwards lies on the body down to the joint."""
         t, out = self.threads, []
-        hangs = (t.rise + LETS_GO * min(t.hem.deep, t.knee or t.hem.deep)) / t.long
+        hangs, joint = (t.rise + LETS_GO * min(t.hem.deep, t.knee or t.hem.deep)) / t.long, t.rise / t.long
         first = _wrap(swung[0] - body)
+        away = side * (X.sqrt(first * first + SOFT * SOFT) + side * first - SOFT) / 2
+        first = first - away
         if len(swung) > 1:
             cut = (t.rise + t.knee) / t.long
             half, more = .5 * min(1 - cut, cut - t.rise / t.long), _wrap(swung[1] - swung[0])
         for q in shares.tolist():
-            turn = body + first * _step(q / hangs)
+            turn = body + away * _step(q / hangs)
+            if share := _step((q - .7 * joint) / (hangs - .7 * joint)):
+                turn = turn + first * share
             if len(swung) > 1 and (share := _step((q - cut + half) / (2 * half))):
                 turn = turn + more * share
             out.append(turn)
@@ -356,10 +384,10 @@ def leans(n, a, b, thick, long, side: int, m=X):
     return m.minimum(along, end)
 
 
-def spreads(n, ground, long, m=X):
-    """The angle at which a thread from `n` comes to the ground with its end: a little of it bunches up first."""
-    short = m.clip(1 - (n[1] - ground) / long, 0.0, 1.0)
-    return m.minimum(6 * short, m.arccos(m.clip(1 - short, -1.0, 1.0)))
+def spreads(high, long, m=X):
+    """The angle at which a thread that hangs `high` over the ground comes to it with its end; less than that where little is wanting."""
+    short = m.clip(1 - high / long, 0.0, 1.0)
+    return m.where(high < long, m.minimum(3 * short, m.arccos(m.clip(1 - short, -1.0, 1.0))), -math.pi)
 
 
 def _most(a, b, m=X):

@@ -510,11 +510,13 @@ class Rig(Sees):
 
     def _ground(self):
         """How high the ground is that its feet stand on, as far as that is known: under the soles as it was drawn, or under a foot that is lower."""
-        limbs, s = self.limbs, self.skeleton
-        sole = (self._sole or sole_of(limbs.leg)).ankle
-        out = min(s.rest[leg[2]][1] for leg in limbs.legs) - sole
+        limbs, s, out = self.limbs, self.skeleton, None
         for leg in limbs.legs:
-            out = X.minimum(out, self._places[leg[2]].node.read("translation", 1) - sole)
+            foot = s.rest[leg[2]][1]
+            drawn = min((t.low for (c, _), (_, t, _, _) in self._laid.items() if leg[2] in s.chains[c]), default=math.inf)
+            sole = foot - drawn if drawn < foot else (self._sole or sole_of(limbs.leg)).ankle
+            for y in (foot, self._places[leg[2]].node.read("translation", 1)):
+                out = y - sole if out is None else X.minimum(out, y - sole)
         return out
 
     def _lies(self, how) -> tuple:
@@ -890,6 +892,7 @@ class _Takes:
     names: tuple[str, ...] = ()  #: the joints but the first
     hem: Hem | None = None  #: what lies past the joint from which it may hang
     pinned: "_Pinned | None" = None  #: and that
+    low: float = math.inf  #: how low the drawings go
 
     @staticmethod
     def of(plain: Chain, names: Sequence[str], reach: Sequence[tuple], limb: bool) -> "_Takes":
@@ -918,7 +921,8 @@ class _Takes:
                 for i, side in enumerate((1, -1)):
                     far = np.maximum(side * d[here], 0)
                     edges[k, i] = max(edges[k, i], min((far[part == b].max() for b in np.unique(part)), default=0.0))
-        return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > END * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())), tuple(names[1:]))
+        return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > END * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())), tuple(names[1:]),
+                      low=min((float(q[:, 1].min()) for _, p, edge, _ in reach for q in (p if edge is None else edge,) if len(q)), default=math.inf))
 
     @property
     def hangs(self) -> bool:
@@ -944,7 +948,7 @@ class _Takes:
     def and_(self, more: "_Takes") -> "_Takes":
         return _Takes(tuple(map(max, self.drawn, more.drawn)), tuple(map(max, self.hose, more.hose)), max(self.past, more.past), self.bends,
                       tuple(tuple(map(max, a, b)) for a, b in zip(self.edges, more.edges)), self.names,
-                      more.hem if self.hem is None else self.hem.and_(more.hem, (more.pinned or self.pinned).rise), more.pinned or self.pinned)
+                      more.hem if self.hem is None else self.hem.and_(more.hem, (more.pinned or self.pinned).rise), more.pinned or self.pinned, min(self.low, more.low))
 
 
 def _poses(way) -> list[np.ndarray]:
