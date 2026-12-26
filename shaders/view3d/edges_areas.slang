@@ -36,11 +36,14 @@ uint2 covered(EdgePlane t, float3 here) {
     if (c + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0) m &= halfPlane(t.c.x, t.c.y, c);
     return m;
 }
-// Whether a side beyond which a triangle is missing passes through the pixel.
-bool endsHere(EdgePlane t, float3 here) {
-    return ((t.flags & (kPlaneOpen << 1u)) != 0u && dot(t.a, here) + min(t.a.x, 0.0) + min(t.a.y, 0.0) < 0.0) ||
-           ((t.flags & (kPlaneOpen << 2u)) != 0u && dot(t.b, here) + min(t.b.x, 0.0) + min(t.b.y, 0.0) < 0.0) ||
-           ((t.flags & kPlaneOpen) != 0u && dot(t.c, here) + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0);
+// Of the sides beyond which a triangle is missing, or that are its mesh's end, those that pass through the pixel, as EdgePlane::flags has them.
+uint endsHere(EdgePlane t, float3 here) {
+    uint sides = 0u;
+    if ((t.flags & (kPlaneOpen | kPlaneLast) * 7u) == 0u) return 0u;
+    if (dot(t.a, here) + min(t.a.x, 0.0) + min(t.a.y, 0.0) < 0.0) sides |= 2u;
+    if (dot(t.b, here) + min(t.b.x, 0.0) + min(t.b.y, 0.0) < 0.0) sides |= 4u;
+    if (dot(t.c, here) + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0) sides |= 1u;
+    return t.flags & (kPlaneOpen | kPlaneLast) * sides;
 }
 
 // One of a pixel's surfaces. A thread holds all of them at once, so what they take decides how many threads a card runs.
@@ -74,9 +77,9 @@ uint shown(Own own, uint first, uint second, uint2 both) {
 
 // The pixel's surfaces; false for a pixel that is left as it is. Where there are more of them than have room, one more is
 // taken for the same as another of its draw, or as the least.
-// `beside`: the places where a triangle shows beside which one is missing; `ends`: whether there is one in the pixel, seen or not.
-bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside, out bool ends) {
-    beside = 0u, ends = false;
+// `beside`: the places of triangles beside which one is missing, or that are their mesh's last; `ends`: endsHere's of all, seen or not.
+bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside, out uint ends) {
+    beside = 0u, ends = 0u;
     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) e[j].places = 0u, e[j].id = 0u, e[j].draw = kNone, e[j].way = 0u, e[j].z = 0.0;
     const uint many = countOf(t);
     if (many > kMany) return false;
@@ -86,8 +89,9 @@ bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside
     for (uint k = 0; k < many; ++k) {
         const EdgePlane plane = planes()[g.triangles[t.first + k]];
         uint2 m = covered(plane, here);
-        const bool end = endsHere(plane, here);
-        ends = ends || end;
+        const uint end = endsHere(plane, here);
+        ends |= end;
+        if (end >= kPlaneLast && any(m != 0u)) ends += 256u;
         if (all(m == 0u)) continue;
         const float3 way = fromOctahedral(plane.flat, 14);
         const float zm = dot(plane.z, middle), side = sideOf(zm);
@@ -128,7 +132,7 @@ bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside
             same = to;
         }
         used = max(used, to + 1u);
-        beside = end ? beside | m : beside & ~m;
+        beside = end != 0u ? beside | m : beside & ~m;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j)
             if (j == to) {
                 e[j].places |= m;
@@ -139,24 +143,37 @@ bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside
 }
 
 // Whether something is missing from the pixel's surfaces, so that they are no measure: a triangle that nobody named, whose
-// places something has that lies behind it; or all of what a sample sees, so little of it is named.
-bool lacks(int2 p, Own own, Slot e[kSlots], uint2 behind, uint2 beside, bool ends) {
+// places something has that lies behind it; or most of what the samples see, so little of it is named. A mesh's end is mostly a thing's, with
+// what is behind it beside it. But a thing may be made of many pieces, some of which no sample sees: then the samples see far more of it than
+// is named.
+static const uint kMore = 14u;
+static const uint kPieces = 3u;  // so many last triangles in one pixel are pieces of a thing, and not its end
+bool lacks(int2 p, Own own, Slot e[kSlots], uint by, uint2 behind, uint2 beside, uint ends) {
     bool missing = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         uint its = 0u;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (e[j].draw == own.draw[s]) its += count2(e[j].places);
-        missing = missing || (own.draw[s] != kNone && its < (ends ? kFew : 1u));
+        missing = missing || (own.draw[s] != kNone && its < ((ends & kPlaneOpen * 7u) != 0u ? kFew : 1u));
     }
     if (missing) return true;
+    if (ends == 0u) return false;
     const float3 middle = float3(float2(uint2(p) & 7u) + 0.5, 1.0);
-    float farthest = any(behind != 0u) ? -1e9 : 1e9, open = -1e9;
+    float farthest = any(behind != 0u) ? -1e9 : 1e9, open = -1e9, last = 1e9;
     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
         if (all(e[j].places == 0u)) continue;
         const float z = dot(e[j].z, middle);
         farthest = min(farthest, z);
-        if (any((beside & e[j].places) != 0u)) open = max(open, z);
+        if (any((beside & e[j].places) != 0u)) open = max(open, z), last = min(last, z);
     }
-    return farthest < open;
+    if ((ends & kPlaneOpen * 7u) != 0u) return farthest < open;
+    if ((ends >> 8u) < kPieces || !(farthest < last)) return false;
+    uint near = 0u, seen = 0u;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+        if (all(e[j].places == 0u) || dot(e[j].z, middle) < last) continue;
+        near += count2(e[j].places);
+        seen |= by >> (4u * j) & 15u;
+    }
+    return 16u * countbits(seen) >= near + kMore;
 }
 
 // Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
@@ -291,7 +308,7 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         p = int2(t.at & 0xffffu, t.at >> 16u);
         const Own own = ownOf(p);
         uint2 beside;
-        bool ends;
+        uint ends;
         if (surfaces(p, t, own, e, beside, ends)) {
             // What none covers is the background's, if a sample round the pixel sees that; else a crack, and the largest's.
             uint2 none = ~0u;
@@ -304,7 +321,7 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if ((t.count & kEdgeSky) != 0u) behind = none;
             else [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].places |= none;
             by = seen(own, e, behind);
-            const bool lack = lacks(p, own, e, behind, beside, ends);
+            const bool lack = lacks(p, own, e, by, behind, beside, ends);
             [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
                 const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
                 if (any(places != 0u)) ++count, more += (by >> (4u * j) & 15u) == 0u ? 1u : 0u;
