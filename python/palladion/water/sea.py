@@ -24,8 +24,8 @@ from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
 from palladion.expr import trace
-from palladion.mobject.membership import reachable
 from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import PaintedMaterial, ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
 from palladion.shader.source import PICTURES
@@ -547,9 +547,17 @@ def _place(lay: dict, u, v, nu: int, nv: int):
 def begin(scene) -> None:
     """A sea lies before the camera, so a scene that shows one has a camera of its own from the start. And half of what one
     sees of water is the sky: a scene that says nothing about light has a clear one with a few clouds, and its sun."""
-    shown = [*scene._handles, *scene._timeline_handles()]
-    handles = reachable(shown)
-    here = [sea for sea in list(_ALL) if any(m is sea for m in handles)]
+    if not _ALL:
+        return
+    # An equation holds no sea, and may not be asked for its parts before it is set.
+    shown = [m for m in (*scene._handles, *scene._timeline_handles()) if not isinstance(m, Typeset)]
+    handles, stack = set(), list(shown)
+    while stack:
+        m = stack.pop()
+        if id(m) not in handles and not isinstance(m, Typeset):
+            handles.add(id(m))
+            stack.extend(m._placed_members())
+    here = [sea for sea in list(_ALL) if id(sea) in handles]
     if not here:
         return
     scene.camera._posed = True

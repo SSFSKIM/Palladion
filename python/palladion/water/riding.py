@@ -20,6 +20,7 @@ from palladion.mobject.values import is_expr
 
 from .afloat import Body
 
+_asked = False  # whether anything floats yet: a copy of a thing that does is not told from here
 EASE = 1.0  # seconds in which the waves take hold of what comes to float while the film runs
 
 
@@ -75,6 +76,8 @@ def ride(thing, water, draught, drifts: bool) -> None:
 
         since = Wait(0)
         state._scene()._at_line(since)
+    global _asked
+    _asked = True
     thing.__dict__["_rides"] = Ride(water, body_of(thing, draught), bool(drifts), since)
 
 
@@ -109,6 +112,8 @@ class _Formula:
 
 def settle(scene) -> None:
     """Puts what floats on its waves (`timeline.whole`)."""
+    if not _asked:
+        return
     for h in reachable([*scene._handles, *scene._timeline_handles()]):
         if (how := h.__dict__.get("_rides")) is not None:
             _carry(h, how)
