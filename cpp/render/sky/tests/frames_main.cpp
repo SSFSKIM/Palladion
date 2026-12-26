@@ -2,7 +2,7 @@
 //
 //   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]
 //       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
-//       BESIDE=0: what is mirrored is not shared with the frames beside each.
+//       BESIDE=0: what is mirrored is not shared with the frames beside each. PLD_NOT_AHEAD=1: no record is made ahead of the frames.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
@@ -57,6 +57,7 @@ int main(int argc, char** argv) try {
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
   ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
+  ask.ahead = !std::getenv("PLD_NOT_AHEAD");
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);
   require(made.failure.empty(), made.failure);
@@ -73,7 +74,7 @@ int main(int argc, char** argv) try {
     std::printf("{\"frame\":%lld,\"bytes\":\"%s\",\"weight\":%.4f,\"keys\":[%s]}\n", static_cast<long long>(asked[k]), made.bytes[k].hex().substr(0, 16).c_str(),
                 desc && desc->around ? desc->around->weight : 0.f, seen.c_str());
   }
-  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f}\n", asked.size(), made.seconds, keys.size(), made.key_lights,
+  std::printf("{\"frames\":%zu,\"seconds\":%.3f,\"steady_ms\":%.3f,\"key_views\":%zu,\"lit\":%u,\"room_mb\":%.0f}\n", asked.size(), made.seconds, 1000 * made.steady, keys.size(), made.key_lights,
               double(made.room) / (1 << 20));
   device->wait(device->mark());
   return 0;

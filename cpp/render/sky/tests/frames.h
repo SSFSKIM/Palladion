@@ -31,11 +31,13 @@ struct FramesAsk {
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  bool ahead = true;     // loop::EngineOptions::makeAhead
   bool beside = true;    // what is mirrored is shared with the frames beside each
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
+  double steady = 0;              // a frame, in the middle half of them
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
@@ -71,7 +73,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
   }
   loop::EngineOptions options;
-  options.poolThreads = ask.workers;
+  options.poolThreads = ask.workers, options.makeAhead = ask.ahead;
   std::mutex m;
   options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
     std::uint32_t lit = 0;
@@ -86,10 +88,11 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
   out.bytes.resize(frames.size());
+  std::vector<std::chrono::steady_clock::time_point> came;
   media::LoopRawSinkOptions raw;
   raw.format = {ask.width, ask.height, {60, 1}};
   raw.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> b) {
-    if (at < out.bytes.size()) out.bytes[at] = ir::blake3(b);
+    if (at < out.bytes.size()) out.bytes[at] = ir::blake3(b), came.push_back(std::chrono::steady_clock::now());
     if (ask.deliver) ask.deliver(at, b);
     return true;
   };
@@ -108,6 +111,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     std::_Exit(2);
   }
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (const std::size_t n = came.size(), k = n / 4; k) out.steady = std::chrono::duration<double>(came[n - 1 - k] - came[k]).count() / double(n - 1 - 2 * k);
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
 }
