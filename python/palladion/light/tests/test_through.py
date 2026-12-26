@@ -1,0 +1,133 @@
+"""What gives a lamp's light a shape: a window, leaves, the rim of a hollow; and a thing that throws its own outline."""
+
+import warnings
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import light as module
+from palladion.core import FormCaster
+from palladion.rig.reads import as_it_begins
+
+
+@pytest.fixture
+def shaded(monkeypatch):
+    """What stands between the lamps and each of some shapes, as the package is written."""
+    def of(scene, *shapes) -> list[tuple[FormCaster, ...]]:
+        seen, settle = [], module.settle
+        monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend(h.node.fill_paint.node.casters for h in shapes)))
+        scene.to_wire()
+        return seen
+    return of
+
+
+def pane(w: float = 2, h: float = 1) -> P.Rectangle:
+    return P.Rectangle(width=w, height=h, fill_opacity=1, stroke_width=0)
+
+
+def throws(by: FormCaster, lamp: tuple, far: bool, at: tuple) -> np.ndarray:
+    """Which place of the drawing a caster's picture has between a place of the page and the lamp."""
+    toward = np.array(lamp[:2]) - (0 if far else np.array(at))
+    way = np.array(at) + toward * by.height / lamp[2]
+    (x, y, _), (w, h, *_) = by.picture.base("translation"), by.picture.base("scale")
+    return (way - (x, y)) / (w, h)
+
+
+def test_a_window_is_drawn_where_its_light_falls(shaded) -> None:
+    man, wall = pane(), pane(9, 9)
+    far = P.Lamp(direction=(-3, 0, 4), through=pane().shift(P.RIGHT))
+    near = P.Lamp((2, 1), front=2, behind=P.VGroup(pane(.5, 3), pane(.5, 3).shift(P.RIGHT)), away=.5, soft=.4)
+    man.set_light(far, near)
+    wall.set_light(far, form=P.Flat(-1.5))
+    scene = P.Scene()
+    scene.add(wall, man)
+    (window, bars), (again,) = shaded(scene, man, wall)
+    assert window.inverse and not bars.inverse and window.lamp is far._lamp and bars.lamp is near._lamp and again == window
+    assert window.height == 2 and bars.height == .5  # as far as it is wide; as it was said
+    for at in ((0, 0), (1.3, -.4), (-5, 2)):
+        assert np.allclose(throws(window, (-.6, 0, .8), True, at), at) and np.allclose(throws(bars, (2, 1, 2), False, at), at)
+    assert np.isclose(bars.picture.base("blur_sigma")[0], .2 * 2 * .5 * 3 / 3.5)  # .4 of how thick a bar is, of which a Gaussian's width is half
+    assert far.through.get_center()[0] == 1 and far.behind is None and len(near.behind) == 2
+
+
+def test_what_a_lamp_shines_through_moves_and_is_not_seen(shaded) -> None:
+    leaf, man = pane(), pane()
+    sun = P.Lamp(direction=(0, 1, 1), behind=leaf)
+    man.set_light(sun)
+    scene = P.Scene()
+    scene.add(man)
+    scene.play(leaf.animate.shift(P.UP))
+    scene.play(sun.behind.animate.rotate(1))
+    (by,), = shaded(scene, man)
+    assert by.node.group_part == module.through.fb.Part.Source and as_it_begins(leaf.node.read("translation", 1)) == 0
+
+
+def test_a_lamp_says_what_it_cannot_shine_through() -> None:
+    seen = pane()
+    P.Scene().add(seen)
+    with pytest.raises(ValueError, match="give the lamp a copy, `behind=shape.copy\\(\\)`"):
+        P.Lamp((0, 0), behind=seen)
+    with pytest.raises(TypeError, match="something drawn"):
+        P.Lamp((0, 0), through="window")
+    with pytest.raises(ValueError, match="third number above 0"):
+        P.Lamp(direction=(1, 0, -.2), through=pane())
+    with pytest.raises(ValueError, match="are said of what a lamp shines"):
+        P.Lamp((0, 0), soft=.2)
+    with pytest.warns(UserWarning, match="nothing here has a fill"):
+        P.Lamp((0, 0), through=P.Square())
+    with pytest.warns(UserWarning, match="not yet its colours"):
+        P.Lamp((0, 0), through=P.VGroup(pane().set_fill(P.RED), pane().set_fill(P.BLUE)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        P.Lamp((0, 0), through=P.VGroup(pane(), pane()), behind=P.NumberPlane())
+
+
+def test_a_hollow_is_as_dark_as_it_is_deep() -> None:
+    lamp = P.Lamp((0, 3))
+    pot, hole, spoon, by_hand = P.Circle(3, fill_opacity=1), P.Circle(1, color=P.BLUE, fill_opacity=1), P.Circle(.2, fill_opacity=1), P.Circle(.2, fill_opacity=1)
+    group = P.VGroup(pot, hole, spoon, by_hand)
+    by_hand.set_light(share=.9)
+    group.set_light(lamp, form={P.BLUE: P.Hollow(1.0)})
+    body = hole.node.lit.body
+    assert abs(module._share_of(hole.node) - .5) < .03  # w^2 / (w^2 + depth^2)
+    assert .5 < module._share_of(spoon.node) < .75 and module._share_of(by_hand.node) == .9 and module._share_of(pot.node) is None
+    grid, z, low, high = body.sunk(1, 1, 1.0)
+    z = module.F.DEPTH * (low + z * ((high - low) / 65535))
+    assert abs(z.min() + 1) < .02 and abs(grid.seen(z, np.array(1.0), np.array(0.0))) < .15
+    with pytest.raises(NotImplementedError, match="a hollow's depth doesn't change yet"):
+        P.Hollow(P.ValueTracker(1).value)
+
+
+def test_the_rim_of_a_hollow_shades_what_is_in_it(shaded) -> None:
+    lamp, moon = P.Lamp((0, 3)), P.Lamp(direction=(1, 0, .3))
+    niche, bust = P.Square(2, color=P.BLUE, fill_opacity=1), P.Circle(.5, fill_opacity=1)
+    P.VGroup(niche, bust).set_light(lamp, moon, form={P.BLUE: P.Hollow(.8)}, shadow=0)
+    scene = P.Scene()
+    scene.add(niche, bust)
+    own, inside = shaded(scene, niche, bust)
+    assert [c.lamp for c in own] == [lamp._lamp, moon._lamp] and own == inside and all(c.inverse and c.height == 0 for c in own)
+
+
+def test_what_capsules_cannot_fill_throws_its_outline(shaded) -> None:
+    lamp = P.Lamp((3, 3))
+    coat = P.Rectangle(width=6, height=6, fill_opacity=1)
+    ball, star = P.Circle(.6, fill_opacity=1), P.Star(12, outer_radius=1, inner_radius=.3, fill_opacity=1)
+    ball.shift(2.6 * P.LEFT + P.UP)
+    man = P.VGroup(coat, ball, star)
+    man.set_light(lamp, casts=[ball, star])
+    scene = P.Scene()
+    scene.add(man)
+    (casters,) = shaded(scene, coat)
+    assert sorted(c.picture is not None for c in casters) == [False, True]
+    flat = next(c for c in casters if c.picture is not None)
+    assert flat.lies and flat.height > 0 and flat.lamp is None
+
+
+def test_a_level_form_is_level() -> None:
+    wall = P.Rectangle(width=14, height=8, fill_opacity=1).shift(3 * P.UP)
+    wall.set_light(P.Lamp((0, 0)), form=P.Flat(-1.5))
+    form = wall.node.lit.form._on(wall.node, wall.node.lit.place, wall.node.lit.body, 0)
+    (piece,), (x, y, z, r) = form.pieces, (float(v.value) if hasattr(v, "value") else float(v) for v in form.components)
+    for at in (0, 7, 20):
+        assert abs(z + piece.flat * (r * r - at * at) ** .5 + 1.5) < 1e-3

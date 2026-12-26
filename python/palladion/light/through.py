@@ -6,11 +6,13 @@ lights, by where the way from there to the lamp goes through it."""
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 
 from palladion.core import FormCaster, Path, SoftPicture
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr
+from palladion.expr import Expr, call_site
 from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number
 from palladion.mobject.handle import Mobject
@@ -32,7 +34,21 @@ def screens(through, behind, away, soft, high) -> tuple[_Screen, ...]:
         raise ValueError("away= and soft= are said of what a lamp shines `through=` or `behind=`")
     if out and high is not None and not is_expr(high) and high <= 0:
         raise ValueError("what a lamp shines through stands before the picture: say a direction from there, its third number above 0")
+    if through is not None:
+        _asked(through)
     return out
+
+
+def _asked(through) -> None:
+    """Says at the author's line what they may have meant and don't get: light by the panes' colours, and through outlines without a fill."""
+    from . import _colour_of, _empty, _shapes
+
+    shapes = _shapes(through)
+    if shapes and all(_empty(m.node) for m in shapes):
+        warnings.warn_explicit("through=: nothing here has a fill, so light comes through its lines alone: `P.Square(fill_opacity=1)` is a pane", UserWarning, *call_site())
+    colours = {tuple(round(v, 2) for v in c) for m in shapes if not _empty(m.node) and (c := _colour_of(m.node.base("fill_color")))}
+    if len(colours) > 1:
+        warnings.warn_explicit("through=: how much this covers counts, and not yet its colours: the light keeps the lamp's own", UserWarning, *call_site())
 
 
 class _Screen(Layer):

@@ -12,15 +12,15 @@ Light in films has a shape. A window lies across a room and bends over the man w
 
 ```python
 # 1. The moon through a window, on a wall and on the man before it.
-panes = P.VGroup(*(P.Square(.9) for _ in range(6))).arrange_in_grid(3, 2, buff=.15).apply_matrix([[1, .25], [0, 1]])
+panes = P.VGroup(*(P.Square(.9, fill_opacity=1) for _ in range(6))).arrange_in_grid(3, 2, buff=.15).apply_matrix([[1, .25], [0, 1]])
 moon = P.Lamp(direction=(-.8, .5, .5), color="#7fa4ff", through=panes)
-room = P.Rectangle(width=14, height=8, color="#6b5a4a")
+room = P.Rectangle(width=14, height=8, fill_color="#6b5a4a", fill_opacity=1)
 room.set_light(moon, form=P.Flat(-1.5))              # a wall, a unit and a half behind the man
 man.set_light(moon)
 scene.play(moon.animate.set(direction=(-.3, .5, .7)), run_time=6)       # the light wanders through the room
 
 # 2. Blinds that close over a face.
-gaps = P.VGroup(*(P.Rectangle(width=8, height=.22) for _ in range(12))).arrange(P.DOWN, buff=.2)
+gaps = P.VGroup(*(P.Rectangle(width=8, height=.22, fill_opacity=1) for _ in range(12))).arrange(P.DOWN, buff=.2)
 street = P.Lamp(direction=(.6, .2, .6), color="#ffb45e", through=gaps)
 face.set_light(street)
 scene.play(*(g.animate.stretch(.05, 1) for g in gaps))
