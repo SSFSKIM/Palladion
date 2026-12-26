@@ -115,7 +115,7 @@ def lay(point) -> dict | None:
     place in numbers, and is what it then is."""
     if not isinstance(point, tuple) or any(isinstance(v, X.Expr) for v in point):
         return None
-    return {of: of.now() for of in all_held() if of.hands}
+    return {of: of.now() for of in all_held() if of.hands and all(f() is not None for f, _ in of.hands)}
 
 
 def as_it_lay(of: "Held", when: dict | None) -> tuple:
@@ -136,17 +136,18 @@ class When:
         self.figure = weakref.ref(figure)
         self.play, self.later, self.slow = None, 0.0, 1.0
         self.over: frozenset = frozenset()  # the acts of its play that are over as it begins: what they did is in the state it begins from
+        self.others: dict = {}  # and the numbers that the hands of others had by then: `Hands._counted`
         self.begun = False
         self._asked: list = []  # what it went by of the others: `[(the question, its answer)]`
 
     def comes(self, play: int, later: float, slow: float = 1.0) -> None:
         """The script has come to the play of it. Every act of a play knows that before any of them is worked out."""
         self.play, self.later, self.slow = play, float(later), float(slow)
-        self.over, self.begun, self._asked = frozenset(), False, []
+        self.over, self.others, self.begun, self._asked = frozenset(), {}, False, []
 
     def begins(self, over) -> None:
         """The script has come to its start, and all of the play that is `over` by then has been."""
-        self.over, self.begun = frozenset(over), True
+        self.over, self.others, self.begun = frozenset(over), {}, True
 
     def seconds(self, t: float) -> float:
         """The play's second at one of the act's."""
@@ -570,8 +571,7 @@ class Hands:
         late, means = self._comes_late(how), {}
         for t, hand, what in self._takes_apart(keys)[1]:
             if what is not None:
-                (of := holding(what.of)).number(self._itself, hand)
-                means.setdefault(of, []).append((weakref.ref(self._itself), hand, late(hand, t)))
+                means.setdefault(holding(what.of), []).append((weakref.ref(self._itself), hand, late(hand, t)))
         for of, rows in means.items():
             of.meant[when] = rows
 
@@ -614,15 +614,20 @@ class Hands:
             return out
         for of in dict.fromkeys(c[1][0] for c in values if c[0] == "holds"):
             count = range(1, len(of.hands) + 1)
-            took, n = max(((self._counted(of, n, TOOK, values), n) for n in count), default=(0.0, 0))
-            if took > max((self._counted(of, n, LEFT, values) for n in count), default=0.0) and of.hands[n - 1][0]() is it:
+            took, n = max(((self._counted(of, n, TOOK, values, when), n) for n in count), default=(0.0, 0))
+            if took > max((self._counted(of, n, LEFT, values, when) for n in count), default=0.0) and of.hands[n - 1][0]() is it:
                 out[of.hands[n - 1][1]] = of
         return out
 
-    def _counted(self, of, n: int, which: str, values) -> float:
-        """The number of a hand's taking, as `values` have it, or as it is by now."""
-        v = values.get(("holds", (of, n, which, 0)), of.values[n, which, 0])
-        return float(now([current_value(v)], "a hand")[0]) if isinstance(v, ValueTracker) else float(v)
+    def _counted(self, of, n: int, which: str, values, when=None) -> float:
+        """The number of a hand's taking, as `values` have it for a hand of its own, and of another figure's as it is at this line, or was as an act began."""
+        if of.hands[n - 1][0]() is self._itself:
+            v = values.get(("holds", (of, n, which, 0)), of.values[n, which, 0])
+            return float(now([current_value(v)], "a hand")[0]) if isinstance(v, ValueTracker) else float(v)
+        kept = {} if when is None else when.others
+        if (of, n, which) not in kept:
+            kept[of, n, which] = float(now([current_value(of.values[n, which, 0])], "a hand")[0])
+        return kept[of, n, which]
 
     def _on_it(self, says: Mapping, hand: str, of: "Held") -> set:
         """The points that a pose has a hand on which are this thing's."""
@@ -680,7 +685,7 @@ class Hands:
             """A taking's number, which those after it are above: by the play and its seconds, and where nobody knows those yet one above all."""
             if when is not None and when.play is not None:
                 return PLAY * when.play + min(max(when.seconds(t), 0.0), .99 * PLAY)
-            return 1.0 + t + max((self._counted(of, n, which, start) for n in range(1, len(of.hands) + 1) for which in (TOOK, LEFT)), default=0.0)
+            return 1.0 + t + max((self._counted(of, n, which, start, when) for n in range(1, len(of.hands) + 1) for which in (TOOK, LEFT)), default=0.0)
 
         def next_of(hand, of, after):
             """The second at which a hand has the thing no more, for all that this figure does."""
