@@ -213,24 +213,36 @@ struct Drawing : eval::test::Rows {
 };
 
 // ---- the same on the processor
-/// Light as it is developed: the film look (shaders/view3d/developed.slang), by its formula.
-D3 film(D3 c) {
+/// Light as it is developed: the film look (docs/doperpowers/specs/2026-12-25-c4-film-look.md), by its formula, of light over
+/// sRGB's primaries.
+D3 film(D3 light) {
   static const double in[9] = {0.544814746, 0.373787398, 0.0813978551, 0.140416948, 0.754137555, 0.105445497, 0.0888104196, 0.178871756, 0.732317824};
-  static const double out[9] = {1.29171069, -0.259251839, -0.0324588477, -0.205037121, 1.23749597, -0.0324588477, -0.205037121, -0.259251839, 1.46428896};
+  static const double out[9] = {1.2917107, -0.25925184, -0.032458848, -0.20503712, 1.237496, -0.032458848, -0.20503712, -0.25925184, 1.464289};
   static const double back[9] = {1.660491, -0.587641139, -0.0728498633, -0.124550475, 1.1328999, -0.0083494226, -0.0181507634, -0.100578898, 1.11872966};
   const auto by = [](const double* m, D3 v) { return D3{dot({m[0], m[1], m[2]}, v), dot({m[3], m[4], m[5]}, v), dot({m[6], m[7], m[8]}, v)}; };
-  D3 a = by(in, {std::max(c[0], 0.), std::max(c[1], 0.), std::max(c[2], 0.)});
-  for (double& v : a) {
+  const auto curve = [](double v) {
     const double x = std::clamp((std::log2(std::max(v, 1e-10)) + 12.969008) / 16.499999, 0., 1.);
     double p = 0;
     for (const double k : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * x + k;
-    v = std::pow(std::max(p, 0.), 1.2);
-  }
+    return std::pow(std::max(p, 0.), 1.2);
+  };
+  const auto ease = [](double x) { return x = std::clamp(x, 0., 1.), x * x * (3 - 2 * x); };
+  D3 c, a, own, look;
+  for (int i = 0; i < 3; ++i) c[i] = std::max(light[i], 0.);
+  a = by(in, c);
+  for (double& v : a) v = curve(v);
   a = by(out, a);
   for (double& v : a) v = std::pow(std::max(v, 0.), 2.2);
   a = by(back, a);
   for (double& v : a) v = std::clamp(v, 0., 1.);
-  return a;
+  // A strong colour stays one: its own at the brightness that the film gives it, but for skin.
+  const double m = std::max({c[0], c[1], c[2], 1e-10}), t = std::max({std::pow(curve(m), 2.2), a[0], a[1], a[2]}), far = std::max(m - 1, 0.);
+  const double share = (.75 - .25 * ease(far)) * ease((t - .12) / .43), pale = 1 / (1 + .06 * far);
+  for (int i = 0; i < 3; ++i) own[i] = std::sqrt(c[i] / m);
+  const double above = own[1] - own[2], over = own[0] - own[2], hue = own[1] > own[0] && over > 0 ? 2 - over / above : above / std::max(over, 1e-9);
+  const double skin = ease((hue - .06) / .3) * ease((1.3 - hue) / .8) * ease(own[2] * 5);
+  for (int i = 0; i < 3; ++i) look[i] = a[i] + share * (1 - skin) * (t * (1 + (c[i] / m - 1) * pale) - a[i]);
+  return look;
 }
 struct Point {
   D3 at;     // px, px, and how far away
