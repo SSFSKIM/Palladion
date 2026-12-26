@@ -668,7 +668,7 @@ struct Swarm : eval::test::Rows {
     if (halves) {
       sun = light(), pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = true;
       const U over = card(0);
-      tween(over, P::Translation, span, constant({-2.4, -2.4, 2.4}), constant({0.4, -2.4, 2.4})), base(over, P::Scale, constant({0.5, 0.5, 0.5}));  // beside them in the picture
+      tween(over, P::Translation, span, constant({-2.4, -1.85, 2.4}), constant({0.4, -1.85, 2.4})), base(over, P::Scale, constant({0.5, 0.5, 0.5}));  // beside them in the picture
     }
     const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
     if (copies) {
