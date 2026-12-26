@@ -1246,6 +1246,10 @@ table Surface {
   /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
   /// lowest corner and then its highest. None: the box round the surface itself.
   closed_box:[double] (id: 15);
+  /// Where each of its points goes from where its source puts it: x, y and z of Param 0 to 2, both in the surface's own space, of
+  /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
+  /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
+  bend:ExprRef (id: 16);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:

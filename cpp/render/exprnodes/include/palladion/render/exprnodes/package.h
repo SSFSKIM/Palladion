@@ -34,6 +34,7 @@ namespace palladion::render::exprnodes {
 struct SurfaceKey {
   ir::Hash kernel;
   std::vector<std::uint32_t> outputs;
+  std::uint32_t params = 2;  // or 3 of a bend, whose kernel is told a place
   auto operator<=>(const SurfaceKey&) const = default;
 };
 
@@ -66,7 +67,7 @@ class Package {
   /// The surfaces of all of them, each once: what one registry takes for a job over several packages.
   static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
   /// The surface of a draw's kernel and ordered outputs, or null.
-  const Surface* find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs) const;
+  const Surface* find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs, std::uint32_t params = 2) const;
   const std::vector<Surface>& surfaces() const { return surfaces_; }
   /// Distinct structures, in first-use order (the Kernel evaluator's kernels).
   const std::vector<ir::Hash>& structures() const { return structures_; }
@@ -76,12 +77,17 @@ class Package {
   // Asked for every surface of every frame: by the key's own parts, so that asking copies nothing.
   struct Before {
     using is_transparent = void;
-    using Parts = std::pair<const ir::Hash&, std::span<const std::uint32_t>>;
-    static Parts parts(const SurfaceKey& k) { return {k.kernel, k.outputs}; }
+    struct Parts {
+      const ir::Hash& first;
+      std::span<const std::uint32_t> second;
+      std::uint32_t params;
+    };
+    static Parts parts(const SurfaceKey& k) { return {k.kernel, k.outputs, k.params}; }
     static const Parts& parts(const Parts& p) { return p; }
     bool operator()(const auto& a, const auto& b) const {
       const auto &x = parts(a), &y = parts(b);
       if (const auto c = x.first <=> y.first; c != 0) return c < 0;
+      if (x.params != y.params) return x.params < y.params;
       return std::ranges::lexicographical_compare(x.second, y.second);
     }
   };

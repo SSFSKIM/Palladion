@@ -732,6 +732,11 @@ class Job {
     if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
+    // Of the points that an own pass writes, whose words the kernels that read them have to agree on: `place` is one of them.
+    static const std::regex ways("\\bown[XY]\\b");
+    if (std::any_of(used.begin() + kPointOwnX, used.begin() + kPointNormal, [](bool b) { return b; }) ||
+        (placed_ && std::any_of(q_.files.begin(), q_.files.end(), [](const auto& f) { return std::regex_search(code_of(f->text), ways); })))
+      out_->reads |= kReadsOwnWays;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;

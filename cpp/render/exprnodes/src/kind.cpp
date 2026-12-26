@@ -21,8 +21,15 @@ void register_kind(Registry& r) {
   k.reuse = Reuse::Shared;
   k.stochastic = false;
   k.frame_cache = false;
+  NodeKind bend = k;
+  bend.id = kBend;
+  PortDecl points;
+  points.name = "points";
+  points.domain = Domain::Data, points.structure = Structure::Records;
+  bend.inputs = {points};
+  bend.params[0].name = "shapes";
   std::string error;
-  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("exprnodes: " + error);
+  if (!r.add_kind(std::move(k), &error) || !r.add_kind(std::move(bend), &error)) throw std::logic_error("exprnodes: " + error);
 }
 
 }  // namespace palladion::render::exprnodes

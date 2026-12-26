@@ -93,7 +93,7 @@ std::shared_ptr<const Package> Package::open(
       s.error = "engine.expr_surface: a surface names three outputs (x, y, z), not " + std::to_string(s.key.outputs.size());
     } else {
       std::string error;
-      auto l = expr::lower(*g->second, s.key.outputs, 2, error);
+      auto l = expr::lower(*g->second, s.key.outputs, s.key.params, error);
       if (!l) {
         s.error = "engine.expr_surface: " + error;
       } else {
@@ -139,8 +139,8 @@ std::shared_ptr<const Package> Package::join(std::span<const std::shared_ptr<con
   return out;
 }
 
-const Surface* Package::find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs) const {
-  auto it = index_.find(Before::Parts(kernel, outputs));
+const Surface* Package::find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs, std::uint32_t params) const {
+  auto it = index_.find(Before::Parts{kernel, outputs, params});
   return it == index_.end() ? nullptr : &surfaces_[it->second];
 }
 
@@ -189,13 +189,17 @@ std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene:
   for (const auto& d : frames) {
     if (!d || !d->scene3) continue;
     for (const auto& placed : d->scene3->runs) {
-      if (!placed.run->formula) continue;
+      if (!placed.run->formula && !placed.run->sampled) continue;
       for (const scene::Draw3& draw : placed.run->draws) {
+        if (draw.shape && scene::bent(*draw.shape))
+          if (SurfaceKey bend{draw.shape->bend.kernel, draw.shape->bend.outputs, 3}; seen.insert(bend).second) out.push_back(std::move(bend));
         if (draw.kind != scene::Draw3::Kind::Kernel) continue;
         const scene::Kernel& k = draw.kernel;
         if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
         SurfaceKey key{k.kernel, k.outputs};
         if (seen.insert(key).second) out.push_back(std::move(key));
+        if (!k.rest.empty())
+          if (SurfaceKey rest{k.kernel, k.rest}; seen.insert(rest).second) out.push_back(std::move(rest));
         if (!numbered(draw)) continue;
         SurfaceKey number{k.kernel, std::vector<std::uint32_t>(3, draw.color_by->output)};
         if (seen.insert(number).second) out.push_back(std::move(number));

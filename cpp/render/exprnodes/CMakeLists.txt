@@ -12,7 +12,7 @@ target_include_directories(pld_exprnodes_layout INTERFACE "${CMAKE_CURRENT_SOURC
 pld_library(pld_exprnodes
   SOURCES src/kind.cpp src/cost.cpp src/package.cpp src/frame_data.cpp src/kernels.cpp src/emit_spirv.cpp src/node.cpp
   DEPS pld_exprnodes_shaders
-  PUBLIC_DEPS pld_exprnodes_layout pld_render_expr_core pld_graph pld_gpu pld_scene pld_render_context)
+  PUBLIC_DEPS pld_exprnodes_layout pld_shapes_layout pld_render_expr_core pld_graph pld_gpu pld_scene pld_render_context)
 
 # The production link closure (the plan's Constraints): walked at the end of the configure with overlay2d's
 # (cpp/render/overlay2d/link_closure.cmake), failing the configure, naming the path, if pld_rhi is reached.

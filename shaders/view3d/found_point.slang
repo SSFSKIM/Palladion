@@ -28,8 +28,18 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         at.color = 1.0;
         return at;
     }
-    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     const ImageHead head = *of;
+    const uint rest = asuint(head.scale);
+    if (rest != 0u) {  // its corners have been moved, each by its own way: where they were lies beside them
+        uint* places = t.vertices + rest;
+        const uint3 k = t.at * asuint(head.shift);
+        const float3 a = float3(asfloat(places[k.x]), asfloat(places[k.x + 1u]), asfloat(places[k.x + 2u]));
+        const float3 b = float3(asfloat(places[k.y]), asfloat(places[k.y + 1u]), asfloat(places[k.y + 2u]));
+        const float3 c = float3(asfloat(places[k.z]), asfloat(places[k.z + 1u]), asfloat(places[k.z + 2u]));
+        at.own = a * w.x + b * w.y + c * w.z;
+        at.ownX = (b - a) * wx.y + (c - a) * wx.z, at.ownY = (b - a) * wy.y + (c - a) * wy.z;  // (a pixel's changes add up to 0)
+    }
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
         const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;

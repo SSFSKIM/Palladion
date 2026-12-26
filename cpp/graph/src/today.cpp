@@ -121,8 +121,10 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   std::vector<Input> out;
   for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
     out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
-  for (const render::shapes::Group& g : render::shapes::groups_of(s))
-    out.push_back(Input::of(b.add(render::shapes::kKind, {Value::of(render::shapes::group_hash(s, g))})));
+  for (const render::shapes::Group& g : render::shapes::groups_of(s)) {
+    const NodeRef posed = b.add(render::shapes::kKind, {Value::of(g.bent() ? render::shapes::rest_hash(s, g) : render::shapes::group_hash(s, g))});
+    out.push_back(Input::of(g.bent() ? b.add(kExprBend, {Value::of(render::shapes::group_hash(s, g))}, {{Input::of(posed)}}) : posed));
+  }
   return out;
 }
 

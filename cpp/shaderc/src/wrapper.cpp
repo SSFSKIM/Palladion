@@ -173,6 +173,8 @@ constexpr const char* kFoundPush =
     "struct PldPush { uint* points; MaterialRun* runs; MaterialLook* looks; MaterialView* view; uint4* rest; uint4* slab; uint* shaded; uint* draws; uint4* surfaces; "
     "DescriptorHandle<Texture2D<uint2>> k; DescriptorHandle<Texture2D<uint2>> s; DescriptorHandle<Texture2D<uint>> more; DescriptorHandle<RWTexture2D<uint4>> first; };\n"
     "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n";
+/// The `reads` that the points of its passes are written with.
+std::string reads_of(const Kernel& k) { return k.type_name + "::reads" + (k.told & kReadsOwnWays ? " | kReadsOwnWays" : ""); }
 /// The statements that find a thread's point, which was written in `words` words, its look and its values.
 std::string surface_point(const std::string& words) {
   return "    const uint pldRun = g.x + 64u * g.y;\n"
@@ -186,7 +188,7 @@ std::string surface_point(const std::string& words) {
 /// What the author's code answers to the light at a point; and once more for each further record that the light has where a shadow goes past
 /// in the shutter (material_points.slang). In a loop, so that a kernel has that code once.
 std::string painted_answers(const Kernel& k) {
-  return "    uint* pldLight = pldFrom + materialPointWords(" + k.type_name + "::reads);\n"
+  return "    uint* pldLight = pldFrom + materialPointWords(" + reads_of(k) + ");\n"
          "    Answer answer;\n"
          "    float pldLasts = 1.0;\n"
          "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
@@ -204,7 +206,7 @@ std::string painted_answers(const Kernel& k) {
 /// dispatch too, and `runs` begins with the slab's first.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill) {
   const bool painted = k.point == kPainted;
-  const std::string reads = k.type_name + "::reads";
+  const std::string reads = painted ? reads_of(k) : k.type_name + "::reads";
   const std::string point = painted ? surface_point("materialPointWords(" + reads + ") + arrivingWords(" + std::to_string(k.told) + "u)") + "    const uint pldTo = pldFrom[0];\n"
                                     : "    const uint pldRun = g.x + 64u * g.y;\n"
                                       "    if (pldRun >= pldPush.slab[0].w) return;\n"
@@ -249,12 +251,12 @@ std::string examined_place(const Kernel& k, const std::string& values, const std
 }
 /// And on the points of one slab, as shipped_surface: what is said lies where what arrives there will.
 std::string shipped_place(const Kernel& k, const std::string& values, const std::string& fill) {
-  const std::string own = "materialPointWords(" + k.type_name + "::reads)";
+  const std::string own = "materialPointWords(" + reads_of(k) + ")";
   return "struct PldValues { " + (values.empty() ? "uint pldNone; " : values) + "};\n" + kSurfacePush +
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(own + " + arrivingWords(" + std::to_string(k.told) + "u)") +
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    writeLightPlace(pldFrom + " + own + ", " + k.type_name + "::place(p, placePointOf(readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look), look)));\n"
+         "    writeLightPlace(pldFrom + " + own + ", " + k.type_name + "::place(p, placePointOf(readMaterialPoint(pldFrom, " + reads_of(k) + ", pldPush.view, look), look)));\n"
          "}\n";
 }
 

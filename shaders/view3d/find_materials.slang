@@ -21,7 +21,7 @@ import palladion.gpu.bump;
 
 // A material's runs lie in slabs of 1 << shift, each drawn by dispatches of its own, 64 groups to a row.
 struct Code {
-    uint reads;  // the type's, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
+    uint reads;  // the type's, with kReadsOwnWays, and where it is an IPaintedSurface kPainted with its `lamps` from bit 8 on, and from bit 16
                  // on what of the light its code looks at (palladion/eval/shaders.h, ArrivingUses)
     uint shift;
     uint runs;   // its first, from the first of all

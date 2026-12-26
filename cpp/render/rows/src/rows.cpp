@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <variant>
 
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::rows {
@@ -50,6 +52,7 @@ ir::Hash Package::name(const eval::RowPlan::Value& f) {
 
 std::shared_ptr<const Package> Package::open(std::span<const std::shared_ptr<const eval::RowAsk>> asks) {
   auto p = std::make_shared<Package>();
+  std::map<std::pair<const eval::SampledTable*, std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> functions;
   for (const auto& ask : asks)
     for (const eval::RowPlan::Value& v : ask->plan.values) {
       if (v.of != Of::Formula) continue;
@@ -63,6 +66,12 @@ std::shared_ptr<const Package> Package::open(std::span<const std::shared_ptr<con
         continue;
       }
       k.operations = exprnodes::operations_of(*l);
+      k.constants = expr::constant_words(*l), k.headers = std::uint32_t(l->constants.size());
+      for (const expr::Column& c : l->columns) {
+        auto& samples = functions[{c.table.get(), c.component}];
+        if (!samples) samples = std::make_shared<const std::vector<std::uint32_t>>(expr::samples_of(c));
+        k.functions.push_back(samples);
+      }
       k.lowered = std::make_shared<const expr::Lowered>(std::move(*l));
       const auto [place, made] = p->places_.try_emplace(k.lowered->structure, std::uint32_t(p->structures_.size()));
       if (made) p->structures_.push_back(k.lowered);

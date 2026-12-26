@@ -24,7 +24,8 @@ from . import shapes
 from .curve import Curve3D
 from .camera import Camera
 from .facing import Eye, Facing, beside, seen_way, starts, turned_side
-from .solids import Solids, _Rod, _Tip
+from .solids import Solids, _ACROSS, _Rod, _standing_rod, _standing_tip, _Tip, _turned_round
+from .roundness import remeshed, rounded
 from .surface import ParametricSurface
 
 _X, _Y, _Z = (-6, 6, 1), (-5, 5, 1), (-4, 4, 1)
@@ -62,15 +63,18 @@ class Axis3D(Solids):
         parts = [_Rod(shapes.standing(shapes.cylinder, shapes.sides_for(_LINE)), size=(_LINE, _LINE, length + plan.over - plan.tip),
                       color=color, casts_shadows=False, key="line")]
         self.line = parts[0]
+        _turned_round(self.line, _standing_rod, _LINE, None, _ACROSS)
         places = tuple(z for v in plan.ticks if abs((z := plan.fraction(float(plan.scaling.function(v))) * length) - self._zero) > 1e-9)
         if ticks and places:
             self.ticks = _Ticks(shapes.rings(places, *_TICK, shapes.sides_for(_TICK[0])), color=color, casts_shadows=False,
                                 key="ticks")
             self.ticks._HULL = Hull(((min(places) - _TICK[1] / 2, _TICK[0], 0.0), (max(places) + _TICK[1] / 2, _TICK[0], 0.0)))
+            rounded(self.ticks.node, _TICK[0], _TICK[0], remeshed(lambda k: shapes.rings(places, *_TICK, shapes.sides_for(_TICK[0], k))), _ACROSS)
             parts.append(self.ticks)
         if plan.tip:
             self.tip = _Tip(shapes.standing(shapes.cone, shapes.sides_for(_TIP[0])), place=(0.0, 0.0, length + plan.over - plan.tip),
                             size=(_TIP[0], _TIP[0], plan.tip), color=color, casts_shadows=False, key="tip")
+            _turned_round(self.tip, _standing_tip, _TIP[0], None, _ACROSS)
             parts.append(self.tip)
         self._reach = length + plan.over
         super().__init__(Group(key=key, type_name="Axis3D"), *parts)

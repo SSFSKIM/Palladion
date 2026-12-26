@@ -80,5 +80,6 @@
 #     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 # 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
 #     of light: DensityKind.Point.
-version = 75
+# 76 (the number is given at the merge): a surface whose points go on from where its source puts them: Surface.bend.
+version = 76
 fingerprint = "1f4a4ba231f81e2c6c26ffa49e6f02a2c4e90d9dcd309c53a405ef1642e8f0ef"

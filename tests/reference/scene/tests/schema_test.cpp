@@ -40,7 +40,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
                    "body", "body_with",  // of what a Cutter leaves, which is refused,
-                   "closed", "closed_box"}},
+                   "closed", "closed_box", "bend"}},
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
                    "of"}},  // of a SampledMesh, which is refused
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
