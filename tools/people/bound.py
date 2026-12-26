@@ -7,6 +7,7 @@ import re
 import numpy as np
 from scipy.sparse import coo_matrix, diags
 from scipy.ndimage import label
+from scipy.optimize import linear_sum_assignment
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
@@ -247,16 +248,19 @@ def braids(meshes, hair, chin, ear, tall, log=print):
     return out
 
 
-def _rings(F, at, open_too=False):
-    """The closed rings that the edges `at` (face, corner) make, each a list of (point, face, corner); `open_too`: a long line that doesn't close too, as
-    a seam that ends at an armpit."""
+def _rings(F, at, P=None):
+    """The closed rings that the edges `at` (face, corner) make, each a list of (point, face, corner). With the points `P` lines that don't close are
+    rings too, as those of a seam that ends at an armpit: each end is led on to the beginning that keeps all the ways between them shortest."""
     a, b = F[at[:, 0], at[:, 1]], F[at[:, 0], (at[:, 1] + 1) % 3]
-    out, left = [], {}
+    out, lines, left = [], [], {}
     for i, p in enumerate(a):
         left.setdefault(int(p), []).append(i)
+    begins = [int(p) for p in np.setdiff1d(a, b)]
     while left:
         way, seen = [], {}
-        p = next(iter(left))
+        while begins and begins[-1] not in left:
+            begins.pop()
+        p = begins.pop() if begins else next(iter(left))
         while p in left:
             i = left[p].pop()
             if not left[p]:
@@ -271,8 +275,20 @@ def _rings(F, at, open_too=False):
                 for q in way[k:]:
                     seen.pop(int(a[q]), None)
                 way = way[:k]
-        if open_too and len(way) > 12:
-            out.append(way)
+        if way:
+            lines.append(way)
+    if P is not None and lines:
+        far = np.linalg.norm(P[[b[w[-1]] for w in lines]][:, None] - P[[a[w[0]] for w in lines]][None], axis=2)
+        to, todo = dict(zip(*linear_sum_assignment(far))), set(range(len(lines)))
+        while todo:
+            i = first = min(todo)
+            ring = []
+            while i in todo:
+                todo.remove(i)
+                ring += lines[i]
+                i = to[i]
+            if len(ring) > 5 and i == first:
+                out.append(ring)
     return [at[r] for r in out]
 
 
@@ -411,7 +427,7 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
         at = np.argwhere(np.array([(int(b), int(a)) not in key for a, b in E]).reshape(-1, 3) & new.reshape(-1, 3))
         soft = np.concatenate(W["#hair"]) < .5
         X = np.concatenate(P)
-        for r in _rings(g, at, braid is None):
+        for r in _rings(g, at, X if braid is None else None):
             if not 3 <= len(r) <= 900:
                 continue
             if braid is not None and sign < 0:  # what hair is in the ring is stepped over: the cloth goes on under it
@@ -434,6 +450,16 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
             faces.append(np.r_[p, n + np.arange(new)][t]), uvs.append(look)
             n += new
             holes += 1
+    if braid is None:  # in the armpit, where the seam ends, both sheets hang on one line: what is left open between them
+        g, c, X = np.concatenate(faces), np.concatenate(uvs), np.concatenate(P)
+        E = g[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+        key, was = ({(int(a), int(b)) for a, b in e} for e in (E, F[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)))
+        at = np.argwhere(np.array([(int(b), int(a)) not in key and ((int(a), int(b)) not in was or (int(b), int(a)) in was) for a, b in E]).reshape(-1, 3))
+        for r in _rings(g, at):
+            if len(r) < 60:
+                p = g[r[:, 0], r[:, 1]]
+                t = _sheet(X[p])[:, ::-1]
+                faces.append(p[t]), uvs.append(c[r[:, 0], r[:, 1]][t] if cloth is None else cloth(X[p], t))
     F, uv = np.concatenate(faces), np.concatenate(uvs)
     out = Mesh(np.concatenate(P), np.c_[F, F[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), {k: np.concatenate(v) for k, v in W.items()}, {}, m.look, m.pictures, m.divide)
     return out, int(mixed.sum()), holes

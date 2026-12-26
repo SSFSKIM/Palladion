@@ -19,6 +19,8 @@ eyes = fig.plain.card.eyes
 face = np.array([eyes[s][1:] for s in ("left", "right")]).mean(0) if "left" in eyes else np.array([0, low[1], low[2] + .8 * tall])
 if "face_middle" in fig.plain.card.data:
     face = np.array(fig.plain.card.data["face_middle"], float)
+if "FACE" in os.environ:  # how high in it the face is, for a figure whose card doesn't say: a share of its height
+    face = np.array([0, low[1], low[2] + float(os.environ["FACE"]) * tall])
 gap = abs(eyes["left"][1] - eyes["right"][1]) if "left" in eyes else .2 * tall
 head = float(os.environ.get("HEAD", max(4.4 * gap, .17 * tall if kind == "person" else 0)))  # metres that the close picture shows downwards
 

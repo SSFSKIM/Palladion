@@ -101,9 +101,10 @@ def baked(dense, thin, size):
     t, at, share = _drawn(T, uv, size)
     n, along, over = _frame(thin.P, T, uv, t, share, S.normals(thin.P, T))
     TD, uvD = S.triangles(dense)
-    k, s = across(dense, (thin.P[T[t]] * share[..., None]).sum(1), n)
+    X = (thin.P[T[t]] * share[..., None]).sum(1)
+    k, s = across(dense, X, n)
     there = (uvD[k] * s[..., None]).sum(1)
-    m, al, ov = _frame(dense.P, TD, uvD, k, s, S.normals(dense.P, TD))
+    m, al, ov = _frame(dense.P, TD, uvD, k, s, _normals(dense, TD))
     if "relief" in dense.pictures:
         lean = S.looked_up(dense.pictures["relief"], there) / 127.5 - 1
         m = unit(al * lean[:, :1] + ov * lean[:, 1:2] + m * np.maximum(lean[:, 2:], .15))
@@ -122,11 +123,20 @@ def baked(dense, thin, size):
         if im.shape[0] < 16:
             pictures[q] = im
             continue
-        one = picture(S.looked_up(im if im.ndim == 3 else np.repeat(im[..., None], 3, 2), there))
+        one = S.looked_up(im if im.ndim == 3 else np.repeat(im[..., None], 3, 2), there)
+        if q == dense.look["picture"]:
+            one = cut_clean(one, X, n, np.ptp(dense.P, axis=0).max() / 512)
+        one = picture(one)
         pictures[q] = one if im.ndim == 3 else one[::2, ::2, 0]
     lean = unit(np.stack([(m * along).sum(1), (m * over).sum(1), np.maximum((m * n).sum(1), .12)], 1))
     pictures["normal"] = picture(lean * 127.5 + 127.5)
     return Mesh(thin.P, np.c_[T, T[:, 2]], np.concatenate([uv, uv[:, 2:]], 1), thin.W, thin.keys, thin.look, pictures, thin.divide)
+
+
+def _normals(m, T):
+    """The normals a mesh is lit by: its own, or those that it brings, where two meshes shall look as one."""
+    own = getattr(m, "normals", None)
+    return S.normals(m.P, T) if own is None else own
 
 
 def filled(picture, on):
@@ -187,8 +197,44 @@ def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
 
 #: How many triangles of a figure go to what: two thirds to the head, which is seen nearest, a third of them to the lids and the lips. Hair of many
 #: small locks has many triangles when it is generated, and so it keeps more: a share of what it had, no fewer and no more than so many.
-SHARE = {"face": 14000, "head": (.15, 10000, 24000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "eye.L": 700, "eye.R": 700, "cornea.L": 400, "cornea.R": 400}
+SHARE = {"face": 14000, "head": (.15, 10000, 24000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "cornea.L": 400, "cornea.R": 400}
 MOVES = ("eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthSmileLeft", "mouthSmileRight")
+
+
+def cut_clean(c, X, N, cell, least=34):
+    """The colours `c` of places `X` of a surface with normals `N`. A generator holds its colours in cells, so where two stuffs meet, their border runs in
+    steps. Here each such border, of two colours at least so far apart, is drawn anew as a smooth line; what is no border stays, and a thin line does."""
+    c = c.astype(np.float32)
+    first = np.unique(np.floor(X / (.45 * cell)).astype(np.int64), axis=0, return_index=True)[1]
+    x, n, k = X[first], N[first], c[first]
+    tree = cKDTree(x)
+    i = tree.query(x, 24, workers=8)[1]
+    border = np.linalg.norm(k[i].std(1), axis=1) > least / 2.4
+    if border.sum() < 50:
+        return c
+    near = np.nonzero(np.isfinite(cKDTree(x[border]).query(X, distance_upper_bound=1.2 * cell, workers=8)[0]))[0]
+    out = c.copy()
+    for at in np.array_split(near, max(len(near) // 60000, 1)):
+        d, i = tree.query(X[at], 72, workers=8)
+        w = np.exp(-(d / cell) ** 2 / 2 / .8 ** 2) * (np.einsum("nkj,nj->nk", n[i], N[at]) > .1)
+        w /= np.maximum(w.sum(1), 1e-9)[:, None]
+        q = k[i]
+        e = q - np.einsum("nk,nkj->nj", w, q)[:, None]
+        C = np.einsum("nk,nki,nkj->nij", w, e, e)
+        way = np.tile(np.array([.64, .57, .51]), (len(at), 1))
+        for _ in range(8):  # the way in which the colours round a place differ most
+            way = np.einsum("nij,nj->ni", C, way)
+            way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
+        one = np.einsum("nkj,nj->nk", e, way) > 0
+        share = (w * one).sum(1)
+        hi, lo = (np.einsum("nk,nkj->nj", w * m, q) / np.maximum((w * m).sum(1), 1e-3)[:, None] for m in (one, ~one))
+        s = np.clip((share - .5) * 5 + .5, 0, 1)[:, None]
+        much = np.clip((np.linalg.norm(hi - lo, axis=1) - least) / least, 0, 1) * np.clip((.5 - np.abs(share - .5)) / .15, 0, 1)
+        # A place that would change sides though all next to it are as it is lies in a thin line or a dot, not in a step.
+        mine, close = one[:, 0], d < .45 * cell + d[:, :1]
+        much *= np.where((mine != (share > .5)) & (((one == mine[:, None]) & close).sum(1) > .92 * close.sum(1)), 0, 1)
+        out[at] = c[at] * (1 - much[:, None]) + (lo * (1 - s) + hi * s) * much[:, None]
+    return out
 
 
 def halved(im, most):
@@ -209,7 +255,7 @@ def light(meshes, much=1.0, size=2048, log=print):
         to = int(much * (to if np.isscalar(to) else np.clip(to[0] * n, *to[1:])))
         if k in SHARE and n > to:
             new = k in ("head", "figure")
-            thin = thinned(m, to, MOVES if k == "face" else (), picture=not new)
+            thin = thinned(m, to, MOVES if k == "face" else (), lock=getattr(m, "lock", None), picture=not new)
             if new:
                 thin = baked(m, thin, size)
             elif k in ("face", "hand.L", "hand.R"):
