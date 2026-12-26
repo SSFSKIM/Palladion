@@ -439,7 +439,7 @@ class RowValues {
         double one = 0;
         std::array<double, 4> v{};
         if (!had.insert(row).second || (c.shown() != eval::kNone && !(number(c.shown(), row, {&one, 1}) && one != 0))) return false;
-        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::rint(one) == w.child) : w.child != 0) return false;
+        if (c.which() != eval::kNone ? !(number(c.which(), row, {&one, 1}) && std::floor(one + 0.5) == w.child) : w.child != 0) return false;
         auto o = std::make_shared<ShaderCall>(call);
         for (const auto& [to, word, column] : w.values) {
           if (!number(column, row, std::span(v).first(e_.rows->width(c.table(), column)))) return false;
