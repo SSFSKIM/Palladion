@@ -6,11 +6,14 @@
 //   waits       passes with a barrier of their own by the layer's own derivation (cpp/gpu/src/derive.h), but for those
 //               that wait only on what an earlier graph wrote, which are `store`
 // Orders, each of the graph before reuse: today; by_depth, as one segment; by_depth_seg, within today's segments;
-// late, by depth with each copy and fill as late as what follows from it lets it be. shared: late's waits if a copy
+// late, by depth with each copy and fill as late as what follows from it lets it be. wide: late, and of a depth
+// the pass first whose barrier names most, which then serves the others. shared: wide's waits if a copy
 // could share a barrier (it can't on Vulkan: #343). `reused` is today's graph as it is recorded.
 // live_mb: the most scratch alive at once, by the bytes of the slots from their first use to their last.
 #pragma once
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -154,6 +157,24 @@ inline void depth_count(std::int64_t frame, bool retry, const graph::Instance& i
       for (U q : succ[p]) latest[p] = std::min(latest[p], copy(q) ? latest[q] : std::pair(level[q], 0u));
     }
     const auto packed = sorted([&](U p) { return latest[p]; });
+    std::vector<U> names(np);  // the stages, and the kinds of access, that a pass's barrier names
+    for (U p = 0; p < np; ++p) {
+      U dst = 0, src = 0, acc = 0;
+      const auto of = [&](U x, U slot) -> const gpu::UseDecl* {
+        for (const auto& use : std::span(g.uses).subspan(g.passes[x].firstUse, g.passes[x].useCount))
+          if (use.slot == slot) return &use;
+        return nullptr;
+      };
+      for (const auto& use : std::span(g.uses).subspan(g.passes[p].firstUse, g.passes[p].useCount))
+        for (U q : preds[p])
+          if (const auto* before = of(q, use.slot)) {
+            const bool st = g.slots[use.slot].kind == gpu::SlotKind::Structure;
+            dst |= use.stages, src |= before->stages;
+            acc |= gpu::detail::accessOf(use.stages, use.access != gpu::Access::Write, use.access != gpu::Access::Read, st);
+          }
+      names[p] = U(std::popcount(dst) + std::popcount(src) + std::popcount(acc));
+    }
+    const auto wide = sorted([&](U p) { return std::tuple(latest[p], ~names[p]); });
     const auto in_seg = sorted([&](U p) { return std::tuple(seg[p], level[p]); });
     // On Metal: a pass of the open encoder's kind goes first, then the least place or depth.
     const auto by_encoder = [&](const std::vector<U>& rank) {
@@ -207,16 +228,18 @@ inline void depth_count(std::int64_t frame, bool retry, const graph::Instance& i
     Waits deep;
     std::vector<U> segs(np);
     for (U k = 0; k < np; ++k) segs[k] = seg[in_seg[k]];
-    for (const auto& [name, o, s] : {std::tuple("by_depth", &by_depth, &one), {"late", &packed, &one}, {"by_depth_seg", &in_seg, &segs}}) {
+    for (const auto& [name, o, s] : {std::tuple("by_depth", &by_depth, &one), {"late", &packed, &one}, {"wide", &wide, &one}, {"by_depth_seg", &in_seg, &segs}}) {
       const gpu::PassGraph x = ordered(g, *o, *s);
       const Waits w = waits_of(x, Api::Vulkan);
       if (o == &by_depth) deep = w;
       line(name, w, live_mb(x), false);
     }
     {
-      gpu::PassGraph x = ordered(g, packed, one);
+      gpu::PassGraph x = ordered(g, wide, one);
       for (auto& use : x.uses)
         if (use.stages & gpu::kStageCopy) use.stages = gpu::kStageCompute;
+      for (auto& p : x.passes)
+        if (p.kind == gpu::PassKind::Copy || p.kind == gpu::PassKind::Fill) p.kind = gpu::PassKind::Compute;
       const Waits w = waits_of(x, Api::Vulkan);
       line("shared", w, live_mb(x), false);
     }
