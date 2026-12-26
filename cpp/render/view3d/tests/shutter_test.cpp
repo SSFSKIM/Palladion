@@ -2,6 +2,8 @@
 #include <cstring>
 
 #include "palladion/scene/moments.h"
+#include "../../../gpu/tests/builder.h"
+#include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -41,6 +43,41 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
+}
+
+// One block serves the picture's kernels, and each pass fills in what its own read: the shader tool finds out what that is,
+// and the layer refuses a null pointer there and nowhere else. What they read under a flag alone may be missing.
+TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
+  using Block = regions::shaders::push::shutter::g;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  gpu::testing::Builder b;
+  b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
+  const gpu::PassGraph graph = b.build();
+  const std::pair kinds{"kinds", Block::offset::kinds}, lists{"lists", Block::offset::lists}, counts{"counts", Block::offset::counts}, varied{"varied", Block::offset::varied};
+  for (const auto& [entry, field, reads] :
+       {std::tuple{"csCards", kinds, true}, {"csGeneral", kinds, true}, {"csPlain", kinds, true}, {"csCovered", kinds, false}, {"csAlong", lists, true},
+        {"csStill", lists, false}, {"csHidden", counts, true}, {"csGeneral", counts, false}, {"csOver", counts, false}, {"csOver", varied, true}, {"csGeneral", varied, false}}) {
+    SCOPED_TRACE(std::string(entry) + ", " + field.first);
+    const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
+    ASSERT_TRUE(pipeline);
+    for (const bool null : {false, true}) {
+      std::array<std::byte, Block::size> push;
+      push.fill(std::byte{1});
+      if (null) std::memset(push.data() + field.second, 0, 8);
+      const auto frame = testing::serial_admit(*d, gpu::needOf(graph, gpu::DeviceClass::VulkanCore)).frame;
+      ASSERT_TRUE(frame);
+      const auto recording = d->record(frame, graph);
+      auto* e = recording->list(0)->compute(0);
+      ASSERT_TRUE(e) << recording->refusal();
+      e->dispatch(pipeline.get(), push.data(), Block::size, 1);
+      EXPECT_EQ(recording->refusal(), null && reads ? "dispatch: pass 0: pipeline '" + std::string(entry) + "' is pushed a null pointer in " + field.first +
+                                                          ", at byte " + std::to_string(field.second) + ", which its entry reads"
+                                                    : "");
+      recording->drop();
+      frame->release();
+      d->reclaim();
+    }
+  }
 }
 
 // Of a frame described at its views' instants, a quarter and three quarters into the shutter.

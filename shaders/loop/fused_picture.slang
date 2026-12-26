@@ -11,7 +11,7 @@
 // its opaque raster, which this pass reads where the view's resolve would have. Each holds what the resolve reads there,
 // the colour rounded to halves, in RGB; its alpha says what the colour is, 1 radiance and 0 display-linear, as the
 // background that the target is cleared to. The resolve stores nothing else of a pixel: the first sample of four that
-// are equal, or all four for the edge's own shares below. So the bytes are the same.
+// are equal, or all four, each of which goes through the view by itself. So the bytes are the same.
 //
 // With FUSED_SHADED as well (shaders/view3d/shaded_bytes.slang, shaded_planes.slang) the raster holds triangle numbers,
 // `samples` is a Shaded, and the four colours are shaded here, as the view's own resolve shades them (shade.slang).
@@ -48,6 +48,7 @@ VideoRows videoRows(float zero = 128.0) {
 // The composite of a pixel of the raster (compose_step.slang's oneStep, over the raster in the stored view's place).
 float3 rasterStep(uint2 xy, uint4 overlay) {
     const OverlayRec ov = unpackOverlay(overlay);
+    if (ov.a == 1.0) return srgbDecode(ov.o);
     float4 c[4];
 #ifdef FUSED_SHADED
     uint id[4];
@@ -56,16 +57,13 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
 #else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));
 #endif
-    const bool same = all(c[1] == c[0]) && all(c[2] == c[0]) && all(c[3] == c[0]);
-    const float4 q = same ? float4(1, 0, 0, 0) : sampleShares(ov);
-    float4 ow = float4(0);
-    float3 s = float3(0);
+    Places p;
+    p.apart = any(c[1] != c[0]) || any(c[2] != c[0]) || any(c[3] != c[0]);
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const bool lit = c[k].a > 0.5;
-        ow += q[k] * (lit ? float4(0, 0, 0, 1) : float4(c[k].rgb, 0));
-        s += q[k] * (lit ? c[k].rgb : float3(0));
+        p.at[k] = placeWith(lit ? float4(0, 0, 0, 1) : float4(c[k].rgb, 0), lit ? c[k].rgb : float3(0));
     }
-    return closeRun(ow, float4(s, 1), ov);
+    return closeRun(p, 1.0, ov);
 }
 #endif
 
@@ -141,7 +139,7 @@ bool flatAt(uint2 xy, out float3 linear) {
         all = overlayTile(g.overlayTiles, min(xy, source() - 1u), low(g.extent));
         if (all.x >= OVERLAY_OPAQUE) return false;
     }
-    linear = closeRun(float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0, 0, 0, 1), unpackOverlay(all));
+    linear = closeRun(everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) }), 1.0, unpackOverlay(all));
     return true;
 }
 // The same for a block at xy whose chroma, where it is `sited` at the top left, reads the column and the row before it.

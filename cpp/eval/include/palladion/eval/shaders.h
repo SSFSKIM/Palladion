@@ -47,6 +47,9 @@ inline bool holds_numbers(schema::ShaderFieldType t) {
          t == schema::ShaderFieldType::Bool;
 }
 
+/// Whether `size` numbers of one ShaderValue are the whole of an array of single numbers (package.fbs ShaderValue).
+inline bool is_whole_array(const schema::ShaderField& f, std::uint32_t size) { return f.size() == 1 && f.elements() > 1 && f.elements() == size; }
+
 /// The axes of the grid that a field reads (Field1 to Field3); 0 for any other.
 inline std::uint32_t grid_axes(schema::ShaderFieldType t) {
   return t >= schema::ShaderFieldType::Field1 ? std::uint32_t(t) - std::uint32_t(schema::ShaderFieldType::Field1) + 1 : 0;

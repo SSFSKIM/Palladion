@@ -1,12 +1,14 @@
-//! targets spirv
 // What the light from all round holds in each pixel, for the tests to read, sixteen bits a number.
 // Components that another defines are read with it in one pass, which a copy can't.
+#include "../view3d/surfaces.slang"
+#include "parts.slang"
 struct Push {
     uint* light;
     uint* a;
     uint* b;
-    Texture2D<float4>.Handle from, openA, openB;
     uint width, height;
+    uint4* knots;  // Knots::at, or 0
+    Texture2D<float4>.Handle from, openA, openB;
 };
 [[vk::push_constant]]
 Push g;
@@ -20,7 +22,11 @@ void csReadBack(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g.width || id.y >= g.height) return;
     const int3 p = int3(int2(id.xy), 0);
     const uint at = id.y * g.width + id.x;
-    put(g.light + 2 * at, g.from.Load(p));
-    put(g.a + 2 * at, g.openA.Load(p));
-    put(g.b + 2 * at, g.openB.Load(p));
+    float4 part = g.from.Load(p);
+    Opens opens = { g.openA.Load(p), g.openB.Load(p) };
+    const Knots knots = { g.knots, uint2(g.width, g.height) };
+    if (uint64_t(g.knots) != 0u && !knots.apart(p.xy)) knots.between(p.xy, part, opens);
+    put(g.light + 2 * at, part);
+    put(g.a + 2 * at, opens.a);
+    put(g.b + 2 * at, opens.b);
 }

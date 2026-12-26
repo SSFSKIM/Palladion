@@ -19,6 +19,7 @@
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
 module shader;
+#include "palladion/light_colour.slang"
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct ColorAttribute {}
@@ -204,11 +205,19 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
-            const float4 y = weighed(load<D>(next, i), form);
-            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+            float4 y = weighed(load<D>(next, i), form);
+            float4 a = 0.0, b = 0.0;
+            if (mode != kMixed) {
+                a = load<D>(from, i);
+                b = load<D>(to, i);
+            }
+            if (mode == kFollowed) {
+                v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);
+                y = mixed<D>(next, float3(i) + b.xyz * ((1.0 - share) * seconds) / step, form);
+            }
+            v = mode == kCubic ? curved(v, y, a, b) : between(v, y, share);
         }
         return told(v);
     }
@@ -399,6 +408,21 @@ public struct PaintPoint {
     public float along, length, width, across;
     public float2 alongStep, acrossStep;
 
+    // For the engine: of a fill.
+    public __init(float2 position, float2 positionX, float2 positionY, float2 box, float2 boxX, float2 boxY) {
+        this.position = position;
+        this.positionX = positionX;
+        this.positionY = positionY;
+        this.box = box;
+        this.boxX = boxX;
+        this.boxY = boxY;
+        this.along = this.length = this.width = this.across = 0.0;
+        this.alongStep = this.acrossStep = float2(0.0);
+    }
+    // The side of the area that a pixel covers, in the units of `position`: what a pattern is compared with, resolved(period, at.step).
+    public property float step {
+        get { return sqrt(max(dot(positionX, positionX), dot(positionY, positionY))); }  // `length` is a stroke's here
+    }
     // A picture that fills the box upright, filtered to what the pixel covers.
     public float4 sample(Tex2D texture, Sampler sampler) {
         return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
@@ -406,8 +430,9 @@ public struct PaintPoint {
 }
 public static const uint kReadsStroke = 16u;
 
-// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
-// kReadsStroke or 0.
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. [Color] fields arrive
+// sRGB-encoded too, and so do a [Color] Tex2D's and a column's of colours: linear() and encoded() lead to light and back.
+// `reads` is kReadsStroke or 0; a paint that asks for the first is refused until strokes tell it.
 public interface IPaint {
     associatedtype Params;
     static const uint reads;
@@ -510,7 +535,7 @@ public struct Material {
     internal float share;
 
     // Light of its own, in cd/m2.
-    [mutating] internal void emit(float3 light) { radiance = max(light, 0.0); }
+    [mutating] internal void emit(float3 light) { radiance = light; }
     public Material emitting(float3 light) {
         Material m = this;
         m.emit(light);
@@ -555,22 +580,24 @@ public struct Material {
         return m;
     }
 
-    // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
+    // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
+    // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
-        if (alone) return packedLight(radiance * exposure, share);
-        const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
+        const float3 light = toLight(radiance) * exposure;
+        if (alone) return packedLight(light, share);
+        const uint3 b = uint3(sqrt(saturate(toLight(base))) * 1023.0 + 0.5);
         const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
         uint last = bends ? octahedral(bent.direction, kHalfFine) : 0u;
         if (share < 1.0) last = 1u << 31 | (bends ? octahedral(bent.direction, kHalfCoarse) | uint(share * 127.0 + 0.5) << 24 : uint(share * 65535.0 + 0.5));
-        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(radiance * exposure), last);
+        return uint4(b.x | b.y << 10 | b.z << 20 | flags << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24, sharedExponent(max(light, 0.0)), last);
     }
 }
 
 // A metal (1) or not (0), rough (1) or polished (0). `base` is the colour of what it sends back.
 public Material metalRough(float3 base, float metal, float roughness) {
     Material m;
-    m.base = saturate(base);
+    m.base = base;
     m.metal = saturate(metal);
     m.roughness = saturate(roughness);
     m.radiance = 0.0;
@@ -646,7 +673,10 @@ public struct ArrivingLamp {
 }
 public static const uint kMostLamps = 4u;
 
-// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure.
+// What arrives at a point of a surface. Every light is linear and in cd/m2, whatever the camera's exposure, in the sRGB
+// primaries as every colour here. Light can be more saturated than those hold, a red lamp's on red say: a part of it is then
+// a little below 0. So take a power or a root of max(light, 0.0), and let a step() go by an Amount: those are made of the
+// light itself and are never below 0.
 public struct Arriving {
     public ArrivingLamp lamps[kMostLamps];  // those that the scene names (`lamps=[sun]`), in that order
     public Amount together;   // of all lamps, named or not, their shadows and angles in it: 1 is what the strongest alone gives a
@@ -689,7 +719,7 @@ public struct Answer {
 
     // For the engine: the 16 bytes that it is handed on in.
     public uint4 packed(float exposure) {
-        return light ? packedLight(colour * exposure, share) : packedShown(colour, share);
+        return light ? packedLight(toLight(colour) * exposure, share) : packedShown(colour, share);
     }
 }
 // A linear colour as the picture is to show it: no look and no exposure changes it, as they change none of a drawing. Brighter

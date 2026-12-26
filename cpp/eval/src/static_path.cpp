@@ -53,7 +53,7 @@ struct NodeVaries {
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry, S::PropertyId::Choice};
+                                            S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
@@ -90,15 +90,16 @@ bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bo
 /// Whether a step's own inputs change over the span (not those of the steps it waits
 /// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
 /// or a travel of a node's place in the Transform case, a change of points in the
-/// Geometry case.
-bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene, std::span<const TimeSpan> domains) {
+/// Geometry case. `opened`: what the step sees outside its domain that stands over a whole frame, of which the span is part.
+bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene, std::span<const TimeSpan> domains,
+                SceneEvaluator::Impl::Opened opened = SceneEvaluator::Impl::Opened::None) {
   const NodePrep& p = e.nodes[step.node];
   Span span = scene;
   const bool own_time = !e.domains.empty() && e.domain_of[step.node] != 0;
   if (own_time) {
     if (!scene.all()) span = {domains[e.domain_of[step.node]].first, domains[e.domain_of[step.node]].last};
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
-    if (e.sees_outside(step)) return true;
+    if (opened != SceneEvaluator::Impl::Opened::All && e.sees_outside(step)) return true;
   }
   switch (step.kind) {
     case Kind::Property: {
@@ -161,7 +162,7 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
   const NodePrep& p = e.nodes[step.node];
   NodeVaries& v = varies[step.node];
   const NodeVaries* parent = p.parent >= 0 ? &varies[std::size_t(p.parent)] : nullptr;
-  bool out = own_varies(e, step, span, domains);
+  bool out = own_varies(e, step, span, domains, e.opened(s));
   if (const PictureWaits* w = e.waits_for_picture(s)) {
     out = out || std::any_of(w->steps.begin(), w->steps.end(), [&](std::uint32_t x) { return marks[x] != 0; }) ||
           std::any_of(w->placed.begin(), w->placed.end(),
@@ -197,7 +198,9 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet);
+      // Copies stand by the rows of their tables, at the moment each is at (package.fbs SampleTime).
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet) ||
+            (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
       v.geometry = out;
       return out;
     case Kind::Gradient:

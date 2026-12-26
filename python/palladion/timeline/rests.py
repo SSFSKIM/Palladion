@@ -12,7 +12,8 @@ such a value is read, late too, as any other. It goes at the pace of what the an
 passing. The value taken at a frame is the end of the clip before it, whatever begins there (package.fbs `Read.captured`), so a new clip begins wherever an
 animation does, and each ends at the rest, on a frame that it doesn't show.
 
-Who writes a value next is known when every other clip is written, so these changes wait for the end of `Compiler.emit_leaves`."""
+Who writes a value next is known when every other clip is written, so these changes wait for the end of `Compiler.emit_leaves`. One that begins
+while the animation still plays takes the value over there (`takeover`), and nothing is left of it."""
 
 from __future__ import annotations
 
@@ -126,8 +127,8 @@ def _after(compiler, item, c, interval, since: int, n: int, fn, ends: tuple) -> 
     wait = T.Flicks(since * int(core.frame))
     core.constrain(interval.end, beat.start, lo=wait, hi=wait, label="comes to rest", site=item.site)
     compiler.__dict__.setdefault("_span_frames", {})[id(beat)] = start, start + n
-    compiler._exprs(c.node.progress(c.prop, fn, during=beat, site=item.site))
-    compiler._clip_written(c.node, c.prop, c.by, lambda cur: ends)
+    clip = compiler._exprs(c.node.progress(c.prop, fn, during=beat, site=item.site))
+    compiler.properties.goes_on_with(c.node, c.prop, clip, compiler._clip_written(c.node, c.prop, c.by, lambda cur: ends))
 
 
 def _begins(compiler) -> list[int]:

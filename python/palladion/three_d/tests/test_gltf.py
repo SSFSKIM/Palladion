@@ -145,7 +145,7 @@ def test_materials():
     a, b, c, d = (p.pieces[0].material for p in found.parts)
     assert a == d == gltf.Material() and a.metalness == a.roughness == 1 and not a.double_sided
     assert b == gltf.Material("paint", (.1, .2, .3), .4, 0, .5, (0, 0, 0), True)
-    assert c.opacity == 1 and c.emission == (4, 2, 0) and not found.lacks
+    assert c.opacity == 1 and (c.emission, c.strength) == ((1, .5, 0), 4) and not found.lacks
 
 
 def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
@@ -210,6 +210,22 @@ def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
     m.doc["materials"][0]["alphaCutoff"] = .9  # over all that the image can have: nothing of it is left
     material = read(m).parts[0].pieces[0].material
     assert material.cut == 0 and material.opacity == 0
+
+
+def test_a_white_gloss_is_read_and_one_of_a_colour_is_said():
+    m = Maker()
+    m.add("images", bufferView=m.view(png(np.full((2, 2, 4), 99, np.uint8))), mimeType="image/png")
+    m.add("textures", source=0)
+    dull = m.add("materials", name="earth", extensions={"KHR_materials_specular": {"specularFactor": .25, "specularTexture": {"index": 0}}})
+    gold = m.add("materials", name="shell", extensions={"KHR_materials_specular": {"specularColorFactor": [1, .5, 0]}})
+    for material in (dull, gold):
+        mesh = m.triangle(normals=[(0, 0, 1)] * 3, material=material)
+        m.doc["meshes"][mesh]["primitives"][0]["attributes"]["TEXCOORD_0"] = m.rows([(0, 0), (1, 0), (0, 1)])
+        m.add("nodes", mesh=mesh)
+    found = read(m)
+    a, b = (p.pieces[0].material for p in found.parts)
+    assert a.specular == .25 and [i.kind for i in a.images] == ["specular"] and b.specular == 1 and not b.images
+    assert found.lacks == {"specular": ["shell"]}
 
 
 def test_without_its_images_a_material_has_no_metal_and_no_light_they_would_say_how_much():

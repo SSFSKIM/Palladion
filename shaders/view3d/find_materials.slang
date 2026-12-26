@@ -64,8 +64,8 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const Chunk chunk = chunkOf(SHADED, s.triangle);
     const Placed place = placeOf(chunk);
     const Corners t = cornersOf(s.triangle, chunk, place);
-    float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy), 0.0);  // the surface's point may lie past its edge
-    w /= max(w.x + w.y + w.z, 1e-30);
+    float3 wx, wy, w = sharesAt(t, float2(p) + s.place, pictureSize(), wx, wy);
+    w = nearestIn(w, wx, wy);  // the surface's point may lie past its edge
     MaterialPoint at = {};
     at.position = surfacePoint(g.camera, p, s);
     at.own = t.point(w);
@@ -81,7 +81,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
-        const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;
+        const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;

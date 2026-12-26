@@ -62,9 +62,28 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 80: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
-# 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     And the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
 #     Color, Luminosity and PlusLighter.
-version = 69
-fingerprint = "cb7c4a457b479860e79155cc69784a9e9887a39625654f10bd8e79cf39e08f87"
+# 81: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
+#     and a Surface's SampleTime.
+#     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+# 82: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
+#     And an outline whose points go through one formula of numbers they bring (MappedPath).
+# 83: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+# 84: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+# 85: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+#     SoundClip.from, duration, levels (SoundLevel) and with_picture.
+# 86: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
+#     Seen read, Composition.camera and laid_for (Eye).
+# 87: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+#     (CameraStep.shift, aperture, focus). CutColor has its number here and is no node's: it comes with solids cut open.
+version = 87
+fingerprint = "c8a9bf5fabf18ca88f5dc85e17888b98031045882d4e3c3e147572ff0a6b4c23"

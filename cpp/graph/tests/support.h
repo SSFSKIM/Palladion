@@ -283,7 +283,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   };
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size)});
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
   std::vector<Input> vs, os;
   std::vector<NodeRef> view;
   for (std::uint32_t k = 0; k < steps; ++k) {

@@ -131,6 +131,7 @@ class Built:
     job: dict  # the build's, of its report
     blobs: str | None  # the store the build read
     rehearsed: bool = False  # whether silence stands in for some of its speech
+    still: bool = False  # whether its script plays and waits for nothing, so that it lasts 0 s
     smeared: bool = False  # whether something in it alone has motion blur
 
 
@@ -154,7 +155,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 job.get("blob_root"), "rehearsal" in report, bool(report.get("shutter_angle")))
+                 job.get("blob_root"), "rehearsal" in report, report.get("still", False), bool(report.get("shutter_angle")))
 
 
 def frame_of(seconds, rate: Fraction) -> int:
@@ -266,7 +267,9 @@ def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
         first = 0 if shot.picture_from is None else frame_of(shot.picture_from, b.rate)
         end = b.frames if shot.until is None else frame_of(shot.until, b.rate)
         shown.append((first, end))
-        if end > b.frames:
+        if b.still:
+            refuse(place, shot, "its script plays and waits for nothing, so it lasts 0 s: end it with `scene.wait(1)`")
+        elif end > b.frames:
             refuse(place, shot, f"until={shot.until}: the scene ends at {length}")
         elif first >= b.frames:
             refuse(place, shot, f"picture_from={shot.picture_from}: the scene ends at {length}")

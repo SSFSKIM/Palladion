@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
@@ -61,7 +62,7 @@ using eval::kPaintProps;
 using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                                   S::PropertyId::Geometry, S::PropertyId::Choice};
+                                                   S::PropertyId::Geometry, S::PropertyId::Choice, S::PropertyId::SampleTime};
 
 /// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
 /// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
@@ -136,8 +137,9 @@ struct SharedStanding {
 class Varies {
  public:
   /// `carry`: D19's analysis, when on (else D5's pass as at M3b; `every_step` is D19 off).
+  /// `views`: the scenes of the views it shows. One at the scene's own time changes when its scene does.
   Varies(const EvalImpl& e, bool every_step, const Carry* carry = nullptr,
-         std::int64_t unknown_read = -1);
+         std::int64_t unknown_read = -1, std::span<const OpenedScene::View> views = {});
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
@@ -229,7 +231,8 @@ class Varies {
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
   /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
-  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden. A layer's too, and all that
+  /// it is within, where something that lies or stands on it is present: there how it stands is read as well.
   const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
@@ -590,6 +593,7 @@ struct OpenedScene::Impl {
   mutable std::shared_ptr<const detail::LayerTimes> layer_times_made;
   mutable std::shared_ptr<detail::SharedLayers> shared_layers_made;
   void make_layers() const;
+  void begin_layers() const;  // on a thread of its own, once: what the first frame needs of them only after it is evaluated
 
   /// The scene at `resident_time`, every step run; its `in_frame` empty. Never written after
   /// open returns (D6): a worker copies it, and a resident record reads it.
@@ -608,8 +612,10 @@ struct OpenedScene::Impl {
   struct FootageUse {
     std::uint32_t node;
     std::vector<std::uint32_t> draws, pictures;
+    std::vector<std::uint32_t> users;  // of a view: the nodes that paint with it
   };
   std::vector<FootageUse> footage;
+  std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 
@@ -810,6 +816,10 @@ struct OpenedScene::Impl {
   /// film has few of them. Last here, so it ends while what it gives back its hold to is there.
   mutable std::mutex key_scenes_mutex;
   mutable std::shared_ptr<void> key_scenes;
+
+  /// begin_layers's: it reads all of the above, so its end is waited for before they go.
+  mutable std::once_flag layers_begun;
+  mutable std::future<void> layers_making;
 };
 
 }  // namespace palladion::scene

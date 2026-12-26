@@ -95,6 +95,43 @@ TEST(Resolution, TheFirstGroupWithAMemberOnTheClassWins) {
   EXPECT_EQ(vulkan->table.implementations[1]->node, "t.grade");
 }
 
+TEST(Resolution, AKindThatIsLeftOutIsDrawnWhereAPresetNamesAGroupForIt) {
+  Registry r = registry();
+  std::string e;
+  NodeKind extra = *r.kind("t.blur");
+  extra.id = "t.extra";
+  ASSERT_TRUE(r.add_kind(extra, &e)) << e;
+  ASSERT_TRUE(r.add_implementation({"t.extra", "cs", {kApple, kVulkan}, {}, ""}, &e)) << e;
+  EXPECT_FALSE(resolve(preset(r), r, kVulkan, &e)) << "neither a line nor left out";
+  for (const DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(r.leave_out("t.extra", c, &e)) << e;
+  EXPECT_FALSE(r.leave_out("t.extra", kVulkan, &e));
+  EXPECT_FALSE(r.prefer("t.extra", kVulkan, {"cs"}, &e));
+  for (const std::string& name : builtin_preset_names()) {
+    const auto off = resolve(*builtin_preset(name, *r.freeze()), r, kVulkan, &e);
+    ASSERT_TRUE(off) << name << ": " << e;
+    EXPECT_TRUE(off->group("t.extra").empty()) << name;
+  }
+  S::PresetT p = preset(r);
+  line(p, "t.extra", kVulkan, {"cs"});
+  const auto on = resolve(p, r, kVulkan, &e);
+  ASSERT_TRUE(on) << e;
+  EXPECT_EQ(on->group("t.extra"), "cs");
+  EXPECT_NE(on->key, resolve(preset(r), r, kVulkan)->key);
+
+  // On one class alone, "shared", which draws one group on every class, has none on either.
+  Registry one = registry();
+  extra.id = "t.half";
+  ASSERT_TRUE(one.add_kind(extra, &e)) << e;
+  ASSERT_TRUE(one.add_implementation({"t.half", "cs", {kApple, kVulkan}, {}, ""}, &e)) << e;
+  ASSERT_TRUE(one.leave_out("t.half", kApple, &e) && one.prefer("t.half", kVulkan, {"cs"}, &e)) << e;
+  for (const DeviceClass c : {kApple, kVulkan}) {
+    const auto shared = resolve(*builtin_preset("shared", *one.freeze()), one, c, &e);
+    ASSERT_TRUE(shared) << e;
+    EXPECT_TRUE(shared->group("t.half").empty());
+  }
+  EXPECT_EQ(resolve(preset(one), one, kVulkan)->group("t.half"), "cs");
+}
+
 TEST(Resolution, AGroupNoneOfWhoseMembersNeedsHoldFailsByNameAndALaterEntryIsNotTaken) {
   const Registry r = registry();
   S::PresetT p = preset(r);

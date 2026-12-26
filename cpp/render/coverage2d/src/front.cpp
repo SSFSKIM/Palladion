@@ -216,7 +216,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   using enum gpu::Memory;
   constexpr auto Bytes = gpu::SlotKind::Bytes;
   const bool ids = shapes.front().ids;
-  const U layers = folds && !layer ? layers_of(shapes.front()) : 0;
+  const U layers = folds && !layer ? layers_of(shapes.front()) : 0, views = folds && !layer && what == What::Step ? views_of(shapes.front()) : 0;
   Fragment f;
   f.cpu = true;
   f.slots = {{"constants", Bytes, Stream}, {"draws", Bytes, Stream}, {"paths", Bytes, Stream},
@@ -229,7 +229,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   for (const Stage& s : stages(folds)) {
     if (s.kernel == FlatIds && !ids) continue;
     if (s.kernel == PicturePlaces) {
-      f.passes.push_back(places_pass(pc.device_class, Draws, Places));
+      f.passes.push_back(places_pass(pc.device_class, Draws, Places, shapes.front()));
       continue;
     }
     PassTemplate p;
@@ -247,7 +247,8 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && layers) read_products(f, p, 0, layers);
+    if (s.kernel == Edged && !layer) read_shaded(p, shapes.front());
+    if (s.kernel == Edged && (layers || views)) read_products(f, p, 0, layers, views);
     f.passes.push_back(std::move(p));
   }
   PassTemplate p;
@@ -619,6 +620,7 @@ Sizes sizes(const SizeContext& c) {
     else if (!front->upload) s.error = "coverage2d: " + front->upload.refusal;
     else if (ctx.settings.output_width != c.width || ctx.settings.output_height != c.height)
       s.error = "coverage2d: the step was not laid out at the node's size";
+    else s.error = shaded_error(ctx, c.nodes);
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
     front_sizes(u, s);
@@ -634,7 +636,7 @@ Sizes sizes(const SizeContext& c) {
       s.counts.push_back({kCoverPixels, pixels, std::nullopt});  // from which `cpu` lays it out alike
       s.counts.push_back({kCoverChunks, chunks, std::nullopt});
     }
-    if (const size_t layers = product_count(c); layers && u.folds) s.slots.push_back(product_table_bytes(0, layers));
+    if (const size_t layers = product_count(c), views = view_count(c.nodes); (layers || views) && u.folds) s.slots.push_back(product_table_bytes(0, layers, views));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -771,7 +773,9 @@ void record(RecordContext& c, const Options& o) {
   if (s.kernel == PicturePlaces) {
     std::vector<PlacesOf> places;
     for (const Drawing& d : all) places.push_back({&d.upload.paints, d.at[Draws] + d.upload.places_at(), d.at[Places]});
-    return record_places(c, places, c.pipelines[PicturePlaces], !all[0].layer);
+    const auto& ctx = regions::FrameContext::from(c.frame);
+    const loop::ResidentSet* lie = !all[0].layer ? frame_data(ctx).residents().get() : c.nodes.front()->kind->id == kLayerKind ? layers(ctx).residents().get() : nullptr;
+    return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
@@ -1030,7 +1034,7 @@ Implementation layers2d_member(const Options& o, bool folds) {
   i.kind = kLayersKind;
   i.id = folds ? "coverage2d.layers.groups" : "coverage2d.layers";
   i.group = kGroup;
-  i.forms = {kLayersForm, "", {{kLayerForm}}};
+  i.forms = {kLayersForm, "", {{kLayerForm}, {regions::kShaderPaint}}};
   return front(std::move(i), o, folds, What::Pictures);
 }
 

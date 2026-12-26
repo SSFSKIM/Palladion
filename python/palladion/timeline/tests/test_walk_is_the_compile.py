@@ -84,6 +84,11 @@ def shown(wire: bytes, pld_ir) -> list:
     return [{k: float.fromhex(json.loads(line)["nodes"][ids[k]]["properties"]["translation"][0]) for k in KEYS} for line in run("evaluate", str(pld_ir.tmp / "s.pldn")).splitlines()]
 
 
+def of(leaf):
+    """The value that a leaf changes; None for a wait."""
+    return leaf.item._rig.value if isinstance(leaf.item, Seen) else getattr(leaf.item, "mobject", None)
+
+
 def compared(seed: int, declared: bool, pld_ir, monkeypatch) -> tuple[int, int]:
     """Holds one tree's walk to its compile. Gives how many leaves it had, and how many of them the walk was sure of."""
     rng = random.Random(seed)
@@ -98,7 +103,7 @@ def compared(seed: int, declared: bool, pld_ir, monkeypatch) -> tuple[int, int]:
             walked[:] = [(leaf, order) for unit in units for leaf in unit if order is not None and leaf.clip in order.when]
 
     def emit(self):
-        begin[:] = [self.solved_frame(order._play, "start") for _, order in walked[:1] if id(order._play) in self.intervals]
+        begin[:] = [self.solved_frame(order.play, "start") for _, order in walked[:1] if id(order.play) in self.intervals]
         laid.update({id(leaf.clip): (self.solved_frame(leaf.clip, "start"), self.solved_frame(leaf.clip, "end")) for leaf, *_ in walked})
         return EMIT(self)
 
@@ -118,16 +123,22 @@ def compared(seed: int, declared: bool, pld_ir, monkeypatch) -> tuple[int, int]:
     finally:
         plain_reads.HOOK[0] = None
     sure, film, since = 0, shown(wire, pld_ir), next(iter(begin), 0)
+
+    def on_its_way(leaf) -> bool:
+        """Whether something else still moves its value as it begins, or begins to with it: the act takes that over where the film has it by then."""
+        first, last = laid[id(leaf.clip)]
+        return any(other is not leaf and laid[id(other.clip)][0] <= first < laid[id(other.clip)][1] and of(other) is of(leaf) for other, _ in walked)
+
     for leaf, order in walked:
-        (begins, over), (known, ends) = order.when.frames(leaf.clip), order.when.sure(leaf.clip)
+        (begins, over), (known, ends) = order.when.frames(leaf.clip), (not more for more in order.when.later(leaf.clip))
         first, last = (k - since for k in laid[id(leaf.clip)])
         what = f"seed {seed}: the {type(leaf.item).__name__} of line {leaf.item.site[1]}"
         assert begins == first if known else begins <= first, (what, "begins", begins, first)
         assert over == last if ends else over <= last or not known, (what, "over", over, last)
         sure += known
-        if film and known and last > first and order.when.own(leaf.item)[0] > first - 1 and (found := vars(leaf.item).get("_found")) is not None:
-            of, to = next(k for k, v in values.items() if v is leaf.item._rig.value), vars(leaf.item)["_to"]
-            has, near = film[min(first + since, len(film) - 1)][of], 1e-6
+        if film and known and last > first and not on_its_way(leaf) and order.when.own(leaf.item)[0] > first - 1 and (found := vars(leaf.item).get("_found")) is not None:
+            key, to = next(k for k, v in values.items() if v is of(leaf)), vars(leaf.item)["_to"]
+            has, near = film[min(first + since, len(film) - 1)][key], 1e-6
             if isinstance(order.places.get(id(leaf.item), (leaf.clip,))[0], P.AnimationGroup):  # it can be on its way at once, with the speed it has met
                 found, near = min(max(has, min(found, to)), max(found, to)), .05
             assert abs(found - has) < near, (what, "finds", vars(leaf.item)["_found"], "where the film has", has, "on the way to", to)

@@ -325,6 +325,7 @@ def test_a_drawn_brow_keeps_its_own_thickness_in_every_expression(arched) -> Non
         return np.linalg.norm(p[2:7] - p[11:16][::-1], axis=1)
 
     for n in ("left brow", "right brow"):
+        f.set("calm")
         assert np.allclose(thick(n), .08, atol=.004)
         for b in BROWS:
             f.set("calm", brows=b)

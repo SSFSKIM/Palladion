@@ -1194,44 +1194,7 @@ def _sample_proof(compiler, node, prop: str, item, at_end: bool = False):
         return None, True
     if n_late - n_recorded != len(clips) - len(recs):
         return None, True  # an unrecorded clip at or before the sample: its value there is not known here
-    return _held_recorded(compiler, node, prop, item), False
-
-
-def _held_recorded(compiler, node, prop: str, item):
-    """`Compiler.held` over the compile's recorded clips of `node.prop` alone (the base,
-    then the end of each recorded clip the tree proves to end before `item` starts, in that
-    order); None where a recorded clip is not ordered against `item` or the others, or its
-    end is not a number."""
-    from palladion.timeline.compile import _numbers
-
-    components = getattr(type(node), prop).components
-    value = _numbers(node.base(prop), components)
-    if value is None:
-        return None
-    before = []
-    for leaf, by, end, _ in compiler.written.get((id(node), prop), []):
-        if leaf is item or by == (item,):
-            continue
-        if compiler.before(leaf, item):
-            before.append((leaf, end))
-        elif not compiler.before(item, leaf):
-            return None
-    for i, (a, _) in enumerate(before):
-        for b, _ in before[i + 1:]:
-            if a is not b and not compiler.before(a, b) and not compiler.before(b, a):
-                return None
-    # not `sort`, which empties the list its key reads
-    before = sorted(before, key=lambda r: sum(1 for o in before if o[0] is not r[0] and compiler.before(o[0], r[0])))
-    for _, end in before:
-        if end is None:
-            return None
-        try:
-            value = _numbers(end(value), components)
-        except (TypeError, ValueError, AttributeError, ArithmeticError):
-            return None
-        if value is None:
-            return None
-    return value
+    return compiler.held(node, prop, at=item, beyond=len(clips) - len(recs)), False
 
 
 def _unstroked(end: End) -> bool:

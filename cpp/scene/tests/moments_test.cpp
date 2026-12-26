@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "palladion/scene/moments.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -128,6 +129,20 @@ TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.002, sheet)})).size(), 1u);
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.5, sheet)})).size(), 8u);
   EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
+}
+
+// And one by a shader whose values change has the frame described at each step.
+TEST(SceneMoments, AShadersValuesAreOtherThings) {
+  const auto shaded = [](std::uint32_t value, double x) {
+    Draw2 d = square(x);
+    d.paint = PaintKind::Shader, d.color = {0, 0, 0, 1};
+    auto call = std::make_shared<ShaderCall>();
+    call->hash.bytes[0] = std::uint8_t(value);
+    d.shader = make_shader_use({std::move(call), {1, 0, 0, 1, 0, 0}, {0, 0, 1, 1}, {}});
+    return d;
+  };
+  EXPECT_EQ(moments(*two({shaded(1, 0)}, {shaded(1, .5)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({shaded(1, 0)}, {shaded(2, 0)})).empty());
 }
 
 TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {
@@ -258,6 +273,17 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
+}
+
+TEST(Between, ALensMovesAsTheCameraDoes) {
+  CameraStep a{.vertical_fov = .5f, .near = 1, .far = 100}, b = a;
+  a.view_from_world = b.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  a.shift = {-.5f, 0}, b.shift = {.5f, 0};
+  b.aperture = .25f, b.focus = 6;
+  const CameraStep middle = EyeBetween({a, b}).lens(8);
+  EXPECT_EQ(middle.shift, Vec2{});
+  EXPECT_EQ(middle.aperture, .125f);
+  EXPECT_EQ(middle.focus, 6) << "one without a lens has no focus";
 }
 
 }  // namespace

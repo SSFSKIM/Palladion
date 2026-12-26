@@ -33,14 +33,14 @@ void endPoints<let DRAWN : bool>(inout Points below, Points child, float4 let, E
     const float4 k = 1.0f - (1.0f - child.keep) * let * e.opacity;
     if (DRAWN && BLEND_SUMS(e.blend)) below.keep = max(below.keep - (1.0f - k), 0.0f);
     else if (!BLEND_KEEPS(e.blend)) below.keep *= k;
-    if (child.entity != kNobody && let.x != 0.0f) below.entity = child.entity;
+    if (child.entity != kNobody && any(let != 0.0f)) below.entity = child.entity;
 }
 // What a draw does to the positions that it covers.
 void drawPoints<let DRAWN : bool>(inout Points at, uint bits, Drawn d, Row row) {
     if (DRAWN && BLEND_SUMS(d.mode)) {
         const bool4 on = bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u);
         at.keep = select(on, max(at.keep - (1.0f - d.keep), 0.0f), at.keep);
-        if (on.x) at.entity = row.entity();
+        if (bits != 0u) at.entity = row.entity();
     } else at.cover(bits, d.keep, row);
 }
 Points nobody() {
@@ -49,9 +49,6 @@ Points nobody() {
     p.entity = kNobody;
     return p;
 }
-
-// Where a kept layer shows nothing it is not picked either.
-bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
 
 struct Simple {
     uint4 color;
@@ -116,7 +113,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d)) continue;
+                if (unseen(row, d)) continue;
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
@@ -219,7 +216,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
 #endif
                 let row = rowOf(entry);
                 d[5] = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d[5])) continue;
+                if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
                 drawPoints<DRAWN>(top.at, pointBits(m[5]), d[5], row);

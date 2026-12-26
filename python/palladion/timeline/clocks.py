@@ -7,10 +7,13 @@ is laid: a `Sequential` one after another, a `Parallel` side by side, what is he
 
 An item without an interval of its own, a member of a group that has one clip for all, begins as that group does: what it takes, it takes then. When its
 own time starts there is another thing (`When.own`), and so it is in a `Succession` whose members overlap: the next one begins as the one before is
-over, on its way already."""
+over, on its way already.
+
+What is held to a moment starts there, or as soon as what comes before it is over (`late_cues`)."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from numbers import Real
 
@@ -20,20 +23,24 @@ from palladion.ir.diagnostics import DiagnosticError
 from .animation import _STAND_INS, Animation, Parallel, Sequential, TimePoint, played
 
 _UNLAID = AttributeError, NotImplementedError, TypeError, ValueError  # of a group that the build refuses
+#: By how many frames what comes after something that can stretch may come later: so far that it is told from a frame more or less, of which there
+#: are a few. It stretches as far as the next thing that is held to a moment, which comes then.
+_STRETCH = 10 ** 12
 
 
 class When:
-    """The frames after its own begin at which a tree's items begin and are over, at the least; `sure` says where it is that frame, and none later: not
-    where a word is not bound yet, where a length can stretch, where one that is no whole number of frames can go either way, or after one of these.
-    `begins`: the scene's frame at which the tree begins, or what gives the frames of the play before it (None: there is none before it);
-    `before(item)`: the scene's frames of what was played before the tree, by which it may be held too."""
+    """The frames after its own begin at which a tree's items begin and are over, each with how many frames later it may be (`math.inf`: nobody knows).
+    So much is open where a word is not bound yet, where a length can stretch, where one that is no whole number of frames can go either way, and
+    after any of these; then the least is what is said. `begins`: the scene's frame at which the tree begins, or what gives the frames of the play
+    before it (None: there is none before it); `before(item)`: the scene's frames of what was played before the tree, by which it may be held too."""
 
     def __init__(self, tree, core, begins: Callable | int | None = None, before: Callable | None = None):
         self.tree, self.core, self._begins, self._before = tree, core, begins, before
-        self._frames: dict[int, tuple] = {}  # id(item) -> (begins, over, whether it is sure to begin then, and to be over)
+        self._frames: dict[int, tuple] = {}  # id(item) -> (begins, over, how much later it may begin, and be over)
         self._up: dict[int, tuple] = {}  # id(member) -> (the group, as it is played, its index there)
         self._stands: dict[int, tuple] = {}  # as the compile has them (`animation._STAND_INS`)
         self._given: dict[int, object] = {}  # id(what is played for an item) -> the item
+        self._all: list = []  # what the ids are of, which a play may hold only while it is taken (`delays.settled`)
         self._held = False  # whether anything is held to a moment
         self.on_grid = True  # whether every length up to its end, from the scene's begin, is a whole number of frames
         self._near = True  # whether each length is the whole number of frames nearest to it: the solve gives one more or less to what must meet
@@ -43,11 +50,11 @@ class When:
             self._near = not self._held
             for _ in range(8):  # one may be held to what comes after it in the tree
                 was, near = dict(self._frames), self._near
-                self._lay(tree, 0, True)
+                self._lay(tree, 0, 0)
                 if near == self._near and (not self._held or was == self._frames):
                     break
             else:  # it goes round, or is pushed on and on
-                self._frames = {k: (b, o, False, False) for k, (b, o, *_) in self._frames.items()}
+                self._frames = {k: (b, o, math.inf, math.inf) for k, (b, o, *_) in self._frames.items()}
         finally:
             _STAND_INS.reset(kept)
 
@@ -59,8 +66,8 @@ class When:
         """The frames at which `item` begins, when it takes what it finds, and is over, at the least."""
         return self._frames[id(item)][:2]
 
-    def sure(self, item) -> tuple[bool, bool]:
-        """Whether those are the frames themselves."""
+    def later(self, item) -> tuple[float, float]:
+        """How many frames later than those it may begin, and be over."""
         return self._frames[id(item)][2:]
 
     def own(self, item) -> tuple[float, float]:
@@ -71,32 +78,32 @@ class When:
         starts, ends = self.own(group)
         return tuple(starts + (ends - starts) * group.share_at(t) for t in group.timings[k])
 
-    def point(self, p) -> tuple[int, bool]:
-        """The frame of a point that something is held to, and whether it is known; 0 where nothing is."""
+    def point(self, p) -> tuple[int, float]:
+        """The frame of a point that something is held to, and how much later it may be; 0 where nothing is known of it."""
         f = self.core.frame
         if isinstance(p, Real):
             begins = self.begins()
-            return (0, False) if begins is None else (self._whole(T.to_flicks(p)) - begins, self.on_grid)
+            return (0, math.inf) if begins is None else (self._whole(T.to_flicks(p)) - begins, int(not self.on_grid))
         if isinstance(p, TimePoint):
             of, k, after = p.item, 0 if p.which == "start" else 1, T.to_flicks(p.later)
         else:  # a word of a narration, which is not bound where nobody has spoken it yet
             of, k = p.narration, 0
             if p.offset is None:
-                return 0, False
+                return 0, math.inf
             after = p.offset + T.to_flicks(p.later)
         got, off = self._frames.get(id(of)), int(self.core.frame_offset(after)) // f
         if got is None and self._before is not None and self.begins() is not None and (was := self._before(of)) is not None:
             got = was[0] - self.begins(), was[1] - self.begins(), *was[2:]
-        return (0, False) if got is None else (got[k] + off, got[2 + k])
+        return (0, math.inf) if got is None else (got[k] + off, got[2 + k])
 
     def begins(self) -> int | None:
         """The scene's frame at which the tree begins; None where only the build knows how long something before it lasts."""
         if callable(self._begins):
             before, self._begins = self._begins(), 0
             if before is not None:
-                first, over = before.begins(), before.frames(before.tree)[1]
-                self._begins = first + over if first is not None and before.sure(before.tree)[1] else None
-                self.on_grid &= before.on_grid
+                first, (_, over, _, later) = before.begins(), before._frames[id(before.tree)]
+                self._begins = None if first is None or later >= _STRETCH else first + over
+                self.on_grid &= before.on_grid and not later
         return self._begins
 
     # -- the tree as it is played -------------------------------------------------------------------
@@ -113,6 +120,7 @@ class When:
                 stand = native
         for x in (item, stand):
             self._up[id(x)] = group, k
+            self._all.append(x)
         self._given[id(stand)] = item
         self._held |= item._at is not None or item._until is not None
         for i, c in enumerate(getattr(stand, "items", ())):
@@ -130,110 +138,116 @@ class When:
         f = int(self.core.frame)
         return (2 * int(flicks) + f) // (2 * f)
 
-    def _lasts(self, flicks: int) -> tuple[int, bool]:
-        """How many frames the solve gives a length, the nearest and the lesser of two (`cpp/eval`'s `timing.h`), and whether it is sure to: it gives
+    def _lasts(self, flicks: int) -> tuple[int, int]:
+        """How many frames the solve gives a length, the nearest and the lesser of two (`cpp/eval`'s `timing.h`), and how many more it may: it gives
         one more or less where that has things meet that must (`_near`)."""
         f = int(self.core.frame)
         self.on_grid &= not flicks % f
-        return ((2 * flicks + f - 1) // (2 * f), True) if self._near else (flicks // f, not flicks % f)
+        return ((2 * flicks + f - 1) // (2 * f), 0) if self._near else (flicks // f, int(flicks % f > 0))
 
     # -- laying it ------------------------------------------------------------------------------------
-    def _lay(self, item, at: int, sure: bool) -> tuple[int, bool, int]:
-        """Lays `item`, which is come to at the frame `at`, `sure` whether that is known. Gives when it is over, whether that is, and the flicks from
-        `at` that it asks for."""
-        from palladion.narration.narration import Narration, NarrationCue
+    def _lay(self, item, at: int, later: float) -> tuple[int, float, int]:
+        """Lays `item`, which is come to at the frame `at`, or `later` by so many. Gives when it is over, by how much later that may be, and the
+        flicks from `at` that it asks for."""
+        from palladion.narration.narration import Narration
 
         stand, f = played(item), int(self.core.frame)
         if item._at is not None:
-            there, known = self.point(item._at)
-            if known and sure and there < at and not isinstance(item._at, NarrationCue):
-                known = False  # a word may be late; for another the solve moves something else, or refuses it
-            at, sure = max(at, there), known
-        over, ends, asks = at, sure, 0
+            at, later = _later((at, later if later == math.inf else later % _STRETCH), self.point(item._at))
+        over, more, asks = at, later, 0
         if isinstance(stand, Sequential):
             for c in stand.items:
-                over, ends, more = self._lay(c, over, ends)
-                asks += more
+                over, more, asked = self._lay(c, over, more)
+                asks += asked
         elif isinstance(stand, Parallel):
             named = at
             for c in stand.items:
-                last, known, long = self._lay(c, at, sure)
-                if long > asks:
-                    named, asks = last, long
-                over, ends = max(over, last), ends and known
+                last, by, asked = self._lay(c, at, later)
+                if asked > asks:
+                    named, asks = last, asked
+                over, more = _later((over, more), (last, by))
             self._near &= named == over  # else the longest is made longer by a frame, or another shorter, before the group would wait for that one
         elif isinstance(stand, Narration):
             if stand.entry is None:
-                ends = False
+                more = math.inf
             else:
                 over += -(-stand.duration_flicks // f)
                 asks = (over - at) * f
         elif isinstance(stand, Animation):
-            over, ends, asks = self._animation(stand, at, sure)
+            n, by, asks = self._animation(stand, at, later)
+            over, more = at + n, later + by
         if item._until is not None:
-            there, known = self.point(item._until)
-            over, ends = max(over, there), known and (not ends or there >= over)
-        self._is(stand, at, over, sure, ends)
-        return over, ends, asks
+            over, more = _later((over, 0 if self._stretches(stand) else more), self.point(item._until))
+        self._is(stand, at, over, later, more)
+        return over, more, asks
 
-    def _animation(self, stand, at: int, sure: bool) -> tuple[int, bool, int]:
+    @staticmethod
+    def _stretches(stand) -> bool:
+        """Whether it is as long as what it is held to has it."""
+        try:
+            return isinstance(stand, Animation) and stand.length[0] != "fixed"
+        except DiagnosticError:
+            return False
+
+    def _animation(self, stand, at: int, later: float) -> tuple[int, float, int]:
+        """How many frames it lasts, how many more it may, and the flicks that it asks for."""
         try:
             kind, lo, *_ = stand.length
         except DiagnosticError:  # as long as an equation that is not compiled has glyphs
-            return at, False, 0
-        n, known = self._lasts(asks := T.to_flicks(lo))
-        known &= kind == "fixed"
+            return 0, math.inf, 0
+        n, more = self._lasts(asks := T.to_flicks(lo))
+        if kind != "fixed":
+            more = _STRETCH
         if hasattr(stand, "timings"):
             try:
-                last, known = self._members(stand, at, sure, n if stand._native_beat else None, n, known)
+                last, more = self._members(stand, at, later, n if stand._native_beat else None, n, more)
                 if last != n:
                     n, asks = last, last * int(self.core.frame)
             except _UNLAID:  # the build says why
-                self._with(stand, at, at + n, False, False)
-        return at + n, sure and known, asks
+                self._with(stand, at, at + n, math.inf, math.inf)
+        return n, more, asks
 
-    def _members(self, g, at: int, sure: bool, given: int | None, n: int, known: bool) -> tuple[int, bool]:
+    def _members(self, g, at: int, later: float, given: int | None, n: int, more: float) -> tuple[int, float]:
         """Lays the members of the group `g`, which begins at the frame `at`, on `given` frames, or as many as its own clock has; `n`: how long its own
-        interval is, and `known` whether that is sure. Gives how many frames it lasts, what it holds included, and whether that is sure."""
+        interval is, or by how many frames `more`. Gives how many frames it lasts, what it holds included, and how many more it may."""
         f, turns = int(self.core.frame), _in_turn(g)
         if turns:
             n, bounds = g.clock(f, frames=given)
             spans = [(a, bounds[k], bounds[k + 1]) for k, a in enumerate(g._played())]
         else:
-            self._with(g, at, at + n, sure, sure and known)
+            self._with(g, at, at + n, later, later + more)
             if not (found := g._branches()):
-                return n, known
+                return n, more
             _, spans = g.branch_frames(f, found, frames=given)
         if given is not None:
             for a, first, end in spans:
-                begins, ends = sure and (known or not first), sure and known
+                begins, ends = later + (more if first else 0), later + more
                 if hasattr(a, "timings") and (_in_turn(a) or a._branches()):
-                    self._members(a, at + first, begins, end - first, end - first, known)
+                    self._members(a, at + first, begins, end - first, end - first, more)
                 else:
                     self._with(a, at + first, at + end, begins, ends)
                 self._is(a, at + first, at + end, begins, ends)
-            return n, known
+            return n, more
         # Its members have intervals of their own: in whole frames, but for one with the length that it was given.
-        last, known, asks, named = 0 if turns else n, turns or known, T.to_flicks(g.run_time), n
+        last, by, asks, named = (0, 0, 0, 0) if turns else (n, more, T.to_flicks(g.run_time), n)
         for a, first, end in spans:
-            first, fits, long = max(first, last) if turns else first, True, end - first
+            long, longer = end - first, 0
+            begins, first = (by, max(first, last)) if turns else (0, first)
             if hasattr(a, "timings") and (_in_turn(a) or a._branches()):
                 if a._native_beat:
-                    long, fits = self._lasts(T.to_flicks(a.run_time))
-                begins = sure and (known or not turns)
-                long, fits = self._members(a, at + first, begins, long if a._native_beat else None, long, fits)
-                if not turns and (more := first * f + T.to_flicks(a.run_time)) > asks:
-                    asks, named = more, first + long
+                    long, longer = self._lasts(T.to_flicks(a.run_time))
+                long, longer = self._members(a, at + first, later + begins, long if a._native_beat else None, long, longer)
+                if not turns and (asked := first * f + T.to_flicks(a.run_time)) > asks:
+                    asks, named = asked, first + long
             else:
-                begins = sure and (known or not turns)
-                self._with(a, at + first, at + first + long, begins, begins)
-            self._is(a, at + first, at + first + long, begins, begins and fits)
-            last, known = max(last, first + long), known and fits
+                self._with(a, at + first, at + first + long, later + begins, later + begins)
+            self._is(a, at + first, at + first + long, later + begins, later + begins + longer)
+            last, by = _later((last, by), (first + long, begins + longer))
         if not turns:
             self._near &= named == last  # as in a `Parallel`, which it is
-        return last, known
+        return last, by
 
-    def _with(self, g, at: int, over: int, begins: bool, ends: bool) -> None:
+    def _with(self, g, at: int, over: int, begins: float, ends: float) -> None:
         """All in the group `g` goes by its one clip."""
         stack = [g]
         while stack:
@@ -242,6 +256,12 @@ class When:
                 for a in x._played():
                     self._is(a, at, over, begins, ends)
                     stack.append(a)
+
+
+def _later(a: tuple, b: tuple) -> tuple:
+    """The later of two frames that may each be later by so much, and by how much it may."""
+    least = max(a[0], b[0])
+    return least, max(a[0] + a[1], b[0] + b[1]) - least
 
 
 def _in_turn(group) -> bool:

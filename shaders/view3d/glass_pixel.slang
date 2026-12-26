@@ -1,9 +1,8 @@
 // What a pixel of a view of engine.shutter (view3d/shutter.h) keeps of the transparent surfaces in front of its opaque one:
 // their light and what they take of the light behind them, which the lookup puts over what it finds behind them at an
 // instant; the nearest one's depth and draw, from which its motion follows; and, in the view that a picture's still parts
-// are taken from, the whole pixel as a frame of one step has it: over what the shutter's one overlay lets through at each
-// sample, or where the steps have overlays of their own, over a whole pixel, and in glass_samples.slang's list the samples of
-// those pixels where they differ.
+// are taken from, the whole pixel as a frame of one step has it, in glass_samples.slang's list by its samples where they
+// differ, and as their mean for when that has no room: over what the shutter's one overlay lets through at each, or over all.
 #include "draw_code.slang"
 #include "overlay_record.slang"
 #include "glass_samples.slang"
@@ -104,7 +103,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         whole += 0.25 * a;
         wholeS += 0.25 * b;
     }
-    if (sharp && g.samples != nullptr) putSamples(g.samples, uint2(extent + 2 * margin), uint2(p), samples);
+    if (sharp && g.samples != nullptr) putSamples(g.samples, uint2(extent + 2 * margin), uint2(p), samples, one);
     if (sharp) {
         g.sharpOw.Store(p, roundHalf4(ow));
         if (!one) g.sharpS.Store(p, float4(roundHalf3(sm), 0.0));

@@ -107,7 +107,7 @@ Seen imageMean(uint4* place, int2 pixel, bool spread) {
 }
 
 uint4 imageColour(float4 sum, uint flags, float4 tint) {
-    sum = sum * 0.0039215688593685627f;  // 1 / 255
+    sum = sum * float4(float3(0.0039215688593685627f), asfloat(0x3B808089u));  // 1 / 255, the alpha's a little more: alphas of one, weighed, are one
     const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
     float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
     if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);

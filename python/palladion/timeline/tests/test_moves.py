@@ -291,6 +291,10 @@ def _move(rng, script, targets, first, length, kinds, point=None, **when):
     back = h.animate(**timed, rate_func=P.there_and_back)
     at, ways = np.array([*goal, 0.]), np.array([*edge, 0.])
     even, turned = (lambda r, k=size: (1 + r * (k - 1)) * np.eye(2)), lambda r, a=angle: _turn(r * a)
+    k, axis = rng.choice([.5, 1.5, -.8]), rng.choice([0, 1])
+    across = {} if edge[axis] == 0 and "edge" in where else where  # a side it isn't stretched along: about the middle
+    toward = lambda m: lambda r: np.eye(2) + r * (m - np.eye(2))  # every point goes straight to its image
+    wide, bent = toward(np.diag([k, 1.] if axis == 0 else [1., k])), toward(np.array([[1., k], [.3, 1.]]))
     said, make = {
         "shift": ({"kind": "way", "value": goal}, lambda: chain.shift(at)),
         "lagged": ({"kind": "way", "value": goal, "lag": lag}, lambda: chain.shift(at)),
@@ -298,6 +302,9 @@ def _move(rng, script, targets, first, length, kinds, point=None, **when):
         "turn": ({"kind": "map", "value": turned, **where}, lambda: chain.rotate(angle, **point) if "edge" in where else
                  P.Rotate(h, angle, **timed, **point)),  # Manim's Rotate turns about the middle whatever edge it is given
         "flip": ({"kind": "map", "value": lambda r: np.diag([1 - 2 * r, 1.])}, lambda: chain.flip()),  # through a flat one, halfway
+        "stretch": ({"kind": "map", "value": wide, **across}, lambda: chain.stretch(k, axis, **point)),
+        "lean": ({"kind": "map", "value": bent, "about": (1., .5)},
+                 lambda: chain.apply_matrix(bent(1.), about_point=np.array([1., .5, 0.]))),
         "turning": ({"kind": "map", "value": lambda r: _turn(r * 5), "rate": "linear"}, lambda: P.Rotating(h, angle=5., **timed)),
         "to": ({"kind": "place", "value": goal}, lambda: chain.move_to(at)),
         "beside": ({"kind": "place", "value": np.add(goal, .25 * np.array(edge)), "edge": tuple(-e for e in edge)}, lambda: chain.next_to(at, ways)),
@@ -307,6 +314,7 @@ def _move(rng, script, targets, first, length, kinds, point=None, **when):
         "along": ({"kind": "along", "value": (goal, edge)}, lambda: P.MoveAlongPath(h, P.Line(at, ways), rate_func=P.smooth, **timed)),
         "accent": ({"kind": "map", "value": lambda r: even(r, 1.2), "rate": "back", "back": True}, lambda: P.Indicate(h, **timed)),
         "there and back": ({"kind": "map", "value": even, "rate": "back", "back": True, **where}, lambda: back.scale(size, **point)),
+        "stretch and back": ({"kind": "map", "value": wide, "rate": "back", "back": True, **across}, lambda: back.stretch(k, axis, **point)),
         "way and back": ({"kind": "way", "value": goal, "rate": "back", "back": True}, lambda: back.shift(at)),
         "entrance": ({"kind": "way", "value": goal, "back": True}, lambda: P.FadeIn(h, shift=at, rate_func=P.smooth, **timed)),
         "grows": ({"kind": "map", "value": lambda r: r * np.eye(2), "edge": edge, "back": True}, lambda: P.GrowFromEdge(h, ways, **timed)),
@@ -315,17 +323,19 @@ def _move(rng, script, targets, first, length, kinds, point=None, **when):
     return make()
 
 
-KINDS = ["shift", "scale", "turn", "to", "beside", "sized to"]
-BACK = ["accent", "there and back", "way and back", "entrance", "grows"]
-ALL = [*KINDS, "turned to", "width", "along", "lagged", "turning", *BACK]
+KINDS = ["shift", "scale", "turn", "to", "beside", "sized to", "stretch"]
+BACK = ["accent", "there and back", "stretch and back", "way and back", "entrance", "grows"]
+ALL = [*KINDS, "lean", "turned to", "width", "along", "lagged", "turning", *BACK]
 PAINTS = {"accent", "entrance"}  # two of these on one object are refused for their paint
-REFUSED = ("each by a way of its own", "is known only as the film plays", "flat (a flip is", "flat on that frame")
+REFUSED = ("each by a way of its own", "is known only as the film plays", "flat (a flip is", "flat on that frame",
+           "may collapse it to a scale of 0")
 
 
 def _held(corners, script, first, last):
     for frame in range(first, last):
         for k in filter(lambda k: script.known(k, frame), "abc"):
-            np.testing.assert_allclose(corners(k, frame), script.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+            # what is flat for a moment is drawn a millionth wide (`frame._THIN`)
+            np.testing.assert_allclose(corners(k, frame), script.corners(k, frame), atol=1e-5, err_msg=f"{k} {frame}")
 
 
 @pytest.mark.parametrize("seed", range(32))
@@ -354,7 +364,8 @@ def test_members_of_one_group_that_overlap_are_taken_so_too(pld_ir, tmp_path, se
     script, targets = _figure(rng, s)
     lag, items = [0, .3, .6, .5, .15, .25, .45, 1.][seed], []
     for i in range(3):
-        items.append(_move(rng, script, targets, 0, 10, KINDS, begin=i * lag * 10, end=i * lag * 10 + 10))
+        first = i * lag * 10
+        items.append(_move(rng, script, targets, 0 if lag < 1 else first, 10, KINDS, begin=first, end=first + 10))
     s.play(P.LaggedStart(*items, lag_ratio=lag))
     _held(_drawn(pld_ir.exe, s, tmp_path), script, 0, round(20 * lag + 10))
 
@@ -392,8 +403,8 @@ def _judged(pld_ir, s, script, tmp_path, read=None):
     try:
         corners, last = _drawn(pld_ir.exe, s, tmp_path), max(m["end"] for m in script.moves)
         _held(corners, script, 0, last + 1)
-    except (DiagnosticError, ByItsOwnWay, np.linalg.LinAlgError) as e:
-        assert not isinstance(e, DiagnosticError) or any(why in str(e) for why in REFUSED), e
+    except (DiagnosticError, NotImplementedError, ByItsOwnWay, np.linalg.LinAlgError) as e:
+        assert isinstance(e, (ByItsOwnWay, np.linalg.LinAlgError)) or any(why in str(e) for why in REFUSED), e
         return False
     for k in read or ():
         if read[k] is not None:
@@ -540,6 +551,18 @@ def test_a_read_after_moves_that_overlap_is_the_last_frame(pld_ir, tmp_path):
         np.testing.assert_allclose(got[k][:3], corners(k, 10)[:3], atol=1e-6)
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["written first", "written after"])
+def test_what_starts_beside_an_entrance_from_a_side_swells_about_the_middle_as_it_comes_in(pld_ir, tmp_path, first):
+    """While an earlier move goes on: the entrance is already at the start of its way on the frame both start."""
+    s = P.Scene(fps=10)
+    a = P.Square(key="a")
+    s.add(a)
+    both = [P.FadeIn(a, shift=P.UP, run_time=.2).at(.9), P.Indicate(a, run_time=.9).at(.9)]
+    s.play(a.animate(run_time=.7, rate_func=P.linear).shift(P.UP).at(.6), *(both if first else both[::-1]))
+    middle = np.array(_middles(pld_ir, s, tmp_path))[:, 1]
+    np.testing.assert_allclose(middle[9:14], [3 / 7 - 1, 4 / 7 - .5, 5 / 7, 6 / 7, 1], atol=1e-6)
+
+
 def test_a_place_by_a_box_that_turns_in_space_inside_a_turned_figure_is_refused():
     s, a = P.Scene(fps=FPS), _part("a")
     s.add(Figure(a, _part("b", (3, 1))).rotate(.5))
@@ -676,6 +699,20 @@ def test_a_jump_on_the_frame_the_next_move_starts_counts_once(pld_ir, tmp_path, 
     s.play(P.Parallel(first, _wait(.5, jump, then)))
     s.wait(.1)
     np.testing.assert_allclose(np.concatenate(_box(_drawn(pld_ir.exe, s, tmp_path)("a", frame))), box, atol=1e-5)
+
+
+def test_two_jumps_of_a_figure_by_its_box_while_a_part_is_accented(pld_ir, tmp_path):
+    ends = []
+    for accented in (False, True):
+        (folder := tmp_path / str(accented)).mkdir()
+        s, g = P.Scene(fps=FPS), Figure(a := _part("a"), _part("b", (3, 0)), _part("c", (-3, 1)))
+        s.add(g)
+        s.play(P.Parallel(*[_wait(.1, P.Indicate(a))] * accented, _wait(.3, g.animate(run_time=0).next_to((1, .5, 0), P.DL)),
+                          _wait(.6, g.animate(run_time=0).rotate(1.5))))
+        s.wait(.1)
+        corners = _drawn(pld_ir.exe, s, folder)
+        ends.append([corners(k, frame) for k in "bc" for frame in (3, 6)])
+    np.testing.assert_allclose(*ends, atol=1e-6)
 
 
 # -- a text or an equation, whose letters its one transform carries -------------------------------------------------

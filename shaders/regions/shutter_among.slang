@@ -96,7 +96,7 @@ struct Part {
     }
 };
 static const uint kParts = 3u;
-struct Parts {
+struct CardParts {
     uint first;              // the ones before it are not there
     uint place[kParts];      // CardPlaces.key, the nearest first
     uint4 of[kParts];
@@ -120,7 +120,7 @@ struct Side {
     float3 display() { return goes > 1e-3 ? clamp(s / goes, lowS, highS) : float3(0); }
 };
 bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
-void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
+void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
     const DescriptorHandle<Texture2D<uint>> leaningBehind = cardsRef()->behind[v].of;
@@ -177,7 +177,8 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     if (sheet == low && low == high) {  // nearly everywhere
         float4 c;
         float3 d;
-        lightUnder(r, found.at, found.over, found.layer, found.near, c, d);
+        float3 least, greatest;
+        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, kNowhere), found.at, c, d, least, greatest);
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
@@ -257,18 +258,16 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     if (share == 1.0) to.of[2] = uint4(0u);
 }
 
-interface ILight { [mutating] void add(uint step, float4 ow, float3 s); [mutating] void over(float moments); }
+// What is seen in the exposure or in each step, of the moments' lights (place_picture.slang: each with its own C). One light for
+// all four of the pixel's places.
+interface ILight { [mutating] void add(uint step, Parts of, float share); }
 struct MeanLight : ILight {
-    float4 ow;
-    float3 s;
-    [mutating] void add(uint step, float4 a, float3 b) { ow += a, s += b; }
-    [mutating] void over(float moments) { ow /= moments, s /= moments; }
+    Parts all;
+    [mutating] void add(uint step, Parts of, float share) { gather(all, of, share); }
 };
 struct LightOfSteps : ILight {
-    float4 ow[kOverlays];
-    float3 s[kOverlays];
-    [mutating] void add(uint step, float4 a, float3 b) { ow[step] += a, s[step] += b; }
-    [mutating] void over(float moments) { [ForceUnroll] for (uint j = 0; j < kOverlays; ++j) ow[j] *= float(kOverlays) / moments, s[j] *= float(kOverlays) / moments; }
+    Parts at[kOverlays];
+    [mutating] void add(uint step, Parts of, float share) { gather(at[step], of, share * float(kOverlays)); }
 };
 // The light of each of `steps` equal parts of the shutter. `moved` becomes true where something of the views moves here.
 // False: both views hide what is here at some moment (never with `again`).
@@ -289,7 +288,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     const uint each = min(n, kMoments), runs = n / each;
     const bool once = looks <= kMoments;
     const CardPlaces places = CardPlaces(cards, pixel, word);
-    Parts parts[kMoments];
+    CardParts parts[kMoments];
     bool hidden = false;
     for (uint run = 0; run < runs; ++run) {
         if (!once || run == 0u) {
@@ -311,9 +310,12 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
         }
         if (hidden) continue;  // the rest are gone through for the tiles that they open
         float left[kMoments];
+        float4 seen[kMoments];
+        float3 seenS[kMoments];
         uint next[kMoments], from[kMoments], step[kMoments];
         for (uint i = 0; i < each; ++i) {
             const float t = (float(i * runs + run) + 0.5) / float(n);
+            seen[i] = float4(0), seenS[i] = float3(0);
             left[i] = 1.0, from[i] = once ? min(uint(t * float(looks)), looks - 1u) : i, step[i] = min(uint(t * float(steps)), steps - 1u);
             next[i] = parts[from[i]].first;
         }
@@ -339,7 +341,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                 }
                 [loop] while (next[i] < kParts && (ends || places.under(k, parts[from[i]].place[next[i]]))) {
                     const Part part = Part(parts[from[i]].of[next[i]]);
-                    light.add(step[i], left[i] * part.ow, left[i] * part.s);
+                    seen[i] += left[i] * part.ow, seenS[i] += left[i] * part.s;
                     left[i] *= part.left;
                     ++next[i];
                 }
@@ -348,17 +350,17 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                     if (!still || !open) v = card.time(cards, pixel, still ? 0.5 : (float(i * runs + run) + 0.5) / float(n), still);
                     open = true;
                 }
-                light.add(step[i], float4(left[i] * v.rgb, 0), float3(0));
+                seen[i].xyz += left[i] * v.rgb;
                 left[i] *= 1.0 - v.a;
             }
             if (ends || !open) break;
         }
+        for (uint i = 0; i < each; ++i) light.add(step[i], placeWith(seen[i], seenS[i]), 1.0 / float(n));
     }
-    light.over(float(n));
     return !hidden;
 }
 #else
-struct MeanLight { float4 ow; float3 s; };
-struct LightOfSteps { float4 ow[kOverlays]; float3 s[kOverlays]; };
+struct MeanLight { Parts all; };
+struct LightOfSteps { Parts at[kOverlays]; };
 bool alongCards<let again : bool, L>(uint tile, uint2 xy, uint steps, inout bool moved, inout L light) { return true; }
 #endif

@@ -16,7 +16,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 /// What places a draw in its content's order, and fades its group as a whole.
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 // What of a layer's own node is said beside its picture, and not in it.
-constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance};
+constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance, P::PlaneTurn};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
@@ -260,14 +260,20 @@ std::vector<StillTimes> card_times(const OpenedScene::Impl& o) {
   return out;
 }
 
-Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach) const {
+Stretch StillTimes::about(std::int64_t frame, const eval::Shutter& shutter, std::int64_t reach, std::int64_t* moves_to) const {
   const auto closes = [&](std::int64_t f) { return eval::step_time(grid_, f, shutter, shutter.steps - 1); };
   const std::int64_t opens = grid_.frame_start(frame);
   // The first change that is not over as the frame opens.
   const auto next = std::partition_point(changes_.begin(), changes_.end(), [&](const TimeChange& c) { return c.last <= opens; });
   Stretch out{frame - reach, frame + reach + 1};
   if (next != changes_.end() && next->first <= closes(out.end - 1)) {
-    if (next->first <= closes(frame)) return shutter.steps > 1 ? Stretch{frame, frame} : Stretch{frame, frame + 1};
+    if (next->first <= closes(frame)) {
+      if (moves_to) {  // the change goes on in every frame that opens before it is over
+        const std::int64_t last = std::min(next->last, grid_.frame_start(frame + reach)), at = grid_.frame_at(last);
+        *moves_to = std::max(frame + 1, grid_.frame_start(at) < last ? at + 1 : at);
+      }
+      return moving(frame, shutter);
+    }
     const std::int64_t at = grid_.frame_at(next->first);
     out.end = closes(at) < next->first ? at + 1 : at;
   }
