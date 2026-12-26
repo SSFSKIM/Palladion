@@ -6195,6 +6195,8 @@ TEST(FramePool, ABatchFreesNoChunkThatTheOthersCoverItsShortfallWithout) {
     EXPECT_EQ(freed(31000, {s1, s2, large}), (std::vector<size_t>{1, 2}));
     // The stale one is the oldest: it goes, and what the loop takes every frame stays.
     EXPECT_EQ(freed(900, {{MemKind::Textures, 30000, 1}, {MemKind::Stream, 1000, 2}}), std::vector<size_t>{0});
+    // Of two that either could stay, the one used later does.
+    EXPECT_EQ(freed(60500, {{MemKind::Scratch, 30000, 1}, {MemKind::Scratch, 30000, 2}, {MemKind::Textures, 40000, 3}}), (std::vector<size_t>{0, 2}));
     // What the plan keeps never goes, whatever covers.
     EXPECT_EQ(freed(900, {{MemKind::Scratch, 1000, 1}, {MemKind::Stream, 600, 2}, {MemKind::Stream, 700, 3}}, 1000), (std::vector<size_t>{1, 2}));
 }
