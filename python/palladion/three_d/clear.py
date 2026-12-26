@@ -14,7 +14,7 @@ from palladion.core import ClearBody
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.values import fold, is_expr
-from palladion.theme.colors import LiveColor, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import LiveColor, _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from .closing import closed
@@ -38,6 +38,11 @@ _LISTED = ", ".join(f'"{k}"' for k in KINDS if k != "air") + ', and "air" for a 
 
 # The roughness of a surface that says none. The very object: `roughness=0.5` written beside `clear=` is another one, and refused.
 ROUGHNESS = float("0.5")
+
+
+def encoded(light):
+    """Linear light, from 0 to 1, as a colour; all of it is white to the last bit."""
+    return linear_to_srgb(light) if any(map(is_expr, light)) else _computed([1.0 if c == 1 else x for c, x in zip(light, linear_to_srgb(light), strict=True)])
 
 
 def refuse(message: str, fix: str | None = None):
@@ -101,7 +106,7 @@ class Clear:
             for k in ("ior", "tint", "after", "roughness", "thin", "_name"):
                 put(k, getattr(name, k))
         else:
-            for k, v in (("ior", of[0]), ("tint", linear_to_srgb(of[1])), ("after", None), ("roughness", of[2]), ("thin", False), ("_name", name)):
+            for k, v in (("ior", of[0]), ("tint", encoded(of[1])), ("after", None), ("roughness", of[2]), ("thin", False), ("_name", name)):
                 put(k, v)
         if ior is not None:
             put("ior", _number("ior", ior, 1, 4, "an index of refraction, from 1, air's, to 4; water has 1.33 and glass 1.5"))
@@ -246,7 +251,7 @@ def said_clear(node) -> Clear | None:
     said, tint, rough = node._clear_said, tuple(node.base("base_color")), node.base("roughness")
     new = {}
     if any(a is not b and (is_expr(a) or is_expr(b) or a != b) for a, b in zip(tint, srgb_to_linear(said.tint), strict=True)):
-        new["tint"] = linear_to_srgb(tint)
+        new["tint"] = encoded(tint)
     if rough is not said.roughness and (is_expr(rough) or is_expr(said.roughness) or rough != said.roughness):
         new["roughness"] = rough
     if not new:

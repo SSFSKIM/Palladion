@@ -96,12 +96,12 @@ def test_what_it_cannot_bring_is_said(robot):
     with pytest.warns(ModelWarning, match=r"not brought from the file: cameras \(head\)"):
         robot(lambda m: m.doc["nodes"][1].update(camera=0))
 
-    def glass(m):
-        m.doc["materials"][1]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1}}
-    with pytest.raises(DiagnosticError, match=r"has transmission \(red\), which is not drawn yet.*without=\('transmission',\)"):
-        robot(glass)
+    def lacquer(m):
+        m.doc["materials"][1]["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1}}
+    with pytest.raises(DiagnosticError, match=r"has clearcoat \(red\), which is not drawn yet.*without=\('clearcoat',\)"):
+        robot(lacquer)
     with pytest.warns(ModelWarning):
-        assert robot(without="transmission")["red"]
+        assert robot(without="clearcoat")["red"]
     with pytest.raises(ValueError, match="one of 'textures'"):
         robot(without=("glass",))
 

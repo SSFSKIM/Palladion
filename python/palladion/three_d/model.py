@@ -15,10 +15,9 @@ from palladion.expr import call_site
 from palladion.mobject.frame import quaternion_matrix
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
-from palladion.theme.colors import linear_to_srgb
 
 from . import gltf
-from .clear import Clear, ClearParts, clear_of, make_clear
+from .clear import Clear, ClearParts, clear_of, encoded, make_clear
 from .closing import closed, thickness
 from .motion import ModelMotion
 from .solids import _Closed
@@ -167,7 +166,7 @@ def _wear_inside(node, m: gltf.Material, called: str, over: np.ndarray, left: di
     if i.after < np.inf:
         share = (i.thick if thin else thickness(closed(node.mesh).mesh, over)) / i.after
         tint = tuple(c * max(a, 1e-30) ** share for c, a in zip(tint, i.tint))
-    make_clear(node, called, Clear(ior=i.ior, tint=linear_to_srgb([max(c, 1e-30) for c in tint]), roughness=m.roughness, thin=thin))
+    make_clear(node, called, Clear(ior=i.ior, tint=encoded([max(c, 1e-30) for c in tint]), roughness=m.roughness, thin=thin))
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool, over: np.ndarray, left: dict) -> ModelSurface:
