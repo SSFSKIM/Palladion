@@ -69,7 +69,12 @@ struct Stiff {
 /// `given`: by step of the story, from 1; the steps before it are given what the first begins with. A sample is one block: of each
 /// body the place, the turn (x y z w), the speed and the spin of its shape's own space, thirteen numbers. Throws std::runtime_error where
 /// the numbers are none that can be worked out, and says why.
-std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given);
+std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given, std::vector<struct StiffOverlap>* overlaps = nullptr);
+/// Two bodies, one at least loose, that reach into each other where they begin, and how far, metres: they are parted slowly.
+struct StiffOverlap {
+  std::uint32_t a = 0, b = 0;
+  double deep = 0;
+};
 
 /// What a shape is by itself: how large, where its middle is, and how it resists being turned, for one kilogram a cubic metre.
 /// Throws std::runtime_error where it has no inside.

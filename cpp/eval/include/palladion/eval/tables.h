@@ -278,6 +278,8 @@ class RowTables {
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
   /// take(row, values) of every row that is there: of these columns, one after another.
   void each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const;
+  /// The values of a program that reads rows it names, whoever's it is.
+  void evaluate(const Program& program, const Instant& at, std::span<double> out) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.

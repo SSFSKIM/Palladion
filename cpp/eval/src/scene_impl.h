@@ -66,6 +66,7 @@ inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::Prope
 struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
+  std::shared_ptr<const RowTables> rows;   // where it reads rows of tables
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };

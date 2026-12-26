@@ -1,4 +1,4 @@
-// Simulations (package.fbs Bake), built by hand: a small cloth between a pole and the wind, and smoke out of a mouth.
+// Simulations (package.fbs Bake), built by hand: a small cloth between a pole and the wind, smoke out of a mouth, and blocks over a floor.
 #pragma once
 #include <array>
 #include <memory>
@@ -166,6 +166,95 @@ struct Plume : Changing {
   S::BakeVentT& out() { return *run().reads[1]->what.AsBakeVent(); }
   S::VentT& mouth() { return *pkg->composition->nodes[vent]->kind.AsVent(); }
   S::GasOfT& gas() { return *pkg->composition->nodes[smoke]->kind.AsDensity()->gas; }
+};
+
+/// Blocks a fifth of a metre wide, one above another over a floor, all but the first held by a pin until frame `until`; one step a frame of 30 a second.
+struct Blocks : Changing {
+  std::uint32_t floor, pin, table, bake;
+  std::vector<std::uint32_t> blocks, leads;
+
+  std::uint32_t cube(std::array<double, 3> at, std::array<double, 3> size) {
+    std::vector<double> points;
+    for (int k = 0; k < 8; ++k)
+      for (int a = 0; a < 3; ++a) points.push_back(k >> a & 1 ? .5 : -.5);
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data(points, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5})));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    const std::uint32_t node = add(std::move(k), 0, "Box");
+    base(node, S::PropertyId::Translation, constant({at[0], at[1], at[2]})), base(node, S::PropertyId::Scale, constant({size[0], size[1], size[2]}));
+    return node;
+  }
+  explicit Blocks(std::uint32_t count = 2, std::int64_t length = 30, std::int64_t until = 0) : Changing(30) {
+    camera();
+    light();
+    floor = cube({0, 0, -.05}, {4, 4, .1});
+    S::NodeKindUnion k;
+    k.Set(S::PinT{});
+    pin = add(std::move(k), 0, "Hold");
+    base(pin, S::PropertyId::Strength, constant({until ? 1. : 0.}));
+    S::TableT t;
+    t.rows = count, t.sample_step = frame;
+    const char* const names[4]{"place", "turn", "speed", "spin"};
+    std::vector<float> zero(3 * count, 0.f), whole;
+    for (std::uint32_t i = 0; i < count; ++i) whole.insert(whole.end(), {0, 0, 0, 1});
+    t.samples.push_back(std::make_unique<S::TableSamplesT>());
+    for (int c = 0; c < 4; ++c) {
+      auto x = std::make_unique<S::ColumnT>();
+      x->name = names[c], x->kind = c == 0 ? S::ColumnKind::Place : c == 1 ? S::ColumnKind::Turn : S::ColumnKind::Number;
+      x->width = c == 1 ? 4 : 3, x->source = S::ColumnSource::Sampled;
+      if (c < 2) x->rate = std::uint32_t(c + 2);
+      t.columns.push_back(std::move(x));
+      t.samples[0]->values.push_back(ref(column_data(c == 1 ? whole : zero)));
+    }
+    k = {};
+    k.Set(std::move(t));
+    table = add(std::move(k), 0, "Loose");
+    S::BakeT run;
+    S::StiffSolverT solver;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const std::uint32_t lead = group(), block = cube({0, 0, 0}, {.2, .2, .2});
+      base(lead, S::PropertyId::Translation, constant({0, 0, .1 + .3 * i}));
+      std::erase_if(pkg->composition->nodes[block]->properties, [](const auto& p) { return p->id == S::PropertyId::Translation; });
+      std::vector<E> place, turn;
+      for (std::uint32_t j = 0; j < 7; ++j) {
+        S::ColumnReadT r;
+        r.table = table, r.column = j >= 3, r.component = j < 3 ? j : j - 3;
+        pkg->composition->column_reads.push_back(std::make_unique<S::ColumnReadT>(r));
+        (j < 3 ? place : turn).push_back(b.column(std::uint32_t(pkg->composition->column_reads.size() - 1), b.constant(i)));
+      }
+      base(block, S::PropertyId::Translation, expr({place[0].id, place[1].id, place[2].id}));
+      base(block, S::PropertyId::Rotation, expr({turn[0].id, turn[1].id, turn[2].id, turn[3].id}));
+      auto one = std::make_unique<S::StiffThingT>();
+      one->of = {block}, one->within = block, one->rows = {i}, one->lead = lead, one->density = 500;
+      solver.things.push_back(std::move(one));
+      blocks.push_back(block), leads.push_back(lead);
+    }
+    run.solver.Set(std::move(solver));
+    run.gives = {table}, run.space = 0, run.gravity = std::make_unique<S::Vec3>(0, 0, -9.81), run.step = frame;
+    for (int i = 0; i < 2; ++i) run.reads.push_back(std::make_unique<S::BakeReadT>()), run.reads.back()->to = 0;
+    S::BakeBodyT on;
+    on.node = floor;
+    run.reads[0]->what.Set(std::move(on));
+    S::BakePinT holds;
+    holds.node = pin;
+    std::vector<std::uint32_t> held;
+    for (std::uint32_t i = 1; i < count; ++i) held.push_back(i);
+    flatbuffers::FlatBufferBuilder fbb;
+    holds.points = std::make_unique<S::ResourceRef>(ref(finish(fbb, S::CreateRowListDirect(fbb, &held))));
+    run.reads[1]->what.Set(std::move(holds));
+    k = {};
+    k.Set(std::move(run));
+    bake = add(std::move(k), 0, "Loose");
+    this->t().root = frames(length);
+    if (until) turns(pin, S::PropertyId::Strength, {1}, {0}, until, until);
+  }
+  S::BakeT& run() { return *pkg->composition->nodes[bake]->kind.AsBake(); }
+  S::StiffThingT& thing(std::size_t i) { return *run().solver.AsStiffSolver()->things[i]; }
+  S::BakePinT& held() { return *run().reads[1]->what.AsBakePin(); }
+  S::BakeBodyT& on() { return *run().reads[0]->what.AsBakeBody(); }
 };
 
 }  // namespace palladion::eval::test

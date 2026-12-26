@@ -387,6 +387,7 @@ class Preparer {
     if (!program) return false;
     out.reads = reads(outputs);
     out.time = timed(outputs);
+    if (!column_reads_of(e_.graph, outputs).empty()) out.rows = e_.rows;
     if (varies(outputs)) {
       out.program = std::move(program);
     } else {
@@ -586,7 +587,7 @@ bool Preparer::run() {
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
-  if (const auto* nodes = comp_->nodes(); nodes && std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || (n->kind_as_Density() && n->kind_as_Density()->cloud()); })) {
+  if (const auto* nodes = comp_->nodes(); nodes && ((comp_->column_reads() && comp_->column_reads()->size()) || std::any_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Copies() || (n->kind_as_Density() && n->kind_as_Density()->cloud()); }))) {
     std::string error;
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
@@ -2421,6 +2422,7 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> reads, s
     out = v.values;
     return;
   }
+  if (v.rows) return v.rows->evaluate(*v.program, {t, reads}, std::span<double>(out.data(), components));
   v.program->evaluate(Point{FrameGrid::seconds(t), {}, reads}, std::span<double>(out.data(), components));
 }
 

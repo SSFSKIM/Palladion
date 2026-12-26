@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -608,14 +609,87 @@ class StiffPlan final : public Plan {
     return std::make_unique<StiffSolver>(f_, *card);
   }
 
+  const Fixed& fixed() const { return f_; }
+
  private:
   const Fixed f_;
   const std::function<StiffGiven(std::uint32_t)> given_;
 };
 
+// ---- What reaches into what where they begin ------------------------------------------------------------------------
+
+/// How far a place is from a shape's skin, by its main axes: stiff_scene.slang's farFrom, as well as it is told near the skin and inside.
+double far_from(const Solid& s, const V& x) {
+  if (s.kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - s.size[0];
+  if (s.kind != StiffShape::Kind::Mesh) {
+    const bool can = s.kind == StiffShape::Kind::Can;
+    const V q = can ? V{std::hypot(x[0], x[1]) - s.size[0], -1e9, std::abs(x[2]) - s.size[1]} : V{std::abs(x[0]) - s.size[0], std::abs(x[1]) - s.size[1], std::abs(x[2]) - s.size[2]};
+    const double out = std::hypot(std::max(q[0], 0.), std::max(q[1], 0.), std::max(q[2], 0.));
+    return out > 0 ? out : std::max({q[0], q[1], q[2]});
+  }
+  std::uint32_t piece[3], at[3], wide[3];
+  double f[3];
+  for (std::size_t k = 0; k < 3; ++k) {
+    const double q = (x[k] - s.far.low[k]) / s.far.cell;
+    if (!(q > 0) || !(q < 8. * s.far.across[k])) return 1e30;  // beside it
+    piece[k] = std::min(std::uint32_t(q) / 8, s.far.across[k] - 1), f[k] = q - 8. * piece[k];
+  }
+  const std::uint32_t fine = s.far.table[piece[0] + s.far.across[0] * (piece[1] + std::size_t(s.far.across[1]) * piece[2])];
+  for (std::size_t k = 0; k < 3; ++k) {
+    if (fine != ~0u) at[k] = std::min(std::uint32_t(f[k]), 7u), f[k] -= at[k], wide[k] = 9;
+    else at[k] = piece[k], f[k] /= 8, wide[k] = s.far.across[k] + 1;
+  }
+  const float* const v = fine != ~0u ? s.far.fine.data() + 729 * std::size_t(fine) : s.far.coarse.data();
+  double sum = 0;
+  for (std::uint32_t c = 0; c < 8; ++c)
+    sum += v[at[0] + (c & 1) + std::size_t(wide[0]) * (at[1] + (c >> 1 & 1) + std::size_t(wide[1]) * (at[2] + (c >> 2 & 1)))] * (c & 1 ? f[0] : 1 - f[0]) * (c & 2 ? f[1] : 1 - f[1]) * (c & 4 ? f[2] : 1 - f[2]);
+  return sum;
+}
+std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
+  const std::size_t n = f.start.size();
+  std::vector<std::uint32_t> order(n);
+  std::iota(order.begin(), order.end(), 0u);
+  const auto reach = [&](std::uint32_t i) { return double(f.solids[f.stiff.bodies[i].shape].reach); };
+  const auto low = [&](std::uint32_t i) { return f.start[i].X[0] - reach(i); };
+  std::ranges::sort(order, {}, low);
+  std::vector<StiffOverlap> out;
+  const auto deep_in = [&](std::uint32_t a, std::uint32_t b) {  // a's parts in b
+    const Motion &m = f.start[a], &o = f.start[b];
+    const Solid &s = f.solids[f.stiff.bodies[a].shape], &t = f.solids[f.stiff.bodies[b].shape];
+    double deep = 0;
+    for (const Part& p : s.parts)
+      for (int k = 0; k <= 4; ++k) {
+        const double w = k / 4.;
+        V x;
+        for (std::size_t j = 0; j < 3; ++j) x[j] = p.bend > 0 ? p.c[j] + p.u[j] * std::cos(p.bend * w) + p.v[j] * std::sin(p.bend * w) : p.c[j] + p.u[j] * w;
+        x = turned({m.Q[0], m.Q[1], m.Q[2], m.Q[3]}, x);
+        for (std::size_t j = 0; j < 3; ++j) x[j] += double(m.X[j]) - o.X[j];
+        deep = std::max(deep, p.r - far_from(t, turned(back(Q4{o.Q[0], o.Q[1], o.Q[2], o.Q[3]}), x)));
+      }
+    return deep;
+  };
+  std::vector<std::uint32_t> open;  // those whose reach goes on
+  for (const std::uint32_t i : order) {
+    std::erase_if(open, [&](std::uint32_t j) { return f.start[j].X[0] + reach(j) < low(i); });
+    for (const std::uint32_t j : open) {
+      if (!(f.stiff.bodies[i].mass > 0) && !(f.stiff.bodies[j].mass > 0)) continue;
+      if (std::hypot(double(f.start[i].X[1]) - f.start[j].X[1], double(f.start[i].X[2]) - f.start[j].X[2]) > reach(i) + reach(j)) continue;
+      const double deep = std::max(deep_in(i, j), deep_in(j, i));
+      if (deep > .01 * std::min(reach(i), reach(j))) out.push_back({std::min(i, j), std::max(i, j), deep});
+    }
+    open.push_back(i);
+  }
+  std::ranges::sort(out, [](const StiffOverlap& a, const StiffOverlap& b) { return std::pair(a.a, a.b) < std::pair(b.a, b.b); });
+  return out;
+}
+
 }  // namespace
 
-std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given) { return std::make_unique<StiffPlan>(std::move(stiff), std::move(given)); }
+std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given, std::vector<StiffOverlap>* overlaps) {
+  auto plan = std::make_unique<StiffPlan>(std::move(stiff), std::move(given));
+  if (overlaps) *overlaps = overlaps_of(plan->fixed());
+  return plan;
+}
 StiffWeight stiff_weight(const StiffShape& shape) {
   const Solid s = solid_of(shape);
   if (!(s.volume > 0)) throw std::runtime_error("it has no inside");

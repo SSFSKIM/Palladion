@@ -24,6 +24,7 @@ namespace ir = palladion::ir;
 namespace sim = palladion::sim;
 using palladion::eval::test::constant;
 using palladion::eval::test::expr;
+using palladion::eval::test::Blocks;
 using palladion::eval::test::Flag;
 using palladion::eval::test::Package;
 using palladion::eval::test::Plume;
@@ -46,6 +47,7 @@ struct Built {
   std::vector<j::BakeState> states;
   const S::Bake& bake(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.bake)->kind_as_Bake(); }
   const S::GasOf& gas(const Plume& f) const { return *container->package()->composition()->nodes()->Get(f.smoke)->kind_as_Density()->gas(); }
+  const S::Table& table(const Blocks& f) const { return *container->package()->composition()->nodes()->Get(f.table)->kind_as_Table(); }
   const S::SampledMesh& shape(const Flag& f) const { return *container->package()->composition()->nodes()->Get(f.cloth)->kind_as_Surface()->source_as_SampledMesh(); }
   sim::Digest blob(std::uint32_t i) const {
     sim::Digest out{};
@@ -727,6 +729,106 @@ TEST(Smoke, TheBuildPutsInWhatTheStoreHas) {
   EXPECT_EQ(g.samples()->Get(0)->low(), nullptr); EXPECT_EQ(g.samples()->Get(9)->high()->z(), 15);
   EXPECT_EQ(g.low()->x(), -15); EXPECT_EQ(g.high()->z(), 15);
   EXPECT_EQ(some.container->package()->blobs()->Get(g.samples()->Get(3)->bricks())->role()->str(), "field");
+  EXPECT_EQ(names(some), all);
+}
+
+// ---- Stiff bodies --------------------------------------------------------------------------------------------------------
+
+std::vector<ir::Hash> stiff_names(const std::function<void(Blocks&)>& change = {}, std::int64_t until = 0) {
+  Blocks f(2, 30, until);
+  if (change) change(f);
+  return names(packed(f));
+}
+TEST(Loose, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
+  Blocks good;
+  EXPECT_EQ(refused(good), "");
+  const std::vector<std::pair<std::function<void(Blocks&)>, std::string>> cases = {
+      {[](Blocks& f) { f.run().gives = {f.floor}; }, "which is no Table"},
+      {[](Blocks& f) { f.pkg->composition->nodes[f.table]->kind.AsTable()->columns[0]->rate = 0xFFFFFFFFu; }, "not a place, a turn, a speed and a spin"},
+      {[](Blocks& f) { f.thing(1).rows = {0}; }, "which another has too"},
+      {[](Blocks& f) { f.thing(1).rows = {7}; }, "which its table hasn't"},
+      {[](Blocks& f) { f.thing(0).of = {f.floor}; }, "which doesn't go where"},
+      {[](Blocks& f) { f.thing(0).of = {}; }, "is made of nothing"},
+      {[](Blocks& f) { f.thing(0).lead = 0xFFFFFFFFu; }, "has no place where it begins"},
+      {[](Blocks& f) { f.thing(0).bounce = 2; }, "is of no stuff there is"},
+      {[](Blocks& f) { f.on().node = f.blocks[0]; }, "which goes where the run itself goes"},
+      {[](Blocks& f) { f.held().with = f.floor; }, "it goes with its lead"},
+      {[](Blocks& f) { f.run().space = f.leads[0]; }, "does not lie in the run's space itself"},
+      {[](Blocks& f) { f.set(f.leads[0], P::Scale, {1, 2, 1}); }, "stretched, skewed or mirrored by what it lies in"},
+      {[](Blocks& f) { f.turns(f.leads[0], P::Translation, {0, 0, 1}, {0, 0, 2}, 10, 20); }, "is moved by hand at"},
+      {[](Blocks& f) { f.turns(f.blocks[1], P::Scale, {1, 1, 1}, {2, 2, 2}, 10, 20); }, "keeps its size"},
+      {[](Blocks& f) { f.turns(f.floor, P::Scale, {4, 4, .1}, {5, 5, .1}, 10, 20); }, "grows, shrinks or is stretched"},
+      {[](Blocks& f) { f.turns(f.pin, P::Strength, {0}, {1}, 10, 12); }, "is taken hold of again"},
+  };
+  for (const auto& [change, why] : cases) {
+    Blocks f;
+    change(f);
+    const std::string said = refused(f);
+    EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;
+  }
+}
+
+TEST(Loose, AStepsNameHangsOnAllThatActsOnTheStepAndOnWhatCameBefore) {
+  const auto plain = stiff_names();
+  ASSERT_EQ(plain.size(), 55u);  // the start, 24 steps in which it is tried what rests, 30 of the scene
+  EXPECT_EQ(plain, stiff_names());
+  const auto same = [&](const std::function<void(Blocks&)>& change) { return shared(plain, stiff_names(change)); };
+  EXPECT_EQ(same([](Blocks& f) { f.thing(1).density = 900; }), 0u);
+  EXPECT_EQ(same([](Blocks& f) { f.set(f.leads[1], P::Translation, {.1, 0, .4}); }), 0u);
+  EXPECT_EQ(same([](Blocks& f) { f.on().friction = .1; }), 0u);
+  EXPECT_EQ(same([](Blocks& f) { f.turns(f.floor, P::Translation, {0, 0, -.05}, {0, 0, .3}, 10, 20); }), 24u + 11);
+  EXPECT_EQ(same([](Blocks& f) { f.set(f.blocks[0], P::BaseColor, {1, 0, 0}); }), 55u) << "its colour is no matter";
+  // A second block is held until some frame, and then falls.
+  EXPECT_EQ(shared(plain, stiff_names({}, 10)), 1u);
+  EXPECT_EQ(shared(stiff_names({}, 10), stiff_names({}, 20)), 24u + 11);
+  const auto held = stiff_names({}, 10);
+  EXPECT_EQ(held, stiff_names([](Blocks& f) { f.set(f.floor, P::Visible, {0}); }, 10)) << "what is hidden stands in the way too";
+  EXPECT_EQ(shared(held, stiff_names([](Blocks& f) { f.turns(f.leads[1], P::Translation, {0, 0, .4}, {1, 0, .4}, 5, 10); }, 10)), 24u + 6) << "and moved by hand";
+  EXPECT_EQ(shared(held, stiff_names([](Blocks& f) { f.thing(1).goes = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{1, 0, 0, 0, 0, 0}))); }, 10)), 24u + 11) << "thrown as it is let go";
+}
+
+TEST(Loose, WhatReachesIntoAnotherIsSaidByName) {
+  Blocks f;
+  f.set(f.leads[1], P::Translation, {.05, 0, .29});
+  ir::Diagnostics d;
+  j::BuildOptions o;
+  o.blob_root = starts().at;
+  EXPECT_TRUE(j::build_package(f.wire(), d, o));
+  EXPECT_NE(messages(d).find("reach into each other: Box at line"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("by 10 mm"), std::string::npos) << messages(d);
+}
+
+TEST(Loose, TheBuildPutsInWhereTheyAre) {
+  Folder f;
+  Blocks blocks(3, 100);
+  const Built none = packed(blocks, f.at);
+  ASSERT_EQ(none.states.size(), 1u);
+  EXPECT_EQ(none.states[0].called, "Loose"); EXPECT_EQ(none.states[0].of, 101u);
+  const auto number = [](const Built& b, const S::Table& t, std::uint32_t piece, std::uint32_t column, std::uint32_t at) {
+    return flatbuffers::GetRoot<S::ColumnData>(b.container->resource(t.samples()->Get(piece)->values()->Get(column)->index()).data())->singles()->Get(at);
+  };
+  ASSERT_EQ(none.table(blocks).samples()->size(), 1u);
+  EXPECT_FLOAT_EQ(number(none, none.table(blocks), 0, 0, 5), .4f) << "before anything is worked out they are where they begin";
+  EXPECT_EQ(number(none, none.table(blocks), 0, 1, 3), 1);
+  const auto all = names(none);
+  {
+    sim::List list(f.at, all[0]);
+    for (std::uint32_t n = 0; n < 90; ++n) {
+      std::vector<float> at(13 * 4);  // three blocks and the floor
+      for (std::size_t i = 0; i < at.size(); ++i) at[i] = float(n) + float(i) / 100;
+      std::vector<std::uint8_t> bytes(4 * at.size());
+      std::memcpy(bytes.data(), at.data(), bytes.size());
+      sim::Entry e;
+      e.moment = n, e.name = all[n], e.machine = "here", e.samples.push_back({f.store.put(bytes), bytes.size(), {}, {}, {}});
+      list.add(e);
+    }
+  }
+  const Built some = packed(blocks, f.at);
+  const S::Table& t = some.table(blocks);
+  ASSERT_EQ(t.samples()->size(), 2u);
+  EXPECT_EQ(t.samples()->Get(0)->count(), 64u); EXPECT_EQ(t.samples()->Get(1)->count(), 2u);
+  EXPECT_FLOAT_EQ(number(some, t, 1, 1, 4 * 3 + 4 + 2), 24 + 65 + .18f);  // of moment 65 the second block's turn, z
+  EXPECT_FLOAT_EQ(number(some, t, 0, 3, 3 * 3 * 2 + 8), 24 + 2 + .38f);   // of moment 2 the third's spin about z
   EXPECT_EQ(names(some), all);
 }
 

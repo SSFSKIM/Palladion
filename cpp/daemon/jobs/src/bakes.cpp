@@ -41,6 +41,7 @@ std::string called(const S::Composition& c, std::uint32_t i) {
   const S::Node& n = *c.nodes()->Get(i);
   return (n.type_name() ? n.type_name()->str() : std::string(S::EnumNameNodeKind(n.kind_type()))) + (n.key() ? "[" + n.key()->str() + "]" : "");
 }
+int line_of(const S::Composition& c, std::uint32_t i) { return c.nodes()->Get(i)->provenance() ? int(c.nodes()->Get(i)->provenance()->line()) : 0; }
 bool worked_out(const S::Composition& c, std::uint32_t node) {  // by a run
   return std::ranges::any_of(*c.nodes(), [&](const S::Node* n) {
     const S::Bake* b = n->kind_as_Bake();
@@ -1222,7 +1223,7 @@ void told_by_numbers(sim::StiffShape& s) {
     return is(Kind::Can, {r, half[2], 0});
 }
 
-std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told) {
+std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told, std::string& overlaps) {
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
   if (b.settle()) refuse("has things that fall before the scene begins");
@@ -1279,7 +1280,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   };
 
   // The things that are loose, or will be.
-  struct Lead { std::uint32_t body, node, within; Pose at; const float* goes; V3 middle; };
+  struct Lead { std::uint32_t body, node, within; Pose at; const float* goes; V3 middle; bool moves = false; };
   std::vector<Lead> leads;
   std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
   for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
@@ -1409,10 +1410,10 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
   std::vector<const Lead*> led;
   std::uint32_t most = 0;
   std::size_t held_ones = 0;
-  for (const Lead& l : leads) {
-    const bool moves = !u.evaluator.stands_still(l.node);
+  for (Lead& l : leads) {
+    l.moves = !u.evaluator.stands_still(l.node);
     held_ones += until[l.body] > 0;
-    if (until[l.body] || moves) led.push_back(&l), nodes.push_back(l.node), most = moves ? u.last() : std::max(most, until[l.body]);
+    if (until[l.body] || l.moves) led.push_back(&l), nodes.push_back(l.node), most = l.moves ? u.last() : std::max(most, until[l.body]);
   }
   if (std::size_t(std::ranges::count_if(until, [](std::uint32_t n) { return n > 0; })) != held_ones) not_yet("has copies that are held; what is held is a thing of its own");
   if (b.space() != kNone) nodes.push_back(b.space());
@@ -1498,7 +1499,7 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         return p->first;
       };
       const std::uint32_t held_until = until[l.body];
-      if (looked && n > held_until + 1 && n > 1 && !alike(see[t1].world[at], see[u.moment(std::max(held_until + 1, 1u))].world[at]))
+      if (l.moves && n > held_until + 1 && n > 1 && !alike(see[t1].world[at], see[u.moment(std::max(held_until + 1, 1u))].world[at]))
         refuse("has " + called(u.comp, l.within) + " among its things, which is loose from " + std::to_string(eval::FrameGrid::seconds(u.moment(held_until))) + " s on and is moved by hand at " +
                std::to_string(eval::FrameGrid::seconds(t1)) + " s: move it before it is let go, or let it be held until then (held=)");
       const auto to_body = [&](sim::StiffLed::How how) {
@@ -1517,11 +1518,27 @@ std::unique_ptr<sim::Plan> stiff_run(const Setup& u, const S::StiffSolver& solve
         if (!p || std::abs(p->second - 1) > 1e-6) not_yet("touches " + called(u.comp, nodes[q.node]) + ", which grows, shrinks or is stretched at " + std::to_string(eval::FrameGrid::seconds(t)) + " s; what is moved and turned is worked out");
         return p->first;
       });
+    std::erase_if(now.led, [&](const sim::StiffLed& l) {  // what stands where it began needs no word
+      return l.body >= loose && l.at0 == run.bodies[l.body].start && l.at1 == l.at0 && l.going0 == sim::StiffSpeed{} && l.going1 == sim::StiffSpeed{};
+    });
     std::ranges::sort(now.led, {}, &sim::StiffLed::body);
   }
   for (const Lead& l : leads)
     if (until[l.body]) run.bodies[l.body].going = {};  // it goes as it is led
-  return sim::stiff_plan(std::move(run), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
+  std::vector<sim::StiffOverlap> into_each_other;
+  const std::size_t bodies = run.bodies.size();
+  std::vector<std::string> names(bodies);
+  for (const S::StiffThing* t : *solver.things())
+    for (const std::uint32_t row : *t->rows()) names[told.body[t->to()][row]] = called(u.comp, t->within()) + " at line " + std::to_string(line_of(u.comp, t->within())) + (t->rows()->size() > 1 ? ", copy " + std::to_string(row) : "");
+  for (std::size_t q = 0; q < touched.size(); ++q) names[loose + q] = called(u.comp, touched[q]->node()) + " at line " + std::to_string(line_of(u.comp, touched[q]->node()));
+  auto plan = sim::stiff_plan(std::move(run), [given = std::move(given)](std::uint32_t n) { return given.at(n); }, &into_each_other);
+  for (std::size_t k = 0; k < into_each_other.size() && k < 4; ++k) {
+    char deep[32];
+    std::snprintf(deep, sizeof deep, "%.3g mm", 1000 * into_each_other[k].deep);
+    overlaps += (k ? "; " : "") + names[into_each_other[k].a] + " (" + std::to_string(into_each_other[k].a) + ") and " + names[into_each_other[k].b] + " (" + std::to_string(into_each_other[k].b) + ") by " + deep;
+  }
+  if (into_each_other.size() > 4) overlaps += "; and " + std::to_string(into_each_other.size() - 4) + " pairs more";
+  return plan;
 }
 
 /// Puts samples of a table's four columns into the package, 64 moments a piece, as a table is loaded in pieces. `of`: the bodies' numbers at a moment.
@@ -1600,7 +1617,11 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       const Setup u{comp, container, evaluator, blobs, *b};
       if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
       else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
-      else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) run.plan = stiff_run(u, *stiff, run.rows);
+      else if (const S::StiffSolver* stiff = b->solver_as_StiffSolver()) {
+        std::string overlaps;
+        run.plan = stiff_run(u, *stiff, run.rows, overlaps);
+        if (!overlaps.empty()) d.add(ir::code("BAKE_OVERLAP"), "where they begin, some things of P.Loose reach into each other: " + overlaps).node_id = n.id();
+      }
       else not_yet("has a solver that there is not");
       run.names = std::make_unique<const sim::Names>(*run.plan);
       out.push_back(std::move(run));
@@ -1699,14 +1720,22 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     run.state.before = first - std::min(reach, first);
     if (reach <= first) continue;
     run.state.done = bake.done = reach - first;
-    for (std::size_t g = 0; g < run.rows.body.size(); ++g)
-      put_rows(build, table(g), run.rows.body[g], run.rows.unit, bake.done, [&](std::uint32_t n) {
-        const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(0).digest}, false);
-        std::vector<float> all(file.bytes.size() / sizeof(float));
-        std::memcpy(all.data(), file.bytes.data(), all.size() * sizeof(float));
-        return all;
-      });
-    if (!run.rows.body.empty()) continue;
+    if (!run.rows.body.empty()) {
+      try {
+        for (std::size_t g = 0; g < run.rows.body.size(); ++g)
+          put_rows(build, table(g), run.rows.body[g], run.rows.unit, bake.done, [&](std::uint32_t n) {
+            const ir::Blobs::Held file = blobs->open(ir::Hash{list.find(run.names->names[first + n])->samples.at(0).digest});
+            if (file.bytes.size() < run.rows.start.size() * sizeof(float)) throw std::runtime_error("sample " + std::to_string(n) + " of " + run.state.called + " is of fewer things than there are");
+            std::vector<float> all(run.rows.start.size());
+            std::memcpy(all.data(), file.bytes.data(), all.size() * sizeof(float));
+            return all;
+          });
+      } catch (const std::runtime_error& e) {
+        d.add(ir::code("LOCK_BLOB_MISSING"), "what was worked out of " + run.state.called + " can't be read: " + e.what()).node_id = container->package()->composition()->nodes()->Get(run.state.node)->id();
+        return false;
+      }
+      continue;
+    }
     for (std::size_t g = 0; g < run.gives.size(); ++g) {
       S::NodeT& to = *object.composition->nodes[run.gives[g]];
       S::SampledMeshT* mesh = to.kind.AsSurface() ? to.kind.AsSurface()->source.AsSampledMesh() : nullptr;

@@ -95,6 +95,29 @@ TEST(Tables, ARateMakesTheWaySmooth) {
   }
 }
 
+TEST(Tables, WhatANodeIsMayBeARowsOfATable) {
+  Rows s;
+  const auto t = s.table(2);
+  s.column(t, "place", Kind::Place, 3, S::ColumnSource::Sampled).rate = 1;
+  s.column(t, "speed", Kind::Number, 3, S::ColumnSource::Sampled);
+  s.samples(t, {{0, 0, 0, 1, 1, 1}, {0, 0, 0, 0, 0, 0}});
+  s.samples(t, {{0, 0, 0, 1, 3, 1}, {0, 0, 0, 0, 0, 0}});
+  const auto g = s.group(), under = s.group(g);
+  const auto of = [&](std::uint32_t k) { return s.b.column(s.reads(t, 0, k), s.b.constant(1)); };
+  s.base(g, P::Translation, expr({of(0).id, (of(1) + 1).id, of(2).id}));
+  s.t().root = s.frames(100);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double at : {0., .5, 1., 7.}) {
+    const auto now = e->evaluate(std::int64_t(at * double(kStep)));
+    EXPECT_NEAR(now.nodes[under].world[13], at == 0 ? 2 : at == .5 ? 3 : 4, 1e-12) << at;
+    EXPECT_NEAR(now.nodes[under].world[12], 1, 1e-12);
+  }
+  EXPECT_FALSE(e->stands_still(under));
+}
+
 TEST(Tables, ARowComesWholeAndGoesAtTheNextSample) {
   Rows s;
   const auto t = s.table(4);
@@ -291,8 +314,8 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
        }},
       {"and none is here: name the row",
        [](Rows& s, std::uint32_t t) { s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 0)).id})); }},
-      {"which only a formula of a table's column does yet",
-       [](Rows& s, std::uint32_t t) { s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 0), s.b.constant(1)).id})); }, "NOT_DRAWN_YET"},
+      {"that is not drawn yet",
+       [](Rows& s, std::uint32_t t) { s.formula(t, "at", {s.b.time()}), s.base(0, P::Opacity, expr({s.b.column(s.reads(t, 1), s.b.constant(1)).id})); }, "NOT_DRAWN_YET"},
       {"which holds nothing", [](Rows& s, std::uint32_t t) { s.group(t); }},
   };
   for (const Case& c : cases) {

@@ -958,6 +958,12 @@ bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t ro
   return value(node, column, row, w, out);
 }
 
+void RowTables::evaluate(const Program& program, const Instant& at, std::span<double> out) const {
+  Working w{at, {}, {}, {}};
+  const Values values(*this, w, 0);  // each of its leaves names its row (validate.cpp)
+  program.evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads, .columns = &values}, out);
+}
+
 bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, Working& w, std::span<double> out) const {
   const Held& t = tables_.at(node);
   const RowTable::Moment m = w.moment(*this, node);

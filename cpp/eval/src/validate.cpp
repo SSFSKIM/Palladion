@@ -3325,9 +3325,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;
+        // What a node states of a property may be a row's of a table that holds it itself, along the scene's time.
+        const std::uint32_t root[1] = {o};
+        if (!none && ctx.of_property && ctx.node >= 0 && std::ranges::all_of(column_reads_of(graph, root), [&](std::uint32_t r) {
+              const schema::ColumnRead& x = *comp->column_reads()->Get(r);
+              const schema::Table& t = *comp->nodes()->Get(x.table())->kind_as_Table();
+              return !t.sample_time() && (x.component() == kRowItself || x.component() == kRowNumber || t.columns()->Get(x.column())->source() != schema::ColumnSource::Formula);
+            }))
+          continue;
         ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
                                             ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
-                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+                                                               : " reads a row of a table that a formula makes or that has a time of its own, or is itself no property's value: that is not drawn yet"));
         locate(d, pkg, ctx);
         ok = false;
         return;
