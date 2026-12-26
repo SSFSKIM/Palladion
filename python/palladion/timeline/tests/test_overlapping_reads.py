@@ -133,6 +133,20 @@ def test_a_read_goes_on_answering_as_the_words_come_closer(pld_ir, tmp_path, say
     assert a.get_fill_opacity() == pytest.approx(.3)
 
 
+@pytest.mark.parametrize("first, second, read", [(.01, 0, None), (0, .01, .6), (.2, 0, .3), (0, .2, .6)])
+def test_two_paints_on_one_frame_are_read_as_the_film_takes_them(pld_ir, tmp_path, first, second, read):
+    """The one written later, where neither has a frame of its own; the read of the first case is refused."""
+    s, a, *_ = _scene()
+    s.play(a.animate(run_time=first).set_fill(opacity=.3), a.animate(run_time=second).set_fill(opacity=.6))
+    if read is None:
+        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+            a.get_fill_opacity()
+    else:
+        assert a.get_fill_opacity() == read
+    s.wait(.1)
+    assert Evaluated(pld_ir.exe, s, tmp_path).prop("a", "fill_opacity", -1)[0] == pytest.approx(read or .6)
+
+
 def test_where_nothing_says_when_two_that_overlap_start_a_read_is_refused():
     s, a, *_ = _scene()
     s.play(P.Sequential(P.Wait((0, 1)), a.animate.shift(P.UP)), a.animate(run_time=1.5).next_to(P.ORIGIN, P.LEFT))
