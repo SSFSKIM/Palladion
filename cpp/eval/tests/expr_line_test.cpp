@@ -72,6 +72,42 @@ line::Kernels by_the_rules(const line::Kernels& kernels = line::kernels()) {
   return ::testing::AssertionSuccess();
 }
 
+/// `program`'s line in binary32 lies as near the program's numbers as the table's own bound on such an evaluation says, in value
+/// and in slope, at 500 parameters. Points without a bound (a threshold's or a pole's reach) are left out.
+constexpr double kFlushed = 0x1p-100;  // what a step's own parts may lose as denormals, which the bound doesn't count
+struct Off {
+  int judged = 0;
+  double most = 0;  // the largest error met, in value
+  std::string wrong;
+};
+Off off_f32(const Program& program, double seconds, const std::vector<double>& reads, double lo, double hi) {
+  Off out;
+  auto line = LineProgram::make(program, seconds, reads, lo, hi);
+  const std::size_t n = 500, m = program.output_count();
+  std::vector<float> t(n), got(2 * n * m);
+  for (std::size_t i = 0; i < n; ++i) t[i] = float(lo + (hi - lo) * double(i) / double(n - 1));
+  if (!line || !line->knots_f32(t, got.data())) return out.wrong = "no such line", out;
+  std::vector<Dual> want(m);
+  std::vector<Err> bound(m);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double at = t[i];
+    program.bound(Point{seconds, std::span<const double>(&at, 1), reads}, want, bound);
+    for (std::size_t k = 0; k < m; ++k) {
+      if (bound[k].unbounded || !std::isfinite(want[k].v)) continue;
+      const double v = got[k * n + i], d = got[(m + k) * n + i], ev = std::fabs(v - want[k].v), ed = std::fabs(d - want[k].d[0]);
+      ++out.judged;
+      if (!(ev <= bound[k].v + kFlushed) || !(ed <= bound[k].d[0] + kFlushed)) {
+        char text[300];
+        std::snprintf(text, sizeof text, "output %zu at %.9g: %.9g for %.17g (%.3g), slope %.9g for %.17g (%.3g)", k, at, v, want[k].v, bound[k].v, d,
+                      want[k].d[0], bound[k].d[0]);
+        return out.wrong = text, out;
+      }
+      out.most = std::max(out.most, ev);
+    }
+  }
+  return out;
+}
+
 Program compiled(const Graph& g, std::span<const std::uint32_t> outputs) {
   std::string error;
   auto p = Program::compile(g, outputs, 1, error);
@@ -107,6 +143,37 @@ std::uint32_t partial_sum(Graph& g, std::uint32_t t, std::uint32_t most) {
   const auto next = op(ExprOp::Add, so_far, term);
   const auto loop = put({ExprOp::Loop, ExprType::Tuple, kNone, kNone, kNone, 0, most, {zero, next}});
   return put({ExprOp::LoopResult, ExprType::F64, loop});
+}
+
+TEST(LineProgram, InBinary32LiesWithinTheTablesBound) {
+  auto exprs = testing::reference_expressions();
+  exprs.push_back(testing::epicycles(200));
+  for (const auto& e : exprs) {
+    if (e.params != 1) continue;
+    const Off o = off_f32(compiled(e.graph, e.outputs), e.time, {}, e.u0, e.u1);
+    EXPECT_EQ(o.wrong, "") << e.id << ", " << e.formula;
+    EXPECT_GT(o.judged, 700) << e.id;
+    if (e.id != "E04" && e.id != "E05") EXPECT_LT(o.most, 3e-6) << e.id << ", " << e.formula;  // but tan's and 1/x's poles
+  }
+}
+
+// A share of two bells, e^-(t-1)^2 / (e^-(t-1)^2 + e^-(t+1)^2): far out both are tiny, and their quotient isn't.
+TEST(LineProgram, InBinary32TinyNumbersAreKept) {
+  Graph g;
+  const auto put = [&](ExprNode n) {
+    g.nodes.push_back(std::move(n));
+    return static_cast<std::uint32_t>(g.nodes.size() - 1);
+  };
+  const auto t = put({ExprOp::Param}), one = put({ExprOp::Const, ExprType::F64, kNone, kNone, kNone, 1});
+  const auto bell = [&](ExprOp side) {
+    const auto x = put({side, ExprType::F64, t, one}), square = put({ExprOp::Mul, ExprType::F64, x, x});
+    return put({ExprOp::Exp, ExprType::F64, put({ExprOp::Neg, ExprType::F64, square})});
+  };
+  const auto p = bell(ExprOp::Sub), q = bell(ExprOp::Add), sum = put({ExprOp::Add, ExprType::F64, p, q});
+  const std::uint32_t out[1] = {put({ExprOp::Div, ExprType::F64, p, sum})};
+  const Off o = off_f32(compiled(g, out), 0, {}, -12, 12);
+  EXPECT_EQ(o.wrong, "");
+  EXPECT_GT(o.judged, 420);  // but where both leave binary32's range
 }
 
 TEST(LineProgram, TermsThatAreZeroAtTheInstantCostNothing) {
@@ -150,6 +217,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
   auto below = [&](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(random); };
   std::vector<int> used(op_table().size(), 0);
   const auto table = std::make_shared<const SampledTable>(SampledTable{-1, 2, 1, {0.5, -1, 3, 3, 0.25}});
+  long judged = 0;
   for (int round = 0; round < 4000; ++round) {
     Graph g;
     g.tables[0] = table;
@@ -161,7 +229,7 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     put({ExprOp::Param});
     put({ExprOp::Time});
     put({ExprOp::Read});
-    constexpr double kConstants[] = {0, -0.0, 1, 2, -1, 0.5, 3, 1e-8, 1e300, 1e308, -2.5};
+    constexpr double kConstants[] = {0, -0.0, 1, 2, -1, 0.5, 3, 1e-8, 1e300, 1e308, -2.5, 1e-19, -1e-30, 3e-38};
     for (int k = 0; k < 4; ++k) put({ExprOp::Const, ExprType::F64, kNone, kNone, kNone, kConstants[below(std::size(kConstants))]});
     put({ExprOp::Const, ExprType::Bool, kNone, kNone, kNone, double(below(2))});
     for (int k = 0; k < 14; ++k) {
@@ -185,7 +253,11 @@ TEST(LineProgram, RandomGraphsOfEveryOperation) {
     const double seconds = double(below(5)) / 2, read = double(int(below(7)) - 3);
     ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width)) << "round " << round;
     ASSERT_TRUE(agrees(p, seconds, {read}, at, at + width, nullptr, std::ldexp(1.0, int(below(8)) - 6))) << "round " << round << ", over reads";
+    const Off o = off_f32(p, seconds, {read}, at, at + width);
+    ASSERT_EQ(o.wrong, "") << "round " << round;
+    judged += o.judged;
   }
+  EXPECT_GT(judged, 2'000'000);
   for (const OpRow& row : op_table())
     if (!(row.flags & (kLeaf | kLoop | kOfGrid))) EXPECT_GT(used[static_cast<std::size_t>(row.op)], 100) << row.name;
 }

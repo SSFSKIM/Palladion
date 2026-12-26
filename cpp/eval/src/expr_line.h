@@ -55,6 +55,9 @@ class LineProgram {
   void jets(std::span<const double> lo, std::span<const double> hi, Jet* out);
   /// The outputs and their derivatives at each t: `points`' numbers, then the derivatives laid out alike.
   void knots(std::span<const double> t, double* out);
+  /// `knots` in the arithmetic of binary32 that a kernel shares (shaders/formula): the line's constants and `t` rounded
+  /// to it, laid out alike. False, and nothing written, where an operation has no such form (a Field).
+  bool knots_f32(std::span<const float> t, float* out) const;
 
   /// The parameters inside (lo, hi) where the outputs may have a corner that is known beforehand, ascending: a sample of a
   /// table (or where a Field's cells meet) read at a + b Param 0, and where of two such values the lesser or the greater turns from one to the other, or
