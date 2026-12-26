@@ -117,6 +117,7 @@ void register_check_clouds(Registry& r, std::shared_ptr<const Ask> ask) {
     p.look = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]), p.k = e->handle(c.uses[2][0]), p.s = e->handle(c.uses[3][0]);
     const bool many = view3d::many_lamps(*regions::FrameContext::from(c.frame).description->scene3);
     p.had = c.nodes[0]->inputs.at(1).size() > 1;
+    p.tables[0] = p.tables[1] = p.look;  // where there are none; no null pointer may be pushed
     for (U k = 0; k <= p.had; ++k) {
       p.shares[k] = e->handle(c.uses[6 + k * (many ? 2 : 1)][0]);
       if (many) p.tables[k] = e->address(c.uses[7 + 2 * k][0]);
