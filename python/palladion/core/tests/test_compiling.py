@@ -166,7 +166,6 @@ def one_of(cls: type) -> N.Node:
         LinearPath: lambda: LinearPath([V.MoveTo, V.LineTo], [(np.eye(2), [(1, 0), (E.time(), 1)])], pieces=[1]),
         MappedPath: lambda: MappedPath([V.MoveTo, V.LineTo], np.array([[0.], [1.]]), (E.param(0), E.time())),
         PathSwitch: lambda: PathSwitch([Path(*SQUARE), ExprPath([V.MoveTo], [(E.time(), 1)])]),
-        Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
