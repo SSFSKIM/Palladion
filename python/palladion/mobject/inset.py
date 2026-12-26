@@ -557,6 +557,14 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
     return frames, beside
 
 
+def leave_out(root: Node, fixed: list[Node]) -> None:
+    """Of a scene without a view group, which tells the engine what the camera moves: what is fixed in the frame is in no view of the
+    scene but by name."""
+    for n in views(root):
+        if n.view.shot is None and n.view.only is None:
+            n.view.but = tuple(dict.fromkeys((*n.view.but, *fixed)))
+
+
 def _attached(n: Node, root: Node) -> bool:
     while n is not None and n is not root:
         n = n.parent
