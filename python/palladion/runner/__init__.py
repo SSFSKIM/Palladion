@@ -560,7 +560,7 @@ _FLICKS = 705_600_000  # a second (core/timing.py)
 
 def _progress(b) -> dict:
     """A simulation, as a reply has it (jobs.fbs BakeProgress)."""
-    return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step()}
+    return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step(), "before": b.Before()}
 
 
 def _reached(b: dict, samples: int) -> float:
@@ -737,7 +737,8 @@ class Runner:
                 break
             if (now := time.monotonic()) - told > 9 and now - began > 9:
                 told = now
-                print("palladion: working out " + ", ".join(f"{x['called']} {_reached(x, x['done']):.1f} of {_reached(x, min(x['of'], _needed(x, until))):.1f} s"
+                print("palladion: working out " + ", ".join(f"{x['called']}, {x['before'] * x['step'] / _FLICKS:.1f} s of its settling to go" if x["before"] else
+                                                            f"{x['called']} {_reached(x, x['done']):.1f} of {_reached(x, min(x['of'], _needed(x, until))):.1f} s"
                                                             for x in bakes if x["done"] < _needed(x, until)), file=sys.stderr)
         if differed:
             print(f"palladion: {differed} steps of a simulation came out otherwise than they had before on the way from where it was left "
@@ -1860,7 +1861,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         package = out / f"{stem}.pldn"
         # A picture of one moment needs no more of a simulation than leads up to it, and the shutter's while.
         only = flags.at is not None and not (want_sheet or want_storyboard or strip or want_render or want_encode or want_lint)
-        if not runner.build(wire, package, until=flags.at + Fraction(1, 12) if only else None):
+        if not runner.build(wire, package, **({"until": flags.at + Fraction(1, 12)} if only else {})):
             status = EXIT_ERROR
         else:
             if flags.at is not None:

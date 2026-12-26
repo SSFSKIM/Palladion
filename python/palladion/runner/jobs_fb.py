@@ -488,8 +488,15 @@ class BakeProgress(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
+    # BakeProgress
+    def Before(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def BakeProgressStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def BakeProgressAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -508,6 +515,9 @@ def BakeProgressAddBegin(builder, begin):
 
 def BakeProgressAddStep(builder, step):
     builder.PrependInt64Slot(5, step, 0)
+
+def BakeProgressAddBefore(builder, before):
+    builder.PrependUint32Slot(6, before, 0)
 
 def BakeProgressEnd(builder):
     return builder.EndObject()

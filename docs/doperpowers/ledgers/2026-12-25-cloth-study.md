@@ -90,6 +90,20 @@ With the bound and the friction that holds (all 0 at every moment looked at): fl
 
 Measured values: Indian Journal of Fibre & Textile Research 48 (2023), p. 99, fifteen cloths; none found yet for silk, wool and leather.
 
+*How coarse a draft may be* (2026-12-26, the study's program on an L4, both with hems; card seconds a second of film at 60 steps a second):
+
+| | points | card, s |  what is as in the finest |
+|---|---|---|---|
+| flag 3 x 2 m, 12.5 mm | 45,000 | 5.9 | |
+| 25 mm | 11,300 | 2.2 | every fold that is wider than a hand, the edge, the corners, at each moment looked at over 3 s |
+| 40 mm | 4,500 | 1.4 | the same large shapes and the same moments; the fine creases by the pole are gone |
+| cloth over a round table, 9.9 mm | 38,700 | 11.8 | |
+| 20 mm | 9,600 | 1.3 | the corners, the hang and the number of folds; single folds stand elsewhere by up to a fold |
+| 30 mm | 4,300 | .7 | likewise |
+| 40 mm | 2,500 | .65 | likewise, and the hem begins to look cut |
+
+So a draft of some 5,000 points shows an author where the cloth goes and when, for a flag in a wind to the fold. For what falls and folds by chance, no two spacings give the same folds, and a draft tells its hang and not its folds. Below 5,000 points the card waits for the number of dispatches and not for the points.
+
 ## What went wrong, and what it taught
 
 - **A test that asked for the impossible.** The first arm folded through itself from 1.7 s on, and the cloth was blamed. The arm is now checked for crossing itself. Real elbows and armpits do this, so it stays as a test of its own.

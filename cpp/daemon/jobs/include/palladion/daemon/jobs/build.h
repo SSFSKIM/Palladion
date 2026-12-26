@@ -134,6 +134,7 @@ struct BakeState {
   std::string called;      // the first thing that it moves, as a script calls it
   std::uint32_t done = 0;  // samples there are
   std::uint32_t of = 0;
+  std::uint32_t before = 0;  // steps still to be worked out before the first of them
   std::int64_t begin = 0, step = 0;  // Flicks: the scene's time at the first of them, and from one to the next
 };
 

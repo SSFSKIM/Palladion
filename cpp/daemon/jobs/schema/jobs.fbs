@@ -96,6 +96,7 @@ table BakeProgress {
   of: uint;
   begin: long;
   step: long;
+  before: uint;        // steps that are still to be worked out before the first of them, as it settles
 }
 table BuildReply {
   outcome: Outcome;

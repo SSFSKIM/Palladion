@@ -107,6 +107,7 @@ JobReply bake_job(const JobRequest& q) {
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<BakeState> states;
   for (Work& w : all) {
+    w.run.state.before = w.run.plan->settle - std::min(w.reached, w.run.plan->settle);
     w.run.state.done = w.reached > w.run.plan->settle ? w.reached - w.run.plan->settle : 0;
     states.push_back(w.run.state);
   }

@@ -63,6 +63,7 @@ TEST(BakeJob, StoppedAgainAndAgainInOtherDaemonsItGivesTheSameFlag) {
   const auto& first = whole.build(flag);
   ASSERT_EQ(first.bakes()->size(), 1u);
   EXPECT_EQ(first.bakes()->Get(0)->done(), 0u); EXPECT_EQ(first.bakes()->Get(0)->of(), 13u);
+  EXPECT_EQ(first.bakes()->Get(0)->before(), 3u);
   const auto& all = whole.bake();
   ASSERT_TRUE(all.outcome()->ok()) << diagnostics(all.outcome());
   EXPECT_TRUE(all.whole()); EXPECT_EQ(all.worked_out(), 16u); EXPECT_EQ(all.differed(), 0u);

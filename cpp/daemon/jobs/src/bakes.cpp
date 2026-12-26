@@ -468,7 +468,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
     if (!b) continue;
     try {
       BakeRun run;
-      run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->begin(), b->step()};
+      run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
       run.gives.assign(b->gives()->begin(), b->gives()->end());
       const Setup u{comp, container, evaluator, *b};
       const S::ClothSolver* cloth = b->solver_as_ClothSolver();
@@ -528,6 +528,7 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     if (root.empty()) continue;  // the blob stage says what is missing then
     const sim::List list(root, start);
     const std::uint32_t reach = list.reach(*run.names), first = run.plan->settle;
+    run.state.before = first - std::min(reach, first);
     if (reach <= first) continue;
     run.state.done = bake.done = reach - first;
     for (std::size_t g = 0; g < run.gives.size(); ++g) {
