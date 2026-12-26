@@ -698,7 +698,6 @@ class GasSolver final : public Solver {
     std::uint64_t m0, m1, s0, s1, most, flow, bricks, list, count, air, poses, pours;
   } o_{};
   std::uint32_t flows_ = 0, pool_ = 0, most_steps_ = 0;  // slots with a flow come first, then those with stuff alone
-  std::uint64_t sent_ = 0;
   std::uint32_t work_ = 0;
 
   // The state: the bricks in the order of their keys, what the last carryings said of them, the step's length, the fastest.
