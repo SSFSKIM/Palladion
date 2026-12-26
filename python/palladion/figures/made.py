@@ -20,7 +20,7 @@ from .bones import Rig
 from .skins import Skins
 
 #: What a card may say of a figure, all of which a script may.
-TABLES = ("body", "eyes", "limbs", "places", "own", "hangs", "breath", "stands", "face", "expressions", "shapes", "fingers", "always", "sides", "key_sides", "face_middle", "hidden")
+TABLES = ("body", "eyes", "limbs", "places", "own", "hangs", "breath", "stands", "face", "expressions", "shapes", "fingers", "always", "goes", "sides", "key_sides", "face_middle", "hidden")
 
 
 class Skin:

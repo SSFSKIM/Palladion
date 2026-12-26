@@ -202,6 +202,12 @@ class Figure:
                 add(out, [(f"{name}|{dict(shift='location', turn='rotation_euler', scale='scale')[what[0]]}", what[1], 1.0)], full(v) - (what[0] == "scale"), n)
         seat, sits = self._seated(values, n)
         steps = {w: full(v) for (name, w), v in values.items() if name == "walk"}
+        for (part, k), v in steps.items():  # wheels, chains and words that a way of getting along moves (`going.py`)
+            if part == "bone":
+                bone, _, axis = k.rpartition("|")
+                add(out, [(f"{bone}|rotation_euler", "xyz".index(axis), 1.0)], v, n)
+            elif part == "word":
+                values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         bows, sinks = 0.0, 0.0
         if ("hips", ("bows",)) in values:
             bows, sinks = full(values["hips", ("bows",)]), full(values["hips", ("sinks",)])

@@ -27,6 +27,7 @@ from palladion.rig.paces import Legs as Pairs
 from palladion.rig.skeleton import Skeleton, _list
 from palladion.timeline.animation import Animation, Change, Parallel, Sequential
 
+from . import going
 from . import turns as T
 from .words import Goal
 
@@ -127,8 +128,8 @@ def _pairs(legs) -> list:
         by.setdefault(leg.name.removeprefix(SIDES[leg.side]), []).append(leg)
     pairs = [sorted(two, key=lambda x: x.side) for two in by.values()]
     if not pairs or any(len(two) != 2 for two in pairs):
-        raise ValueError("a figure walks on pairs of legs: its card names `leg` and `foot` in [body], or in [limbs] ones that stand, \"* front foot\" with `stands = true`; "
-                         f"this one stands on {_list(leg.name for leg in legs) or 'nothing'}. `figure.animate.shift(...)` moves it as it is")
+        raise ValueError("a figure walks on legs, or its card says in [goes] how else it gets along, by wheels, in hops, through the air: it names `leg` and `foot` in [body], or in [limbs] ones "
+                         f"that stand, \"* front foot\" with `stands = true`; this one stands on {_list(leg.name for leg in legs) or 'nothing'}. `figure.animate.shift(...)` moves it as it is")
     return sorted(pairs, key=lambda two: -two[0].top[1])
 
 
@@ -516,8 +517,8 @@ class Walk(Animation):
         self._figure = f = figure._itself
         if to is not None and by is not None or to is None and by is None and facing is None:
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
-        four = len(_pairs(f.plain.legs)) > 1
-        ways, kind = (PACES, Paces) if four else (G.GAITS, G.Gait)
+        self._own = going.of_its_own(f.plain)
+        ways, kind = (going.TRAVELS, going.Travel) if self._own else (PACES, Paces) if len(_pairs(f.plain.legs)) > 1 else (G.GAITS, G.Gait)
         if isinstance(mood, (list, tuple)) and not mood:
             raise ValueError("mood: a list of ways of walking, one after the other, names one at least")
         how = [acting.Walk._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
@@ -539,6 +540,8 @@ class Walk(Animation):
     def _begin(self, stands) -> None:
         """Works the walk out from where it stands."""
         A, b = (np.asarray(v, float) for v in stands)
+        if self._own:
+            return self._goes_on(A, b)
         inward, size, F, g = np.linalg.inv(A), float(np.linalg.norm(A[:, 0])), self._figure.plain, self._goes
         own = lambda p: (inward @ (np.asarray(p, float) - b))[:2]  # noqa: E731
         path, by, at, away = None, g["by"], np.zeros(2), isinstance(g["facing"], str)
@@ -580,10 +583,41 @@ class Walk(Animation):
         ends = self._facing(g["facing"], own, at) if not away else math.atan2(-d[0], d[1])
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
         way = Way(F, path, by or 0.0, self._how, ends=ends, first=g["first"], ground=ground, seat=own(_where(g["to"])) if away else None, lies=self._lies)
-        (p, turn), c = way.far, None
+        if any((goes := going.says(F))[k] for k in ("beats", "waves")):
+            far = np.r_[0.0, np.cumsum(np.hypot(*np.diff(np.stack([way.rows.get(("place", k), 0 * way.times) for k in "xy"]))))]
+            way.rows |= {n: v for n, v in going.cycles(F, goes, going.Travel(), way.times, far).items() if np.ptp(v)}
+        self._comes(way, A, b)
+
+    def _comes(self, way, A, b) -> None:
+        p, turn = way.far
         c = np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1.0]])
         # What the script or the compile finds out, and no edit of a walk that is played.
         self.__dict__.update(_way=way, stood=(A, b), after=(A @ c, A @ p + b), seconds=way.seconds, steps=way.steps, _down=way.there)
+
+    def _goes_on(self, A, b) -> None:
+        """The same of one that gets along some other way than on pairs of legs."""
+        inward, size, F, g = np.linalg.inv(A), float(np.linalg.norm(A[:, 0])), self._figure.plain, self._goes
+        own = lambda p: inward @ (np.asarray(p, float) - b)  # noqa: E731
+        if isinstance(g["facing"], str):
+            raise ValueError(f"facing: a place or a thing that it looks to at last, or so many radians to its left, not {g['facing']!r}: it sits on nothing")
+        points, by = [np.zeros(3)], g["by"]
+        if g["to"] is not None:
+            points += [own(_where(p)) for p in (*g["through"], g["to"])]
+            d = points[-1] - points[-2]
+            far = float(np.hypot(*d[:2]))
+            room = _before(g["to"], A @ np.array([*d[:2], 0.0]), F, size) / size if g["before"] is None else g["before"] / size
+            if far <= room + 1e-6 and len(points) == 2 and g["facing"] is None:
+                raise ValueError(f"the walk's end is {far * size:.3g} away and it stops {room * size:.3g} before it, so there is nowhere to go: `before=` is how far it stays away")
+            points[-1] = points[-1] - d * max(room / max(far, 1e-9), 0.0) * (1, 1, 0)
+        elif by is not None and by > 0:
+            points.append(np.array([0.0, -float(by) / size, 0.0]))
+        points = [p for i, p in enumerate(points) if not i or np.hypot(*(p - points[i - 1])[:2]) > 1e-6]
+        before = [w for w in self._figure._walks if w is not self and not w._known]
+        was = before[-1]._way.left if before and hasattr(before[-1]._way, "left") else self._figure._turned_now()
+        ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
+        how = self._how if len(self._how) == 1 else [going.Travel(*np.mean([dataclasses.astuple(h) for h in self._how], axis=0))]
+        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, how[0], ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=was)
+        self._comes(way, A, b)
 
     @property
     def there(self) -> float:
@@ -670,8 +704,7 @@ class Walk(Animation):
     def _check(self, compiler) -> None:
         super()._check(compiler)
         f, begins, ends = self._figure, compiler.solved_frame(self, "start"), compiler.solved_frame(self, "end")
-        part = self._way.walk.parts[-1]
-        stops = begins + (ends - begins) * self._when(float(np.interp(part.closed, self._way.q, np.linspace(0, 1, len(self._way.q)))))
+        stops = begins + (ends - begins) * self._when(self._down / self.seconds)
         for c, value in f._said.items():
             if c[0] != "hips" or not (isinstance(c[1], tuple) and c[1][0] == "on"):
                 continue
@@ -706,7 +739,8 @@ class Walk(Animation):
         at = lambda p, i: X.sampled(table, self.alpha(p), i)  # noqa: E731
         out = [Change(node, "translation", lambda p, cur: tuple(cur[i] + at(p, i) for i in range(3))), Change(node, "angle", lambda p, cur: (cur[0] + at(p, 3),))]
         for i, n in enumerate(steps):
-            out.append(Change(f._step(n).node, "value", lambda p, cur, i=i: (at(p, 4 + i), 0.0), destination=(0.0, 0.0)))
+            stays = float(steps[n][-1]) if n[0] == "bone" else 0.0  # wheels stay as they have come to stand, and what follows as it lies
+            out.append(Change(f._step(n).node, "value", lambda p, cur, i=i: (at(p, 4 + i), 0.0), destination=(stays, 0.0)))
         return out
 
 
@@ -735,6 +769,18 @@ def _room(of, way, F, size, away=False) -> float:
     if away:
         return min(max(h - .2 * size, 0.0) / x for h, x in zip(half, d) if x > 1e-6) + BEFORE * leg
     return min(h / x for h, x in zip(half, d) if x > 1e-6) + ROOM * leg
+
+
+def _before(of, way, F, size) -> float:
+    """The same for one that stands on no pairs of legs: its foremost point at the thing's edge, and a little air."""
+    from .stage import Figure, Part
+
+    _, tall, front = going.size_of(F)
+    half = Goal(of).across() if hasattr(of, "get_center") else None
+    if isinstance(of, (Figure, Part)) or half is None or not any(half):
+        return size * (front + .6 * tall) if isinstance(of, (Figure, Part)) else 0.0
+    d = np.abs(way[:2]) / max(np.hypot(*way[:2]), 1e-9)
+    return min(h / x for h, x in zip(half, d) if x > 1e-6) + size * (front + .08 * tall)
 
 
 # -- what the body does with it (`Figure.said`) -------------------------------------------------

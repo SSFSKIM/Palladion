@@ -502,6 +502,11 @@ class Figure(Posable, SpaceHandle):
             it._unsettled = True
         return it._steps[name]
 
+    def _turned_now(self) -> dict:
+        """How its wheels and what follows it are turned at this line of the script, as its walks have left them."""
+        steps = {n: v for n, v in self._itself._steps.items() if n[0] == "bone"}
+        return dict(zip(steps, now([current_value(v) for v in steps.values()], "a wheel").tolist())) if steps else {}
+
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
         takes = [holding.holding(c[1][1].of) for p in poses for c in p if isinstance(c[1], tuple) and c[1][0] == "holds" and c[1][1] is not None]
@@ -904,6 +909,7 @@ class Figure(Posable, SpaceHandle):
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds" and not (still and c[0] == "gaze")}
         _looks_ahead(values)
         values, _ = self._numbered(values)
+        values |= {("walk", n): v for n, v in self._turned_now().items()}
         return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=still is not True), 1)
 
     def _feet_now(self) -> dict:
