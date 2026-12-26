@@ -39,7 +39,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
-from .reads import current_value, now
+from .reads import current_value, now, once
 
 _FIGURES: weakref.WeakSet = weakref.WeakSet()
 _HELD: weakref.WeakSet = weakref.WeakSet()
@@ -314,6 +314,9 @@ class Held:
 
     def aside_now(self, figure, hand: str) -> tuple:
         """And at this line of the script."""
+        return once((id(self), "aside", id(figure), hand), lambda: self._aside_now(figure, hand))
+
+    def _aside_now(self, figure, hand: str) -> tuple:
         n = self.who_now()
         holder, its = self.hands[n - 1] if n else (lambda: None, None)
         if not n or holder() is figure and its == hand:
@@ -352,6 +355,9 @@ class Held:
 
     def now(self, still=False) -> tuple:
         """How it is moved at this line of the script."""
+        return once((id(self), "lies", still), lambda: self._now(still))
+
+    def _now(self, still) -> tuple:
         if still in self.asked:  # what a hand of its holder is on goes by where the thing lay, or it would go by itself
             return self._told(self.who_now(), aside=True)
         self.asked.add(still)

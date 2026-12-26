@@ -1,80 +1,202 @@
-"""How far a hand closes on a thing: each finger until its skin meets it, and a pinch as wide as what is between its two pads.
+"""A hand that has a thing: where that sits in it, and how far each joint of each finger is closed.
 
-A thing is what lies in the ellipsoid, squared off a little, that its size gives; a pose that says itself how the fingers are held is left as it is."""
+What meets is skin and skin (`skin.Field`). In a palm a thing lies against the palm, and each finger closes until it meets it, the joints past the one
+that did going on until they do. Between thumb and forefinger it is where these two, coming from both sides, have some of it between their pads, as near to
+where the pose has the hand as there is such a place: a ring by its side and not by its hole, a card by its edge. Whether the hand gets there in one way or
+another is tried for many places at once."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from .words import CURLS, HANDS
+from . import turns as T
+from .words import HANDS
 
-FINGERS = CURLS[:-1]
-#: How squared off, the steps from flat to a fist in which the way of a finger is tried, how far one closes on what it never meets, and how open a hand comes to a thing.
-SQUARE, STEPS, MEETS_NONE, COMES_OPEN = 3.0, 41, .62, .45
-
-
-def _between(a: str, b: str, by):
-    """A hand held between two of its drawings, by an array of how far."""
-    rows = {}
-    for k in (*FINGERS, "spread"):
-        x, y = (np.atleast_1d(np.asarray(HANDS[d][k], float)) for d in (a, b))
-        rows[k] = x + by[:, None] * (y - x)
-    return rows
+FINGERS = ("thumb", "index", "middle", "ring", "pinky")
+#: In how many steps a finger closes, how far past a fist and a pinch it may, how open a hand comes to a thing, by how much of what it closes, and how
+#: far one closes that meets nothing.
+STEPS, PAST, COMES_OPEN, MEETS_NONE = 28, 1.12, .55, .62
+#: How thick a lower arm is, of the way from wrist to knuckles; how far over the palm a thumb is tried, and where on each of a finger's bones it is looked whether it meets the thing.
+THICK = .33
+THUMB = np.linspace(-.25, .95, 9)
+ALONG = ((.55, .8, 1.0), (.25, .5, .75, 1.0))
 
 
-def joints(hand, how) -> dict:
-    """Where the joints of each finger are and its end, in the figure's space at rest, for the numbers of a held hand."""
-    R, out = dict(hand.turns(how)), {}
-    for f, bones in hand.bones.items():
-        p = [*hand.joints[f][:-1], hand.flesh[f][0]]
-        M, at = np.eye(3), np.asarray(p[0], float)
-        row = [np.broadcast_to(at, (len(how[f]), 3))]
-        for b, u, v in zip(bones, p, p[1:]):
-            M = M @ np.asarray(R[b], float)
-            at = at + M @ np.asarray(v - u, float)
-            row.append(at)
-        out[f] = np.stack(row, 1)
+def _row(name: str, f: str) -> np.ndarray:
+    return np.asarray(HANDS[name][f], float)
+
+
+def places(hand, f: str, angles) -> np.ndarray:
+    """Where the joints of a finger are and its end, from the wrist in the hand's own frame, for rows of its joints' angles."""
+    p = [*hand.joints[f][:-1], hand.flesh[f][0]]
+    M, at = np.eye(3)[None], np.broadcast_to(np.asarray(p[0], float), (len(angles), 3))
+    out = [at]
+    for k, (u, v) in enumerate(zip(p, p[1:])):
+        M = M @ T.from_axis(np.broadcast_to(hand.axes[f][k], (len(angles), 3)), angles[:, k])
+        at = at + M @ np.asarray(v - u, float)
+        out.append(at)
+    return (np.stack(out, 1) - hand.wrist) @ hand.frame
+
+
+def _spots(joints) -> list:
+    """Of the bones between places of joints, the spots by the bone."""
+    return [np.stack([joints[:, k] + s * (joints[:, k + 1] - joints[:, k]) for s in ALONG[min(k, 1)]], 1) for k in range(joints.shape[1] - 1)]
+
+
+def _from_bones(spots, joints, r: float):
+    """How far spots (n x m x 3) are from a finger whose joints are at places (n x k x 3)."""
+    a, b = joints[:, None, :-1], joints[:, None, 1:]
+    d, v = b - a, spots[:, :, None] - a
+    s = np.clip((v * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-18), 0.0, 1.0)
+    return np.linalg.norm(v - s[..., None] * d, axis=-1).min(2) - r
+
+
+def closes(field, hand, f: str, begin, end, at, whole=False, over=()):
+    """How far a finger closes on a thing from the angles `begin` toward `end`, for rows of places `at` to which the thing is moved in the hand: its angles,
+    how far each of its bones then is from the thing, and how far of its way it went, 1 where it met nothing. `whole`: all its joints stop as its end meets it. `over`: other fingers that it lies on, `[(their joints' places, how thick)]`."""
+    n, r = len(at), hand.flesh[f][1]
+    begin, end = (np.broadcast_to(np.asarray(v, float), (n, np.shape(v)[-1])) for v in (begin, end))
+    in_palm = np.array([1e3 * (f == "thumb"), 0.0, 0.0])[:begin.shape[1]]  # the thumb's first bone is of the palm
+    step, a, going = (end - begin) / STEPS, begin.copy(), np.ones(begin.shape)
+
+    def far(a):
+        out = []
+        for s in _spots(places(hand, f, a)):
+            d = field(s - at[:, None])
+            for joints, thick in over:
+                d = np.minimum(d, _from_bones(s, joints, thick))
+            out.append(d.min(1) - r)
+        return np.stack(out, 1) + in_palm
+
+    was, went = far(a), np.zeros(n)
+    going *= np.cumprod(was[:, ::-1] > 0, 1)[:, ::-1] if not whole else (was.min(1) > 0)[:, None]
+    for _ in range(STEPS):
+        if not going.any():
+            break
+        b = a + going * step
+        now = far(b)
+        meets = (now <= 0) & (was > 0)
+        part = np.where(meets, was / np.maximum(was - now, 1e-12), 1.0).min(1)  # to where the first of them met it
+        a = a + going * step * part[:, None]
+        went += going[:, -1] * part / STEPS
+        was = np.where((part < 1)[:, None], far(a), now)
+        stop = np.where(now <= 0, 0.0, 1.0)
+        going = going * (stop.min(1)[:, None] if whole else np.cumprod(stop[:, ::-1], 1)[:, ::-1])
+    return a, was, went
+
+
+def _deep(field, spots, at, r=0.0):
+    """How deep spots of a hand are in the thing, all together, for rows of its places."""
+    return np.maximum(r - field(spots[None] - at[:, None]), 0.0).sum(1)
+
+
+def _arm(hand, elbow) -> np.ndarray:
+    """Spots of the lower arm next to the hand, which is no more in the thing than that is."""
+    return np.zeros((0, 3)) if elbow is None else np.linspace(.08, .6, 6)[:, None] * np.asarray(elbow, float)
+
+
+def _others(field, hand, at, met: dict, limit: str) -> dict:
+    """The fingers that aren't in `met`, each closed until it meets the thing, or as in a drawing; and those of a hand that is round it that pass it by, as far as their neighbours."""
+    out = dict(met)
+    for f in FINGERS:
+        if f in hand.bones and f not in out:
+            out[f] = closes(field, hand, f, _row("open", f), _row(limit, f), at)[0][0]
     return out
 
 
-def pinched(hand, half) -> dict:
-    """The drawings of a hand that has a thing of half the size `half`, along the hand's own three ways, between thumb and forefinger."""
-    by = np.linspace(0.0, 1.0, STEPS)
-    at = joints(hand, _between("open", "pinch", by))
-    if not {"thumb", "index"} <= set(at):
-        return {"pinch": 1.0}
-    d = at["index"][:, -1] - at["thumb"][:, -1]
-    far = np.linalg.norm(d, axis=1)
-    wide = 2 / np.linalg.norm((d / far[:, None]) @ np.asarray(hand.frame) / np.maximum(half, 1e-4), axis=1)  # through its middle, from pad to pad
-    if min(half) < hand.flesh["index"][1]:  # a card, a leaf, a pen: by its thin side, however the hand comes to it
-        wide = 2 * min(half) + 0.0 * wide
-    room = far - hand.flesh["index"][1] - hand.flesh["thumb"][1] - wide
-    closes = np.nonzero(room <= 0.0)[0]
-    k = 1.0 if not len(closes) else 0.0 if closes[0] == 0 else float(np.interp(0.0, [room[closes[0]], room[closes[0] - 1]], [by[closes[0]], by[closes[0] - 1]]))
-    return {"pinch": round(k, 4), "open": round(1.0 - k, 4)} if k < 1.0 else {"pinch": 1.0}
+def pinched(field, hand, at, elbow=None) -> tuple | None:
+    """Where a thing is between thumb and forefinger, from `at`, as near as it can be, and the angles of all fingers: `(its shift, {finger: angles})`; None
+    where these two get round nothing of it."""
+    long = float(np.linalg.norm(hand.knuckles - hand.wrist))
+    begin = {f: _row("open", f) for f in ("thumb", "index")}
+    end = {f: begin[f] + 1.45 * (_row("pinch", f) - begin[f]) for f in begin}
+    rest = np.concatenate([hand.inside, *(np.concatenate(_spots(places(hand, f, _row("pinch", f)[None])), 1)[0] for f in ("middle", "ring", "pinky") if f in hand.bones)])
+    arm = _arm(hand, elbow)
+    size = np.clip(np.ptp(field.near, 0) / 2 + .1 * long, .15 * long, 1.3 * long)
+    s = np.stack(np.meshgrid(*(np.linspace(-x, x, m) for x, m in zip(size, (11, 9, 9))), indexing="ij"), -1).reshape(-1, 3)
+    pads = np.mean([places(hand, f, begin[f][None] + .8 * (_row("pinch", f) - begin[f]))[0, -1] for f in begin], 0)
+    some = field.near[:: max(len(field.near) // 500, 1)]  # and with each of some spots of its skin between the pads: what is thin on it
+    s = np.concatenate([s, pads - at - some[np.linalg.norm(some - (pads - at), axis=1) < 3 * long]])
+    step, best = 2 * size / (10, 8, 8), None
+    for _ in range(3):
+        p = at + s
+        a, d, went = {}, {}, {}
+        for f in begin:
+            a[f], d[f], went[f] = closes(field, hand, f, begin[f], end[f], p, whole=True)
+        j = {f: places(hand, f, a[f]) for f in begin}
+        ends = {f: j[f][:, -1] for f in j}
+        r = {f: hand.flesh[f][1] for f in j}
+        between = ends["index"] - ends["thumb"]
+        far = np.linalg.norm(between, axis=1)
+        u = between / np.maximum(far, 1e-9)[:, None]
+        out = {f: field.out(ends[f] - p, .3 * r[f]) for f in j}
+        faces = np.minimum((out["index"] * u).sum(1), -(out["thumb"] * u).sum(1))  # 1 where the two push at each other through it
+        miss = sum(np.maximum(d[f][:, -1], 0.0) for f in j) / long
+        inside = sum(np.maximum(-d[f][:, k], 0.0) for f in j for k in range(d[f].shape[1])) / long
+        deep = _deep(field, rest, p, .5 * r["index"]) / long + 3.0 * _deep(field, arm, p, THICK * long) / long
+        middle = field((ends["index"] + ends["thumb"]) / 2 - p) / long  # what is between them is the thing
+        cost = 1.2 * (1 - faces) + 14 * miss + 10 * inside + 2.0 * deep + 8 * np.maximum(middle, 0.0) + .9 * np.linalg.norm(s, axis=1) / long + 3 * (far < r["index"] + r["thumb"])
+        order = np.argsort(cost, kind="stable")
+        if best is None or cost[order[0]] < best[0]:
+            i = order[0]
+            best = float(cost[i]), s[i], {f: a[f][i] for f in a}, float(faces[i]), float(miss[i]), float(inside[i]), float(deep[i])
+        near = []  # and finer about the best of them that lie apart
+        for i in order[:200]:
+            if all((np.abs(s[i] - s[k]) > 1.1 * step).any() for k in near):
+                near.append(i)
+            if len(near) == 8:
+                break
+        step = step / 2.5
+        off = np.stack(np.meshgrid(*[np.linspace(-1, 1, 5)] * 3, indexing="ij"), -1).reshape(-1, 3) * step * 1.25
+        s = np.concatenate([s[k] + off for k in near])
+    cost, shift, met, faces, miss, inside, deep = best
+    if faces < .35 or miss > .03:
+        return None
+    return shift, _others(field, hand, (at + shift)[None], met, "pinch"), best
 
 
-def held(hand, middle, half) -> dict:
-    """How far each finger is curled of a hand that has a thing in it, from flat to a fist: `middle`, from the wrist, and `half` its size in the hand's own ways."""
-    by = np.linspace(0.0, 1.0, STEPS)
-    at, out = joints(hand, _between("flat", "fist", by)), {}
-    frame, wrist = np.asarray(hand.frame, float), np.asarray(hand.wrist, float)
-    for f, p in at.items():
-        thick = hand.flesh[f][1]
-        p = (p - wrist) @ frame
-        first = 1 if f != "thumb" else 2  # its root is in the palm
-        rows = [p[:, i] + (p[:, i + 1] - p[:, i]) * s for i in range(first, p.shape[1] - 1) for s in (0.25, .5, .75, 1.0)]
-        x = np.abs(np.stack(rows, 1) - middle) / (np.asarray(half, float) + thick)
-        out_ = ((x ** SQUARE).sum(-1) ** (1 / SQUARE)).min(1) - 1.0
-        meets = np.nonzero(out_ <= 0.0)[0]
-        if not len(meets):
-            out[f] = MEETS_NONE
-        elif meets[0] == 0:  # it is in it as it lies flat: so far it can't be opened, or it comes out on the way
-            free = np.nonzero(out_ > 0.0)[0]
-            out[f] = 0.0 if not len(free) or f != "thumb" else float(by[free[0]])
-        else:
-            i = meets[0]
-            out[f] = float(np.interp(0.0, [out_[i], out_[i - 1]], [by[i], by[i - 1]]))
-    if (known := [out[f] for f in out if f != "thumb" and out[f] != MEETS_NONE]) and len(known) < 4:  # those that pass it by go as far as their neighbours
-        out |= {f: max(known) for f in out if f != "thumb" and out[f] == MEETS_NONE}
-    return {f: round(v, 4) for f, v in out.items()}
+def _touches(hand, f, d):
+    """How well a finger's bones that are so far from a thing lie on it, the last of them above all."""
+    return ((d < .1 * hand.flesh[f][1]) * np.array([.3, .7, 1.0])[-d.shape[1]:]).sum(1) - 4 * np.maximum(-d, 0.0).sum(1) / float(np.linalg.norm(hand.knuckles - hand.wrist))
+
+
+def held(field, hand, at, still=False, elbow=None) -> tuple:
+    """The same of a thing in the palm: `(its shift, {finger: angles})`. `still`: it stays where it is, and the fingers alone go to it."""
+    long = float(np.linalg.norm(hand.knuckles - hand.wrist))
+    arm = _arm(hand, elbow)
+    most = float(np.clip(.5 * np.ptp(field.near[:, 0]) / long, .5, 1.6))
+    s = np.stack(np.meshgrid(np.r_[np.linspace(-.35, .5, 9), np.arange(.6, most, .12)] * long, np.array([0.0]), indexing="ij"), -1).reshape(-1, 2)
+    s = np.concatenate([s, np.zeros((len(s), 1))], 1)
+    z = np.linspace(-1.6, 1.6, 81)[::-1] * long  # from away to the palm, until it meets that
+    far = np.stack([field(hand.inside[None] - (at + s + (0, 0, h))[:, None]).min(1) for h in z], 1)
+    met = far <= 0
+    i = np.where(met.any(1), met.argmax(1), 0)
+    k = np.arange(len(s))
+    a, b = far[k, np.maximum(i - 1, 0)], far[k, i]
+    s[:, 2] = np.where(met.any(1), z[np.maximum(i - 1, 0)] + (z[i] - z[np.maximum(i - 1, 0)]) * np.where(i > 0, a / np.maximum(a - b, 1e-12), 0.0), 0.0)
+    if still:
+        s = np.zeros((1, 3))
+    p, touch, angles = at + s, 0.0, {}
+    for f in (f for f in hand.bones if f != "thumb"):
+        angles[f], d, _ = closes(field, hand, f, _row("flat", f), PAST * _row("fist", f), p)
+        touch = touch + _touches(hand, f, d)
+    if "thumb" in hand.bones:  # it comes from as far over the palm as is best, over what is there and onto the fingers
+        n, m = len(p), len(THUMB)
+        many = lambda v: np.repeat(v, m, 0)  # noqa: E731
+        first = np.tile(THUMB, n)
+        ends = [np.stack([first, np.full(n * m, one), np.full(n * m, two)], 1) for one, two in ((-.05, -.05), (.85, 1.05))]
+        over = [(many(places(hand, f, angles[f])), hand.flesh[f][1]) for f in ("index", "middle") if f in angles]
+        a, d, went = closes(field, hand, "thumb", *ends, many(p), over=over)
+        tip = places(hand, "thumb", a)[:, -1] - many(p)
+        across = field.out(tip, .3 * hand.flesh["thumb"][1])[:, 2]  # from the side of it that the palm isn't on
+        good = _touches(hand, "thumb", d) + 1.0 * across * (field(tip) < 2 * hand.flesh["thumb"][1]) - .5 * np.abs(first - .3) - .6 * (went > .98) - 6 * (went <= 0) * (d.min(1) < -.3 * hand.flesh["thumb"][1])
+        i = good.reshape(n, m).argmax(1) + m * np.arange(n)
+        angles["thumb"], touch = a[i], touch + 1.5 * good[i]
+    cost = -.25 * touch + 1.2 * np.abs(s[:, 0]) / long + 6.0 * _deep(field, arm, p, THICK * long) / long
+    i = int(np.argmin(cost))
+    out = {f: a[i] for f, a in angles.items()}
+    meets = [f for f in out if f != "thumb" and (closes(field, hand, f, out[f], out[f], p[i][None])[1] < .15 * hand.flesh[f][1]).any()]
+    for f in out:  # those that pass it by go as far as their neighbours
+        if f != "thumb" and f not in meets:
+            out[f] = np.mean([out[g] for g in meets], 0) if meets else MEETS_NONE * _row("fist", f)
+    return s[i], out, (float(cost[i]), float(touch[i]), meets)

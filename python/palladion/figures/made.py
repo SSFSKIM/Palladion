@@ -57,8 +57,8 @@ def _nodes(node):
         yield from _nodes(c)
 
 
-def _world(node) -> np.ndarray:
-    """From a node's own space to that of the outermost that it is in, as this line of the script has them."""
+def _world(node, top=None) -> np.ndarray:
+    """From a node's own space to that of the outermost that it is in, or that `top` is in, as this line of the script has them."""
     M = np.eye(4)
     while node is not None:
         A = np.eye(4)
@@ -66,7 +66,7 @@ def _world(node) -> np.ndarray:
         if any(k := now(list(node.current("skew")), what)):
             size = now(list(node.current("scale")), what)
             A[:3, :3] = A[:3, :3] / size @ np.array([[1, k[0], k[1]], [0, 1, k[2]], [0, 0, 1]]) * size
-        M, node = A @ M, node.parent
+        M, node = A @ M, None if node is top else node.parent
     return M
 
 
@@ -93,10 +93,10 @@ def _mesh(node):
     return P, T.unit(N), tris, np.stack([u.ravel(), v.ravel()], 1)
 
 
-def _placed(node):
+def _placed(node, top=None):
     """The same where it is in the space of what it is in."""
     P, N, tris, uv = _mesh(node)
-    M = _world(node)
+    M = _world(node, top)
     if np.linalg.det(M[:3, :3]) < 0:
         tris = tris[:, ::-1]
     return P @ M[:3, :3].T + M[:3, 3], None if N is None else T.unit(N @ np.linalg.inv(M[:3, :3])), tris, uv
