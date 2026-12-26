@@ -446,7 +446,7 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"}) {
     const Ask ask{.width = s.width, .height = s.height, .transform = look};
     Ask exposing = ask;
-    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&) {
+    exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&, auto) {
       loop::Finish f;
       f.exposure = 2;
       return loop::add_finish(b, light, std::nullopt, {}, f, {});

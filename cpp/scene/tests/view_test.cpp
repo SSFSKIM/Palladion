@@ -170,6 +170,11 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   EXPECT_FALSE(view_in(view->frame));
 }
 
+template <class V>
+bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
+  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
+}
+
 // What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
 // a solid, is as if it weren't there: the light from all round isn't darkened for a fill that is not seen.
 TEST(SceneView, ItsLampsLightWhatTheyAreFor) {
@@ -224,10 +229,10 @@ TEST(SceneView, ItsLampsLightWhatTheyAreFor) {
   EXPECT_FALSE(b.lamps_of.empty());
   EXPECT_TRUE(a.draw_lamps == b.draw_lamps);
   EXPECT_EQ(a.lamps_of, b.lamps_of);
-  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(a.lamps[k].value == b.lamps[k].value) << k;
-  EXPECT_TRUE(a.sky == b.sky);
-  EXPECT_TRUE(a.fill == b.fill);
-  EXPECT_FALSE(own->scene3->fill == a.fill);  // the scene's own is darkened
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(alike(a.lamps[k].value, b.lamps[k].value)) << k;
+  EXPECT_TRUE(alike(a.sky, b.sky));
+  EXPECT_TRUE(alike(a.fill, b.fill));
+  EXPECT_FALSE(alike(own->scene3->fill, a.fill));  // the scene's own is darkened
 }
 
 // Under a finish a drawing may be brighter than white. In a view it is white, and that is known of the view.
