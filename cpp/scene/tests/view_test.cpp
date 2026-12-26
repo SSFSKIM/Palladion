@@ -11,6 +11,11 @@ namespace {
 
 using Frame = std::shared_ptr<const FrameDescription>;
 
+template <class V>
+bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
+  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
+}
+
 struct Scene2 {
   Package s{60, 1};
   Spans span{s, {}};
@@ -285,11 +290,6 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   const ViewUse* view = view_in(d);
   ASSERT_TRUE(view);
   EXPECT_FALSE(view_in(view->frame));
-}
-
-template <class V>
-bool alike(const ir::Within<V>& a, const ir::Within<V>& b) {
-  return a.steps == b.steps && std::ranges::equal(a.values, b.values, [](const V& x, const V& y) { return same_light(x, y); });
 }
 
 // What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
