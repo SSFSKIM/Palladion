@@ -53,7 +53,7 @@ struct Here {
         for (uint k = 0u; k < count; ++k) {
             const Surface s = surfaceAt(seen, p, k);
             if (!s.lit) continue;
-            const float3 here = surfacePoint(&f->camera, p, s);
+            const float3 here = surfacePoint((SurfaceCamera*)f, p, s);
             low = min(low, here), high = max(high, here);
         }
         gsLow[at] = low, gsHigh[at] = high;
@@ -70,7 +70,7 @@ struct Here {
         GroupMemoryBarrierWithGroupSync();
     }
     void lets<let N : int>(Surface s, inout float by[N]) {
-        const float3 here = surfacePoint(&f->camera, p, s);
+        const float3 here = surfacePoint((SurfaceCamera*)f, p, s);
         float3 right, down;
         sides(f->camera, sight(f->camera, float2(p) + s.place), s.depth, s.flat, right, down);
         for (uint w = 0u; w * 32u < f->shades; ++w)
