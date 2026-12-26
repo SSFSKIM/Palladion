@@ -298,15 +298,11 @@ TEST_F(RowsOnTheGpu, AScalesColoursAreTheProcessorsAndChanceIsToTheBit) {
   const std::size_t colours = all.size();
   const eval::E at[3] = {row, floor(row / 100.0), s.b.constant(-7)};
   for (std::size_t k = 1; k <= 3; ++k) all.push_back(std::uint32_t(s.of(t).columns.size())), s.formula(t, "chance" + std::to_string(k), {s.b.random(3000000000u + std::uint32_t(k), {at, k})});
-  if (const char* b = std::getenv("PLD_BISECT")) {  // XXX
-    std::vector<std::uint32_t> few;
-    for (std::size_t i = 0; b[i] && i < all.size(); ++i) if (b[i] == '1') few.push_back(all[i]);
-    all = few;
-  }
   const Open o(s);
   ASSERT_TRUE(o.tables);
   const auto ask = std::make_shared<const RowAsk>(o.tables->keeping(t, all));
-  const double range[2] = {2, 97};
+  std::vector<double> range;  // each scale's own two reads
+  while (range.size() < s.pkg->composition->reads.size()) range.insert(range.end(), {2, 97});
   RowWork w;
   const auto got = run(o, ask, instants({0}, range), &w);
   ASSERT_FALSE(got.empty());
