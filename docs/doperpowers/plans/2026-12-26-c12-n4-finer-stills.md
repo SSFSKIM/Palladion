@@ -50,6 +50,10 @@ Then both together, on four of them (`fourier`, `physics`, `rotation`, `vector_s
 
 1.6 dB for 0.8% of the bytes. The same from every picture alike would cost over ten times as many. It is less than the 5 dB of a whole standing picture, since most of what comes to rest lies in a cell in which something else goes on.
 
+It costs no time: seven videos at 1080p 11.99 and 12.05 s, two at 4K 6.49 and 6.44 (`palladion-l4`, medians).
+
+**Faint shapes under a drawn sea** (C2's `s09-warships`, standing for 2 s): pixels 8 to 60 of 1,023 from the ground are 0.55 rms from the frame, where they were 1.39; the whole picture 59.6 dB for 52.4. The file has 119 kB for 71.
+
 ## How
 
 - **A key frame,** and **a picture that stands for a fifth of a second or more,** are quantised 9 finer. Both are known when the picture is handed over, by its commit, so the bytes stay the same from run to run. A picture that turns out to stand only by later commits is coded once more, and so is a cell that has stood for as long while others move.
