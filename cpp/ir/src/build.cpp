@@ -634,7 +634,7 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 }
 
 /// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::KeptSentLight* kept) {
+bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const Blobs* blobs, eval::KeptSentLight* kept) {
   if (!eval::wants_sent_light(build.view())) {
     if (const auto i = eval::glow_that_lights_nothing(build.view())) {
       const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
@@ -653,7 +653,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = kept, .threads = threads, .blobs = blobs});
   if (!sent) return false;
   if (sent->places.empty()) return true;
   auto out = std::make_unique<schema::SentLightT>();
@@ -674,7 +674,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
-                eval::ExternalOutcome* step_outcome, eval::KeptSentLight* kept_light) {
+                eval::ExternalOutcome* step_outcome, const Blobs* blobs, eval::KeptSentLight* kept_light) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
   // A camera's Upright is made as soon as all that the camera goes by is there: in resolve_stage, before the layout, or here.
   if (!uprights(build, diagnostics, false)) return false;
@@ -694,7 +694,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
-  if (!sent_light(build, diagnostics, threads, kept_light)) return false;
+  if (!sent_light(build, diagnostics, threads, blobs, kept_light)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -741,7 +741,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
-  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome))
+  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome, options.blobs))
     return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);

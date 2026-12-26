@@ -28,6 +28,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -168,8 +169,9 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// `step_outcome`, where given, receives the step stage's outcome: a Rebuild (the builder's
 /// moves) or a refusal returns false and writes nothing.
 /// `kept_light`, where given, holds what was measured before of the light that surfaces send on (sent_light_kept.h).
+/// `blobs`: where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
-                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr,
+                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr, const Blobs* blobs = nullptr,
                 eval::KeptSentLight* kept_light = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
@@ -182,6 +184,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
+  const Blobs* blobs = nullptr;                   // bake_stage's
 };
 
 /// K1's stages in order, from the wire to the package.

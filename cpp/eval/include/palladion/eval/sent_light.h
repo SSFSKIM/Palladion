@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
@@ -65,6 +66,7 @@ class KeptSentLight;  // sent_light_kept.h
 struct SentLightOptions {
   KeptSentLight* kept = nullptr;  // asked first, and told: the result is the same one
   unsigned threads = 0;
+  const ir::Blobs* blobs = nullptr;  // where the points of a SampledMesh are; without them, or where one is missing, such a body is left out
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
   std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
