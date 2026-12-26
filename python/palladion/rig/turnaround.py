@@ -58,9 +58,9 @@ OVER = .06
 #: How long that takes at most, in seconds, and how much farther than the middle of the change, as a share of it, a head turns before it begins: one that
 #: sways there does not go to and fro between the two.
 LASTS, STAYS = .25, .1
-#: Of two views of which this much, as a share of what they cover, is seen of one alone, it takes half as long. And in how short a time a head goes through a
-#: change that is changed at once.
-ALONE, QUICK = .2, .17
+#: Of two views of which this much, as a share of what they cover, is seen of one alone, it takes a quarter as long: a lock that only one has would fade there. And
+#: in how short a time a head goes through a change that is changed at once.
+ALONE, QUICK = .1, .17
 
 
 class Head(Acting):
@@ -409,7 +409,7 @@ def _join(seen: tuple, meets: np.ndarray, mirrors: Mapping[int, int]) -> tuple[l
             turns = tuple(_turned(seen[n], yaw, _whole(meets, n, yaw)) for n in (k, other))
             beside[k].append((list(made).index((a, b)), first, other, turns, ways[first], _near(seen[k], way, half) / 2))
         changes.append((_round(yaw), i, j))
-        lasts.append(LASTS * (1 - .5 * min(alone / ALONE, 1.0)))
+        lasts.append(LASTS * (1 - .75 * min(alone / ALONE, 1.0)))
     for s, them in zip(seen, beside):
         them.sort(key=lambda b: b[:2])  # as in its mirror picture
         Mi = np.linalg.inv(s.M)

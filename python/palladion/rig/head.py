@@ -382,7 +382,7 @@ class Acting(Sees):
 
     def _stuff(self, path) -> str | None:
         """Of what it stands on, what has a colour of the head itself is skin: the neck, and not the coat."""
-        heads = [h for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[1][2] != "body"]
+        heads = [h for f in self._faces() for h in outlines(f._skin) if h._bent is not None and h._bent.how[0] == "art" and h._bent.how[1][2] != "body"]
         if any(alike(path, h) for h in heads):
             return "skin"
         has = tuple((id(h.node), id(h.node.fill_paint), *(id(v) if isinstance(v, X.Expr) else v for v in h.node.base("fill_color"))) for h in (*heads, *self._below()))
