@@ -317,8 +317,10 @@ bool fits_layer(const FitContext& c, bool folds) {
     return c.within("invalid frame data", 1, 0);
   }
 }
-// The words its product has room for: as counted on the host, or as its own pass found.
+// The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
+// be too, so no more than it can take; or that at once (LayerData::whole).
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
+  if (!in.packed && layers(regions::FrameContext::from(c.frame)).whole(layer_name(c.nodes.front()->params).content)) return in.most_words;
   return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {

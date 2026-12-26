@@ -403,20 +403,16 @@ TEST(Judge, MultiStepEntitiesAreStepZeros) {
   EXPECT_EQ(built("swap-steps-a").expect.entity.at(12345), 100u);
   EXPECT_EQ(built("swap-steps-b").expect.entity.at(12345), 1u);
   EXPECT_EQ(built("swap-steps-a-display").expect.entity.at(12345), 100u);
-  // Column 960, whose first sample the overlay of pair b is not over: it is over two of the others.
-  EXPECT_EQ(built("swap-pixel-b").expect.entity.at(959), 1u);
-  EXPECT_EQ(built("swap-pixel-b").expect.entity.at(960), 100u);
-  EXPECT_EQ(built("swap-pixel-a").expect.entity.at(961), 0u);
 }
 
-TEST(Judge, SwapPixelEntitiesFollowSampleZero) {
+TEST(Judge, SwapPixelEntitiesFollowTheFourSamples) {
   const Expectation& a = built("swap-pixel-a").expect;
   const Expectation& b = built("swap-pixel-b").expect;
   EXPECT_EQ(a.entity[100 * 1920 + 959], 100u);   // overlay
-  EXPECT_EQ(a.entity[100 * 1920 + 960], 100u);   // sample 0 is under the overlay's half
+  EXPECT_EQ(a.entity[100 * 1920 + 960], 100u);   // samples 0 and 2 are under the overlay's half
   EXPECT_EQ(a.entity[100 * 1920 + 961], 0u);     // the background
   EXPECT_EQ(b.entity[100 * 1920 + 959], 1u);     // the quad
-  EXPECT_EQ(b.entity[100 * 1920 + 960], 1u);     // sample 0 is on the quad's half
+  EXPECT_EQ(b.entity[100 * 1920 + 960], 100u);   // samples 1 and 3 are, and sample 0 on the quad's
   EXPECT_EQ(b.entity[100 * 1920 + 961], 100u);   // overlay over the background
   // A renderer that never writes overlay ids fails swap-pixel-b although its colours are right.
   Rendered r = ideal(built("swap-pixel-b"));

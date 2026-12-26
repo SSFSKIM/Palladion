@@ -1616,10 +1616,10 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 0aaefb35e6a2472f key 0aaefb35ab33b9b7a4681a60767178dd 30be879c0d88fc7f",
-                     "today 3d at eight steps f90e00e8d4f4929b key f90e00e8ab33b9b7a4681a60767178dd 2005080a33c6a6ae",
-                     "partial repeat 83a715f1eda5192d key 83a715f1ab33b9b7a4681a60767178dd 963440574792f343",
-                     "other frames, still 373907566b37022b key 373907563f4f26fda4681a60f848a93c 839c7032862f8dd7",
+                     "moving overlay, one view 0aaefb35e6a2472f key 0aaefb35f5002531a4681a60767178dd 30be879c0d88fc7f",
+                     "today 3d at eight steps f90e00e8d4f4929b key f90e00e8f5002531a4681a60767178dd 2005080a33c6a6ae",
+                     "partial repeat 83a715f1eda5192d key 83a715f1f5002531a4681a60767178dd 963440574792f343",
+                     "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
 

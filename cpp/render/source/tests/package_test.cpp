@@ -130,18 +130,18 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
   ASSERT_TRUE(own->refusal.empty()) << own->refusal;
   const auto snapshot = scene::to_snapshot(*own->contexts[0]->description);
   const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
-  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
+  const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d, std::span<const ir::Hash>) { return scene::describe_snapshot(snapshot, d); },
                                 own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
   EXPECT_EQ(scene::to_snapshot(*given->contexts[0]->description), snapshot);
-  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->contexts[0]->description; },
+  const auto same = maker.make("the package's description", [&](ir::Diagnostics&, std::span<const ir::Hash>) { return own->contexts[0]->description; },
                                own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(same->refusal.empty()) << same->refusal;
   EXPECT_EQ(same->frameKey, own->frameKey);
   EXPECT_EQ(graph::frame_key(*same->graph), graph::frame_key(*own->graph));
   EXPECT_EQ(given->residents, own->residents);
-  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
+  const auto broken = maker.make("half of one", [&](ir::Diagnostics& d, std::span<const ir::Hash>) {
     return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
   }, {}, workers->brought);
   EXPECT_TRUE(broken->refusal.starts_with("half of one: frame description failed") && broken->refusal.contains("SNAPSHOT_INVALID"))
@@ -817,9 +817,12 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
     std::set<std::string> kinds;
     ir::Hash content;
   };
-  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r) {
+  const auto drawn = [&](const std::shared_ptr<SceneWorkers>& of, std::int64_t frame, const std::shared_ptr<const graph::RegistrySnapshot>& r, Kept whose = Kept::Worlds,
+                         std::uint64_t layer_bytes = 0) {
+    OverlayStores stores;
+    stores.layer_bytes = layer_bytes;
     PackageSource source(of, {frame}, r, make_preset("preview", *r, *device), engine.residents(), {{graph::OutputKind::Rgba8}, false, false},
-                         ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds);
+                         ViewBounds::Whole, Positions::Runs, {}, stores, {}, {}, whose);
     const auto made = source.describe(0, 0);
     Drawn out{made->refusal, {}, {}};
     if (!made->graph) return out;
@@ -841,6 +844,18 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(Describer(flat->scene).describe(6, {.kept = Kept::Worlds}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest);
   EXPECT_NE(Describer(flat->scene).describe(6, {.kept = Kept::All}, diag)->digest, Describer(flat->scene).describe(6, {}, diag)->digest)
       << "the case is one that a preset with kept layers draws otherwise";
+  const auto layers = add_layers(*usual);
+  const Drawn kept = drawn(flat, 6, layers, Kept::All), kept_beside = drawn(flat, 6, add_world(*layers), Kept::All);
+  EXPECT_EQ(kept.refusal + kept_beside.refusal, "");
+  EXPECT_TRUE(kept.kinds.contains("engine.layer2d") || kept.kinds.contains("engine.parts2d"));
+  EXPECT_NE(kept.content, alone.content);
+  EXPECT_EQ(kept.kinds, kept_beside.kinds);
+  EXPECT_EQ(kept.content, kept_beside.content);
+  // Kept pictures that take more than a frame may read are not read: it is the frame that a preset without them draws.
+  const Drawn over = drawn(flat, 6, layers, Kept::All, 1);
+  EXPECT_EQ(over.refusal, "");
+  EXPECT_EQ(over.kinds, alone.kinds);
+  EXPECT_EQ(over.content, alone.content);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
   EXPECT_NE(drawn(world, 6, usual).refusal.find("LAYER_UNSUPPORTED"), std::string::npos);

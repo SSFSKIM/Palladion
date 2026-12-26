@@ -130,20 +130,20 @@ void blink(et::Package& p, std::uint32_t node, double other, double else_) {
 }
 
 TEST(Whose, WhatIsThereForTheFrameAloneIsTheScripts) {
-  const auto there = whose([](et::Package& p, std::uint32_t, std::uint32_t b) { blink(p, b, 1, 0); }, {.frame = 20, .called = "frame 20"});
+  const auto there = whose([](et::Package& p, std::uint32_t, std::uint32_t b) { blink(p, b, 1, 0); }, {.frame = 20, .beside = "", .called = "frame 20"});
   ASSERT_EQ(there.size(), 1u);
   EXPECT_EQ(there[0].code->code, "FRAME_ALONE");
   EXPECT_NE(there[0].message.find("is there in that frame alone"), std::string::npos) << there[0].message;
   EXPECT_EQ(there[0].line, 40u);
   EXPECT_NE(there[0].message.find("frame 20: nearly the whole picture"), std::string::npos) << there[0].message;
-  const auto gone = whose([](et::Package& p, std::uint32_t a, std::uint32_t) { blink(p, a, 0, 1); }, {.frame = 20, .called = "frame 20"});
+  const auto gone = whose([](et::Package& p, std::uint32_t a, std::uint32_t) { blink(p, a, 0, 1); }, {.frame = 20, .beside = "", .called = "frame 20"});
   EXPECT_NE(gone.at(0).message.find("is gone in that frame alone"), std::string::npos) << gone[0].message;
-  const auto dim = whose([](et::Package& p, std::uint32_t a, std::uint32_t) { blink(p, a, .5, 1); }, {.frame = 20, .called = "frame 20"});
+  const auto dim = whose([](et::Package& p, std::uint32_t a, std::uint32_t) { blink(p, a, .5, 1); }, {.frame = 20, .beside = "", .called = "frame 20"});
   EXPECT_NE(dim.at(0).message.find("looks otherwise in that frame alone"), std::string::npos) << dim[0].message;
 }
 
 TEST(Whose, WhereNothingOfTheSceneIsOtherwiseItIsTheEngines) {
-  const auto rest = whose([](et::Package& p, std::uint32_t, std::uint32_t) { p.t().root = p.frames(60); }, {.frame = 20, .left = .2, .top = .5, .right = .4, .bottom = .75, .called = "frame 20"});
+  const auto rest = whose([](et::Package& p, std::uint32_t, std::uint32_t) { p.t().root = p.frames(60); }, {.frame = 20, .beside = "", .left = .2, .top = .5, .right = .4, .bottom = .75, .called = "frame 20"});
   ASSERT_EQ(rest.size(), 1u);
   EXPECT_NE(rest[0].message.find("the picture from 20 % to 40 % across and 50 % to 75 % down"), std::string::npos) << rest[0].message;
   EXPECT_NE(rest[0].message.find("nothing that the scene says is otherwise"), std::string::npos) << rest[0].message;
@@ -152,7 +152,7 @@ TEST(Whose, WhereNothingOfTheSceneIsOtherwiseItIsTheEngines) {
     const std::uint32_t all = p.frames(60);
     p.t().root = all;
     p.tween(a, P::Translation, all, constant({0, 0, 0}), constant({6, 0, 0}));
-  }, {.frame = 20, .called = "frame 20"});
+  }, {.frame = 20, .beside = "", .called = "frame 20"});
   EXPECT_NE(moves.at(0).message.find("nothing that the scene says"), std::string::npos) << moves[0].message;
 }
 
@@ -164,7 +164,7 @@ TEST(Whose, WhatIsSetAsTheFrameEndsIsNamed) {
     p.tween(b, P::Opacity, before, constant({0}), constant({1}));
     p.tween(a, P::Opacity, before, constant({1}), constant({1}));
     p.tween(a, P::Opacity, after, constant({0}), constant({0}));
-  }, {.frame = 20, .called = "frame 20"});
+  }, {.frame = 20, .beside = "", .called = "frame 20"});
   EXPECT_NE(seam.at(0).message.find("Square (scene.py:201) changes at once as it ends"), std::string::npos) << seam[0].message;
 }
 

@@ -56,6 +56,7 @@ def test_what_an_encode_finds_is_accepted_there_and_not_missed_by_lint(script):
 
 def test_a_shots_script_does_not_accept_anothers_of_the_same_name(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()  # files are named from it
     scripts = [tmp_path / d / "scene.py" for d in ("a", "b")]
     for s, text in zip(scripts, ("flash = Rectangle()  # lint: ok FRAME_ALONE the lightning\n", "flash = Rectangle()\n")):
         s.parent.mkdir()

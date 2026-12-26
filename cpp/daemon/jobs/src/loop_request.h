@@ -39,7 +39,8 @@ namespace palladion::daemon::jobs::detail {
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
 struct Drawing {
-  using Name = std::tuple<std::string, bool, bool>;  // the function's, two_views, and whether with what draws layers in the world
+  // The function's, whether with what keeps layers, two_views, and whether with what draws layers in the world.
+  using Name = std::tuple<std::string, bool, bool, bool>;
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -135,7 +136,8 @@ class LoopRequest {
   const W::RenderSettings* const settings;
   // How motion blur is drawn, and of what (loop_request.cpp, blur_of); the shutter itself is in `blur`.
   struct How { bool two_views = false, only_3d = false; } const how;
-  Drawing& drawing;  // of the 2D function asked for
+  const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
+  Drawing& drawing;   // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter

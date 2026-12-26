@@ -196,7 +196,7 @@ TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {
       {[](Package&, S::DensityT& d, std::uint32_t) { d.detail = .3f; }, "is not 1, 0.5 or 0.25"},
       {[](Package&, S::DensityT& d, std::uint32_t) { d.high.reset(); }, "from low to high"},
       {[](Package&, S::DensityT& d, std::uint32_t) { d.high = std::make_unique<S::Vec3>(1, -1, 2); }, "from low to high"},
-      {[](Package&, S::DensityT& d, std::uint32_t) { d.kind = S::DensityKind::Ball; }, "only what a shader draws has"},
+      {[](Package&, S::DensityT& d, std::uint32_t) { d.kind = S::DensityKind::Ball; }, "which it does not have"},
       {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->effects = {of}; }, "which draws in space"},
       {[](Package& s, S::DensityT&, std::uint32_t of) { s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = of; }, "is no ISurfaceMaterial"},
   };

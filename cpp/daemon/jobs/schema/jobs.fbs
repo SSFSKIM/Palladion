@@ -46,7 +46,8 @@ table RenderSettings {
   // "none"); empty is the preset's.
   moving_places: string;
   // How the edges of solids are drawn where a frame is sharp (palladion/ir/look.h: "samples", "areas", "every"). When this is
-  // empty, pictures have "areas", those of a master preset "every", and videos "samples". Vulkan's frame loop alone knows them.
+  // empty, a picture of a master preset has "every", and videos and all other pictures "samples": who looks at a film sees its own
+  // edges. Vulkan's frame loop alone knows them.
   edges: string;
 }
 

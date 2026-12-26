@@ -101,7 +101,8 @@ Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool 
 class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // `drawn`: the kept pictures that the frame draws itself (scene::Worker::describe).
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&, std::span<const ir::Hash> drawn = {});
   // The memory of its descriptions, to count once it is gone too.
   std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
@@ -112,6 +113,7 @@ class Describer {
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  std::span<const ir::Hash> drawn_;  // while it describes
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };
@@ -135,7 +137,7 @@ class SceneWorkers final {
   const std::string name;
   // brought_by(scene), once.
   const Brought brought;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
 
  private:
   const Ahead ahead_;
@@ -153,6 +155,7 @@ struct OverlayStores {
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
   std::shared_ptr<cuts::Faced> cuts;
+  std::uint64_t layer_bytes = 0;  // that a frame's overlay may read of kept pictures; 0: coverage2d::most_layer_bytes, less what the world's layers take
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -192,11 +195,12 @@ class FrameMaker final {
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
              std::shared_ptr<const graph::ResolvedPreset> flat = {}, Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
 
-  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
+  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics; `drawn`: with
+  // these of its kept pictures drawn in the frame, for one that would read too much of them (scene::Worker::describe).
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
   // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   std::shared_ptr<loop::Described> make(
-      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
+      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
       regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
   // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
   std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames) const;
@@ -214,6 +218,7 @@ class FrameMaker final {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   const Kept whose_;
+  const std::uint64_t layer_bytes_;
   const std::shared_ptr<InSteps> in_steps_;  // null: nobody asks
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
