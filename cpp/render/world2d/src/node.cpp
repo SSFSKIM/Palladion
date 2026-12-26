@@ -75,11 +75,11 @@ Sizes sizes(const SizeContext& c) {
     const auto& in = c.nodes.front()->inputs;
     if (w.hash != c.nodes.front()->params[0].hash) s.error = "world2d: the frame's data is another world's";
     else if (w.size != std::array<U, 2>{c.width, c.height}) s.error = "world2d: the layers were not laid out at the node's size";
-    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0) || (in.size() > kPlanes ? in[kPlanes].size() : 0) != w.planes.pictures.size())
+    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0) || (in.size() > kPlanes ? in[kPlanes].size() : 0) != w.planes.products())
       s.error = "world2d: the node reads other pictures than its layers'";
     if (!s.error.empty()) return s;
     const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), planes = w.planes.pictures.size(), looks = tiles * (words_each(w.layers) + planes);
-    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + planes));
+    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + w.planes.products()));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks), products, products};
     const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
     s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * (w.layers + planes), w.layers + planes}, {kLaid, tiles * each, 4 * each}};

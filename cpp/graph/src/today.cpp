@@ -354,13 +354,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers), paints(world->drawn_paints)})));
     for (const auto& c : world->copies)
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
-    std::vector<Input> planes;
+    std::vector<Input> planes, before;  // those that the lens blurs, as they are before it
     for (const auto& p : world->planes) {
       const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
       planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
+      if (p.blurred) before.push_back(Input::of(sharp));
     }
     std::vector<std::vector<Input>> reads{kept(world->layers), std::move(copies), std::move(fresh)};
     const char* const kind = planes.empty() ? kWorld2d : kWorld2dPlanes;
+    planes.insert(planes.end(), before.begin(), before.end());
     if (!planes.empty()) reads.push_back(std::move(planes));
     comp = b.add(kind, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)}, std::move(reads));
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});

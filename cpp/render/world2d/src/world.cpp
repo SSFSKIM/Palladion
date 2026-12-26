@@ -496,6 +496,9 @@ void Maker::places(const scene::FrameDescription& frame, std::span<const std::ui
     for (std::size_t i = 0; i < 3; ++i) w[PLANE_FAR + i] = bits(p.far[i]), w[PLANE_DISC + i] = bits(p.disc[i]);
     w[PLANE_WIDEST] = bits(p.widest);
     w[PLANE_NAME] = name, w[PLANE_PRODUCT] = before + std::uint32_t(n), w[PLANE_PASSING] = bits(passing);
+    w[PLANE_SHARP] = p.blurred ? before + std::uint32_t(out.planes.pictures.size() + std::ranges::count_if(std::span(out.planes.pictures).first(n), &PlanePicture::blurred)) : before + std::uint32_t(n);
+    w[PLANE_SHARP + 1] = p.levels;
+    for (std::size_t i = 0; i < 2; ++i) w[PLANE_SHARP_CORNER + i] = std::uint32_t(16 * p.first[i]), w[PLANE_SHARP_CORNER + 2 + i] = p.tiles[i];
     if (p.coloured) w[PLANE_FLAGS] |= PLANE_IS_COLOURED;
     if (p.smeared) w[PLANE_FLAGS] |= PLANE_IS_SMEARED, out.smeared = true;
     for (std::size_t i = 0; i < 9; ++i) w[PLANE_BACK + i / 3 * 4 + i % 3] = bits(p.ways[0][i]), w[PLANE_ON + i / 3 * 4 + i % 3] = bits(p.ways[1][i]);

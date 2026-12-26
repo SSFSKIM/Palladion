@@ -215,13 +215,12 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
     Planes planes;
     if (PLANES) planes = Planes(planeWords(tile), found, pixel);
     const uint stop = PLANES ? planes.hides() : 0u;
-    // The planes that are left behind the last layer. A compiler writes all of what lays a plane into each place that asks for it, so
-    // where the shutter is open, which makes that long, they are a turn of their own of this loop; else after it, which is faster.
-    const bool turn = PLANES && SMEARS;
+    // The planes that are left behind the last layer are a turn of their own of this loop: a compiler writes all of what lays them
+    // into each place that asks for it.
+    const bool turn = PLANES;
     const uint also = turn ? 1u : 0u;
     for (uint n = g.layers + also; n-- > 0u;) {
         const bool last = turn && n <= stop;
-        if (PLANES && !turn && n < stop) break;
         const uint top = last ? 0u : n - also, flags = last ? 0u : flagsOf(top);
         uint k = top, is = 0u, mask = 0u;
         if (!last) {
@@ -273,13 +272,22 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
                 apart = fine && several && !(p.shared && (all(mean < 1.0f / 16384.0f) || (s.even && mean.w >= 1.0f - 1.0f / 1024.0f)));
                 if (!apart && !p.shared)
                     for (uint i = 0u; i < reads; ++i) mean += together<TURNS, BLURS, true>(top, mask, along(q, back, on, (float(i) + 0.5f) / float(reads))) * (1.0f / float(reads));
-                if (PLANES && apart && !p.shared) mean = together<TURNS, BLURS, false>(top, mask, q);  // what it covers, about, where a plane meets it
+                if (PLANES && apart && !p.shared) mean = together<TURNS, BLURS, false>(top, mask, q);  // what it covers, about, where it is kept with a plane
             }
         }
-        // The planes before this layer, which only one that shows here asks for: they meet one another whole else. The cover of
-        // one that adds or multiplies doesn't tell where it is.
-        if (PLANES && ((turn && last) || apart || any(mean > 0.0f))) s.veil = planes.upTo<TURNS, BLURS, true>(s, turn && last ? -1 : int(top), mask, (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) != 0u ? 0.0f : mean.w);
-        if (turn && last) break;
+        bool kept = false;  // it is laid with the planes that are open
+        if (PLANES) {
+            const bool here = apart || any(mean > 0.0f);
+            const uint beside = last || !here ? 0u : planes.beside(top);
+            if (planes.many > 0u && (last || beside == 1u || (here && beside == 0u && planes.many == kItems))) planes.resolve<TURNS, BLURS, SMEARS>(s);
+            else kept = here && planes.many > 0u && beside != 2u;
+            if (last) break;
+            if (kept) {
+                if (open) planes.add(top, mask, multiplies ? float3(0.0f) : mean.xyz, multiplies ? mean.w - mean.xyz : float3(mean.w));
+                if ((is & SEEN_HIDES) != 0u) n = stop + also;  // to the last turn
+                continue;
+            }
+        }
         if (open && !apart) s.lay(mean, multiplies);
         if (open && apart) {
             s.open();
@@ -302,13 +310,11 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             }
             s.close(multiplies, factors);
         }
-        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
     }
-    if (PLANES && !turn) planes.ready<TURNS, BLURS, SMEARS>(s, -1, corner, lane), planes.upTo<TURNS, BLURS, false>(s, -1, 0u, 0.0f);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 

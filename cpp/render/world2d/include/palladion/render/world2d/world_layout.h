@@ -41,7 +41,7 @@
 #define WORLD_TOGETHER 32
 
 // All that lies in one plane, a picture by itself (engine.planes2d): a record each, behind the layers' parts.
-#define PLANE_WORDS 40
+#define PLANE_WORDS 48
 #define PLANE_CORNER 0    // int, two: the frame's pixel that is its first cell, a multiple of sixteen
 #define PLANE_ACROSS 2    // whole: tiles, across and down
 #define PLANE_FAR 4       // 1 / z: what it gains by a pixel along x, along y, and at pixel (0, 0)
@@ -57,6 +57,8 @@
 // numbers are what 1 / z gains meanwhile, as PLANE_FAR has it.
 #define PLANE_BACK 16
 #define PLANE_ON 28
+#define PLANE_SHARP 40    // whole: which of the products holds it before the lens, and how often that is halved
+#define PLANE_SHARP_CORNER 44  // int, two: that one's first pixel; and whole, its tiles, across and down
 #define PLANE_IS_LEVEL 1    // as far off everywhere, and no layer goes through it while the shutter is open
 #define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
 #define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
