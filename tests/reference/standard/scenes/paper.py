@@ -33,8 +33,8 @@ class S(P.Scene):
                            for k, c in enumerate(["#7d9d7a", "#4f7a6b", "#2f5560"])])
         grain = P.FullScreenRectangle(fill_color=P.ImagePaint(paper, width=4), fill_opacity=1, stroke_width=0).set_blend("multiply")
         ball = P.Circle(1.1, fill_color=P.ImagePaint(weave, width=.6), fill_opacity=1, stroke_width=0).move_to((-4.6, 1.6, 0))
-        plank = P.RoundedRectangle(corner_radius=.2, width=3.4, height=1.1, fill_color=P.ImagePaint(wood, height=1.4, spread="reflect"),
-                                   fill_opacity=1, stroke_width=0, shadow=True).move_to((-.8, 2.2, 0)).rotate(.15)
+        plank = P.RoundedRectangle(corner_radius=.2, width=3.4, height=1.1, fill_opacity=1, stroke_width=0, shadow=True).move_to((-.8, 2.2, 0)).rotate(.15)
+        plank.set_fill(P.ImagePaint(wood, height=1.4, spread="reflect"))  # its grain lies level however it is turned: the exact pictures have it so
         ink = P.Circle(1.0, stroke_color=P.ImagePaint(mark, width=5, color="#22304a"), stroke_width=45).move_to((3.6, 1.6, 0))
         self.add(wall, hills, ball, plank, ink, grain)
         self.play(ball.animate.set_fill(P.ImagePaint(weave, width=.6, angle=P.PI / 2)), ink.animate.shift(P.DOWN), P.Rotate(plank, -.4), run_time=2)
