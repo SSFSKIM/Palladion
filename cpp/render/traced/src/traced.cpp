@@ -36,7 +36,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kLook, kPart };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Work };
-enum Component : U { Light, Shown, Squares, PlacesOf, StateOf };
+enum Part : U { Light, Shown, Squares, PlacesOf, StateOf };
 constexpr U kDispatches = 4, kGroupsAcross = 256, kBins = 256;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Paths, Measure = Paths + kDispatches, Round, Level, kPasses };
 
@@ -165,10 +165,10 @@ Fragment plan(std::span<const NodeShape> nodes) {
   const auto view = id_step::slots();
   f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"rows", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"more"}, {"work"}};
   const auto pass = [](const char* name) { return PassTemplate{name, gpu::PassKind::Compute}; };
-  const auto uses = [&](PassTemplate& p, std::initializer_list<Component> parts, gpu::Access how) {
+  const auto uses = [&](PassTemplate& p, std::initializer_list<Part> parts, gpu::Access how) {
     for (const U part : parts) p.uses.push_back({SlotRef::output(graph::Port::Main, part), how, cs});
   };
-  const auto before = [&](PassTemplate& p, std::initializer_list<Component> parts) {
+  const auto before = [&](PassTemplate& p, std::initializer_list<Part> parts) {
     if (!n.inputs[Before].empty())
       for (const U part : parts) p.uses.push_back({SlotRef::input(Before, 0, part), Read, cs});
   };
