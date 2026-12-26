@@ -47,6 +47,7 @@ int main(int argc, char** argv) try {
   gpu::DeviceOptions options;
   if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = adapter;  // the CPU's driver by its name
   options.validation = false, options.rays = true;
+  if (const char* name = std::getenv("ADAPTER")) options.adapter = name;  // llvmpipe: a processor's, for a picture where no GPU is free
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));
