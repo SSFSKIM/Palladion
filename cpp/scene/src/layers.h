@@ -120,6 +120,8 @@ class LayerRule {
 
   /// The shutter of the frames to come: said before the first.
   void under(const eval::Shutter& shutter);
+  /// Layers of which one has such a picture are none in the next frame (Worker::describe). Held until then.
+  void draw(std::span<const Hash> contents) { drawn_ = contents; }
   std::size_t bytes() const;
 
   /// Draws [first, first + count) of a step are node's.
@@ -231,6 +233,7 @@ class LayerRule {
   const LayerTimes* times_ = nullptr;
   double least_;
   eval::Shutter shutter_;
+  std::span<const Hash> drawn_;
   std::vector<Held> links_, sizes_, groups_;
   std::uint64_t instant_ = 0;
   std::vector<Above> above_;

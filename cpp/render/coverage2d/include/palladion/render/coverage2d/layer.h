@@ -102,11 +102,15 @@ class LayerData {
   static std::shared_ptr<const LayerData> make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                std::shared_ptr<LayerStore> store = nullptr, std::shared_ptr<bin::PathStore> paths = nullptr,
                                                std::shared_ptr<SoftStore> soft = nullptr,
-                                               std::span<const std::shared_ptr<const LayerData>> from = {}, const LayerResidents* lie = nullptr);
+                                               std::span<const std::shared_ptr<const LayerData>> from = {}, const LayerResidents* lie = nullptr,
+                                               bool whole = false);
   ~LayerData();
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* build(const LayerName&, const CpuResources&) const;  // null: the frame has no such content
   const LayerInput* find(const LayerName&) const;                        // null: not built
+  // Whether a content's parts have the room of the most that they can take from the start (`whole`, here or of one that this
+  // was made `from`). Else a part that turns out larger is made again, and with it all that its unit makes.
+  bool whole(const ir::Hash& content) const;
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // the frame's; null: none
   // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
   static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
@@ -116,6 +120,7 @@ class LayerData {
   struct Slot;
   LayerData();
   std::vector<std::shared_ptr<const scene::PictureContent>> contents_;
+  std::vector<ir::Hash> whole_;
   std::shared_ptr<LayerStore> store_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
@@ -126,14 +131,16 @@ class LayerData {
   mutable std::vector<std::shared_ptr<Slot>> slots_;
 };
 
-// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes by their parts' first sizes:
-// where all of them would take more, the largest are drawn in the frame. So what is kept still follows from the package,
-// the frame and its size. A part that turns out larger (LayerFacts::most_words) may take a frame past it while the frame
-// is made again. Null where it reads none.
+// What a frame reads, and what makes it. The layers that it reads take at most `most` bytes, whatever their tiles hold
+// (LayerFacts::most_words): where all of them could take more, the lowest are drawn in the frame. So what is kept still
+// follows from the package, the frame and its size. Null where it reads none.
+// `drawn`: the contents of those drawn. A draw of such a picture alone has no draws but its content's, which the CPU then
+// makes pixels of in every frame: so a frame is described anew without them (scene::Worker::describe), and read again.
 struct FrameReads {
   std::shared_ptr<const FrameLayers> layers;
   std::shared_ptr<const LayerData> data;
   std::shared_ptr<const FrameParts> parts;  // the nodes that make them, where they are made for this frame alone
+  std::vector<ir::Hash> drawn = {};
 };
 // Of what frames share, as much as `limit` holds twice: where a camera's move gives every layer another size at once, the next
 // frame's pictures have room beside this one's, and neither pushes out what the other reads.

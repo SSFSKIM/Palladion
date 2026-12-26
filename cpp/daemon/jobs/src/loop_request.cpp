@@ -161,20 +161,34 @@ LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const
   return {.two_views = film, .only_3d = film};
 }
 
+// Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
+// for, not the job. At 1080p a video that keeps some is faster, up to 2.5 times, and one that keeps none within 2%. At 4K the frames that make the pictures take 6 to 8 GB and it
+// is slower; and a preview is the exact drawing, in half the time that a picture with its layers takes
+// (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
+bool keeps_layers(const gpu::Device& device, const W::RenderSettings* s) {
+  constexpr std::uint64_t kMostPixels = 1920 * 1088;
+  return device.deviceClass() == gpu::DeviceClass::VulkanCore && overlay_of(s) == render::coverage2d::kGroup &&
+         preset_name(s) == "master-1080p" && std::uint64_t(s->width()) * s->height() <= kMostPixels;
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
 // `world`: with the nodes that draw layers in the world.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool world = false) {
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool two_views, bool world = false) {
   // Whose implementations the other shares, and so its pipelines.
-  const Drawing* const base = world ? &drawing_of(g, overlay, two_views) : two_views ? &drawing_of(g, overlay, false) : nullptr;
+  const Drawing* const base = world ? &drawing_of(g, overlay, layers, two_views) : two_views ? &drawing_of(g, overlay, layers, false)
+                              : layers ? &drawing_of(g, overlay, false, false) : nullptr;
   // One world's nodes for both forms of blur, or each would have pipelines of its own.
-  const Drawing* const steps = world && two_views ? &drawing_of(g, overlay, false, true) : nullptr;
+  const Drawing* const steps = world && two_views ? &drawing_of(g, overlay, layers, false, true) : nullptr;
   const std::lock_guard l(g.m);
-  const Drawing::Name name{overlay, two_views, world};
+  const Drawing::Name name{overlay, layers, two_views, world};
   if (const auto it = g.drawings.find(name); it != g.drawings.end()) return it->second;
   if (base) {
     Drawing d;
     d.two_views = two_views;
-    d.registry = steps ? source::add_two_views(*steps->registry) : world ? source::add_world(*base->registry) : source::add_two_views(*base->registry);
+    d.registry = steps       ? source::add_two_views(*steps->registry)
+                 : world     ? source::add_world(*base->registry)
+                 : two_views ? source::add_two_views(*base->registry)
+                             : source::add_layers(*base->registry);
     d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
     return g.drawings.emplace(name, std::move(d)).first->second;
   }
@@ -397,7 +411,8 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
+      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -457,11 +472,11 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
 
 std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(bool world) const {
   if (!how.only_3d || draws_3d_) {
-    Drawing& all = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
+    Drawing& all = world ? drawing_of(g, overlay_of(settings), layers, how.two_views, true) : drawing;
     return pipelines_for(g, all, world ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
-  Drawing& steps = drawing_of(g, overlay_of(settings), false, world);
+  Drawing& steps = drawing_of(g, overlay_of(settings), layers, false, world);
   return pipelines_for(g, steps, *preset_on(*steps.plain, true));
 }
 
@@ -507,7 +522,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const bool world = brought.world && blur.kept != source::Kept::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
-  const Drawing& by = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
+  const Drawing& by = world ? drawing_of(g, overlay_of(settings), layers, how.two_views, true) : drawing;
   out.registry = by.plain, out.preset = world ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
@@ -530,7 +545,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.registry = with(out.registry);
     out.preset = preset_on(*out.registry);
     // As in pipelines(): for frames that are all flat, by a preset that names no two views.
-    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), false, world).plain), true) : out.preset;
+    const auto drawn = how.only_3d && !draws_3d_ ? preset_on(*with(drawing_of(g, overlay_of(settings), layers, false, world).plain), true) : out.preset;
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *drawn, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {

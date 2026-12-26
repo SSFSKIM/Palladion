@@ -153,6 +153,17 @@ std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySn
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);  // cards have it
+  coverage2d::register_parts2d(r), prefer(coverage2d::kPartsKind);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   std::string why;

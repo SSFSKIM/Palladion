@@ -166,7 +166,9 @@ Read from the profiles of the same run, at parts of 126:
 So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
 - **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch: 0.27 GB in place of 3.4 for the first four frames at 1080p (lavapipe, which counts as the L4 does), in one unit in place of 42.
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
-- **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame. That is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
+- **A frame reads at most 1.5 GB of layers** (`read_layers`), counted by what their parts can take at the most. That leaves half of a 24 GB card's store to the frames beside it: under 2 GB, or counted by first sizes as until 2026-12-26, a zoom into twenty layers pushed out of the store what the next frame read, and took twice as long as without layers. Where the layers would take more, each that does so alone and then the lowest are drawn in the frame, so that they are one run below the others and nearly the same ones from frame to frame. It is a function of the package, the frame and its size.
+- **A layer over the limit is drawn from its own draws:** the frame is described again without it (`scene::Worker::describe`, `drawn`). A layer that the scene split because it lies deep goes as a whole. Until 2026-12-26 its kept picture stayed in the frame, and the processor made pixels of it every time: `painted` at 4K under a limit of 384 MB took 280 s for 3.7.
+- **Its parts have the most room they can take from the start** (`LayerData::whole`). They began with what smooth tiles need, and one part that needed more had all the parts of its unit made again, each with the room of the largest: 48 to 64 times in that zoom. Layers in the world and cards still begin so, until `c4/world-store`.
 
 **After that** (7fc1214cd, the L4 under its lock, 600 frames of `orbits`, two runs each):
 
@@ -208,7 +210,7 @@ The preset decides, and nothing of the job.
 
 | preset | layers | why |
 |---|---|---|
-| `master-1080p` | on, once the two reasons below are gone | a video is as fast or faster, and takes up to 3.5 GiB more; a still of it goes through `engine.parts2d` and has the film's bytes |
+| `master-1080p` | on | a video is up to 2.5 times as fast. One that keeps nothing is as fast as before, or 1 to 2% slower after one that did. The daemon holds 2 to 6 GiB more until it rests; a still of it goes through `engine.parts2d` and has the film's bytes |
 | `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
@@ -261,6 +263,25 @@ The graphics clock fell below its hold in part of the runs, which took turns. Th
 - **What made it so:** every frame had asked again of each moving node whether it still moved, looked at each draw twice, and copied its description before it found that none of it is kept, up to 0.4 ms of a processor a frame. `orbits` was measured before that change, the others after it. Now a node that moves is known to until its change ends (`Held::moves_to`), a still node's draws are asked once for each worker, and a frame says that it keeps nothing (`FrameDescription::keeps_none`).
 - **Memory** that the daemon still holds when a film is done: 8.4 GiB for 6.2 after `painted` and those that keep nothing, 12.7 to 13.3 for 6.4 to 6.9 after `orbits`. The store's share of it is an eighth of the device, 3 GiB.
 - The clocks fell below their hold in part of the runs. Of `orbits` and `raindrop` the encoder writes another file in each run, with the layers off too, so files don't show whether two pictures are the same there.
+
+### Many layers, and 4K (2026-12-26)
+
+The daemon again, after the limit counts what parts can take and parts have that room from the start (above, "Memory"); at 4K with a trial that has `c12/image-pieces`. Two daemons with the layers off and on, started twice each in turns, every film made twice in the same daemon after the others. Mean seconds of the four. Three films are new: `pan24` pans over 24 painted layers of ten forms, and `push8` and `push20` push the camera into 8 and 20 such layers, each growing at its own rate.
+
+| film | 1080p, off | on | 4K, off | on |
+|---|---|---|---|---|
+| `pan24` | 5.78 | 2.62 | 16.6 | 8.3 |
+| `push20` | 4.03 | 3.99 | 11.0 | 8.5 |
+| `push8` | 1.17 | 0.99 | 3.45 | 2.59 |
+| `painted` | 1.56 | 1.16 | 3.67 | 2.74 |
+| `orbits` | 4.88 | 4.64 | 12.7 | 11.5 |
+| `raindrop`, `pan`, `illustration`: keep nothing | 2.50, 1.42, 0.307 | 2.58, 1.43, 0.315 | | |
+| `hub_gear` last: lit 3D, keeps nothing | | | 71.4 | 71.9 |
+
+- **Alone in a daemon** at 1080p `painted` takes 0.94 s the first time and 0.58 to 0.78 after that, for 1.49 to 1.59; `orbits` 3.5 to 4.4 for 4.6 to 4.9. In the table their parts share the store with the other films'.
+- **What it cured:** as measured before the two changes, `push20` took 5.7 to 7.9 s at 1080p for 3.9, and 24 to 26 s at 4K for 10.4. A limit of 2 GB counted the new way still took 6.9 s at 1080p.
+- **The daemon holds** at most 15.8 to 16.6 GiB for 12.8 to 14.1 without layers, and gives it up to a film that asks: `hub_gear` at 4K gave the same file each time, right after the others.
+- The graphics clock was not held.
 
 ## What is worth keeping (2026-12-25)
 
@@ -324,7 +345,6 @@ Not there yet: which entity each cell shows (a second product, wanted by picks),
 | Scratch and time of the frames that make layers in a 4K video | the loop's row on work ahead of a frame. Off by default until then |
 | What one picture alone pays | measured above: too much, so it decides whether layers are switched on |
 | Many layers made in one run of the passes | the picture alone: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
-| The 1.5 GB counts the parts at the size first asked for | a part that takes more is made again, and with it all that the frame's unit makes, each with the room of the largest: a spike of memory and a frame drawn twice. Counting by what the pack passes report, or room by part, cures it |
 | A straight edge that lies level or upright breathed by 0.07 to 0.09 of a pixel's cover as a slow pan carried it across the cells (`C4`, `pld-world2d edge 270 TILT DIR`) | by the CPU's test it is now within 2.5 of 255 wherever it lies, corners included (`Layers.AnEdgeAlongTheCellsIsExactWhereverItLies`); one that leans still moves by what its cells hold |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 

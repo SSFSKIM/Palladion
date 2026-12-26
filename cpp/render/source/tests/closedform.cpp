@@ -109,7 +109,7 @@ class OneFrame final : public loop::JobSource {
   std::shared_ptr<const loop::Described> describe(U, U) override {
     static const source::Brought nothing{std::make_shared<const exprnodes::Package>(), nullptr};
     auto made = maker_.make(
-        name_, [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot_, d); },
+        name_, [&](ir::Diagnostics& d, std::span<const ir::Hash>) { return scene::describe_snapshot(snapshot_, d); },
         [&](const ir::Hash& id) {
           const auto it = resources_.find(id);
           return it == resources_.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(it->second);

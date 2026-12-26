@@ -643,6 +643,8 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     }
     const std::shared_ptr<const LayerPictures>& pictures = r.pictures;
     if (pictures->contents.size() > 1 && !worth(pictures->contents.size())) continue;
+    // By what the frame's draw shows, which of one colour is its alpha's (make_soft_picture).
+    if (!drawn_.empty() && std::ranges::any_of(pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); })) continue;
     if (!made) made = std::make_shared<std::vector<Draw2>>();
     instead.push_back({r.first, r.end, made->size(), pictures->paints.size()});
     for (const SoftPaint& paint : pictures->paints) {
