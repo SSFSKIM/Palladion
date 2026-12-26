@@ -393,7 +393,7 @@ TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {
   const Ask ask{.width = 256, .height = 144, .cards = Ask::Cards::Pictures};
   auto frame = std::make_shared<scene::FrameDescription>(*panels_for(*describe(meshes, {.translucent = true, .hills = true, .matte = true}, ask.width, ask.height)));
   auto scene = std::make_shared<scene::Scene3>(*frame->scene3);
-  scene->cards = describe(meshes, Shot{.which = Shot::Drawn, .cards = 1})->scene3->cards;
+  scene->cards = describe(meshes, Shot{.which = Shot::Drawn, .cards = 0, .pile = 1})->scene3->cards;
   frame->scene3 = scene;
   std::vector<std::uint8_t> paths, pictures;
   ASSERT_NO_FATAL_FAILURE(draw(frame, {.width = ask.width, .height = ask.height}, paths));
