@@ -201,7 +201,7 @@ class Ground(Surface):
         if not isinstance(thing, Mobject) or not 1 <= len(at) <= 2:
             raise TypeError("ground.stands(girl, at=shoe): an object, and where it stands, a place or two")
         for node in _nodes(thing):
-            node.__dict__["light_stands"] = self, at
+            node.__dict__["light_stands"] = self, at, tuple(tuple(map(_begins, _place(p, False))) for p in at)
         return thing
 
 
@@ -294,13 +294,15 @@ class Sheet:
         self.drawn, self.round = drawn, limbs
         self.root, self.eye, self.thing = root, ground.eye, thing
         if live is not None:
-            ground, at = live
-            places = [ground.drawn(*_place(p, True)) for p in at]
+            ground, at, began = live
+            places, base = [ground.drawn(*_place(p, True)) for p in at], ground
         else:
-            rests = thing.feet()
-            low = [_begins(sum(p[k] for p in rests) / len(rests)) for k in (0, 1)]
+            rests, began = thing.feet(), [at for at, *_ in thing.rest]
+            low = tuple(np.mean(began, 0))
             base = next((form for form, holds in reversed(surfaces) if form.ground is on.ground and form.level and holds(low)), on if on.level else on.ground)
             places = [base.drawn(*p) for p in rests]
+        #: How far before the picture it is as the film begins.
+        self.began = float(np.mean([base.drawn(*p)[2] for p in began]))
         self.ground, self.middle = ground, tuple(fold(sum(p[k] for p in places) / len(places)) for k in range(3))
         lean = 0.0  # how much deeper it goes for each unit to the right: as its feet do, less where these come together
         if len(places) == 2:
@@ -331,7 +333,7 @@ class Sheet:
             return None
         if self._stood is None:
             self.root.add(made := FormNode([FormPiece("plane", (0, 1))], [(0.0, 0.0, 1.0, -z), (self.eye.x, self.eye.y, self.eye.k, 0.0)]))
-            self._stood = made
+            made.began, self._stood = self.began, made
         return self._stood
 
     def picture(self, lamp, shadow) -> FormCaster:

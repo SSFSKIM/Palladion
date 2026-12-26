@@ -1432,7 +1432,7 @@ def _in_space(core_root, lamp, screen, lie: list, highs: dict) -> FormCaster:
         z = float(_begun(form.height)) if isinstance(form, Flat) else highs.get(id(node.lit.figure), 0.0)
         if (on := node.fill_paint.node.stands) is not None:
             eye = next(n.lit.form for n in lie if isinstance(n.lit.form, Surface)).ground.eye
-            z += -_begun(on.components[3])
+            z += on.began
             p = np.array([eye.at(*map(float, q), z)[:2] for q in p])
         lit.append((None, None, np.column_stack([p, np.full(len(p), z)])))
     points = _outline_places(screen)
