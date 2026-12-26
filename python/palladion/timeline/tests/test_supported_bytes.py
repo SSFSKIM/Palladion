@@ -60,6 +60,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # whose strokes are as heavy as its letters, and no longer from the equations' face.
 # live_tangent's, orbit's and tangent_zoom's were retaken when the registers of a number that counts came to be worked out
 # at a frame's opening (tex/following.py), in one group of their own; without that each gives the digest this replaced.
+# tangent_zoom's again when the camera's frame came to move evenly.
 DIGESTS = {
     "linux": {
         "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",

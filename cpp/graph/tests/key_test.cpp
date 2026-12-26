@@ -323,7 +323,7 @@ Graph golden_graph() {
 }
 
 // Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
-// engine.overlay2d gained its lists of kept layers, of runs and of views: the hashes of the kind, and of what reads one, moved.
+// engine.overlay2d gained its lists of kept layers, of runs, of paints and of views, and the middle of what it shows: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -334,12 +334,12 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
-                         {"engine.composite", "ce5ce3cbf320cf6332aba3e084dfe6a9eb61f2cf3c83502bf503ca12fffa2996"},
-                         {"engine.out.rgba8", "82234621ef6ed96450cddf92df1ae64e4becbff24a9270b2573156638ebaa012"},
-                         {"engine.overlay2d", "58a2cc6491bf12201b20ad39b3299488ba617e79b33bcf0a47e6d05a3f11f33b"},
+                         {"engine.composite", "5e7d403063c2f3493225ee15b068d7aa628d07cd1b7a91f4bc3947a1bcf737a3"},
+                         {"engine.out.rgba8", "d5e8424c1ebdf3551013613f320ab864ca9399d06d9067f05bbc283e1317e01f"},
+                         {"engine.overlay2d", "d477714a948c4830b5d43116ca19c94989916e6a046b3871325ddf9b351c118f"},
                          {"engine.view3d", "75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100"},
                      }));
-  EXPECT_EQ(frame_key(g).hex(), "623793f8067509c060c70295e9cc9f553c75cbf1d8c1ff4c89a80d422c6725fd");
+  EXPECT_EQ(frame_key(g).hex(), "a040a4e5e21fa9ac6b020dbb9ab65be1b01a20610784a97d9a0ee4fc0227bdc8");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
   // vec(parameter) (the step's hash, frame_size and middle as two f32 each), and vec(port): the lists of kept layers, of runs, of paints and of views,
@@ -362,7 +362,8 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
   }
-  u64(3);
+  u64(4);
+  u64(0);
   u64(0);
   u64(0);
   u64(0);
@@ -502,7 +503,7 @@ TEST(TodaysGraph, AGraftedPictureKeepsWhatItReadsOfOtherFrames) {
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 58a2cc6491bf12201b20ad39b3299488ba617e79b33bcf0a47e6d05a3f11f33b",
+                "engine.overlay2d d477714a948c4830b5d43116ca19c94989916e6a046b3871325ddf9b351c118f",
                 "engine.view3d 75726481452ae34f6dab2ab0da3cefd02981aef0b3f2913b0e7265c0c5b4c100",
                 "engine.view3d 7297ae496aa846e528a64399c2a9e7033b8151163caf6e3732ba92137aa1e381",
                 "engine.view3d a30aa4ebf65d17155fbebbcd2af423935d466649802b85ffdea1cb48e7ec4e52",
@@ -511,10 +512,10 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 4022fb9ef75af1117dec5b74807b56115c5e643a30f034a548282385e51da81a",
                 "engine.view3d 46df63b4001034fce916688b650b2677dbb787e4aada3a892c7ec7dda2124817",
                 "engine.view3d 92895ae264878e4f1e1fd4bd4d54600acfe51a9dd2dab0212169c8d7e0dc75de",
-                "engine.composite 0623873b588d806f1a11afc3e43c08e3591f2563299aeac8ca145bb97f221eb8",
-                "engine.out.rgba8 a0a48d6afad0f6278175ca6e6e631f524b86752f56cf64c5f34daebcfe8b5567",
-                "frame d4233a89022d1ff8707501fe8579b489e1c3a374774dce6429ec082685a39fa7",
-                "product f4f1086779a529d612cd9f713b163451f86e4ec4a415845f4f6f399fc371078a",
+                "engine.composite 592074474e6e1c41cd184e2610ecfefa12e46f9a3d21de2c03bec96b49c95536",
+                "engine.out.rgba8 4b2b8232de48593b19cd5ba444dbbdd448970deb507bda1d1ab058f6522514eb",
+                "frame 68799e664c39dbe46006847a12c510e6069890c83d4a4bef5e9b99f90700b301",
+                "product d686913ef02d32c3d1834309c17c23dfc01f80a0ceed60bfa5e147a39eb6c1a3",
                 "product ef17039bfd0397c0f427c4d967daded929d0dd1a9130e5be3e020d82718a572a",
                 "product b354bac5eef87db86332686788a0c1b459887a193a56f4ddd45f182fcf6c40a9",
                 "product 84ef7e9d3f7b2316ab6c8c75762922c4b8fefdbc305dc253b1919446353ed2e1",
@@ -523,12 +524,12 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product 89ff495ca014d958b5e74424aaf4ba76f8fd5f3119510c4c5f777ec65172f655",
                 "product e6eb7248423172a622fed1a3922cd13275c9e15422de23db0154c3ae023183b0",
                 "product 383247645e1f68e755dcf66419dc62e77e3d2e6d3e4fb66465532f54b279521f",
-                "product 1a6b800e67fd6af06cbda4a00728f02f58a136f91214d7e5ea9672226d8213a1",
-                "product 19d9b0a93498a6b9e9d381efba7d2d3d637d1ace20e5cf9aba5f3329d0af4d26",
+                "product 270dbf9e5032f1c50658a4e39cf2b74798592c0d727786bcd1ecbeb72bab7af1",
+                "product e1b1e9a4dd7ec077f43aa52d157b5ea244746adbe072cced37f27ee413bd2542",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
-                "engine.overlay2d 6abc2deca712d3e63e145ad333df92a3405d4467f43cd03e79d32c52a9d0619b",
+                "engine.overlay2d 867424f7ec17d4d02741a352827a767a89af18f38a2b27cb0171ab4029ba0da5",
                 "engine.view3d e98d6c0d89577de8db668d5d9db05c68f94905b5e82c1e6751c2e1264183ee4d",
                 "engine.view3d 6d26ad4af767f71df5573c0a704a0392b233a1b98e81d3ac7eed214a2f776659",
                 "engine.view3d 2973b6940a9e6c69371e5dc32adc255949954a12849c9f1c961cca7a12958a38",
@@ -537,7 +538,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d deb59d82e40ec0404f77bce4f2408ae37cfb9750327691d4c4aae3b36ee61d42",
                 "engine.view3d 0ebd3457d987be4c4db21df46336d41f5a512ef80b3c3c14cd2ab9a8ee76d1f2",
                 "engine.view3d 6c185f6f213f5127b319db1bf07d5735d3d49e42a8bfef4b071867dd61f58a6a",
-                "engine.composite 63256ca4857e4d3bfeadfe3b6228bed1c2b8e3477aecc40dc96ef8dda27d31f0",
+                "engine.composite 0da00ea055a793016dbbfd76a7f1173207b8ee18f8a96f1dea6539e6f9a1fd2b",
             }));
 }
 
