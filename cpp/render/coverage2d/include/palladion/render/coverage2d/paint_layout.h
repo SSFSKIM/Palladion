@@ -244,7 +244,7 @@
 #define FORM_FLATS 56     // the flat things that shade it, a whole four of words: first those that take every lamp,
 #define FORM_FLAT_COUNT 57  // so many, then those that take one alone (LIGHT_OWN)
 #define FORM_PLANE 58     // whole: FORM_PIECES for a Plane, zero otherwise; PIECE_FROM its plane, PIECE_BY its eye
-#define FORM_WIDE 59      // word offset of the irradiance field, or 0
+#define FORM_WIDE 59      // 1 + word offset in places of the irradiance field, or 0
 #define PLANE_HORIZON 0.000001f
 // Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
 // they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and

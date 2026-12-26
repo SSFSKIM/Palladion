@@ -40,7 +40,7 @@ void read_shaded(graph::PassTemplate&, const graph::NodeShape&);
 std::string shaded_error(const regions::FrameContext&, std::span<const graph::Node* const>);  // empty: the graph and the frame's data agree on them
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
-inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
+inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0] + t.probe_words*4, 16); }
 void record_places(graph::RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, const loop::ResidentSet* residents);  // `residents`: what of them lies in resident memory; or null
 // The same of several tables, each from its byte `at` of the stream to its byte `to` of the places.
 struct PlacesOf {

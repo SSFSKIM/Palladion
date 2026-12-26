@@ -9,6 +9,7 @@
 #include <utility>
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/pictures.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/rest.h"
 
 namespace palladion::render::coverage2d {
@@ -45,7 +46,8 @@ struct Sheet {
   std::array<V,3> map;
   V origin;
   maps::Box box;
-  double dx, dy, much, clear;
+  double dx, dy, much, clear, thickness;
+  uint32_t index = 0;
   int w, h;
   std::vector<Cell> cells;
   double side(V p) const { return dot(n,p)+r; }
@@ -97,6 +99,8 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
   const double scale = 32/std::max(width,height);
   s.w = std::max(1,int(std::ceil(width*scale))), s.h = std::max(1,int(std::ceil(height*scale)));
   s.box = *box, s.dx = width/s.w, s.dy = height/s.h;
+  // A physical transition width, independent of how finely this picture is sampled.
+  s.thickness = std::max({a[17], .06*std::max(width,height), 1.e-6});
   const double x0 = s.box[0], top = s.box[3];
   const double peak = std::max(1., source.gives.empty() ? 1. : *std::ranges::max_element(source.gives));
   const auto picture = [&](Return mode) {
@@ -108,18 +112,25 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
         auto& d = draws[j];
         if (d.form) {
           auto f = *d.form;
+          if (mode == Return::Material) {
+            // Its own colours do not depend on the lamps. Keep this picture when the sun moves.
+            f.lights.clear(), f.casters.clear();
+            f.shade = {1,1,1}, f.shade_sheen = 0;
+          }
           f.returning = mode;
-          f.gives = mode == Return::Material ? std::min(1.,source.gives[j]) : source.gives[j]/peak;
+          f.gives = mode == Return::Material ? f.wide_gain*std::min(1.,source.gives[j]) : source.gives[j]/peak;
           d.form = scene::make_form_use(std::move(f));
         } else if (mode == Return::Emission) d.brightness = 0;
       }
       content = scene::make_picture_content(std::move(draws),content->groups,{},true);
     }
-    return draw_cells({content,{1/s.dx,0,0,-1/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}},resources,store);
+    CellsJob job{content,{1/s.dx,0,0,-1/s.dy,-x0/s.dx,top/s.dy},uint32_t(s.w),uint32_t(s.h),{true,true}};
+    job.keep_linear=true;
+    return store.get(job,resources);
   };
   const bool surface = s.kind == Kind::Surface;
   const auto direct = picture(surface ? Return::Emission : Return::None);
-  const auto material = surface ? picture(Return::Material) : Cells{};
+  const auto material = surface ? picture(Return::Material) : nullptr;
   s.cells.reserve(std::size_t(s.w*s.h));
   for (int j=0; j<s.h; ++j) for (int i=0; i<s.w; ++i) {
     const double x=x0+i*s.dx, y=top-j*s.dy;
@@ -130,14 +141,53 @@ std::optional<Sheet> raster(const scene::WideSheet& source, double factor, const
     c.width = std::sqrt(c.area);
     if (s.project(c.at).z > 0 && c.area > 0 && std::isfinite(c.area)) {
       const auto u=uint32_t(i), v=uint32_t(j);
-      c.alpha = double(direct.at(u,v,3))/65535;
-      c.given = rgb(direct,u,v)*(surface ? factor*peak : source.strength);
-      if (surface) c.material = rgb(material,u,v);
+      c.alpha = double(direct->at(u,v,3))/65535;
+      c.given = rgb(*direct,u,v)*(surface ? factor*peak : source.strength);
+      if (surface) c.material = rgb(*material,u,v);
       c.sent = c.given;
     }
     s.cells.push_back(c);
   }
   return s;
+}
+
+// The three exchanges work on broad patches. Keep the fine direct light for
+// the final gather; only the newly arrived light is interpolated back.
+Sheet coarse(const Sheet& s) {
+  Sheet out=s;
+  const int sx=(s.w+7)/8, sy=(s.h+7)/8;
+  out.w=(s.w+sx-1)/sx, out.h=(s.h+sy-1)/sy;
+  out.dx=s.dx*sx, out.dy=s.dy*sy;
+  out.cells.clear();
+  for(int j=0;j<s.h;j+=sy) for(int i=0;i<s.w;i+=sx) {
+    Cell c{};
+    const int nx=std::min(sx,s.w-i), ny=std::min(sy,s.h-j);
+    const auto get=[&](int x,int y)->const Cell& {return s.cells[std::size_t(y*s.w+x)];};
+    c.corner={get(i,j).corner[0],get(i+nx-1,j).corner[1],get(i+nx-1,j+ny-1).corner[2],get(i,j+ny-1).corner[3]};
+    c.at=s.point(s.box[0]+(i+nx*.5)*s.dx,s.box[3]-(j+ny*.5)*s.dy);
+    for(int y=j;y<j+ny;++y) for(int x=i;x<i+nx;++x) {
+      const auto& q=get(x,y);
+      c.given+=q.given*q.area, c.material+=q.material*q.area, c.alpha+=q.alpha*q.area;
+      c.area+=q.area;
+    }
+    const double inv=c.area>0?1/c.area:0;
+    c.given=c.given*inv, c.material=c.material*inv, c.alpha*=inv;
+    c.sent=c.given;
+    out.cells.push_back(c);
+  }
+  return out;
+}
+
+void prolong(Sheet& fine, const Sheet& broad, const std::vector<V>& arrived) {
+  const auto at=[&](int i,int j) { return arrived[std::size_t(std::clamp(j,0,broad.h-1)*broad.w+std::clamp(i,0,broad.w-1))]; };
+  for (int j=0;j<fine.h;++j) for(int i=0;i<fine.w;++i) {
+    Cell& c=fine.cells[std::size_t(j*fine.w+i)];
+    const double u=(i+.5)*fine.dx/broad.dx-.5, v=(j+.5)*fine.dy/broad.dy-.5;
+    const int x=int(std::floor(u)),y=int(std::floor(v));
+    const double tx=u-x,ty=v-y;
+    const V lo=at(x,y)*(1-tx)+at(x+1,y)*tx, hi=at(x,y+1)*(1-tx)+at(x+1,y+1)*tx;
+    c.sent=c.given+c.material*(lo*(1-ty)+hi*ty);
+  }
 }
 
 // Vector area of a spherical quadrilateral divided by pi. For a nearby cell no
@@ -172,21 +222,61 @@ struct Incident {
   }
 };
 
+WideRow row(V v, double w=0) { return {float(v.x),float(v.y),float(v.z),float(w)}; }
+
 struct Transport {
+  std::shared_ptr<const std::vector<WideRow>> packed;
+  // A draw needs only the sends and the masks, neither materials nor the direct pictures.
+  void pack() {
+    auto made = std::make_shared<std::vector<WideRow>>(1+6*sheets.size());
+    auto& out = *made;
+    out[0].x = float(sheets.size());
+    for (std::size_t i=0;i<sheets.size();++i) {
+      const auto& s=sheets[i];
+      const auto at=1+6*i;
+      out[at]=row(s.n,s.r);
+      const double x=.5-s.box[0]/s.dx, y=.5+s.box[3]/s.dy;
+      out[at+1]=row(s.map[0]*(1/s.dx)+s.map[2]*x,s.origin.x/s.dx+s.origin.z*x);
+      out[at+2]=row(s.map[1]*(-1/s.dy)+s.map[2]*y,-s.origin.y/s.dy+s.origin.z*y);
+      out[at+3]=row(s.map[2],s.origin.z);
+      out[at+4]={float(s.w+2),float(s.h+2),float(out.size()),s.kind==Kind::Surface ? 0.f : float(1/s.thickness)};
+      const auto start = out.size();
+      out.resize(start+std::size_t((s.w+2)*(s.h+2)));
+      for (int y=0;y<s.h;++y) for(int x=0;x<s.w;++x) {
+        const auto& c=s.cells[std::size_t(y*s.w+x)];
+        const V a=white*c.alpha;
+        out[start+std::size_t((y+1)*(s.w+2)+x+1)]=row(s.kind==Kind::Stopper ? (a-c.given*s.clear)*s.much : a);
+      }
+      const auto first=out.size();
+      for (const auto& c:s.cells) {
+        if (c.alpha<=0) continue;
+        const V open=unseen+radiance(unit(c.at));
+        const V change=s.kind==Kind::Stopper ? open*(c.given*s.clear-white*c.alpha)*s.much : c.sent-open*c.alpha;
+        if (dot(change,change)==0) continue;
+        out.push_back(row(c.at,c.area));
+        out.push_back(row(change,s.kind==Kind::Surface ? 0 : 1/s.thickness));
+        for (V p:c.corner) out.push_back(row(p));
+      }
+      out[at+5]={float(first),float(out.size()),float(s.kind==Kind::Picture ? 2 : s.kind==Kind::Stopper ? 1 : 0),float(s.thickness*s.thickness)};
+    }
+    if (out.size() >= 1u<<24) throw std::length_error("coverage2d: too many lit sheets");
+    packed=std::move(made);
+  }
   std::vector<Sheet> sheets;
-  const scene::WideRoom& room;
+  std::vector<std::vector<std::array<double,6>>> skies;
+  double closed;
   V unseen{};
   std::vector<std::pair<V,V>> sky;
   V radiance(V dir) const {
     V sum{};
-    for (const auto& ways : room.skies) {
+    for (const auto& ways : skies) {
       V rgb{};
       double all = 0;
       for (const auto& a : ways) {
         const double d = std::max(1.e-6,1-dot(unit({a[0],a[1],a[2]}),dir)), weight = 1/(d*d);
         rgb += V{a[3],a[4],a[5]}*weight, all += weight;
       }
-      if (all>0) sum += rgb*((1-room.closed)/all);
+      if (all>0) sum += rgb*((1-closed)/all);
     }
     return sum;
   }
@@ -201,22 +291,28 @@ struct Transport {
     for (auto [d,l] : sky) result.add(l,local(d),n,plane);
     for (const auto& s : sheets) {
       const double side = s.side(p);
-      if (std::abs(side)<1.e-7) continue;
+      if (std::abs(side)<1.e-7 && s.kind!=Kind::Picture) continue;
       if (s.kind == Kind::Surface && side<0) continue;
       for (const auto& c : s.cells) {
         if (!(c.alpha>0)) continue;
         const V delta = c.at-p;
         if (plane && dot(delta,n)<=0) continue;
         const double r2 = dot(delta,delta);
-        V v = r2 < 25*c.area ? projected(c,p) : delta*(std::abs(side)*c.area/(pi*r2*r2));
-        if (s.kind!=Kind::Surface) v = v*smooth(std::abs(side)/std::max(c.width,1.e-9));
+        V v;
+        if (s.kind==Kind::Picture) {
+          const double r=std::sqrt(std::max(r2,s.thickness*s.thickness));
+          v=delta*(c.area/(pi*r*r*r));
+        } else {
+          v = r2 < 25*c.area ? projected(c,p) : delta*(std::abs(side)*c.area/(pi*r2*r2));
+          if (s.kind==Kind::Stopper) v = v*smooth(std::abs(side)/s.thickness);
+        }
         V through = white;
         for (const auto& o : sheets) {
           if (&o == &s) continue;
           const double a = o.side(p), b = o.side(c.at);
-          if (!(a*b < 0) || std::abs(a)<1.e-7) continue;
+          if (!(a*b < 0) || std::abs(a)<1.e-6 || std::abs(b)<1.e-6) continue;
           const auto q = p+delta*(a/(a-b));
-          const double fade = o.kind == Kind::Surface ? 1. : smooth(std::abs(a)/std::max(1.e-9,std::sqrt(o.dx*o.dy)));
+          const double fade = o.kind == Kind::Surface ? 1. : smooth(std::abs(a)/o.thickness);
           through = through*(white-o.stops(q)*fade);
         }
         const V open = sky.empty() ? unseen : unseen+radiance(unit(delta));
@@ -227,9 +323,9 @@ struct Transport {
     return result;
   }
 
-  explicit Transport(const scene::WideRoom& r, const CpuResources& resources, SoftStore& store) : room(r) {
-    for (const auto& sheet : room.sheets)
-      if (auto s = raster(sheet,room.factor,resources,store)) sheets.push_back(std::move(*s));
+  explicit Transport(const scene::WideRoom& room, const CpuResources& resources, SoftStore& store) : skies(room.skies), closed(room.closed) {
+    for (uint32_t i=0; i<room.sheets.size(); ++i)
+      if (auto s = raster(room.sheets[i],room.factor,resources,store)) s->index=i, sheets.push_back(std::move(*s));
     if (!room.skies.empty()) {
       constexpr int N=192;
       for (int i=0; i<N; ++i) {
@@ -239,46 +335,101 @@ struct Transport {
       }
     }
     // Jacobi steps: every surface sees the same previous send, never a partial update.
+    auto fine=std::move(sheets);
+    for (const auto& s:fine) sheets.push_back(coarse(s));
+    std::vector<std::vector<V>> next(sheets.size());
     for (int bounce=0; bounce<=3; ++bounce) {
+      if (bounce==3) sheets=std::move(fine);
       unseen = {};
       for (const auto& s : sheets) if (s.kind == Kind::Surface) for (const auto& c : s.cells) {
         const double d = length(c.at);
         if (d>1.e-7 && c.alpha>0) unseen += c.sent*(room.closed*std::abs(s.r)*c.area/(2*pi*d*d*d));
       }
-      if (bounce == 3) break;
-      std::vector<V> next;
-      for (const auto& s : sheets) if (s.kind == Kind::Surface) for (const auto& c : s.cells) {
-        const auto incoming = c.alpha>0 ? gather(c.at,s.n,true).terms[0] : V{};
-        next.push_back(c.given+c.material*V{std::max(0.,incoming.x),std::max(0.,incoming.y),std::max(0.,incoming.z)});
+      if (bounce == 3) { pack(); break; }
+      for (std::size_t k=0;k<sheets.size();++k) {
+        const auto& s=sheets[k];
+        if(s.kind!=Kind::Surface) continue;
+        auto& values=next[k];
+        values.clear();
+        for (const auto& c:s.cells) {
+          const auto incoming=gather(c.at,s.n,true).terms[0];
+          values.push_back({std::max(0.,incoming.x),std::max(0.,incoming.y),std::max(0.,incoming.z)});
+        }
       }
-      std::size_t k=0;
-      for (auto& s : sheets) if (s.kind == Kind::Surface) for (auto& c : s.cells) c.sent = next[k++];
+      for (std::size_t k=0;k<sheets.size();++k) {
+        auto& s=sheets[k];
+        if(s.kind!=Kind::Surface) continue;
+        if (bounce==2) prolong(fine[k],s,next[k]);
+        else for(std::size_t j=0;j<s.cells.size();++j) {
+          auto& c=s.cells[j];
+          c.sent=c.given+c.material*next[k][j];
+        }
+      }
     }
   }
 };
 }  // namespace
 
-void wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std::array<double,4>& box,
-                const CpuResources& resources, SoftStore& store, std::vector<uint32_t>& words) {
+// No scene pointers survive an entry. A draw can be asked for several times in
+// one frame (visibility, streams, CPU execution), concurrently from several workers.
+struct WideCache {
+  std::mutex lock;
+  std::unordered_map<ir::Hash,std::shared_ptr<const Transport>,NameHash> solved;
+  std::unordered_map<ir::Hash,std::shared_ptr<const WideField>,NameHash> fields;
+  std::size_t held = 0;
+};
+std::shared_ptr<WideCache> make_wide_cache() { return std::make_shared<WideCache>(); }
+
+std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std::array<double,4>& box,
+                const CpuResources& resources, SoftStore& store) {
   const auto& u = *f.wide;
   const auto& a = u.drawing;
   const auto& b = u.standing;
   const double scale = std::sqrt(std::abs(a[0]*a[3]-a[1]*a[2]));
-  if (!(scale>0)) return;
+  if (!(scale>0)) return {};
   const auto& pieces = f.form->pieces;
   const bool plane = !pieces.empty() && pieces[0].shape == scene::FormPiece::Shape::Plane;
   const V right=unit({a[0],a[1],0}), up=unit({a[2],a[3],0});
   const auto place = [&](V p) { return V{a[0]*p.x+a[2]*p.y+a[4],a[1]*p.x+a[3]*p.y+a[5],scale*p.z}; };
-  const Transport light(*u.room, resources, store);
-  const double width=std::max(1.,box[2]-box[0]), height=std::max(1.,box[3]-box[1]);
+  WideCache& cache = store.wide();
+  scene::Encoder key("palladion.wide.field.v1");
+  key.hash(u.room->hash).raw(a.data(),sizeof a).raw(b.data(),sizeof b).raw(back.data(),sizeof back).raw(box.data(),sizeof box).u8(plane);
+  if (plane) key.raw(pieces.front().from.data(),sizeof pieces.front().from).raw(pieces.front().to.data(),sizeof pieces.front().to);
+  key.raw(&f.wide_gain,sizeof(double));
+  key.count(u.omit).raw(u.omit.data(),u.omit.size()*sizeof(uint32_t));
+  const auto name = key.done();
+  const bool keep = !u.room->hash.is_zero();
+  std::shared_ptr<const Transport> solve;
+  if (keep) {
+    std::lock_guard lock(cache.lock);
+    if (auto it = cache.fields.find(name); it != cache.fields.end()) {
+      return it->second;
+    }
+    if (auto it = cache.solved.find(u.room->hash); it != cache.solved.end()) solve = it->second;
+  }
+  if (!solve) {
+    solve = std::make_shared<Transport>(*u.room,resources,store);
+    if (keep) {
+      std::lock_guard lock(cache.lock);
+      if (cache.solved.size() >= 8) cache.solved.clear();
+      cache.solved.try_emplace(u.room->hash,solve);
+    }
+  }
+  const Transport& light = *solve;
+  const double left=box[0], top=box[1];
+  const double width=std::max(.01,box[2]-left), height=std::max(.01,box[3]-top);
   const double step=std::max(1.,std::max(width,height)/(plane ? 112 : 48));
   const auto w=uint32_t(std::ceil(width/step))+1, h=uint32_t(std::ceil(height/step))+1;
   const uint32_t stride=plane?4:40;
   const auto word=[](double v) { return std::bit_cast<uint32_t>(float(v)); };
-  words[FORM_WIDE]=uint32_t(words.size());
-  words.insert(words.end(), {word(box[0]),word(box[1]),word((w-1)/width),word((h-1)/height),w,h,stride,0});
+  auto field = std::make_shared<WideField>();
+  field->room = light.packed;
+  field->header = {word(left),word(top),word((w-1)/width),word((h-1)/height),w,h,stride,0};
+  auto& input = field->input;
+  input.reserve(13+w*h);
+  input.resize(13);
   for (uint32_t j=0; j<h; ++j) for (uint32_t i=0; i<w; ++i) {
-    const double px=box[0]+i*width/(w-1)+.5, py=box[1]+j*height/(h-1)+.5;
+    const double px=left+i*width/(w-1)+.5, py=top+j*height/(h-1)+.5;
     const double x=back[0]*px+back[2]*py+back[4], y=back[1]*px+back[3]*py+back[5];
     V p{b[0]+b[3]*x,b[1]+b[3]*y,b[2]}, normal;
     if (plane) {
@@ -289,11 +440,24 @@ void wide_field(const scene::FormUse& f, const scene::Affine2d& back, const std:
       p={x-e[2]*z*(x-e[0]),y-e[2]*z*(y-e[1]),z};
       normal=unit(right*n[0]+up*n[1]+V{0,0,n[2]});
     }
-    const auto incident=light.gather(place(p),normal,plane,right,up);
-    for (uint32_t k=0; k<stride/4; ++k) {
-      const V t=incident.terms[k];
-      words.insert(words.end(),{word(t.x),word(t.y),word(t.z),0});
+    if (!i && !j) {
+      input[0]=row(normal,stride/4);
+      input[1]=row(right),input[2]=row(up,f.wide_gain);
+      Incident open;
+      open.terms[0]=light.unseen;
+      for (auto [d,l]:light.sky) open.add(l,plane ? d : V{dot(d,right),dot(d,up),d.z},normal,plane);
+      for (uint32_t k=0;k<stride/4;++k) input[3+k]=row(open.terms[k]);
     }
+    input.push_back(row(place(p)));
   }
+  input[1].w = float(input.size());
+  for (const auto& sheet:light.sheets)
+    input.push_back({float(std::ranges::find(u.omit,sheet.index)!=u.omit.end()),0,0,0});
+  if (keep) {
+    std::lock_guard lock(cache.lock);
+    if (cache.held >= 8*1024*1024) cache.fields.clear(), cache.held=0;
+    if (cache.fields.try_emplace(name,field).second) cache.held += field->words()+4*field->input.size();
+  }
+  return field;
 }
 }  // namespace palladion::render::coverage2d

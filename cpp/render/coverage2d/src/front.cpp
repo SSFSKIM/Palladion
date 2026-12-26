@@ -298,7 +298,7 @@ bool fits(const FitContext& c, uint64_t from, bool folds) {
     if (!front) return c.within("a step the frame does not have", 1, 0);
     const Upload& u = front->upload;
     if (!u) return c.within(u.refusal, 1, 0);
-    if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+    if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
     if (u.folds != folds) return c.within(folds ? "a step of solid draws without groups" : "a step with groups or paints", 1, 0);
     return c.within(counts(u));
   } catch (const std::exception&) {
@@ -469,7 +469,7 @@ Sizes card_sizes(const SizeContext& c) {
     uint64_t places = 0;
     for (const auto& one : of.all) {
       const auto own = counts(*one.upload);
-      places += one.upload->paints.places.size();
+      places += one.upload->paints.place_count();
       if (s.counts.empty()) s.counts = own;
       else for (size_t k = 0; k < own.size(); ++k) s.counts[k].total += own[k].total;
     }
@@ -522,7 +522,7 @@ bool fits_pictures(const FitContext& c, bool folds) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) return c.within(u.refusal, 1, 0);
       if (u.folds != folds) return c.within("a picture with groups or paints among those without", 1, 0);
-      if (u.paints.places.size() > kMostPlaces) return c.within("pictures", u.paints.places.size(), kMostPlaces);
+      if (u.paints.place_count() > kMostPlaces) return c.within("pictures", u.paints.place_count(), kMostPlaces);
     }
     return true;
   } catch (const std::exception&) {
@@ -540,7 +540,7 @@ Sizes sizes_pictures(const SizeContext& c) {
       const Upload& u = data.front_picture(i, ctx).upload;
       if (!u) s.error = "coverage2d: " + u.refusal;
       if (!s.error.empty()) return s;
-      places += u.paints.places.size();
+      places += u.paints.place_count();
       const auto own = counts(u);
       if (s.counts.empty()) s.counts = own;
       else for (size_t k = 0; k < own.size(); ++k) s.counts[k].total += own[k].total;

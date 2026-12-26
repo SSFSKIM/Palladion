@@ -1221,6 +1221,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const Evaluated
     FormUse f;
     f.form = scene::make_form(from.melt, std::move(pieces));
     f.place = g.place;
+    f.wide_gain = from.wide_gain;
     if (!direct_ && from.wide != eval::kNone) f.wide = wide_use(from.wide, i, g.place, from.standing, *picture_scene_);
     f.base = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3])};
     std::vector<std::uint32_t> lamps;  // of each of those lights
@@ -1396,7 +1397,7 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
       WideSheet plane{kind};
       std::copy_n(marks.data() + 4 * piece.from(), 4, plane.sheet.data());
       std::copy_n(marks.data() + 4 * piece.to(), 16, plane.sheet.data() + 4);
-      if (!std::ranges::all_of(plane.sheet, [](double x) { return std::isfinite(x); })) return;
+      if (!std::ranges::all_of(plane.sheet, [](double x) { return std::isfinite(x); })) plane.sheet = {};
       plane.strength = strength;
       const eval::WideSelection selected(comp, nodes);
       eval::GroupRuns runs(e_, beside);
@@ -1456,7 +1457,22 @@ std::shared_ptr<const WideUse> Writer::wide_use(std::uint32_t id, std::uint32_t 
     if (content_loose_) content_loose_->push_back(y);
     else y.time = sc.time, incomplete_.push_back(y);
   }
-  return std::make_shared<const WideUse>(WideUse{made, eval::after(eval::affine2(into(user)), place), standing});
+  WideUse use{made,eval::after(eval::affine2(into(user)),place),standing,{}};
+  std::uint32_t index=0;
+  const auto skip = [&](const auto* nodes) {
+    for (auto m=std::int32_t(user); m>=0; m=prep(std::uint32_t(m)).parent)
+      if (std::find(nodes->begin(),nodes->end(),std::uint32_t(m))!=nodes->end()) {
+        use.omit.push_back(index);
+        break;
+      }
+    ++index;
+  };
+  for (const auto* g : *w.gives()) {
+    if (g->kind_as_WideSurface()) ++index;
+    else if (const auto* p = g->kind_as_WidePicture()) skip(p->nodes());
+  }
+  if (w.stoppers()) for (const auto* s : *w.stoppers()) skip(s->nodes());
+  return std::make_shared<const WideUse>(std::move(use));
 }
 
 KeptPicture* Writer::kept_picture(const eval::EvaluatedPaint& g) const {

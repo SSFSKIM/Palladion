@@ -3640,6 +3640,8 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   }
   const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
   if (f.wide != kNone) {
+    f.wide_gain = unit_value(def[P::LightGain][0]);
+    finite = finite && std::isfinite(f.wide_gain);
     f.standing = {body.offset[0], body.offset[1], body.offset[2], body.scale};
     // A room needs the surface even under a solid colour: the shade is not the albedo.
     if (!f.base) f.base = std::make_shared<const EvaluatedPaint>(EvaluatedPaint{.kind = EvaluatedPaint::Kind::Solid, .color = {g.color[0], g.color[1], g.color[2], 1}});

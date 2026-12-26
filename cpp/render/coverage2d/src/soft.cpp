@@ -25,6 +25,7 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
 #include "form.h"
+#include "wide.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -281,6 +282,7 @@ ir::Hash CellsJob::name() const {
   };
   add(along), add(across);
   if (points) add(points->along), add(points->across), e.u32(points->sharp);
+  if (keep_linear) e.u8(1);
   return e.done();
 }
 
@@ -364,6 +366,7 @@ struct SoftStore::Impl {
   std::vector<std::unique_ptr<CpuExecutor>> idle;
   std::shared_ptr<OutlineStore> outlines = std::make_shared<OutlineStore>();
   ImageStore images;
+  std::shared_ptr<WideCache> wide;
   std::mutex boxes_mutex;
   std::unordered_map<ir::Hash, std::optional<Box>, NameHash> boxes;
   struct Alphas {
@@ -395,6 +398,11 @@ struct SoftStore::Impl {
 
 SoftStore::SoftStore(size_t bytes) : impl_(std::make_shared<Impl>()) { impl_->limit = bytes; }
 uint64_t SoftStore::made() const { return impl_->made; }
+WideCache& SoftStore::wide() {
+  std::lock_guard lock(impl_->mutex);
+  if (!impl_->wide) impl_->wide = make_wide_cache();
+  return *impl_->wide;
+}
 ImageStore& SoftStore::images() { return impl_->images; }
 size_t SoftStore::bytes() const {
   std::lock_guard lock(impl_->mutex);
@@ -571,7 +579,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   const auto make = [&]() -> Cells {
     if (job.points) return points_of(job, resources, *this);
     Cells made = blurred(draw_cells(job, resources, *this), job.along, job.across);
-    return job.mean.linear ? encoded(std::move(made), job.kept) : std::move(made);
+    return job.mean.linear && !job.keep_linear ? encoded(std::move(made), job.kept) : std::move(made);
   };
   std::shared_ptr<Impl::Entry> entry;
   {

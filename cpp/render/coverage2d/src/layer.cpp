@@ -228,7 +228,7 @@ LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const
       upload = bin::build(*frame, 0, int(job.width), int(job.height), resources, tier0::kFlattenTolerance, paths, true, soft, nullptr,
                           nullptr, false, drawn);
     }
-    facts->packed = (known && known->packed) || !upload || upload.paints.places.size() > parts::kMostPlaces;
+    facts->packed = (known && known->packed) || !upload || upload.paints.place_count() > parts::kMostPlaces;
     if (facts->packed) {
       if (known && known->packed) facts->refusal = known->refusal, facts->draws = known->draws;
       else facts->refusal = !upload ? upload.refusal : "pictures";

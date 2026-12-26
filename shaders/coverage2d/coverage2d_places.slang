@@ -2,6 +2,7 @@
 // recording knows. A dispatch writes the few places whose addresses its push block holds.
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/paint_layout.h"
 
+#include "../../cpp/render/coverage2d/src/wide_gather.h"
 struct Places {
     uint4* from_;  // as the CPU laid them out
     uint4* to_;
@@ -14,6 +15,15 @@ struct Places {
 [shader("compute")]
 [numthreads(PICTURE_WORDS, 1, 1)]  // four places
 void picture_places(uint lane : SV_DispatchThreadID) {
+    // Count zero is a whole light field, independent of every other place
+    // written in this pass. Its two header rows say how large it is.
+    if (g.count == 0u) {
+        uint4* field = g.from_ + g.first;
+        if (lane < 2u) g.to_[lane] = field[lane];
+        if (lane < field[1].x * field[1].y)
+            wgProbe((float4*)g.from_, (float4*)(field+2), (float4*)(g.to_+2+lane*(field[1].z/4u)), lane);
+        return;
+    }
     static const uint kAt[PLACE_ADDRESSES] = PLACE_ADDRESS;
     const uint nth = lane / (PICTURE_WORDS / 4), row = lane % (PICTURE_WORDS / 4);
     if (nth >= g.count) return;

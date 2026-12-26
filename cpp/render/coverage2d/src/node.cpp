@@ -136,7 +136,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
       s.error = "coverage2d: the step was not drawn at the node's size";
     else fill(*step, s);
     if (s.error.empty()) s.error = shaded_error(ctx, c.nodes);
-    if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
+    if (s.error.empty() && step->lists.paints.place_count() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     uint64_t largest = one_overlay(ctx) ? regions::overlay_pixel_bytes(c.width, c.height) : pixel_bytes(*step);
@@ -302,7 +302,7 @@ Sizes sizes_pictures(const SizeContext& c) {
       const StepData& step = data.build_picture(i, ctx);
       s.error = step.error.empty() ? lists_error(step.lists) : step.error;
       if (!s.error.empty()) return s;
-      places += step.lists.paints.places.size();
+      places += step.lists.paints.place_count();
       const auto own = list_counts(step.lists);
       if (s.counts.empty()) s.counts = own;
       else
@@ -476,7 +476,7 @@ void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at
 }
 void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, const loop::ResidentSet* residents) {
   std::vector<uint64_t> resident;
-  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
+  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty() && p.table->wide.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
@@ -510,6 +510,13 @@ void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::
       if (++p.count == 4) send();
     }
     send();
+    for (const auto& job : table.wide) {
+      PlacesPush field;
+      field.from = own + job.room * 4;
+      field.to = p.to + job.output * 4;
+      field.first = uint32_t((job.input - job.room) / 4);
+      e->dispatch(pipeline, &field, sizeof field, (job.sites + PICTURE_WORDS - 1) / PICTURE_WORDS);
+    }
   }
   e->end();
 }

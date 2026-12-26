@@ -51,12 +51,14 @@ struct CellsJob {
     uint32_t sharp;  // 2^-16
   };
   std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
+  bool keep_linear = false;  // the exchange needs linear radiance, not an encoded picture
   ir::Hash name() const;
 };
 
 // Pictures kept across frames and shared by a render's workers, by all that their cells depend on, so keeping one
 // changes no byte. Bounded: what was used longest ago goes first. Two workers that want one at once make it once.
 // A copy is the same store.
+struct WideCache;
 class SoftStore {
  public:
   explicit SoftStore(size_t bytes = size_t(256) << 20);
@@ -70,6 +72,7 @@ class SoftStore {
   void look(const Paint& paint, std::vector<PlacedPicture>& pictures);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
+  WideCache& wide();  // solved rooms shared by all their receivers
   ImageStore& images();    // the package's, kept beside them under a bound of their own
 
  private:

@@ -6,8 +6,25 @@
 #include "form.h"
 #include "palladion/render/coverage2d/image.h"
 #include "reads.h"
+#include "wide.h"
 
 namespace palladion::render::coverage2d {
+namespace wide {
+#include "wide_gather.h"
+}
+
+const uint32_t* WideField::read() const {
+  std::call_once(once_, [&] {
+    data_.resize(words());
+    std::copy(header.begin(),header.end(),data_.begin());
+    for (uint32_t i=0; i<sites(); ++i) {
+      WideRow rows[10];
+      wide::wgProbe(room->data(),input.data(),rows,i);
+      std::memcpy(data_.data()+8+i*header[6],rows,header[6]*sizeof(uint32_t));
+    }
+  });
+  return data_.data();
+}
 namespace {
 using namespace reads;
 #include "ground.h"
@@ -343,9 +360,10 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       sum[3] = own_colour.alpha;
       for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
     }
-    if (const uint32_t field = w[FORM_WIDE]) {
+    if (form.wide) {
+      const auto* field = form.wide->read();
       for (uint32_t k = 0; k < 3; ++k) {
-        const float light = wideAt(w+field, px, py, {nx,ny,nz}, k);
+        const float light = wideAt(field, px, py, {nx,ny,nz}, k);
         const float shade = real(FORM_SHADE+k)*(own_colour.b[k] + real(FORM_SHADE+3)*own_colour.s);
         sum[k] = code_of(std::min(shade + own_colour.b[k]*light, 1.f))*own_colour.alpha;
       }

@@ -19,6 +19,7 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/stop_colours.h"
 #include "form.h"
+#include "wide.h"
 #include "reads.h"
 
 namespace palladion::render::coverage2d {
@@ -991,6 +992,12 @@ std::array<const std::shared_ptr<const PictureWords>, PLACE_ADDRESSES> PlacedPic
 void PaintTable::put_pictures(std::byte* to) const {
   if (!places.empty()) std::memcpy(to, places.data(), places.size() * sizeof places[0]);
   to += places.size() * sizeof places[0];
+  for (const auto& job : wide) {
+    const auto& f = *job.field;
+    if (job.room + 4 * f.room->size() == job.input) std::memcpy(to + job.room*4, f.room->data(), f.room->size()*16);
+    std::memcpy(to + job.input*4, f.header.data(), 32);
+    std::memcpy(to + job.input*4 + 32, f.input.data(), f.input.size()*16);
+  }
   for (const Source& s : sources) {
     if (s.resident) continue;
     const auto made = s.of->make();
@@ -1010,7 +1017,7 @@ std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64
 }
 
 void PaintTable::reside(const ResidentPlaces& resident) {
-  own_words = 0;
+  own_words = wide_words;
   for (Source& s : sources) {
     const auto at = resident.find(s.of->name);
     s.resident = at == resident.end() ? std::nullopt : std::optional(at->second);
@@ -1095,14 +1102,26 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       t.sources.push_back({of, std::nullopt, 0});
     }
   }
-  t.reside(resident ? *resident : ResidentPlaces{});
+  std::map<const void*,size_t> rooms;
   for (const PlacedForm& f : paints.forms) {
     std::vector<uint32_t> words = f.words;
+    if (f.wide) {
+      const auto [r,fresh] = rooms.try_emplace(f.wide->room.get(), t.own_words);
+      if (fresh) t.own_words += 4 * f.wide->room->size();
+      const size_t output = t.places.size()*PICTURE_WORDS + t.probe_words;
+      t.wide.push_back({f.wide,r->second,t.own_words,output,f.wide->sites()});
+      t.own_words += 8 + 4 * f.wide->input.size();
+      t.probe_words += f.wide->words();
+      if (output + f.wide->words() > UINT32_MAX) throw std::length_error("coverage2d: too many light probes");
+      words[FORM_WIDE] = 1 + uint32_t(output);
+    }
     if (f.net) words[FORM_NET] = t.nets[f.net - 1];
     for (size_t k = 0; k < f.lists.size(); ++k) words[words[FORM_LIGHTS] + k * LIGHT_WORDS + LIGHT_LIST] = listed(*f.lists[k]);
     if (f.under) std::ranges::copy(paint_row(*f.under, paints, t), words.begin() + FORM_ROW);
     t.forms.push_back(put(words));
   }
+  t.wide_words = t.own_words;
+  t.reside(resident ? *resident : ResidentPlaces{});
   for (const PlacedEdge& e : paints.edges) {
     std::vector<uint32_t> words = e.words;
     words[EDGE_MORE] = more_of(e.kind, e.gradient, e.net, t);

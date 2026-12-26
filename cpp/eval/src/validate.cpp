@@ -495,7 +495,8 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
     case schema::PropertyId::FormMelt: return kind != schema::NodeKind::Form;
     case schema::PropertyId::LampReach: return kind != schema::NodeKind::FormLamp;
-    case schema::PropertyId::LightGain: return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight;
+    case schema::PropertyId::LightGain:
+      return kind != schema::NodeKind::FormLamp && kind != schema::NodeKind::FormLight && !(n.kind_as_FormPaint() && n.kind_as_FormPaint()->wide() != 0xFFFFFFFFu);
     case schema::PropertyId::LightAt:
     case schema::PropertyId::LightSoftness:
     case schema::PropertyId::LightShadowed: return kind != schema::NodeKind::FormLight;
@@ -595,7 +596,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::FormMelt    ? " is a Form's"
              : id == P::LampReach ? " is a FormLamp's"
-             : id == P::LightGain ? " is a FormLamp's or a FormLight's"
+             : id == P::LightGain ? " is a FormLamp's or a FormLight's or a FormPaint's with wide light"
              : id == P::Shade     ? " is a FormPaint's"
                                   : " is a FormLight's",
              "");
