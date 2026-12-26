@@ -682,7 +682,7 @@ class Search {
           for (std::size_t k = from; k < std::min(from + kSome, open_[i].cross.back()); ++k) at[k].push_back(i), any = true;
       if (any) each(at, look);
     }
-    std::erase_if(open_, [](Open& o) {
+    std::erase_if(open_, [&](Open& o) {
       std::erase_if(o.cross, [&](std::size_t k) { return o.apart == std::size_t(-1) || k < o.apart; });
       std::erase_if(o.when, [&](const Near& n) { return n.k < o.apart; });
       return o.cross.empty() || !moves_enough(o.when);

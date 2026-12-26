@@ -3875,7 +3875,7 @@ EvaluatedScene SceneEvaluator::evaluate_as(std::uint32_t node, std::int64_t flic
 std::int64_t SceneEvaluator::time_of(std::uint32_t node, const EvaluatedScene& scene) const {
   return impl_->domains.empty() ? scene.time : scene.domains[impl_->domain_of[node]].time;
 }
-std::span<const double> SceneEvaluator::reads_of(std::uint32_t node, const EvaluatedScene& scene) const {
+std::span<const double> SceneEvaluator::reads_at(std::uint32_t node, const EvaluatedScene& scene) const {
   return impl_->taken_by(node, scene).second;
 }
 void SceneEvaluator::Impl::ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const {

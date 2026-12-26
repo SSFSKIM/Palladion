@@ -218,7 +218,8 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
     }
     const auto& s = *composition_->nodes()->Get(node)->kind_as_Surface()->source_as_ParametricSurface();
     const std::uint32_t nu = s.u_samples(), nv = s.v_samples();
-    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = evaluator_->reads_of(node, scene) | std::ranges::to<std::vector>(),
+    const std::span<const double> its = evaluator_->reads_at(node, scene);
+    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = std::vector<double>(its.begin(), its.end()),
                                                        seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene))](std::uint32_t a, std::uint32_t b) {
       const std::array<double, 2> uv{s.u_min() + (s.u_max() - s.u_min()) * a / std::max(1u, nu - 1), s.v_min() + (s.v_max() - s.v_min()) * b / std::max(1u, nv - 1)};
       std::array<double, 3> out;
@@ -287,7 +288,7 @@ Mat4 Solids::placed(const Rows& at, const Rows::Row& row) const {
 Solids::Rows Solids::rows(std::uint32_t copies, const eval::EvaluatedScene& scene, bool all) const {
   const S::Copies& c = *composition_->nodes()->Get(copies)->kind_as_Copies();
   Rows out;
-  out.copies = &c, out.instant = {evaluator_->time_of(copies, scene), evaluator_->reads_of(copies, scene), {}};
+  out.copies = &c, out.instant = {evaluator_->time_of(copies, scene), evaluator_->reads_at(copies, scene), {}};
   if (const auto& along = scene.nodes[copies].along) out.instant.along = *along;
   out.moment = tables_->moment(c.table(), out.instant);
   if (!all) return out;

@@ -39,7 +39,7 @@ std::uint32_t sheet(et::Package& p, double x, double y) {
 }
 
 /// A camera at (6, -9, 5), z up, looking at the origin.
-void camera(et::Package& p) {
+std::uint32_t camera(et::Package& p) {
   const double back[3] = {6 / std::sqrt(142.), -9 / std::sqrt(142.), 5 / std::sqrt(142.)};
   const double l = std::hypot(back[0], back[1]), right[3] = {-back[1] / l, back[0] / l, 0};
   const double up[3] = {back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]};
@@ -48,6 +48,7 @@ void camera(et::Package& p) {
   p.base(c, P::Translation, constant({6, -9, 5}));
   p.base(c, P::Rotation, constant({(up[2] - back[1]) / (4 * w), (back[0] - right[2]) / (4 * w), (right[1] - up[0]) / (4 * w), w}));
   p.base(c, P::VerticalFov, constant({.7}));
+  return c;
 }
 
 ir::Diagnostics lint_of(et::Package& p) {
@@ -162,8 +163,7 @@ TEST(Through, NotWhatNobodySees) {
 TEST(Through, NotWhatLiesBeyondWhatTheCameraSees) {
   for (const bool beyond : {true, false}) {
     et::Package p;
-    camera(p);
-    p.base(1, P::FarClip, constant({beyond ? 8. : 30.}));
+    p.base(camera(p), P::FarClip, constant({beyond ? 8. : 30.}));
     box(p, .3, 3, 2);
     go(p, box(p, 1, .1, 1), -3, 3, 0, 1);
     EXPECT_EQ(found(p).empty(), beyond);
@@ -171,12 +171,12 @@ TEST(Through, NotWhatLiesBeyondWhatTheCameraSees) {
 }
 
 TEST(Through, AtAnyRateOfFrames) {
-  for (const std::uint32_t rate : {24000u, 60000u}) {
+  for (const std::uint32_t rate : {24u, 50u}) {
     et::Package p;
-    p.pkg->frame_rate = std::make_unique<S::Rational>(rate, 1001);
+    p.pkg->frame_rate = std::make_unique<S::Rational>(rate, 1);
     camera(p);
     box(p, .3, 3, 2);
-    const std::uint32_t plate = box(p, 1, .1, 1), t = p.frames(rate * 3 / 1000);  // three seconds in it
+    const std::uint32_t plate = box(p, 1, .1, 1), t = p.frames(3 * kSecond);  // nearly all of it in the wall
     p.t().root = p.seq({t});
     p.tween(plate, P::Translation, t, constant({-.68, 0, 1}), constant({.68, 0, 1}));
     EXPECT_EQ(found(p).size(), 1u) << rate;
