@@ -22,7 +22,7 @@ struct Args {
     float reach, widest, bend, sure, dense, least, alike;
     uint tile, placeRays, early, part, listed, dry, half_;
     float uneven;
-    uint mapsAll;
+    uint mapsAll, moves;
     float3 from, right, up, ahead;
 };
 ConstantBuffer<Args> g;
@@ -30,6 +30,7 @@ StructuredBuffer<Cell> cells;
 StructuredBuffer<Walk> walk;
 struct Span { uint id, from, to; };  // a cell's own number; and which of the cells' own maps it holds: they follow one another
 StructuredBuffer<Span> spans;
+StructuredBuffer<float3> cellMoves;  // how far each goes while the shutter is open
 StructuredBuffer<float> run;     // by direction and own map: what this map and all before it send there, as one number
 StructuredBuffer<Tri> tris;
 StructuredBuffer<float3> points;
@@ -42,9 +43,9 @@ SamplerState linear_;
 Texture2D<float4> tAt, tG, tN;  // place and whether anything is there, true and smooth normal
 Texture2D<float> tDeep;         // depth along the camera's axis, 0 where nothing is
 Texture2D<float4> tTurn;        // the smooth normal in 8 bits
-RWStructuredBuffer<uint2> tileOut;  // of a tile: where its list of cells starts, how many
+RWStructuredBuffer<uint4> tileOut;  // of a tile's nearer part and of its farther one: where its list of cells starts, how many; from which depth on a pixel belongs to the farther
 RWStructuredBuffer<uint> tileCells;
-StructuredBuffer<uint2> tile;
+StructuredBuffer<uint4> tile;
 StructuredBuffer<uint> tileList;
 // Of the places, one in 2 x 2 pixels.
 RWTexture2D<float4> oWhole;     // matte light with nothing in the way; 1 + which of the four pixels it is of, 0: none
@@ -165,7 +166,7 @@ float3 side(int2 p, int2 by, float3 at, float3 n) {  // to the nearer of the two
     return best;
 }
 // The cells of a tile: one cut of the tree, fine enough for each of its pixels.
-static const uint kMost = 192, kQueue = 1024;
+static const uint kMost = 384, kQueue = 1024;
 groupshared float4 gLow, gHigh;
 groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gHead, gTail, gMany;
 groupshared float gTotal[64];
@@ -173,13 +174,21 @@ groupshared float gTotal[64];
 [shader("compute")] [numthreads(64, 1, 1)]
 void csTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint2 across = (g.size + g.tile - 1) / g.tile;
-    const uint me = group.x;
-    if (me >= across.x * across.y) return;
-    const uint2 t = uint2(me % across.x, me / across.x) * g.tile;
+    const uint me = group.x, tile_ = me / 2;
+    if (tile_ >= across.x * across.y) return;
+    const uint2 t = uint2(tile_ % across.x, tile_ / across.x) * g.tile;
     const uint step = g.tile / 8;
     const uint2 p = t + uint2(lane & 7, lane >> 3) * step + (lane * 5 + (lane >> 3)) % step;
     float4 at = 0;
     if (all(p < g.size)) at = tAt[p];
+    // Two lists where a tile holds things at two depths: one cut would be too coarse for either.
+    const float z = at.w > 0 ? tDeep[p] : 0;
+    gTotal[lane] = z;
+    GroupMemoryBarrierWithGroupSync();
+    float zLow = 1e30, zHigh = 0;
+    for (uint k = 0; k < 64; ++k) if (gTotal[k] > 0) zLow = min(zLow, gTotal[k]), zHigh = max(zHigh, gTotal[k]);
+    const float split = zHigh > 1.2 * zLow ? sqrt(zLow * zHigh) : 1e30;
+    if (z >= split ? (me & 1) == 0 : (me & 1) != 0) at.w = 0;
     const float3 turn = at.w > 0 ? tN[p].xyz : 0;
     const float3 low = WaveActiveMin(at.w > 0 ? at.xyz : 1e9), high = WaveActiveMax(at.w > 0 ? at.xyz : -1e9);
     const float3 way = WaveActiveSum(turn);
@@ -193,7 +202,7 @@ void csTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     n = normalize(n + 1e-9);
     gTotal[lane] = at.w > 0 ? dot(n, turn) : 1;
     GroupMemoryBarrierWithGroupSync();
-    if (lo.x > hi.x || g.cells == 0) { if (lane == 0) tileOut[me] = 0; return; }
+    if (lo.x > hi.x || g.cells == 0) { if (lane == 0) tileOut[me] = uint4(0, 0, asuint(split), 0); return; }
     float even = 1;
     for (uint k = 0; k < 64; ++k) even = min(even, gTotal[k]);
     const float turned_ = sqrt(saturate(1 - even * even)) + (even < 0 ? 1 : 0);
@@ -255,7 +264,7 @@ void csTiles(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) { uint at_; InterlockedAdd(counts[0], many, at_); gHead = at_; }
     GroupMemoryBarrierWithGroupSync();
     for (uint k = lane; k < many; k += 64) tileCells[gHead + k] = gOut[k];
-    if (lane == 0) tileOut[me] = uint2(gHead, many);
+    if (lane == 0) tileOut[me] = uint4(gHead, many, asuint(split), 0);
 }
 
 float brings(uint i, float3 x, float3 n) {
@@ -362,13 +371,22 @@ float2 sent(Pick a, float3 at, float3 n, float3 gn, bool any_, out float far, ou
 Heard look(uint2 px, uint sh, uint many, uint early, float about, uint salt, bool first) {
     Heard o = {};
     const float3 at = tAt[px].xyz, n = tN[px].xyz, gn = tG[px].xyz;
-    const uint2 l = tile[px.y / g.tile * ((g.size.x + g.tile - 1) / g.tile) + px.x / g.tile];
+    const uint at_ = 2 * (px.y / g.tile * ((g.size.x + g.tile - 1) / g.tile) + px.x / g.tile);
+    uint2 l = tile[at_].xy;
+    if (tDeep[px] >= asfloat(tile[at_].z)) l = tile[at_ + 1].xy;
+    if (l.y == 0) l = tile[at_ ^ 1].xy;  // a pixel between the tile's samples
     float c[kMost];
     float all = 0, close = 0;
     float3 way = 0, w0 = 0, w1 = 0;
     for (uint k = 0; k < l.y; ++k) {
         const Cell q = cells[tileList[l.x + k]];
-        const Part p = part(q, at, n);
+        Part p;
+        if (g.moves == 0) p = part(q, at, n);
+        else {  // an open shutter over a body that moves: the mean of two of its moments
+            const float3 goes = cellMoves[tileList[l.x + k]] * .28868;
+            const Part a = part(q, at + goes, n), b = part(q, at - goes, n);
+            p = a, p.m = (a.m + b.m) * .5, p.c = (a.c + b.c) * .5, p.out = (a.out + b.out) * .5, p.close = (a.close + b.close) * .5;
+        }
         c[k] = p.c, all += p.c, o.m += p.m;
         if (first) {
             const float f = p.c * q.size * q.size / max(p.far * p.far, 1e-9);

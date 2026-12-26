@@ -4,7 +4,7 @@ import argparse
 from compare import *
 
 a = argparse.ArgumentParser()
-a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--open", type=float, default=.5, help="part of a frame's time"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=1), a.add_argument("--rays", type=int, default=512), a.add_argument("--out", default=""), a.add_argument("--ways", default="c8x,c8y")
+a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--open", type=float, default=.5, help="part of a frame's time"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=1), a.add_argument("--rays", type=int, default=512), a.add_argument("--out", default=""), a.add_argument("--ways", default="glow")
 o = a.parse_args()
 s = scenes.SCENES[o.scene]()
 x, y, k = (*map(float, o.big.split(",")), .25) if o.big else (0, 0, 1)

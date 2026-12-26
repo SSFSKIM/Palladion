@@ -142,10 +142,10 @@ def run(z):
     rest, body = structure(z["rest_v"], z["rest_t"]), structure(b, np.arange(len(b)).reshape(-1, 3))
     cells, walk = packed(cell, z["box"])
     linear = d.create_sampler(min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear)
-    R = dict(cells=buf(cells, 96), walk=buf(walk, 40), spans=buf(np.stack([cell.view(np.uint32)[:, 28], z["spans"][:, 0], z["spans"][:, 1]], 1).astype(np.uint32), 12), tris=buf(np.concatenate([z["tri"], z["light"]], 1), 48), points=buf(z["points"].reshape(-1, 3), 12), npoints=buf(z["count"].astype(np.uint32).ravel(), 4), rest=rest[0], body=body[0],
+    R = dict(cells=buf(cells, 96), walk=buf(walk, 40), spans=buf(np.stack([cell.view(np.uint32)[:, 28], z["spans"][:, 0], z["spans"][:, 1]], 1).astype(np.uint32), 12), tris=buf(np.concatenate([z["tri"], z["light"]], 1), 48), points=buf(z["points"].reshape(-1, 3), 12), cellMoves=buf(np.tile(np.float32([.1, 0, 0]), (n, 1)), 12), npoints=buf(z["count"].astype(np.uint32).ravel(), 4), rest=rest[0], body=body[0],
              full=tex(160, 160, FM.r16_float, short()), linear_=linear,
              tAt=tex(W, H, FM.rgba32_float, f4(z["at"], on)), tG=tex(W, H, FM.rgba32_float, f4(z["g"], on)), tN=tex(W, H, FM.rgba32_float, f4(z["n"], on)), tDeep=tex(W, H, FM.r32_float, deep), tTurn=tex(W, H, FM.rgba8_snorm, np.round(np.clip(f4(z["n"], on), -1, 1) * 127).astype(np.int8)), mapCells=buf(mc, 32))
-    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, alike=.6, tile=8 if "--small" in FLAGS else 16, placeRays=4 if FAST else 8, ownRays=8, early=0, part=0, listed=0, dry=0, half_=0, uneven=1e9, mapsAll=len(sends))
+    g = dict(size=[W, H], cells=n, own=own, ways=8, kept=8, atlas=side, raysOfMap=16, open=.15, corners=.35, astride=2.5, close=.16, near=.02, fair=.05, fairMost=4, fairLeast=3, reach=.2, widest=24, bend=.1, sure=1, dense=20, least=3, alike=.6, tile=8 if "--small" in FLAGS else 16, placeRays=4 if FAST else 8, ownRays=8, early=0, part=0, listed=0, dry=0, half_=0, uneven=1e9, mapsAll=len(sends), moves=0)
     g |= {k: [float(x) for x in v] for k, v in zip(("from", "right", "up", "ahead"), cam)}
     half, HW, HH, BW, BH = FM.rgba16_float, (W + 1) // 2, (H + 1) // 2, (W + 3) // 4, (H + 3) // 4
     whole, way, asked, seen, asked2, seen2, share = (tex(HW, HH, half) for _ in range(7))
@@ -154,7 +154,7 @@ def run(z):
     U2 = U.shader_resource | U.unordered_access
     room = lambda k, s: d.create_buffer(size=k * s, struct_size=s, usage=U2)
     block, counts, counts2, list_ = room(BW * BH, 48), room(4, 4), room(4, 4), room(W * H, 8)
-    tile, tiles, maps_ = room(TW * TH, 8), room(TW * TH * 192, 4), room(max(own, 1) * 128, 16)
+    tile, tiles, maps_ = room(TW * TH * 2, 16), room(TW * TH * 2 * 384, 4), room(max(own, 1) * 128, 16)
     q = d.create_query_pool(type=spy.QueryType.timestamp, count=64)
     times, least = {}, {}
 
@@ -188,9 +188,9 @@ def run(z):
     got = sends_.to_numpy().astype(np.float32)
     print(f"   all maps beside the processor: {np.abs(got - want).sum() / want.sum() * 100:.2f} %")
     R |= dict(sends=sends_, hidden=hidden_, run=run_)
-    go("csTiles", (TW * TH * 64, 1), reset=counts, tileOut=tile, tileCells=tiles, counts=counts)
+    go("csTiles", (TW * TH * 2 * 64, 1), reset=counts, tileOut=tile, tileCells=tiles, counts=counts)
     if "--parts" in FLAGS:
-        for k, b in (("1 ray", dict(placeRays=1)), ("4", dict(placeRays=4)), ("6", dict(placeRays=6)), ("8 not traced", dict(dry=1)), ("8 by the walk", dict(dry=2))):
+        for k, b in (("1 ray", dict(placeRays=1)), ("4", dict(placeRays=4)), ("6", dict(placeRays=6)), ("8 not traced", dict(dry=1)), ("8, the body moving", dict(moves=1))):
             go("csPlaces", (HW, HH), called=f"(places, {k})", but=b, oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
     go("csPlaces", (HW, HH), oWhole=whole, oWay=way, oAsked=asked, oSeen=seen, oWide=spread, **T)
     of = dict(tWhole=whole, tWay=way, tAsked=asked, tSeen=seen)
@@ -207,16 +207,16 @@ def run(z):
         g["listed"], full = few, ((few + 63) // 64 * 64, 1)
         own_, sums = room(few, 28), room(few, 16)
         if "--parts" in FLAGS:
-            go("csOwn", full, called="(own not traced)", but=dict(dry=1), listed=list_, ownOut=own_, **T, **of)
+            go("csOwn", full, called="(own, the body moving)", but=dict(moves=1), listed=list_, ownOut=own_, **T, **of)
         go("csOwn", full, listed=list_, ownOut=own_, **T, **of)
         go("csOwnAcross", full, listed=list_, ownIn=own_, sumOut=sums, tIndex=index, **of)
         go("csOwnDown", full, listed=list_, ownIn=own_, sumIn=sums, tIndex=index, oLit=lit_, **of)
-    x, tl = lit_.to_numpy().astype(np.float32), tile.to_numpy().view(np.uint32).reshape(-1, 2)[:, 1]
+    x, tl = lit_.to_numpy().astype(np.float32), tile.to_numpy().view(np.uint32).reshape(-1, 4)[:, 1]
     e = np.abs(x[..., :3] - z["lit"]).sum(-1)[lit] / np.maximum(z["lit"].sum(-1)[lit], z["lit"].sum(-1).max() * 1e-2)
     mp = maps_.to_numpy().view(np.float32).reshape(-1, 64, 2, 4)[:own]
     em = np.abs(mp[:, :, 0, :3] - z["sends"][:own]).sum() / z["sends"][:own].sum()
     rays = way.to_numpy()[..., 3].astype(float).sum() + (own_.to_numpy().view(np.uint32).reshape(-1, 7)[:, 4:5].copy().view(np.float16)[:, 1].astype(float).sum() if few else 0)
-    print(f"{z['name']}{' fast' if FAST else ''}: {n} cells, {own} maps, {len(z['tri'])} triangles; {lit.mean():.2f} of the picture lit; cells a tile {tl[tl > 0].mean():.1f}, most {tl.max()}, at the bound {np.mean(tl == 192):.3f}; listed {few / lit.sum():.3f} (processor {(z['own'] > 0)[lit].mean():.3f}); places asked a lit pixel {rays / lit.sum():.1f}")
+    print(f"{z['name']}{' fast' if FAST else ''}: {n} cells, {own} maps, {len(z['tri'])} triangles; {lit.mean():.2f} of the picture lit; cells a tile {tl[tl > 0].mean():.1f}, most {tl.max()}, at the bound {np.mean(tl == 384):.3f}; listed {few / lit.sum():.3f} (processor {(z['own'] > 0)[lit].mean():.3f}); places asked a lit pixel {rays / lit.sum():.1f}")
     print("   ms: " + ", ".join(f"{k} {v:.2f}" for k, v in times.items()), f"; all {sum(v for k, v in times.items() if k[0] != '('):.2f}")
     print("   least ms: " + ", ".join(f"{k} {v:.2f}" for k, v in least.items()), f"; all {sum(v for k, v in least.items() if k[0] != '('):.2f}")
     print(f"   MB: cells {(cells.nbytes + walk.nbytes) / 1e6:.1f}, maps {side ** 2 * 10 / 1e6:.1f}, places {z['points'].nbytes / 1e6:.1f}")

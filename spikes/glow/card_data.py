@@ -6,7 +6,7 @@ t = float(sys.argv[2])
 w = World(s, 1920, 1080).at(t)
 from compare import PLACES, WAYS
 k = {a: b for a, b in PLACES.items() if a not in ('finest', 'maps', 'maprays')}
-WAY = WAYS[sys.argv[3] if len(sys.argv) > 3 else "c8z"]
+WAY = WAYS[sys.argv[3] if len(sys.argv) > 3 else "glow"]
 m = w.coarse(**WAY)
 own = w.kind
 c = w.cells_

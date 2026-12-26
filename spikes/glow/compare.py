@@ -23,15 +23,7 @@ WAYS = dict(
     x1=PLACES | dict(corners=.1), x2=PLACES | dict(corners=.02), x3=PLACES | dict(corners=.02, open=.05), x4=PLACES | dict(settle=0, rays=128, own=0, filter=0, reach=0.), x5=PLACES | dict(corners=.02, open=.03, close=.5, settle=0, rays=256, own=0, filter=0, reach=0.),
     n12c32=PLACES | dict(bend=.1, sure=1., dense=12., close=.32), n12f1=PLACES | dict(bend=.1, sure=1., dense=12., finest=0, corners=.2),
     n20=PLACES | dict(bend=.1, sure=1., dense=20.), n20o16=PLACES | dict(bend=.1, sure=1., dense=20., own=16), n12=PLACES | dict(bend=.1, sure=1., dense=12.), n20s2=PLACES | dict(bend=.1, sure=2., dense=20.),
-    c4=PLACES | dict(how={}), c8=PLACES | dict(how=dict(rays=8)), c4n=PLACES | dict(how=dict(early=0)), c4d12=PLACES | dict(how=dict(dense=12.)), c8d12=PLACES | dict(how=dict(rays=8, dense=12.)),
-    c4m=PLACES | dict(how=dict(closer=2.)), c4a=PLACES | dict(how=dict(alike=.75)), c4o=PLACES | dict(how=dict(alone=4)), c4x=PLACES | dict(how=dict(closer=2., alike=.6, alone=4)), c8x=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4)), c8y=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8)),
-    c8z=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=1e9)),
-    c8u2=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.2)),
-    c8u1=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.1)),
-    c6u2=PLACES | dict(how=dict(rays=6, closer=2., alike=.6, alone=4, own=8, early=0, uneven=.2)),
-    c8walk=PLACES | dict(straight=0, how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0)),
-    c8t0=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, turned=0.)), c8t7=PLACES | dict(how=dict(rays=8, closer=2., alike=.6, alone=4, own=8, early=0, turned=.7)),
-    c4y=PLACES | dict(how=dict(rays=4, closer=2., alike=.6, alone=4, own=8)), c6y=PLACES | dict(how=dict(rays=6, closer=2., alike=.6, alone=4, own=8)),
+    glow=PLACES | dict(how=dict(rays=8)), glow4=PLACES | dict(how=dict(rays=4)),
     balls17=17, balls64=64)
 
 
@@ -79,7 +71,7 @@ if __name__ == "__main__":
             d, p = error(m, x), error(m, x, 1)
             st = {} if name == "again" else w.stats
             sums.setdefault(name, []).append([d[on].mean(), np.percentile(d[on], 99), d[on].max(), p[on].mean(), (p[on] > 5).mean() * 100] + [st.get(z, 0) for z in ("rays", "own", "need", "looked", "pieces", "steps")])
-            if name != "again" and name.startswith("c"):
+            if name != "again" and name.startswith("glow"):
                 sums[name][-1][-3:] = [(w.kind == 1)[on].mean() * 100, (w.kind == 2)[on].mean() * 100, 0]
             if name != "again" and k < o.sheet:
                 r += [(f"{name}: {d[on].mean():.2f}, worst {d[on].max():.1f}", m), ("difference x 8", signed(m, x))]

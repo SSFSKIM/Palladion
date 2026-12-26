@@ -2,7 +2,7 @@
 
 A lava stream, molten metal in a mould, a neon sign on a driving car, a lit screen, a fire, glowing cracks, a swarm, a candle at a cheek: how such a body lights the scene about it. This page is what a builder needs. The code beside it is the proof: [`glow.cpp`](glow.cpp) is the form on a processor, [`card.slang`](card.slang) the same passes on a card.
 
-**The form in short.** The body's faces are summed each frame into the cells of a tree that rests in the body's own frame. Each cell of 8 cm knows by direction how much of its light gets out, past the body itself and past what lies against it. A lit place sums cells by closed form, near ones finer than far ones. Rays from the picture then answer one question only: what part of that light other things keep away. The part is told by neighbouring pixels, over a width that the rays themselves show to be safe.
+**The form in short.** The body's faces are summed each frame into the cells of a tree that rests in the body's own frame. Each cell of 4 cm knows by direction how much of its light gets out, past the body itself and past what lies against it. A lit place sums cells by closed form, near ones finer than far ones. Rays from the picture answer one question only: what part of that light other things keep away. This is done at one pixel in four. How far rays may be shared is read from the rays themselves: where that is far, the pixels between read their neighbours; where it isn't, they go on a list and ask for themselves.
 
 - Any frame is a function of the scene, the time and the settings. Nothing is kept from the frame before.
 - Nothing in it is random by frame. A pixel's rays are fixed by numbers of the pixel and of the cell.
@@ -34,14 +34,19 @@ Quarters of a 1080p picture, pixel for pixel. *Error:* mean / worst hundredth / 
 
 | pass | over | does |
 |---|---|---|
-| cells | the body's faces | sorts them by cell (2 cm, Morton key in the body's frame) and sums them upward, by halves of space. A cell holds: emission × area, middle, covariance, mean normal, squares of normals, box, area. All but the box are plain sums. |
-| maps | cells of 8 cm × 64 directions | 16 rays a direction, from faces picked by what they send that way. Stopped by a resting thing within 2 cm: lost. Stopped by the body: lost, but kept apart with its distance, for places that stand before that part. 8 of the places whose light got out are kept: the picture's rays go to those. Larger cells' maps are sums. |
-| tile cut | 8 × 8 pixels | one cut of the tree, fine enough for every pixel of the tile; at most 192 cells |
-| sparse | one pixel in 4 | 4 rays, nearest hit: where do rays disagree, and how fast do the edges move |
-| light | pixels | the closed-form sum; where rays disagree within about 6 pixels of the tile, 4 rays (*fast*: 2), any hit |
-| blocks, bend, wide | 4 × 4 pixels, then pixels | the filter's widths ([below](#how-far-rays-may-be-shared)) and the list of pixels that ask for themselves |
-| own | listed pixels | 16 rays (*fast*: 8) |
-| rows, columns | pixels | sums of asked and of seen, by channel; the light is the closed form × seen / asked |
+| cells | the body's faces | sorts them by cell (2 cm, Morton key in the body's frame) and sums them upward, by halves of space. A cell holds: emission × area, middle, covariance, mean normal, squares of normals, box, area; with an open shutter also the mean way its faces go. All but the box are plain sums. |
+| maps | cells of 4 cm × 64 directions | 16 rays a direction, from faces picked by what they send that way. Stopped by a resting thing within 2 cm: lost. Stopped by the body: lost, but kept apart with its distance, for places that stand before that part. 8 of the places whose light got out are kept: the picture's rays go to those. |
+| running sums | maps × directions | per direction the sum over all maps up to this one. Maps are numbered in the tree's order, so a larger cell holds a run of them: its map is the difference of two sums, and a ray's target is one binary search. |
+| tile cut | 16 × 16 pixels, two depths | one cut of the tree, fine enough for every pixel of the tile. 64 lanes work through one tile's tree together, each round's results in the lanes' order, so the list is the same in every run. A tile that holds things at two depths gets two lists. |
+| places | one pixel in 2 × 2 | the closed-form sum, and 8 rays to the nearest hit |
+| blocks, bend, wide | 4 × 4 pixels, then places | the filter's widths ([below](#how-far-rays-may-be-shared)) |
+| across, down | places | sums of asked and of seen, by channel; the share is seen / asked |
+| read | pixels | light × share from the up to 9 places about it, turned to the pixel's own normal; or an entry on the list |
+| own | listed pixels | the closed-form sum and 8 rays, any hit; then rows and columns among the listed pixels |
+
+**Reading a neighbour's light.** A place counts if it lies on the pixel's plane (within one and a half pixel steps) and its normal agrees by .6. Its light is turned to the pixel's normal by `(w·n + .1) / (w·n_place + .1)`, with w the mean way its light comes from. If that factor leaves ½ to 2, the pixel goes on the list.
+
+**The list** takes the entry that the engine's lists of fresh places use (`c5/fresh-path`): `x | y << 16`, then surface (2 bits), step (2), part (8). Glow is one more part. Widths come from this same frame's rays, never from the frame before.
 
 A cell is *opened* (its halves taken instead) when size / distance > .15 / √(its part of the place's light / .05), the root held between ¼ and 3. A cell cut by the lit place's horizon counts as 2.5 times nearer. The finest cells nearer than size / distance = .35 go over to their faces by corners (Lambert's formula).
 
@@ -57,11 +62,11 @@ What faces a direction `d` (mean normal n, squares N): `max(n·d, 0) + ½ (√(d
 
 ### Which cells a pixel asks
 
-Each cell of the pixel's sum has a part `p` of its light. With `m` rays to spend, the cell is asked `m p` times: its count is `⌈m p − t⌉`, with `t` in 0..1 from the pixel's place in a 64 × 64 pattern plus a number of the cell. So while the body moves a pixel keeps asking the same cells, and a ray is given up or added only where a cell's part has changed. More rays contain the fewer. Each asked cell goes to `asked` by p / probability, and to `seen` the same if its ray arrives.
+Each cell of the place's sum has a part `p` of its light. With `m` rays to spend, the cell is asked `m p` times: its count is `⌈m p − t⌉`, with `t` in 0..1 from the pixel's place in a 64 × 64 pattern plus a number of the cell. So while the body moves a pixel keeps asking the same cells, and a ray is given up or added only where a cell's part has changed. More rays contain the fewer. Each asked cell goes to `asked` by p / probability, and to `seen` the same if its ray arrives.
 
-Within the cell the ray goes to one of the 8 kept places of that direction, picked by what each brings (cos / distance²).
+**Within the cell** the ray goes to one of its maps, by what each sends that way (the binary search), and there to one of the 8 kept places. This is where the time was: finding the target by a walk down the tree took 7 of 7.3 ms, tracing the rays .3.
 
-**Close by** (under 16 cm, wholly under 8 cm) the map of a whole cell says too little: the ray goes to the cell's own faces, looks at the body too, and the map's loss is left out.
+**Close by** (under 16 cm, wholly under 8 cm) the map of a whole cell says too little: the ray walks down to the cell's own faces, looks at the body too, and the map's loss is left out.
 
 ## How far rays may be shared
 
@@ -85,7 +90,7 @@ This piece stands by itself: it takes any filtered share of light (lamps, mirror
 4. From 24 downwards: where D ≤ allowed, the width stands. Otherwise it is `width · √(allowed / D)`; if that falls under the next width, go on there. The floor is 2 px.
 5. Smooth `1 / width` over 3 × 3 blocks, so that no block shows.
 6. The pixel's half width is the smaller of this and the usual one (.2 of the edge's mean width, at most 24).
-7. **Where it is under 20 px, the pixel casts 16 rays of its own and halves the width.** Without this the bend is seen but the few rays left in the window are too noisy.
+7. **Where it is under 20 px, the pixel casts rays of its own (16 when this was measured, 8 now) and halves the width.** Without this the bend is seen but the few rays left in the window are too noisy.
 
 **What it buys:** at that foot the worst place falls from 13.1 to 7.5, in the scene's 1080p quarter from 14.2 to 6.6, and the steps in motion from .76 / 2.0 to .68 / 1.5. In the other scenes the mean stayed or fell. **What it costs:** passes 1 to 5 .4 to 1.4 ms at 1080p, and rule 7's own rays: 3 to 16 % of the lit pixels over a whole 1080p picture, up to 62 % where fingers fill it.
 
