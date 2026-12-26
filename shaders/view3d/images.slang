@@ -88,7 +88,7 @@ PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 // The same of a mesh that has none, whose points are the frame's own: its triangle's, by the rule that a mesh's are made by
 // (python/palladion/core/meshes.py, with_tangents). It is laid across the smooth normal where it is used.
 PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
-    const float2 a = cornerUv(h, t.at.x, set), b = cornerUv(h, t.at.y, set) - a, c = cornerUv(h, t.at.z, set) - a;
+    const float2 a = cornerUv(h, t.vertices, t.at.x, set), b = cornerUv(h, t.vertices, t.at.y, set) - a, c = cornerUv(h, t.vertices, t.at.z, set) - a;
     const float side = b.x * c.y - c.x * b.y < 0.0 ? -1.0 : 1.0;
     const float3 way = ((t.pb - t.pa) * c.y - (t.pc - t.pa) * b.y) * side;
     return float4(way / max(length(way), 1e-30), side);

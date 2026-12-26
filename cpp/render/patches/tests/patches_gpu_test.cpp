@@ -65,10 +65,8 @@ class Patches : public ::testing::Test {
     Words words() const { return Words(products.at(0)).first(layout.bytes() / 4); }
     Words number() const { return Words(products.at(0)).subspan(layout.bytes() / 4); }
   };
-  Drawn drawn(const Asked& of, Evaluator evaluator, const exprnodes::Options& options = {}, std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, std::uint32_t number = ~0u) {
+  static scene::Draw3 draw_of(const Asked& of, expr_test::Resources& res, std::uint32_t number = ~0u) {
     const Shape& s = *of.shape;
-    Drawn out;
-    expr_test::Resources res;
     std::vector<std::uint32_t> all = s.outputs, renumbered;
     if (number != ~0u) all.push_back(s.outputs[number]);
     const eval::Graph kernel = eval::part_of(s.graph.graph, all, renumbered, [](eval::ExprNode&) {});
@@ -101,8 +99,13 @@ class Patches : public ::testing::Test {
     d.kernel.bases = range.bases;
     d.kernel.patches = std::make_shared<const scene::Patches>(packed(grid_of(*made.misses, made.at(of.times[of.times.size() / 2]), bounds, eval::kAtRest, eye_of(s.flight(0), of.height), {})));
     d.kernel.u_samples = kSide, d.kernel.v_samples = kSide * d.kernel.patches->count;
-    out.draw = d;
-    out.frame = expr_test::frame_of({d});
+    return d;
+  }
+  Drawn drawn(const Asked& of, Evaluator evaluator, const exprnodes::Options& options = {}, std::vector<std::pair<std::string, std::uint64_t>> tuning = {}, std::uint32_t number = ~0u) {
+    Drawn out;
+    expr_test::Resources res;
+    out.draw = draw_of(of, res, number);
+    out.frame = expr_test::frame_of({out.draw});
     const std::shared_ptr<const scene::FrameDescription> frames[] = {out.frame};
     const auto package = exprnodes::Package::open(res.fn(), exprnodes::surfaces_of(frames));
     auto registry = evaluator == Evaluator::Tape ? expr_test::tape_registry(options) : expr_test::kernel_registry(package, options);
@@ -112,6 +115,23 @@ class Patches : public ::testing::Test {
     out.products = got.words;
     out.layout = setup.surfaces.at(0).layout;
     EXPECT_EQ(out.products.at(0).size() * 4, out.layout.bytes() * (number == ~0u ? 1 : 2));
+    return out;
+  }
+  /// Several in one frame: each one's words, as its reader finds them.
+  std::vector<std::vector<U>> together(const std::vector<Asked>& of, Evaluator evaluator) {
+    expr_test::Resources res;
+    std::vector<scene::Draw3> draws;
+    for (const Asked& a : of) draws.push_back(draw_of(a, res));
+    const auto frame = expr_test::frame_of(draws);
+    EXPECT_EQ(exprnodes::groups_of(*frame->scene3).size(), 1u);
+    const std::shared_ptr<const scene::FrameDescription> frames[] = {frame};
+    const auto package = exprnodes::Package::open(res.fn(), exprnodes::surfaces_of(frames));
+    expr_test::FrameSetup setup(*dev_, evaluator == Evaluator::Tape ? expr_test::tape_registry({}) : expr_test::kernel_registry(package, {}), frame, package, U(of[0].times.size()), graph::Answer::Keep, {}, {});
+    const expr_test::Products got = expr_test::run_frame(setup);
+    EXPECT_EQ(got.error, "");
+    std::vector<std::vector<U>> out;
+    for (const exprnodes::Member& m : exprnodes::groups_of(*frame->scene3)[0].members)
+      out.emplace_back(got.words.at(0).begin() + std::ptrdiff_t(m.offset / 4), got.words[0].begin() + std::ptrdiff_t((m.offset + m.layout.bytes()) / 4));
     return out;
   }
   std::unique_ptr<gpu::Device> dev_;
@@ -265,6 +285,19 @@ TEST_F(Patches, EachStepHasItsOwnShapeAndTheSamePlaces) {
     const Corners first{d.words(), d.layout, 0}, last{d.words(), d.layout, 3};
     EXPECT_EQ(first.share(200), last.share(200));
     EXPECT_NE(first.bits(200), last.bits(200));
+  }
+}
+
+// Small ones share a node, and each is what it is alone.
+TEST_F(Patches, SeveralInOneNode) {
+  const std::vector<Asked> all{{&shape("torus"), {0, 1}, 100}, {&shape("sphere"), {0, 1}, 60}, {&shape("torus"), {0, 1}, 60}, {&shape("sheet"), {.4, .41}, 60}, {&shape("sheet"), {.7, .71}, 100}};
+  for (const Evaluator e : {Evaluator::Tape, Evaluator::Kernel}) {
+    std::vector<Asked> still(all.begin(), all.begin() + 3), moving(all.begin() + 3, all.end());  // nodes of their own, by whether they have leaves
+    for (const auto& of : {still, moving}) {
+      const auto got = together(of, e);
+      ASSERT_EQ(got.size(), of.size());
+      for (std::size_t i = 0; i < of.size(); ++i) EXPECT_EQ(got[i], drawn(of[i], e).products[0]) << i;
+    }
   }
 }
 

@@ -17,7 +17,9 @@ using namespace graph;
 TEST(ExprKind, IsDeclaredAsD15States) {
   Registry r;
   register_kind(r);
-  const NodeKind* k = r.kind("engine.expr_surface");
+  for (const char* id : {"engine.expr_surface", "engine.expr_patches"}) {  // which makes the same of surfaces cut by the picture
+    SCOPED_TRACE(id);
+  const NodeKind* k = r.kind(id);
   ASSERT_NE(k, nullptr);
   EXPECT_EQ(k->stage, Stage::Data);
   EXPECT_EQ(k->conversion, Conversion::None);
@@ -38,6 +40,7 @@ TEST(ExprKind, IsDeclaredAsD15States) {
   EXPECT_EQ(k->reuse, Reuse::Shared);
   EXPECT_FALSE(k->stochastic);
   EXPECT_FALSE(k->frame_cache);
+  }
 }
 
 TEST(ExprKind, TheFormIsOneByteComponentOfFourByteRecordsRegisteredOnce) {
@@ -128,6 +131,35 @@ TEST(ExprGroups, ASurfaceDrawnAgainSharesItsStreams) {
   draws.erase(draws.begin() + 3);
   const scene::Scene3 one = scene_of({a, b}), many = scene_of(draws);
   EXPECT_EQ(group_hash(many, groups_of(many)[0]), group_hash(one, groups_of(one)[0]));
+}
+
+/// That surface, cut by the picture into so many patches.
+scene::Draw3 cut(scene::Draw3 d, std::uint32_t patches, std::uint32_t edges, std::uint8_t name) {
+  auto p = std::make_shared<scene::Patches>();
+  p->count = patches, p->edges = edges, p->hash.bytes[0] = name;
+  d.kernel.bases = {1, 1}, d.kernel.u_samples = 17, d.kernel.v_samples = 17 * patches, d.kernel.patches = std::move(p);
+  return d;
+}
+
+// A surface cut by the picture is another node kind's, which evaluates such alone, and is laid out as its patches are.
+TEST(ExprGroups, SurfacesCutByThePictureHaveNodesOfTheirOwn) {
+  const scene::Draw3 a = surface(4, 4, {1}), b = cut(a, 3, 2, 1), c = cut(a, 3, 2, 2);
+  const scene::Scene3 s = scene_of({a, b, a, c, b});
+  const std::vector<Group> groups = groups_of(s);
+  ASSERT_EQ(groups.size(), 2u);
+  EXPECT_EQ(draws_of(groups[0]), (std::vector<std::uint32_t>{0, 2}));
+  EXPECT_FALSE(groups[0].patches);
+  EXPECT_EQ(draws_of(groups[1]), (std::vector<std::uint32_t>{1, 3, 4}));
+  EXPECT_TRUE(groups[1].patches);
+  EXPECT_EQ(groups[1].members[1].layout, patches_layout(3, 2, 1));
+  EXPECT_EQ(groups[1].members[1].offset, patches_layout(3, 2, 1).bytes()) << "other patches are another surface";
+  EXPECT_TRUE(groups[1].members[2].again);
+  const auto hash = [&](const scene::Draw3& d) {
+    const scene::Scene3 one = scene_of({d});
+    return group_hash(one, groups_of(one)[0]);
+  };
+  EXPECT_NE(hash(b), hash(c));
+  EXPECT_EQ(hash(b), hash(cut(a, 3, 2, 1)));
 }
 
 // The hash is of all that an evaluation reads, bit for bit, and of nothing else.

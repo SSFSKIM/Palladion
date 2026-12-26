@@ -38,5 +38,22 @@ TEST(ExprLayout, ProductionRegionsAreAThenFThenIThenS) {
   EXPECT_EQ(l.bytes(), l.seam_offset(0) + 3u * 1 * 4);
 }
 
+// A surface cut by the picture has two numbers more for each sample, right behind its step's draw stream.
+TEST(ExprLayout, PatchesHaveTheSharesOfAStepBehindItsDrawStream) {
+  const StreamsLayout l = patches_layout(5, 3, 2);
+  EXPECT_EQ(l.count, 5u * 289 + 3 * 17);
+  EXPECT_EQ(l.cells, 5u * 256);
+  std::uint64_t at = 0;
+  for (std::uint32_t s = 0; s < 2; ++s) {
+    EXPECT_EQ(l.draw_offset(s), at), at += l.count * 24ull;
+    EXPECT_EQ(l.shares_offset(s), at), at += l.count * 8ull;
+    EXPECT_EQ(l.shares_words() * 4ull, l.shares_offset(s) - l.draw_offset(s));
+  }
+  for (std::uint32_t s = 0; s < 2; ++s) EXPECT_EQ(l.flags_offset(s), at), at += l.count * 4ull;
+  for (std::uint32_t s = 0; s < 2; ++s) EXPECT_EQ(l.index_offset(s), at), at += l.cells * 24ull;
+  EXPECT_EQ(l.bytes(), at);
+  EXPECT_EQ(streams_layout(17, 85, 2).shares_words(), 0u);
+}
+
 }  // namespace
 }  // namespace palladion::render::exprnodes

@@ -96,7 +96,7 @@ struct Places {
   Auxiliary aux;  // per entry
 };
 Places places(const Impl& im, const FrameData::Prepared& g) {
-  const std::uint64_t patches = g.records.size() * (sizeof(Record) / 4), leaves = patches + (g.patches ? g.patches->words.size() : 0);
+  const std::uint64_t patches = g.records.size() * (sizeof(Record) / 4), leaves = patches + g.patch_words;
   std::vector<const Surface*> surfaces;
   for (const FrameData::Entry& e : g.entries) surfaces.push_back(e.surface);
   return {patches, leaves, {surfaces, im.evaluator == Evaluator::Tape, leaves + g.leaves}};
@@ -154,13 +154,13 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const std::uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     // Word offsets fit the records' 32 bits (prepass.cpp's output_limit).
     const std::uint64_t words_limit = std::min(limit, 4 * std::uint64_t(0xFFFFFFFFu));
-    const std::uint64_t input = 4 * places(im, *g).aux.words;
+    const std::uint64_t input = std::max(4 * places(im, *g).aux.words, 4 * g->places);
     if (g->bytes > words_limit) s.error = too_large("streams", g->bytes, words_limit);
     else if (input > words_limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "surfaces, tapes and tables" : "surfaces, constants and tables", input, words_limit);
     if (!s.error.empty()) return s;
     s.counts = counts_of(work);
     s.slots = {input};
-    if (im.patches) s.slots.push_back(8ull * g->entries.front().layout.count);
+    if (im.patches) s.slots.push_back(4 * g->places);
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -185,12 +185,13 @@ void cpu(const CpuContext& c, const Impl& im) {
   for (std::size_t i = 0; i < g->records.size(); ++i) {
     const std::span<const float> own = g->entries[i].leaves;
     Record r = g->records[i];
-    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i], r.patches = std::uint32_t(at.patches);
+    r.leaves = std::uint32_t(leaves), r.aux = at.aux.at[i], r.patches += std::uint32_t(at.patches);
     std::memcpy(in + i * sizeof r, &r, sizeof r);
     if (!own.empty()) std::memcpy(in + 4 * leaves, own.data(), 4 * own.size());
     leaves += own.size();
   }
-  if (g->patches) std::memcpy(in + 4 * at.patches, g->patches->words.data(), 4 * g->patches->words.size());
+  std::uint64_t words = at.patches;
+  for (const auto& p : g->patches) std::memcpy(in + 4 * words, p->words.data(), 4 * p->words.size()), words += p->words.size();
   at.aux.write(in);
   if (counts) {  // however the passes are cut, and the bytes written, not the region's size
     counts->expr_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();

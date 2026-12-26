@@ -49,7 +49,11 @@ struct FrameData {
     StreamsLayout layout;
     std::uint64_t offset = 0;
     std::span<const float> leaves{};  // that its record reads
-    std::uint32_t step = 0;           // of a surface that is cut by the picture, the one that its record is for
+    // Of a surface that is cut by the picture:
+    std::uint32_t step = 0;    // the one that its record is for
+    std::uint64_t words = 0;   // where the words of its patches start, among the group's
+    std::uint64_t places = 0;  // and the u and v of its samples, in words
+    bool number = false;       // it is the number that a surface's colour follows, asked at the same places
   };
   struct Prepared {
     ir::Hash hash;               // the node's `surfaces`
@@ -58,8 +62,11 @@ struct FrameData {
     std::uint64_t bytes = 0;      // the product's
     std::uint64_t units[2] = {0, 0};  // the axes' extents
     std::uint64_t leaves = 0;         // the words of all of them
-    // Of a surface that is cut by the picture, and of the number that its colour follows: a record and an entry for each step.
-    std::shared_ptr<const scene::Patches> patches;
+    // Of surfaces that are cut by the picture, each of which has a record and an entry for each step: whether they are, the
+    // words of all their patches, and how many the u and v of their samples take.
+    bool cut = false;
+    std::vector<std::shared_ptr<const scene::Patches>> patches;
+    std::uint64_t patch_words = 0, places = 0;
   };
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);

@@ -79,7 +79,7 @@ inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
 inline std::vector<Group> groups_of(const scene::Scene3& s) {
   constexpr std::size_t kNone = ~std::size_t(0);
   std::vector<Group> out;
-  std::size_t open[2] = {kNone, kNone};  // the group that still takes surfaces with leaves, and without
+  std::size_t open[2][2] = {{kNone, kNone}, {kNone, kNone}};  // the group that still takes surfaces, cut by the picture or not, with leaves, and without
   std::unordered_multimap<std::size_t, std::pair<std::size_t, Member>> placed;  // the small ones, by what tells most apart
   const auto put = [&](std::uint32_t i, const scene::Kernel& k) {
     Member m;
@@ -92,7 +92,7 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
       out.push_back({{m, number}, 2 * bytes, k.patches != nullptr});
       return;
     }
-    if (!m.layout.count || bytes >= kAloneBytes || k.patches) {
+    if (!m.layout.count || bytes >= kAloneBytes) {
       out.push_back({{m}, bytes, k.patches != nullptr});
       return;
     }
@@ -110,8 +110,8 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
       out[group].members.push_back({i, member.layout, member.offset, true});
       return;
     }
-    std::size_t& at = open[k.leaf_count == 0];
-    if (at == kNone || out[at].bytes + bytes > kGroupBytes) at = out.size(), out.emplace_back();
+    std::size_t& at = open[k.patches != nullptr][k.leaf_count == 0];
+    if (at == kNone || out[at].bytes + bytes > kGroupBytes) at = out.size(), out.push_back({{}, 0, k.patches != nullptr});
     m.offset = out[at].bytes;
     out[at].members.push_back(m);
     out[at].bytes += bytes;

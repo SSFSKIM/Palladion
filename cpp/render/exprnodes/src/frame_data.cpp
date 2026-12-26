@@ -47,28 +47,35 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
     Prepared p;
     p.hash = group_hash(*d.scene3, g);
     p.bytes = g.bytes;
+    p.cut = g.patches;
+    std::uint64_t words = 0, places = 0;  // of the surface at hand
     for (const Member& m : g.members) {
       if (m.again) continue;
       const scene::Draw3& draw = d.scene3->draw(m.draw);
       const scene::Kernel& k = draw.kernel;
       const Surface* const surface = f->package_ ? f->package_->find(k.kernel, outputs_of(draw, m)) : nullptr;
       const std::uint32_t apart = m.layout.patches ? m.layout.steps : 1;
-      for (std::uint32_t step = 0; step < apart; ++step) p.entries.push_back({surface, &k, m.layout, m.offset, std::span(k.params).subspan(k.params.size() / apart * step, k.params.size() / apart), step});
-      if (m.layout.patches) p.patches = k.patches;
+      if (m.layout.patches && !m.value) {
+        words = p.patch_words, places = p.places;
+        p.patches.push_back(k.patches);
+        p.patch_words += k.patches->words.size(), p.places += 2ull * m.layout.count;
+      }
+      for (std::uint32_t step = 0; step < apart; ++step)
+        p.entries.push_back({surface, &k, m.layout, m.offset, std::span(k.params).subspan(k.params.size() / apart * step, k.params.size() / apart), step, words, places, m.value});
     }
     std::ranges::stable_sort(p.entries, {}, [](const Entry& e) { return e.surface ? e.surface->kernel : 0; });
     for (const Entry& e : p.entries) {
       Record r;
-      if (p.patches) {
-        // The number that its colour follows, which lies behind it, is asked at the same places.
-        r.job = job_record(*e.kernel, e.layout, e.offset, e.step, e.offset ? 0 : kPlacesShares | (e.step ? 0 : kPlacesValues));
+      if (p.cut) {
+        r.job = job_record(*e.kernel, e.layout, e.offset, e.step, e.number ? 0 : kPlacesShares | (e.step ? 0 : kPlacesValues));
+        r.uv = std::uint32_t(e.places), r.patches = std::uint32_t(e.words);
       } else {
         r.job = job_record(*e.kernel, e.layout, e.offset);
       }
       r.main = std::uint32_t(main_groups(e.layout)), r.seam = e.layout.seam_words;
       for (int axis = 0; axis < 2; ++axis) {
         r.first[axis] = std::uint32_t(p.units[axis]);
-        p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout) / (p.patches ? e.layout.steps : 1);
+        p.units[axis] += extent(axis ? Pass::Fixup : Pass::Evaluate, e.layout) / (p.cut ? e.layout.steps : 1);
       }
       p.leaves += e.leaves.size();
       p.records.push_back(r);
