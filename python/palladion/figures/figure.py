@@ -936,10 +936,10 @@ class Figure:
                     to = hangs + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
                 return to
 
-            E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else np.repeat(np.eye(3)[None], n, 0)
+            E = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) if walks else body if limb.level and not limb.stands else np.repeat(np.eye(3)[None], n, 0)
             for _ in range(4 if holds and not limb.stands else 1):  # how its end is turned goes by where it is
                 turns = chain.bent(hangs, end_at(E if about is None else about @ E), body, told)
-                E = E if limb.stands else turns[-1]
+                E = E if limb.stands or limb.level else turns[-1]
             self.wants[name] = end_at(E if about is None else about @ E)
             if limb.to is None:
                 turns = [*turns, E if about is None else about @ E]

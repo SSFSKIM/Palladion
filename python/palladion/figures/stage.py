@@ -359,6 +359,11 @@ class Figure(Posable, SpaceHandle):
             return super().__getitem__(name)
         return self._itself._part(name)
 
+    def _looked_at(self) -> Part:
+        """What of it others look at, and reach for, who are told to with nothing more said."""
+        body = self.plain.card.body
+        return self._itself._part("head" if "head" in body else "hips" if "hips" in body else next(iter(self.plain.rig.bones)))
+
     def _part(self, name: str, still: bool | str = False) -> Part:
         """`still`: where the part is but for what its body does of itself for hands and looks, for two who look at each other; "looks": but for
         what it does for looks alone. "built": a bone's own frame that lies, at rest, where the figure's does, for what is written in its places."""

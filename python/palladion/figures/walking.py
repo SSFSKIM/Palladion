@@ -24,6 +24,7 @@ from palladion.rig import acting
 from palladion.rig import walk as G
 from palladion.rig.paces import PACES, Going, Paces
 from palladion.rig.paces import Legs as Pairs
+from palladion.rig.reads import now
 from palladion.rig.skeleton import Skeleton, _list
 from palladion.timeline.animation import Animation, Change, Parallel, Sequential
 
@@ -748,6 +749,8 @@ def _where(of):
     """A place that a walk goes to or that it is to look to, at this line of the script."""
     from .stage import goal_now
 
+    if hasattr(of, "_looked_at"):
+        return np.asarray(now(tuple(of.get_center())[:3], "a place"), float)
     if isinstance(of, Mobject) or hasattr(of, "get_center"):
         return np.asarray(goal_now(Goal(of)), float)
     p = tuple(of)

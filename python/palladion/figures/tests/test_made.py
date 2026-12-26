@@ -165,3 +165,11 @@ def test_a_hose_is_fast_at_both_ends():
     S = F.rig(F.said(dict(F.pose({"swing": .7, "hook": {"at": (-.3, -.6, .5)}}).items()), 1), 1)
     B, end = F.rig.bones, np.array((.05, -.45, .7, 1))
     assert np.allclose(*((S.matrix(b) @ B[b]["back"] @ end)[0, :3] for b in ("h 2", "stick")), atol=1e-6)
+
+
+def test_a_hook_that_is_level_stays_so():
+    for level in (True, False):
+        f = P.Figure.made("arm", {"post": (0, 0, 0), "boom": ("post", (0, 0, .5)), "stick": ("boom", (0, -.45, .95)), "hook": ("stick", (0, -.95, .6))}, limbs={"hook": {"bones": ("boom", "stick", "hook"), "level": level}}, own={"swing": ["post turn.z 1"]})
+        F = f.plain
+        S = F.rig(F.said(dict(F.pose({"swing": .7, "hook": {"at": (.3, -.6, .5)}}).items()), 1), 1)
+        assert (S.matrix("hook")[0, 2, 2] > 1 - 1e-6) == level and np.allclose(S.matrix("hook")[0, :3, 3], (.3, -.6, .5), atol=1e-3)
