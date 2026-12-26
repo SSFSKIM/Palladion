@@ -40,7 +40,7 @@ WIDER = 1.07
 #: It has a second bone below the knee if so much of the shin is under it.
 SHIN = .12
 #: Places along a thread, at which the drawing is held.
-PLACES = 7
+PLACES = 8
 #: How much of a leg's length its thigh and its shin are thick to one side, where nothing drawn on it says so.
 THICK = .075
 #: How soft it comes to lie on something, in radians.
@@ -136,7 +136,10 @@ class Threads:
         self._heights = np.linspace(-self._from, hem.deep, HEIGHTS)
         up = -np.linspace(*LEAVES, 25) * self._from  # from the joint upwards
         wide = np.interp(up, self._heights, np.subtract(hem.right, hem.left))
-        self.rise = -float(up[np.argmax(wide <= WIDER * wide.min())])
+        rise = -float(up[np.argmax(wide <= WIDER * wide.min())])
+        # One of the places on the threads is at the joint: what lies there goes as the body does.
+        over = min(max(round(PLACES * rise / (rise + hem.deep)), 1), int(PLACES * (most := LEAVES[1] * self._from) / (most + hem.deep)) or 1, PLACES - 2)
+        self.rise = hem.deep * over / (PLACES - over)
         self.long = self.rise + hem.deep
         #: The places on the threads, as shares of their length: closer where it leaves the body.
         self.shares = np.linspace(0, 1, PLACES + 1)[1:]
@@ -192,7 +195,7 @@ class Threads:
         return np.stack([(self.weights(p + d) - self.weights(p - d)) / (2 * e) for d in (np.array([e, 0.0]), np.array([0.0, e]))], axis=1)
 
     def start(self, side: int) -> np.ndarray:
-        """Where a thread is that hangs, `side` 0 or 2: at the joint's height."""
+        """Where a thread is that hangs, `side` 0, 1 or 2: at the joint's height."""
         q = np.r_[0, self.shares]
         return np.array([np.interp(self.rise / self.long, q, self.rest[side, :, c]) for c in (0, 1)])
 
@@ -253,49 +256,60 @@ class Legs(NamedTuple):
 
 
 class Falling:
-    """The threads of one drawing in the film: the values that say where they are, and what they remember. `own` makes a value the figure's."""
+    """The threads of one drawing in the film: the values that say where they are, and what they remember. `bone`: the joint at the end of the one that carries it;
+    `own` makes a value the figure's."""
 
-    def __init__(self, threads: Threads, how: Hang, legs: Legs, frequency: float, own: Callable, pair: Callable):
-        self.threads, self.how, self.legs = threads, how, legs
+    def __init__(self, threads: Threads, how: Hang, bone: str, legs: Legs, frequency: float, own: Callable, pair: Callable):
+        self.threads, self.how, self.bone, self.legs = threads, how, bone, legs
         self.spring = how.spring.but(frequency=how.spring.frequency * frequency, weight=how.much)
         self.values = tuple(own(pair()) for _ in range(len(threads)))
         self.spots = tuple(own(pair()) for _ in range(len(threads)))
         count = len(threads.bones(0))
         self.swings = tuple(tuple(tuple(own(pair()) for _ in range(3)) for _ in range(count)) for _ in range(2))
-        self.turned, self.pins = (tuple(own(pair()) for _ in range(2)) for _ in range(2))  # how the back is there, and where they hang from
+        self.turned, self.pins = own(pair()), tuple(own(pair()) for _ in range(2))  # how the back has turned there, and where they hang from
         self.wide = tuple(own(pair()) for _ in range(2))  # how far aside the ground sends them
         self.short = tuple(own(pair(1.0)) for _ in range(2))  # how much of their length they have left
         self.least = tuple(tuple(own(pair()) for _ in range(count)) for _ in range(2))
 
     @property
     def trackers(self) -> tuple:
-        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), *self.turned, *self.pins, *self.wide, *self.short, *(t for side in self.least for t in side))
+        return (*self.values, *self.spots, *(t for side in self.swings for b in side for t in b), self.turned, *self.pins, *self.wide, *self.short, *(t for side in self.least for t in side))
 
-    def fall(self, base: Callable, placed: Mapping, ground, stage: Stage, put: Callable) -> None:
-        """Writes the values: `base(places)` where the back has places of the drawing, `placed` the joints, `ground` how high the ground is, None for none."""
+    def fall(self, base: Callable, body, placed: Mapping, ground, stage: Stage, put: Callable) -> None:
+        """Writes the values: `base(places)` where the back has places of the drawing, `body` how it has turned there, `placed` the joints, `ground` how
+        high the ground is, None for none."""
         t = self.threads
         read = lambda v, i=0: v.node.read("value", i)  # noqa: E731
-        q, tops = np.r_[0.0, t.shares], base(t.rest[:, 0])
-        middles, turns, shorts = (q[1:] + q[:-1]) / 2, [], []
+
+        def kept(v, x, y=0.0) -> tuple:
+            put(v.node, "value", (x, y))
+            return read(v, 0), read(v, 1)
+
+        joint, there = t.rise / t.long, base(t.rest[:, 1:].reshape(-1, 2))
+        pins = base([t.start(k) for k in range(3)])
+        body, _ = kept(self.turned, body)
+        over = int(round(joint * PLACES))
+        above, below = np.r_[0.0, t.shares[:over]], t.shares[over - 1:]
+        ways = lambda k, q: np.diff(np.stack([np.interp(q, np.r_[0.0, t.shares], t.rest[k, :, c]) for c in (0, 1)], axis=1), axis=0).tolist()  # noqa: E731
+
+        def leaves(k: int, turns: Sequence) -> list[tuple]:
+            """How far the thread is from the body that it leaves, at each place down to the joint: what it has turned away from it, summed up."""
+            x = y = 0.0
+            out, (c, s) = [], (X.cos(body), X.sin(body))
+            for turn, (dx, dy) in zip(turns, ways(k, above)):
+                co, si = X.cos(turn) - c, X.sin(turn) - s
+                x, y = x + co * dx - si * dy, y + si * dx + co * dy
+                out.append((x, y))
+            return out
+
+        turns, shorts = [], []
         for n, (side, k) in enumerate(((-1, 0), (1, 2))):
-            (px, py), = base([t.start(k)])
-            (tx, ty), (wx, wy) = tops[k], (float(v) for v in t.start(k) - t.rest[k, 0])
-            body = X.arctan2(wx * (py - ty) - wy * (px - tx), wx * (px - tx) + wy * (py - ty))  # how the back has turned there
-            put(self.turned[n].node, "value", (body, 0.0))
-            body = read(self.turned[n])
-            # Down to the joint the body holds what lies on it, and what is under it hangs away from it.
-            px, py = tx, ty
-            above = np.r_[q[q < t.rise / t.long], t.rise / t.long]
-            ways = np.diff(np.stack([np.interp(above, q, t.rest[k, :, c]) for c in (0, 1)], axis=1), axis=0).tolist()
-            for turn, (dx, dy) in zip(self._along((above[1:] + above[:-1]) / 2, side, body, [-stage.tilt * self.how.much + (1 - self.how.much) * body]), ways):
-                co, si = X.cos(turn), X.sin(turn)
-                px, py = px + co * dx - si * dy, py + si * dx + co * dy
-            put(self.pins[n].node, "value", (px, py))
-            px, py = read(self.pins[n], 0), read(self.pins[n], 1)
-            at, carrier, swung, wide = (px, py), body, [], None
+            # What it hangs from: down to the joint the body holds what lies on it, and what is under it hangs away from it.
+            off = leaves(k, self._along((above[1:] + above[:-1]) / 2, side, body, [-stage.tilt * self.how.much + (1 - self.how.much) * body]))[-1]
+            at, carrier, swung, wide = kept(self.pins[n], pins[k][0] + off[0], pins[k][1] + off[1]), body, [], None
+            top = at[1]
             if ground is not None:  # so little is left under it that folds don't take up the rest: it goes aside
-                put(self.wide[n].node, "value", (spreads(py - ground, FOLDS * t.hem.deep), 0.0))
-                wide = read(self.wide[n])
+                wide, _ = kept(self.wide[n], spreads(top - ground, FOLDS * t.hem.deep))
             for i, (_, _, way) in enumerate(t.bones(k)):
                 x, y = (float(v) for v in way)
                 long, lies = math.hypot(x, y), math.atan2(side * x, -y)
@@ -307,8 +321,7 @@ class Falling:
                     most = least[0]
                     for more in least[1:]:
                         most = _most(most, more)
-                    put(self.least[n][i].node, "value", (most - lies, 0.0))
-                    held = read(self.least[n][i])
+                    held, _ = kept(self.least[n][i], most - lies)
                     within = (lambda v, held=held: X.maximum(v, held)) if side > 0 else (lambda v, held=held: X.minimum(v, -held))
                 nodes = [v.node for v in self.swings[n][i]]
                 turn, writes = bone(nodes, i, (x, y), at, carrier, self.spring, stage, put=put, within=within)
@@ -318,27 +331,23 @@ class Falling:
                 co, si = X.cos(turn), X.sin(turn)
                 at, carrier = (at[0] + co * x - si * y, at[1] + si * x + co * y), turn
                 swung.append(turn)
-            turns.append(self._along(middles, side, body, swung))
-            short = 1.0
-            if ground is not None:
-                put(self.short[n].node, "value", (X.clip((ty - ground) / X.maximum(ty - at[1], 1e-6), FOLDS, 1.0), 0.0))
-                short = read(self.short[n])
-            shorts.append(short)
-        turns.insert(1, [(a + b) / 2 for a, b in zip(*turns)])
+            turns.append([self._along((q[1:] + q[:-1]) / 2, side, body, swung) for q in (above, below)])
+            shorts.append(1.0 if ground is None else kept(self.short[n], X.clip((top - ground) / X.maximum(top - at[1], 1e-6), FOLDS, 1.0))[0])
+        turns.insert(1, [[(a + b) / 2 for a, b in zip(*both)] for both in zip(*turns)])
         shorts.insert(1, sum(shorts) / 2)
-        there = iter(base(t.rest[:, 1:].reshape(-1, 2)))
-        for k, (along, short) in enumerate(zip(turns, shorts)):
-            x, y = tops[k]
-            for m, (turn, (dx, dy)) in enumerate(zip(along, np.diff(t.rest[k], axis=0).tolist())):
-                co, si = short * X.cos(turn), short * X.sin(turn)
+        for k in range(3):
+            first = k * PLACES
+            off = leaves(k, turns[k][0])
+            for m, by in enumerate(off):
+                put(self.values[first + m].node, "value", by)
+            x, y = pins[k][0] + off[-1][0], pins[k][1] + off[-1][1]
+            for m, turn, (dx, dy) in zip(range(over, PLACES), turns[k][1], ways(k, below)):
+                co, si = shorts[k] * X.cos(turn), shorts[k] * X.sin(turn)
                 x, y = x + co * dx - si * dy, y + si * dx + co * dy
                 if ground is not None:
                     y = X.maximum(y, ground)
-                spot = self.spots[k * PLACES + m]
-                put(spot.node, "value", (x, y))
-                x, y = read(spot, 0), read(spot, 1)
-                bx, by = next(there)
-                put(self.values[k * PLACES + m].node, "value", (x - bx, y - by))
+                x, y = kept(self.spots[first + m], x, y)
+                put(self.values[first + m].node, "value", (x - there[first + m][0], y - there[first + m][1]))
 
     def _along(self, shares: np.ndarray, side: int, body, swung: Sequence) -> list:
         """How a thread is turned at shares of its length: as the back where it leaves it, and then as its bones, round from the one to the next. What turns

@@ -45,13 +45,15 @@ from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, 
 from .skin import Added
 from .spring import Spring, following
 from .stance import answer
-from .trunk import Trunk, _up_from
+from .trunk import BOWS, Trunk, _up_from
 from .walk import Limbs, Sole, sole_of
 
 #: How far past a limb's last joint its drawing goes at least, in shares of the bone there, for that joint to bend it.
 END = .25
 #: The joints at which a drawing of a limb has two straight bones that meet; and how near one its thickness is taken, in shares of the shorter bone.
 HINGES, NEAR = ("elbow", "knee"), .3
+#: At which pull on its hands, as a share of its weight, a body hangs altogether; and how much one bows that is pressed together, for each share of its length.
+HANGS, PRESSED = .45, 2.5
 
 
 class Rig(Sees):
@@ -64,7 +66,8 @@ class Rig(Sees):
     `loose`: the chains that hang and come after, `{"tail": P.Spring(1.6, .25)}`, which feel the figure go through the scene.
     `sole`: a foot's shape as the ground meets it, how high the ankle is over it and how far it goes from there back to the heel and
     forward to the ball; as legs have it unless given. `alive`: how much the body does by itself, 0 for nothing: it breathes while it stands, and leans against a raised arm, the head
-    a little late; 1 as a calm person does.
+    a little late; 1 as a calm person does. `gives`: how much its back bows where its hands carry its weight and where it is pressed together, 1 unless
+    said, 0 for a body as stiff as a board.
 
     `add(part, on=...)` puts a part on a joint, with which it goes whole, on a chain, along which it bends, or on marks (`mark`), by
     which it bends. What is added later lies on top. `girl["right hand"]` is a joint, to read, to follow and to turn;
@@ -76,7 +79,7 @@ class Rig(Sees):
 
     def __init__(self, art: Mobject | None = None, *, joints: Mapping[str, Sequence[float]] | Mobject,
                  chains: Mapping[str, str | Sequence[str]] | None = None, sides: Iterable[str] = (), profile: str | None = None,
-                 parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0,
+                 parts: Mapping[str, str | Mobject | Sequence] | None = None, loose: Mapping[str, Spring] | None = None, alive: float = 0.0, gives: float = 1.0,
                  sole: Sole | Sequence[float] | None = None, key: str | None = None, **layer):
         if isinstance(joints, Mobject):
             joints = dots(joints, art)
@@ -87,6 +90,7 @@ class Rig(Sees):
         self._columns: dict = {}  # a way of bending, and the values that its parts bend by: (a chain or marks, which of them)
         self._marks: dict[str, _Hung] = {}
         self._drawn: dict[str, Mobject] = {}  # its parts that have a name
+        self.gives = float(gives)
         self.alive, self._late = float(alive), {}  # what the body does by itself, and the values in it that come after
         self._breath: tuple | None = None  # the time and how much, by which it breathes
         self._steps: dict[str, ValueTracker] = {}  # a walk's numbers, those that any walk of it has moved
@@ -362,7 +366,7 @@ class Rig(Sees):
         how, s = self._hangs.get(chain), self.skeleton
         if how is not None and not how.much:
             return None
-        legs = self.limbs.legs if self._trunk is not None and self._stands_alive() else ()
+        legs = self._stands_on()
         at = names[0] if how is None or how.below is None else how.below
         if how is None and (not legs or at in s.limbs() or at not in _up_from(s, legs[0][0])):
             return None
@@ -377,7 +381,7 @@ class Rig(Sees):
             place = place[0], sum(s.rest[leg[0]][1] for leg in legs) / len(legs)
             long = max(long, s.rest[at][1] + up[1] - place[1])
         thigh = math.hypot(*s.bone(legs[0][1])) if legs else long
-        return _Pinned(how, place, RISE * long, how.reach * thigh, legs)
+        return _Pinned(how, place, RISE * long, how.reach * thigh, legs, names[1] if at == names[0] else at)
 
     def _size(self) -> float:
         """How large the figure stands at this line, 1 where that follows a value."""
@@ -492,9 +496,16 @@ class Rig(Sees):
         self._columns[how] = way, values
         return how
 
+    def _stands_on(self) -> tuple:
+        """Its legs, if it is upright and stands on them; a bust, whose lowest limbs are its arms, on none."""
+        if self._trunk is None or not self._stands_alive():
+            return ()
+        s, legs = self.skeleton, self.limbs.legs
+        return legs if all(s.rest[leg[2]][1] < s.rest[s.root][1] - .4 * self.limbs.leg for leg in legs) else ()
+
     def _threads(self, takes: "_Takes") -> Falling:
         """The threads by which what lies past a joint hangs, as it was drawn."""
-        s, (how, at, rise, _, legs), hem = self.skeleton, takes.pinned, takes.hem
+        s, (how, at, rise, _, legs, bone), hem = self.skeleton, takes.pinned, takes.hem
         knee = shin = None
         if legs:
             knee, shin = at[1] - sum(s.rest[leg[1]][1] for leg in legs) / len(legs), math.hypot(*s.bone(legs[0][2]))
@@ -505,7 +516,7 @@ class Rig(Sees):
             wide = [t.first for (c, _), (_, t, _, _) in self._laid.items() if t.names[:1] == leg[1:2]]
             thick.append(min(max([THICK * long, *wide]), .2 * long))
         slow = math.sqrt(max(sum(math.hypot(*s.bone(leg[1])) for leg in legs) / len(legs) if legs else hem.deep, 1e-9) * 1.4 / hem.deep)
-        return Falling(threads, how, Under.under(threads, legs, s.rest, thick), min(max(slow, .8), 1.8), self._own, Pair)
+        return Falling(threads, how, bone, Under.under(threads, legs, s.rest, thick), min(max(slow, .8), 1.8), self._own, Pair)
 
     def _ground(self):
         """How high the ground is that its feet stand on, as far as that is known: under the soles as it was drawn, or under a foot that is lower."""
@@ -578,7 +589,7 @@ class Rig(Sees):
         moves = self._moves()
         placed = s.placed(moves, keep=keep, loose={j: loose(j, *how) for j, how in self._loose.items()})
         if self._goes_by:
-            for t, v in zip(self._goes_by, self._trunk.taken(moves, out_by, placed)):
+            for t, v in zip(self._goes_by, self._trunk.taken(moves, out_by, placed, bow=self._bows(moves, placed))):
                 write(t.node, "value", v)
         for n, m in self._marks.items():
             placed[n] = Placed(*keep("place", n, self._mark_at(n, m, placed, stage)), 0.0)
@@ -590,9 +601,46 @@ class Rig(Sees):
                 return [tuple(sum((float(w) * v[c] for w, v in zip(row, values) if abs(w) > 1e-9), float(p[c])) for c in (0, 1)) for p, row in zip(np.asarray(places, float), way.weights(places))]
 
             ground = None
-            if falls.legs.joints and self._stands_alive() and self._trunk is not None:
+            if falls.legs.joints and self._stands_on():
                 ground = X.minimum(self._ground(), float(falls.threads.rest[:, :, 1].min()))
-            falls.fall(base, placed, ground, stage, write)
+            at = falls.bone
+            (x, y), a, b = self.skeleton.bone(at), placed[self.skeleton.parent[at]], placed[at]
+            dx, dy = b.x - a.x, b.y - a.y
+            falls.fall(base, X.arctan2(x * dy - y * dx, x * dx + y * dy), placed, ground, stage, write)
+
+    def _carried(self, moves: Moves, placed: Mapping[str, Placed]) -> tuple:
+        """What carries it, where it isn't its feet alone: how much of its weight hangs on its hands, 0 to 1, below 0 where it does so to the side of negative x. It
+        is as much as its middle is farther out than its feet, against how high up the hands hold."""
+        arms = {arm[2] for arm in self.limbs.arms}
+        hands = [(r.weight, placed[r.end]) for r in moves.reaches if r.end in arms and r.weight is not None]
+        if not hands:
+            return 0.0
+        feet = [placed[leg[2]] for leg in self.limbs.legs]
+        low, high = (placed[c.on] for c in (self._trunk.pairs[n] for n in (next(iter(self._trunk.pairs)), [*self._trunk.pairs][-1])))
+        middle, stands, floor = (low.x + high.x) / 2, sum(f.x for f in feet) / len(feet), sum(f.y for f in feet) / len(feet)
+        apart = abs(feet[0].x - feet[-1].x) / 2 + (self._sole or sole_of(self.limbs.leg)).ball
+        off = middle - stands
+        out = X.maximum(X.sqrt(off * off + 1e-9) - apart, 0.0)
+        bears = 0.0
+        for much, hand in hands:
+            bears = X.maximum(bears, much * out / X.maximum(hand.y - floor, .4 * self.limbs.leg))
+        return X.sign(off) * _smooth(bears / HANGS)
+
+    def _bows(self, moves: Moves, placed: Mapping[str, Placed]) -> tuple:
+        """How far the middle of its body goes out of the line from its hips to its shoulders: down and out where its hands carry it, as anything does that hangs
+        between two holds, and back where it is pressed together."""
+        t = self._trunk
+        if not self.gives or ("", "bow") not in t.names or not self._stands_on():
+            return 0.0, 0.0
+        low, high = (placed[t.pairs[n].on] for n in ([*t.pairs][0], [*t.pairs][-1]))
+        x, y = high.x - low.x, high.y - low.y
+        much = self._carried(moves, placed)
+        if self.skeleton.profile and self.limbs.back and (back := [v for j in self.skeleton.find(self.limbs.back) if (v := moves.stretch.get(j)) is not None]):
+            much = much - self.skeleton.profile * PRESSED * X.maximum(1 - sum(back[1:], back[0]) / len(back), 0.0)
+        if not isinstance(much, X.Expr) and not much:
+            return 0.0, 0.0
+        much = self.gives * BOWS * X.tanh(much)
+        return much * y, -much * x
 
     def _stage(self) -> Stage:
         """Where the figure's coordinates are in the scene, whose air and whose down what is loose on it feels."""
@@ -849,13 +897,14 @@ class Rig(Sees):
 
 class _Pinned(NamedTuple):
     """From where a drawing hangs: how, the joint's place as drawn, how far above it the cloth begins to leave the body, how far down it must go to hang, and the
-    limbs it lies on."""
+    limbs it lies on, and the joint at the end of the bone that carries it."""
 
     how: Hang
     at: tuple[float, float]
     rise: float
     least: float
     legs: tuple
+    bone: str
 
 
 class _Hung(NamedTuple):

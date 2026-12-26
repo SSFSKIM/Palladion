@@ -13,6 +13,9 @@ edges, where the round goes out of sight; one side of the joint comes to be narr
 so narrow that it folds. A body turned so is a little wider than from the side: some of its front shows. Of a body that faces us the
 joints are at its edges, and each has its own half; its middle goes round to the side that goes back.
 
+**It bows** (`"bow"`): the middle of the body, between hips and shoulders, goes out of the line through them, as weight or a press has it
+(`figure.Rig._bows`); at both ends it stays where the joints are.
+
 **Along it** the waist takes up what is between the chest's turn and the hips'. Above the shoulders the collar goes less far, being narrower,
 and what is under the head not at all; what hangs below the hips goes with them."""
 
@@ -36,6 +39,8 @@ ROOM = 1.5
 SIDE, FACE = (.34, .26), (.17, .17)
 #: How much of the shoulders' way the collar goes.
 COLLAR = .45
+#: How far its middle bows out at the most, as a share of the way from the hips to the shoulders.
+BOWS = .2
 
 
 def _smooth(u):
@@ -86,6 +91,8 @@ class Trunk:
         sides = [SIDES[self.near]] if s.profile else [*SIDES]
         first = next(iter(self.pairs))
         self.names = tuple((n, what) for n in self.pairs for what in (*sides, *(["middle"] if not s.profile else ["wider"] if n != first else [])))
+        if len(self.pairs) > 1:
+            self.names += (("", "bow"),)
         #: What else hangs from the body, and is no joint of its back: how much of each pair's way it goes.
         self._riders = {}
         if s.profile:
@@ -136,16 +143,22 @@ class Trunk:
                 continue
             left, right = (1 - _falls(side * x / c.wide, *FACE) for side in (c.side, -c.side))
             columns += [high[:, k] * left, high[:, k] * right, high[:, k] * (1 - left - right)]
+        if ("", "bow") in self.names:
+            u = np.clip((h - self._high[0]) / (self._high[-1] - self._high[0]), 0, 1)
+            columns.append((4 * u * (1 - u)) ** 2)
         return np.stack(columns, axis=1)
 
     def slopes(self, points) -> np.ndarray:
         p, e = np.asarray(points, float).reshape(-1, 2), 1e-6 * max(c.wide for c in self.pairs.values())
         return np.stack([(self.weights(p + d) - self.weights(p - d)) / (2 * e) for d in (np.array([e, 0.0]), np.array([0.0, e]))], axis=1)
 
-    def taken(self, moves, out_by: Mapping[str, tuple], placed: Mapping, m=X) -> list[tuple]:
-        """Its values in a pose, in the order of `names`: `out_by` how far each joint is out of its place."""
+    def taken(self, moves, out_by: Mapping[str, tuple], placed: Mapping, m=X, bow: tuple = (0.0, 0.0)) -> list[tuple]:
+        """Its values in a pose, in the order of `names`: `out_by` how far each joint is out of its place, `bow` how far its middle is."""
         out = []
         for n, what in self.names:
+            if what == "bow":
+                out.append(bow)
+                continue
             c, turned = self.pairs[n], placed[self.pairs[n].on].turn
             if what in SIDES:
                 out.append(out_by.get(c.tops[SIDES.index(what)], (0.0, 0.0)))
@@ -177,6 +190,8 @@ class Trunk:
                     if of == n:
                         m[i] = np.array(way) * c.wide if what in SIDES else (FRONT * .6, 0.0) if what == "wider" else (DEEP * way[0] * c.wide, 0.0)
                 out.append(m)
+        if ("", "bow") in self.names:
+            out += [np.eye(len(self))[-1][:, None] * (way * BOWS * (self._high[-1] - self._high[0]) * self.across) for way in (1, -1)]
         return out
 
 
