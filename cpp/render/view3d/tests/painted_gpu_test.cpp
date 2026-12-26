@@ -98,6 +98,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Drawing& d, const 
 
 double light(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 double shown(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
+constexpr U kEach = 12;  // so many places of a pixel, along each of its sides, are its light
 // Where on the drawing a ray from (0, 0, away) through the place (x, y) of the picture, in pixels, meets it, if it does.
 std::optional<std::array<double, 2>> met(const scene::Mat4& m, double x, double y) {
   const double dx = x - .5 * W, dy = .5 * H - y, dz = -away();
@@ -109,7 +110,6 @@ std::optional<std::array<double, 2>> met(const scene::Mat4& m, double x, double 
 }
 // The light of the flat drawing where the picture's pixels see it, over the background; `whole`: whether all of a pixel sees it.
 std::vector<double> seen(const c2::Cells& all, U fine, const Pose& p, std::vector<bool>* whole = nullptr) {
-  constexpr U kEach = 12;
   const scene::Mat4 m = plane_of(p);
   std::vector<double> out(3 * W * H);
   if (whole) whole->assign(W * H, true);
@@ -232,7 +232,7 @@ c2::Cells coarser(const c2::Cells& all, U fine) {
 // How far flat drawings are from their light that show what the picture does, a tile each and by the map that the card has at the
 // tile's middle, so that a pixel covers as much of the drawing: of the picture's pixels that `counts` has.
 double flat_off(const Drawing& d, const c2::CpuResources& images, const Pose& p, const std::vector<bool>& counts) {
-  constexpr U kFine = 4, kTile = 16;
+  constexpr U kFine = kEach, kTile = 8;
   const scene::Mat4 m = plane_of(p);
   const auto shown_at = [&](double u, double v) {
     const double per = away() / (away() - u * m[2] - v * m[6]);
@@ -255,7 +255,7 @@ double flat_off(const Drawing& d, const c2::CpuResources& images, const Pose& p,
       const c2::Cells one = drawn(1), mean = coarser(drawn(kFine), kFine);
       for (U j = 0; j < kTile; ++j)
         for (U i = 0; i < kTile; ++i)
-          for (U k = 0; k < 3 && counts[(y + j) * W + x + i]; ++k) square += std::pow((double(one.at(i, j, k)) - double(mean.at(i, j, k))) / 257, 2), ++many;
+          for (U k = 0; k < 3 && counts[(y + j) * W + x + i] && one.at(i, j, 3) == 65535 && mean.at(i, j, 3) == 65535; ++k) square += std::pow((double(one.at(i, j, k)) - double(mean.at(i, j, k))) / 257, 2), ++many;
     }
   return std::sqrt(square / double(std::max<std::size_t>(many, 1)));
 }
@@ -312,7 +312,7 @@ TEST(PaintedGpu, OnALeaningCardTheLightOfWhatIsSeen) {
       // `level`, in the same places and as narrow. An image that is seen small has its edge from its coarser copies, and a form's lines
       // thinner than a pixel are there or not. The bent ones have both.
       static const std::map<std::string, double> kMost{{"groups", .8}, {"gradients", 2}, {"blurs", 2.5}, {"images", 30}, {"fields", 5.5}, {"forms", 4}, {"edges", 1.2}, {"bent", 10}};
-      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), 1.2 * level));
+      EXPECT_LT(o.rms, std::max(kMost.at(d.name.substr(0, d.name.find(' '))), level));
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -356,7 +356,7 @@ TEST(PaintedGpu, LitStrokesOnALeaningCardAreTheCpus) {
       const Off cpu = off(name + " cpu", got, same, &covered), light = off(name, got, want, &whole);
       std::printf("[painted] %-14s: %.3f of 255 rms, %.1f at %u,%u to the CPU; %.3f rms to the flat drawing, which as narrow is off by %.3f itself\n", name.c_str(), cpu.rms, cpu.most, cpu.x, cpu.y, light.rms, level);
       EXPECT_LE(cpu.most, 1.1);
-      EXPECT_LT(light.rms, 1.3 * level + 3.5);  // as plane_draw_test.cpp has it: strokes finer than a pixel are read as one, flat ones too
+      EXPECT_LT(light.rms, 1.2 * level);  // strokes finer than a pixel are read as one, flat ones too
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));
