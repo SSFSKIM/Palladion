@@ -49,14 +49,14 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
-from palladion.core.nodes import Morph, _Path2D
+from palladion.core.nodes import _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
 from . import cuts
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import linked
+from .membership import follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -97,6 +97,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     _base_warp_scene = None
     _layout_method = None
     _held_handles = MappingProxyType({})
+    _PATH = LAYS_OUT = KEEPS_ROOM = False
+    _grows_within = None
+    _outlined = None
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -109,7 +112,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
-        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+        if isinstance(node, _Path2D) and _is_zero(node.base("fill_opacity")):
             self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:
@@ -244,12 +247,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         note_change(self)
-        if _EMITTING[0]:
+        if _EMITTING[0] and (not _QUIET[0] or is_taken(self)):  # what is settling works on copies of its own
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
                                "the hand-over, so every clip written after sees them: what needs them asks there")
-        from .membership import link
-
         old, self._submobjects = self._submobjects, members
         self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
@@ -323,8 +324,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
-        from .membership import follow
-
         follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
@@ -880,14 +879,22 @@ def note_change(handle) -> None:
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
 
-@contextlib.contextmanager
-def settling():
-    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
-    _QUIET[0] += 1
-    try:
-        yield
-    finally:
+class _Settling:
+    """`settling`: a class, as a generator's context costs more than what most of them hold."""
+
+    def __enter__(self) -> None:
+        _QUIET[0] += 1
+
+    def __exit__(self, *exc) -> None:
         _QUIET[0] -= 1
+
+
+_SETTLING = _Settling()  # it holds nothing: one for all
+
+
+def settling() -> _Settling:
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    return _SETTLING
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
@@ -932,7 +939,7 @@ def take(handles, item) -> None:
 
 # node -> every taken handle on it, in the order they were taken: weak both ways, so the
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
-# scene alive, as `_READ_ONLY_NODES`.
+# scene alive.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 # The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
 # one whose id is may be another, made where a marked one died: the marks themselves say.
@@ -947,9 +954,10 @@ def _register_taker(h) -> None:
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
-    refs[:] = [r for r in refs if r() is not None]
-    if any(r() is h for r in refs):
-        return
+    elif refs:
+        refs[:] = [r for r in refs if r() is not None]
+        if any([r() is h for r in refs]):
+            return
     node_ref = weakref.ref(node)
 
     def gone(r, refs=refs, node_ref=node_ref) -> None:
@@ -989,68 +997,6 @@ def take_with(owner, *handles) -> None:
         take(handles, item)
 
 
-def read_only(handle, *, owner, why: str) -> None:
-    """`handle` and its family are `owner`'s (an item of the timeline) to write, and
-    everyone else's only to read (a transform's morph, which the transform draws):
-    READ_ONLY_HANDLE, naming `why`, refuses a base edit (`_guard_edit`), `.animate` at
-    its first method, and at the compile a clip on its nodes by any item but `owner`
-    (`Compiler._wrote`; presence and paint order are not the author's writes). Reads (a
-    box, an edge, `.live`, `always`) stay allowed. Base edits the SDK makes on the
-    author's behalf (`settling()`) pass, as they pass the timeline's guard.
-
-    The mark is on the handles and on their nodes (`read_only_node`), so a write that
-    reaches a node by another handle, or by a change naming the node itself, is refused
-    too. A copy of `owner` (`Item.copy`, the stand-in a wrapper plays) writes as it."""
-    seen, stack = set(), [handle]
-    while stack:  # the family as it stands, as `take` marks it
-        h = stack.pop()
-        if id(h) in seen or not isinstance(h, Mobject):
-            continue
-        seen.add(id(h))
-        h._read_only = (owner, why)
-        if h.node is not None:
-            _MARKED_NODES.add(id(h.node))
-            _READ_ONLY_NODES[h.node] = weakref.ref(h)
-        stack.extend(h._taken_with())
-        if not h.__dict__.get("_lazy"):
-            stack.extend(h._submobjects)
-
-
-# node -> the read-only handle that marked it: weak both ways, so the mark lives as long as
-# the handle (its owner holds it) and never keeps a node alive.
-_READ_ONLY_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-
-
-def read_only_by(handle):
-    """`(owner, why)` when `handle` is read-only (`read_only`), else None."""
-    return handle.__dict__.get("_read_only")
-
-
-def read_only_node(node):
-    """The read-only handle whose family holds `node` (`read_only`), else None."""
-    if id(node) not in _MARKED_NODES:
-        return None
-    ref = _READ_ONLY_NODES.get(node)
-    h = ref() if ref is not None else None
-    return h if h is not None and "_read_only" in h.__dict__ else None
-
-
-def refuse_read_only(handle, what: str, site=None) -> None:
-    """Raises READ_ONLY_HANDLE for `what` (the write, as the author wrote it) on the
-    read-only `handle`, at `site` (file, line), else at the author's line."""
-    from palladion.expr import call_site
-    from palladion.ir.diagnostics import DiagnosticError
-
-    owner, why = handle.__dict__["_read_only"]
-    file, line = site if site is not None else call_site()
-    name = type(owner).__name__ + (f" {owner.key!r}" if getattr(owner, "key", None) is not None else "")
-    osite = getattr(owner, "site", None)
-    at = f" at {osite[0]}:{osite[1]}" if osite is not None and osite[1] > 0 else ""
-    raise DiagnosticError(
-        "READ_ONLY_HANDLE",
-        f"{what} writes {handle!r}, which {name}{at} owns and others only read: {why}.", file, line)
-
-
 def _record_named(handle, membership: bool) -> None:
     """An edit `_guard_edit` lets through, of a handle an item names: kept for the hand-over,
     which refuses it where an item made before it plays (`edits`)."""
@@ -1075,31 +1021,30 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     `add` converts the incoming node's transform) passes."""
     if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
+    if reading.groups:  # an asker's own way of a read edits something
+        reading.groups.clear()
     if _QUIET[0]:
         return
     at_line.stop(handle)
     held = handle.__dict__
-    if "_taken_by" not in held and "_read_only" not in held and (
-            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
-        ro = taken = None  # as `_marked` finds of a node that never was
+    if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        taken = None  # as `_marked` finds of a node that never was
     else:
-        ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
-    if ro is None and taken is None:
-        _record_named(handle, membership)
+        taken = _marked(handle, "_taken_by", _taken_node)
+    if taken is None:
+        if "_named" in held:
+            _record_named(handle, membership)
         return
     from .animate import FAMILY_METHODS
 
     if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
-        ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
-        if ro is None and taken is None:
+        if taken is not handle:
             _record_named(handle, membership)
             return
     method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
     members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
     prop = isinstance(getattr(type(handle), method, None), property)
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
-    if ro is not None:
-        refuse_read_only(ro, what)
     at_line.stop()
     item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
@@ -1189,9 +1134,8 @@ def _marked(handle, mark: str, by_node):
 
 
 def guard_family(handle) -> None:
-    """Raises BASE_EDIT_AFTER_TIMELINE (READ_ONLY_HANDLE) before an edit of `handle`'s
-    family changes any of it, when the timeline has taken one of its members (one is
-    read-only)."""
+    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of it,
+    when the timeline has taken one of its members."""
     if _QUIET[0]:
         return
     for m in handle.get_family():
@@ -1207,7 +1151,7 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
-    if name == "update" and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder
+    if name in ("update", "read") and isinstance(inner.f_locals.get("name"), str):  # `.animate.<name>(...)`'s recorder, `plain_reads`'s
         return inner.f_locals["name"]
     if name == "__init__":  # a constructor: the class the author made
         own = inner.f_locals.get("self")
@@ -1263,5 +1207,5 @@ def own_nodes(mobjects, what: str) -> list[Node]:
     return [n for n in family_nodes(mobjects, what) if n.casts is None]
 
 
-__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "take", "take_with",
            "settling"]

@@ -1,7 +1,6 @@
 // What the checks of the nodes that draw by the rows of a table share (copies.cpp, lines.cpp): who a node is in a message, and
 // whether the columns that it names are there and of the kind that it needs.
 #pragma once
-#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -28,9 +27,8 @@ class RowChecks {
   struct Wanted {
     const char* what;       // what of the node it gives
     std::uint32_t column;   // kNone for none
-    std::array<schema::ColumnKind, 2> kinds;
-    std::array<std::uint32_t, 2> widths;
-    const char* is;         // the two in words
+    std::vector<std::pair<schema::ColumnKind, std::uint32_t>> may;  // a kind and a width
+    const char* is;         // those in words
   };
   /// `table` as table_of took it.
   void columns(const ir::DiagnosticCode& code, std::uint32_t node, std::uint32_t table, std::span<const Wanted> wanted);

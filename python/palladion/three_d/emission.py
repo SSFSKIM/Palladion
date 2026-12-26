@@ -18,8 +18,8 @@ from palladion.mobject import stepping
 from palladion.mobject.values import fold, is_expr
 from palladion.paint.images import ImagePaint
 from palladion.paint.node import LightPart, lights
-from palladion.theme.colors import color as _color
-from palladion.theme.colors import exact_srgb, srgb_to_linear
+from palladion.theme.colors import exact_srgb
+from palladion.theme.light_colors import light_of
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
@@ -135,7 +135,7 @@ def _strength(value, what: str):
 
 
 def _linear(value) -> tuple:
-    return _DARK if value is None else tuple(map(fold, srgb_to_linear(_color(value))))
+    return _DARK if value is None else tuple(map(fold, light_of(value)))
 
 
 def _dark(what: str, strength):

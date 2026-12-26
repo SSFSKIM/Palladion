@@ -231,7 +231,7 @@ def _pending(what: str, who: str):
 _SETTERS = "set_color", "set_fill", "set_stroke", "_set_paint", "_paints", "_say_fill", "_fills"
 _OWN_SETTERS: dict = {}  # by class: `_own_setters`
 _ONE_COLOR = frozenset((ManimColor, str, type(None)))  # the types of what is no gradient, nor a list of colours
-_MARKS = frozenset(("_taken_by", "_read_only", "_named"))  # an edit of a handle that has one is refused, or told of
+_MARKS = frozenset(("_taken_by", "_named"))  # an edit of a handle that has one is refused, or told of
 
 
 def _own_setters(cls) -> bool:
@@ -253,7 +253,7 @@ def undrawn_field(handle, prop):
 
 def drawn(handle) -> list:
     """The objects `handle` stands for in the order things are drawn in: itself, or a group's members."""
-    from .membership import members_now
+    from palladion.mobject.membership import members_now
 
     out = [] if handle.node is None else [handle]
     if not handle._owns_members():
@@ -479,7 +479,7 @@ class StyleMixin:
                 raise NotImplementedError(f"{type(self).__name__}: the colour of a lit surface does not follow a value "
                                           "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
-            node.color_by = None  # one colour now, whatever it was coloured by
+            node.color_by = node.color_scale = None  # one colour now, whatever it was coloured by
             if node.maps:
                 from palladion.three_d.images import tidy
 

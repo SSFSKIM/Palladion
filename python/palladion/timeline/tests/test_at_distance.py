@@ -404,6 +404,15 @@ def test_a_target_made_from_the_thing_itself_is_no_other_place():
     s.to_wire()
 
 
+def test_what_replaces_a_thing_is_put_elsewhere_amid_that(frames):
+    s = scene(x := P.Square().at_distance(10))
+    s.play(s.camera.animate.travel(5))
+    s.play(P.ReplacementTransform(x, y := P.Circle().shift(2 * P.RIGHT)), P.Sequential(P.Wait(.3), y.animate(run_time=0).move_to(P.UP)))
+    s.play(P.Wait(.1))
+    for f in frames(s, 12, 15, 20):
+        assert f.z == pytest.approx([5]) and not f.flat
+
+
 # -- what is one layer --------------------------------------------------------------------------------
 def test_a_group_is_one_picture_and_what_is_made_about_it_or_of_it_goes_with_it(frames):
     pair = P.VGroup(P.Square(), P.Circle()).at_distance(10)
@@ -866,6 +875,12 @@ def takes_the_shape_of_what_is_elsewhere():
     return s
 
 
+def comes_out_of_what_is_elsewhere():
+    s = scene(x := dot().at_distance(9))
+    s.play(P.TransformFromCopy(x, dot(1)))
+    return s
+
+
 def a_part_of_its_own():
     pair = P.VGroup(dot(), dot()).at_distance(9)
     pair[0].at_distance(5)
@@ -940,6 +955,7 @@ def goes_two_ways():
     (laid_out_twice_at_once, "at the moment it is laid out for"), (let_go_of_in_the_world, r"at_distance\(None\)"),
     (turns_into_what_is_elsewhere, "Give what it turns into no distance"),
     (turns_from_flat, "Give what it turns into no distance"), (takes_the_shape_of_what_is_elsewhere, "stand differently"),
+    (comes_out_of_what_is_elsewhere, "Give both the same distance"),
     (a_part_of_its_own, "call it on the whole"), (a_part_made_flat, "call it on the whole"), (a_part_moved, "call it on the whole"),
     (amid_a_move_of_the_camera, r"Write `x\.at_distance\(30\)` on a line of its own, before that play or after it"), (copied_when_fixed, r"copy\.fix_in_frame\(\)"),
     (lambda: dot().at_distance(0), "above 0"), (lambda: dot().at_distance(None, motion_blur=True), "is flat"),

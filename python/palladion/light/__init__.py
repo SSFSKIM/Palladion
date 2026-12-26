@@ -21,7 +21,6 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Form as FormNode
 from palladion.core import FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
-from palladion.core.nodes import Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.mobject.effects import _number, _one_color
@@ -668,10 +667,6 @@ def settle(core, nets: dict) -> None:
         return
     nodes, kept, bare, shone = _under(core.root), [], {}, set()
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
-    for node in nodes if lit else ():
-        if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
-            raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade from one to "
-                               "the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, `a.set_light(None)`", node.site)
     for node in nodes:
         if id(node) not in lit:
             continue

@@ -125,8 +125,8 @@
 // A box near 2^1023 would let the ends' difference overflow, and the bounds below fail
 // there.
 //
-// Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
-// warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
+// Nothing that reads a clipped plot's geometry sees the cut (reads, captures,
+// the ends of an outline or a warp, bounds, layout): only the frame's drawing does. Within a frame, a
 // clipped plot whose path, world and box are unchanged between shutter steps is cut once;
 // across frames the clip runs on every frame, in constant time for a plot inside the box
 // and in one pass over its segments for one that reaches past it.
@@ -194,7 +194,6 @@
 // cannot hold, which the clip then does not write. A warp writes what its map gives, a
 // point that is not finite included: a path whose finite points lie in the box is
 // returned whole, its NaN included, and the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
-// A morph is never clipped.
 //
 // Domain: a segment is drawn when neither end is extreme, at least one end is not far,
 // both ends and their images are finite doubles, its local ends differ by less than a
@@ -240,20 +239,20 @@
 // the composition's frame size and the stroke the snapshot writes: its width and its
 // join's and cap's reach), and for the closure the draw's scene map (`to_scene`: the
 // snapshot's writers pass scene_impl.h's draw_scene_map, the map they write on the draw and
-// key every reuse of a cut on); and one fact fixed at
-// preparation, whether the node can show a fill or carries a dash (scene.cpp
-// `clips_curve`). The result is a function of those, in binary64 with a fixed order of
-// operations. The snapshot's
-// writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
-// its warp, for each draw: the scene itself keeps the whole curve, and every reader of
-// it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
-// layout) reads that. The cut is never stored in the scene or the sampling, and never
+// key every reuse of a cut on); and whether that instant's drawing is a plot that shows no
+// fill (scene_impl.h NodePrep::clipped). The result is a function of those, in binary64 with a
+// fixed order of operations. The snapshot's writer calls it (frame_snapshot.cpp drawn_path) on
+// the evaluated scene's path, after its warp, for each draw: the scene itself keeps the whole
+// curve, and every reader of it (a box or point read, a capture, an end of an outline or a warp,
+// the node's bounds, layout) reads that. The cut is never stored in the scene or the sampling, and never
 // kept past the frame (the writer's reuse within it: frame_snapshot.cpp drawn_once), so a
 // curve sampled once at rest is cut afresh under each view.
 //
-// Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
-// track, and that has no dash. The snapshot closes an outline to fill it, so
-// a curve that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
+// Cut, at each instant that draws it: Screen content that shows no fill then, and that has no
+// dash. A plot whose shape changes (package.fbs OutlineCapture) is cut wherever its own drawing
+// is the chosen one, before the change or after one into it; in between, its points are paired
+// with the other end's and drawn as they are. The snapshot closes an outline to fill it, so
+// a curve keeps its whole polyline while its fill shows: a filled plot with a pole reaches the
 // renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
 // a filled 1/x on default axes draws, its outline closed from its end to its start (V7
 // M2's report). A dash is laid along the whole curve, so a dashed curve keeps its whole
@@ -262,7 +261,7 @@
 // the whole curve before the cut (the evaluator trims, the snapshot cuts), so a trimmed
 // curve is cut after its trim and its ends do not slide
 // (ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrimmed). Left whole,
-// then: a curve that can show a fill, and a dashed curve.
+// then: a curve while it shows a fill, a dashed curve, and an outline between two shapes.
 //
 // Cubics (a ParametricCurve's own, plot.h CurveForm, and what a warp writes) are cut as
 // view_cut (below) cuts a stroke's: a piece whose points' images all lie in the box is kept,

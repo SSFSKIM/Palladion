@@ -69,13 +69,13 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
                                     std::to_string(kMostLineRows) + " can be, of all lines that show in a frame together");
     if (l->place() == kNone) check.refuse(kInvalid, i, "names no column of " + check.named(l->table()) + " as its place, a Place 3 wide");
     using K = S::ColumnKind;
-    const auto number = [](const char* what, std::uint32_t column) { return RowChecks::Wanted{what, column, {K::Number, K::Number}, {1, 1}, "a Number 1 wide"}; };
-    const RowChecks::Wanted wanted[] = {{"place", l->place(), {K::Place, K::Place}, {3, 3}, "a Place 3 wide"},
-                                        {"line", l->line(), {K::Whole, K::Whole}, {1, 1}, "a Whole 1 wide"},
+    const auto number = [](const char* what, std::uint32_t column) { return RowChecks::Wanted{what, column, {{K::Number, 1}}, "a Number 1 wide"}; };
+    const RowChecks::Wanted wanted[] = {{"place", l->place(), {{K::Place, 3}}, "a Place 3 wide"},
+                                        {"line", l->line(), {{K::Whole, 1}}, "a Whole 1 wide"},
                                         number("width", l->width()),
-                                        {"color", l->color(), {K::Color, K::Light}, {3, 4}, "a Color or a Light 3 or 4 wide"},
+                                        {"color", l->color(), {{K::Color, 3}, {K::Color, 4}, {K::Light, 3}, {K::Light, 4}}, "a Color or a Light 3 or 4 wide"},
                                         number("light", l->light()),
-                                        {"shown", l->shown(), {K::Number, K::Whole}, {1, 1}, "a Number or a Whole 1 wide"},
+                                        {"shown", l->shown(), {{K::Number, 1}, {K::Whole, 1}}, "a Number or a Whole 1 wide"},
                                         number("start", l->start()),
                                         number("end", l->end()),
                                         number("along", l->along())};

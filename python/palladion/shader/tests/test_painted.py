@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import inspect
+from fractions import Fraction
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 import palladion as pl
 from palladion.core import Light
+from palladion.core.scene import SceneInvalid
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import srgb_to_linear
+from palladion.shader.effects import _PAINTED as PAINTED
 from palladion.shader.effects import color_of
 
 from .test_effects import NUMBERS
@@ -53,11 +59,102 @@ def test_it_follows_a_lamp_of_the_scene():
 def test_a_lamp_that_the_scene_lacks_is_named():
     s = pl.Scene()
     s.add(pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=sun())))
-    with pytest.raises(Exception, match="names a lamp that is not in the scene"):
+    with pytest.raises(SceneInvalid, match="lamp made at .*test_painted.py.*not in the scene"):
         s.to_wire()
 
 
-@pytest.mark.parametrize("lamps, says", [(sun("fill"), "a light from all round"), (pl.Dot(), "a sun, a rectangle or a ball"), ([sun() for _ in range(5)], "up to four")])
+# -- P.Lamp -----------------------------------------------------------------------------------------------------------------
+def told(w) -> list:
+    """Of each surface made of a shader, in turn, the keys of the lamps that is told of."""
+    return [[w.nodes[w.shader(i).Lamps(k)].Key().decode() for k in range(w.shader(i).LampsLength())] for i in w.made_of()]
+
+
+def test_a_material_is_told_of_the_light_of_a_lamp():
+    far, panel = pl.Lamp(direction=(1, 0, 1), key="far"), pl.Lamp((0, 0, 5), size=(1, 1), key="panel")
+    s, later = pl.Scene(), pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=panel))
+    s.add(pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=far)))  # before the lamps are on the scene
+    s.wait(1)
+    s.play(pl.FadeIn(far))
+    s.add(panel, later)
+    s.play(panel.animate.shift((1, 0, 0)), pl.FadeOut(far))
+    s.wait(1)
+    assert told(Worn(s)) == [["far"], ["panel"]] == told(Worn(s))  # a second package too
+    w = Worn(s)
+    assert all(w.nodes[w.shader(i).Lamps(0)].KindType() == fb.NodeKind.Light for i in w.made_of())
+
+
+@pytest.mark.parametrize("lamp", [lambda: pl.Lamp(direction=(1, 0, 1), key="far"), lambda: pl.Mobject(sun(key="far"))])
+def test_a_frame_alone_has_the_lamp_that_is_off(lamp):
+    s, far = pl.Scene(fps=4), lamp()
+    s.add(pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=far)))
+    s.wait(1)
+    s.play(pl.FadeIn(far))
+    s.play(pl.FadeOut(far))
+    s.wait(1)
+    for at in (0, Fraction(3, 2), Fraction(7, 2)):
+        assert told(Worn(SimpleNamespace(to_wire=lambda: s.to_wire(at=at)))) == [["far"]]
+
+
+@pytest.mark.parametrize("lamp", [lambda: pl.Lamp((0, 0, 5), size=(1, 1), aim=(0, 0, 0)), lambda: pl.Lamp(direction=(1, 0, 1)), lambda: pl.Mobject(sun())])
+@pytest.mark.parametrize("played", [False, True])
+def test_a_copied_room_is_told_of_its_own_lamp(lamp, played):
+    lamp = lamp()
+    paint = pl.PaintedMaterial(pl.RED, lamp=lamp, fill=.3)
+    ball, s = pl.Sphere(material=paint), pl.Scene()
+    room = pl.Group(ball, lamp)
+    s.add(room)
+    s.wait(1)
+    if played:
+        s.play(room.animate.shift((0, 0, 1)))
+    twin = room.copy().shift((4, 0, 0))
+    third, alone = twin.copy().shift((4, 0, 0)), ball.copy().shift((0, 4, 0))
+    for thing in (twin, third, alone):
+        s.add(thing)
+    if played:
+        room.scale(1.5)  # a line whose change is worked out on copies
+        if isinstance(lamp, pl.Lamp):
+            room.set_opacity(.5)
+    s.play(paint.animate.set(fill=.6))
+    s.wait(1)
+    w = Worn(s)
+    of = [w.shader(i).Lamps(0) for i in w.made_of()]
+    assert len(set(of)) == len(set(w.made_of())) == 3 and of[0] == of[3] and w.made_of()[0] == w.made_of()[3]
+    assert twin[0].material is paint and all(w.nodes[k].KindType() == fb.NodeKind.Light for k in of)
+
+
+def test_the_copies_colours_and_numbers_are_still_the_materials():
+    lamp = pl.Lamp(direction=(1, 0, 1))
+    paint = pl.PaintedMaterial(pl.RED, lamp=lamp, fill=.2)
+    room, s = pl.Group(pl.Sphere(material=paint), lamp), pl.Scene()
+    s.add(room, room.copy())
+    s.play(paint.animate.set(fill=.6))
+    w = Worn(s)
+    first, twin = w.made_of()
+    values = {(w.nodes[k].Parent(), w.table(k, fb.ShaderValue).Field().decode()): k for k in range(len(w.nodes)) if w.nodes[k].KindType() == fb.NodeKind.ShaderValue}
+    follows = {name: w.nodes[k].Properties(0).ValueType() != fb.Value.Constant for (of, name), k in values.items() if of == twin}
+    assert (values[first, "fill"], NUMBERS) in w.tracks and follows.pop("fill") and not any(follows.values()) and len(follows) > 4
+
+
+def test_a_thing_copied_with_a_lamp_that_is_never_added_goes_by_the_first():
+    lamp = pl.Lamp(direction=(1, 0, 1), key="first")
+    room, s = pl.Group(pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=lamp)), lamp), pl.Scene()
+    s.add(room, room.copy()[0])
+    assert told(Worn(s)) == [["first"], ["first"]]
+
+
+def test_a_lamp_that_lights_no_solid_here_is_named():
+    lamp, line = pl.Lamp(direction=(1, 0, 1)), inspect.currentframe().f_lineno
+    drawing, s = pl.Circle(fill_opacity=1).fix_in_frame().set_light(lamp), pl.Scene()
+    s.add(drawing, pl.Sphere(material=pl.PaintedMaterial(pl.RED, lamp=lamp)))
+    with pytest.raises(SceneInvalid, match=rf"lamp made at .*:{line}, which is not in the scene: add it") as e:
+        s.to_wire()
+    assert e.value.line == line + 2
+    for make in (lambda x: pl.PaintedMaterial(pl.RED, lamp=x), lambda x: pl.ShaderMaterial(PAINTED, "PaintedByLamp", lamps=[x])):
+        with pytest.raises(TypeError, match=r"drawings alone.*direction=.*size="):
+            make(pl.Lamp((0, 0)))
+
+
+@pytest.mark.parametrize("lamps, says", [(sun("fill"), "a light from all round"), (pl.Dot(), "P.Lamp.direction.*not of Dot"), ([sun() for _ in range(5)], "up to four")])
 def test_what_is_no_lamp_to_follow(lamps, says):
     with pytest.raises((TypeError, ValueError), match=says):
         pl.PaintedMaterial(pl.RED, lamp=lamps)

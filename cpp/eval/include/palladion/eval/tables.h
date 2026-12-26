@@ -110,6 +110,8 @@ class RowTable {
   bool there(std::uint32_t row, Moment m) const { return samples() == 0 || place(m.k, row) != kNone; }
   /// The values of a Constant or a Sampled column at a row that is there, as many as it is wide.
   void value(std::uint32_t column, std::uint32_t row, Moment m, std::span<double> out) const;
+  /// The same at every row, one after another: not a number where it is not there.
+  void values(std::uint32_t column, Moment m, std::span<double> out) const;
 
   struct Numbers {  // a ColumnData's
     const float* f = nullptr;
@@ -215,7 +217,9 @@ struct RowPlan {
     // Column leaves name one of `uses`, a component of an earlier value.
     std::shared_ptr<const Graph> graph;
     std::vector<std::uint32_t> outputs;
-    std::vector<std::uint32_t> leaves;  // a read of the composition, or kNone for time
+    std::vector<std::uint32_t> leaves;  // a read of the composition, kNone for time, or kAhead and which output of `ahead`
+    static constexpr std::uint32_t kAhead = 1u << 31;
+    std::shared_ptr<const Program> ahead;  // what one number says for every row, worked out on the CPU in 64 bits
     struct Use {
       std::uint32_t value = 0, component = 0;
       bool operator==(const Use&) const = default;
@@ -259,8 +263,8 @@ struct RowWork {
   RowTable::Moment moment(std::uint32_t step, std::uint32_t table) const;
 };
 
-/// Every table of a package, with its columns' formulas. What a copied surface has by the copy's row is one more column of
-/// the table, after its own.
+/// Every table of a package, with its columns' formulas. What a copied node has by the copy's row is one more column of the
+/// table, after its own.
 class RowTables {
  public:
   /// Of a package that passed the checks; `graph` is package_graph's. An error for one that has not.
@@ -283,13 +287,15 @@ class RowTables {
   RowTable::Moment moment(std::uint32_t node, const Instant& at) const;
   /// The values of any column at a row, as many as it is wide; false where there is no such row or it is not there.
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
+  /// The same at every row, one after another, worked out a row at a time: not a number where it is not there.
+  void values(std::uint32_t node, std::uint32_t column, const Instant& at, std::span<double> out) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.
   ir::Hash rows_key(std::uint32_t node, const Instant& at) const;
 
-  /// The column that holds a property of a copied surface that each copy has its own of, or the ShaderElement of a value of its
-  /// shader, of its Copies' table; kNone where it is one for all.
+  /// The column that holds a property of a copied node that each copy has its own of, or the ShaderElement of a value of a
+  /// copied surface's shader, of its Copies' table; kNone where it is one for all.
   std::uint32_t own(std::uint32_t node, schema::PropertyId property) const;
   /// `wanted`: tables and columns.
   /// `itself`: beside those, the row itself of this table (Of::Row), the last wanted.
@@ -305,9 +311,10 @@ class RowTables {
 
  private:
   friend class RowWorking;
+  friend class RowColumns;  // cpp/eval/src/row_columns.h
   struct Leaf {
-    enum class Kind : std::uint8_t { Time, Read, Column, Table } kind;
-    std::uint32_t index = 0;  // Read, Column: the composition's
+    enum class Kind : std::uint8_t { Time, Read, Column, Table, Ahead } kind;
+    std::uint32_t index = 0;  // Read, Column: the composition's; Table: the graph's own name of it; Ahead: the output of `ahead`
     ir::Hash hash;            // Table: a sampled function's
   };
   struct Formula {
@@ -316,6 +323,7 @@ class RowTables {
     std::shared_ptr<const Graph> part;  // it: the index of a leaf is its place in `leaves`
     std::vector<std::uint32_t> outputs;
     std::vector<Leaf> leaves;
+    std::shared_ptr<const Program> ahead;  // of the moment alone, its leaves of Kind::Ahead (scales.h without_scales)
     bool numbers = false;  // it reads the author's number of the row
   };
   struct Held {

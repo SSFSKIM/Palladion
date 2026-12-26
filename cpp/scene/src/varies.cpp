@@ -47,7 +47,12 @@ constexpr PropertySet kTransformSet = [] {
   out.add(P::Choice);
   return out;
 }();
-constexpr PropertySet kPaintSet(kPaintProps), kGeometrySet(kGeometryProps), kFadeSet(kFadeProps);
+constexpr PropertySet kPaintSet(kPaintProps), kFadeSet(kFadeProps);
+constexpr PropertySet kGeometrySet = [] {
+  PropertySet out(kGeometryProps);
+  out.add(P::Choice);
+  return out;
+}();
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
@@ -114,13 +119,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     if (p.source_timed() || (p.surface && p.surface_time)) {
       bool time = true;
       if (node) {
-        if (const auto* path = node->kind_as_Path2D()) {
-          std::vector<std::uint32_t> roots;
-          eval::each_point_root(*path, [&](std::uint32_t o) {
-            if (o != eval::kNone) roots.push_back(o);
-          });
-          time = timed(geometry_at(i), roots);
-        } else if (const auto* sf = node->kind_as_Surface()) {
+        if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
             // What a record holds of the formula are the values of what reads a table (KernelInfo::values). Where the time is
             // in it besides, that is for the GPU to work out in binary32, whose clamps and comparisons turn at other
@@ -135,6 +134,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           time = !o || timed(geometry_at(i), {o->data(), o->size()});
         } else if (node->kind_as_RestMesh()) {
           time = timed(geometry_at(i), p.linear.values);
+        } else {
+          std::vector<std::uint32_t> roots;
+          eval::each_point_root(*node, [&](std::uint32_t o) {
+            if (o != eval::kNone) roots.push_back(o);
+          });
+          time = timed(geometry_at(i), roots);
         }
       }
       geometry_time_[i] = time;
@@ -143,7 +148,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
-      // surface's formula, above), even where a clamp holds the value.
+      // surface's formula, above), even where a clamp holds the value. Of 2D nodes the values themselves are written.
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
@@ -256,7 +261,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       if (const std::int32_t s = e.order_of[q]; s >= 0) d.steps.push_back(std::uint32_t(s));
     }
     switch (entry.channel) {
-      case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
+      case S::ReadChannel::Property:  // that property's step
         break;
       case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
         break;
@@ -271,7 +276,19 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         break;
       case S::ReadChannel::AnchorBox:
       case S::ReadChannel::PointsBox: {
-        const std::vector<std::uint32_t> sub = subtree(entry.node);
+        const bool one = entry.drawing != eval::kAnyDrawing;
+        const std::vector<std::uint32_t> sub = one ? std::vector<std::uint32_t>{entry.node} : subtree(entry.node);
+        if (one) {  // one drawing's points are made for the read, by no step: its expressions' own time, its warps
+          const eval::NodePrep& p = e.nodes[entry.node];
+          const std::int32_t k = eval::drawing_of(*comp->nodes()->Get(entry.node), entry.drawing);
+          const std::size_t own_items = p.glyph_choices();
+          const bool timed = k >= 0 && std::size_t(k) >= own_items && std::size_t(k) - own_items < p.alternates.size() &&
+                             p.alternates[std::size_t(k) - own_items].timed();
+          if (timed || p.track[std::size_t(P::Geometry)] >= 0) {
+            d.always = true;
+            break;
+          }
+        }
         if (entry.frame == eval::kWorldFrame) {
           // Every point through its node's world transform: the subtree's transform steps too (a
           // geometry step does not vary when only its transform moves).
@@ -440,12 +457,7 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         if (e_.order[d].kind == kind) to.push_back(d);
     };
     switch (step.kind) {
-      case Kind::Property:
-        if (p.morph && eval::is_morph_style(step.property)) {
-          constexpr P progress[] = {P::MorphProgress};
-          properties(progress);
-        }
-        break;
+      case Kind::Property: break;
       case Kind::Transform:
         properties(kTransformProps);
         if (p.parent >= 0) step_of(std::uint32_t(p.parent), Kind::Transform);
@@ -456,7 +468,8 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         break;
       case Kind::Geometry:
         properties(kGeometryProps);
-        if (p.curve) step_of(step.node, Kind::Transform);
+        properties(std::span<const P>({P::Choice}));
+        if (p.samples_curve()) step_of(step.node, Kind::Transform);
         if (const auto* rows = p.by_rows())  // and where its tables stand
           for (const std::uint32_t t : rows->tables)
             for (const std::uint32_t d : own[t])
@@ -808,8 +821,6 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
           std::any_of(f->placed.begin(), f->placed.end(), [&](std::uint32_t m) { return placement_varies(m, span_of(m, span, sc)); });
   switch (step.kind) {
     case Kind::Property:
-      // A morph's style steps also follow its progress (static_path.cpp's header).
-      if (p.morph && eval::is_morph_style(step.property)) out = out || props.has(P::MorphProgress);
       if (out) props.add(step.property);
       break;
     case Kind::Transform:

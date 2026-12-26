@@ -73,7 +73,13 @@
 # 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 73: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur, which is 89: 87 and 88 are other branches'
+# 73: a shape that turns into another inside the object, an outline the build captures and pairs
+#     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
+#     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
+#     One scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+# 74: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur, which is 89: 87 and 88 are other branches'
 #     (LightShadowed, PlaneTurn). The rows of its table are taken where the table stands, as a Copies' are.
-version = 73
+version = 74
 fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"

@@ -330,7 +330,9 @@ struct Faced::Impl {
   scene::Vec3 colour(const Draw3& d, const ResourceFn& resources) {
     if (d.cut_color) return *d.cut_color;
     scene::Vec3 c{d.material.base_color[0], d.material.base_color[1], d.material.base_color[2]};
-    if (d.color_by) {
+    if (d.color_by && d.color_by->scale && d.color_by->scale->edges.empty()) {  // no number has a colour in it
+      for (std::size_t k = 0; k < 3; ++k) c[k] += (d.color_by->scale->none[k] - c[k]) * d.color_by->share;
+    } else if (d.color_by) {
       std::array<double, 3> sum{};
       const auto table = scene::linear_table(*d.color_by->stops, d.color_by->share, d.material.base_color, 256);
       for (const auto& t : table)

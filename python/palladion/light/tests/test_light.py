@@ -460,9 +460,8 @@ def test_what_holds_a_lamp_comes_on_as_ever() -> None:
         said = {n.Properties(k).Id(): n.Properties(k).ValueType() for k in range(n.PropertiesLength())}
         return [said, sorted((t.Property(), t.ClipsLength()) for t in tracks if t.Node() == room)]
 
-    for lit in (False, True):  # refused by what it is, not for being asked too early
-        with pytest.raises(Exception, match="SUBJECT_GEOMETRY_UNAVAILABLE"):
-            timeline(lit, late).to_wire()
+    for lit in (False, True):  # it isn't asked too early
+        assert timeline(lit, late).to_wire()
     for play in (held, last):
         assert seen(timeline(True, play)) == seen(timeline(False, play))
 

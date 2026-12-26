@@ -175,7 +175,7 @@ class _Start(_Eval):
                 continue
             done.add(id(x))
             stack.pop()
-            if x.has_loop or id(x) in self.memo or id(x) in self.unknown:
+            if x.has_loop or x.op == Op.Loop or id(x) in self.memo or id(x) in self.unknown:
                 continue
             try:
                 self.value(x, None)
@@ -392,6 +392,8 @@ class _OfRow(_Start):
         c = self.table.columns[column]
         if c.values is not None:
             return np.float64(c.values[self.row, component])
+        if (begins := self.table.begins) is not None and (known := begins.of(column, component)) is not None:
+            return np.float64(known[self.row])
         if c.formula is not None:
             return _OfRow(self.table, self.row).at_start(c.formula[component])
         return np.float64(self.sampled(c)[component])

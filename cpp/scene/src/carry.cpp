@@ -28,6 +28,7 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::Tracker:
     case S::NodeKind::GradientStop:
     case S::NodeKind::StopList:
+    case S::NodeKind::ColorScale:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
@@ -49,6 +50,8 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;
+    case S::NodeKind::Copies:
+      return p.embedding == S::Embedding::Screen && p.flat_copies();
     default:
       return false;
   }

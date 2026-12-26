@@ -60,6 +60,7 @@ class _Traced(NamedTuple):
     ends: tuple | None  # its first and its last as the scene starts, where they are known
     live: bool  # whether it changes as the scene plays
     found: np.ndarray | None  # its points at even shares
+    span: tuple  # the numbers or values it goes from and to
 
     def closes(self, n: int) -> bool:
         """Whether its last point is its first, whatever the values are that it follows; not of fewer than three pieces."""
@@ -113,7 +114,7 @@ def _trace(fn, t_range, what: str) -> _Traced:
             _refuse(f"{what}(...): the function has no finite value at {ts[i]:.4g}: give it a t_range "
                     "that leaves that out")
         found = found[np.isfinite(found).all(1)]
-    return _Traced(traced, lambda s: add(low, mul(s, add(high, mul(-1.0, low)))), ends, live, found)
+    return _Traced(traced, lambda s: add(low, mul(s, add(high, mul(-1.0, low)))), ends, live, found, (low, high))
 
 
 def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray, int]:
@@ -197,8 +198,11 @@ class Curve3D(LineHandle):
         if inside is not None:
             self.inside = inside
 
-    @staticmethod
-    def _rows_of(fn, t_range, samples, what: str):
+    # What goes along it (`flow/ways.py`) reads one of these: its formula and what that goes from and to, or its points in the
+    # scene's numbers and whether it is closed.
+    _curve = _through = None
+
+    def _rows_of(self, fn, t_range, samples, what: str):
         """The rows of a line by a function: numbers where it stands still, else a formula of the row. They are even in its
         parameter, and so is what is there of it at each share, as Manim's is. And whether it comes back to its start: its last
         piece then leads there, so that it has no two ends that lie on each other."""
@@ -206,7 +210,10 @@ class Curve3D(LineHandle):
         n = samples or max(t.pieces(None) * _CLOSER, PIECES)
         closed = t.closes(n)
         if t.traced is None:
-            return table_of(_numbers(fn, np.linspace(*t.ends, n + 1))[:n + 1 - closed]), closed
+            line = _numbers(fn, np.linspace(*t.ends, n + 1))[:n + 1 - closed]
+            self._through = line, closed
+            return table_of(line), closed
+        self._curve = t.traced, *t.span
         if any(e.op == X.Op.Column and not e.args for e in X.leaves(*t.traced)):
             _refuse(f"{what}(...): its function reads the row of a copy, and what is drawn as a line has rows of its own: draw it as a "
                     "round tube, thickness=, which each copy may have in a shape of its own")
@@ -215,10 +222,10 @@ class Curve3D(LineHandle):
             return table_of(still[:n + 1 - closed]), closed
         return table_of(X.substitute(t.traced, {0: t.at(mul(1 / n, Table.row()))}), rows=n + 1 - closed), closed
 
-    @staticmethod
-    def _rows_through(points, closed: bool, smooth: bool, what: str):
+    def _rows_through(self, points, closed: bool, smooth: bool, what: str):
         """The rows of a line through points, each of those at an even share of it."""
         line, shares, given = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
+        self._through = line, closed
         if not closed:
             line, shares = fine(line, shares)
             return table_of(line, along=shares), False
@@ -236,6 +243,7 @@ class Curve3D(LineHandle):
     def _tube_of(self, line: np.ndarray, shares: np.ndarray, r: float, closed: bool, look: dict):
         """The mesh of a tube along straight pieces."""
         self._line = line, r, shapes.sides_for(r), closed, shares
+        self._through = line, closed
         node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
         node.closed = True
         return node
@@ -251,6 +259,7 @@ class Curve3D(LineHandle):
             return self._tube_of(*_line_between(_numbers(fn, np.linspace(*t.ends, n + 1)), False, False, what)[:2], r, False, look)
         away = _away(np.diff(t.found, axis=0)) if t.found is not None and len(t.found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(t.traced, None if t.ends is None else t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
+        self._curve = t.traced, *t.span
         self._formula = lambda start, end: _tube(t.traced, slope, t.at, r, n, away, start, end)
         node = Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
                        double_sided=False, **look)

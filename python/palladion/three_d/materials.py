@@ -44,7 +44,7 @@ def wear_material(node, what: str, material, color=None) -> None:
     from .emission import clear
     from .images import tidy
 
-    node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
+    node.color_by, node.color_scale, node.maps, node.cut, node.lines = None, None, (), 0.0, None
     tidy(node)
     clear(node)
     node.shader = material.node

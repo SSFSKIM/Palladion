@@ -310,7 +310,7 @@ class Graph:
         self.nodes: list = []
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self.tables: list = []  # the tables of Sampled nodes, in order of first use
-        self.columns: list = []  # what Column and Field leaves read, in order of first use
+        self.columns: list = []  # what Column, Field and ScaleColor leaves read, in order of first use
         self.unbound = None  # the first loop variable numbered that no loop has bound
         self._index: dict[int, int] = {}
         self._seen: set = set()
@@ -328,8 +328,8 @@ class Graph:
             if ready:
                 self._index[id(x)] = len(self.nodes)
                 self.nodes.append(x)
-                if x.op in (Op.Read, Op.Sampled, Op.Column, Op.Field):
-                    kind = Op.Column if x.op == Op.Field else x.op
+                if x.op in (Op.Read, Op.Sampled, Op.Column, Op.Field, Op.ScaleColor):
+                    kind = Op.Column if x.op in (Op.Field, Op.ScaleColor) else x.op
                     if (kind, x.owner) not in self._seen:
                         self._seen.add((kind, x.owner))
                         {Op.Read: self.reads, Op.Sampled: self.tables, Op.Column: self.columns}[kind].append(x.owner)

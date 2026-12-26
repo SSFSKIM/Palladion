@@ -132,6 +132,75 @@ PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
                  dy = float2(dot(about, wy.xy), (dot(away, wy.xy) * way.z - flat * wy.z) * (2.0 * kTurn) / all2);
     return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
 }
+// The colours of a scale (package.fbs ColorScale), as scene::scale_list wrote them: worked out where they are asked for, so
+// that a surface has the very colour that a formula gives a dot (eval/scales.h ColourScale).
+struct ScaleColours {
+    DrawRec* draws;
+    uint first;
+    PER_PIXEL float4 entry(uint i) { return draws[first + (i >> 2)].mvp[i & 3u]; }
+    PER_PIXEL float4 stop(uint i) { return entry(3u + i); }  // its number, and its colour in the space that is mixed in
+
+    // The last stop that `n` has reached, or the first: the numbers themselves are compared, as ColourScale::colour does, so
+    // that whatever has the number a stop is at has that stop's colour.
+    PER_PIXEL uint reached(float n, uint count) {
+        uint i = 0u;
+        for (uint many = count; many > 1u;) {
+            const uint half = many / 2u;
+            if (stop(i + half).x <= n) { i += half; many -= half; }
+            else many = half;
+        }
+        return i;
+    }
+    // In linear light, between a stop and the one after it.
+    PER_PIXEL float3 between(float4 a, float4 b, float n, bool ratio, float space) {
+        float s = 0.0;
+        if (b.x > a.x) s = saturate(ratio ? log(max(n / a.x, 1e-37)) / log(b.x / a.x) : (n - a.x) / (b.x - a.x));
+        float3 c = lerp(a.yzw, b.yzw, s);
+        if (space == 2.0) {  // OKLab
+            const float3 l = c.x + float3(0.3963377774, -0.1055613458, -0.0894841775) * c.y + float3(0.2158037573, -0.0638541728, -1.2914855480) * c.z;
+            const float3 v = l * l * l;
+            c = float3(4.0767416621, -1.2684380046, -0.0041960863) * v.x + float3(-3.3077115913, 2.6097574011, -0.7034186147) * v.y +
+                float3(0.2309699292, -0.3413193965, 1.7076147010) * v.z;
+        }
+        c = saturate(c);
+        return space == 0.0 ? select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)) : c;
+    }
+    // The colour of the number `n`, which changes by `by` from this pixel to the next: where two colours meet, the mean of
+    // those over a pixel's width.
+    PER_PIXEL float3 at(float n, float2 by) {
+        const float4 head = entry(0u), base = entry(2u);  // how many stops, the space, 1: by ratio and 2: edges, the way; what it is mixed with, and how much
+        const uint count = uint(head.x), kind = uint(head.z);
+        const float3 none = entry(1u).rgb;
+        if (count == 0u || (asuint(n) & 0x7FFFFFFFu) > 0x7149F2CAu) return none;  // no number, or past 1e30
+        n *= head.w;
+        const bool ratio = (kind & 1u) != 0u;
+        const float side = ratio ? sign(stop(0u).x) : 0.0;  // where a number has a ratio to the stops, of what sign it is
+        // What the pixel sees goes from n - reach to n + reach, here from -1 to 1: counted from its middle, however large
+        // the numbers are.
+        const float reach = min(0.5 * length(by), 1e30);
+        float seen = 1.0;  // how much of it has a colour
+        float3 c = 0.0;
+        if (!((kind & 2u) != 0u || side * n < reach && ratio) || !(reach > 2.4e-7 * abs(n))) {
+            if (side * n < 0.0) return none;
+            const uint i = reached(n, count);
+            c = between(stop(i), stop(min(i + 1u, count - 1u)), n, ratio, head.y);
+        } else {
+            const float zero = clamp(-n / reach, -1.0, 1.0), end = side < 0.0 ? zero : 1.0;
+            float from = side > 0.0 ? zero : -1.0;
+            seen = 0.5 * (end - from);
+            uint i = reached(n + reach * from, count);
+            for (uint k = 0u; k < count; ++k, ++i) {
+                const float4 a = stop(min(i, count - 1u)), b = stop(min(i + 1u, count - 1u));
+                const float to = i + 1u < count ? clamp((b.x - n) / reach, from, end) : end;
+                if (to > from) c += between(a, b, n + reach * 0.5 * (from + to), ratio, head.y) * (0.5 * (to - from));
+                from = to;
+                if (!(to < end)) break;
+            }
+        }
+        if (base.a != 1.0) c = lerp(base.rgb * seen, c, base.a);
+        return seen < 1.0 ? c + none * (1.0 - seen) : c;
+    }
+};
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
@@ -144,12 +213,20 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
-    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+    if (head.list == kSky) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
         d.base.rgb = toLight(d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy)));  // radiance, as it was stated
         return false;
     }
-    if (head.value != 0u) {
+    if (head.list != 0u) {
+        const float3 n = head.value == 0u ? float3(t.pa[head.stride], t.pb[head.stride], t.pc[head.stride])
+                                          : float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
+                                                   asfloat(t.vertices[head.value + head.stride * t.at.z]));
+        const ScaleColours scale = { draws, head.list };
+        // From the first corner's on, so that a triangle whose corners have one number has that very number all over.
+        const float2 more = n.yz - n.x;
+        d.base.rgb = scale.at(n.x + dot(more, w.yz), float2(dot(more, wx.yz), dot(more, wy.yz)));
+    } else if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                 asfloat(t.vertices[head.value + head.stride * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;

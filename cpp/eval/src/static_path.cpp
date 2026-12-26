@@ -8,22 +8,6 @@
 // facts_through_reads) and the frame's interval, never from values: nothing here
 // depends on which frames were evaluated before (scene.h).
 //
-// A Morph node (morph_bake.h) is no exception. Nothing of it lives outside its steps but its
-// bake (NodePrep::morph_prep), fixed at build. Its points are its geometry step's, from its
-// MorphProgress; its style, the base value of its five style properties (is_morph_style), is
-// each property's own step, computed from the value the MorphProgress step left in the scene
-// (reads.h orders it first). So over a frame:
-// - its MorphProgress step varies with its own track or base value, as any property's;
-// - its geometry step varies with MorphProgress (kGeometryProps), its trim, dash and warps,
-//   and not with a move alone: its points are its bake's, in its parent's space;
-// - each style step varies with MorphProgress as well as with its own track or base value:
-//   where no clip of its track is in force (before the first, after a released one ends) its
-//   value is the bake's style at the progress (scene.cpp base_value);
-// - its transform and paint steps vary as any node's.
-// A morph whose progress holds over the frame (before its interval, after it, a morph that
-// never plays) runs nothing again; neither do its endpoints for its sake (they are baked), and
-// a node that reads it varies through what it reads (facts_through_reads).
-//
 // A node with time of its own, or below one, is asked about the stretch of that time which the interval shows
 // (Impl::domain_spans): a drawing that is held has one instant of it, over which nothing of its own changes.
 #include <algorithm>
@@ -49,11 +33,6 @@ struct NodeVaries {
   bool any(const PropertySet& of) const { return properties.any(of); }
 };
 
-// A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
-// transform step has run before it (an unplaced node's, reads.h): it is in both lists.
-constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                            S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry, S::PropertyId::Choice};
 constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
@@ -90,7 +69,8 @@ bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bo
 /// Whether a step's own inputs change over the span (not those of the steps it waits
 /// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
 /// or a travel of a node's place in the Transform case, a change of points in the
-/// Geometry case. `opened`: what the step sees outside its domain that stands over a whole frame, of which the span is part.
+/// Geometry case (what an alternate's points read is `varies`' to say). `opened`: what the step sees outside its domain that
+/// stands over a whole frame, of which the span is part.
 bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene, std::span<const TimeSpan> domains,
                 SceneEvaluator::Impl::Opened opened = SceneEvaluator::Impl::Opened::None) {
   const NodePrep& p = e.nodes[step.node];
@@ -133,7 +113,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
     case Kind::Content:
       return false;
     case Kind::Geometry: {
-      if (p.source_timed() || (p.surface && p.surface_time)) return true;
+      if (p.timed() || (p.surface && p.surface_time)) return true;
       if (const auto* rows = p.by_rows(); rows && rows->time) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
@@ -152,12 +132,29 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene,
   return true;
 }
 
+/// Whether `node` has time of its own that stands still over the span: then nothing that it reads moves for it.
+bool held(const SceneEvaluator::Impl& e, std::uint32_t node, Span span, std::span<const TimeSpan> domains) {
+  return !e.domains.empty() && e.domain_of[node] != 0 && !span.all() && domains[e.domain_of[node]].point();
+}
+
+/// Whether the points of alternate `s` may move over the span: with time itself, or with what they read, whose steps are
+/// before this one. A box is taken as one that may.
+bool reads_vary(const SceneEvaluator::Impl& e, const SourcePrep& s, const std::vector<NodeVaries>& varies) {
+  return s.own_time || std::any_of(s.reads.begin(), s.reads.end(), [&](std::uint32_t r) {
+    const auto& read = e.read_entries[r];
+    if (read.channel == S::ReadChannel::Property) return varies[read.node].has(read.property);
+    return read.channel != S::ReadChannel::World || read.frame != kWorldFrame || varies[read.node].transform;
+  });
+}
+
 /// Whether step `step` varies over the span: its own inputs, or a step it waits on
 /// (reads.h), whose node's flags `varies` holds from the steps before it. A read of
-/// another node is in the reading value's binding time (facts_through_reads).
+/// another node is in the reading value's binding time (facts_through_reads), but for an alternate's points
+/// (reads_vary). `first`: the scene at the span's start, where there is one, by which a node that chooses is asked of the
+/// alternate it draws there alone, which it draws over the span where its Choice holds.
 /// `marks`: per step of `order` found varying, where the package has a SoftPicture in use (PictureWaits).
 bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span<const TimeSpan> domains,
-            std::vector<NodeVaries>& varies, std::vector<char>& marks) {
+            std::vector<NodeVaries>& varies, std::vector<char>& marks, const EvaluatedScene* first = nullptr) {
   const EvalStep& step = e.order[s];
   const NodePrep& p = e.nodes[step.node];
   NodeVaries& v = varies[step.node];
@@ -170,9 +167,6 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
   }
   switch (step.kind) {
     case Kind::Property:
-      // A morph's style steps also follow its progress (the header).
-      if (p.morph && is_morph_style(step.property))
-        out = out || v.has(S::PropertyId::MorphProgress);
       if (out) v.properties.add(step.property);
       return out;
     case Kind::Transform:
@@ -198,8 +192,14 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      // Copies stand, and lines in space run, by the rows of their tables, at the moment each is at (package.fbs SampleTime).
-      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet) ||
+      // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
+      // transform step has run before it (an unplaced node's, reads.h).
+      out = out || v.any(kGeometrySet) || v.has(S::PropertyId::Choice) ||
+            (v.transform && (first ? bool(p.drawn(first->nodes[step.node]).curve) : p.samples_curve())) ||
+            (!held(e, step.node, span, domains) &&
+             (first ? reads_vary(e, p.drawn(first->nodes[step.node]), varies)
+                    : p.any_source([&](const SourcePrep& s) { return reads_vary(e, s, varies); }))) ||
+            // Copies stand, and lines in space run, by the rows of their tables, at the moment each is at (package.fbs SampleTime).
             (p.by_rows() && std::ranges::any_of(p.by_rows()->tables, [&](std::uint32_t t) { return varies[t].has(S::PropertyId::SampleTime); }));
       v.geometry = out;
       return out;
@@ -216,11 +216,6 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span
 }  // namespace
 
 void SceneEvaluator::Impl::plan_static_path() {
-  // Every package takes the static path, a morph's included: a later shutter step can start
-  // from the first one's values wherever each value is its own step's. A morph's style was
-  // once written into the node's properties at its geometry step, which no copy could start
-  // from; it is now each style property's own step, which follows the node's MorphProgress
-  // step (the header), so only the morph's own steps, and what reads them, vary over its span.
   static_plan.maybe.clear();
   static_plan.opening = false;
   // Per track: every clip's start and end, and the spans in which a clip whose value
@@ -254,7 +249,8 @@ void SceneEvaluator::Impl::plan_static_path() {
     }
 }
 
-std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1) const {
+std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1,
+                                                              const EvaluatedScene* first) const {
   std::vector<std::uint32_t> out;
   if (static_plan.maybe.empty()) return out;
   const std::vector<TimeSpan> own = domain_spans(t0, t1);
@@ -262,7 +258,7 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   std::vector<NodeVaries> flags(nodes.size());
   std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s : static_plan.maybe)
-    if (varies(*this, s, Span{t0, t1}, own, flags, marks)) {
+    if (varies(*this, s, Span{t0, t1}, own, flags, marks, first)) {
       out.push_back(s);
       if (!marks.empty()) marks[s] = 1;
     }
@@ -339,7 +335,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   out.resize(1);
   evaluate_into(times[0], out.scenes[0]);
   if (times.size() == 1) return;
-  out.rerun = varying_steps(times.front(), times.back());
+  out.rerun = varying_steps(times.front(), times.back(), &out.scenes[0]);
   if (out.rerun.empty()) return;  // held: every step's scene is the first's
   // Every later scene points into the first's nodes (place): sized once, before any takes them.
   out.resize(times.size());

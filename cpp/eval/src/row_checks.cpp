@@ -1,5 +1,6 @@
 #include "row_checks.h"
 
+#include <algorithm>
 #include <set>
 
 #include "palladion/eval/tables.h"
@@ -42,7 +43,7 @@ void RowChecks::columns(const ir::DiagnosticCode& code, std::uint32_t node, std:
       continue;
     }
     const S::Column& x = *columns->Get(w.column);
-    if ((x.kind() != w.kinds[0] && x.kind() != w.kinds[1]) || (x.width() != w.widths[0] && x.width() != w.widths[1]))
+    if (std::ranges::find(w.may, std::pair(x.kind(), std::uint32_t(x.width()))) == w.may.end())
       refuse(code, node, takes + "the column \"" + (x.name() ? x.name()->str() : "") + "\", a " + S::EnumNameColumnKind(x.kind()) + " " +
                              std::to_string(x.width()) + " wide, and it is " + w.is);
   }

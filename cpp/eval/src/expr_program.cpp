@@ -58,6 +58,8 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
         if (const auto t = graph.tables.find(n.resource); t != graph.tables.end()) sub.tables.insert(*t);
       if (n.op == ExprOp::Field)
         if (const auto f = graph.fields.find(n.index); f != graph.fields.end()) sub.fields.insert(*f);
+      if (n.op == ExprOp::ScaleColor)
+        if (const auto s = graph.scales.find(n.index); s != graph.scales.end()) sub.scales.insert(*s);
       sub.nodes.push_back(std::move(n));
     }
     own = validate(sub, error);
@@ -89,7 +91,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       return std::nullopt;
     }
     Node c{n.op, n.type, fact.free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
-           n.value, n.index, fact.states, kNone, nullptr, nullptr};
+           n.value, n.index, fact.states, kNone, nullptr, nullptr, nullptr};
     if (n.op == ExprOp::Sampled) {
       const auto t = graph.tables.find(n.resource);
       if (t == graph.tables.end() || !t->second || t->second->count() < 2) {
@@ -110,6 +112,16 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       }
       p.fields_.push_back(f->second);
       c.field = f->second.get();
+    }
+    if (n.op == ExprOp::ScaleColor) {
+      const auto s = graph.scales.find(n.index);
+      if (s == graph.scales.end() || !s->second) {
+        error = "expression node " + std::to_string(from_live[i]) + " reads the colour of a scale, Composition.column_reads[" +
+                std::to_string(n.index) + "], which is not bound to one (a bare graph has no scales; a package's graph binds them)";
+        return std::nullopt;
+      }
+      p.scales_.push_back(s->second);
+      c.scale = s->second.get();
     }
     for (std::uint32_t o : n.operands()) p.operands_.push_back(live.value(o));
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
@@ -180,7 +192,7 @@ Program::Split Program::split() const {
   std::sort(ends.begin(), ends.end());
   for (std::uint32_t j = 0; j < ends.size(); ++j) {
     Node& n = out.line.nodes_[ends[j]];
-    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr, n.field = nullptr;
+    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr, n.field = nullptr, n.scale = nullptr;
   }
   stack = ends;
   while (!stack.empty()) {
@@ -343,7 +355,7 @@ struct Run {
       out = leaf(n, row, ctx, f);
       return;
     }
-    T x[kMostOperands];
+    T x[kMostOperands]{};
     for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
     if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
     out = apply(row, x, ctx);

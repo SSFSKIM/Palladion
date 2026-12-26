@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import palladion as P
 from palladion.core import nodes as N
 from palladion.ir import schema_fb as fb
 from palladion.mobject import effects
+from palladion.three_d.tests.gltf_maker import png
 
 
 def card(**kw):
@@ -250,19 +252,34 @@ def test_what_turns_into_another_casts_what_both_do() -> None:
     scene = P.Scene()
     a, b, c = card(shadow=True), P.Circle(1, fill_opacity=1, glow=P.RED).shift(P.UP), P.Star(5, fill_opacity=1, glow=True)
     scene.add(a)
-    turn = P.ReplacementTransform(a, b)
-    scene.play(turn)
+    scene.play(P.ReplacementTransform(a, b))
     scene.play(P.ReplacementTransform(b, c))
     scene.play(P.FadeOut(c))
 
     def seen(core):
-        stand = turn._single
-        kinds = [k.kind for k, _, _ in stand._joined]
-        assert kinds == ["shadow", "shadow", "glow", "glow"] and stand.node.parent.type_name == "Whole"
-        assert all(k.lengths.clips("value") for k, _, _ in stand._joined)
+        kinds = [k.kind for k in effects.cast_by(b)]
+        assert sorted(kinds) == ["glow", "glow", "shadow", "shadow"] and b.node.parent.type_name == "Whole"
+        assert all(k.lengths.clips("value") for k in b._casts["glow"])
+        assert all(n.base("fill_opacity") == 0 and n.clips("fill_opacity") for k in b._casts["shadow"] for n in k.draws)
+        assert "shadow" not in c._casts  # which `b` had only on its way
 
     compiled(scene, seen)
-    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
+    assert [k.kind for k in effects.cast_by(b)] == ["glow", "glow"]  # what the change gave it goes with the compile
+    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5) and scene.to_wire() == scene.to_wire()
+
+
+def test_what_a_transform_left_casts_what_the_other_did() -> None:
+    scene = P.Scene()
+    a, b = card(), P.Circle(1, fill_opacity=1, shadow=P.Shadow(blur=.4), glow=P.RED)
+    scene.add(a)
+    scene.play(P.Transform(a, b))
+    copy = a.copy()
+    assert [c.lengths.base("value")[0] for c in copy._casts["shadow"]] == pytest.approx([.4, .08])
+    scene.play(a.animate.set_shadow(strength=2))
+    assert [c.draws[0].base("fill_opacity") for c in a.copy()._casts["shadow"]] == pytest.approx([.68, .5])
+    a.set_shadow(False)
+    a.set_glow(P.BLUE)
+    assert not a.copy()._casts["shadow"] and scene.to_wire()
 
 
 def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
@@ -337,11 +354,14 @@ def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
     scene, k = P.Scene(), dict(fill_opacity=1, shadow=P.Shadow())
     two, one = P.VGroup(P.Square(**k), P.Square(**k).shift(P.RIGHT)), P.Circle(**k)
     scene.add(two)
-    change = P.ReplacementTransform(two, one)
-    scene.play(change)
-    scene.to_wire()
-    stands = [s for s, _ in change._cast]
-    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 2 for s in stands)
+    scene.play(P.ReplacementTransform(two, one))
+
+    def seen(core):  # the second one is drawn inside the shape, whose shadows are of all it draws
+        assert len(one.node.drawings) == 1 and [type(n) for n in one.node.children] == [N.PathSwitch]
+        assert all(d.fill_paint.node.source is one.node for c in one._casts["shadow"] for d in c.draws)
+        assert not any(d.clips(p) for c in one._casts["shadow"] for d in c.draws for p in ("fill_opacity", "fill_color"))
+
+    compiled(scene, seen)
 
 
 def test_what_has_no_picture_of_its_own_is_refused() -> None:
@@ -353,7 +373,13 @@ def test_what_has_no_picture_of_its_own_is_refused() -> None:
     assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
 
 
-def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
+def as_advised(told, tmp_path):
+    """What the code in a message makes, in a script beside a picture of the name it has there."""
+    (tmp_path / "soft.png").write_bytes(png(np.full((9, 16, 4), 128, np.uint8)))
+    return eval(compile(str(told.value).split("`")[1], str(tmp_path / "scene.py"), "eval"), {"P": P})
+
+
+def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks(tmp_path) -> None:
     """Of the card itself it was refused only as the run began, for a group nobody had made."""
     def shape():
         return P.Rectangle(fill_opacity=1)
@@ -362,15 +388,17 @@ def test_a_card_says_that_it_takes_no_blur_at_the_line_that_asks() -> None:
                 lambda: P.InWorld(shape().set_blur(.3)), lambda: P.InWorld(P.Layer(shape().set_blur(.3))),
                 lambda: P.InWorld(P.VGroup(shape(), shape()))[0][1].set_blur(.3),
                 lambda: P.InWorld(shape()).animate.set_blur(.3)):
-        with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*painted so, `fill_color=P.RadialGradient"):
+        with pytest.raises(NotImplementedError, match=r"lies on a plane in the 3D world.*What is to look soft.*") as told:
             ask()
+        assert isinstance(as_advised(told, tmp_path), P.Box)
     with pytest.raises(NotImplementedError, match="lies on a plane in the 3D world.*flat on the screen$"):
         P.InWorld(shape()).set_shadow()
     assert P.InWorld(shape().set_shadow().set_shadow(False)).set_shadow(False) is not None
 
 
-def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
-    """A group of them named a layer, which refuses solids too."""
+def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works(pld_ir, tmp_path) -> None:
+    """A group of them named a layer, which refuses solids too. What is advised is built by the engine, which refuses more than
+    the SDK does: a gradient on a card in the world was advised once."""
     ball, box = P.Sphere(), P.Cube()
     group = P.Group(ball, P.Group(box))
     for solid in (ball, group):
@@ -382,8 +410,10 @@ def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
         P.Group(ball, box).set_glow()
     for solid in P.Group(ball, box):
         solid.set_glow()
-    card = eval(str(told.value).split("`")[1], {"P": P})
+    with pytest.raises(NotImplementedError, match="solids have no lens yet") as told:
+        group.set_blur(.2)
     scene = P.Scene()
-    scene.add(group, card.shift(-6 * P.OUT))
+    scene.add(group, as_advised(told, tmp_path).shift(6 * P.UP), P.Cube(casts_shadows=False).shift(3 * P.RIGHT))
     scene.wait(1)
-    assert scene.to_wire()
+    built = pld_ir.build(scene)
+    assert built.returncode == 0, built.stderr

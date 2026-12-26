@@ -8,9 +8,9 @@
 // same one, and a change of the scene farther off changes no frame.
 //
 // Drawn in every frame as before: what is fixed to the frame or to a scene at rest; a draw whose shape depends on where it
-// stands (a lattice, a curve sampled by its size or cut to the view, one past K5.d's switch); a stroke whose width does not
-// grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw that blends otherwise
-// than normally with what is below its layer.
+// stands (a lattice, a curve sampled by its size or that a frame may cut to the view, one past K5.d's switch); a stroke
+// whose width does not grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw
+// that blends otherwise than normally with what is below its layer.
 //
 // A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
 // all that it shows holds still in its own space, whenever it is blurred, smeared, or worth kLeastSeen reads; and

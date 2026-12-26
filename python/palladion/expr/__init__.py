@@ -72,7 +72,7 @@ __all__ = [
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
     "mod", "floor_divide", "clip", "sign", "smoothstep", "SampledTable",
-    "sampled", "sampled_function_bytes",
+    "sampled", "sampled_function_bytes", "random",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -168,6 +168,10 @@ class Expr(_NODES.Node):
             return f"{self.owner!r} at {args[0] if args else '…'}"
         if self.op == Op.Field:
             return f"{self.owner!r} at ({', '.join(args)})"
+        if self.op == Op.ScaleColor:
+            return f"{self.owner!r} of {args[0] if args else '…'}"
+        if self.op == Op.Random:
+            return f"random({self.index}, {', '.join(args)})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -726,6 +730,39 @@ def smoothstep(*args, over=None) -> Expr:
     return t * t * (3.0 - 2.0 * t)
 
 
+def random(seed: int, *of) -> Expr:
+    """A number of chance from 0 up to 1 for each whole number: `X.random(4, r.number)` is one a row, `X.random(4, i, j)` one a
+    cell, `X.random(4, r.number, X.floor(P.time()))` a new one each second. It holds still, and is the same number wherever and
+    whenever it is asked for: the very `random(4, 0, int3(i, j, 0))` of an author's shader. Another `seed`, a whole number,
+    gives others. What is asked of is one to three whole numbers. A value that isn't whole counts as the whole number nearest to
+    it, so floor what runs on: `X.random(4, X.floor(3 * P.time()))`; and one beyond 16 million is told from its neighbour by the
+    processor alone, not by a copy's formula on the graphics card."""
+    if isinstance(seed, (float, np.floating)) and float(seed).is_integer():
+        seed = int(seed)
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 1 << 32:
+        raise ValueError(f"random(seed, ...): the seed is a whole number from 0 on, which is the same all over a film, not {seed!r}. "
+                         "What changes comes after it: random(4, number)")
+    if not 1 <= len(of) <= 3:
+        raise ValueError(f"random({seed}, ...) is asked of one to three whole numbers, `random({seed}, r.number)` or "
+                         f"`random({seed}, i, j)`, not of {len(of) or 'none'}")
+    for v in of:
+        if not isinstance(v, Expr) and not (isinstance(v, (int, np.integer)) or float(v).is_integer()):
+            raise ValueError(f"random({seed}, {v!r}): it is asked of whole numbers. `X.floor(v)` makes one of a value that runs on")
+    return Expr(Op.Random, Type.F64, tuple(map(_f64, of)), 0.0, int(seed))
+
+
+def _random(seed: int, of) -> np.float64:
+    """The engine's Random (cpp/eval expr_ops): PCG's three-dimensional hash of whole numbers."""
+    if not all(np.isfinite(v) for v in of):
+        return _f(math.nan)
+    n = [int(np.floor(v)) + int(_f(v) - np.floor(v) >= 0.5) for v in of] + [0] * (3 - len(of))
+    m = 0xFFFFFFFF
+    a, b, c = ((x & m ^ with_) * 1664525 + 1013904223 & m for x, with_ in zip(n, (seed, 0, seed * 0x85EBCA6B & m)))
+    a, b, c = a + b * c & m, b + c * a & m, c + a * b & m
+    a, b, c = a ^ a >> 16, b ^ b >> 16, c ^ c >> 16
+    return _f((a + b * c & m) >> 8) * _f(2.0**-24)
+
+
 def _square(a): return _binary(Op.Mul, a, a)
 
 
@@ -1180,7 +1217,9 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
-        elif e.op == Op.Field:
+        elif e.op == Op.Random:
+            v = _random(e.index, [self.value(a, frame) for a in e.args])
+        elif e.op in (Op.Field, Op.ScaleColor):
             v = _f(e.owner.table.worked_out(e.owner, [self.value(a, frame) for a in e.args]))
         elif e.op == Op.Sampled:
             v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
@@ -1261,7 +1300,7 @@ class Graph(_NODES.Graph):
         index = {id(e): i for i, e in enumerate(self.nodes)}
         read_index = {Op.Read: {r: i for i, r in enumerate(self.reads)},
                       Op.Column: {c: i for i, c in enumerate(self.columns)}}
-        read_index[Op.Field] = read_index[Op.Column]
+        read_index[Op.Field] = read_index[Op.ScaleColor] = read_index[Op.Column]
         offs = []
         for e in self.nodes:
             ops = [index[id(x)] for x in e.args]

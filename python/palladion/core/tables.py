@@ -49,7 +49,7 @@ class Samples:
 
 @dataclass(frozen=True)
 class ColumnTarget:
-    """What a Column leaf reads (package.fbs ColumnRead), the table by identity."""
+    """What a Column leaf reads (package.fbs ColumnRead), the table by identity; or a Field or ScaleColor leaf of its node."""
 
     table: Table
     column: int
@@ -98,6 +98,7 @@ class Table(Tracker):
 
     KIND = fb.NodeKind.Table
     READS = True
+    begins = None  # its formulas' values as the scene starts, where who made it has them (`flow/start.py`)
     value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, time=None, **kw):
@@ -327,7 +328,7 @@ class Lines(Node):
 
 
 def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
-    """`exprs` with every read of a table or a field that was copied (`made`, by the id of what each is a copy of) of its copy."""
+    """`exprs` with every read of a table, a field or a scale that was copied (`made`, by the id of what each is a copy of) of its copy."""
     done: dict[int, Expr] = {}
     stack = [(e, False) for e in exprs]
     while stack:
@@ -339,8 +340,8 @@ def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
             stack.extend((a, False) for a in e.args)
             continue
         args, owner = tuple(done[id(a)] for a in e.args), e.owner
-        if e.op in (Op.Column, Op.Field) and (new := made.get(id(owner.table))) is not None:
-            owner = replace(owner, table=new, column=new.taken_over(owner.table, owner.column))
+        if e.op in (Op.Column, Op.Field, Op.ScaleColor) and (new := made.get(id(owner.table))) is not None:
+            owner = replace(owner, table=new, column=owner.column if e.op == Op.ScaleColor else new.taken_over(owner.table, owner.column))
         same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
         done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
     return tuple(done[id(e)] for e in exprs)
@@ -353,13 +354,13 @@ def may_read(e: Expr) -> bool:
 
 
 def tables_in(exprs) -> list[Table]:
-    """The tables and the fields that the distinct leaves under `exprs` read."""
+    """The tables and the fields that the distinct leaves under `exprs` read, and the scales whose colours are read there."""
     seen, stack, out = set(), list(exprs), []
     while stack:
         e = stack.pop()
         if id(e) not in seen and may_read(e):
             seen.add(id(e))
-            if e.op in (Op.Column, Op.Field):
+            if e.op in (Op.Column, Op.Field, Op.ScaleColor):
                 out.append(e.owner.table)
             stack.extend(e.args)
     return out

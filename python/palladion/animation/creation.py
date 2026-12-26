@@ -253,10 +253,8 @@ def _check_warps(anim, compiler) -> None:
     `ApplyMatrix`) is not refused; one whose trim is not known at compile builds, and the engine
     refuses what it draws.
 
-    The writers of a node's geometry are its warps and nothing else (`compiler.warp` is the one
-    place that records one), as the engine's geometry track holds only warp clips; a morph is a
-    node of its own that reads the plot and writes nothing of it, so a morph before, beside or
-    after a reveal is not refused, here or by the engine."""
+    The writers of a node's geometry are its warps (`compiler.warp` is the one
+    place that records one) and its changes of shape, whose outlines the engine reveals as any path's."""
     from palladion.core import ParametricCurve as TracedCurve
     from palladion.ir import schema_fb as fb
 
@@ -270,7 +268,7 @@ def _check_warps(anim, compiler) -> None:
                 continue
             seen.add(id(node))
             for w in compiler.writers(node, "geometry"):
-                if w is anim:
+                if w is anim or w in compiler.shapes.changing(node):
                     continue
                 if compiler.before(anim, w):
                     held = [compiler.held(node, prop, at=w) for prop in ("trim_start", "trim_end")]
