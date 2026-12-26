@@ -100,7 +100,7 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 | What | Films | Whose |
 |---|---|---|
-| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: more moments of the shutter where thin things move (incremental-animation; `c12/narrow-things-52` was the first part), and finer edges for the window bars alone |
+| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: thin moving things seen at 16 moments of the shutter, not at one or two (incremental-animation; `c12/narrow-things-52` was the first part), and finer edges for the window bars |
 | **One thing passes through another:** a rope through the bear's paw, fur through the scarf, the paper through itself for one frame | 3: animals, drawn and strange, mathematics | the guide; it's the authors' geometry, as the scripts say |
 | **What an author's own renderer draws unevenly:** the light round a black hole tears, a groove in sand boils, the strings' own blur has blotches | 3: earth and weather, letters, music | depth of field in 3D ends the third; the guide |
 
@@ -109,11 +109,19 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 ![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
 
 - *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1. The near bays are clean since, and flecks stay in the far ones.
-- *The stalks and the rims* are ladders either way, for eight plain steps are the same eight moments of the shutter. *Written on the 26th: four samples a pixel are too few for what is thinner than a pixel. That was wrong,* as pictures of 64 moments show (incremental-animation drew them), with the same four samples:
+- *The stalks and the rims* are ladders either way, for eight plain steps are the same eight moments of the shutter. *Written on the 26th: four samples a pixel are too few for what is thinner than a pixel. That is half of it,* as pictures of 64 moments show (incremental-animation drew them), with the same four samples:
 
 ![Rows: the fence, the stalks. Left as a finished 1080p video draws them, on the way to the 52nd landing; right with 64 moments of the shutter](wide/1/thin-64.jpg)
 
-**So eight moments of the shutter are too few:** a bright line that goes further than its own width between two of them leaves a row of dots. With 64 the stalks, the rims and the fence's far bays are whole, and 4K adds nothing to be seen. Each of the 64 was drawn by itself, so the four samples also met the bar at 64 places: whether more moments that are only looked up would do is not shown. Finer samples are what the window bars of `history` want: the ones across are missing at 1080p with 64 moments too, and stand at 4K.
+**So a finished video sees thin things too few times.** With four samples a pixel each sharp picture has dots already where a bright line is thinner than a pixel. A finished video takes one or two such pictures and looks its many moments up in them, which draws the dots out into streaks; moments that were each drawn put them in other places, and they average away. **Sixteen drawn moments are enough:** to the eye 16, 32 and 64 are one picture. In the parts of 240 by 180 pixels shown above, the difference from 64 in codes, root mean square (incremental-animation's figures, on the way to the 52nd landing):
+
+| | Stalks | Fence |
+|---|---:|---:|
+| A finished video | 12.3 | 11.1 |
+| 16 drawn moments | 2.1 | 1.1 |
+| 32 | 1.3 | .8 |
+
+More moments looked up in the same pictures can't mend it. Which things cover a pixel, seen at 16 moments with the colours of one, should, and so should cleaner edges in those pictures; neither is shown yet. Finer samples are what the window bars of `history` want: the ones across are missing at 1080p with 64 moments too, and stand at 4K.
 
 These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
 
