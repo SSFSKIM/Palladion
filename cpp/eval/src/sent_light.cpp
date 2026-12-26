@@ -36,9 +36,10 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
 constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
-constexpr double kSteep = 1.5;           // how much more or less light than evenly comes from the way that has the most or the least
+constexpr double kSteep = 1.2;           // how much more or less light than evenly comes from the way that has the most or the least
 constexpr float kDullest = .3f;           // the square of a roughness
-constexpr double kEnough = 4, kNoStep = 4;
+constexpr double kEnough = 2.5, kNoStep = 4;
+constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
 constexpr float kNear = .25f;
 constexpr float kFar = 4.5f;  // how many times its reach a place counts at most
 constexpr std::size_t kNumbers = SentLight::kNumbers;
@@ -898,6 +899,7 @@ std::array<float, kNumbers> counts(V3 toward, float open, float color) {
 
 using Numbers = std::vector<SentLight::Place>;  // by light, then place
 
+float shown(float light);
 struct Places {
   std::vector<V3> at;
   std::vector<float> reach;  // how far each reaches
@@ -957,44 +959,52 @@ struct Places {
   }
 
   /// `n` places among the points: far from each other to begin with, then each in the middle of the points it is the nearest of.
-  static Places among(const Seen& seen, std::size_t n, unsigned threads) {
+  /// Points whose light shows alike lie nearer to each other than their places do, so that a dark room beside a bright one has
+  /// places of its own: `tones`, by point, is what it shows as, 0 to 1.
+  static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, unsigned threads) {
     const std::vector<V3>& points = seen.x;
     Places out;
     const std::size_t step = std::max<std::size_t>(1, points.size() / 4096);
     std::vector<V3> p;
-    std::vector<float> fine;  // 1 / scale^2
-    for (std::size_t i = 0; i < points.size(); i += step) p.push_back(points[i]), fine.push_back(1 / std::max(seen.scale[i] * seen.scale[i], 1e-12f));
+    std::vector<float> fine, tone;  // 1 / scale^2
+    for (std::size_t i = 0; i < points.size(); i += step) p.push_back(points[i]), fine.push_back(1 / std::max(seen.scale[i] * seen.scale[i], 1e-12f)), tone.push_back(tones[i]);
+    std::vector<float> its;  // by place, its tone
     n = std::min(n, p.size());
     Random r(2);
     std::vector<float> far(p.size(), Extent::kFar);
-    out.at.push_back(p[std::size_t(r() * float(p.size() - 1))]);
+    const std::size_t first = std::size_t(r() * float(p.size() - 1));
+    out.at.push_back(p[first]), its.push_back(tone[first]);
+    const auto apart = [&](std::size_t i, std::size_t k) {  // in the picture's own size, squared
+      const V3 d = p[i] - out.at[k];
+      const float t = kTone * (tone[i] - its[k]);
+      return dot(d, d) * fine[i] + t * t;
+    };
     while (out.at.size() < n) {
       double all = 0;
       for (std::size_t i = 0; i < p.size(); ++i) {
-        const V3 d = p[i] - out.at.back();
-        far[i] = std::min(far[i], dot(d, d) * fine[i]), all += double(far[i]);
+        far[i] = std::min(far[i], apart(i, out.at.size() - 1)), all += double(far[i]);
       }
       if (!(all > 0)) break;
       double until = double(r()) * all;
       std::size_t i = 0;
       while (i + 1 < p.size() && (until -= double(far[i])) > 0) ++i;
-      out.at.push_back(p[i]);
+      out.at.push_back(p[i]), its.push_back(tone[i]);
     }
     std::vector<std::uint32_t> of(p.size());
     const auto nearest = [&](std::size_t from, std::size_t to) {
       for (std::size_t i = from; i < to; ++i) {
         float best = Extent::kFar;
         for (std::uint32_t k = 0; k < out.at.size(); ++k)
-          if (const V3 d = p[i] - out.at[k]; dot(d, d) < best) best = dot(d, d), of[i] = k;
+          if (const float d = apart(i, k); d < best) best = d, of[i] = k;
       }
     };
     for (int round = 0; round < 12; ++round) {
       each((p.size() + 255) / 256, threads, [&](std::size_t b) { nearest(b * 256, std::min(p.size(), (b + 1) * 256)); });
       std::vector<V3> sum(out.at.size());
-      std::vector<float> many(out.at.size(), 0);
-      for (std::size_t i = 0; i < p.size(); ++i) sum[of[i]] = sum[of[i]] + p[i] * fine[i], many[of[i]] += fine[i];
+      std::vector<float> many(out.at.size(), 0), tones_of(out.at.size(), 0), each_(out.at.size(), 0);
+      for (std::size_t i = 0; i < p.size(); ++i) sum[of[i]] = sum[of[i]] + p[i] * fine[i], many[of[i]] += fine[i], tones_of[of[i]] += tone[i], ++each_[of[i]];
       for (std::size_t k = 0; k < out.at.size(); ++k)
-        if (many[k] > 0) out.at[k] = sum[k] * (1 / many[k]);
+        if (many[k] > 0) out.at[k] = sum[k] * (1 / many[k]), its[k] = tones_of[k] / each_[k];
     }
     std::vector<double> square(out.at.size(), 0), many(out.at.size(), 1e-30);
     for (std::size_t i = 0; i < p.size(); ++i) square[of[i]] += double(dot(p[i] - out.at[of[i]], p[i] - out.at[of[i]])), ++many[of[i]];
@@ -1360,11 +1370,17 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     for (Moment& m : looks) m.seen.open_by(near);
     out.near = near;
   }
+  std::vector<float> tones(all.size());
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    V3 light{0, 0, 0};
+    for (std::size_t l = 0; l < lights; ++l) light = light + all.sent[i * lights + l] * much[l];
+    tones[i] = shown(luminance((all.matte[i] + all.mirror[i]) * light) * all.exposure[i]) / 255;
+  }
   Places places;
   Numbers one;
   double lacked = 0;
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
-    Places more = Places::among(all, n, threads);
+    Places more = Places::among(all, tones, n, threads);
     if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
     const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);
