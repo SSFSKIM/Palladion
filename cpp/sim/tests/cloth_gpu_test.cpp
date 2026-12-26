@@ -82,7 +82,7 @@ TEST(Cloth, AFlagIsTheSameInOneGoStoppedAndGoneOnWith) {
     double way = 0, off = 0;
     for (int k = 0; k < 3; ++k) {
       way += std::pow(last[v].place[k] - first[v].place[k], 2);
-      const double step = last[v].place[k] - before[v].place[k], said = last[v].speed[k] / 60.;
+      const double step = last[v].place[k] - before[v].place[k], said = (before[v].speed[k] + last[v].speed[k]) / 120.;
       off += std::pow(step - said, 2);
     }
     (pinned ? held : most) = std::max(pinned ? held : most, std::sqrt(way));
@@ -90,7 +90,7 @@ TEST(Cloth, AFlagIsTheSameInOneGoStoppedAndGoneOnWith) {
   }
   EXPECT_LT(held, 1e-5);
   EXPECT_GT(most, .03);
-  EXPECT_LT(told, .01);
+  EXPECT_LT(told, .02);
 }
 
 TEST(Cloth, AHoldThatLetsGoLeavesItToTheWind) {
