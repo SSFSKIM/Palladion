@@ -216,3 +216,14 @@ def test_a_picture_speed_goes_with_a_way_and_gives_in_to_a_run_time() -> None:
 def test_a_pace_said_wrongly_is_refused(wrong, says) -> None:
     with pytest.raises(DiagnosticError, match=says):
         wrong(scene(at=(0, -10, 2)))
+
+
+@pytest.mark.parametrize("a, b", [(200, .01), (5, 5), (.01, 200)])
+def test_a_camera_that_stays_turns_evenly_however_far_each_thing_is(poses, a, b) -> None:
+    """Between two equally far this is the straight way it always went."""
+    s = scene(fps=10, at=(0, 0, 0), look_at=(0, a, 0))
+    s.play(s.camera.animate(run_time=2, rate_func=P.linear).set(look_at=(b, 0, 0)))
+    s.wait(.2)
+    _, frames = poses(s, 0, 5, 10, 15, 20)
+    turned = np.degrees([np.arctan2(-f[0, 2], -f[1, 2]) for f in frames])
+    assert turned == pytest.approx([0, 18.43, 45, 71.57, 90], abs=.1)
