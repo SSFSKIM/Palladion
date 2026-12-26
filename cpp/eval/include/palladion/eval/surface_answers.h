@@ -1,5 +1,5 @@
 // What a surface answers whose look a package's shader gives, for who needs its colours while the package is built (sent_light.h). This
-// library neither compiles nor runs a shader: who built them gives it this (cpp/daemon/jobs/src/shader_answers.h).
+// library neither compiles nor runs a shader: who built them gives it this (cpp/daemon/jobs/src/shader_answers.cpp).
 #pragma once
 #include <array>
 #include <cstdint>
