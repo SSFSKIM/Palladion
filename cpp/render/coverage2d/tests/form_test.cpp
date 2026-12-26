@@ -389,6 +389,16 @@ TEST(Form, ALongFootprintReadsAlongItsLengthOnly) {
     EXPECT_LT(red(shot, x, 57), .65);
     EXPECT_GT(red(shot, x, 62), .95);
   }
+  // The authored softness may end well before the width of a minified pixel.
+  c.softer.clear();
+  screen[4] = screen[9] = 16;
+  screen[11] = 32 - 16 * 60.5;
+  for (int shift = 0; shift < 8; ++shift) {
+    screen[7] = 80 - 16 * 80.5 + shift;
+    c.stands = std::make_shared<const std::array<double, 20>>(screen);
+    const auto far = shoot(lit(shaded({wall}, {0, 0, 1}, true, {c})));
+    EXPECT_NEAR(red(far, 80, 60), .6, .025) << shift;
+  }
 }
 
 TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {
@@ -402,6 +412,14 @@ TEST(Form, TheSheetAndItsLimbsDarkenOnceAndGlassHasItsOwnColour) {
   for (size_t i = 0; i < 3; ++i) EXPECT_NEAR(glass[i], .6 - .2 * double(i), .004);
   f.lights[0].far = false, f.lights[0].lamp = {80, 60, 20};
   EXPECT_NEAR(red(shoot(lit(f)), 80, 60), 1, .003);  // beyond the lamp
+  // The sheet still exists beyond its drawing's eye. There is no aperture there.
+  auto c = pane(30);
+  auto screen = *c.stands;
+  screen[14] = -.1;
+  c.stands = std::make_shared<const std::array<double, 20>>(screen);
+  c.shadow = false, c.inverse = true;
+  f.casters = {c}, f.lights[0].lamp[2] = 40;
+  EXPECT_NEAR(red(shoot(lit(f)), 80, 60), .2, .003);
 }
 
 TEST(Form, AShadowFollowsTheGroundUnderAnOverheadLamp) {

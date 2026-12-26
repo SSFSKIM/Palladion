@@ -443,6 +443,11 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
     s.pkg->composition->nodes[m.form]->kind.AsForm()->pieces.push_back(std::make_unique<S::FormPieceT>());
   });
   says("which is no Plane", [&](Pkg& s, const Made& m) { paint(s, m).stands = m.form; });
+  for (bool own : {false, true})
+    says("use a sheet", [&](Pkg& s, const Made& m) {
+      (own ? paint(s, m).ground : paint(s, m).form) = plane(s, false);
+      by(s, m, square(s), m.form).lies = true;
+    });
   says("already a Plane", [&](Pkg& s, const Made& m) { paint(s, m).form = plane(s, false), paint(s, m).stands = plane(s, false); });
   says("which is no Plane", [&](Pkg& s, const Made& m) { flat(s, m, m.user).stands = 9999; });
   says("four marks", [&](Pkg& s, const Made& m) { by(s, m, square(s), m.form).stands = plane(s, false); });
@@ -537,9 +542,16 @@ TEST(Forms, TheLimbsStandWhereTheSheetIsDrawn) {
   S::FormPieceT capsule;
   capsule.flat = .8;  // the height profile used on the drawing itself
   const auto limb = s.form({two, one, s.b.constant(.25).id, one}, {capsule}, room);
+  const auto gone = s.form({z, z, one, two,
+                            one, z, z, z, z, one, z, z, z, z, z, one,
+                            z, one, z, z}, {piece}, room);
+  s.cast(paint, arm, limb).stands = gone;
   s.cast(paint, arm, limb).stands = sheet;
   auto& c = s.cast(paint, arm);
   c.stands = sheet, c.picture = s.soft_picture(arm, {.1, .1}, true);
+  auto& shut = s.cast(paint, arm);
+  shut.stands = sheet, shut.picture = s.soft_picture(arm, {.1, .1}, true), shut.inverse = true;
+  s.base(shut.picture, P::Scale, constant({0, 1, 1}));
   s.t().root = s.frames(1);
   const auto built = build(s);
   ASSERT_TRUE(built);
@@ -547,7 +559,9 @@ TEST(Forms, TheLimbsStandWhereTheSheetIsDrawn) {
   ASSERT_TRUE(e);
   const auto frame = e->evaluate(0);
   const auto& casts = frame.nodes[wall].paints->fill->form->casters;
-  ASSERT_EQ(casts.size(), 2u);
+  ASSERT_EQ(casts.size(), 3u);
+  ASSERT_TRUE(casts.back().picture);
+  EXPECT_EQ(casts.back().picture->source, EvaluatedPaint::kNone);
   const auto& mark = casts.front().marks->points;
   const std::array expected{.5, 9., -4. + .625, 2.5};
   for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(mark[k], expected[k], 1e-10);
