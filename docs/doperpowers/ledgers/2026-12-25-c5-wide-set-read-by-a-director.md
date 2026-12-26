@@ -73,7 +73,7 @@ Every one of the twelve wrote it, and nearly the same. The middle values: corner
 
 One finish with about those numbers, laid over eight scenes in place of their own ([picture](2026-12-25-wide-set/finish.jpg): without, the author's, one for all): both blind judges preferred it to none in 7 of 8, in 4 of them both "clearly"; the eighth is the piano, dark already. Against the author's own it is as good in six by my eye; the antibody wants more contrast, the burning dragon curve a glow that starts lower.
 
-**Proposal:** a lit 3D scene starts with a finish. In the words of the 51st that is about `contrast=1.15` round a middle grey, `saturation=1.1`, `bloom=1, bloom_from=.6`, `grain=1` (my translation, still to be matched to the shader by eye), and a new word for the corners, `corners=.4`. `scene.camera.set(finish=None)` takes it off. *Against it:* a colour that carries a meaning shifts, and flat 2D must keep its bytes; so for 3D scenes alone, and not over diagrams.
+**Proposal:** a lit 3D scene starts with a finish. In the words of the 51st that is about `contrast=1.1, contrast_around=.25` (*corrected on 26 December:* `1.15` round .18, as this page had it first, burns whites that the shader's S-curve keeps; this pair is the nearest by numbers), `saturation=1.1`, `bloom=1, bloom_from=.6`, `grain=1`, and a new word for the corners, `corners=.4`. `scene.camera.set(finish=None)` takes it off. *Against it:* a colour that carries a meaning shifts, and flat 2D must keep its bytes; so for 3D scenes alone, and not over diagrams.
 
 ## A value through stops
 
@@ -85,7 +85,7 @@ view.elevation = P.stops({0: -15, 3.2: -5, 8: 3}) * P.DEGREES
 sun.strength   = P.stops({0: 1, 5.4: .1})
 ```
 
-A monotone cubic (what five of the seven took from SciPy or wrote out), its corners rounded over about .3 s, at rest at both ends unless said; points and colours too; read by anything that takes a value, **copies' formulas included**.
+A monotone curve (five of the seven took a cubic from SciPy or wrote one out; *since then* one of the fifth degree, which needs no rounding of its corners), at rest at both ends unless said; points and colours too; read by anything that takes a value, **copies' formulas included**.
 
 **How fast a camera may go,** from nine films (camera read from the scripts, 481 moments each):
 

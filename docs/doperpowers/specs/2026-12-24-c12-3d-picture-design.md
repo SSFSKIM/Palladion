@@ -20,6 +20,7 @@ Asked for by the owner on 2026-12-24 ([below-package design](2026-12-11-below-pa
 - [x] (2026-12-25) One view timed in the engine for the first time; what new authors' lit shots cost; fine things in motion as the most common fault of a finished film.
 - [x] (2026-12-26) The owner on what a lit scene gets without a word: the new default light and the finish, both from the 52nd (sections 5 and 5a).
 - [x] (2026-12-26) Clear solids timed; why a fence breaks in motion; the bar for memory at 4K; study 16 on lit films begun.
+- [x] (2026-12-26) Study 16's bounds: light at key instants is the next form of lit 3D (section 1).
 - [ ] The other studies of section 9.
 
 ## 1. What it is for
@@ -60,7 +61,23 @@ An author writes a lit scene with glass, glows, drawings on cards and labels, an
 | illustrated film with cards | 30 s | 1.7 ms | 26 ms | 145 s, 8 ms |
 | science, half of it 3D | 10 s | 0.55 ms, about what two encoder sessions take | 3.4 ms | 20 s, 1.1 ms |
 
-**Lit 3D is the largest gap in speed** ([second set](../../../perf/c11/unseen-2.md), 2026-12-25): four to six times its aim, with the card at work 93 to 98% of the time, so only less work a frame closes it. That set is the measure from here on. It is read again on the 51st and the 52nd, by pass and with watts, and what is left after the 52nd decides which form is built next: light only as fine as it can be seen (study 10), or light kept over more frames for whatever rests. *Read on the 51st, 2026-12-26:* 16 to 27 ms a frame against an aim of 3.3 to 5. What this rules out already: a key view for the shares of lamps alone (reading it takes 0.54 to 1.16 ms and saves 0.26 to 0.67). A read of a key view is dear because it finds the place, not because of what it brings, so it pays once for all light or not at all. **Study 16** (`scratch/lit-films`) reads the passes of eight lit films and bounds that form first: lamps, sky and measured fill before colour, in one key view.
+**Lit 3D is the largest gap in speed** ([second set](../../../perf/c11/unseen-2.md), 2026-12-25): four to six times its aim, with the card at work 93 to 98% of the time, so only less work a frame closes it. That set is the measure from here on. It is read again on the 51st and the 52nd, by pass and with watts, and what is left after the 52nd decides which form is built next: light only as fine as it can be seen (study 10), or light kept over more frames for whatever rests. *Read on the 51st, 2026-12-26:* 16 to 27 ms a frame against an aim of 3.3 to 5. What this rules out already: a key view for the shares of lamps alone (reading it takes 0.54 to 1.16 ms and saves 0.26 to 0.67). A read of a key view is dear because it finds the place, not because of what it brings, so it pays once for all light or not at all. 
+
+**The next form of lit 3D: light at key instants** (decided 2026-12-26 on [study 16](https://github.com/SSFSKIM/Palladion/blob/scratch/lit-films/docs/doperpowers/ledgers/2026-12-26-3d-picture-study-16-lit-films.md), eight whole films by pass; built for the 53rd). Of 20.8 ms a frame light is 57%, and all else is still 8.8, so no cheaper light reaches the aim alone. But the mean of the light at two stated instants, 8 frames apart, is right within a step for 93 to 99% of the pixels in six films of eight, also where things and lamps move, while "everything rests" holds for 0 to 93%.
+- *The rule:* light is made at instants on a grid of 16, 8 or 4 frames, by tile, and two of them are held against each other. Where they disagree the light is made fresh. **The surface's own colour, the shading and glass stay fresh in every frame.** Keeping the whole colour was bounded as well and gains nothing: materials that move and textures read between pixels cost what it saves.
+- *Two ends that agree don't prove the middle:* a wheel that goes on by one tooth in 8 frames has 97% of its light "agreed" and 60% of the picture off by more than 4 steps. So a proof comes with it: from the scene (what moves between the two instants, and which rays it can cross), and perhaps a sparse fresh sample in the frame itself. Without one it doesn't go in.
+- *A key names an instant of the scene,* not the frame that asked, on a grid that begins anew at a cut. So a frame stays a function of the package, its number and the settings; one still picture costs two keys. It holds arriving light, matte and mirrored apart, by lamp where a lamp's change can be a factor, at a named place of a named thing. **Whoever makes it can be exchanged:** the quick light of today with more rays, or the path tracer (`C12-film-light`), so the fast level and the highest are one renderer.
+
+| ms a frame, mean of the eight films, 1080p on an L4 | |
+|---|---:|
+| today (the 51st) | 20.8 |
+| one view, and a surface's place found once | 17.2 |
+| light from keys (8.2 without what the keys themselves cost) | 10.1 |
+| light once for 2 x 2 pixels where it is even, 82 to 99% of them | about 8.6 |
+| triangle, material and shading in one lean kernel, 3.8 today | about 6.4 |
+| the fold, and structures for rays at keys alone | about 5 |
+
+The first three rows are measured passes times counts, the others estimates. *At 4K* the keys stay at 1080p's size and ids, edges, drawings and colour are at 4K: about 15 to 17 for some 75 today, by estimate. A 1080p drawing in a 4K file is no way there: it loses 14 to 19 dB on a 4K screen, at text, lines and outlines (render-delivery).
 
 **These frames have no lens blur and no finish.** `C4` asks for up to 4 screens of layers laid down in an average frame, 2 of them blurred by the lens, and estimates 5 ms at 1080p for that and 10 to 15 for the busiest. What this design aims at, not measured: at most 1 ms for the lens and 0.5 for bloom, grade and grain in an average frame. Not in that: smearing layers over the shutter (about 0.15 ms a screen for each read, by estimate, and a streak of 20 pixels wants 20 to 40 of them if done plainly) and drawing the layers that change (1 to 2 ms for 20 to 30 figures). Study 8 measures the whole, and the owner gets the figures. *First of them* (`C4`, L4 at a held clock): the whole finish takes 0.15 ms at 1080p and 0.40 at 4K, and bloom's small picture 0.08 and 0.29 more where the fold doesn't write it.
 

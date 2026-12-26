@@ -8,9 +8,9 @@
 
 **Answer, second round.** 29 of 30. The seven that failed pass, and so do six of the seven new files in their places. The seventh, s11, is not the same picture: its glow, `mix-blend-mode: plus-lighter`, is missing over the white page.
 
-**Answer, third round.** 30 of 30 on one build, with s12 in s11's place. s11, now mended, is the same picture too, and so are the seven that failed first: 38 files in all.
+**Answer, third round.** 30 of 30 on one build, with s12 in s11's place. s11, now mended, is the same picture too, and so are the seven that failed first: 38 files in all. The Mac shows the same.
 
-**Builds judged.** First round: `origin/c2/freeze`, 70fcff0cc3. Second round: `origin/c2/joined`, 4a9dde6e49. Third round: the same branch, 794d8d7e72. All on Vulkan (an NVIDIA L4). The browser's pictures are Chrome's, on `mini`.
+**Builds judged.** First round: `origin/c2/freeze`, 70fcff0cc3. Second round: `origin/c2/joined`, 4a9dde6e49. Third round: the same branch, 794d8d7e72. All on Vulkan (an NVIDIA L4), the third on Metal too (an M2 Pro). The browser's pictures are Chrome's, on `mini`.
 
 ## The files
 
@@ -172,4 +172,11 @@ Fixed, with their digests, before the first of them went through the importer (t
 
 **Seconds.** 1.4 to 6.7 for the whole command, 8.7 for s11, which ran first, on a cold build. The machine was shared, so they are no measurement; the slowest scripts are s09 (4.1), s04 (3.8), u03 (2.7) and u04 (2.4).
 
-**Not judged.** The Mac: all three rounds are Vulkan's.
+### On the Mac
+
+The same commit on Metal (an M2 Pro), the same command, all 38 files. Six were looked at whole and enlarged beside Chrome's: s11, u06, u10, u17, u22 and s09. All six are the same pictures (u10 and s09 under the typeface limit). The other 32 were compared with the L4's frames, which had been looked at: none has more than 56 pixels that differ by over 16 of 255, and no such patch is larger than 6 pixels, so they are the same pictures as well.
+
+- The loop drew every frame on the card there too, and the processor none. No pass was refused as too long for one dispatch, which had happened to five synthetic frames of the engine's own tests on this build.
+- Every frame is a little nearer to Chrome's than the L4's, because the Mac's encoder gives a still picture more bytes: 98 kB for s09 against 65. The small fish in its seas are clear there.
+- The importer says the same as on Linux.
+- 1.1 to 3.3 seconds for the whole command, 7.0 for s11, which ran first.
