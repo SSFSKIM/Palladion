@@ -5,6 +5,7 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.core.bodies import Skin
 from palladion.core.lighting import _Start
 from palladion.expr import Op
 from palladion.ir.diagnostics import DiagnosticError
@@ -440,3 +441,184 @@ def test_a_picture_needs_a_thing_with_u_and_v():
     for ask in (lambda: P.Rows.on(bare, 3, tint=lambda r: r.image(_halves())), lambda: P.Rows(3, tint=lambda r: r.image(_halves()))):
         with pytest.raises(DiagnosticError, match="u and v"):
             ask()
+
+
+def _cube(at=(0, 0, 0), size=1, turned=False):
+    """Its corners and its triangles, which face outwards, or turned inwards."""
+    corners = np.array([(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)], float) * size + at
+    sides = (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)
+    faces = np.array([t for a, b, c, d in sides for t in ((a, b, c), (a, c, d))])
+    return corners, faces[:, ::-1] if turned else faces
+
+
+def _one_mesh(*of):
+    first = np.cumsum([0] + [len(v) for v, _ in of])
+    return P.Mesh(np.vstack([v for v, _ in of]), np.vstack([f + n for (_, f), n in zip(of, first)]))
+
+
+def _six_sheets(x=0.0):
+    """A room of one unit, its walls divided each in its own way."""
+    s = [((1, 0, x), (0, 1, 0), (0, 0, z)) for z in (0, 1)] + [((1, 0, x), (0, 0, y), (0, 1, 0)) for y in (0, 1)] + [((0, 0, x + z), (1, 0, 0), (0, 1, 0)) for z in (0, 1)]
+    return P.Group(*(P.ParametricSurface(lambda u, v, M=M: tuple(a * u + b * v + c for a, b, c in M), u_range=(0, 1), v_range=(0, 1), resolution=n)
+                     for M, n in zip(s, (1, 7, (3, 5), 4, 2, 9))))
+
+
+@pytest.mark.parametrize("two", [
+    lambda: P.Group(P.Group(P.Box(2, 2, 2), P.Box(2, 2, 2).shift(P.RIGHT))),
+    lambda: P.Group(P.Group(P.Group(P.Box(2, 2, 2)), P.Group(P.Box(2, 2, 2).shift(P.RIGHT)))),
+    lambda: _one_mesh(_cube((-1, -1, -1), 2), _cube((0, -1, -1), 2)),
+    lambda: P.Group(P.Group(_six_sheets(-.5), _six_sheets(0))).scale(2, about_point=P.ORIGIN),
+])
+def test_two_bodies_that_overlap_are_filled_alike_however_they_are_held(two):
+    x = P.Rows.inside(two(), 6000).stood[:, 0]
+    assert np.histogram(x, 3, (-1, 2))[0] / 6000 == pytest.approx([1 / 3] * 3, abs=.03)
+    if two().submobjects:
+        np.testing.assert_allclose(P.Rows.inside(two(), at=[(.5, .1, .2)]).stood, [(.5, .1, .2)])
+
+
+def test_one_goes_along_with_the_body_that_it_is_in():
+    a, b = P.Box(2, 2, 2), P.Box(2, 2, 2).shift(P.RIGHT)
+    rows = P.Rows.inside(P.Group(P.Group(a, b)), at=[(-.05, 0, 0), (.95, 0, 0), (1.05, 0, 0)])  # each next to a side of the other one
+    b.shift(P.UP)
+    np.testing.assert_allclose([of(rows, "place", k) for k in range(3)], [(-.05, 0, 0), (.95, 0, 0), (1.05, 1, 0)], atol=1e-9)
+
+
+def test_a_hollow_in_a_mesh_stays_empty_and_a_solid_in_a_solid_is_one_more():
+    middle = lambda rows: ((rows.stood > 1) & (rows.stood < 2)).all(1).mean()  # noqa: E731
+    assert middle(P.Rows.inside(_one_mesh(_cube(size=3), _cube((1, 1, 1), 1, turned=True)), 3000)) == 0
+    assert middle(P.Rows.inside(P.Group(P.Mesh(*_cube(size=3)), P.Mesh(*_cube((1, 1, 1)))), 6000)) == pytest.approx(1 / 27, abs=.01)
+
+
+def test_how_deep_each_is_in_the_body_that_holds_it():
+    pair = P.Group(P.Group(P.Box(2, 2, 2), P.Box(2, 2, 2).shift(P.RIGHT)))
+    rows = P.Rows.inside(pair, at=[(.9, 0, 0), (1.3, 0, 0)])
+    assert [of(rows, "depth", k)[0] for k in range(2)] == pytest.approx([.1, .7])
+
+
+@pytest.mark.parametrize("along", ["u", "v"])
+def test_what_is_inside_has_no_u_and_v_to_lie_along(along):
+    boxes = P.Group(P.Box(1, 1, 1), P.Box(1, 1, 1).shift(3 * P.RIGHT))
+    for ask in (lambda: P.Rows.inside(P.Sphere(), 9, along=along), lambda: P.Rows.inside(boxes, at=[(3, 0, 0)], along=along)):
+        with pytest.raises(DiagnosticError, match="these are inside it"):
+            ask()
+
+
+def test_a_column_named_image_is_the_authors():
+    assert float(P.Rows(image=[1, 2, 3])[1].image) == 2
+    assert of(P.Rows(image=[1, 2, 3], twice=lambda r: 2 * r.image), "twice", 2) == 6
+    ball, red = P.Sphere(), np.full((2, 2, 3), (255, 0, 0), np.uint8)
+    rows = P.Rows.on(ball, 3, image=lambda r: r.image(red), tint=lambda r: r.image)
+    np.testing.assert_allclose(of(rows, "tint", 1), (1, 0, 0))
+    leans = P.Rows.on(ball, 3, image=[(0, 0, -1)] * 3, along=lambda r: r.image)
+    np.testing.assert_allclose([turn(of(leans, "turn", k)) for k in range(3)], [turn(of(P.Rows.on(ball, 3, along=P.IN), "turn", k)) for k in range(3)], atol=1e-6)
+
+
+def test_what_is_not_closed_has_no_inside_wherever_one_asks():
+    corners, faces = _cube()
+    ball = P.Sphere().node.mesh
+    lacks_one = P.Mesh(ball[0].reshape(-1, 3), np.delete(ball[1].reshape(-1, 3), 500, 0))
+    for thing, at in ((P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)]), (.25, .25, .1)), (P.Mesh(corners, faces[:-1]), (.5, .5, .5)), (lacks_one, (0, 0, 0)),
+                      (P.Group(P.Mesh(corners, faces), P.Mesh(corners + 2, faces[:-1])), (.5, .5, .5)), (P.Group(*_six_sheets().submobjects[:5]), (.5, .5, .5))):
+        for ask in ({"count": 9}, {"at": [at]}):
+            with pytest.raises(DiagnosticError, match="not closed"):
+                P.Rows.inside(thing, **ask)
+    said = P.Mesh(corners, faces[:-1])
+    said.closed = True
+    assert P.Rows.inside(said, 400).stood.mean(0) == pytest.approx([.5] * 3, abs=.08)
+    halves = P.Group(P.Mesh(corners, faces[:5]), P.Mesh(corners, faces[5:-1]))  # as a model in two materials has them, `model.closed = True`
+    halves[0].node.skin = halves[1].node.skin = Skin(closed=True)
+    assert P.Rows.inside(halves, 400).stood.mean(0) == pytest.approx([.5] * 3, abs=.08)
+
+
+@pytest.mark.parametrize("thing", [
+    lambda: P.Curve3D(lambda t: (X.cos(t), X.sin(t), t / 4), t_range=(0, 12), thickness=.05),
+    lambda: P.Extrusion(P.Star(), .3), lambda: P.Dodecahedron(), lambda: P.Torus(), lambda: P.Cone(), lambda: P.Cylinder(), _six_sheets,
+])
+def test_what_the_sdk_makes_closed_is_closed(thing):
+    assert P.Rows.inside(thing(), 50).count == 50
+
+
+@pytest.mark.parametrize("thin", [
+    lambda: P.Box(5, .05, .05).rotate(.7, (1, 2, 3)),
+    lambda: P.Curve3D(lambda t: (2 * X.cos(t), 2 * X.sin(t), t / 4), t_range=(0, 30), thickness=.01),
+    lambda: _one_mesh(*((r * P.Sphere().node.mesh[0].reshape(-1, 3), P.Sphere().node.mesh[1].reshape(-1, 3)[:, ::w]) for r, w in ((1, 1), (.998, -1)))),
+])
+def test_a_thin_thing_is_filled_as_readily_as_a_thick_one(thin):
+    import time
+
+    thing = thin()
+    before = time.process_time()
+    assert P.Rows.inside(thing, 20_000).count == 20_000
+    assert time.process_time() - before < 10
+
+
+def test_a_thin_things_rows_lie_evenly_and_fill_it_to_the_gap():
+    rod = P.Box(5, .05, .05)
+    own = lambda rows: rows.stood @ turn(tuple(np.array([1, 2, 3]) / np.sqrt(14) * np.sin(.35)) + (np.cos(.35),))  # noqa: E731
+    p = own(P.Rows.inside(rod.rotate(.7, (1, 2, 3)), 8000))
+    assert np.histogram(p[:, 0], 5, (-2.5, 2.5))[0] / 8000 == pytest.approx([.2] * 5, abs=.02)
+    assert np.histogram(p[:, 1], 5, (-.025, .025))[0] / 8000 == pytest.approx([.2] * 5, abs=.02)
+    x = np.sort(own(P.Rows.inside(rod, gap=.1))[:, 0])
+    assert len(x) > 30 and np.diff(x).max() < .2  # nowhere is there room for one more
+
+
+def test_a_picture_goes_round_as_it_does_on_the_thing():
+    two = np.array([[(255, 0, 0), (0, 255, 0)]], np.uint8)
+    ball = P.Sphere(color=P.ImagePaint(two))
+    uv = [(.01, .5), (.3, .5), (.99, .5)]
+    rows = P.Rows.on(ball, uv=uv, tint=lambda r: r.image(two), held=lambda r: r.image(P.ImagePaint(two, spread="pad")))
+    for k in range(3):
+        np.testing.assert_allclose(of(rows, "tint", k), of(rows, "color", k), atol=1e-6)
+    assert of(rows, "held", 0)[0] == pytest.approx(1) and of(rows, "tint", 0)[0] < .8
+    both = P.Group(ball, P.ParametricSurface(lambda u, v: (u + 3, v, 0)))
+    left = lambda r: r.image(two)[0] > .999  # noqa: E731
+    near = P.Rows.on(both, 300, where=left, u=lambda r: r.uv[0])
+    u, sheet = np.array([(of(near, "u", k)[0], near.stood[k, 0] > 2) for k in range(300)]).T
+    assert u[sheet == 0].min() > .2 and u[sheet == 1].min() < .05
+
+
+def test_a_picture_is_read_where_the_place_is_on_the_mesh():
+    wide = np.full((1, 2048, 3), 255, np.uint8)
+    wide[:, [0, -1]] = 0
+    paint = P.ImagePaint(wide, spread="pad")
+    rows = P.Rows.on(P.Sphere(color=paint), uv=[(1, 0), (.4, .6)], tint=lambda r: r.image(paint))
+    for k in range(2):
+        np.testing.assert_allclose(of(rows, "tint", k), of(rows, "color", k), atol=1e-6)
+    np.testing.assert_allclose(of(rows, "uv", 0), (1, 0))
+
+
+def _sheet(names, **said):
+    corners, faces = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], float), [(0, 1, 2), (0, 2, 3)]
+    fields = {n: np.array([(k + 1) * corners[:, 0] + t for t in range(4)]) for k, n in enumerate(names)}
+    return P.Mesh.from_samples(10, dict(place=np.array([corners] * 4), **fields), faces, **said)
+
+
+def test_one_lies_on_a_mesh_that_is_coloured_by_its_samples(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    sheet = _sheet(("foam", "heat"), color_by="heat")
+    rows = P.Rows.on(sheet, 20, where=lambda r: r.value > 1)
+    got = rows.table.samples[0].values
+    assert rows.stood[:, 0].min() > .5
+    np.testing.assert_allclose(got["value"], got["heat"])
+    np.testing.assert_allclose(got["value"].reshape(4, 20), 2 * rows.stood[:, 0] + np.arange(4)[:, None], atol=1e-5)
+    s = P.Scene()
+    s.add(sheet, P.Mark(P.RED, on=sheet, at=(.5, .5, 0), width=.2))
+    s.to_wire()
+    with pytest.raises(DiagnosticError, match="changes by itself"):
+        P.Rows.inside(sheet, 9)
+
+
+def test_a_simulations_own_depth_is_read_as_any_other_number(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    rows = P.Rows.on(_sheet(("depth", "foam")), 20, where=lambda r: (r.depth > .5) & (r.foam > 1), far=lambda r: 3 * r.depth)
+    assert rows.stood[:, 0].min() > .5
+    np.testing.assert_allclose(rows.table.samples[0].values["depth"].reshape(4, 20), rows.stood[:, 0] + np.arange(4)[:, None], atol=1e-5)
+    assert "far" in rows.columns()
+
+
+def test_no_uv_is_no_places():
+    with pytest.raises(TypeError, match="say how many"):
+        P.Rows.on(P.Sphere(), uv=None)
+    with pytest.raises(TypeError, match="say how many"):
+        P.Rows.on(P.Sphere(), uv=None, where=lambda r: r.normal[2] > 0)
+    assert P.Rows.on(P.Sphere(), 7, uv=None).count == 7

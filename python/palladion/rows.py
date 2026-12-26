@@ -185,7 +185,12 @@ class Row:
         the same ones."""
         return self._read(self._rows._random(name))
 
-    def image(self, picture, *, alpha: bool = False):
+    @property
+    def image(self):
+        """`row.image(picture)`: what `_image` says, but for rows that have a column of that name, which it then is."""
+        return self.__getattr__("image") if "image" in self._rows.columns() else self._image
+
+    def _image(self, picture, *, alpha: bool = False):
         """The colour that `picture`, a file, an array of pixels or an `ImagePaint`, has at the row's own u and v, as it would lie on
         the thing: `r.image("spots.png")`. `alpha=True`: how opaque it is there, from 0 to 1. Of rows on a thing (`Rows.on`)."""
         name = self._rows._pictured(picture, alpha)
@@ -300,7 +305,8 @@ class Rows(AlongSamples):
 
             seeds = P.Copies(P.Sphere(radius=.03), P.Rows.inside(fruit, 90, gap=.08, where=lambda r: r.depth > .1))
 
-        `thing`, `gap`, `where`, `up`, `along` and `seed` are as in `Rows.on`; by itself each is turned any way. `at=points` takes points
+        `thing`, `gap`, `where`, `up`, `along` and `seed` are as in `Rows.on`, but that there is no "u" or "v" to lie along; by itself each is
+        turned any way. Surfaces that only together shut a room are one closed thing, and what lies within two is filled once. `at=points` takes points
         of the scene that lie within it. A row has `place`, `turn`, `chance`, `r.random(...)`, `grown`, `part`, `own` and `depth`, how far
         below the skin it is as the thing stands at this line."""
         from palladion.three_d.strewn import inside

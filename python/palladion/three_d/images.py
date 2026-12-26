@@ -322,10 +322,10 @@ def _past(i: np.ndarray, n: int, spread: int) -> np.ndarray:
     return np.clip(i, 0, n - 1)
 
 
-def picture_at(image, uv: np.ndarray, who: str) -> np.ndarray:
-    """`image`, a picture or an `ImagePaint` of one, at places of the square of u and v: n x 4, linear."""
+def picture_at(image, uv: np.ndarray, who: str, closes: tuple = (False, False)) -> np.ndarray:
+    """`image`, a picture or an `ImagePaint` of one, at places of the square of u and v of a thing that `closes` so: n x 4, linear."""
     image = image if isinstance(image, ImagePaint) else ImagePaint(image)
-    got = None if isinstance(image, VideoPaint) else seen_at(PaintUse(_node(image, who, image.pixels, (False, False))), uv)
+    got = None if isinstance(image, VideoPaint) else seen_at(PaintUse(_node(image, who, image.pixels, closes)), uv)
     if got is None:
         _refuse(f"{who}({image!r}): a picture that stands still is read, and this one moves, or is a video", "Give a still picture.")
     return got
