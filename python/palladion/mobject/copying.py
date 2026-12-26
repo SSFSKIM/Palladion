@@ -205,6 +205,8 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
+            if (stood := n.__dict__.get("stood")) is not None:
+                n.stood = stood.under(memo)
             for name in n.NAMES:
                 use = getattr(n, name)
                 at = use.node if isinstance(use, PaintUse) else use

@@ -13,6 +13,7 @@ import palladion as P
 from palladion.core.nodes import WorldLayer
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.planes import Planes, level
 from palladion.mobject.values import fold
 
 D = P.DEGREES
@@ -414,6 +415,41 @@ def test_what_is_read_or_stood_on_is_in_the_scene_and_on_its_plane() -> None:
     ground.at_distance(None)
     with pytest.raises(DiagnosticError, match="taken off its plane"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("camera", [*CAMERAS, {"elevation": 20 * D, "roll": .2}])
+def test_a_ground_of_the_world_as_its_painter_would_have_it(camera) -> None:
+    """The space by which light finds a painted ground (`palladion/ground.py`), of one before the scene's camera."""
+    ground = P.Ground(below=1.6)
+    s = scene(card().stand_on(ground.level(.6), at=(0, 9)), **camera)
+    s.camera.frame.set(width=9).move_to((.5, 0, 0))
+    s.to_wire()  # a camera of drawings with a distance looks level, unless it is told
+    eye, space = Planes(s).eye, ground.space(s)
+    flat, plane = Planes(s).flat(level(ground, "")), space.ground()
+    for x, y in ((-2, -3.2), (1, -2.4)):
+        p, far = np.array(plane.drawn(space.eye, x, y)), flat.meets(eye, (x, y))
+        there = eye.place((x, y), far)
+        assert p == pytest.approx((*(there[:2] - eye.middle + eye.horizon), eye.lens / eye.zoom - (far - eye.on)))
+        assert space.eye.at(x, y, p[2]) == pytest.approx(p) and space.up @ space.front == pytest.approx(0)
+    r = Record(scene(boy := card().stand_on(ground.level(.6), at=(0, 9))))
+    assert r.place(boy, (0, -.5)) == pytest.approx((0, -1, 9))
+
+
+def test_a_painted_ground_is_for_flat_pictures() -> None:
+    painted, x, y = P.Ground(-2.6, horizon=.9), card(), card()
+    for wrong, says in ((lambda: x.lay_on(painted), "painter's eye"), (lambda: x.at_distance(on=painted), "painter's eye"), (lambda: painted.point_at((1, 2)), "painter's eye"),
+                        (lambda: x.stand_on(painted, above=1), "no above="), (lambda: x.animate.stand_on(painted), "no above="),
+                        (lambda: x.stand_on(P.Ground(below=1).wall(-1)), "on a wall")):
+        with pytest.raises((ValueError, NotImplementedError), match=says):
+            wrong()
+    x.stand_on(painted)
+    s = scene(x, y)
+    s.play(x.animate.shift(P.RIGHT))
+    with pytest.raises(NotImplementedError, match="after a play"):
+        x.stand_on(painted)
+    s.to_wire()
+    y = card().stand_on(painted)
+    assert "stood" in vars(y.node) and "stood" not in vars(y.stand_on(P.Ground(below=1), at=(0, 5)).node)
 
 
 def test_the_guides_scene(monkeypatch) -> None:

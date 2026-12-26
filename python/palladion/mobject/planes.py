@@ -56,14 +56,52 @@ def of(h) -> OnPlane | None:
     return vars(vars(h).get("_real", h)).get("_on_plane")
 
 
-class Ground(Mobject):
-    """A level ground without a drawing, to stand and to lie on: `ground = P.Ground(below=1.6)`, 1.6 under the eye. A place on it is
-    (how far to the right of where the camera first stands, how far ahead of it): `boy.stand_on(ground, at=(3, 12))`. `above=` is
-    a ceiling. It needs no `scene.add` where something stands or lies on it."""
+class _Level(Mobject):
+    """What a `P.Ground(below=...)` is in the scene: a plan without a drawing, whose (0, 0) is under where the camera first stands."""
 
-    def __init__(self, below=None, *, above=None):
+    def __init__(self, ground):
         super().__init__(Group(type_name="Ground"))
-        _lay(self, OnPlane("plan", call_site(), height=_height("Ground", below, above)), None, "Ground")
+        self._of = f"P.Ground({'below' if ground.below > 0 else 'above'}={abs(ground.below):g})"
+        _lay(self, OnPlane("plan", call_site(), height=-ground.below), None, "Ground")
+
+    def __repr__(self) -> str:
+        return self._of
+
+
+def _painted(ground) -> bool:
+    """Whether it is of a painted `P.Ground`, which its painter's eye sees and not the scene's camera."""
+    from palladion.ground import Surface
+
+    return isinstance(ground, Surface) and ground.ground.below is None
+
+
+def level(ground, word: str):
+    """The object of the scene that a ground of the world is; anything else as it is."""
+    from palladion.ground import Ground, Surface
+
+    if not isinstance(ground, Surface):
+        return ground
+    if _painted(ground):
+        raise ValueError(f"{word}: a painted ground is seen by its painter's eye, and has no place before the scene's camera. For what lies or stands in "
+                         "the world, take `P.Ground(below=1.6)`, 1.6 under the camera, or a drawing by `x.lay_flat(below=1.6)`")
+    if not isinstance(ground, Ground):
+        raise NotImplementedError(f"{word}: on a wall of a ground in the world nothing lies or stands yet. A drawing gets a wall's place by the distances of "
+                                  "its two edges, `x.at_distance(left=6, right=60)`")
+    if "_level" not in ground.__dict__:
+        ground._level = _Level(ground)
+    return ground._level
+
+
+def space_of(ground, scene):
+    """A ground of the world as a painter's `Space` has it (palladion/ground.py), for the camera as it first stands: the picture's own plane is
+    as far as a unit of the world is one of the picture."""
+    from palladion.ground import Eye as Painter, Space
+
+    eye = Eye.of(scene)
+    far = eye.lens / eye.zoom
+    foot = -ground.below * eye.up
+    x, y = foot[:2] - eye.middle + eye.horizon
+    return Space(Painter(*map(float, eye.horizon), 1 / far), eye.up * (1, 1, -1), eye.level * (-1, -1, 1), np.array([x, y, far - (foot[2] - eye.on)]))
 
 
 # -- what an author says ---------------------------------------------------------------------------
@@ -99,7 +137,7 @@ def _sides(h, word: str, *sides) -> list:
 def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
     """`h` stands so from its first frame on."""
     from . import world
-    from .handle import guard_family
+    from .handle import family_nodes, guard_family
 
     if motion_blur is not None and not isinstance(motion_blur, bool):
         raise TypeError(f"{word}(motion_blur={motion_blur!r}): True blurs it as it or the camera moves, False keeps it sharp")
@@ -115,6 +153,8 @@ def _lay(h, said: OnPlane, motion_blur, word: str) -> Mobject:
     h._stands = world.Standing(None, motion_blur, said.site)
     world._forget(h)
     h._distance, h._on_plane = None, said
+    for n in family_nodes([h], word):
+        n.__dict__.pop("stood", None)  # where it stood in a flat picture
     return h
 
 
@@ -123,7 +163,8 @@ def _is_ground(h, said: OnPlane, word: str) -> None:
 
     ground = said.on
     if not isinstance(ground, Mobject):
-        raise TypeError(f"{word}({ground!r}): the ground is an object that lies on a plane, as `lay_flat` and `P.Ground` give one")
+        raise TypeError(f"{word}({ground!r}): a drawing stands or lies on a `P.Ground(...)`, or on an object that lies on a plane, as `lay_flat` "
+                        "gives one")
     if of(ground) is None or not of(ground).flat:
         whole = _holder(ground)
         raise ValueError(f"{word}(...): {ground!r} is no ground. " + (
@@ -171,7 +212,7 @@ def refuse_paints(h, word: str, site) -> None:
 
     from .world import _below
 
-    tops = [] if isinstance(h, Ground) else family_nodes([h], word)
+    tops = [] if isinstance(h, _Level) else family_nodes([h], word)
     for n in [n for top in tops for n in _below(top)]:
         for use in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None), getattr(n, "shader", None), getattr(n, "edge", None)):
             if use is None:
@@ -218,7 +259,7 @@ def seen_on_plane(h, given: dict, motion_blur) -> Mobject:
     _first_camera(word)
     middle, = _sides(h, word, (0, 0))
     if said[0] == "on":
-        return _lay(h, OnPlane("seen", site, on=given["on"], places=(middle,)), motion_blur, word)
+        return _lay(h, OnPlane("seen", site, on=level(given["on"], word), places=(middle,)), motion_blur, word)
     if said[0] in ("below", "above"):
         height = _height("at_distance", given["below"], given["above"])
         return _lay(h, OnPlane("seen", site, height=height, places=(*_sides(h, word, (0, -1 if height < 0 else 1)), middle)), motion_blur, word)
@@ -238,12 +279,21 @@ def lay_flat(h, below=None, above=None, near=0.0, motion_blur=None) -> Mobject:
 
 def lay_on(h, ground, motion_blur=None) -> Mobject:
     _no_view(h, "lay_on")
-    return _lay(h, OnPlane("plan", call_site(), on=ground), motion_blur, "lay_on")
+    return _lay(h, OnPlane("plan", call_site(), on=level(ground, "lay_on(...)")), motion_blur, "lay_on")
 
 
 def stand_on(h, ground, at=None, foot=None, above=None, motion_blur=None) -> Mobject:
     from .handle import is_view
 
+    if _painted(ground):
+        from palladion.ground import stand
+
+        if is_view(h) or above is not None or motion_blur is not None:
+            raise NotImplementedError("stand_on: on a painted ground a drawing stands where it is drawn from the first frame on, `girl.stand_on(ground, "
+                                      "foot=shoe)`, and goes as it is moved: no above=, no motion_blur= and no `.animate`")
+        at_line.stop(h)
+        return stand(h, ground, at, foot)
+    ground = level(ground, "stand_on(...)")
     if is_view(h):
         if not _goes_there(h, ground, foot, motion_blur):
             raise NotImplementedError("`.animate.stand_on(ground, at=(x, y))` walks on the ground on which one stands `at=` a place already: say that "
@@ -303,6 +353,10 @@ def line(h, ground, at=None, foot=None, above=None, motion_blur=None):
     """What `stand_on` on a line after a play does."""
     from palladion.timeline.animation import Parallel
 
+    if _painted(ground):
+        raise NotImplementedError(f"stand_on(...) after a play: {h!r} is on the film already, and what stands on a painted ground does from the first "
+                                  "frame on. Say it before a play shows it")
+    ground = level(ground, "stand_on(...)")
     if not _goes_there(h, ground, foot, motion_blur):
         raise NotImplementedError(f"stand_on(...) after a play: {h!r} is on the film already. One that stands `at=` a place of this ground goes to "
                                   "another by it; else say it before a play shows it")
@@ -681,15 +735,15 @@ def in_one_plan(x, y) -> bool | None:
 
 
 def grounds(handles) -> list:
-    """Each `Ground` that something stands or lies on."""
+    """Each ground without a drawing that something stands or lies on."""
     out = {}
     for h in handles:
         said = vars(h).get("_on_plane")
         while said is not None and said.on is not None:
-            if isinstance(said.on, Ground):
+            if isinstance(said.on, _Level):
                 out[id(said.on)] = said.on
             said = of(said.on)
     return list(out.values())
 
 
-__all__ = ["Ground", "OnPlane", "Planes", "grounds"]
+__all__ = ["OnPlane", "Planes", "grounds"]
