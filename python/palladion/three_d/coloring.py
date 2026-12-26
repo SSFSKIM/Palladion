@@ -17,6 +17,7 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .emission import renew
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -121,6 +122,10 @@ class SurfaceHandle(SpaceHandle):
             self._shares, self.node.components = shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _copied(self) -> None:
+        super()._copied()
+        renew(self.node)
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -295,18 +300,19 @@ def _value(node, color_by, what: str) -> str:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, specular=1.0, normal=None, occlusion=None, closes=(False, False)) -> None:
+                 roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion,
-               closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=closes)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
               "specular": isinstance(specular, ImagePaint) or specular != 1.0,
-              "occlusion": occlusion is not None}
+              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))

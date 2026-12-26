@@ -70,26 +70,31 @@ DEFAULT_SHADOWS = False
 DEFAULT_SKY_SHADOWS = False
 
 
-def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
-    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
-    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL), or holds
-    nothing that light falls on: a surface, or drawing on a card in the world, unless it is display-referred. They
-    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
-    a camera that goes round a thing sees its lit and its shaded side."""
-    lit, stated, inherited = None, set(), []  # each node's embedding and domain, its own or its ancestors'
+def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
+    the world, unless it is display-referred."""
+    inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
-        if isinstance(n, N.Light):
-            stated.add(n.light_kind)
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if lit is None and (domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else
-                            _drawing_in_light(n, embedding, domain)):
-            lit = n
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+            return n
+    return None
+
+
+def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
+    """The lamps to write after the nodes of `order` (each with its parent's place in it), under the scene's root:
+    none where the scene states a lamp of any kind, shown or not (but an automatic fill: DEFAULT_FILL, and where every
+    lamp is one of `P.Lamp`), or holds nothing that light falls on (`first_lit`). They
+    stand still in the world, placed by the first camera as the scene writes it, at time 0 and before any clip, so that
+    a camera that goes round a thing sees its lit and its shaded side."""
+    lit = first_lit(order)
     if lit is None:
         return []
-    if stated:
-        if not DEFAULT_FILL or fill == 0 or stated - {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
+    if stated := [n for n, _ in order if isinstance(n, N.Light)]:
+        if fill == 0 or not (DEFAULT_FILL or all(n.filled for n in stated)) or {n.light_kind for n in stated} - {
+                fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}:
             return []
         automatic = N.Light(kind="fill", key=KEY + "fill")
         automatic.site = lit.site
@@ -258,6 +263,8 @@ def power_under(lamp: N.Light, power: AimedPower) -> tuple:
     while n is not None:
         if any(c.prop is N.Node.scale for c in n._clips) or any(isinstance(v, Expr) and v.has_time for v in n.base("scale")):
             refuse("changes its scale")
+        if n.clips("skew") or any(isinstance(v, Expr) or v for v in n.base("skew")):
+            refuse("leans")
         try:
             x, y, z = (abs(float(start.component(n, N.P.Scale, k))) for k in range(3))
         except _Unknown:
@@ -445,6 +452,12 @@ def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: li
     return copied[parent] if parent >= 0 else None
 
 
+def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
+    if above is None:  # nobody can say yet where it stands
+        raise _Unknown
+    return above @ place
+
+
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
     scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
@@ -455,7 +468,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -531,7 +544,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
                 pass
-            place = place if parent < 0 else places[parent] @ place
+            place = place if parent < 0 else _in(places[parent], place)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)

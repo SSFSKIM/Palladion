@@ -157,6 +157,8 @@ def a_field() -> SampledField:
 
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
+    from palladion.paint.node import LightPart
+
     s = Scene()
     makers = {
         N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
@@ -167,7 +169,7 @@ def one_of(cls: type) -> N.Node:
         ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
         SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
-        Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
+        Tracker: lambda: Tracker(), LightPart: lambda: LightPart(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),

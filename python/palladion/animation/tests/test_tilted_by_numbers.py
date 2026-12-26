@@ -210,3 +210,20 @@ def test_it_is_put_back(tmp_path, pld_ir, taken) -> None:
     ev = evaluated(PldIr(pld_ir, tmp_path), s)
     want = ev.points("m0", 2) if want is None else want
     np.testing.assert_allclose(ev.points("m0", len(ev.frames) - 1)[:, :2], want[:, :2], atol=1e-6)
+
+
+@pytest.mark.parametrize("then", [None, lambda c: c.animate.shift(RIGHT), lambda c: c.animate.rotate(.5, axis=UP)],
+                         ids=["still", "moved", "turned"])
+def test_a_copy_made_after_the_turn_is_drawn_as_it_stands(tmp_path, pld_ir, then) -> None:
+    x = P.Rectangle(width=2, height=1).rotate(TILT, axis=RIGHT)
+    s = P.Scene(fps=10)
+    s.add(x)
+    s.play(x.animate.rotate(1., axis=UP), run_time=.2)
+    c = keyed(x.copy())
+    s.add(c)
+    if then is not None:
+        s.play(then(c), run_time=.2)
+    want = np.asarray(c.points, dtype=float)
+    s.wait(.1)
+    ev = evaluated(PldIr(pld_ir, tmp_path), s)
+    np.testing.assert_allclose(ev.points("m0", len(ev.frames) - 1)[:, :2], want[:, :2], atol=1e-6)

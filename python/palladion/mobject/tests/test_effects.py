@@ -44,6 +44,61 @@ def test_what_is_said_changes_and_the_rest_stays() -> None:
     assert [len(c.draws) for c in casts(a, "glow")] == [2, 1] and all(c.fixed == (True, "srgb") for c in casts(a, "glow"))
 
 
+@pytest.mark.parametrize("kind", ["shadow", "glow", "blur", "a shadow on a wall"])
+@pytest.mark.parametrize("how", ["at a line", "by plays", "in a layout"])
+def test_what_leans_is_blurred_as_wide_every_way(kind, how, pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    a, scene, width = P.Layer(P.Square(fill_opacity=1)), P.Scene(fps=10), .1
+    if kind == "a shadow on a wall":
+        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width))
+        paint = wall[0].node.fill_paint.node
+    else:
+        said = {"shadow": [P.Shadow(blur=width)], "glow": P.Glow(size=width), "blur": width}
+        getattr(a, "set_" + kind)(said[kind])
+        paint = effects._all(a._casts)[0].draws[0].fill_paint.node
+    paint.key = "paint"
+    if how == "at a line":
+        a.rotate(.7).stretch(3, 0)
+    scene.add(P.Flex(a, P.Dot()) if how == "in a layout" else a)
+    if how != "at a line":
+        scene.play(a.animate.rotate(.7), run_time=.2)
+        scene.play(a.animate.stretch(3, 0), run_time=.2)
+    scene.wait(.1)
+    ev = evaluated(pld_ir, scene)
+    of = [n for n in ev.nodes if n.get("type_name") == "Upright"]
+    assert len(of) == 1 and scene.to_wire() == scene.to_wire()
+    for f in range(len(ev.frames)):
+        assert ev.prop("paint", "blur_sigma", f) == pytest.approx([width] * 2)
+        world = [float.fromhex(v) for v in ev.frames[f][str(of[0]["id"])]["world"]]
+        assert world[:12] == [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+
+
+STANDS = [
+    lambda box: box.rotate(.4).stretch(2, 0), lambda box: box.flip(), lambda box: box.apply_matrix([[1, .8], [0, 1]]),
+    lambda box: P.Layer(box.rotate(1).stretch(.4, 0)).flip(P.RIGHT)]
+
+
+@pytest.mark.parametrize("stands", [*STANDS, None], ids=["leaned", "flipped", "a matrix", "two of them", "by plays"])
+def test_a_shadow_falls_to_its_side_of_the_scene_whatever_its_layer_does(stands, pld_ir) -> None:
+    from palladion.mobject.tests.test_figures_as_classes import evaluated
+
+    a = P.Square(fill_opacity=1, shadow=[P.Shadow(offset=(.5, -.5))]).rotate(.3)
+    (cast,), scene = casts(a, "shadow"), P.Scene(fps=10)
+    cast.draws[0].key = "cast"
+    if stands is None:
+        scene.add(box := P.Layer(a))
+        for play in box.animate.rotate(.4), box.animate.stretch(2, 0), P.AnimationGroup(box.animate.flip(), a.animate.rotate(1)):
+            scene.play(play, run_time=.2)
+    else:
+        scene.add(stands(P.Layer(a)))
+    scene.wait(.1)
+    ev = evaluated(pld_ir, scene)
+    for f in range(len(ev.frames)):  # its picture moves one to the right in the coordinates of its path
+        x, y = (float.fromhex(v) for v in ev.node("cast", f)["world"][:2])
+        assert x > 0 and y == pytest.approx(-x)  # as long as its layer is large: next to nothing as that is seen from its edge
+
+
 def test_one_number_makes_a_shadow_darker_or_lighter() -> None:
     shown = lambda m: [round(c.draws[0].base("fill_opacity"), 4) for c in casts(m, "shadow")]  # noqa: E731
     assert shown(card(shadow=P.Shadow(strength=2))) == shown(card(shadow=True).set_shadow(strength=2)) == [.68, .5]
