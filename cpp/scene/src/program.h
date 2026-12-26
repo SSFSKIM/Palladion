@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
@@ -591,6 +592,7 @@ struct OpenedScene::Impl {
   mutable std::shared_ptr<const detail::LayerTimes> layer_times_made;
   mutable std::shared_ptr<detail::SharedLayers> shared_layers_made;
   void make_layers() const;
+  void begin_layers() const;  // on a thread of its own, once: what the first frame needs of them only after it is evaluated
 
   /// The scene at `resident_time`, every step run; its `in_frame` empty. Never written after
   /// open returns (D6): a worker copies it, and a resident record reads it.
@@ -811,6 +813,10 @@ struct OpenedScene::Impl {
   /// film has few of them. Last here, so it ends while what it gives back its hold to is there.
   mutable std::mutex key_scenes_mutex;
   mutable std::shared_ptr<void> key_scenes;
+
+  /// begin_layers's: it reads all of the above, so its end is waited for before they go.
+  mutable std::once_flag layers_begun;
+  mutable std::future<void> layers_making;
 };
 
 }  // namespace palladion::scene

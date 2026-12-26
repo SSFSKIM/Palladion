@@ -4,6 +4,7 @@
 #include <functional>
 #include <queue>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace palladion::eval {
@@ -160,7 +161,12 @@ std::optional<FrameLayers::Flat> FrameLayers::flat(std::uint32_t node, std::int6
   if (stands_[l] != Way::Flat || !n.visible) return std::nullopt;
   const std::optional<SeenAt> s = seen(l, t);
   if (!s) return std::nullopt;
-  return Flat{s->map.affine, s->map.stroke, n.opacity, n.brightness};
+  return Flat{s->map.affine, s->map.stroke, n.within, n.brightness};  // in no picture but one that an order puts it in
+}
+
+const Ordered::Entry* FrameLayers::beside(std::uint32_t node) {
+  const Ordered* o = e_.nodes[node].ordered;
+  return o ? o->at(at(middle_).nodes[node][P::Order][0]) : nullptr;
 }
 
 std::vector<std::uint32_t> FrameLayers::shown() {
@@ -179,22 +185,30 @@ std::vector<std::uint32_t> FrameLayers::shown() {
     for (std::size_t k = 0; k < shown.size(); ++k)
       if (const auto g = under(shown[k]); g && !have[*g]) have[*g] = true, shown.push_back(*g);
   }
-  // In paint order: by the keys of the two nodes that are siblings, each the one or the other or above it.
-  const auto above = [&](std::uint32_t l) {
-    std::vector<std::uint32_t> up;
-    for (std::int32_t m = std::int32_t(e_.layers[l].node); m >= 0; m = e_.nodes[std::size_t(m)].parent) up.push_back(std::uint32_t(m));
+  // In paint order (paint_order.h): each by its way down from a root, a step for each node that holds it, or that it or
+  // one of these stands beside.
+  using Step = std::tuple<int, std::pair<double, double>, std::uint32_t>;  // behind the one before it, in it, or before it
+  const auto way = [&](std::uint32_t l) {
+    std::vector<Step> up;
+    bool holds = false;  // m holds the place, and is not only what it is beside
+    for (std::int32_t m = std::int32_t(e_.layers[l].node); m >= 0;) {
+      const Ordered::Entry* by = beside(std::uint32_t(m));
+      const EvaluatedNode& n = sc.nodes[std::size_t(m)];
+      up.emplace_back(by ? by->behind ? -1 : 1 : 0, paint_key(e_.nodes[std::size_t(m)].part, n[P::ZIndex][0], n[P::PaintRank][0]), m);
+      if (holds && visible(l) && (e_.nodes[std::size_t(m)].part != S::Part::Content || e_.nodes[std::size_t(m)].picture))
+        fault(e_.layers[l].node, "it stands in the world, and by an order (order_by) in the picture that node " + std::to_string(m) + " makes of what it holds");
+      m = by ? std::int32_t(by->node) : e_.nodes[std::size_t(m)].parent;
+      holds = !by;
+    }
     std::reverse(up.begin(), up.end());
     return up;
   };
-  std::vector<std::vector<std::uint32_t>> chains(e_.layers.size());
-  for (std::uint32_t l : shown) chains[l] = above(l);
-  const auto key = [&](std::uint32_t i) {
-    const EvaluatedNode& n = sc.nodes[i];
-    return std::pair(paint_key(e_.nodes[i].part, n[P::ZIndex][0], n[P::PaintRank][0]), i);
-  };
+  std::vector<std::vector<Step>> ways(e_.layers.size());
+  for (std::uint32_t l : shown) ways[l] = way(l);
   std::sort(shown.begin(), shown.end(), [&](std::uint32_t a, std::uint32_t b) {
-    const auto [x, y] = std::mismatch(chains[a].begin(), chains[a].end(), chains[b].begin(), chains[b].end());
-    return x != chains[a].end() && y != chains[b].end() && key(*x) < key(*y);  // no layer lies above another
+    const auto [x, y] = std::mismatch(ways[a].begin(), ways[a].end(), ways[b].begin(), ways[b].end());
+    if (x == ways[a].end()) return y != ways[b].end() && std::get<0>(*y) >= 0;
+    return y == ways[b].end() ? std::get<0>(*x) < 0 : *x < *y;
   });
   if (planes_) {
     // Of all whose ground is there already, or that lie on none, the one painted first comes next.
@@ -232,6 +246,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   const EvaluatedScene& sc = at(middle_);
   const std::vector<std::uint32_t> shown = this->shown();
   std::vector<StandingLayer> places;
+  std::vector<std::optional<StandingLayer>> stands(e_.layers.size());
   for (const std::uint32_t l : shown) {
     if (stands_[l] != Way::World) continue;
     const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
@@ -239,6 +254,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     const EvaluatedNode& n = sc.nodes[node];
     const std::optional<Placed> now = seen(l, middle_);
     if (!now) continue;
+    stands[l] = standing(e_.layout_of(l, choice_[l] - 1).laid, n[P::Distance][0], now->z);
     Picture p;
     p.node = node;
     p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]) * near_fade(now->z, e_.frame_distance));
@@ -287,8 +303,28 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
       if (!p.leans && !(first->map == now->map && now->map == last->map)) p.seen = {first->map, now->map, last->map};
       if (planes_) p.ends = {float(first->z), float(last->z)};
     }
-    places.push_back(standing(e_.layout_of(l, choice_[l] - 1).laid, sc.nodes[node][P::Distance][0], now->z));
+    places.push_back(*stands[l]);
     out.push_back(std::move(p));
+  }
+  // What stands beside another lies where that one does, and of two at different distances the nearer covers the other.
+  // Of two in one plane the later covers the earlier, which the order has said.
+  const auto lies = [&](std::uint32_t i) { return e_.nodes[i].layered && stands_[layer(i)] == Way::Plane; };
+  const auto in_world = [&](std::uint32_t i) { return lies(i) || (e_.nodes[i].layered && stands_[layer(i)] == Way::World); };
+  for (const Ordered& o : e_.ordered) {
+    if (!e_.nodes[o.node].layered && std::ranges::none_of(o.by, [&](const Ordered::Entry& e) { return e_.nodes[e.node].layered; })) continue;
+    const Ordered::Entry* by = beside(o.node);
+    if (!by || !(in_world(o.node) || in_world(by->node)) || !sc.nodes[o.node].visible || !sc.nodes[by->node].visible) continue;
+    if (lies(o.node) && lies(by->node)) continue;
+    const auto at = [&](std::uint32_t i) { return in_world(i) ? stands[layer(i)] : std::nullopt; };
+    const std::optional<StandingLayer> a = at(o.node), b = at(by->node);
+    if (a && b && on_one_plane(*a, *b)) continue;
+    const auto said = [&](std::uint32_t i, const std::optional<StandingLayer>& s) {
+      return s ? "stands " + std::to_string(s->z) + " from the camera" : std::string(lies(i) ? "lies on a plane" : "is flat");
+    };
+    const auto nowhere = [&](std::uint32_t i, const std::optional<StandingLayer>& s) { return in_world(i) && !lies(i) && !s; };
+    if (nowhere(o.node, a) || nowhere(by->node, b)) continue;  // why it stands nowhere is said already
+    fault(o.node, std::string("it is to be painted directly ") + (by->behind ? "behind" : "in front of") + " node " + std::to_string(by->node) +
+                      " (order_by), and it " + said(o.node, a) + " while that one " + said(by->node, b) + ", where the nearer covers the farther");
   }
   std::vector<Picture> ordered;
   for (std::uint32_t k : back_to_front(places)) ordered.push_back(std::move(out[k]));

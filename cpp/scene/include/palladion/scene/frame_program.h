@@ -260,6 +260,9 @@ struct WorkerOptions {
   /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
   /// asks the memo. The same bytes either way.
   bool memo_gate = true;
+  /// What drawing a layer must take, in readings of one that covers the frame (layers.h), before it is kept. For the tests
+  /// of what a layer is, which ask less; a frame's keys don't name it.
+  double layer_least = 5;
 };
 
 /// What a worker did, counted since it was made.

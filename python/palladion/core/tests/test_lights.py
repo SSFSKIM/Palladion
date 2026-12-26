@@ -304,7 +304,7 @@ def test_copies_count_once_for_each_row_that_shows_them():
     table.sample({"shown": np.ones(1000)})
     table.formula("green", X.where(table.row() < 500, 1.0, 0.0))
     small, large = surface(), surface()
-    small.base_color, large.base_color = (1, 0, 0), (0, table.read("green"), 0)
+    small.base_color, large.base_color = (1, 0, 0), (0, table.cell("green"), 0)
     field = Copies(table, small, Group(large), size="size", which="which", shown="shown")
     ((t, _),) = written(table, field, Light(kind="fill"))
     c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green

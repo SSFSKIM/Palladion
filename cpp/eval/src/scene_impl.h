@@ -163,14 +163,16 @@ struct Activation {
   /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
   /// evaluated (ReadsAhead).
   std::optional<std::int64_t> as_of = std::nullopt;
+  /// DomainState::opening; without it, of the scene's own time the start of the frame, and of another domain's the instant.
+  std::optional<std::int64_t> opening = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
 
 /// A domain's instant as an activation, and the reverse.
-inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of}; }
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of, d.opening}; }
 inline DomainState state_of(std::int64_t t, const Activation& a) {
   DomainState out;
-  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
+  out.time = t, out.opening = a.opening.value_or(t), out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
   return out;
 }
 
@@ -271,6 +273,8 @@ struct TimeDomain {
   std::vector<std::uint32_t> chain;
   std::int32_t held = -1;
   bool by_reads = false;
+  bool at_opening = false;      // package.fbs Node.at_opening
+  bool under_opening = false;   // that, or below one
   /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
   /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
   std::vector<std::uint32_t> seen_from;
@@ -421,17 +425,25 @@ struct SourcePrep {
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
   // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
+  // (drawn_path), never here. A source keeps one entry; those of one formula, drawn by several
+  // strokes, keep theirs together (Preparer::shared_curves), so that a frame samples it once. The lock covers the lookup and
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
   struct TimedCuts;
   struct LastSampling {
+    struct Kept {
+      int exponent = 0;
+      std::vector<double> values;  // the instant's
+      std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
+      Sampling sampling;
+      std::uint64_t used = 0;
+    };
     std::mutex mutex;
-    int exponent = 0;
-    std::vector<double> values;  // the instant's
-    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
-    Sampling sampling;           // no path until the first
+    std::size_t sources = 1;  // that keep theirs here
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;
+    const Kept& latest() const { return *std::ranges::max_element(kept, {}, &Kept::used); }
   };
   std::shared_ptr<LastSampling> last;
   /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its
@@ -510,8 +522,10 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
-    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
-    bool time = false;               // the rows change by themselves as time goes on
+    std::vector<std::uint32_t> tables;  // and where each of these stands along its samples: its SampleTime
+    bool time = false;                  // the time itself is in what works the rows out
+    std::uint32_t seen_from = kHere;    // as PaintPrep::seen_from, of where they stand
+    bool further_in = false;
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
@@ -1503,6 +1517,14 @@ struct SceneEvaluator::Impl {
   std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
   /// Where domain `d` stands in a scene that domain `from` sees at `at`.
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
+  /// Where domain `d` stands as the film shows instant `t`.
+  DomainState shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const;
+  bool by_openings = false;             // whether a domain is at_opening
+  /// What a step takes from outside its own domain of what goes by the film's frame: nothing, something, or all that it
+  /// takes from there, which is then the same over a whole frame.
+  enum class Opened : char { None, Some, All };
+  Opened opened(std::size_t s) const { return opened_outside.empty() ? Opened::None : opened_outside[s]; }
+  std::vector<Opened> opened_outside;   // per step, or empty
   /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
   std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
   /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one

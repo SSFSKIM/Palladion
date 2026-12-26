@@ -62,7 +62,10 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 70: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
 #     (CameraStep.shift, aperture, focus).
-version = 68
-fingerprint = "b0ac44af905a3a6f8942bd282b318a75e5a910d207cc4caae14a430e5fcddd97"
+version = 70
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

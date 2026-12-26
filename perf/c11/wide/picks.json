@@ -1,0 +1,402 @@
+{
+ "animals_and_people": [
+  {
+   "film": "animals_and_people-1",
+   "start": 143.1,
+   "crop": null,
+   "shows": "At a misty pink dawn a heron lands on the bow of a fisherman's boat, steals a worm and flies to its nest, where three fluffy chicks reach up to be fed.",
+   "why": "Warm light through mist and reeds, a readable little story in one cut, and feather and body acting with real weight: finished feature-grade character work.",
+   "strength": 5,
+   "title": "Joy & Heron"
+  },
+  {
+   "film": "animals_and_people-2",
+   "start": 348.9,
+   "crop": null,
+   "shows": "A girl in red with a glowing staff and her dog face a wall of living cloud; the camera climbs it, then a cut shows giant cloud-topped trees standing in a mountain valley.",
+   "why": "Voluminous simulated cloud lit from inside by the staff, a camera that lifts with the scale of the thing, and a wide reveal that pays it off.",
+   "strength": 5,
+   "title": "Spring"
+  }
+ ],
+ "astronomy": [
+  {
+   "film": "astronomy-1",
+   "start": 26.5,
+   "crop": null,
+   "shows": "The camera sweeps round the Cassini probe, past its white dish and gold foil, and pulls away until the craft is small above Saturn, its rings and its polar hexagon.",
+   "why": "One unbroken camera move takes the viewer from crinkled foil to the whole planet, with hard sunlight and reflections that look photographed.",
+   "strength": 5,
+   "title": "Cassini's Grand Finale"
+  },
+  {
+   "film": "astronomy-3",
+   "start": 2.0,
+   "crop": null,
+   "shows": "A black hole in a burning disc of orange and gold gas that turns slowly and streams inward, against dark blue nebulae.",
+   "why": "A very rich, detailed and well-balanced painting of light in 4K; the movement is slow, so it wins on picture and not on motion.",
+   "strength": 3,
+   "title": "Artist's impression of the record-breaking quasar J0529-4351"
+  }
+ ],
+ "buildings_and_cities": [
+  {
+   "film": "buildings_and_cities-3",
+   "start": 3.8,
+   "crop": null,
+   "shows": "At dusk a man watches the giant dome of the Extremely Large Telescope turn and slide past, its open steel ribs catching the light, as the camera drifts by him.",
+   "why": "A huge machine-building turning against a soft sunset, with a person for scale and believable metal and sky.",
+   "strength": 4,
+   "title": "A day in the life of the ELT"
+  },
+  {
+   "film": "buildings_and_cities-1",
+   "start": 0.8,
+   "crop": null,
+   "shows": "Under a starry sky the telescope's dome opens above a small walking figure, and a bundle of orange laser beams fires into the night.",
+   "why": "A clear build-up and one strong event: the lasers change the light and colour of the whole picture; the figure and materials are plainer than the idea.",
+   "strength": 3,
+   "title": "Laser focus: ELT's adaptive optics"
+  }
+ ],
+ "chemistry": [
+  {
+   "film": "chemistry-1",
+   "start": 1.5,
+   "crop": null,
+   "shows": "A droplet falls through a liquid surface, drags the membrane of molecules down round itself and sinks into the dark as a closed double-walled vesicle.",
+   "why": "One continuous, legible transformation of hundreds of separate molecules with soft depth of field and a camera that follows it down.",
+   "strength": 3,
+   "title": "A Pathway to Protocells on Titan: vesicle formation"
+  },
+  {
+   "film": "chemistry-2",
+   "start": 64.8,
+   "crop": [
+    816,
+    0,
+    2048,
+    1152
+   ],
+   "shows": "The camera flies low over a crowded field of orange and violet proteins, following one small bright molecule until it reaches a glowing violet enzyme.",
+   "why": "Dense, fully three-dimensional molecular crowding in constant motion, with light that picks out the one thing to follow.",
+   "strength": 3,
+   "title": "Glycolysis"
+  }
+ ],
+ "data_and_places": [
+  {
+   "film": "data_and_places-2",
+   "start": 18.0,
+   "crop": null,
+   "shows": "The night-side Earth turns while violet dust, orange smoke, green sulphates and blue-white sea salt swirl over it, a hurricane curling up in the Atlantic.",
+   "why": "Real simulation data with film-like colour: every swirl moves, and the globe reads at once; the framing itself never changes.",
+   "strength": 4,
+   "title": "GEOS Aerosols (rotating Earth)"
+  },
+  {
+   "film": "data_and_places-1",
+   "start": 48.9,
+   "crop": [
+    448,
+    20,
+    1472,
+    828
+   ],
+   "shows": "The camera rises over New York drawn as a glowing turquoise street grid, while red and yellow lines of rail and road race out through it to the edges of the city.",
+   "why": "Tens of thousands of fine lines growing in depth under a sure camera move; a strong data picture, though in one flat colour range.",
+   "strength": 3,
+   "title": "Entstehung und Entwicklung New Yorks"
+  }
+ ],
+ "drawn_and_strange": [
+  {
+   "film": "drawn_and_strange-3",
+   "start": 49.8,
+   "crop": null,
+   "shows": "A girl in a star-shaped hat hugs a white glowing cat on a railing; then, from afar, both sit small before a pink sea as the camera rises into towering evening clouds.",
+   "why": "Hand-drawn acting with feeling, a painted sky of great beauty and one well-placed cut from close to vast: the best of television and cinema 2D.",
+   "strength": 5,
+   "title": "Spiritfarer (animated trailer)"
+  },
+  {
+   "film": "drawn_and_strange-1",
+   "start": 174.8,
+   "crop": null,
+   "shows": "A round-eyed violet creature dives through a glowing space of golden threads and drifting animals, past a huge blue being that sweeps across the lens.",
+   "why": "Saturated light in darkness, many creatures at many depths and a camera that falls with the hero; invention and movement in every frame.",
+   "strength": 4,
+   "title": "Singularity"
+  }
+ ],
+ "earth_and_weather": [
+  {
+   "film": "earth_and_weather-2",
+   "start": 178.5,
+   "crop": null,
+   "shows": "White and blue streams of the Gulf Stream and its eddies turn off Florida and the American coast as the camera sinks towards the curved horizon.",
+   "why": "Thousands of flow lines that really move, on a lit globe under a black sky; it is the reference for showing an ocean in motion.",
+   "strength": 4,
+   "title": "Excerpt from \"Dynamic Earth\""
+  },
+  {
+   "film": "earth_and_weather-1",
+   "start": 8.4,
+   "crop": null,
+   "shows": "Orange carbon dioxide curls out of North America in weather-like spirals, pulsing by day and night, while the camera closes in on the globe.",
+   "why": "Fine, continuous fluid detail in 4K with a slow push-in; the light is flat and a third of the picture is black.",
+   "strength": 3,
+   "title": "DYAMOND Global Carbon Dioxide (globe zoom)"
+  }
+ ],
+ "food": [
+  {
+   "film": "food-2",
+   "start": 23.4,
+   "crop": null,
+   "shows": "A runner with a coffee leaps a restaurant table, floats off a pier under its tablecloth past a ferris wheel, and bursts through a church window into the middle of a wedding.",
+   "why": "Bold colour script, side-on staging that is always readable and a gag every second; one of the best-timed short pieces of stylised 3D.",
+   "strength": 4,
+   "title": "Coffee Run"
+  },
+  {
+   "film": "food-3",
+   "start": 65.3,
+   "crop": [
+    0,
+    146,
+    1920,
+    784
+   ],
+   "shows": "A dark copper-and-steam chocolate factory: a long hall, then brass robot arms whose light and haze are wiped on layer by layer until the arms come alive and meet over a bowl.",
+   "why": "The lighting, metal and depth are those of a high-end cinema commercial, but this is its making-of: for about five of the eight seconds the arms stand still while layers wipe across.",
+   "strength": 3,
+   "title": "Making-of: Magnum"
+  }
+ ],
+ "history": [
+  {
+   "film": "history-1",
+   "start": 17.5,
+   "crop": [
+    352,
+    120,
+    1568,
+    882
+   ],
+   "shows": "A flight over the crowded trading harbour of ancient Carthage and across its walls to the round naval port, with hundreds of ships and people.",
+   "why": "Scale, detail and low warm light in one long confident aerial move over a whole rebuilt city.",
+   "strength": 4,
+   "title": "Karthago, Phönizische Großstadt"
+  },
+  {
+   "film": "history-2",
+   "start": 15.2,
+   "crop": [
+    352,
+    100,
+    1568,
+    882
+   ],
+   "shows": "Cut-out figures from medieval frescoes tumble into hell among sparks, then a horned devil devours sinners in front of a wall of fire.",
+   "why": "Old paintings brought to life with depth, embers and red light; a striking picture, though the figures are moved as flat cut-outs.",
+   "strength": 3,
+   "title": "Wie man sich im Mittelalter die Hölle vorstellte"
+  }
+ ],
+ "language_and_letters": [
+  {
+   "film": "language_and_letters-1",
+   "start": 4.1,
+   "crop": null,
+   "shows": "The round Creative Commons sign spins up at the centre of pulsing magenta and blue rings, flashes white and bursts into a swarm of small CC signs flying at the viewer.",
+   "why": "Constant, dense motion-graphics energy with depth and glow; it is a logo piece and its second half is nearly white.",
+   "strength": 2,
+   "title": "Twenty Years of Creative Commons (in Sixty Seconds)"
+  },
+  {
+   "film": "language_and_letters-2",
+   "start": 49.2,
+   "crop": [
+    8,
+    0,
+    1264,
+    710
+   ],
+   "shows": "In flat grey, blue and yellow a rocket launches, drops its stages and becomes a satellite and a turning space station while the words ASKING GOOD QUESTIONS, ADAPTING & COLLABORATING flip in beside it.",
+   "why": "One unbroken chain of transformations with snappy timing in which type and picture move together; the drawing is plain vector shapes.",
+   "strength": 2,
+   "title": "Curiosity: Kinetic Typography"
+  }
+ ],
+ "life_and_the_body": [
+  {
+   "film": "life_and_the_body-2",
+   "start": 51.9,
+   "crop": [
+    296,
+    40,
+    1624,
+    912
+   ],
+   "shows": "A great red Anomalocaris sweeps in over the lens, turns and swims with rippling side flaps over a sunlit Cambrian sea floor.",
+   "why": "A dramatic entrance right over the camera, believable swimming, caustics and shafts of light; it holds up as creature work, ending on a flash of light and a held picture.",
+   "strength": 4,
+   "title": "Was passierte bei der Kambrischen Explosion?"
+  },
+  {
+   "film": "life_and_the_body-3",
+   "start": 6.0,
+   "crop": [
+    344,
+    92,
+    1576,
+    886
+   ],
+   "shows": "A purple virus studded with yellow spikes grows towards us out of dark blue fluid, then its spikes come down on the glowing receptors of a cell.",
+   "why": "Finely textured surfaces, strong colour contrast and shallow focus; the movement is a slow drift.",
+   "strength": 3,
+   "title": "Angriff von Retroviren"
+  }
+ ],
+ "machines": [
+  {
+   "film": "machines-1",
+   "start": 48.4,
+   "crop": null,
+   "shows": "An old man with a mechanical arm grabs a glowing green power cell from its cradle, and a white robot hand closes over his: a tug of war seen close, then from the side.",
+   "why": "Near-photographic face, wool and metal, real acting in the eyes, moody light and a surprise at the cut; short-film work at feature level.",
+   "strength": 5,
+   "title": "Charge"
+  },
+  {
+   "film": "machines-2",
+   "start": 48.9,
+   "crop": null,
+   "shows": "On Mars a lander tosses a rocket into the air, the engine lights above it and, after a cut, a rover's camera head turns to follow the climbing trail of smoke at sunset.",
+   "why": "Hard-surface detail, dust, fire and smoke in golden light, and an action with a clear beginning and end.",
+   "strength": 4,
+   "title": "Mars Sample Return animation trailer"
+  }
+ ],
+ "mathematics_in_space": [
+  {
+   "film": "mathematics_in_space-2",
+   "start": 267.0,
+   "crop": null,
+   "shows": "The camera glides into a symmetrical fractal vault of blue and copper tiles, like the inside of an endless cathedral dome, whose arches open as it nears.",
+   "why": "Architecture-like fractal detail at every scale, with moving light and focus; among the best fractal rendering there is.",
+   "strength": 4,
+   "title": "To be inside (or outside)"
+  },
+  {
+   "film": "mathematics_in_space-1",
+   "start": 99.6,
+   "crop": null,
+   "shows": "A flight close over the surface of a Mandelbulb, past cone-like clusters in turquoise, magenta and orange and along a deep glowing cleft.",
+   "why": "Endless crisp 3D detail and a smooth 50-frame flight; the colours are loud and the lighting is simple.",
+   "strength": 3,
+   "title": "Visit of the Mandelbulb"
+  }
+ ],
+ "mathematics": [
+  {
+   "film": "mathematics-1",
+   "start": 468.0,
+   "crop": [
+    352,
+    198,
+    3136,
+    1764
+   ],
+   "shows": "A continuous zoom into a Mandelbrot spiral, rainbow and black arms edged with bead-like filigree turning as they grow.",
+   "why": "Hypnotic, perfectly smooth 60-frame movement with razor-sharp detail; it is a classic zoom with a standard colour palette.",
+   "strength": 3,
+   "title": "Mandelbrotzoom 20191023"
+  },
+  {
+   "film": "mathematics-3",
+   "start": 337.4,
+   "crop": null,
+   "shows": "A row of toy figures in red caps walks across a dark green field of arrows, their line bending as the vector field carries them, while the camera swings round and back.",
+   "why": "A witty idea made plain by the movement itself; the rendering is simple and ordinary for an explainer.",
+   "strength": 2,
+   "title": "Chaos: A Mathematical Adventure, chapter 2: Vector fields - The lego race"
+  }
+ ],
+ "medicine": [
+  {
+   "film": "medicine-1",
+   "start": 28.0,
+   "crop": [
+    352,
+    60,
+    1568,
+    882
+   ],
+   "shows": "A huge red coronavirus settles on the turquoise receptors of a cell, which turn red one after the other; then, inside, its genetic strand spills out through the membrane.",
+   "why": "Rich textured surfaces, a strong red-against-teal contrast and a cause and effect that reads without words.",
+   "strength": 4,
+   "title": "Was sind Viren und wie greifen sie an?"
+  },
+  {
+   "film": "medicine-3",
+   "start": 29.0,
+   "crop": [
+    352,
+    120,
+    1568,
+    882
+   ],
+   "shows": "Inside a blood vessel lit from its far end, red cells, spiky immune cells and more and more turquoise messenger particles stream past the camera.",
+   "why": "Good depth, backlight and flow in a single shot; the models are simple and the subject is a familiar one.",
+   "strength": 3,
+   "title": "Überschießende Immunreaktion"
+  }
+ ],
+ "music": [
+  {
+   "film": "music-2",
+   "start": 91.3,
+   "crop": [
+    0,
+    224,
+    2592,
+    1458
+   ],
+   "shows": "In a moonlit graveyard a skeleton rises from behind a tombstone between two hissing cats, which jump out of their fur in fright and run.",
+   "why": "Ub Iwerks's 1929 animation at its best: perfect timing, clear silhouettes and a joke that still works, in black and white.",
+   "strength": 4,
+   "title": "The Skeleton Dance"
+  },
+  {
+   "film": "music-5",
+   "start": 164.7,
+   "crop": null,
+   "shows": "Sunset near the edge of the lunar night: the shadows of crater rims stretch and swing across a battered grey plain until only the ridges catch the light.",
+   "why": "Real terrain and real sunlight give a quiet, exact play of shadow in 4K; it is grey, slow and nearly half of it is black.",
+   "strength": 3,
+   "title": "Moonlight (Clair de Lune)"
+  }
+ ],
+ "physics": [
+  {
+   "film": "physics-3",
+   "start": 163.3,
+   "crop": null,
+   "shows": "A blue black hole passes in front of a larger orange one, whose glowing disc is bent into rings and an eye-like shape round it before both slide apart.",
+   "why": "Exact ray-traced gravitational lensing makes a shape nobody could invent, with fine disc detail and a clear climax in the middle; the background is plain black.",
+   "strength": 4,
+   "title": "The doubly warped world of binary black holes"
+  },
+  {
+   "film": "physics-2",
+   "start": 29.4,
+   "crop": null,
+   "shows": "The blinding flash of two merged neutron stars fades from white and violet to a many-layered glowing shell of debris round a bright core.",
+   "why": "Strong light and a rich, layered explosion that clears in one slow pull-back; it opens on a white-out and ends small and dark.",
+   "strength": 3,
+   "title": "Neutron star merger ending with a kilonova explosion"
+  }
+ ]
+}

@@ -319,6 +319,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     overlay_in.push_back(ov.empty() ? Input::absent() : at(ov, k));
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
+  const std::vector<Input> view_of = roots.over ? view_in : std::vector<Input>{};
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
   NodeRef comp;
   // Kept before the lists go into their nodes.
@@ -409,7 +410,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       over = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(over)}, made(*e)});
     return over;
   };
-  const NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen) : effects(comp);
+  NodeRef shown = roots.ids_alone ? comp : finish ? finish(b, comp, effects, seen) : effects(comp);
+  if (roots.over) shown = roots.over(b, d, view_of, shown);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();

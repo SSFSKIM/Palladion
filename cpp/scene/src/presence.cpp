@@ -507,16 +507,15 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       continue;
     }
     if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
+    const bool places = step.kind == Kind::Property &&
+                        (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order);
     if (p.layered) {  // how it stands, and what its picture shows, which its Content step follows
-      const bool places = step.kind == Kind::Property && (step.property == P::WorldChoice || step.property == P::Distance || step.property == P::PlaneTurn ||
-                                                            step.property == P::ZIndex || step.property == P::PaintRank);
-      need[j] = places ? placed(n) : present_[n];
+      const bool stands = step.kind == Kind::Property && (step.property == P::WorldChoice || step.property == P::Distance || step.property == P::PlaneTurn);
+      need[j] = places || stands ? placed(n) : present_[n];
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
       continue;
     }
-    if (step.kind == Kind::Property &&
-        (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order))
-      need[j] = placed(n);
+    if (places) need[j] = placed(n);
     if (step.kind == Kind::Paint ||
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];
@@ -598,6 +597,8 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       case Kind::Geometry:
         if (placed || p.samples_curve()) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
+        if (p.copies)
+          for (std::uint32_t t : p.copies->tables) at(prop_step[std::size_t(t) * K + std::size_t(P::SampleTime)]);
         break;
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:

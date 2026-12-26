@@ -408,22 +408,22 @@ StandingLayer standing(const LaidOut& l, double distance, double z) {
   return {z, c.ahead, dot(c.at, c.ahead) + c.ahead_by() + distance};
 }
 
+bool on_one_plane(const StandingLayer& a, const StandingLayer& b) {
+  constexpr double kSame = 1e-9;
+  return std::fabs(a.along - b.along) <= kSame * std::max({1.0, std::fabs(a.along), std::fabs(b.along)}) &&
+         std::fabs(a.ahead[0] - b.ahead[0]) <= kSame && std::fabs(a.ahead[1] - b.ahead[1]) <= kSame &&
+         std::fabs(a.ahead[2] - b.ahead[2]) <= kSame;
+}
+
 std::vector<std::uint32_t> back_to_front(std::span<const StandingLayer> layers) {
   struct Plane {
     double z = 0;
     std::vector<std::uint32_t> layers;
   };
-  constexpr double kSame = 1e-9;
   std::vector<Plane> planes;
   for (std::uint32_t i = 0; i < layers.size(); ++i) {
     const StandingLayer& l = layers[i];
-    const auto same = [&](const Plane& p) {
-      const StandingLayer& o = layers[p.layers[0]];
-      return std::fabs(l.along - o.along) <= kSame * std::max({1.0, std::fabs(l.along), std::fabs(o.along)}) &&
-             std::fabs(l.ahead[0] - o.ahead[0]) <= kSame && std::fabs(l.ahead[1] - o.ahead[1]) <= kSame &&
-             std::fabs(l.ahead[2] - o.ahead[2]) <= kSame;
-    };
-    auto it = std::find_if(planes.begin(), planes.end(), same);
+    auto it = std::find_if(planes.begin(), planes.end(), [&](const Plane& p) { return on_one_plane(l, layers[p.layers[0]]); });
     if (it == planes.end()) it = planes.insert(planes.end(), {l.z, {}});
     it->z = std::max(it->z, l.z);
     it->layers.push_back(i);

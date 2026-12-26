@@ -140,6 +140,8 @@ class FrameLayers {
     double stroke = 1;
   };
   Own own(std::uint32_t node, const EvaluatedScene& sc) const;
+  /// What node `node` is painted beside, by its order in the middle of the shutter; null: its own place.
+  const Ordered::Entry* beside(std::uint32_t node);
   /// The layers in the world that are shown, in paint order.
   std::vector<std::uint32_t> shown();
   /// The layer whose plane layer l is on, by the entries in force; and whether that one is smeared.

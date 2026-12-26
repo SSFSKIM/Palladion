@@ -52,7 +52,7 @@ namespace {
 using namespace testing;
 using trace::TraceDevice;
 
-constexpr uint64_t KiB = 1024;
+constexpr uint64_t KiB = 1024, MiB = 1024 * KiB;
 
 // The text of an incident the device's record still holds (gpu.h, Device::errors); empty when it holds none of that id.
 std::string textOf(Device& d, uint64_t id) {
@@ -1123,7 +1123,6 @@ TEST(Recording, AnAddressIsHandedOutOnlyByADeclaredUse) {
     EXPECT_NE(e->address(0), 0u);
     EXPECT_EQ(e->address(1), 0u) << "a texture has a handle";
     EXPECT_NE(e->handle(1), 0u);
-    EXPECT_EQ(e->address(2), 0u) << "no such use";
     const Location loc = e->location(0);
     EXPECT_EQ(e->address(0), (loc.buffer << 32) + loc.offset) << "address == gpuAddress(buffer) + offset";
     e->end();
@@ -1295,6 +1294,136 @@ TEST(Recording, AnIndirectCallsArgumentsAreAUseOfItsPassAtTheIndirectStage) {
             EXPECT_EQ(r->refusal(), use == 0   ? ""
                                     : use == 1 ? at + "its arguments' use is not declared at kStageIndirect"
                                                : at + "its arguments' use " + std::to_string(use) + " is not one of the pass's 2");
+        }
+}
+
+// A push that holds null where the pipeline's entry reads a pointer (ShaderEntry::pointers) is refused, by the pass and the
+// field, for every call that records something; a render pipeline's fields are its two entries'.
+TEST(Recording, ANullPointerThatTheEntryReadsIsRefusedByItsField) {
+    Fixture f;
+    auto m = sized({{"cs", EntryStage::Compute, {64, 1, 1}, 0, 0, 32, PushPointers{{0, "to"}, {16, "steps[1].from"}}},
+                    {"none", EntryStage::Compute, {64, 1, 1}, 0, 0, 32, PushPointers{}},
+                    {"unrecorded", EntryStage::Compute, {64, 1, 1}, 0, 0, 32},
+                    {"vs", EntryStage::Vertex, {1, 1, 1}, 0, 0, 32, PushPointers{{8, "corners"}, {0, "to"}}},
+                    {"fs", EntryStage::Fragment, {1, 1, 1}, 0, 0, 32, PushPointers{{0, "to"}, {24, "looks"}}}});
+    auto cs = f.d().computePipeline({m, "cs", "cs"}), none = f.d().computePipeline({m, "none", "none"}),
+         unrecorded = f.d().computePipeline({m, "unrecorded", "unrecorded"});
+    RenderPipelineDesc rd;
+    rd.module = m, rd.vertex = "vs", rd.fragment = "fs", rd.label = "drawn", rd.colors.push_back({Format::RGBA8Unorm});
+    auto drawn = f.d().renderPipeline(rd);
+    ASSERT_TRUE(cs && none && unrecorded && drawn);
+    const auto names = [](const Pipeline& p) {
+        std::string s;
+        for (const PushPointer& x : p.pushPointers()) s += std::to_string(x.offset) + x.name + " ";
+        return s;
+    };
+    EXPECT_EQ(names(*cs), "0to 16steps[1].from ");
+    EXPECT_EQ(names(*none) + names(*unrecorded), "");
+    EXPECT_EQ(names(*drawn), "0to 8corners 24looks ");
+    Builder b;
+    const uint32_t args = b.stream(64), out = b.scratch(64), tex = b.texture();
+    b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    b.render({{args, R, kStageIndirect}, {tex, W, kStageColorTarget}});
+    b.lists({0, 1});
+    const PassGraph g = b.build();
+    using Push = std::array<uint64_t, 4>;
+    enum How { Direct, NoGroups, Indirect, Draw, NoVertices, NoInstances, DrawIndirect };
+    const auto run = [&](Pipeline& p, How how, Push push) {
+        auto frame = f.admit();
+        EXPECT_FALSE(frame->stream(g.slots[args].key, 64).bytes.empty());
+        auto r = f.d().record(frame, g);
+        Attachment to;
+        to.use = 1;
+        PassEncoder* e = how < Draw ? r->list(0)->compute(0) : r->list(1)->render(1, {&to, 1});
+        if (how == Direct) e->dispatch(&p, &push, sizeof push, 1);
+        else if (how == NoGroups) e->dispatch(&p, &push, sizeof push, 4, 0, 4);
+        else if (how == Indirect) e->dispatchIndirect(&p, &push, sizeof push, 0, 0);
+        else if (how == Draw) e->draw(&p, &push, sizeof push, 3);
+        else if (how == NoVertices) e->draw(&p, &push, sizeof push, 0);
+        else if (how == NoInstances) e->draw(&p, &push, sizeof push, 3, 0);
+        else e->drawIndirect(&p, &push, sizeof push, 0, 0);
+        EXPECT_EQ(r->state(), r->refusal().empty() ? RecordingState::Recording : RecordingState::Refused);
+        return r->refusal();
+    };
+    const std::string ends = ", which its entry reads";
+    const Push whole{1, 1, 1, 1}, empty{};
+    for (const How how : {Direct, Indirect}) {
+        const std::string at = how == Direct ? "dispatch: pass 0: " : "dispatchIndirect: pass 0: ";
+        EXPECT_EQ(run(*cs, how, {1, 0, 1, 0}), "") << "what it does not read";
+        EXPECT_EQ(run(*cs, how, {1, 0, uint64_t(1) << 32, 0}), "") << "an address whose low word is zero";
+        EXPECT_EQ(run(*cs, how, {0, 1, 1, 1}), at + "pipeline 'cs' is pushed a null pointer in to, at byte 0" + ends);
+        EXPECT_EQ(run(*cs, how, {1, 1, 0, 1}), at + "pipeline 'cs' is pushed a null pointer in steps[1].from, at byte 16" + ends);
+        EXPECT_EQ(run(*none, how, empty), "");
+        EXPECT_EQ(run(*unrecorded, how, empty), "");
+    }
+    EXPECT_EQ(run(*cs, NoGroups, empty), "");
+    for (const How how : {Draw, DrawIndirect}) {
+        const std::string at = how == Draw ? "draw: pass 1: " : "drawIndirect: pass 1: ";
+        EXPECT_EQ(run(*drawn, how, whole), "");
+        EXPECT_EQ(run(*drawn, how, {1, 0, 0, 1}), at + "pipeline 'drawn' is pushed a null pointer in corners, at byte 8" + ends);
+        EXPECT_EQ(run(*drawn, how, {1, 1, 0, 0}), at + "pipeline 'drawn' is pushed a null pointer in looks, at byte 24" + ends);
+    }
+    EXPECT_EQ(run(*drawn, NoVertices, empty) + run(*drawn, NoInstances, empty), "");
+}
+
+// Where the module does not record its block's size, a push that ends before a pointer's 8 bytes do is refused by that
+// pointer, and nothing past the push is read: the block lies at the end of its allocation (a sanitizer's build sees a read).
+TEST(Recording, AShortPushIsRefusedByThePointerItEndsBefore) {
+    Fixture f;
+    auto m = sized({{"cs", EntryStage::Compute, {64, 1, 1}, 0, 0, kPushBytesUnknown, PushPointers{{0, "to"}, {16, "from"}}}});
+    auto cs = f.d().computePipeline({m, "cs", "cs"});
+    ASSERT_TRUE(cs);
+    Builder b;
+    b.compute({{b.scratch(64), W, kStageCompute}});
+    b.lists({0});
+    const PassGraph g = b.build();
+    for (const uint32_t bytes : {0u, 4u, 8u, 16u, 20u, 24u, 32u}) {
+        const std::vector<uint32_t> push(bytes / 4, 1);
+        auto r = f.d().record(f.admit(), g);
+        r->list(0)->compute(0)->dispatch(cs.get(), push.data(), bytes, 1);
+        EXPECT_EQ(r->refusal(), bytes >= 24 ? ""
+                                            : "dispatch: pass 0: pipeline 'cs': a push of " + std::to_string(bytes) +
+                                                  " bytes ends before pointer " + (bytes < 8 ? "to, at byte 0" : "from, at byte 16") +
+                                                  ", which its entry reads");
+    }
+}
+
+// PassEncoder::address, handle, location and stream of a use that the pass has not: refused by name. A use it has keeps its
+// zeros: a texture's address, a byte slot's handle, any address in a pass that takes none, and the stream of a slot that is
+// not written as it is recorded.
+TEST(Recording, WhatAPassAsksOfNoUseOfItsIsRefused) {
+    Fixture f;
+    Builder b;
+    const uint32_t tex = b.texture(), out = b.scratch(64);
+    b.compute({{tex, W, kStageCompute}});
+    b.compute({{tex, R, kStageCompute}, {out, W, kStageCompute}});
+    b.compute({{tex, R, kStageCompute}}, kPassNoAddress);
+    b.lists({0, 1, 2});
+    const PassGraph g = b.build();
+    // What the pass gives for a use: whether it is empty, and what the recording was refused for.
+    const auto run = [&](uint32_t pass, uint32_t use, const std::string& call, bool& empty) {
+        auto r = f.d().record(f.admit(), g);
+        const PassEncoder* e = r->list(pass)->compute(pass);
+        empty = call == "address" ? !e->address(use)
+                : call == "handle" ? !e->handle(use)
+                : call == "location" ? !e->location(use).buffer
+                                     : e->stream(use).empty();
+        return r->refusal();
+    };
+    bool empty = false;
+    for (const auto& [use, call] : {std::pair{0u, "handle"}, {1u, "address"}, {1u, "location"}}) {
+        EXPECT_EQ(run(1, use, call, empty), "");
+        EXPECT_FALSE(empty) << call;
+    }
+    for (const auto& [pass, use, call] :
+         {std::tuple{1u, 0u, "address"}, {1u, 1u, "handle"}, {2u, 0u, "address"}, {2u, 0u, "location"}, {1u, 1u, "stream"}}) {
+        EXPECT_EQ(run(pass, use, call, empty), "") << call;
+        EXPECT_TRUE(empty) << call;
+    }
+    for (const std::string call : {"address", "handle", "location", "stream"})
+        for (const uint32_t use : {2u, 0x80000000u, ~0u}) {
+            EXPECT_EQ(run(1, use, call, empty), call + ": pass 1: use " + std::to_string(use) + " is not one of the pass's 2");
+            EXPECT_TRUE(empty) << call;
         }
 }
 
@@ -4987,6 +5116,171 @@ TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) 
     f.t->scriptFootprint(0);
 }
 
+// ---- The border no texture lies across (DeviceLimits::textureBorder) -------------------------------------------------
+
+// Textures of these many KiB each in a graph of their own, each written once: one byte a texel, 1024 a row.
+PassGraph texturesOf(const std::vector<uint64_t>& kib, uint64_t scratch = 0) {
+    Builder b;
+    for (uint64_t k : kib) b.compute({{b.texture(kTexStorage, Format::R8Unorm, 1024, uint32_t(k)), W, kStageCompute}});
+    if (scratch) b.compute({{b.scratch(scratch), W, kStageCompute}});
+    return b.build();
+}
+DeviceOptions bordered(uint64_t border, uint64_t budget = 256 * MiB) {
+    DeviceOptions o;
+    o.textureBorder = border;
+    o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = budget;
+    return o;
+}
+// The textures the device made, none across a multiple of `border`; how many arenas they are in.
+size_t arenasClearOf(const TraceDevice& t, uint64_t border) {
+    std::set<uint64_t> arenas;
+    for (const TraceDevice::TexturePlace& p : t.texturePlaces()) {
+        arenas.insert(p.arena);
+        EXPECT_EQ(p.offset / border, (p.offset + p.bytes - 1) / border)
+            << p.bytes << " bytes at " << p.offset << " lie across a multiple of " << border;
+    }
+    return arenas.size();
+}
+
+TEST(TextureBorder, APlaceMovesUpOnlyWhereItWouldLieAcross) {
+    using detail::clearOfBorder;
+    EXPECT_EQ(clearOfBorder(900, 500, 0), 900u) << "no border";
+    EXPECT_EQ(clearOfBorder(0, 1000, 1000), 0u) << "as large as the border, at a multiple";
+    EXPECT_EQ(clearOfBorder(500, 500, 1000), 500u) << "it ends at the multiple";
+    EXPECT_EQ(clearOfBorder(501, 500, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(1000, 1, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(2300, 800, 1000), 3000u) << "the next multiple, wherever it is";
+    EXPECT_EQ(clearOfBorder(0, 2500, 1000), 0u) << "larger than the border: at a multiple";
+    EXPECT_EQ(clearOfBorder(1, 2500, 1000), 1000u);
+    EXPECT_EQ(clearOfBorder(UINT64_MAX - 1, 100, uint64_t(1) << 32), UINT64_MAX) << "saturates";
+}
+
+// The two sum to 1.25 MiB, a size class, which leaves nothing for the 256 KiB that the second leaves free before the
+// border: counted, one chunk holds both and the frame grows by nothing. A third that fits there costs nothing more.
+TEST(TextureBorder, AnAdmissionCountsWhatABorderLeavesFree) {
+    struct Case {
+        std::vector<uint64_t> kib;
+        uint64_t border, need;
+    };
+    for (const Case& c : {Case{{768, 512}, MiB, 1536 * KiB}, Case{{768, 512, 256}, MiB, 1536 * KiB},
+                          Case{{768, 512}, 0, 1280 * KiB}, Case{{768, 256}, MiB, 1 * MiB}}) {
+        Fixture f(DeviceClass::VulkanCore, bordered(c.border));
+        const PassGraph g = texturesOf(c.kib);
+        const Reservation need = f.d().need(g);
+        EXPECT_EQ(need.textures, c.need);
+        EXPECT_GE(need.textures, needOf(g, f.d().deviceClass()).textures);
+        Admission a = f.d().admit(f.d().frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t reserved = a.frame->reserved();
+        EXPECT_EQ(a.frame->shortfall(g), 0u);
+        auto r = f.record(a.frame, g);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        EXPECT_EQ(a.frame->reserved(), reserved) << "charged for a chunk more";
+        EXPECT_EQ(a.frame->held(), need.textures) << "one chunk of its size class";
+        EXPECT_EQ(arenasClearOf(*f.t, c.border ? c.border : uint64_t(1) << 40), 1u);
+    }
+}
+
+// Other kinds have no border: their part is their sum, and a slot lies across one.
+TEST(TextureBorder, OnlyTexturesAreHeldToIt) {
+    Fixture f(DeviceClass::VulkanCore, bordered(64 * KiB));
+    const PassGraph g = texturesOf({48, 48}, 300 * KiB);
+    const Reservation need = f.d().need(g);
+    EXPECT_EQ(need.scratch, 300 * KiB);
+    EXPECT_EQ(need.textures, 112 * KiB);
+    Admission a = f.d().admit(f.d().frameBudget(), need);
+    ASSERT_TRUE(a.frame) << a.what;
+    auto r = f.record(a.frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(arenasClearOf(*f.t, 64 * KiB), 1u);
+}
+
+// Over drawn graphs: a frame admitted for one records it in one chunk; a second graph beside it, live, is granted its
+// dry run's shortfall and then records with no charge beyond the grant, so the dry run placed as the record does; and
+// no texture lies across a border.
+TEST(TextureBorder, TheDryRunPlacesAsRecordDoes) {
+    std::mt19937 rng(20251226);
+    uint64_t moved = 0, grown = 0;
+    for (int round = 0; round < 300; ++round) {
+        const uint64_t border = (64 * KiB) << (rng() % 5);
+        const auto draw = [&] {
+            std::vector<uint64_t> kib(1 + rng() % 12);
+            for (uint64_t& k : kib) k = 1 + rng() % (rng() % 3 ? border / KiB / 3 : border / KiB);
+            return kib;
+        };
+        Fixture f(round % 2 ? DeviceClass::VulkanCore : DeviceClass::AppleTile, bordered(border));
+        const PassGraph one = texturesOf(draw()), two = texturesOf(draw());
+        const Reservation need = f.d().need(one);
+        moved += need.textures > needOf(one, f.d().deviceClass()).textures;
+        Admission a = f.d().admit(f.d().frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t admitted = a.frame->reserved();
+        EXPECT_EQ(a.frame->shortfall(one), 0u);
+        auto r = f.record(a.frame, one);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        EXPECT_EQ(a.frame->reserved(), admitted);
+        EXPECT_EQ(arenasClearOf(*f.t, border), 1u);
+        const uint64_t more = a.frame->shortfall(two);
+        ASSERT_EQ(a.frame->grow(two, nullptr), Grow::Granted);
+        EXPECT_EQ(a.frame->reserved(), admitted + more);
+        auto s = f.record(a.frame, two);
+        ASSERT_EQ(s->state(), RecordingState::Recording) << s->refusal();
+        EXPECT_EQ(a.frame->reserved(), admitted + more) << "the record was charged beyond its dry run";
+        grown += more > 0;
+        arenasClearOf(*f.t, border);
+        if (HasFailure()) FAIL() << "round " << round << ", border " << border;
+    }
+    EXPECT_GT(moved, 50u);
+    EXPECT_GT(grown, 50u);
+}
+
+TEST(TextureBorder, ATextureLargerThanItIsRefusedByName) {
+    Fixture f(DeviceClass::VulkanCore, bordered(256 * KiB));
+    const std::string named = "is larger than 262144, a border no texture may lie across";
+    auto frame = f.admit(0, 0, 0, 4 * MiB);
+    EXPECT_EQ(f.record(frame, texturesOf({256}))->state(), RecordingState::Recording) << "as large as the border";
+    const PassGraph g = texturesOf({4, 257});
+    auto r = f.d().record(frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("slot"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
+    EXPECT_EQ(frame->grow(g, nullptr), Grow::Refused);
+    TextureDesc d;
+    d.format = Format::R8Unorm, d.width = 1024, d.height = 257, d.usage = kTexSampled;
+    auto range = f.d().allocateTexture(f.d().residentBudget(), d, "wide");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_TRUE(range->refused().never());
+    EXPECT_NE(range->refusal().find(named), std::string::npos) << range->refusal();
+    // Within it by its bytes, larger as the device places it: refused for good, not for want of room.
+    f.t->scriptFootprint(257 * KiB);
+    const PassGraph small = texturesOf({4});
+    EXPECT_EQ(frame->grow(small, nullptr), Grow::Refused);
+    r = f.d().record(frame, small);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_TRUE(r->refused().never());
+    EXPECT_NE(r->refusal().find(named), std::string::npos) << r->refusal();
+    d.height = 4;
+    range = f.d().allocateTexture(f.d().residentBudget(), d, "padded");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_NE(range->refusal().find(named), std::string::npos) << range->refusal();
+    auto product = f.d().product(f.d().derivedBudget(), {{SlotKind::Texture, 0, d, "t"}}, "padded");
+    EXPECT_EQ(product->state(), ProductState::Refused);
+    EXPECT_NE(product->refusal().find(named), std::string::npos) << product->refusal();
+    f.t->scriptFootprint(0);
+    EXPECT_EQ(f.d().allocateTexture(f.d().residentBudget(), d, "within")->state(), RangeState::Allocated);
+}
+
+TEST(TextureBorder, IsAPowerOfTwoOfAtLeast64KiB) {
+    for (uint64_t b : {uint64_t(1), 32 * KiB, 96 * KiB, 3 * MiB})
+        EXPECT_EQ(TraceDevice::create(DeviceClass::VulkanCore, bordered(b)), nullptr) << b;
+    for (uint64_t b : {uint64_t(0), 64 * KiB, uint64_t(1) << 32}) {
+        auto t = TraceDevice::create(DeviceClass::VulkanCore, bordered(b));
+        ASSERT_TRUE(t) << b;
+        EXPECT_EQ(t->device().facts().limits.textureBorder, b);
+    }
+    EXPECT_EQ(trace::factsFor(DeviceClass::VulkanCore).limits.textureBorder, 0u);
+}
+
 // The device refusing a frame's memory part-way: what was made for it goes back, a rollback (D12: its free is no room
 // for it), retired, and the reclaim step frees it, once: the retire list's work, no pressure free (Reclaimed::pressure
 // counts only qualifying frees: a driving need's, a lowered limit's, the device mark's idle memory). A wait while
@@ -5333,7 +5627,6 @@ TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
 
 // ---- The frame pool (gpu.h, "Release") -------------------------------------------------------------------------------
 
-constexpr uint64_t MiB = 1024 * KiB;
 
 // One frame of `scratch` and `readback` bytes: admitted, a graph writing both recorded and submitted. Its frame is
 // released at once; its memory returns when the test completes its submission.
@@ -6017,6 +6310,56 @@ TEST(FramePool, ABatchRetiresTheLeastRecentlyUsedChunksUpToItsShortfall) {
     EXPECT_EQ(f.t->framePool().idleBytes, 256 * KiB);
     Admission again = f.d().admit(f.d().frameBudget(), unit), beside = f.d().admit(f.d().frameBudget(), unit);
     EXPECT_TRUE(again.frame && beside.frame) << again.what << beside.what;
+}
+
+// Which idle chunks a batch frees: the least recently used first until they cover the shortfall, but none that the rest
+// cover it without. So small chunks a loop takes in every frame stay when a large one is needed, however old they are at
+// that moment, and a large one that nothing uses any more goes before a small one in use that would just cover it.
+TEST(FramePool, ABatchFreesNoChunkThatTheOthersCoverItsShortfallWithout) {
+    namespace np = detail::needplan;
+    using detail::MemKind;
+    const auto freed = [](uint64_t shortfall, std::vector<np::Idle> idle, uint64_t keepScratch = 0) {
+        np::Plan p;
+        p.outcome = np::Outcome::Batch, p.shortfall = shortfall, p.keep[0] = keepScratch;
+        std::vector<size_t> v = np::victims(p, idle);
+        std::sort(v.begin(), v.end());
+        return v;
+    };
+    const np::Idle s1{MemKind::Stream, 300, 1}, s2{MemKind::Stream, 1000, 2}, large{MemKind::Textures, 30000, 3};
+    EXPECT_EQ(freed(20000, {s1, s2, large}), std::vector<size_t>{2}) << "small ones went with the large one that covers";
+    EXPECT_EQ(freed(900, {s1, s2, large}), std::vector<size_t>{1}) << "an older small one covers: the large one stays";
+    EXPECT_EQ(freed(200, {s1, s2, large}), std::vector<size_t>{0});
+    EXPECT_EQ(freed(31000, {s1, s2, large}), (std::vector<size_t>{1, 2}));
+    // The stale one is the oldest: it goes, and what the loop takes every frame stays.
+    EXPECT_EQ(freed(900, {{MemKind::Textures, 30000, 1}, {MemKind::Stream, 1000, 2}}), std::vector<size_t>{0});
+    // Of two that either could stay, the one used later does.
+    EXPECT_EQ(freed(60500, {{MemKind::Scratch, 30000, 1}, {MemKind::Scratch, 30000, 2}, {MemKind::Textures, 40000, 3}}), (std::vector<size_t>{0, 2}));
+    // What the plan keeps never goes, whatever covers.
+    EXPECT_EQ(freed(900, {{MemKind::Scratch, 1000, 1}, {MemKind::Stream, 600, 2}, {MemKind::Stream, 700, 3}}, 1000), (std::vector<size_t>{1, 2}));
+}
+
+// The same on a device: at its bound, a request that needs a large chunk's room frees that chunk alone, and the small
+// stream chunks, idle for longer, serve the next frame without a make.
+TEST(FramePool, ABatchForALargeChunkLeavesTheSmallIdleOnes) {
+    DeviceOptions o;
+    o.budgets.frame = 8 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& fb = f.d().frameBudget();
+    auto small = f.admit(0, 256 * KiB), large = f.admit(4 * MiB);
+    ASSERT_TRUE(small && large);
+    small->release(), large->release();
+    Reservation other;
+    other.textures = 5 * MiB;
+    Admission w = f.d().admit(fb, other);
+    ASSERT_FALSE(w.frame || w.refused.never()) << w.what;
+    const Reclaimed r = f.d().reclaim();
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Scratch)], 4 * MiB);
+    EXPECT_EQ(r.frameBytes[size_t(FrameKind::Stream)], 0u) << "a small chunk went that the large one made needless";
+    w = f.d().admit(fb, other);
+    ASSERT_TRUE(w.frame) << w.what;
+    const uint64_t made = f.t->framePool().made;
+    EXPECT_TRUE(f.admit(0, 256 * KiB));
+    EXPECT_EQ(f.t->framePool().made, made);
 }
 
 // A chunk an admission makes outside the lock is its own until its frame takes it: another call's refusal at the bound
@@ -17559,6 +17902,25 @@ TEST(IndexedDraw, AKeptRangeIsTakenOnlyByARangeOfItsOwnKind) {
     EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the kept Index buffer was not reused";
     EXPECT_EQ(f.t->usageOf(*again), ResidentUsage::Index);
     frame->release();
+}
+
+// An indexed draw's push is checked as any draw's (ShaderEntry::pointers), where it draws something.
+TEST(IndexedDraw, ANullPointerThatAnEntryReadsIsRefused) {
+    Fixture f;
+    RenderPipelineDesc rd;
+    rd.module = sized({{"vs", EntryStage::Vertex, {1, 1, 1}, 0, 0, 8, PushPointers{{0, "corners"}}}});
+    rd.vertex = "vs", rd.label = "drawn", rd.colors.push_back({Format::RGBA8Unorm});
+    auto pipe = f.d().renderPipeline(rd);
+    ASSERT_TRUE(pipe);
+    const uint64_t null = 0, some = 1;
+    for (const auto& [push, indices, instances, refused] :
+         {std::tuple{&some, 3u, 1u, false}, {&null, 3u, 1u, true}, {&null, 0u, 1u, false}, {&null, 3u, 0u, false}}) {
+        auto range = mappedRange(f, 256, ResidentUsage::Index, "indices");
+        IndexedPass a = openIndexedPass(f);
+        ASSERT_TRUE(a.e);
+        a.e->drawIndexed(pipe.get(), push, sizeof *push, IndexSource::pinned(a.r->pin(range)), indices, instances);
+        EXPECT_EQ(a.r->refusal(), refused ? "drawIndexed: pass 0: pipeline 'drawn' is pushed a null pointer in corners, at byte 0, which its entry reads" : "");
+    }
 }
 
 // A retired range's buffer comes back to the next Index range of its size, so a Pin another recording took of the
