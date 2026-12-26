@@ -38,6 +38,8 @@ ALL = "drawing"
 COMES = .2
 #: How sure it has to be that two drawings show the same for the paint of the one to go over into the other's; else both would be seen at once, and the one takes the other's place.
 SURE = .45
+#: And how far apart, of their size, the two may have what is marked in both, an eye, for that: else there would be two of it for a moment.
+MISSES = .02
 #: Where more than this share of two drawings has no place in the other however they are bent, a drawing is missing between them.
 APART = .4
 
@@ -362,7 +364,7 @@ class Stages:
             a, b = chooser.names[i], chooser.names[k]
             laid[a][2][b], laid[b][2][a], over = self._over(laid[a], laid[b], a, b)
             self._found[name, a, b] = over
-            if over.sure < SURE:
+            if over.sure < SURE or over.missed > MISSES:
                 chooser.plain.add((i, k))
             if over.apart > APART:
                 self._say_missing(name, it, a, b, over)
@@ -380,9 +382,21 @@ class Stages:
         for how, paths, _ in (a, b):
             moved.append(self._moved_to(how, at, turn))
             sides.append(Side(self._columns[how][0], moved[-1], [(h, shape) for h, _, shape in paths]))
-        known = [n for n in self._moved_by[a[0]][0] if n in self._marks and n in self._moved_by[b[0]][0] and all(st.name is None or n in st.told for st in stances)]
-        over = going_over(*sides, [(at[n], at[n]) for n in known])  # what both show at a mark is one thing, and both have it there
+        over = going_over(*sides, self._known_in_both(sides, [how for how, *_ in (a, b)], stances))
         return (over.one, (moved[0], moved[1])), (over.other, (moved[1], moved[0])), over
+
+    def _known_in_both(self, sides: Sequence[Side], hows: Sequence[tuple], stances: Sequence[Stance]) -> list[tuple]:
+        """The marks that both of two drawings show, each where the one and where the other has it as they lie there: these places are the same."""
+        out = []
+        names = [{*self._moved_by[how][0]} for how in hows]
+        boxes = [(p.min(0), p.max(0)) for p in (np.concatenate([shape.points for _, shape in s.shows]) for s in sides)]
+        for m, hung in self._marks.items():
+            if not all(st.name is None or m in st.told for st in stances) or not all(m in among or among & {*hung.by} for among in names):
+                continue
+            places = np.array([st.rest[m] for st in stances])
+            if all(np.all(low <= p) and np.all(p <= high) for p, (low, high) in zip(places, boxes)):
+                out.append(tuple(p + (s.way.weights(p[None]) @ s.moved)[0] for p, s in zip(places, sides)))
+        return out
 
     def _say_missing(self, name: str, it: Staged, a, b, over: Over) -> None:
         """Two drawings that are too far from each other to become one shape: which one is missing, and how the figure stands in it."""

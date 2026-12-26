@@ -38,11 +38,12 @@ class Side(NamedTuple):
 
 class Over(NamedTuple):
     """How two drawings go over into one another: the way of each to where the other has the same places, how sure it is of what is painted inside them that these are the same,
-    0 to 1, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them."""
+    0 to 1, how far apart they still have the marks that both show, as a share of their size, and how much of them has no place in the other however the way goes, and where that lies: too much of it is a drawing that is missing between them."""
 
     one: Toward
     other: Toward
     sure: float
+    missed: float
     apart: float
     where: tuple[float, float] | None
 
@@ -63,9 +64,12 @@ def going_over(a: Side, b: Side, same: Sequence[tuple] = ()) -> Over:
         had.append((looks, found))
         while len(_FOUND) > 200:
             del _FOUND[next(iter(_FOUND))]
-    (one, two), sure, apart, where = found
-    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, apart, where)
+    (one, two), sure, missed, apart, where = found
+    return Over(_as_way(one, b.way), _as_way(two, a.way), sure, missed, apart, where)
 
+
+#: How far out of shape the worst of two drawings may be pulled where they change places, a logarithm, and how far their marks may miss one another, of their size, before another way is tried.
+TORN, MISSED = 1.15, .012
 
 _FOUND: dict = {}  # what has been found in this run, and how what it was found for looks
 
@@ -117,20 +121,73 @@ def _alike(a: np.ndarray | None, b: np.ndarray | None) -> bool:
 
 
 def _find(sides: Sequence[Side], laid: Sequence, same: Sequence[tuple]) -> tuple:
-    """The numbers of an `Over`."""
-    a, b = sides
-    lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2), _painted(s, them)) for s, them in zip((a, b), laid)]
-    shown = [[(l, p) for p in them] for l, them in zip(lies, laid)]
-    found = met(*shown, same)
-    about = [np.concatenate([shape.points for _, shape in s.shows]) for s in (a, b)]
-    ways = toward(lies[0], lies[1], found, 1, about[0]), toward(lies[1], lies[0], found, -1, about[1])
-    # Asked on squares over the one, where it is painted.
-    low, cell, size = _squares(lies[0].there(about[0]))
-    x, y = np.meshgrid(low[0] + (np.arange(size[0]) + .5) * cell, low[1] + (np.arange(size[1]) + .5) * cell)
-    p, on = np.stack([x, y], -1).reshape(-1, 2), _picture(shown[0], low, cell, size)[..., 3].ravel() > .5
-    apart, where = found.apart
-    return (tuple(map(_numbers, ways)), float(found.laid.sure(p[on]).mean()) if on.any() else 0.0, float(apart),
-            None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist()))
+    """The numbers of an `Over`. Where marks are known, the two are laid on each other as they are, the marks saying what goes where, which is right where these go over an
+    edge that stays, a face under a hood; and where that tears one of them or misses the marks they are brought together by the marks before, as one brings a sheet over another by a few
+    points, which is right where the edge goes with what the marks are on, a face's in profile. The better of the two is kept."""
+    best = _Laid(sides, laid, same)
+    if len(same) > 1 and (best.torn > TORN or best.missed > MISSED):
+        best = min(best, _Laid(sides, laid, same, first=True), key=lambda f: f.torn + 8 * f.missed + 1 - f.sure)
+    apart, where = best.met.apart
+    return tuple(map(_numbers, best.ways)), best.sure, best.missed, float(apart), None if where is None else tuple(np.asarray(where, float).ravel()[:2].tolist())
+
+
+class _Laid:
+    """Two drawings laid on each other, `first`: after their marks were brought together. `ways`: how each goes to the other; `torn`: how far the worst two hundredth of what is painted
+    is pulled out of shape halfway, a logarithm; `missed`: how far apart the marks of the two are there, as a share of the drawing's size; `sure`: how much of the paint agrees."""
+
+    def __init__(self, sides: Sequence[Side], laid: Sequence, same: Sequence[tuple], first: bool = False):
+        plain = lies = [Lies(s.way, np.asarray(s.moved, float), np.eye(2), np.zeros(2), _painted(s, them)) for s, them in zip(sides, laid)]
+        marks = np.asarray(same, float).reshape(-1, 2, 2)
+        self.by: Sequence = (None, None)
+        if first:
+            self.by = [(Marks({str(i): p for i, p in enumerate(marks[:, k])}, loose=1e-3), marks.mean(1) - marks[:, k]) for k in (0, 1)]
+            lies = [l._replace(way=Then(l.way, l.moved, by), moved=np.concatenate([l.moved, moves])) for l, (by, moves) in zip(lies, self.by)]
+        self.met = met(*([(l, p) for p in them] for l, them in zip(lies, laid)), () if first else same)
+        about = [np.concatenate([shape.points for _, shape in s.shows]) for s in sides]
+        self.ways = toward(plain[0], plain[1], self, 1, about[0]), toward(plain[1], plain[0], self, -1, about[1])
+        torn, sure = [], []
+        for k, (l, way) in enumerate(zip(plain, self.ways)):
+            low, cell, size = _squares(about[k])
+            x, y = np.meshgrid(low[0] + (np.arange(size[0]) + .5) * cell, low[1] + (np.arange(size[1]) + .5) * cell)
+            p = np.stack([x, y], -1).reshape(-1, 2)
+            on = l.paint(p) > .5
+            if not on.any():
+                continue
+            own, others = way.halfway
+            to = (p + l.way.weights(p) @ own + way.weights(p) @ others).reshape(size[1], size[0], 2)
+            (ay, ax), (by, bx) = np.gradient(to[..., 0], cell), np.gradient(to[..., 1], cell)
+            pulled = np.linalg.svd(np.stack([ax, ay, bx, by], -1).reshape(-1, 2, 2)[on], compute_uv=False)
+            torn.append(np.percentile(np.abs(np.log(np.maximum(pulled, 1e-3))).max(1), 99.5))
+            sure.append(self.met.laid.sure(lies[k].there(p[on]), k).mean())
+        self.torn, self.sure = max(torn, default=0.0), float(np.mean(sure)) if sure else 0.0
+        size = float(np.ptp(np.concatenate([l.there(p) for l, p in zip(plain, about)]), axis=0).max())
+        self.missed = float(np.linalg.norm(self.half(marks[:, 0], 1) - self.half(marks[:, 1], -1), axis=1).mean()) / size if len(marks) else 0.0
+
+    def half(self, places: np.ndarray, way: int) -> np.ndarray:
+        """Where the two have these where they change places."""
+        by = self.by[0 if way > 0 else 1]
+        return self.met.half(places if by is None else by[0].bent(places, by[1]), way)
+
+
+class Then:
+    """A way of bending, and after it, as it lies there, a map by marks."""
+
+    def __init__(self, way, moved: np.ndarray, marks: Marks):
+        self.way, self.moved, self.marks = way, moved, marks
+
+    def __len__(self) -> int:
+        return len(self.way) + len(self.marks)
+
+    def weights(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        w = self.way.weights(p)
+        return np.c_[w, self.marks.weights(p + w @ self.moved)]
+
+    def slopes(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        s = self.way.slopes(p)
+        j = np.eye(2) + s @ self.moved  # n x along x and along y x where that goes
+        return np.concatenate([s, j @ self.marks.slopes(p + self.way.weights(p) @ self.moved)], axis=2)
 
 
 def _numbers(w: Toward) -> tuple:
