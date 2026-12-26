@@ -202,7 +202,10 @@ TEST(Neighbours, AViewReadsItsOwnRecordAlone) {
   for (const Node& n : scene[4].nodes())
     if (n.context) before.insert(n.hash);
   for (const Node& n : g.nodes()) {
-    if (n.context) after.insert(n.hash), EXPECT_EQ(n.extent, (std::array<std::uint32_t, 2>{64, 32}));
+    if (n.context) {
+      after.insert(n.hash);
+      EXPECT_EQ(n.extent, (std::array<std::uint32_t, 2>{64, 32}));
+    }
     if (n.kind->id != "t.reader") continue;
     for (const std::size_t port : {1, 2})
       for (const Input& in : n.inputs[port]) {

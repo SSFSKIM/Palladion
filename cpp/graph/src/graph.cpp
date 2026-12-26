@@ -248,7 +248,8 @@ std::optional<NodeRef> GraphBuilder::graft(const Graph& g, const std::string& pl
 }
 
 NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t node, const std::string& place, std::int32_t frame, std::uint32_t context,
-                            std::optional<Params> params) {
+                             std::optional<Params> params, std::array<std::uint32_t, 2> extent) {
+  ++grafts_;
   // What it reads, by the node of `g`, its frame here and the place it is read at. Inputs come before their reader, so one
   // walk from the last finds all of it, and one from the first adds it in the order that `g` has it in.
   using At = std::tuple<std::uint32_t, std::int32_t, std::string>;
