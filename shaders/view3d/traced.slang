@@ -259,6 +259,8 @@ struct Walk {
     uint told;                  // of whom the light that the next thing sends is told: a cell's part, counted from 1
     float ahead;                // and what of it is known already
     float hope;                 // how much light the first thing sends on, as its cell knows; 0: it doesn't
+    uint back;                  // whom it tells at its end what came back in all: a cell, counted from 1
+    float backOf, backBefore;   // what of that gets to the eye, and what the eye had before it
     float spread;               // how far apart the surfaces so far sent what comes along: 0 as a mirror does, 1 as a matte one
     Found found;
 };
@@ -287,7 +289,7 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.hope = 0.0, w.spread = 0.0, w.back = 0u, w.backOf = 0.0, w.backBefore = 0.0;
     w.found = { 0.0, f->background.rgb, false };
     return w;
 }
@@ -366,6 +368,9 @@ bool follow(inout Walk w) {
     // to end by what it carries would undo the choice. By what the light still to be found is of all that the pixel gets, as the cells know it.
     const float3 sendsOn = w.part * max(lobe.matte + lobe.reflected * lobe.bounces, 0.0);
     const float hope = lightLuminance(sendsOn) * guide.light;
+    // One surface of a path hears at its end what came back to it, each as likely.
+    if (lightLuminance(sendsOn) > 1e-6 && unitOf(scatterBits(scattered ^ 0x5bd1e995u)) * float(w.step + 1u) < 1.0)
+        w.back = guide.cell + 1u, w.backOf = lightLuminance(sendsOn), w.backBefore = lightLuminance(w.found.light);
     if (w.step == 0u) w.hope = guide.share > 0.0 ? hope : 0.0;
     else {
         const float goes = clamp(w.hope > 0.0 && guide.share > 0.0 ? hope / w.hope : w.step >= 2u ? max(sendsOn.r, max(sendsOn.g, sendsOn.b)) : 1.0, .05, 1.0);
@@ -419,6 +424,11 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     for (;;) {
         if (follow(w)) continue;
         const float3 got = select(isfinite(w.found.light), w.found.light, 0.0);
+        if (w.back != 0u) {
+            const float came = clamp((lightLuminance(got) - w.backBefore) / w.backOf, 0.0, kHeardMost);
+            InterlockedAdd(g.heard[w.back - 1u].back, uint(came * kBackUnit + unitOf(scatterBits(w.path.numbers.seed ^ n))));
+            InterlockedAdd(g.heard[w.back - 1u].paths, 1u);
+        }
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
             if (q == (n & 3u)) light.of[q] += float4(got, w.found.lit ? 1.0 : 0.0), shown.of[q] += float4(w.found.shown, 0.0);

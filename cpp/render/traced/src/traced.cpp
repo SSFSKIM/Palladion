@@ -40,7 +40,7 @@ enum Port : U { Formulas, Seen, Casters, Veils, Rows, Before };
 enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pieces, Work };
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 16, kCellRows = 512, kWaysAcross = 8;  // traced_learned.slang's
-constexpr A kHeard = 12 * kWaysAcross * kWaysAcross, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
+constexpr A kHeard = 12 * kWaysAcross * kWaysAcross + 8, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
 constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 

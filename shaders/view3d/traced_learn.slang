@@ -18,11 +18,17 @@ struct Learn {
 [[vk::push_constant]] ConstantBuffer<Learn> g;
 static const uint kRows = 512u;
 static const uint kEnough = 4096u;   // of what a part of the square is told, that much is kept
+static const float kSure = 512.0;    // the mean by parts counts as much as so many paths
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csRecall(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     const uint at = group.y * kRows + group.x;
+    if (index == 0u) {
+        uint2 told = 0u;
+        if (g.before != nullptr) told = uint2(g.before[at].back, g.before[at].paths) / 2u;
+        g.now[at].back = told.x, g.now[at].paths = told.y;
+    }
     for (uint k = index; k < kWays; k += 64u) {
         uint3 told = 0u;
         if (g.before != nullptr) told = uint3(g.before[at].light[k], g.before[at].square[k], g.before[at].count[k]);
@@ -66,7 +72,9 @@ void csLearn(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
                 o.ways[(row * kWaysAcross + k) / 2u] |= (k + 1u == kWaysAcross ? 0xffffu : min(uint(across / rows[row] * 65535.0 + .5), 0xffffu)) << 16u * (k & 1u);
             }
         }
-        o.light = mean, o.heard = heard;
+        // By parts it has little noise, but light gets on by one thing in each node; in a white room with a small window it would take
+        // dozens of them. What came back to whole paths has all of it.
+        o.light = (float(g.now[at].back) / kBackUnit + mean * kSure) / (float(g.now[at].paths) + kSure), o.heard = heard;
     }
     g.cells[at] = o;
 }

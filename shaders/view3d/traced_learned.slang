@@ -9,14 +9,15 @@
 #pragma once
 static const uint kCells = 1u << 16, kWaysAcross = 8u, kWays = kWaysAcross * kWaysAcross;
 static const uint kFacings = 54u;
-static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0;  // of a radiance that is told, as whole numbers: 65 thousand of the brightest fit
+static const float kHeardUnit = 1024.0, kHeardMost = 64.0, kSquareUnit = 16.0, kBackUnit = 128.0;  // of a radiance that is told, as whole numbers: 65 thousand of the brightest fit
 struct Heard {             // of each part of the square: the light that came along ways in it, summed, and how many there were
     uint light[kWays], count[kWays];
     uint square[kWays];    // and the sum of its squares
+    uint back, paths;      // what came back in all to paths that went on from here, by the light they found to their end; and how many told it
 };
 struct Cell {              // and what comes of that
     uint rows[kWaysAcross / 2u], ways[kWays / 2u];  // how the ways to be taken lie: sums up to and with each row, and each part of a row, 16 bits each
-    float light;           // the mean of the light over all of them: what a white matte surface sends back
+    float light;           // the mean of the light over all of them: what a white surface sends back
     float heard;           // how many ways that rests on
 };
 uint sixteen(uint word, uint k) { return word >> 16u * (k & 1u) & 0xffffu; }
