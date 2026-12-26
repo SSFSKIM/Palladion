@@ -4131,25 +4131,40 @@ def advisory_workflow(h: str) -> str:
 # (the `build-<host>-<lane>` artifact), so the build its own nodes need is up to date there: it
 # runs that build node again, and the node finds nothing to do unless the hand-on failed.
 #
-# The caches. Only a run on main saves (SAVES); a pull request restores and never saves, since a
-# cache saved on a pull request's merge ref serves that pull request alone and, at about 0.5 GB a
-# save, pushes the repository past GitHub's 10 GB, whose eviction then takes main's too. So the
-# caches a pull request restores are main's newest: the newest of a prefix is the one restored,
-# and every restore refreshes its last access, which is what eviction goes by (oldest first), so
-# eviction reaches main's newest entries last. Older entries are never restored again and are what
-# eviction removes.
+# The caches. A run on main saves them all; a run of a landing's pull request (LANDING) saves its compiler
+# stores; every other pull request restores and never saves, since what it saves serves it alone and pushes the
+# repository past GitHub's 10 GB. A run finds the caches of its own ref (a pull request's is refs/pull/<n>/merge) and
+# of main. Of a prefix's matches the newest is restored, which refreshes its last access, and that is what eviction
+# goes by (oldest first).
 # - deps: the packages under pkgs/, one directory per recipe. A lock that changes restores
 #   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks. Every lane
 #   restores it; the first lane saves it.
 #   A role's `ci_setup` install is cached the same way, under the script's hash.
-# - sccache: one per lane that builds (a lane without `after`; its first shard saves), a new key
-#   per main run (a key is immutable once saved). Before the save, every entry the run neither
-#   read nor wrote is dropped (sccache stamps an entry's mtime when it reads it), so a saved
-#   cache is one commit's build of that lane and does not grow with history. Saved only after a
-#   gate that passed (in a lane that also tests, whose builds passed). A lane with `after` restores its builder's (a hand-on that is not up to
-#   date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
+# - sccache, main's: one store per lane that builds (a lane without `after`; its first shard saves), a new key
+#   per main run (a key is immutable once saved). A lane with `after` restores its builder's (a hand-on that is not
+#   up to date then rebuilds from it) and saves none. The prefix ends in `.` so no lane's matches
 #   another's; the last restore key is the one cache of the runs before lanes.
-SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
+# - sccache, a landing's: the same lanes save what main's store lacks, under a prefix of their own, and restore both.
+#   A second run then compiles what changed since the first, not since main.
+# What a store keeps is tools/lib/ci_store.py's: after a build that passed, what the run read or wrote, so that a store
+# is one commit's build of that lane and does not grow with history; after any other (it failed, ran out of
+# GATE_MINUTES or was superseded), also what was restored of its own; and nothing is saved by a run that compiled
+# next to nothing.
+#
+# The room (2026-12-26): the dependencies and the setup are 1.36 GB, and main's four stores 3.1, of which SCCACHE_LEVEL
+# takes a tenth. A landing's are about half of that when it leaves the Rust crates alone (the 46th to the 50th) and as
+# much when it changes every compile (the 51st: a new build epoch). So at worst, while a run saves: 1.4 + 2.8 (main's)
+# + 2.8 (the landing's last run) + 2.8 (this one) = 9.8 GB. Nothing deletes a store that a newer one replaces, which
+# would need `actions: write`: eviction does. It reaches the replaced ones first, because each run of a landing
+# restores main's newest after its own. Main cannot read a landing's stores, so its run after the landing compiles
+# those changes once more.
+LANDING_HEADS = "c1/*-landing"  # the head branches of the landings' pull requests
+SCCACHE_LEVEL = 9  # zstd's: 10% smaller than sccache's own 3, for under half a minute of a cold build
+# A step's limit ends the step, and the steps after it still save; a job's limit ends the job. So a job's limit is above
+# its steps' together, with half an hour for the rest. The gate's is above the longest limit of a build job (ci/jobs.d).
+BOOTSTRAP_MINUTES = 40
+GATE_MINUTES = 170
+LANE_MINUTES = BOOTSTRAP_MINUTES + GATE_MINUTES + 30
 
 
 def ci_platform(spec: dict) -> str:
@@ -4167,6 +4182,17 @@ def sccache_dir(plat: str) -> str:
 
 ON_MAIN = "github.ref == 'refs/heads/main'"
 SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
+
+
+def heads_match(heads: str) -> str:
+    """An expression: a pull request from this repository whose head branch matches the glob `heads`. A fork chooses its
+    branches' names, so a name alone says nothing. False for every other event, whose head_ref is empty."""
+    before, after = heads.split("*")
+    return (f"github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, '{before}') "
+            f"&& endsWith(github.head_ref, '{after}')")
+
+
+LANDING = heads_match(LANDING_HEADS)
 HANDOFF = "$RUNNER_TEMP/handoff"
 # The hand-on goes as this many artifacts, which download-artifact fetches at once: one stream of
 # the sanitizer build's 3.2 GB took a shard 1 to 8 minutes while its siblings took one (runs
@@ -4191,12 +4217,14 @@ WORKFLOW_ON = [
     "  workflow_dispatch:",
 ]
 WORKFLOW_TOP = [
-    "  # a pull request's superseded run is cancelled; a run on main finishes, and saves the caches",
+    "  # a pull request's superseded run is cancelled (a landing's still saves what it compiled); a run on main finishes",
     "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
     "permissions:",
     "  contents: read",
     "env:",
-    "  PALLADION_SCCACHE_CACHE_SIZE: 3G",
+    "  # room for main's store, a landing's own and what the run compiles",
+    "  PALLADION_SCCACHE_CACHE_SIZE: 4G",
+    f"  SCCACHE_CACHE_ZSTD_LEVEL: {SCCACHE_LEVEL}",
     "  # the server outlives the gate's builds, so the stats step reads the whole run's",
     "  SCCACHE_IDLE_TIMEOUT: 0",
     "  # a fresh runner gains nothing from incremental state, and sccache caches no incremental compile",
@@ -4221,7 +4249,7 @@ def render_advisory(h: str, spec: dict) -> str:
         "# Generated by `tools/gate ci-workflow` from ci/hosts.toml; edit that and regenerate.",
         f"# Advisory: the hosted lanes of the role `{h}` report on a pull request and tools/land requires",
         "# none of them. Otherwise as gate.yml: the same commands an agent runs by hand, GitHub-hosted",
-        "# runners only, and only a run on main saves the caches.",
+        "# runners only, and the caches as there.",
         f"name: {h}",
         *WORKFLOW_ON,
         "concurrency:",
@@ -4245,7 +4273,8 @@ def render_workflow(cfg: Config) -> str:
         "# host's lanes (ci/hosts.toml ci_lanes) together ran all of its premerge (tools/gate ci-verify).",
         "# The repository is public: no job prints its environment, and no session approves",
         "# a fork's workflow run (.doperpowers/repo-facts.md).",
-        "# Caches: only a run on main saves; a pull request restores main's (tools/lib/gate.py).",
+        "# Caches: a run on main saves them, and a landing's pull request its own compiler stores beside them;",
+        "# any other pull request restores main's and saves nothing (tools/lib/gate.py, \"The caches\").",
         "name: gate",
         *WORKFLOW_ON,
         "concurrency:",
@@ -4281,9 +4310,7 @@ def setup_key(h: str, setup: str) -> str:
 def pull_requests_if(heads: str) -> str:
     """A job's `if`: every event but a pull request whose head branch `heads` does not match. GitHub's own
     `branches` filter of a pull_request trigger reads the base, never the head."""
-    before, after = heads.split("*")
-    return (f"github.event_name != 'pull_request' || (startsWith(github.head_ref, '{before}') "
-            f"&& endsWith(github.head_ref, '{after}'))")
+    return f"github.event_name != 'pull_request' || ({heads_match(heads)})"
 
 
 def gate_step_env(spec: dict) -> dict[str, str]:
@@ -4302,7 +4329,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         *([f"    needs: [{h}-{after}]"] if after else []),
         *([f"    if: {pull_requests_if(spec['ci_pull_requests'])}"] if spec.get("ci_pull_requests") else []),
         f"    runs-on: {hosted_image(spec)}",
-        "    timeout-minutes: 180",
+        f"    timeout-minutes: {LANE_MINUTES}",
         *(["    strategy:", "      fail-fast: false", "      matrix:", f"        shard: [{', '.join(map(str, range(1, n + 1)))}]"]
           if n > 1 else []),
         "    steps:",
@@ -4322,7 +4349,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         ]
     first_shard = "matrix.shard == 1" if n > 1 else ""
     plat = ci_platform(spec)
-    out += cache_steps(plat, after or name, saves=not after, only=first_shard)
+    out += cache_steps(plat, after or name, builds=not after)
     if setup := spec.get("ci_setup"):
         out += [
             "      - id: setup-cache",
@@ -4339,11 +4366,14 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
         "      - id: bootstrap",
         "        run: tools/bootstrap" + "".join(f" --extra {x}" for x in spec.get("bootstrap_extras", [])),
+        f"        timeout-minutes: {BOOTSTRAP_MINUTES}",
+        *(store_steps(plat, first_shard) if not after else []),
         "      - id: gate",
         f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
         f" --run-dir \"$RUNNER_TEMP/gate\" --lane {name}{shard}",
         *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(gate_step_env(spec).items())]
           if gate_step_env(spec) else []),
+        f"        timeout-minutes: {GATE_MINUTES}",
         "      - if: always() && steps.bootstrap.outcome == 'success'",
         "        run: tools/env sccache --stop-server || true",
         "      - if: always()",
@@ -4375,7 +4405,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
                 "          compression-level: 0",
                 "          overwrite: true",
             ]
-    out += cache_save_steps(plat, name, deps=first, sccache=not after, only=first_shard, tests=not builder and not after)
+    out += cache_save_steps(plat, name, deps=first, sccache=not after, only=first_shard)
     if first and (setup := spec.get("ci_setup")):
         out += [
             f"      - if: {SAVES} && steps.setup.outcome == 'success' && steps.setup-cache.outputs.cache-hit != 'true'"
@@ -4416,8 +4446,19 @@ def deps_key(plat: str) -> str:
     return f"deps-{plat}-${{{{ hashFiles('deps.lock', 'deps.d/*.lock') }}}}"
 
 
-def cache_steps(plat: str, key_lane: str, saves: bool, only: str) -> list[str]:
-    mark = " && ".join(x for x in (ON_MAIN, only) if x)
+def store_key(plat: str, lane: str) -> str:
+    # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
+    # finds the key taken and saves nothing over the newer commits' cache
+    return f"sccache-{plat}.{lane}.${{{{ github.run_id }}}}"
+
+
+def landing_store_key(plat: str, lane: str) -> str:
+    # with the attempt: a rerun of a lane whose build ran out of time saves what it adds
+    return f"landing-sccache-{plat}.{lane}.${{{{ github.run_id }}}}-${{{{ github.run_attempt }}}}"
+
+
+def cache_steps(plat: str, key_lane: str, builds: bool) -> list[str]:
+    store = sccache_dir(plat)
     return [
         "      - id: deps",
         "        uses: actions/cache/restore@v6",
@@ -4427,22 +4468,41 @@ def cache_steps(plat: str, key_lane: str, saves: bool, only: str) -> list[str]:
         f"            {deps_dir(plat)}/tools",
         f"          key: {deps_key(plat)}",
         f"          restore-keys: deps-{plat}-",
+        *([
+            "      # a landing's own store, set aside: main's restores to the same path, the only one a cache is found under",
+            "      - id: own",
+            f"        if: {LANDING}",
+            "        uses: actions/cache/restore@v6",
+            "        with:",
+            f"          path: {store}",
+            f"          key: {landing_store_key(plat, key_lane)}",
+            f"          restore-keys: landing-sccache-{plat}.{key_lane}.",
+            "      - if: steps.own.outputs.cache-matched-key != ''",
+            f"        run: mv {store} {store}.own",
+        ] if builds else []),
         "      - uses: actions/cache/restore@v6",
         "        with:",
-        f"          path: {sccache_dir(plat)}",
-        f"          key: sccache-{plat}.{key_lane}.${{{{ github.run_id }}}}",
+        f"          path: {store}",
+        f"          key: {store_key(plat, key_lane)}",
         "          restore-keys: |",
         f"            sccache-{plat}.{key_lane}.",
         f"            sccache-{plat}-",
-        *([f"      - if: {mark}", f"        run: touch \"{SCCACHE_MARK}\""] if saves else []),
     ]
 
 
-# Whether every build node of a gate run passed (jq, over its summary.json); the build jobs' names are fixed (FD2).
-BUILDS_PASSED = '[.nodes[] | select(.job | test("^build(-|$)")) | .status == "pass"] | length > 0 and all'
+def store_steps(plat: str, only: str) -> list[str]:
+    """After the bootstrap, whose Python it runs on. Skipped when the bootstrap failed or when this run saves no store,
+    and the trim and the saves are then skipped with it. A fault of it costs the caches, not the check."""
+    saves = f"{ON_MAIN} || ({LANDING})"
+    return [
+        "      - id: store",
+        f"        if: {f'({saves}) && {only}' if only else saves}",
+        f"        run: tools/lib/py tools/lib/ci_store.py merge {sccache_dir(plat)}",
+        "        continue-on-error: true",
+    ]
 
 
-def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str, tests: bool = False) -> list[str]:
+def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str) -> list[str]:
     out: list[str] = []
     if deps:
         cond = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
@@ -4459,34 +4519,21 @@ def cache_save_steps(plat: str, lane: str, deps: bool, sccache: bool, only: str,
             f"          key: {deps_key(plat)}",
         ]
     if sccache:
-        # only after a build that passed: one that failed may have built nothing, and the trim
-        # would then leave less than was restored, which the next pull request would restore. A lane
-        # that tests on the runner it builds on asks the gate's record, or one failing test would
-        # leave every later run cold.
-        built = "steps.gate.outcome == 'success'"
-        if tests:
-            built = "steps.built.outputs.all == 'true'"
-            out += [
-                f"      - if: {SAVES}" + (f" && {only}" if only else ""),
-                "        id: built",
-                f"        run: echo \"all=$(jq '{BUILDS_PASSED}' \"$RUNNER_TEMP/gate/summary.json\")\" >> \"$GITHUB_OUTPUT\"",
-            ]
-        cond = f"{SAVES} && {built}" + (f" && {only}" if only else "")
         out += [
-            f"      - if: {cond}",
-            "        id: trim",
-            "        run: |",
-            f"          find {sccache_dir(plat)} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
-            f"          find {sccache_dir(plat)} -mindepth 1 -type d -empty -delete",
-            f"          du -sh {sccache_dir(plat)}",
-            f"      - if: {cond} && steps.trim.outcome == 'success'",
-            "        uses: actions/cache/save@v6",
-            "        with:",
-            f"          path: {sccache_dir(plat)}",
-            # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
-            # finds the key taken and saves nothing over the newer commits' cache
-            f"          key: sccache-{plat}.{lane}.${{{{ github.run_id }}}}",
+            "      # the compiler store, however the gate ended: a cancelled job has five minutes for its `always()` steps",
+            "      - id: trim",
+            "        if: always() && steps.store.outcome == 'success'",
+            f"        run: tools/lib/py tools/lib/ci_store.py trim {sccache_dir(plat)}",
+            "        continue-on-error: true",
         ]
+        for when, key in ((ON_MAIN, store_key(plat, lane)), (ON_MAIN.replace("==", "!="), landing_store_key(plat, lane))):
+            out += [
+                f"      - if: always() && steps.trim.outputs.save == 'true' && {when}",
+                "        uses: actions/cache/save@v6",
+                "        with:",
+                f"          path: {sccache_dir(plat)}",
+                f"          key: {key}",
+            ]
     return out
 
 

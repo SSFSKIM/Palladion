@@ -255,6 +255,8 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
+    superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
     --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the
