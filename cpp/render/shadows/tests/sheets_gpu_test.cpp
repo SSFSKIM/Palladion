@@ -296,6 +296,7 @@ TEST_F(Sheets, LoseNoThread) {
       // Of the rows that its shadow crosses, those in which something is darker by a tenth of what so wide a thread takes.
       int rows = 0, dark = 0;
       for (U y = 60; y < 210; ++y) {
+        if (std::abs(double(y) - kHigh / 2.) * std::tan(lean) > 100) continue;  // where the shadow leaves what is looked at
         int most = 0;
         for (U x = 100; x < 380; ++x) {
           const std::size_t p = (std::size_t(y) * kWide + x) * 4 + 1;

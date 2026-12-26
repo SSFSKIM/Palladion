@@ -64,7 +64,7 @@ LightPlace placeAt(float2 px, float wide) {
     o.normal = octahedral(normal, 16);
     float3 across, down;
     sides(f->camera, way, depth, normal, across, down);
-    o.clear = .5 * sqrt(min(dot(across, across), dot(down, down)));
+    o.clear = 0.0;  // no ray meets a sheet, and one that starts above it would move every shadow
     o.sides = packSides(fromOctahedral(o.normal, 16), across * wide, down * wide);
     return o;
 }
