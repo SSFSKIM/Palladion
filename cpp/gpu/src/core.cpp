@@ -292,6 +292,9 @@ std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle) {
         if (got >= p.shortfall) break;
         out.push_back(i), got += idle[i].bytes;
     }
+    // Older ones that a later, larger one made needless stay: the next frame would make them again.
+    for (size_t n = out.size(); n-- > 0;)
+        if (got - idle[out[n]].bytes >= p.shortfall) got -= idle[out[n]].bytes, out.erase(out.begin() + std::ptrdiff_t(n));
     return out;
 }
 }  // namespace needplan
@@ -2640,7 +2643,7 @@ public:
         return over;
     }
     // The decision for a whole request under `root` (needplan::decide over its idle set), and a Batch's victims sent to
-    // their free: the shortfall the plan names, the least recently used first, never a chunk the plan keeps. The caller
+    // their free: the shortfall the plan names (needplan::victims), never a chunk the plan keeps. The caller
     // that scheduled it holds nothing; the completed frees are the marked change its ticket waits for.
     needplan::Plan decideRoom(BudgetImpl* root, const uint64_t parts[4], bool loan) {
         return decideOver(root, parts, loan, root->limit(), FramePool::kAll);

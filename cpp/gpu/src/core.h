@@ -405,7 +405,8 @@ Plan decide(const uint64_t parts[4], const View& v, uint64_t held, uint64_t reti
     p.shortfall = best;
     return p;
 }
-// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; never a
+// A batch's victims: idle chunks, the least recently used first, until their bytes reach the plan's shortfall; then, from
+// the most recent of those back, each that the others reach it without stays; never a
 // chunk the plan keeps (per kept part, the most recent idle chunk of the kept shape). Indices into `idle`.
 std::vector<size_t> victims(const Plan& p, const std::vector<Idle>& idle);
 // A View over a list of idle chunks (the model's).
