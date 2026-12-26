@@ -127,7 +127,8 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a Table, a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first at 0.
+                      // Unread where a field has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
@@ -1126,7 +1127,33 @@ table ParametricSurface {
 /// A triangle mesh: a MeshData resource.
 table MeshResource { data:ResourceRef (id: 0); }
 
-union SurfaceSource { ParametricSurface, MeshResource }
+/// The points of a SampledMesh at one moment: a blob that holds a block of palladion/ir/shape_block.h, role "shape".
+table ShapeSample {
+  points:uint (id: 0);          // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);             // the box round its places
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
+}
+
+/// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
+/// both samples' places and their speeds. Mixed: the points are a grid's, through which the thing moves, so places are
+/// mixed evenly, and the speeds are the thing's own.
+enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
+
+/// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
+/// it lies along its samples is the node's SampleTime, which has to be there; before the first and
+/// after the last it holds still. A frame reads the samples round its moments and no other.
+table SampledMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  samples:[ShapeSample] (id: 1);  // one at least
+  sample_step:long (id: 2);     // flicks from one sample to the next, over 0
+  between:ShapeBetween (id: 3);
+  values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+  uv_area:float (id: 5);        // how much of its mesh's u and v a square unit of it has at the first sample, over all of it:
+                                // by it light that falls through its images asks their smaller copies; 0: not told
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1144,6 +1171,7 @@ table ColorBy {
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  of:uint (id: 7);                    // of Vertex on a SampledMesh, which of its values; else 0
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1210,6 +1238,14 @@ table Surface {
   /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
   /// faces look as that one says, by its own BaseColor.
   body_with:uint = 4294967295 (id: 13);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 14);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 15);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:

@@ -33,6 +33,7 @@ class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::cuts { class Faced; }
+namespace palladion::ir { class Blobs; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
@@ -57,6 +58,7 @@ struct Brought {
   bool glows = false;                                  // whether the scene states one, whatever it holds
   bool layers = false;                                 // whether a surface has something over it or its gloss drawn out (add_layers)
   bool measured = false;                               // whether the job measures its frames (add_meter); no scene says so
+  std::shared_ptr<const ir::Blobs> blobs;              // where the blobs lie that its frames read; null where nobody said
 };
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.
