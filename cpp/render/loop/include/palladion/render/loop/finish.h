@@ -162,11 +162,11 @@ struct alignas(16) FinishRow {
   float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
   float vignette, top;
   std::uint64_t shoulder;  // of design_shoulder
-  float shows, pads[3];
+  float shows, video_rows[10], pad;  // an output kind's fused_rows, for a kernel that composes the picture too
   float glow_read[16][4];
   float shoulder_at[2][kShoulder];
 };
-static_assert(sizeof(FinishRow) == 1056);
+static_assert(sizeof(FinishRow) == 1088);
 }  // namespace abi
 
 /// The spread of a picture of this extent.

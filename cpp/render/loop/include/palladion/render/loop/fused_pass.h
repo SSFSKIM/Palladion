@@ -40,11 +40,13 @@ void upload(FusedOutput o, const graph::CpuContext& c, std::uint32_t slot);
 bool fits(FusedOutput o, const graph::FitContext& c);
 /// The counts its cost and its cut name.
 std::vector<graph::Count> counts(FusedOutput o, const void* frame, std::uint32_t width, std::uint32_t height);
-/// Why it cannot write a picture of this extent, or "".
-std::string refusal(FusedOutput o, const graph::SizeContext& c);
-/// `inputs` reads the uses that `pass` was given.
+/// Why it cannot write a picture of this extent, or "". `finishes`: a form with the frame's finish in it, which any other refuses.
+std::string refusal(FusedOutput o, const graph::SizeContext& c, bool finishes = false);
+/// `inputs` reads the uses that `pass` was given. `finish`, of a form that finishes the picture too (finish.cpp): the address of its
+/// Finish, written with the conversion's rows, which has the place of those in the pushed block.
 void record(FusedOutput o, graph::RecordContext& c, std::size_t first_pipeline,
             const std::function<regions::composite_step::Inputs(const graph::RecordContext&, const gpu::PassEncoder&)>& inputs,
-            Backdrop = Backdrop::Read);
+            Backdrop = Backdrop::Read,
+            const std::function<std::uint64_t(graph::RecordContext&, gpu::PassEncoder&, const abi::FusedRows&)>& finish = {});
 
 }  // namespace palladion::render::loop::fused_pass

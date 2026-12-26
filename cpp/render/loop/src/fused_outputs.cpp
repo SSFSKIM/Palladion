@@ -88,7 +88,8 @@ std::uint64_t product_bytes(FusedOutput o, U width, U height) {
 }
 
 using fused_pass::Backdrop;
-Backdrop backdrop_of(FusedOutput o, const auto& composite) {  // a Node or its NodeShape
+template <class N>
+Backdrop backdrop_of(FusedOutput o, const N& composite) {  // a Node or its NodeShape
   const auto& view = composite.inputs[0].at(0);
   return view.from != decltype(view.from)::Absent && linear(o) && !wide(o) ? Backdrop::Stored : Backdrop::Read;
 }
@@ -214,7 +215,7 @@ std::vector<Count> counts(FusedOutput o, const void* frame, U width, U height) {
   return {{kPairsAxis, e.height / 2, 1}, {kComposedCount, pair * (e.height / 2), pair + (twice && e.height > 2 ? 4 : 0)}};
 }
 
-std::string refusal(FusedOutput o, const SizeContext& c) {
+std::string refusal(FusedOutput o, const SizeContext& c, bool finishes) {
   if (!c.width || !c.height || std::max(c.width, c.height) > abi::kMostHalf)
     return std::string(name(o)) + " of a picture of " + std::to_string(c.width) + "x" + std::to_string(c.height);
   const std::uint64_t bytes = product_bytes(o, c.width, c.height);
@@ -222,14 +223,15 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
     return std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
   if (bytes > UINT32_MAX) return std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
-  // A finish stands between the two then, so none asks for it; the kernels here don't know such a picture (compose_step.slang's
+  // A finish stands between the two then, so only a form that has it asks for it; the other kernels don't know such a picture (compose_step.slang's
   // UNFINISHED), and the word that says where a wide output's block lies is the exposure's.
-  if (c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->finished()) return std::string(name(o)) + " of a picture before its finish";
+  if (!finishes && c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->finished()) return std::string(name(o)) + " of a picture before its finish";
   return {};
 }
 
 void record(FusedOutput o, RecordContext& c, std::size_t first,
-            const std::function<step::Inputs(const RecordContext&, const gpu::PassEncoder&)>& inputs, Backdrop backdrop) {
+            const std::function<step::Inputs(const RecordContext&, const gpu::PassEncoder&)>& inputs, Backdrop backdrop,
+            const std::function<std::uint64_t(RecordContext&, gpu::PassEncoder&, const abi::FusedRows&)>& finish) {
   const bool shaded = backdrop == Backdrop::Shaded;
   for (const auto& use : c.uses)
     if (use.size() > 1) throw std::runtime_error(std::string(name(o)) + " received a split product");
@@ -243,7 +245,13 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
   const step::Inputs in = inputs(c, *e);
   const Extent x = even_extent(c.width, c.height);
   const U extent = abi::halves(c.width, c.height), chunk = abi::halves(begin, units);
-  const abi::FusedRows rows = abi::fused_rows(bits_of(o), output_of(o, c.frame));
+  abi::FusedRows rows = abi::fused_rows(bits_of(o), output_of(o, c.frame));
+  if (finish) {
+    const std::uint64_t at = finish(c, *e, rows);
+    if (!at) return e->end();
+    rows = {};
+    std::memcpy(&rows, &at, sizeof at);
+  }
   if (planar(o)) {
     const U luma = U(c.uses.size()) - 2, chroma = luma + 1;  // the output's own uses, last
     check_bound_planes(c, luma, chroma);

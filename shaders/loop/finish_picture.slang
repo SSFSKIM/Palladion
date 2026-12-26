@@ -37,6 +37,7 @@ struct Finish {
     float top;               // the code of the brightest that the screen shows; of a `contrast` above 1 `pivot` is what its curve is moved by
     float* shoulder;         // FINISH_SHOULDER (shoulderUp, shoulderDown)
     float shows;             // the brightest that the output shows, in either half
+    float yRow[4], cbRow[4], crRest[2];  // for a kernel that composes the picture too and codes it: the conversion's rows (fused_picture.slang)
 };
 
 float encodeOne(float x) {
@@ -197,9 +198,8 @@ float3 seen(Finish* f, float3 e) {
     return encodeLight(turned(f.fromOutput, clamp(turned(f.toOutput, decodeLight(e)), 0.0, f.peak)));
 }
 
-// The light a pixel is finished to, display-linear in sRGB's primaries.
-float3 finishedLight(Finish* f, uint2 xy) {
-    float3 x = f.picture.Load(int3(int2(xy), 0)).rgb;
+// The light a pixel of the composed picture `x` is finished to, display-linear in sRGB's primaries.
+float3 finishedLight(Finish* f, uint2 xy, float3 x) {
     if ((f.flags & FINISH_LIGHT) != 0u) x *= f.shadows.w;
     x = glowNumbers(x);  // as the outputs take it
     if ((f.flags & FINISH_LIGHT) != 0u) {
@@ -240,7 +240,8 @@ float3 finishedLight(Finish* f, uint2 xy) {
     return decodeLight(e);
 }
 // As its form keeps it, so that the pass which codes it as it makes it codes the same.
-float3 finished(Finish* f, uint2 xy) {
-    const float3 x = finishedLight(f, xy);
+float3 finished(Finish* f, uint2 xy, float3 composed) {
+    const float3 x = finishedLight(f, xy, composed);
     return float3(formHalf(x.x), formHalf(x.y), formHalf(x.z));
 }
+float3 finished(Finish* f, uint2 xy) { return finished(f, xy, f.picture.Load(int3(int2(xy), 0)).rgb); }

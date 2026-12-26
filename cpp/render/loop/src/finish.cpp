@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/render/loop/fused_pass.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_loop_finish_shaders.h"
@@ -241,6 +242,9 @@ void add_sizes(Sizes& z, const Shape& s, U width, U height) {
   z.slots[s.row] = sizeof(abi::FinishRow);
 }
 
+// The finish of a form's nodes: a composite may stand before it (composed).
+const Node& finish_of(std::span<const Node* const> nodes) { return *nodes[nodes.front()->kind->id == kFinish ? 0 : 1]; }
+
 const float* values(const Node& n) { return n.params[kValues].f.data(); }
 
 // The pipelines before the finishing pass's own.
@@ -259,7 +263,7 @@ void add_pipelines(Executable& x, const std::string& id) {
 void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
   auto* e = c.open();
   if (!e) return;
-  const Node& n = *c.nodes.front();
+  const Node& n = finish_of(c.nodes);
   const auto run = [&](Pipeline p, const auto& push, U x, U y) { e->dispatch(c.pipelines[first + p], &push, sizeof push, x, y); };
   if (s.grains && index == 0) {
     const GrainScale g = design_grain(c.height);
@@ -333,16 +337,17 @@ void record_pass(RecordContext& c, const Shape& s, U index, std::size_t first) {
   e->end();
 }
 
-// Writes the finishing pass's row and returns its address. The picture is the pass's first use, and finishing_uses' others are
-// those from `rest` to `end`.
-std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, U rest, std::size_t end) {
-  const Node& n = *c.nodes.front();
+// Writes the finishing pass's row and returns its address. finishing_uses, without the picture, are the pass's from `rest` to `end`.
+// The picture is its first use, but where the kernel composes it: `rows`, of the output's conversion, are then in the row too.
+std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, U rest, std::size_t end, const abi::FusedRows* rows = nullptr) {
+  const Node& n = finish_of(c.nodes);
   const float* v = values(n);
   abi::FinishRow r{};
   const TableRow to = c.table(e);
   if (to.bytes.empty()) return 0;
   U use = rest + 1;  // past the row itself
-  r.picture = e.handle(c.uses[0][0]);
+  if (rows) std::memcpy(r.video_rows, rows, sizeof *rows);
+  else r.picture = e.handle(c.uses[0][0]);
   r.width = c.width;
   r.seed = n.params[kSeed].u;
   r.flags = n.params[kStages].u;
@@ -419,15 +424,16 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
 }
 
 void upload(const CpuContext& c, const Shape& s) {
-  const float* v = values(*c.nodes.front());
+  const Node& n = finish_of(c.nodes);
+  const float* v = values(n);
   if (s.spreads) {
     const abi::SpreadBlock d = design_spread(c.width, c.height, v[kBloom], v[kHalation]);
     std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
   }
   if (s.veils) {
-    const auto& veil = c.nodes.front()->params[kLens].f;
+    const auto& veil = n.params[kLens].f;
     abi::VeilBlock d = design_veil(c.width, c.height, veil[1]);
-    d.amount = veil[0], d.look = c.nodes.front()->params[kLook].u;
+    d.amount = veil[0], d.look = n.params[kLook].u;
     std::memcpy(c.stream[s.veil_block].data(), &d, sizeof d);
   }
 }
@@ -534,6 +540,80 @@ std::uint64_t picture_word(RecordContext& c, gpu::PassEncoder& e) {
   U row = 0;  // past the kind's own uses, the finish's begin with it
   while (!(c.tmpl.uses.at(row).slot == SlotRef::own(*c.tmpl.table))) ++row;
   return finish_row(c, e, shape_of(*c.nodes[0], 0), row, c.uses.size());
+}
+
+// ---- The composite of one step, the finish and an output kind in one: fused_outputs.h's form with the finish between its links
+
+FusedForm composed(FusedOutput o) {
+  namespace pass = fused_pass;
+  namespace step = regions::composite_step;
+  const FusedForm two = fused_output(o);
+  FusedForm f;
+  f.id = "loop.finished." + two.id;
+  f.chain = {two.chain[0], {kFinish, "loop.finish", 0, 0}, two.chain[1]};
+  f.classes = two.classes;
+  const auto module = planar(o) ? shaders::finished_planes() : shaders::finished_bytes(), squares = shaders::finished_squares();
+  f.exec.modules = {module};
+  if (pass::squares(o)) f.exec.modules.push_back(squares);
+  for (gpu::ComputePipelineDesc p : pass::pipelines(o, module, f.id)) {
+    if (p.module != module) p.module = squares;
+    f.exec.pipelines.push_back(std::move(p));
+  }
+  const std::size_t pipelines = f.exec.pipelines.size();
+  add_pipelines(f.exec, f.id);
+  const U first = linear(o) ? 2 : 1, own = planar(o) || linear(o) ? 2 : 1;  // the finish's first slot; the output's uses, last
+  const auto from = [o](const auto& composite) { return linear(o) && composite.inputs[0].at(0).from != decltype(composite.inputs[0].at(0).from)::Absent ? pass::Backdrop::Stored : pass::Backdrop::Read; };
+  f.exec.plan = [=](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    Fragment f;
+    f.cpu = true;
+    f.slots = {step::tables()};
+    f.passes.push_back(pass::pass(o, pc.device_class, step::uses(0, nodes[0]), 2, from(nodes[0])));
+    pass::tell_rows(o, f, from(nodes[0]));
+    PassTemplate p = std::move(f.passes.back());
+    f.passes.clear();
+    const Shape s = shape_of(nodes[1], first);
+    require(f.slots.size() == first && !s.joined, "a composed picture has another slot, or a small picture of its own");
+    const auto rest = finishing_uses(s, false);
+    Fragment before;
+    add_passes(before, s, pc.device_class);
+    f.slots.insert(f.slots.end(), before.slots.begin(), before.slots.end());
+    f.passes = std::move(before.passes);
+    p.uses.insert(p.uses.end() - own, rest.begin(), rest.end());
+    p.table = s.row;
+    p.name += ".finished";
+    for (Cost::CountPrice& c : p.cost->counts) c.price = fs(c.price.value() + 1'000 * kFinishPs * (pc.device_class == gpu::DeviceClass::AppleTile ? 6 : 1));
+    // The finish's inputs are the second link's.
+    const std::size_t composites = step::uses(0, nodes[0]).size();
+    const auto ours = [](auto begin, auto end) { for (; begin != end; ++begin) if (begin->slot.space == SlotRef::Space::Input) begin->slot.link = 1; };
+    for (PassTemplate& q : f.passes) ours(q.uses.begin(), q.uses.end());
+    ours(p.uses.begin() + std::ptrdiff_t(composites), p.uses.end());
+    f.passes.push_back(std::move(p));
+    return f;
+  };
+  f.exec.sizes = [=](const SizeContext& c) {
+    Sizes z = step::sizes(c);
+    if (z.error.empty()) z.error = pass::refusal(o, c, true);
+    if (!z.error.empty()) return z;
+    z.counts = pass::counts(o, c.frame, c.width, c.height);
+    if (linear(o)) z.slots.push_back(row_cells_bytes(pass::cells(from(*c.nodes[0])), c.width, c.height));
+    add_sizes(z, shape_of(*c.nodes[1], first), c.width, c.height);
+    return z;
+  };
+  f.exec.cpu = [=](const CpuContext& c) {
+    pass::upload(o, c, 0);
+    upload(c, shape_of(*c.nodes[1], first));
+  };
+  f.exec.record = [=](RecordContext& c) {
+    const Shape s = shape_of(*c.nodes[1], first);
+    if (c.template_index < s.passes) return record_pass(c, s, c.template_index, pipelines);
+    pass::record(o, c, 0, step::inputs, from(*c.nodes[0]), [&](RecordContext& c, gpu::PassEncoder& e, const abi::FusedRows& rows) {
+      U row = 0;
+      while (!(c.tmpl.uses.at(row).slot == SlotRef::own(*c.tmpl.table))) ++row;
+      return finish_row(c, e, s, row, c.uses.size() - own, &rows);
+    });
+  };
+  if (linear(o)) f.exec.judge = judge_row_cells;
+  return f;
 }
 
 // ---- The small picture
@@ -644,6 +724,10 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
     FusedForm form = fused(output);
     if (!fit || fit(form)) require(r.add_fused(std::move(form), &error), error);
   }
+  // The outputs beside sRGB compose a pixel more than once where their chroma sits at the top left: they keep the two passes.
+  if (r.implementation("engine.composite", "motion.composite"))
+    for (const FusedOutput o : kFusedOutputs)
+      if (FusedForm form = composed(o); !wide(o) && (!fit || fit(form))) require(r.add_fused(std::move(form), &error), error);
 }
 
 NodeRef add_finish_source(GraphBuilder& b, NodeRef light, const Finish& f, Input overlay) {
