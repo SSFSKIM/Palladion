@@ -206,6 +206,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool layers, bool tw
   source::Parts parts;
   parts.overlay = overlay;
   parts.rays = g.device->facts().rays.enabled, parts.mirrors = !quick;
+  parts.light_keys = std::getenv("PALLADION_LIGHT_KEYS") != nullptr;  // while it is tried out
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);

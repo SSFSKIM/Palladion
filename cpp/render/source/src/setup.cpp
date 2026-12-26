@@ -104,6 +104,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
     if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
+    if (parts.rays && parts.light_keys && cls == gpu::DeviceClass::VulkanCore) kept::register_kept(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -217,13 +218,6 @@ std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::Regist
   if (!base.kind(rays::kSceneRays)) return nullptr;
   graph::Registry r(base);
   traced::register_traced(r);
-  return r.freeze();
-}
-
-std::shared_ptr<const graph::RegistrySnapshot> add_light_keys(const graph::RegistrySnapshot& base) {
-  if (!base.kind(rays::kSceneRays) || base.kind(kept::kLightKept)) return nullptr;
-  graph::Registry r(base);
-  kept::register_kept(r);
   return r.freeze();
 }
 
