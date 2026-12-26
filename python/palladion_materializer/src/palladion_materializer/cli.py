@@ -80,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--project")
     s.add_argument("--scene-name", dest="scene_name")
     s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy a candidate's blob out for viewing")
+    s.add_argument("--look", metavar="DIR", help="write a page of pictures there for each asset that waits: the takes of a picture side by "
+                                                 "side, a mesh or a figure drawn by the engine all around, near and in motion")
+    s.add_argument("--python", help="with --look, the interpreter that has the SDK (default as in `run`)")
     for name, help_ in (("approve", "bind a candidate by its hash"), ("reject", "decline a candidate by its hash")):
         s = sub.add_parser(name, help=help_)
         _scene_args(s)
@@ -271,6 +274,13 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
             _out(args, {"blob": blob, "path": dest}, dest)
             return 0
         rows = m.candidates(args.project, args.scene_name)
+        if args.look:
+            from .engine import script_python
+            from .looks import looks
+
+            seen = looks(m, rows, Path(args.look).resolve(), script_python(args.python))
+            _out(args, [s.as_json() for s in seen], "\n".join(s.line() for s in seen))
+            return 0
         data = [{"project": r.project, "scene": r.scene, "asset": r.asset, "tier": r.tier, "blob": r.blob,
                  "size": r.size, "media": r.media, "attempt": r.client_request_id,
                  "cost": {"amount": r.cost_amount, "unit": r.cost_unit}} for r in rows]
@@ -375,14 +385,20 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: 
         script_python
     from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
+    from .looks import looks
     from .orchestrate import RunLog, run
 
     env = _engine_env(args, m)
 
     def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
         builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
-        return run(builder, m, lock_dir_for(named), frames=lambda package: PackageFrames(
+        log = run(builder, m, lock_dir_for(named), frames=lambda package: PackageFrames(
             palladion_cli(script, args.palladion), package, args.conditioning_preset, env))
+        if waits := {o["asset"]: o["attempt"] for s in log.steps for o in s.get("outcomes", ()) if o["outcome"] == "candidate"}:
+            rows = m.candidates()
+            whose = {(r.project, r.scene, r.asset) for r in rows if waits.get(r.asset) == r.client_request_id}
+            log.look(looks(m, [r for r in rows if (r.project, r.scene, r.asset) in whose], out / "looks", builder.python, env))
+        return log
 
     def keep(where: Path, report: dict) -> None:
         where.mkdir(parents=True, exist_ok=True)

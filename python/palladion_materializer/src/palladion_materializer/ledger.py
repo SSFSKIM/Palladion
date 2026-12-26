@@ -437,6 +437,13 @@ class Ledger:
         faults.point(f"{to}:after-commit")
         return self.get(attempt_id)
 
+    def sheet(self, attempt_id: int, blob: str) -> None:
+        """Names the page that shows a candidate. Nothing else reads it before the approval, so no process need hold the row."""
+        with self.tx() as db:
+            row = self.get(attempt_id)
+            if row.state == DELIVERED:
+                self._set(db, attempt_id, row.state, False, {"extra": {**(row.extra or {}), "sheet": blob}})
+
     def _set(self, db: sqlite3.Connection, attempt_id: int, state: str, release: bool, fields: Mapping[str, Any]) -> None:
         cols = dict(fields)
         for c in _JSON_COLUMNS:

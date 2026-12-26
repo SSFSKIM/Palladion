@@ -158,6 +158,10 @@ class RunLog:
     def builds(self) -> list[dict]:
         return [s for s in self.steps if s["step"] == "build"]
 
+    def look(self, looks: list) -> None:
+        """The pages of what waits for a person (``looks.looks``)."""
+        self.step("look", pages=[x.as_json() for x in looks], lines=[x.line() for x in looks])
+
     def as_json(self) -> dict:
         return {"format": "palladion.materializer-run/0", "ok": self.ok, "package": self.package,
                 "stopped": self.stopped, "code": self.code, "retry": self.retry, "ids": self.ids, "unused": self.unused, "steps": self.steps}
@@ -187,6 +191,8 @@ class RunLog:
                 out.append(f"stopped: {s['reason']}" + (f" ({', '.join(s['ids'])})" if s["ids"] else ""))
             elif k == "push":
                 out.append(f"push: the remote holds the lock's {len(s['ids'])} blobs")
+            elif k == "look":
+                out += s["lines"]
             elif k == "done":
                 out.append(f"done: {s['package']}")
         return out
