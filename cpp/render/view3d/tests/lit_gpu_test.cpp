@@ -189,7 +189,7 @@ struct Reader {
     if (ask.margin) wide.push_back(Value::u32(across)), wide.push_back(Value::u32(down)), view.push_back(Value::u32(ask.light));
     const auto found = ask.margin ? b.add(kWideSurfaces, wide, {formulas, {}}) : b.add(ask.drawn ? kDrawnSurfaces : kSurfaces, wide, {formulas});
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
-    const auto drawn = ask.lit ? ask.margin ? b.add(kWideLit, view, {formulas, {Input::of(found)}, shares, {}}) : b.add(kLit, view, {formulas, {Input::of(found)}, shares, {}, {}, {}, {}}) : b.add("engine.view3d", view, {formulas});
+    const auto drawn = ask.lit ? ask.margin ? b.add(kWideLit, view, {formulas, {Input::of(found)}, shares, {}, {}}) : b.add(kLit, view, {formulas, {Input::of(found)}, shares, {}, {}, {}, {}}) : b.add("engine.view3d", view, {formulas});
     b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
     f.built = b.build();
     ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
@@ -414,11 +414,10 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
 // once it is what each part has alone, added up.
 TEST(LitGpu, APartOfALightIsTakenByItsOwnFactor) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    if (scene.air || scene.steps > 1) continue;
+    if (scene.air || scene.steps > 1 || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
     for (const bool round : {false, true}) {
       SCOPED_TRACE(std::string(name) + (round ? ", from all round" : ", a lamp"));
       const auto desc = describe(meshes, scene, ask.width, ask.height);

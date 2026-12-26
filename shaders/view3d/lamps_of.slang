@@ -32,6 +32,15 @@ struct LitRound {
     uint room, pad;  // records of `rest`
 };
 
+// And where what rays along their lobes have found is (view3d/mirror.slang): the mean, over what a surface mirrors, of what the
+// things in the way send, less what of the sky and of a fill they keep out; and how much that counts beside what is open about
+// the place by LitRound: 0 where it wasn't asked.
+struct LitMirror {
+    uint2* rest;   // 0: there is none
+    DescriptorHandle<Texture2D<float4>> first;
+    uint room, pad0, pad1, pad2;
+};
+
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, then the AroundLight if there is light from all round, then the lobes'
@@ -45,6 +54,7 @@ struct Lit {
     uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
+    LitMirror mirror;
 };
 #ifdef VIEW_ALL_ROUND
 Round allArrives(float up) {
@@ -66,6 +76,10 @@ Round roundIn(LitRound at, int2 p, Surface s, bool leans, float up) {
     }
     if (leans) o.part = leantSky(o.part, s.normal.z, up);
     return o;
+}
+float4 mirrorIn(LitMirror at, int2 p, Surface s) {
+    if (uint64_t(at.rest) == 0u) return 0.0;
+    return s.index == kFirstSurface ? at.first.Load(int3(p, 0)) : s.index < at.room ? aroundOf(at.rest[s.index]) : 0.0;
 }
 #endif
 Lit* litOf(Shaded* shaded) { return (Lit*)(uint64_t(shaded) - uint64_t(sizeof(Lit))); }
@@ -116,12 +130,14 @@ interface IArriving {
     float share(uint lamp);
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
+    float4 mirrored(Lit* lit);
 #endif
 }
 struct AllArrives : IArriving {
     float share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
+    float4 mirrored(Lit* lit) { return 0.0; }
 #endif
 }
 
@@ -189,29 +205,36 @@ float3 filled(AroundLight* c, Round round, float3 at, float3 normal, float3 colo
     return c->fill.rgb * keeps + facing;
 }
 
-// The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
-// the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
+// How much of the sky a surface's lobe finds open, by what `round` says. Where the shaded normal is not the one that this is
+// told about, the eye is put where that one would mirror it alike.
+float3 lobeOpen(Scattering s, Round round) {
+    if (round.opens.a.x >= .997 * kAllOpen) return 1.0;
+    const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
+    return mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
+}
+// The sky, the fill and what the surfaces send on, of which what `round` says arrives; and of what the surface mirrors, where rays
+// have asked, what `asked` adds to all of the sky and of a stated fill: they have met what stands there, with its own light on it.
 // `apart`: what of them is mirrored is another light, `glints`.
-float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round) {
+float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, apart ? glints->overhead.rgb : c->overhead.rgb, apart ? glints->horizon.rgb : c->horizon.rgb, apart ? glints->ground.rgb : c->ground.rgb).mirrored;
+    const float3 seen = apart ? glints->fill.rgb : c->fill.rgb, gives = withBounces(lobe.reflected, lobe.bounces);
     const NearBy close = nearBy(round, s.normal);
     float3 open = 1.0, glossily = part.w;
     if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
-        const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
-        open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
+        open = lobeOpen(s, round);
         glossily = 1.0 - .75 * (1.0 - open) * close.share;  // a mirror that has a near thing in the way sees that, which is lit less
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
-    float3 fill = c->fill.rgb * keeps, glossy = (apart ? glints->fill.rgb : c->fill.rgb) * glossily;
+    float3 fill = c->fill.rgb * keeps, glossy = seen * glossily;
     if (c->fill.w > 0.0) {
         float3 facing, from;
         sentBack(c, s.position, close.toward, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, part.w, keeps, facing, from);
         fill += facing, glossy += from * glossily;
     }
-    const LampLight near = evenLight(s, lobe, 1.0);
-    return lobe.matte * even + mirrored * open + near.diffuse * fill + near.mirrored * glossy;
+    const float3 plain = mirrored * open + gives * glossy, met = asked.w > 0.0 ? max(mirrored + gives * (seen + asked.rgb), 0.0) : 0.0;
+    return lobe.matte * (even + fill) + lerp(plain, met, asked.w);
 }
 #endif
 
@@ -236,7 +259,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
     GlintLight* glints = (GlintLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
-    if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z)) * open;
+    if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z), arriving.mirrored(lit)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);

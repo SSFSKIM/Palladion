@@ -421,6 +421,8 @@ float edgeOf(CastLamp l, float hit, float far) {
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
+    float first;          // what the first ray let by, and whether another did otherwise
+    bool mixed;
     float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
     bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
@@ -455,6 +457,8 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #ifndef GLASS
     if (Look && v > 0.0 && f->sheer != 0u && nearGlass(f, from, dir, far - s.off)) o.glass = o.glass || meetsGlass(glass, from, dir, max(far - s.off, 0.0), mask);
 #endif
+    if (o.sent == 0.0) o.first = v;
+    else if (abs(v - o.first) > 1e-3) o.mixed = true;
     o.arrived += weight * v;
     o.sent += weight;
     if (hit > 0.0) o.width += edgeOf(l, hit, far), o.met += 1.0;

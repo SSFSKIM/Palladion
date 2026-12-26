@@ -5,7 +5,8 @@
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
 //            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
-//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way; and what rays have found of the part that is
+//            mirrored, or nothing. Then the first three of these four of the nearest transparent
 //            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
 //            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
 //            the light from all round, one each
@@ -43,6 +44,16 @@ enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
 inline constexpr char kAroundForm[] = "around.v3";
 enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
 inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
+/// What the things about a surface send to it where it mirrors them, less what they keep out of the sky and of a fill, as a light
+/// equal on all sides (cpp/render/sky/mirror.h); and how much that counts beside what kAroundForm says of the place: 0 where nothing
+/// asked.
+///   light  RGBA16Float  a pixel's first surface
+///   rest   8 bytes      the other surfaces', four halves, by Surface::index
+///   near   R16Float     of a pixel's first surface, for a lens: one over how far off those things stand, a mean by how much light
+///                       each sends; 0 where none does
+inline constexpr char kMirrorForm[] = "mirrored.v4";
+enum MirrorComponent : std::uint32_t { MirrorLight, MirrorRest, MirrorNear };
+inline constexpr std::uint32_t kMirrorBytes = 8;
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 8;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {

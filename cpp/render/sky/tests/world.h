@@ -7,6 +7,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -172,7 +173,7 @@ struct World {
     view3d::register_lit_kind(r);
     rays::register_rays(r);
     view3d::register_key_surfaces(r);
-    register_sky(r);
+    register_sky(r), register_mirror(r);
     register_reader(r);
     std::string why;
     registry = r.freeze(&why);
