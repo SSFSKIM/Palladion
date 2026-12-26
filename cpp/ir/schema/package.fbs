@@ -1533,7 +1533,7 @@ table Bake {
   done:uint (id: 13);             // samples that are there; all are at steps + 1
 }
 
-union BakeInput { BakeWind, BakePin }
+union BakeInput { BakeWind, BakePin, BakeBody }
 
 /// One thing that a run reads of the scene, at its moments: what it is to the solver says its kind.
 table BakeRead {
@@ -1549,6 +1549,10 @@ table BakePin {
   points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
   with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space
 }
+
+/// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
+/// outside; of an open one on the side on which it is.
+table BakeBody { node:uint (id: 0); }
 
 /// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
 table ClothSolver {

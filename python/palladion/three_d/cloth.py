@@ -153,6 +153,9 @@ class Cloth(SurfaceHandle):
     along with, `(P.LEFT, pole)`; or a list of these. `cloth.pin(place, to=yard)` does the same later in the script,
     and `cloth.release(...)` lets go, at that line of the story.
 
+    `touches` is what it lies on, meets and can't go through, one or a list: solids, meshes and groups of them, as the scene moves
+    them, seen or hidden. It meets itself in any case. Nothing else stops it: a floor that isn't named lets it fall.
+
     In a group it is worked out in that group: `ship.add(flag)`, and it feels the ship's way as wind and its starts, stops and turns.
     `inertia=0` leaves that out, so that the ship may be moved without working it out anew; a number between is as much of it.
 
@@ -168,8 +171,11 @@ class Cloth(SurfaceHandle):
 
         bakes.made = True
         what = type(self).__name__
-        if touches is not None or worn_by is not None:
-            raise NotImplementedError(f"P.{what}(touches=..., worn_by=...): cloth meets itself, and nothing else yet")
+        if worn_by is not None:
+            raise NotImplementedError(f"P.{what}(worn_by=...): cloth that somebody wears is not worked out yet; touches= lays it over things")
+        touched = _nodes(touches) or ()
+        if not all(isinstance(t, Node) for t in touched):
+            _refuse(f"P.{what}(touches={touches!r}): solids and meshes of the scene, one or a list")
         if is_expr(inertia) or not 0 <= inertia <= 1:
             _refuse(f"P.{what}(inertia={inertia!r}): a number from 0 to 1")
         if hem is not None and (is_expr(hem) or not (math.isfinite(hem) and hem >= 0)):
@@ -186,7 +192,7 @@ class Cloth(SurfaceHandle):
                        uvs=held.uvs.reshape(-1).astype(float), double_sided=True, key=key, type_name=what)
         node.shape, node.sample_time = shape, X.time()
         node.cloth = bakes.Cloth(pattern, start, self.fabric.numbers, float(inertia), None if settle is None else float(settle),
-                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)))
+                                 layers=_hemmed(pattern, faces, min(HEMS.get(self.fabric.name, 0), size.min() / 16) if hem is None else float(hem)), touches=tuple(touched))
         surface_look(node, what, material=material, color=color, default=WHITE, color_by=None, palette=None, color_range=None, metalness=metalness,
                      roughness=roughness, normal=normal, occlusion=occlusion)
         if opacity is not None:
@@ -288,9 +294,16 @@ def _pins(pinned) -> list[tuple]:
 
 
 def _nodes(things):
+    """The nodes of one or several things of the scene; a group has none of its own, and is its members."""
     if things is None:
         return None
-    return [t.node for t in (things if isinstance(things, (list, tuple)) else [things])]
+    out = []
+    for t in things if isinstance(things, (list, tuple)) else [things]:
+        if isinstance(t, Mobject) and t.node is None:
+            out.extend(_nodes(t.submobjects))
+        else:
+            out.append(t.node if isinstance(t, Mobject) else t)
+    return out
 
 
 def _three(v, name: str) -> tuple:

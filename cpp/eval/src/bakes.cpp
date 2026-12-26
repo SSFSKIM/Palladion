@@ -104,6 +104,13 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
               break;
             }
         }
+      } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
+        if (q->node() >= count || !nodes->Get(q->node())->kind_as_Surface()) wrong(which + called(q->node()) + " as a body, which is no surface");
+        for (std::int64_t a = q->node(); a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent() < a ? nodes->Get(std::uint32_t(a))->parent() : -1)
+          if (own.count(std::uint32_t(a))) {
+            wrong(which + called(q->node()) + " as a body, which goes where the run itself goes");
+            break;
+          }
       } else {
         wrong(which + "something that it doesn't know");
       }

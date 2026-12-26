@@ -583,6 +583,7 @@ class BakeInput(object):
     NONE = 0
     BakeWind = 1
     BakePin = 2
+    BakeBody = 3
 
 
 class NodeKind(object):
@@ -9204,6 +9205,48 @@ def BakePinAddWith(builder, with_):
     builder.PrependUint32Slot(2, with_, 4294967295)
 
 def BakePinEnd(builder):
+    return builder.EndObject()
+
+
+
+# What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
+# outside; of an open one on the side on which it is.
+class BakeBody(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakeBody()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakeBody(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakeBodyBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakeBody
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakeBody
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def BakeBodyStart(builder):
+    builder.StartObject(1)
+
+def BakeBodyAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakeBodyEnd(builder):
     return builder.EndObject()
 
 

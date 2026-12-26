@@ -54,7 +54,7 @@ class Package:
         out = []
         for i in range(bake.ReadsLength()):
             r = bake.Reads(i)
-            out.append(self.table(fb.BakeWind if r.WhatType() == fb.BakeInput.BakeWind else fb.BakePin, r.What()))
+            out.append(self.table({fb.BakeInput.BakeWind: fb.BakeWind, fb.BakeInput.BakePin: fb.BakePin, fb.BakeInput.BakeBody: fb.BakeBody}[r.WhatType()], r.What()))
         return out
 
     def numbers(self, ref, width):
@@ -245,9 +245,26 @@ def test_what_cannot_be_is_refused_by_name(make, says):
 
 def test_what_no_solver_does_yet_says_so():
     ball = P.Sphere()
-    for make in (lambda: P.Cloth(width=1, depth=1, touches=ball), lambda: P.Cloth(width=1, height=1, worn_by=ball), lambda: P.Cloth(ball)):
+    for make in (lambda: P.Cloth(width=1, height=1, worn_by=ball), lambda: P.Cloth(ball)):
         with pytest.raises(NotImplementedError, match="yet"):
             make()
+
+
+def test_what_it_touches_is_every_surface_of_what_is_named():
+    scene = P.Scene(fps=24)
+    table, bowls = P.Cylinder(radius=.4, height=.1), P.Group(P.Sphere(radius=.1), P.Group(P.Sphere(radius=.2)))
+    scene.add(table, bowls, P.Box(), P.Cloth(width=1, depth=1, spacing=.1, touches=[table, bowls, table]).shift(P.OUT))
+    scene.wait(1)
+    p = Package(scene)
+    on = [r.Node() for r in p.reads(p.of("Bake")[1]) if isinstance(r, fb.BakeBody)]
+    assert [p.nodes[n].TypeName() for n in on] == [b"Cylinder", b"Sphere", b"Sphere"]
+    alone = P.Scene(fps=24)
+    alone.add(P.Cloth(width=1, depth=1, spacing=.1, touches=table))
+    alone.wait(1)
+    with pytest.raises(Exception, match="what a cloth touches"):
+        alone.to_wire()
+    with pytest.raises(DiagnosticError, match="solids and meshes of the scene"):
+        P.Cloth(width=1, depth=1, touches="table")
 
 
 def test_a_shape_is_a_cut():

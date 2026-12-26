@@ -69,6 +69,7 @@ class Cloth:
     settle: float | None = None  # seconds before the scene begins; None: some, where a wind blows on it
     layers: np.ndarray | None = None  # faces x 2, in the author's order
     pins: list[Pin] = field(default_factory=list)
+    touches: tuple[Node, ...] = ()  # what it can't go through: every surface of each
 
 
 class Bake(Tracker):
@@ -102,6 +103,27 @@ def settle(core) -> None:
             if pin.parent is None:
                 core.root.add(pin)
         core.root.add(run)
+
+
+def _bodies(emitter, n: Surface) -> list[Surface]:
+    """The surfaces that a cloth touches, each once, in the order it names them."""
+    from .scene import SceneInvalid
+
+    out = {}
+    for named in n.cloth.touches:
+        if id(named) not in emitter.node_index:
+            raise SceneInvalid(emitter._absent("what a cloth touches", named), n.site)
+        found, stack = False, [named]
+        while stack:
+            q = stack.pop()
+            stack.extend(reversed(q.children))
+            if isinstance(q, Surface) and q is not n:
+                if q.__dict__.get("cloth") is not None:
+                    raise NotImplementedError("P.Cloth(touches=...): a cloth that touches another is not worked out yet")
+                out[id(q)], found = q, True
+        if not found:
+            raise SceneInvalid(f"P.Cloth(touches=...): {named.type_name} has no surface for a cloth to lie on", n.site)
+    return list(out.values())
 
 
 def _numbers(emitter, a) -> int:
@@ -154,6 +176,11 @@ def write(emitter, n: Tracker) -> tuple[int, int]:
         if h.held_to is not None:
             fb.BakePinAddWith(b, emitter.node_index[id(h.held_to)])
         read(fb.BakeInput.BakePin, fb.BakePinEnd(b))
+
+    for q in _bodies(emitter, n.surface):
+        fb.BakeBodyStart(b)
+        fb.BakeBodyAddNode(b, emitter.node_index[id(q)])
+        read(fb.BakeInput.BakeBody, fb.BakeBodyEnd(b))
 
     f = cloth.fabric
     fb.FabricStart(b)

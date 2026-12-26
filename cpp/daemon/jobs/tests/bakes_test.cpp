@@ -162,6 +162,51 @@ TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
   EXPECT_EQ(shared(in_gusts, names_with([&](Flag& f) { gusty(f), elsewhere(f); })), 1u);  // there blow other gusts
 }
 
+// What it touches: a box, its corners given once for each side, or a sheet, which is open.
+std::uint32_t body(Flag& f, bool open, bool inside_out = false, double x = 0) {
+  std::vector<double> at;
+  std::vector<std::uint32_t> faces;
+  for (int axis = 0; axis < (open ? 1 : 3); ++axis)
+    for (int side = 0; side < (open ? 1 : 2); ++side) {
+      const std::uint32_t first = std::uint32_t(at.size() / 3);
+      for (int k = 0; k < 4; ++k) {
+        double p[3];
+        p[axis] = side ? .5 : -.5, p[(axis + 1) % 3] = k & 1 ? .5 : -.5, p[(axis + 2) % 3] = k & 2 ? .5 : -.5;
+        at.insert(at.end(), p, p + 3);
+      }
+      const bool out = (side == 1) != inside_out;
+      for (const std::uint32_t k : out ? std::array{0u, 1u, 3u, 0u, 3u, 2u} : std::array{0u, 3u, 1u, 0u, 2u, 3u}) faces.push_back(first + k);
+    }
+  flatbuffers::FlatBufferBuilder fbb;
+  S::MeshResourceT m;
+  m.data = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateMeshDataDirect(fbb, &at, nullptr, nullptr, &faces))));
+  S::SurfaceT s;
+  s.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(s));
+  const std::uint32_t node = f.add(std::move(k), 0, "Box");
+  f.base(node, P::Translation, constant({x, 0, 0}));
+  S::BakeBodyT q;
+  q.node = node;
+  f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->to = 0, f.run().reads.back()->what.Set(std::move(q));
+  return node;
+}
+
+TEST(Bakes, WhatItTouchesActsOnItAsItMovesAndByItsShapeAlone) {
+  const auto plain = names_with([](Flag& f) { body(f, false); });
+  EXPECT_EQ(plain, names_with([](Flag& f) { body(f, false, true); }));  // which way its triangles turn is found out
+  EXPECT_EQ(shared(plain, names_with([](Flag& f) { body(f, true); })), 0u);
+  EXPECT_EQ(shared(plain, names_with([](Flag& f) { body(f, false, false, .1); })), 0u);
+  EXPECT_EQ(shared(plain, names_with([](Flag& f) { const std::uint32_t b = body(f, false); f.turns(b, P::Translation, {0, 0, 0}, {0, 0, 1}, 15, 20); })), 6u + 16);
+  EXPECT_EQ(plain, names_with([](Flag& f) { f.set(body(f, false), P::Visible, {0}); }));
+  // All of it stands elsewhere.
+  EXPECT_EQ(plain, names_with([](Flag& f) { f.set(body(f, false), P::Translation, {8, 4, 2}), f.set(f.pole, P::Translation, {7, 4, 4}), f.set(f.cloth, P::Translation, {7, 4, 4}); }));
+  const auto refused_with = [](const std::function<void(Flag&)>& change) { Flag f(kStart); change(f); return refused(f); };
+  EXPECT_NE(refused_with([](Flag& f) { f.set(body(f, false), P::Scale, {0, 0, 0}); }).find("has no size when it begins"), std::string::npos);
+  EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.pole; }).find("which is no surface"), std::string::npos);
+  EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.cloth; }).find("which goes where the run itself goes"), std::string::npos);
+}
+
 TEST(Bakes, WhatLiesInAShipFeelsAsMuchOfItsWayAsItIsTold) {
   const auto ship = [](double carry, bool sails) {
     return names_with([=](Flag& f) {

@@ -184,6 +184,70 @@ struct Setup {
   std::uint32_t last() const { return bake.settle() + bake.steps(); }
 };
 
+/// A surface's mesh as something in the way: where it is at the first moment, by `to`, in metres, each place once.
+sim::ClothBody body_of(const Setup& u, std::uint32_t node, const Mat4& to) {
+  const S::Surface& s = *u.comp.nodes()->Get(node)->kind_as_Surface();
+  const S::MeshResource* source = s.source_as_MeshResource();
+  if (!source) not_yet("touches " + called(u.comp, node) + ", whose points " + (s.source_as_SampledMesh() ? "are given over time" : "come from a formula") + "; what it touches is a solid or a mesh as yet");
+  const S::MeshData& mesh = *resource<S::MeshData>(u.container, source->data());
+  const std::uint32_t count = mesh.positions() ? mesh.positions()->size() / 3 : 0, corners = mesh.indices() ? mesh.indices()->size() : 0;
+  std::vector<V3> at(count);
+  V3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+  for (std::uint32_t v = 0; v < count; ++v)
+    for (int k = 0; k < 3; ++k) {
+      const auto p = [&](std::uint32_t c) { return mesh.positions()->Get(3 * v + c); };
+      at[v][k] = to[k] * p(0) + to[4 + k] * p(1) + to[8 + k] * p(2) + to[12 + k];
+      if (!std::isfinite(at[v][k])) refuse("touches " + called(u.comp, node) + ", which has a point that is nowhere");
+      low[k] = std::min(low[k], at[v][k]), high[k] = std::max(high[k], at[v][k]);
+    }
+  if (!corners) refuse("touches " + called(u.comp, node) + ", which has no faces");
+  // A corner, a seam of its images: vertices of one place are one point.
+  const double near = 1e-6 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]}), cell = 8 * near;
+  sim::ClothBody out;
+  std::vector<V3> place;
+  std::vector<std::uint32_t> point(count);
+  std::map<std::array<std::int64_t, 3>, std::vector<std::uint32_t>> there;
+  for (std::uint32_t v = 0; v < count; ++v) {
+    const auto of = [&](int k, double off) { return std::int64_t(std::floor((at[v][k] - low[k] + off) / cell)); };
+    std::uint32_t found = kNone;
+    for (std::int64_t x = of(0, -near); x <= of(0, near); ++x)
+      for (std::int64_t y = of(1, -near); y <= of(1, near); ++y)
+        for (std::int64_t z = of(2, -near); z <= of(2, near); ++z)
+          if (const auto it = there.find({x, y, z}); it != there.end())
+            for (const std::uint32_t p : it->second)
+              if (length(less(place[p], at[v])) <= near) found = std::min(found, p);
+    if (found == kNone) {
+      found = std::uint32_t(place.size());
+      place.push_back(at[v]), there[{of(0, 0), of(1, 0), of(2, 0)}].push_back(found);
+      out.points.push_back({float(held(at[v][0], kPlace)), float(held(at[v][1], kPlace)), float(held(at[v][2], kPlace))});
+    }
+    point[v] = found;
+  }
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> sides;  // each, by how many more faces it is passed one way than the other
+  double volume = 0;
+  for (std::uint32_t k = 0; k + 2 < corners; k += 3) {
+    std::array<std::uint32_t, 3> f{};
+    for (std::uint32_t j = 0; j < 3; ++j) {
+      const std::uint32_t v = mesh.indices()->Get(k + j);
+      if (v >= count) refuse("touches " + called(u.comp, node) + ", a triangle of which names a vertex that there is not");
+      f[j] = point[v];
+    }
+    const V3 a = less(place[f[1]], place[f[0]]), b = less(place[f[2]], place[f[0]]), n{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}, o = less(place[f[0]], low);
+    if (length(n) <= near * near) continue;
+    volume += n[0] * o[0] + n[1] * o[1] + n[2] * o[2];
+    for (int j = 0; j < 3; ++j) {
+      const std::uint32_t p = f[j], q = f[(j + 1) % 3];
+      sides[{std::min(p, q), std::max(p, q)}] += p < q ? 1 : -1;
+    }
+    out.faces.push_back(f);
+  }
+  if (out.faces.empty()) refuse("touches " + called(u.comp, node) + ", which has no size when it begins");
+  out.open = std::ranges::any_of(sides, [](const auto& s) { return s.second != 0; });
+  if (!out.open && volume < 0)
+    for (auto& f : out.faces) std::swap(f[1], f[2]);
+  return out;
+}
+
 std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solver) {
   const S::Bake& b = u.bake;
   if (solver.parts()->size() != 1) not_yet("works out several cloths that touch each other, which is not done yet; give each a run of its own");
@@ -222,15 +286,19 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   cloth.step = eval::FrameGrid::seconds(b.step()), cloth.steps = b.steps(), cloth.settle = b.settle(), cloth.calm = solver.calm();
 
   // What it reads. Node 0 is the space, where it has one; then for each pin what it goes along with.
-  std::vector<std::uint32_t> nodes, winds, pins;
+  std::vector<std::uint32_t> nodes, winds, pins, bodies;
   std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
   const std::int32_t space = b.space() == kNone ? -1 : 0;
   if (space == 0) nodes.push_back(b.space());
-  std::vector<std::int32_t> with;  // of each pin, among `nodes`: -1 the space itself
+  std::vector<std::int32_t> with;  // of each pin, and then of each body, among `nodes`: -1 the space itself
   for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
     const S::BakeRead& r = *b.reads()->Get(k);
     if (const S::BakeWind* w = r.what_as_BakeWind()) {
       winds.push_back(w->node());
+      continue;
+    }
+    if (const S::BakeBody* q = r.what_as_BakeBody()) {
+      bodies.push_back(q->node());
       continue;
     }
     const S::BakePin& p = *r.what_as_BakePin();
@@ -245,6 +313,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     with.push_back(p.with() == kNone || p.with() == b.space() ? -1 : std::int32_t(nodes.size()));
     if (with.back() >= 0) nodes.push_back(p.with());
   }
+  for (const std::uint32_t q : bodies) with.push_back(std::int32_t(nodes.size())), nodes.push_back(q);
   if (winds.size() > 4) not_yet("is in " + std::to_string(winds.size()) + " winds at once; there may be four");
   const std::size_t first_pin = 2 * winds.size();
   for (const std::uint32_t w : winds) values.push_back({w, S::PropertyId::Velocity}), values.push_back({w, S::PropertyId::Gusts});
@@ -362,9 +431,10 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
   for (std::size_t p = 0; p < with.size(); ++p)
     if (moves(p)) {
       const auto turned = back(seen_from(p, before));
-      if (!turned) refuse("is pinned to " + called(u.comp, nodes[std::size_t(with[p])]) + ", which has no size when it begins");
+      if (!turned) refuse((p < pins.size() ? "is pinned to " : "touches ") + called(u.comp, nodes[std::size_t(with[p])]) + ", which has no size when it begins");
       from_start[p] = *turned;
     }
+  for (std::size_t q = 0; q < bodies.size(); ++q) cloth.bodies.push_back(body_of(u, bodies[q], seen_from(pins.size() + q, before)));
   const auto rows = [](const Mat4& m, double grain) {
     std::array<float, 12> out;
     for (int r = 0; r < 3; ++r)
@@ -410,13 +480,14 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     for (std::size_t p = 0; p < with.size(); ++p) {
       const auto value = [&](std::int64_t t, std::size_t k) { return see[t].values[first_pin + 2 * p + k][0]; };
       sim::ClothHold h;
-      h.strength = value(t0, 0) > 0 ? 1.f : 0.f;
+      const bool body = p >= pins.size();
+      h.strength = body || value(t0, 0) > 0 ? 1.f : 0.f;
       h.at0 = h.at1 = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
       if (h.strength == 0) {  // what has let go doesn't matter to the cloth
         free[p] = 1;
       } else {
         if (free[p]) not_yet("has a pin that let go and takes hold again at " + std::to_string(eval::FrameGrid::seconds(t0)) + " s, which is not done yet");
-        h.slack0 = float(std::max(0., value(t0, 1))), h.slack1 = float(std::max(0., value(t1, 1)));
+        if (!body) h.slack0 = float(std::max(0., value(t0, 1))), h.slack1 = float(std::max(0., value(t1, 1)));
         if (moves(p)) {
           h.at0 = rows(times(seen_from(p, t0), from_start[p]), kPlace), h.at1 = rows(times(seen_from(p, t1), from_start[p]), kPlace);
           h.rate0 = rate(p, t0, t0 + little), h.rate1 = rate(p, t1 - little, t1);
@@ -433,7 +504,7 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     for (const sim::ClothGust& s : now.winds)
       if (!finite(s)) refuse("is in a wind that is no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
     for (const sim::ClothHold& h : now.holds)
-      if (!finite(h)) refuse("is pinned to something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+      if (!finite(h)) refuse("is pinned to something, or touches it, that is nowhere at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
   }
   return sim::cloth_plan(std::move(cloth), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
 }
