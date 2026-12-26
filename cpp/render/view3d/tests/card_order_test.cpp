@@ -31,32 +31,62 @@ bool inside(const Outline& o, double x, double y) {
   }
   return true;
 }
-// Of each view, a pixel's cards by depth, and by the order of the pieces that are there.
+// Throughout the shutter, a pixel's cards by depth, and by the order of the pieces that are there.
 void check(const Scene& s, const std::vector<Piece>& pieces, std::mt19937& rng, bool cut) {
   std::uniform_real_distribution<double> at(0, 1);
   std::size_t shared = 0, off = 0;
   for (int k = 0; k < 20000; ++k) {
-    const std::size_t v = k % 2;
-    const double x = at(rng) * W, y = at(rng) * H, t = s.views.times[v];
+    const double t = (k % 64 + .5) / 64, f = (t - s.views.times[0]) / (s.views.times[1] - s.views.times[0]);
+    const double x = at(rng) * W, y = at(rng) * H;
     std::vector<U> want, got;
     for (U c = 0; c < s.lying.size(); ++c)
-      if (s.lying[c][v] && inside(s.lying[c][v]->at, x, y)) want.push_back(c);
-    const auto depth = [&](U c) { return of(s.lying[c][v]->depth, x, y); };
+      if (s.lying[c][0] && s.lying[c][1]) {
+        auto box = s.lying[c][0]->at;
+        for (std::size_t i = 0; i < box.size(); ++i)
+          for (std::size_t a = 0; a < 2; ++a) box[i][a] = std::lerp(box[i][a], s.lying[c][1]->at[i][a], f);
+        if (inside(box, x, y)) want.push_back(c);
+      }
+    const auto depth = [&](U c) { return std::lerp(of(s.lying[c][0]->depth, x, y), of(s.lying[c][1]->depth, x, y), f); };
     std::ranges::stable_sort(want, [&](U a, U b) { return depth(a) > depth(b); });
     bool near = false;  // so near one another that the two differ
     for (std::size_t i = 1; i < want.size(); ++i) near = near || depth(want[i - 1]) - depth(want[i]) < 1e-3;
-    if (near || want.size() < 2) continue;
+    if (near || want.empty()) continue;
     for (const Piece& p : pieces) {
       bool there = std::ranges::find(want, p.card) != want.end();
       for (const auto& c : p.cuts) there = there && (std::lerp(of(c.first, x, y), of(c.last, x, y), t) >= 0) == c.nearer;
       if (there) got.push_back(p.card);
     }
-    ++shared;
+    shared += want.size() > 1;
     ASSERT_EQ(got.size(), want.size()) << "a card is there once";
     off += got != want;
   }
   EXPECT_GT(shared, 300u);
   EXPECT_LE(off, cut ? shared / 500 : shared) << "slivers alone";
+}
+
+TEST(CardOrder, OverlapOnlyBetweenViews) {
+  Scene s;
+  s.lying.resize(2);
+  for (int v = 0; v < 2; ++v) {
+    s.lying[0][v] = Lying{{0, 0, .6}, turned(220, 180, 20, 180, 0)};
+    s.lying[1][v] = Lying{{.0001, 0, .4}, turned(170 + 100 * v, 180, 20, 180, 0)};
+  }
+  const auto pieces = arrange(s.lying, {0}, {1}, s.views, 32);
+  ASSERT_EQ(pieces.size(), 2u);
+  EXPECT_EQ(pieces.front().card, 0u);
+}
+
+TEST(CardOrder, CutsExchangePlacesBeforeTheFirstView) {
+  Scene s;
+  s.lying.resize(3);
+  const auto all = turned(320, 180, 320, 180, 0);
+  for (int v = 0; v < 2; ++v) {
+    s.lying[0][v] = Lying{{0, 0, .5}, all};
+    s.lying[1][v] = Lying{{-.001, 0, .65}, all};
+    s.lying[2][v] = Lying{{-.002, 0, .81 + .1 * v}, all};
+  }
+  std::mt19937 rng(17);
+  check(s, arrange(s.lying, {0}, {1, 2}, s.views, 32), rng, true);
 }
 
 TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {
