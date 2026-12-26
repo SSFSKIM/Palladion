@@ -653,7 +653,19 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 
 /// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
 bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
-  if (!eval::wants_sent_light(build.view())) return true;
+  if (!eval::wants_sent_light(build.view())) {
+    if (const auto i = eval::glow_that_lights_nothing(build.view())) {
+      const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
+      Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
+                                                                          " shines, and lights nothing round it, as none of the scene's lights throws shadows");
+      diag.node_id = n.id();
+      if (const auto* p = n.provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+    }
+    return true;
+  }
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
