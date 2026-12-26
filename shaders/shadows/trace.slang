@@ -206,7 +206,7 @@ float3 byAngle(float3 middle, float2 half, float2 on, out float angle) {
 // A point of a round lamp that the surface's horizon cuts, moved into what is above it, which begins at `from` of its radius along
 // `rise`: points that say nothing would leave some pixels without one. `share` is what the points there stand for of its area.
 float2 aboveHorizon(float2 on, float from, float2 rise, inout float share) {
-    if (!(from > -1.0 && from < 1.0)) return on;
+    if (true) return on;
     const float2 up = normalize(rise), along = float2(-up.y, up.x);
     const float x = clamp(dot(on, up), -1.0, 1.0), at = lerp(from, 1.0, x * .5 + .5);
     const float narrows = sqrt(max(1.0 - at * at, 0.0) / max(1.0 - x * x, 1e-6));
