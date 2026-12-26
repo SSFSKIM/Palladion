@@ -254,6 +254,14 @@ struct MatterInside : IMatter {
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
+// And where it is told how far that lies below the box's nearest side.
+struct MatterDeep : IMatter {
+    struct Params { float3 base, middle, half; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float3 to = p.half - abs(at.place - p.middle);
+        return Matter(abs(at.depth - max(min(to.x, min(to.y, to.z)), 0.0)) < 1e-3 && at.depth > 0.0 ? p.base : float3(1.0, 0.0, 1.0));
+    }
+};
 // Its colour is the surface's own, and so is its light.
 struct MatterLeft : IMatter {
     struct Params { float none; };
@@ -649,18 +657,19 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 
 // A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
 // them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated. And by an Inside: its
-// one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated.
-enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left };
+// one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
+// and by one that is told how deep it lies, below the skin alone and not below a wall that the mesh has inside.
+enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
     schema::MeshDataT m;
-    for (int side = 0; side < 6; ++side)
+    for (int side = 0; side < (has == Has::Deep ? 12 : 6); ++side)
       for (int k = 0; k < 4; ++k) {
         double p[3];
-        const double half[3] = {1, 0.7, 0.5};
-        const int a = side / 2, b = (a + 1) % 3, c = (a + 2) % 3;
+        const double part = side < 6 ? 1 : 0.6, half[3] = {1 * part, 0.7 * part, 0.5 * part};
+        const int a = side / 2 % 3, b = (a + 1) % 3, c = (a + 2) % 3;
         const double out = side % 2 ? 1 : -1;
         p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * out * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
         for (const double x : p) m.positions.push_back(float(x));
@@ -684,7 +693,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.body = true;
-    if (has == Has::Inside || has == Has::Matter) s.base(n, P::CutColor, constant({0, 1, 0}));
+    if (has == Has::Inside || has == Has::Matter || has == Has::Deep) s.base(n, P::CutColor, constant({0, 1, 0}));
     else if (has != Has::Shader) s.base(n, P::CutColor, constant(flesh));
     if (has >= Has::Inside) {
       schema::NodeKindUnion i;
@@ -694,7 +703,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
       if (has == Has::Inside) {
         s.shader_value(inside, "color", flesh);
       } else {
-        const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : "MatterLeft", kLook);
+        const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? "MatterDeep" : "MatterLeft", kLook);
         s.pkg->composition->nodes[inside]->kind.AsInside()->shader = shader;
         if (has == Has::Left) {
           s.shader_value(shader, "none", {0});
@@ -702,6 +711,10 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
           Surface& body = *s.pkg->composition->nodes[n]->kind.AsSurface();
           body.at_rest = {2, 0, 0, 0, 3, 0, 0, 0, 0.25, 1, 0, 0};
           s.base(n, P::RestSize, constant({1, 1, 2}));  // so that x, y, z are 2x + 1, 3y, z / 2
+          if (has == Has::Deep) {
+            s.shader_value(shader, "base", flesh), s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25});
+            return void(s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough})));
+          }
           const double across = std::sin(kLean), up = std::cos(kLean);
           s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
           s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {2 * 6.5 / kHigh / kSize});
@@ -739,7 +752,7 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(draw(as, none));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, own));
     EXPECT_GT(apart(none.at(0), own.at(0)).second, 1000u);
-    for (const Has has : {Has::Shader, Has::Skin, Has::Told, Has::Inside, Has::Matter, Has::Left}) {
+    for (const Has has : {Has::Shader, Has::Skin, Has::Told, Has::Inside, Has::Matter, Has::Left, Has::Deep}) {
       SCOPED_TRACE(testing::Message() << int(has) << (moves ? ", moving" : ""));
       Pictures out;
       ASSERT_NO_FATAL_FAILURE(drawn(has, out));

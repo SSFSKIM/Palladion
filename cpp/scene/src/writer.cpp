@@ -3602,6 +3602,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const std::uint32_t c : p.cut_by) d.cut_by.push_back(std::uint32_t(std::ranges::lower_bound(o_.cutters, c) - o_.cutters.begin()));
     const std::uint32_t first = p.body_with != eval::kNone ? p.body_with : i;
     const auto joint = std::ranges::lower_bound(o_.joints, first);
+    if (Draw3::InBody lies{p.at_rest, {f32(size[0]), f32(size[1]), f32(size[2])}}; (p.body || p.body_with != eval::kNone) && lies != Draw3::InBody{}) d.in_body = lies;
     d.body = p.body, d.joint = joint != o_.joints.end() && *joint == first ? std::uint32_t(joint - o_.joints.begin()) + 1 : 0;
     const auto& rgb = n[P::CutColor];
     if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};

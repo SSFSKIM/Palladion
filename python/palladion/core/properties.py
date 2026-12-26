@@ -109,6 +109,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Sheen: (0.0, 0.0, 0.0),
     P.SheenRoughness: (0.3,),
     P.CutColor: (0.0, 0.0, 0.0),
+    P.RestSize: (1.0, 1.0, 1.0),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

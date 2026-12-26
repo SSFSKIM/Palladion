@@ -559,6 +559,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Footage:
       case schema::NodeKind::Cutter:
       case schema::NodeKind::Shader:
+      case schema::NodeKind::Inside:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
         if (eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");

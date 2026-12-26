@@ -51,7 +51,7 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h
           open.slang tile_draw.slang tile_fold.slang tile_draw.metal tile_fold.metal glass_pixel.slang glass_samples.slang shape.slang fragments.slang place_build.slang see_through.slang seen.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
-pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copied_materials.slang
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copied_materials.slang skin_depths.slang
   bodies.slang cloud_shape.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.

@@ -219,7 +219,6 @@ class Check {
       if (!of || of->point() != P::Matter) inside(i, "is made of " + name_of(comp_, s.shader()) + (of ? ", whose type is no IMatter" : ", which is no Shader"));
       else if (const std::int64_t row = baked_shader(pkg_, s.shader()); row >= 0) {
         const std::uint32_t reads = pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads();
-        if (reads & kReadsDepth) add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " looks at `at.depth`, which a cut face doesn't know yet: work it out from `at.place`");
         if (reads & kGivesWay) add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, s.shader()) + " says a `way`" + deep);
       }
     }

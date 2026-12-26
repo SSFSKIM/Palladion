@@ -16,6 +16,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -30,6 +31,11 @@ inline constexpr std::uint32_t kMostCodes = 64;
 /// The implementations of the two kinds, with the package's shaders of that point, and of the lit views that read them
 /// (view3d::register_material_lit). Nothing where the package has none, or the registry has no lit view.
 void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package);
+
+/// The skins of bodies in which the shaders of a frame's cut faces ask how deep a place lies (scene::Draw3::skin), each once, and what
+/// asks for them on the device: with the meshes, in view3d::FrameData's `also`.
+std::vector<ir::Hash> skins_of(const scene::FrameDescription&);
+loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::ResourceFn& resources);
 
 /// The prepared state of one frame whose surfaces wear shaders (regions::Producers::materials).
 class FrameData {
@@ -55,13 +61,16 @@ class FrameData {
     std::uint32_t at;     // a handle's place, in words from the first call's values
     std::uint32_t input;  // of the node's textures
   };
-  /// Throws std::invalid_argument for more shaders than kMostCodes.
-  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders);
+  /// `skins_at`: how many contents of the view's `also` come before skins_request's. Throws std::invalid_argument for more shaders
+  /// than kMostCodes.
+  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at = 0);
 
   const std::vector<std::uint32_t>& codes() const { return codes_; }  // places in the frame's package
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
+  const std::vector<std::optional<std::uint32_t>>& skins() const { return skins_; }  // of looks(): the skin's place in the view's residents()
+  bool deep() const { return deep_; }                                               // there is one
   std::uint32_t value_words() const { return value_words_; }
   const std::vector<Wear>& wears() const { return wears_; }    // of looks(); nothing for one that is drawn once
   const std::vector<Field>& fields() const { return fields_; }
@@ -77,6 +86,8 @@ class FrameData {
   std::vector<std::uint32_t> codes_;
   std::vector<Call> calls_;
   std::vector<Look> looks_;
+  std::vector<std::optional<std::uint32_t>> skins_;
+  bool deep_ = false;
   std::vector<Made> made_;
   std::uint32_t value_words_ = 0;
   bool painted_ = false, copied_ = false;

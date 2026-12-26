@@ -39,7 +39,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world", "cut_by"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
-                   "body", "body_with"}},  // of what a Cutter leaves, which is refused,
+                   "body", "body_with", "inside", "at_rest"}},  // of what a Cutter leaves, which is refused,
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
@@ -69,12 +69,12 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"Part", {"Content", "Clip", "Mask", "Source"}},
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
-        "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
+        "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue", "Inside",
         "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "RestSize", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
         "LampRadius", "ConeAngle", "ConeSoftness",  // of a Ball

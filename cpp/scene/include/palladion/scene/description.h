@@ -497,10 +497,21 @@ struct Draw3 {
   /// place, `cut_color` where that says none, and the light that they send, linear, else what the skin does. No FrameSnapshot holds one.
   std::shared_ptr<const ShaderCall> cut_shader{};
   std::optional<Vec3> cut_light{};
+  /// Of a draw that is cut and bounds a body: how its own space lies in that of the body at rest, in metres (Surface.at_rest, three rows
+  /// of four), and what multiplies that along the body's axes (RestSize); absent where the two are one. No FrameSnapshot holds it.
+  struct InBody {
+    std::array<double, 12> place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    Vec3 size{1, 1, 1};
+    bool operator==(const InBody&) const = default;
+  };
+  std::optional<InBody> in_body{};
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
   /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that
   /// the shader's code doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
+  /// And where that shader looks at how deep a place lies: the body's skin at rest, before `size`, as render/cuts makes it and
+  /// brings it with the frame (eval::BodyDepth::words); zero for none. No FrameSnapshot holds one.
+  Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;
@@ -900,6 +911,7 @@ struct ShaderCall {
   std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
+  bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };

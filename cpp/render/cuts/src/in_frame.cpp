@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <future>
 #include <list>
 #include <map>
 #include <numbers>
@@ -14,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/depth.h"
 #include "palladion/render/cuts/faces.h"
 #include "palladion/scene/cutting.h"
 #include "palladion/scene/encoder.h"
@@ -32,15 +35,16 @@ template <class T>
 class Kept {
  public:
   explicit Kept(std::size_t most) : most_(most) {}
+  std::shared_ptr<const T> find(const ir::Hash& key) {
+    const std::lock_guard lock(m_);
+    const auto at = by_.find(key);
+    if (at == by_.end()) return nullptr;
+    order_.splice(order_.begin(), order_, at->second);
+    return at->second->value;
+  }
   template <class Make, class Size>
   std::shared_ptr<const T> get(const ir::Hash& key, Make&& make, Size&& size) {
-    {
-      const std::lock_guard lock(m_);
-      if (const auto at = by_.find(key); at != by_.end()) {
-        order_.splice(order_.begin(), order_, at->second);
-        return at->second->value;
-      }
-    }
+    if (auto held = find(key)) return held;
     auto made = std::make_shared<const T>(make());
     const std::size_t bytes = size(*made);
     const std::lock_guard lock(m_);
@@ -308,6 +312,28 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Finene
   return out;
 }
 
+/// A body's skin at rest for a kernel that asks how deep a place lies. `pieces`: its surfaces, each with how it lies there.
+Bytes skin_of(std::span<const std::pair<const Solid*, std::array<double, 12>>> pieces) {
+  std::vector<eval::BodyDepth::Triangle> all;
+  for (const auto& [solid, m] : pieces) {
+    const auto at = [&m](const Vec3& p) {
+      Vec3 o;
+      for (std::size_t r = 0; r < 3; ++r) o[r] = m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3];
+      return o;
+    };
+    const bool mirrored = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]) < 0;
+    all.reserve(all.size() + solid->triangles().size());
+    for (const Solid::Triangle& t : solid->triangles()) {
+      const auto& [a, b, c] = t.corners;
+      all.push_back({at(solid->point(a)), at(solid->point(mirrored ? c : b)), at(solid->point(mirrored ? b : c))});
+    }
+  }
+  const std::vector<U> words = eval::BodyDepth(std::move(all)).words();
+  Bytes out(words.size() * sizeof(U));
+  std::memcpy(out.data(), words.data(), out.size());
+  return out;
+}
+
 const scene::SurfaceMap* map_of(const Draw3& d, schema::SurfaceMapKind kind) {
   const auto at = std::ranges::find(d.maps, kind, &scene::SurfaceMap::kind);
   return at == d.maps.end() ? nullptr : &*at;
@@ -323,6 +349,36 @@ struct Faced::Impl {
     std::vector<Mesh> brings;
   };
   Kept<Key> keys{std::size_t{64} << 20};
+  /// The skins that shaders ask how deep a place lies below. One takes seconds of all processors for a million triangles, and frames are
+  /// made side by side: so who comes while one is being made waits for it.
+  Kept<Bytes> skins{std::size_t{256} << 20};
+  std::mutex making_;
+  std::map<ir::Hash, std::shared_future<std::shared_ptr<const Bytes>>> making;
+
+  std::shared_ptr<const Bytes> skin(const ir::Hash& key, const auto& make) {
+    std::promise<std::shared_ptr<const Bytes>> mine;
+    std::shared_future<std::shared_ptr<const Bytes>> theirs;
+    {
+      const std::lock_guard lock(making_);
+      if (auto held = skins.find(key)) return held;
+      const auto [at, is_new] = making.try_emplace(key);
+      if (is_new) at->second = mine.get_future().share();
+      else theirs = at->second;
+    }
+    if (theirs.valid()) return theirs.get();
+    std::shared_ptr<const Bytes> made;
+    std::exception_ptr wrong;
+    try {
+      made = skins.get(key, make, [](const Bytes& b) { return b.size(); });
+      mine.set_value(made);
+    } catch (...) {
+      mine.set_exception(wrong = std::current_exception());
+    }
+    const std::lock_guard lock(making_);
+    making.erase(key);
+    if (wrong) std::rethrow_exception(wrong);
+    return made;
+  }
 
   scene::Vec3 mean(const ir::Hash& of, const auto& make) {
     return *means.get(of, make, [](const scene::Vec3& v) { return sizeof v; });
@@ -376,6 +432,7 @@ struct Faced::Impl {
     std::shared_ptr<const scene::Run3> run;
     std::vector<U> of;  // for each face the draw that it belongs to
     std::vector<Mesh> brings;
+    std::map<ir::Hash, std::shared_ptr<const Bytes>> skins;  // Draw3::skin
   };
   Added add(const scene::FrameDescription& d, const ResourceFn& resources, U height, const PointsFn& points) {
     const scene::Scene3& s = *d.scene3;
@@ -440,8 +497,27 @@ struct Faced::Impl {
       U draw;
       Mesh mesh;
       std::vector<std::size_t> at;  // the steps that show it
+      std::shared_ptr<const scene::ShaderCall> shader{};
+      ir::Hash skin{};
     };
     Added out;
+    const auto worn = [](const Draw3& w) { return w.cut_shader ? w.cut_shader : w.shader && (!w.cut_color || w.shader->uses_base) ? w.shader : nullptr; };
+    // The skin at a step of the body that `w` is the first of.
+    const auto skin_at = [&](const Whole& whole, std::size_t step) {
+      static const std::array<double, 12> alike = Draw3::InBody{}.place;
+      const auto lies = [&](U i) -> const auto& { return s.draw(i).in_body ? s.draw(i).in_body->place : alike; };
+      scene::Encoder e("palladion.cuts.skin.v1");
+      e.count(whole.draws);
+      for (const U i : whole.draws) e.hash(shape_at(i, step).name).raw(lies(i).data(), sizeof(std::array<double, 12>));
+      const ir::Hash name = e.done();
+      if (!out.skins.contains(name))
+        out.skins.emplace(name, skin(name, [&] {
+          std::vector<std::pair<const Solid*, std::array<double, 12>>> pieces;
+          for (const U i : whole.draws) pieces.push_back({&shape_at(i, step).body->solid, lies(i)});
+          return skin_of(pieces);
+        }));
+      return name;
+    };
     scene::BlockArray<Draw3> draws;
     for (U c = 0; c < cut.size(); ++c) {
       if (cut[c].empty()) continue;
@@ -454,7 +530,7 @@ struct Faced::Impl {
           all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
         }
       std::vector<Face> found;
-      std::map<std::tuple<U, ir::Hash, Vec3>, std::size_t> where;  // in `found`, by the draw, the mesh and where that lies
+      std::map<std::tuple<U, ir::Hash, Vec3, ir::Hash>, std::size_t> where;  // in `found`, by the draw, the mesh, where that lies and the skin
       // Where nothing slides in the shutter one face serves all of it, made where they lie at the first step.
       const std::size_t made_at = slides(s, cutter, cut[c], wholes, all) ? all : 1;
       for (std::size_t k = 0; k < made_at; ++k) {
@@ -512,8 +588,10 @@ struct Faced::Impl {
           const auto& mesh = (*made)[n];
           if (!mesh) continue;
           const U draw = wholes[which[n]].draws[0];
-          const auto [at, is_new] = where.try_emplace({draw, mesh->hash, mesh->about}, found.size());
-          if (is_new) found.push_back({draw, *mesh, {}});
+          const auto shader = worn(s.draw(draw));
+          const ir::Hash skin = shader && shader->reads_depth ? skin_at(wholes[which[n]], k) : ir::Hash{};
+          const auto [at, is_new] = where.try_emplace({draw, mesh->hash, mesh->about, skin}, found.size());
+          if (is_new) found.push_back({draw, *mesh, {}, shader, skin});
           found[at->second].at.push_back(k);
         }
       }
@@ -544,8 +622,7 @@ struct Faced::Impl {
         face.material.emission = shines;
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
-        if (w.cut_shader) face.shader = w.cut_shader, face.inside_of = f.draw;
-        else if (w.shader && (!w.cut_color || w.shader->uses_base)) face.shader = w.shader, face.inside_of = f.draw;
+        if (f.shader) face.shader = f.shader, face.inside_of = f.draw, face.skin = f.skin;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
       }
     }
@@ -611,7 +688,7 @@ struct Faced::Impl {
 
 Faced::Faced() : impl_(std::make_unique<Impl>()) {}
 Faced::~Faced() = default;
-std::size_t Faced::bytes() const { return impl_->bodies.bytes() + impl_->meshes.bytes() + impl_->keys.bytes(); }
+std::size_t Faced::bytes() const { return impl_->bodies.bytes() + impl_->meshes.bytes() + impl_->keys.bytes() + impl_->skins.bytes(); }
 
 Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, ResourceFn resources, U height, const PointsFn& points) {
   if (!d || !d->scene3 || d->scene3->cutters.empty() ||
@@ -637,7 +714,7 @@ Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, Resourc
     out->around = std::move(around);
   }
   scene::seal(*out);
-  auto brought = std::make_shared<std::map<ir::Hash, std::shared_ptr<const Bytes>>>();
+  auto brought = std::make_shared<std::map<ir::Hash, std::shared_ptr<const Bytes>>>(std::move(added.skins));
   for (Mesh& m : added.brings) brought->emplace(m.hash, std::move(m.data));
   ResourceFn both = [brought, inner = std::move(resources)](const ir::Hash& id) {
     if (const auto at = brought->find(id); at != brought->end()) return std::span<const std::uint8_t>(*at->second);

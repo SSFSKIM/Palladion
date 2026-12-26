@@ -43,13 +43,16 @@ template <class N>
 constexpr bool lit(const N& node) { return node.inputs.size() > lit_step::Front; }
 constexpr U textures_port(const NodeShape& node) { return U(node.inputs.size() - 1); }
 /// The step whose lamps light a view: its own, but for a wide one, which says.
-U light_of(const Node& node) { return node.kind->id == view3d::kWideLitMaterials || node.kind->id == view3d::kWideThroughMaterials ? node.params[node.params.size() - 4].u : node.params[2].u; }
+U light_of(const Node& node) { return node.kind->id == view3d::kWideLitMaterials || node.kind->id == view3d::kWideThroughMaterials ? node.params[node.params.size() - 5].u : node.params[2].u; }
 /// Whether it is of a view's see-through fragments (view3d/lit.h, kThroughMaterials), which its own raster lists, and not of its pixels.
 template <class N>
 bool through(const N& node) { return lit_step::makes_through(lit_step::kind_of(node)); }
 // How the places are asked that painted surfaces' shaders state (view3d::PlacedBits).
 U places_of(const NodeShape& n) { return lit(n) ? n.param("placed")->u : 0; }
 U places_of(const Node& n) { return lit(n) ? n.params[n.params.size() - 3].u : 0; }
+// Whether a cut face's shader asks how deep its places lie (view3d/lit.h, "deep").
+bool deep_in(const NodeShape& n) { return n.param("deep")->u != 0; }
+bool deep_in(const Node& n) { return (lit(n) ? n.params[n.params.size() - 4] : n.params.back()).u != 0; }
 /// Which of `casters` is in the way of a group of lamps (view3d::scene_of): of what is opaque, and of what is translucent.
 std::array<U, 2> in_way(const Node& n, U group) { return {view3d::scene_of(n.params[n.params.size() - 2].u, group), view3d::scene_of(n.params.back().u, group)}; }
 template <class N>
@@ -67,7 +70,7 @@ enum Slot : U { Step, Records, Addresses, Meshes, Initial, Work, Report, Made, S
 enum PlaceSlot : U { Places, Shares, Asking, Casters };
 template <class N>
 U slot_of(const N& node, PlaceSlot s) { return kSlots + U(through(node)) + s; }
-enum PassAt : U { WriteAddresses, Initialize, InitializeSlabs, InitializeFit, Handles, ClearHeads, List, Copied, Find, ClearPlaces, ClearAsking, Place, Merge, Few, Many, Gather, Fitted, Shade, Keep };
+enum PassAt : U { WriteAddresses, Initialize, InitializeSlabs, InitializeFit, Handles, ClearHeads, List, Copied, Find, Depths, ClearPlaces, ClearAsking, Place, Merge, Few, Many, Gather, Fitted, Shade, Keep };
 constexpr U kBatch = 256;  // fragments that a group of the pass that finds points takes
 // Whether a node's surfaces have copies among them, whose list is the last of the view's.
 bool of_copies(const NodeShape& n) { return !n.inputs[Formulas].empty() && n.inputs[Formulas].back().form == view3d::kCopiesForm; }
@@ -95,6 +98,20 @@ struct Run {
 struct Inside {  // rows: from a place in the view's space to the one in the space of the body that a cut face belongs to
   float own[3][4];
 };
+// skin_depths.slang's, of a look whose shader asks how deep a place lies in its body.
+struct Deep {
+  float rest[3][4]{};  // from the body's own space to the one that its skin is in, in metres
+  float size[3]{};     // what both are multiplied by, along the axes there
+  U pad = 0;
+  Bytes skin = 0;      // where it lies; 0: a look that asks nothing, or is a skin itself
+  Bytes pad2 = 0;
+};
+static_assert(sizeof(Deep) == 80);
+struct DepthsPush {
+  Bytes points, runs, slab, deeps;
+  U looks, words;
+};
+static_assert(sizeof(DepthsPush) == view3d::shaders::push::skin_depths::g::size);
 struct Code {
   U reads, shift, runs, slabs;
 };
@@ -176,9 +193,10 @@ const S::BakedShader& row_of(const FrameData& d, U code) { return *d.shaders().p
 
 // What a point takes, as cpp/render/package's cost has it; reading and storing it is some hundreds of operations.
 constexpr Bytes kPointOperations = 500;
+constexpr Bytes kDepthOperations = 20'000;  // provisional: of one that asks how deep it lies, the way through a skin's tree
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
-  const long double fs = (long double)(row.operations() + kPointOperations) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
+  const long double fs = (long double)(row.operations() + kPointOperations + (d.deep() && (row.reads() & kReadsDepth) ? kDepthOperations : 0)) * package::operation_price(cls).value() + (long double)row.texture_reads() * package::read_price().value();
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 std::string too_dear(const FrameData& d, U code) {
@@ -189,6 +207,7 @@ std::string too_dear(const FrameData& d, U code) {
 // How a frame's work lies.
 struct Layout {
   Bytes view, tables, looks, values, runs, points;  // in Work
+  Bytes deeps = 0;         // likewise, a Deep for each look of a draw, where one asks
   Bytes fits = 0;          // likewise, words
   Bytes slabs = 0;         // where they begin among what is uploaded, and after them csFitted's; in Slabs, at 0
   U run_room = 0;                                          // of each code, in runs
@@ -239,7 +258,8 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
   l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
   l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
   l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
-  l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
+  l.deeps = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
+  l.looks = l.deeps + (d.deep() ? looks * sizeof(Deep) : 0);
   l.values = l.looks + looks * sizeof(Look);
   l.runs = align(l.values + d.value_words() * sizeof(U), 16);
   l.places = places, l.stride = (d.own_words() + 3) & ~3u;  // a handle lies on 8 bytes
@@ -431,6 +451,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   if (listed) find.uses.push_back({SlotRef::output(graph::Port::Main, view3d::ThroughEntries), Read, cs});
   else
     for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) find.uses.push_back({SlotRef::input(Seen, 0, k), Read, cs});
+  PassTemplate depths{"depths of cut faces", gpu::PassKind::Compute, 0, Axis::None, {{own(Work), ReadWrite, cs}, {own(Slabs), Read, cs | gpu::kStageIndirect}}, {}, {}};
+  depths.cost = Cost{Cost::Fs::fs(5'000'000), {}, {{"pixels", Cost::Fs::fs(2'000'000)}}, kMostSlabs};  // provisional; what a shader does itself is `shade`'s
   std::vector<UseTemplate> view = id_step::uses(n);
   for (UseTemplate& use : view)
     if (use.slot == own(id_step::kAddresses)) use.slot = own(Addresses);
@@ -488,7 +510,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
               std::move(handles),
               {"clear see-through heads", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(graph::Port::Main, view3d::ThroughHeads), Write, copy}}, {}, {}},
               listed ? list_pass(n) : PassTemplate{},
-              std::move(copied), std::move(find),
+              std::move(copied), std::move(find), std::move(depths),
               {"clear places", gpu::PassKind::Fill, 0, Axis::None, {{placed(Places), Write, copy}}, {}, {}},
               {"clear places' lists", gpu::PassKind::Fill, 0, Axis::None, {{placed(Asking), Write, copy}}, {}, {}},
               std::move(place), std::move(merge), std::move(few), std::move(many), std::move(gather), std::move(fitted), std::move(shade),
@@ -498,6 +520,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   if (!stated) f.passes.erase(f.passes.begin() + Place, f.passes.begin() + Few);
   if (!(stated & view3d::PlacesInShadow)) f.passes.erase(f.passes.begin() + ClearAsking);
   if (!stated) f.passes.erase(f.passes.begin() + ClearPlaces);
+  if (!deep_in(n)) f.passes.erase(f.passes.begin() + Depths);
   if (!of_copies(n)) f.passes.erase(f.passes.begin() + Copied);
   if (!listed) f.passes.erase(f.passes.begin() + ClearHeads, f.passes.begin() + List + 1);
   if (textures(n).empty()) f.passes.erase(f.passes.begin() + Handles);
@@ -617,6 +640,15 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
     }
     put(l.looks + i * sizeof out, out);
+    if (const auto& skin = d.skins()[i]) {
+      Deep deep;
+      const scene::Draw3::InBody lies = body.in_body.value_or(scene::Draw3::InBody{});
+      for (std::size_t r = 0; r < 3; ++r)
+        for (std::size_t c = 0; c < 4; ++c) deep.rest[r][c] = float(lies.place[4 * r + c]);
+      std::ranges::copy(lies.size, deep.size);
+      deep.skin = f.residents()->address(*skin);
+      put(l.deeps + i * sizeof deep, deep);
+    }
   }
   if (!d.wears().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U), d.wears().data(), d.wears().size() * sizeof(FrameData::Wear));
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
@@ -652,7 +684,7 @@ struct Impl {
   U rays = 0;                          // the first of shadows/placed.h's
   gpu::DeviceClass cls;
 };
-enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsMerge, DrawList };  // the last of `through` alone; then the shaders'
+enum Pipeline : U { CsAddresses, CsFind, CsCopied, CsGather, CsFitted, CsMerge, CsDepths, DrawList };  // the last of `through` alone; then the shaders'
 
 void record(RecordContext& c, const Impl& im) {
   const FrameData& d = data_of(c.frame);
@@ -665,6 +697,7 @@ void record(RecordContext& c, const Impl& im) {
   if (at >= ClearHeads && !through(node)) at += 2;
   if (at >= Copied && !copies) ++at;
   const U stated = places_of(node);
+  if (at >= Depths && !deep_in(node)) ++at;
   if (at >= ClearPlaces && !stated) ++at;
   if (at >= ClearAsking && !(stated & view3d::PlacesInShadow)) ++at;
   if (at >= Place && !stated) at += 2;
@@ -706,7 +739,7 @@ void record(RecordContext& c, const Impl& im) {
     if (view3d::glass_step::draw(c, *e, {draws, draws, draws}, push, kListUses, node.params[2].u)) e->end();
     return;
   }
-  if (const auto& held = d.shaders().residents(); at == Shade && held && held->size() && held->pin(c).size() != held->size()) return;  // whose handles lie in Work; refused
+  if (const auto& held = d.shaders().residents(); (at == Shade || at == Depths) && held && held->size() && held->pin(c).size() != held->size()) return;  // whose handles and addresses lie in Work; refused
   auto* e = c.open();
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
@@ -748,6 +781,14 @@ void record(RecordContext& c, const Impl& im) {
     constexpr U kAcross = 32768;  // find_materials.slang's
     if (listed) e->dispatch(c.pipelines[CsFind], &push, sizeof push, std::min(end - begin, kAcross), (end - begin + kAcross - 1) / kAcross);
     else e->dispatch(c.pipelines[CsFind], &push, sizeof push, (c.width + 7) / 8, (end - begin + 7) / 8);
+  } else if (at == Depths) {
+    const Bytes slabs = e->address(c.uses[1][0]);
+    for (std::size_t k = 0; d.deep() && k < l.codes.size(); ++k)
+      for (U slab = l.codes[k].slabs; (l.codes[k].reads & kReadsDepth) && slab < (k + 1 < l.codes.size() ? l.codes[k + 1].slabs : l.slab_count); ++slab) {
+        const Bytes record = slab * sizeof(Slab), runs = work + l.runs + (l.codes[k].runs + ((slab - l.codes[k].slabs) << l.codes[k].shift)) * sizeof(Run);
+        const DepthsPush push{work + l.points, runs, slabs + record, work + l.deeps, U(d.looks().size()), l.codes[k].reads & 255};
+        e->dispatchIndirect(c.pipelines[CsDepths], &push, sizeof push, c.uses[1][0], record);
+      }
   } else if (at == Place || at == Merge) {
     const Bytes slabs = e->address(c.uses[1][0]);
     MergePush push{};
@@ -863,7 +904,31 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders) : view_(std::move(view)), shaders_(std::move(shaders)) {
+std::vector<ir::Hash> skins_of(const scene::FrameDescription& d) {
+  std::vector<ir::Hash> all;
+  if (d.scene3)
+    d.scene3->each_draw([&](U, const scene::Draw3& draw) {
+      if (!draw.skin.is_zero() && std::ranges::find(all, draw.skin) == all.end()) all.push_back(draw.skin);
+    });
+  return all;
+}
+
+loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::ResourceFn& resources) {
+  struct Loader final : loop::ResidentLoader {
+    view3d::ResourceFn resources;
+    loop::ResidentLayout measure(const ir::Hash& skin) const override {
+      const std::size_t bytes = resources(skin).size();
+      if (!bytes) throw std::runtime_error("the skin " + skin.hex() + " of a body that is cut was not brought with its frame");
+      return {.bytes = bytes};
+    }
+    void write(const ir::Hash& skin, const loop::ResidentLayout& layout, std::span<std::byte> to) const override { std::memcpy(to.data(), resources(skin).data(), layout.bytes); }
+  };
+  auto loader = std::make_shared<Loader>();
+  loader->resources = resources;
+  return {"materials.skin", 1, gpu::ResidentUsage::Bytes, std::move(skins), std::move(loader)};
+}
+
+FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at) : view_(std::move(view)), shaders_(std::move(shaders)) {
   if (!view_ || !shaders_) throw std::invalid_argument("the surfaces' shaders need their view's and their package's data");
   std::map<ir::Hash, U> call_of;
   for (const auto& c : scene::material_calls(*view_->source->scene3)) {
@@ -888,9 +953,12 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
       }
   }
   if (codes_.size() > kMostCodes) throw std::invalid_argument("the frame's surfaces wear " + std::to_string(codes_.size()) + " different shaders; one frame has at most " + std::to_string(kMostCodes));
+  const std::vector<ir::Hash> skins = skins_of(*view_->source);
   view_->source->scene3->each_draw([&](U i, const scene::Draw3& draw) {
     if (!draw.shader) return;
     looks_.push_back({i, call_of.at(draw.shader->hash)});
+    auto& skin = skins_.emplace_back();
+    if (!draw.skin.is_zero()) skin = view_->residents()->place(view_->first_also() + skins_at + std::size_t(std::ranges::find(skins, draw.skin) - skins.begin())), deep_ = true;
     Wear& w = wears_.emplace_back();
     if (!draw.copied) return;
     copied_ = true;
@@ -946,6 +1014,8 @@ void add_materials(Registry& r, std::shared_ptr<const package::Package> package)
     for (const char* entry : {"csGather", "csFitted"}) x.pipelines.push_back(gpu::ComputePipelineDesc{gathers, entry, std::string("materials.") + entry});
     x.modules.push_back(listed ? view3d::shaders::merge_through() : view3d::shaders::merge_places());
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csMerge", "materials.places"});
+    x.modules.push_back(view3d::shaders::skin_depths());
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csSkinDepths", "materials.depths"});
     if (listed) {
       if (const auto* lists = r.implementation(view3d::kLit, "lit.surfaces")) i.needs = lists->needs;
       auto draws = view3d::raster_step::pipeline("materials.list");

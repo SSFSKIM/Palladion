@@ -205,6 +205,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto worn = scene::material_calls(s3);
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  const bool deep = std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->shaded && std::ranges::any_of(p.run->draws, [](const scene::Draw3& d) { return !d.skin.is_zero(); }); });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
     std::vector<Input> textures;
@@ -219,7 +220,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       TodayRoots::Placed placed;
       if (roots.placed) placed = roots.placed(b, what[2].u, whole);
       if (wide) what.push_back(Value::u32(light));
-      say(what, placed), of.push_back(std::move(placed.casts));
+      what.push_back(Value::u32(deep)), say(what, placed), of.push_back(std::move(placed.casts));
+    } else {
+      what.push_back(Value::u32(deep));
     }
     of.push_back(std::move(textures));
     return std::vector<Input>{Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)))};
@@ -237,7 +240,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     TodayRoots::Placed placed;
     if (roots.placed) placed = roots.placed(b, what[2].u, whole);
     if (wide) what.push_back(Value::u32(light));
-    say(what, placed);
+    what.push_back(Value::u32(deep)), say(what, placed);
     return std::vector<Input>{Input::of(b.add(wide ? "engine.materials.through.wide" : "engine.materials.through", std::move(what),
                                               {surfaces, {Input::of(seen)}, {}, {}, front[0], front[1], front[2], {}, std::move(placed.casts), std::move(textures)}))};
   };

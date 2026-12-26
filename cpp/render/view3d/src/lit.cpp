@@ -387,6 +387,8 @@ void register_lit_kind(Registry& r) {
   std::vector<ParamDecl> placed(3);
   placed[0].name = "placed", placed[1].name = "placed_opaque", placed[2].name = "placed_sheer";
   for (ParamDecl& p : placed) p.type = ParamType::U32, p.shape = true;
+  ParamDecl deep = placed[0];
+  deep.name = "deep";
   for (const bool wide_view : {false, true}) {
     NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
     m.reuse = Reuse::Frame;  // it names its fragments' triangles by their places in the frame
@@ -396,6 +398,7 @@ void register_lit_kind(Registry& r) {
     textures.name = "textures", textures.list = true;
     m.inputs.push_back(casts), m.inputs.push_back(textures);
     if (wide_view) m.params.push_back(lit_as);
+    m.params.push_back(deep);
     m.params.insert(m.params.end(), placed.begin(), placed.end());
     require(r.add_kind(std::move(m), &error));
   }
@@ -410,6 +413,7 @@ void register_lit_kind(Registry& r) {
       if (painted) m.inputs.push_back(casts);
       m.inputs.push_back(textures);
       if (painted && wide_view) m.params.push_back(lit_as);
+      m.params.push_back(deep);
       if (painted) m.params.insert(m.params.end(), placed.begin(), placed.end());
       require(r.add_kind(std::move(m), &error));
     }

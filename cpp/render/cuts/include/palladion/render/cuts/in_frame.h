@@ -28,7 +28,7 @@ class Faced final {
   ~Faced();
   struct Frame {
     std::shared_ptr<const scene::FrameDescription> description;
-    ResourceFn resources;  // the faces' meshes too
+    ResourceFn resources;  // the faces' meshes too, and the skins that their shaders ask (scene::Draw3::skin)
   };
   /// The frame with a run of the faces after its own, in its key views (scene::Around) too; itself where it has none.
   /// `height`: in pixels, for how fine a curved face has to be. Throws std::invalid_argument on a body that cannot be cut.
