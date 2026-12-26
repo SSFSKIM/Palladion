@@ -170,7 +170,8 @@ def casters(g, f) -> dict:
     outline of all of a head is "head", of one layer on it "hair", and what throws its jaw by itself "jaw". The lips shade
     what is in a mouth besides."""
     views = getattr(f, "views", [f])
-    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key}
+    others = {id(h.node) for m in g.get_family() if isinstance(m, P.Face) and not any(m is v for v in views) for h in m.get_family()}  # beside it
+    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key and id(m.node) not in others}
     for i, v in enumerate(views):
         of = f" {i}" if len(views) > 1 else ""
         own = {id(h.node) for h in insides(v)}
