@@ -67,6 +67,7 @@ set(PALLADION_DIRECTORIES
   shaders/exprnodes                                 # N4 expression nodes (C12)
   shaders/rows                                      # the values of tables of rows (C5)
   shaders/shapes                                    # meshes whose points are data over time (C5)
+  shaders/sim                                       # solvers (P3)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   tests/fuzz                                        # C9

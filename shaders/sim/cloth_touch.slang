@@ -1,0 +1,446 @@
+// Contact of a cloth with itself and with bodies. Once a period: which points and faces, edges and edges can meet on their
+// straight ways (clothFind). In every small step: how deep each pair is and what pushes and rubs it (clothTouch), added as
+// whole numbers. Before a step: where a body's skin has folded into itself and is no obstacle (clothFolded).
+#include "cloth_scene.slang"
+
+// ---- Which tiles come near -------------------------------------------------------------------------------------------
+
+bool meet(Box a, Box b, float m) {  // two boxes that move and grow evenly
+    const float3 al0 = of(a.lo0), ah0 = of(a.hi0), al1 = of(a.lo1), ah1 = of(a.hi1), bl0 = of(b.lo0), bh0 = of(b.hi0), bl1 = of(b.lo1), bh1 = of(b.hi1);
+    float t0 = 0, t1 = 1;
+    for (int k = 0; k < 3; k++) for (int s = 0; s < 2; s++) {
+        const float p = (s == 0 ? ah0[k] - bl0[k] : bh0[k] - al0[k]) + m, q = (s == 0 ? ah1[k] - bl1[k] : bh1[k] - al1[k]) + m;
+        if (p < 0 && q < 0) return false;
+        if (p < 0) t0 = max(t0, p / (p - q));
+        else if (q < 0) t1 = min(t1, p / (p - q));
+    }
+    return t0 <= t1;
+}
+groupshared float3 gx[256];
+groupshared float3 gv[256];
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void clothBoxes(uint i : SV_DispatchThreadID) {
+    if (i >= G.tileN) return;
+    const Tile t = tileAt(i);
+    const float T = G.dt * G.subs;
+    float3 lo0 = 1e30, hi0 = -1e30, lo1 = 1e30, hi1 = -1e30, sum = 0;
+    float loose = 0;
+    for (uint k = 0; k < t.own + t.rim; k++) {
+        const uint v = k < t.own ? t.own0 + k : G.rim[t.rim0 + k - t.own];
+        gx[k] = placeOf(v), gv[k] = going(v), loose = max(loose, looseness(v));
+    }
+    for (uint k = 0; k < t.otris; k++) {
+        const uint3 e = bytes3(G.otri[t.otri0 + k]);
+        sum += cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]);
+        for (int c = 0; c < 3; c++) {
+            const float3 x = gx[e[c]], y = x + T * gv[e[c]];
+            lo0 = min(lo0, x), hi0 = max(hi0, x), lo1 = min(lo1, y), hi1 = max(hi1, y);
+        }
+    }
+    for (uint k = 0; k < t.own; k++) {
+        const float3 x = gx[k], y = x + T * gv[k];
+        lo0 = min(lo0, x), hi0 = max(hi0, x), lo1 = min(lo1, y), hi1 = max(hi1, y);
+    }
+    const float3 axis = normalize(sum + 1e-30);
+    float cone = 1;
+    for (uint k = 0; k < t.otris; k++) {
+        const uint3 e = bytes3(G.otri[t.otri0 + k]);
+        cone = min(cone, dot(axis, normalize(cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]) + 1e-30)));
+    }
+    Box b;
+    b.lo0 = to(lo0), b.hi0 = to(hi0), b.lo1 = to(lo1), b.hi1 = to(hi1), b.axis = to(axis), b.cone = cone, b.loose = loose;
+    G.boxes[i] = b;
+}
+
+bool beside(uint a, uint b) {
+    for (uint k = 0; k < 16; k++)
+        if (G.near[16 * a + k] == b) return true;
+    return false;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothPairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const uint a = gid.x;
+    if (a >= G.clothTiles) return;
+    const Box A = G.boxes[a];
+    for (uint b = a + l; b < min(G.tileN, 65536); b += 64) {
+        const Box B = G.boxes[b];
+        if (!meet(A, B, G.gap + A.loose + B.loose)) continue;
+        // A piece that is nearly flat can't touch itself, nor its neighbour if both together are.
+        if (a == b && A.cone > .5) continue;
+        if (b < G.clothTiles && a != b && dot(of(A.axis), of(B.axis)) > .8 && A.cone > .75 && B.cone > .75 && beside(a, b)) continue;
+        uint at;
+        InterlockedAdd(G.count[0], 1u, at);
+        if (at < G.maxPairs) G.pairs[2 * at] = a, G.pairs[2 * at + 1] = b;
+    }
+}
+// P.which 0: the pairs of tiles are known; 1: those of points and faces, edges and edges.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void clothArgs() {
+    const uint o = 4 * P.which, all = P.which == 0 ? G.count[0] : G.count[7];
+    G.turns[o] = P.which == 0 ? min(all, G.maxPairs) : (min(all, G.maxHits) + 63) / 64;
+    G.turns[o + 1] = 1, G.turns[o + 2] = 1;
+    G.count[1 + P.which] = max(G.count[1 + P.which], all);
+    G.count[P.which == 0 ? 7 : 0] = 0;
+}
+
+// ---- Which points and faces, edges and edges -------------------------------------------------------------------------
+
+float3 onFace(float3 p, float3 a, float3 b, float3 c) {  // the shares of the closest place
+    const float3 ab = b - a, ac = c - a, ap = p - a;
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return float3(1, 0, 0);
+    const float3 bp = p - b;
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return float3(0, 1, 0);
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        const float v = d1 / (d1 - d3);
+        return float3(1 - v, v, 0);
+    }
+    const float3 cp = p - c;
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return float3(0, 0, 1);
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        const float w = d2 / (d2 - d6);
+        return float3(1 - w, 0, w);
+    }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+        const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return float3(0, 1 - w, w);
+    }
+    const float n = 1 / (va + vb + vc);
+    return float3(va * n == 0 ? 0 : 1 - vb * n - vc * n, vb * n, vc * n);
+}
+float2 onEdges(float3 a, float3 b, float3 c, float3 d) {
+    const float3 u = b - a, v = d - c, r = a - c;
+    const float A = dot(u, u), E = dot(v, v), f = dot(v, r), c1 = dot(u, r), B = dot(u, v), den = A * E - B * B;
+    float s = den > 1e-9 * A * E ? saturate((B * f - c1 * E) / den) : .5, t = (B * s + f) / E;
+    if (t < 0) t = 0, s = saturate(-c1 / A);
+    else if (t > 1) t = 1, s = saturate((B - c1) / A);
+    return float2(s, t);
+}
+
+groupshared uint gName[256];
+groupshared float3 hx[256];
+groupshared float3 hv[256];
+groupshared uint hName[256];
+groupshared uint gList[768];  // of tile A and B: points, faces, edges that reach the other's box
+groupshared uint hList[768];
+groupshared uint gMany[3];
+groupshared uint hMany[3];
+
+bool gone(uint v) { return v >= G.base && G.away[v - G.base] != 0; }
+bool reach(float3 lo, float3 hi, float3 lo1, float3 hi1, Box o, float m) {
+    Box a;
+    a.lo0 = to(lo), a.hi0 = to(hi), a.lo1 = to(lo1), a.hi1 = to(hi1), a.axis = to(0), a.cone = 0, a.loose = 0;
+    return meet(a, o, m);
+}
+void add(uint4 k) {
+    uint at;
+    InterlockedAdd(G.count[7], 1u, at);
+    if (at >= G.maxHits) return;
+    Contact c;
+    c.a = k.x, c.b = k.y, c.c = k.z, c.d = k.w, c.rub = to(0);
+    list()[at] = c;
+}
+float fastest(float3 a, float3 b) { return dot(a - b, a - b); }
+void pointFace(uint p, float3 x, float3 vx, uint3 f, float3 A, float3 B, float3 C, float3 va, float3 vb, float3 vc) {
+    if (any(f == p)) return;
+    if (p >= G.cloth && f.x >= G.cloth) return;
+    if (gone(p) || gone(f.x) || gone(f.y) || gone(f.z)) return;
+    const float r = G.gap + looseness(p) + max(looseness(f.x), max(looseness(f.y), looseness(f.z)));
+    const float3 q = onFace(x, A, B, C), d = x - (A * q.x + B * q.y + C * q.z);
+    const float go = G.dt * G.subs * sqrt(max(fastest(vx, va), max(fastest(vx, vb), fastest(vx, vc))));
+    if (dot(d, d) > (r + go) * (r + go)) return;
+    add(uint4(p, f));
+}
+void edgeEdge(uint2 e, uint2 f, float3 A, float3 B, float3 C, float3 D, float3 va, float3 vb, float3 vc, float3 vd) {
+    if (e.x == f.x || e.x == f.y || e.y == f.x || e.y == f.y) return;
+    if (e.x >= G.cloth && f.x >= G.cloth) return;
+    if (gone(e.x) || gone(e.y) || gone(f.x) || gone(f.y)) return;
+    const float2 s = onEdges(A, B, C, D);
+    const float r = G.gap + max(looseness(e.x), looseness(e.y)) + max(looseness(f.x), looseness(f.y));
+    const float3 n = lerp(A, B, s.x) - lerp(C, D, s.y);
+    const float go = G.dt * G.subs * sqrt(max(max(fastest(va, vc), fastest(va, vd)), max(fastest(vb, vc), fastest(vb, vd))));
+    if (dot(n, n) > (r + go) * (r + go)) return;
+    add(uint4(e.x | 0x80000000u, e.y, f));
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
+    const uint ta = G.pairs[2 * gid.x], tb = G.pairs[2 * gid.x + 1];
+    const Tile a = tileAt(ta), b = tileAt(tb);
+    const Box ba = G.boxes[ta], bb = G.boxes[tb];
+    const float T = G.dt * G.subs, m = G.gap + ba.loose + bb.loose;
+    const bool same = ta == tb;
+    if (l < 3) gMany[l] = 0, hMany[l] = 0;
+    for (uint i = l; i < a.own + a.rim; i += 64) {
+        const uint v = i < a.own ? a.own0 + i : G.rim[a.rim0 + i - a.own];
+        gx[i] = placeOf(v), gv[i] = going(v), gName[i] = v;
+    }
+    for (uint i = l; i < b.own + b.rim; i += 64) {
+        const uint v = i < b.own ? b.own0 + i : G.rim[b.rim0 + i - b.own];
+        hx[i] = placeOf(v), hv[i] = going(v), hName[i] = v;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint at;
+#define TAKE(X, V, L, N, t, o)                                                                                                     \
+    for (uint i = l; i < t.own; i += 64) {                                                                                         \
+        const float3 x = X[i], y = x + T * V[i];                                                                                   \
+        if (reach(x, x, y, y, o, m)) { InterlockedAdd(N[0], 1u, at); L[at] = i; }                                                  \
+    }                                                                                                                              \
+    for (uint i = l; i < t.otris; i += 64) {                                                                                       \
+        const uint3 e = bytes3(G.otri[t.otri0 + i]);                                                                               \
+        const float3 p = X[e.x], q = X[e.y], r = X[e.z], p1 = p + T * V[e.x], q1 = q + T * V[e.y], r1 = r + T * V[e.z];            \
+        if (reach(min(p, min(q, r)), max(p, max(q, r)), min(p1, min(q1, r1)), max(p1, max(q1, r1)), o, m)) {                       \
+            InterlockedAdd(N[1], 1u, at); L[256 + at] = i;                                                                         \
+        }                                                                                                                          \
+    }                                                                                                                              \
+    for (uint i = l; i < t.oedges; i += 64) {                                                                                      \
+        const uint e = half(G.oedge, t.oedge0 + i);                                                                                \
+        const float3 p = X[e & 255], r = X[e >> 8], p1 = p + T * V[e & 255], r1 = r + T * V[e >> 8];                               \
+        if (reach(min(p, r), max(p, r), min(p1, r1), max(p1, r1), o, m)) { InterlockedAdd(N[2], 1u, at); L[512 + at] = i; }        \
+    }
+    TAKE(gx, gv, gList, gMany, a, bb)
+    TAKE(hx, hv, hList, hMany, b, ba)
+#undef TAKE
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = l; k < gMany[0] * hMany[1]; k += 64) {
+        const uint i = gList[k / hMany[1]];
+        const uint3 e = bytes3(G.otri[b.otri0 + hList[256 + k % hMany[1]]]);
+        pointFace(gName[i], gx[i], gv[i], uint3(hName[e.x], hName[e.y], hName[e.z]), hx[e.x], hx[e.y], hx[e.z], hv[e.x], hv[e.y], hv[e.z]);
+    }
+    if (!same) for (uint k = l; k < hMany[0] * gMany[1]; k += 64) {
+        const uint i = hList[k / gMany[1]];
+        const uint3 e = bytes3(G.otri[a.otri0 + gList[256 + k % gMany[1]]]);
+        pointFace(hName[i], hx[i], hv[i], uint3(gName[e.x], gName[e.y], gName[e.z]), gx[e.x], gx[e.y], gx[e.z], gv[e.x], gv[e.y], gv[e.z]);
+    }
+    for (uint k = l; k < gMany[2] * hMany[2]; k += 64) {
+        const uint i = gList[512 + k / hMany[2]], j = hList[512 + k % hMany[2]];
+        if (same && i >= j) continue;
+        const uint p = half(G.oedge, a.oedge0 + i), q = half(G.oedge, b.oedge0 + j);
+        const uint2 e = uint2(p & 255, p >> 8), f = uint2(q & 255, q >> 8);
+        edgeEdge(uint2(gName[e.x], gName[e.y]), uint2(hName[f.x], hName[f.y]), gx[e.x], gx[e.y], hx[f.x], hx[f.y], gv[e.x], gv[e.y], hv[f.x], hv[f.y]);
+    }
+}
+
+// ---- What a pair does in a small step --------------------------------------------------------------------------------
+
+void give(uint v, float3 f) {
+    const float3 q = clamp(f / G.quantum, -5e8, 5e8);
+    for (int k = 0; k < 3; k++) InterlockedAdd(G.F[4 * v + k], int(round(q[k])));
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothTouch(uint i : SV_DispatchThreadID) {
+    if (i >= min(G.count[7], G.maxHits)) return;
+    Contact* L = list();
+    State* S = now();
+    const Contact k = L[i];
+    const bool edges = (k.a >> 31) != 0;
+    const uint4 id = uint4(k.a, k.b, k.c, k.d) & 0x7FFFFFFFu;
+    const float3 o = placeOf(id.x);
+    float3 x[4], v[4];
+    float4 w;
+    uint most = 1;
+    for (int j = 0; j < 4; j++) {
+        const State s = S[id[j]];
+        const bool body = id[j] >= G.cloth;
+        v[j] = of(s.v), x[j] = (placeOf(id[j]) - o) + of(s.u) + (body ? v[j] * (G.dt * P.sub) : float3(0));
+        w[j] = body ? 0 : G.w[id[j]];
+        if (!body) most = max(most, G.many[id[j]]);
+    }
+    float4 c;  // the pair's place is the sum of c times x
+    float3 n;  // across it
+    bool within, aligned = false;
+    if (edges) {
+        const float2 s = onEdges(x[0], x[1], x[2], x[3]);
+        const float3 e = x[1] - x[0], f = x[3] - x[2];
+        c = float4(1 - s.x, s.x, s.y - 1, -s.y), n = cross(e, f), within = all(s > 0) && all(s < 1);
+        aligned = dot(n, n) < .01 * dot(e, e) * dot(f, f);  // nearly parallel: across them says nothing and turns over
+    } else {
+        const float3 q = onFace(x[0], x[1], x[2], x[3]);
+        c = float4(1, -q), n = cross(x[2] - x[1], x[3] - x[1]), within = all(q > 0);
+    }
+    const bool known = (k.c >> 31) != 0;
+    if (!within || aligned) {
+        if (known) L[i].b = id.y, L[i].c = id.z;
+        if (edges && !within) return;  // a point beside an edge is its faces' business
+    }
+    const float3 d = x[0] * c.x + x[1] * c.y + x[2] * c.z + x[3] * c.w;
+    const float nn = dot(n, n);
+    float dist;
+    if (within && !aligned && nn > 1e-24) {
+        n /= sqrt(nn);
+        float side = (k.b >> 31) != 0 ? -1 : 1;
+        if (!known) {
+            side = !edges && id.y >= G.cloth ? 1 : dot(n, d) < 0 ? -1 : 1;  // a body's faces look outward
+            L[i].b = id.y | (side < 0 ? 0x80000000u : 0), L[i].c = id.z | 0x80000000u;
+        }
+        n *= side, dist = dot(n, d);
+        if (dist < -6 * G.gap) return;
+    } else {
+        dist = length(d);
+        if (dist < 1e-9) return;
+        n = d / dist;
+    }
+    float roll = 0;
+    for (int j = 0; j < 4; j++)
+        if (id[j] >= G.cloth) roll = max(roll, length(v[j]));
+    const float room = max(0, length(d) - roll * G.dt);
+    if (room < 2 * G.gap) {
+        const uint r = uint(room / (G.gap * 1e-6));
+        for (int j = 0; j < 4; j++)
+            if (id[j] < G.cloth) InterlockedMin(G.room[id[j]], r);
+    }
+    // A point's share is by all the pairs about to push it, so that they don't all push with full force in the step they meet.
+    if (dist < 1.25 * G.gap)
+        for (int j = 0; j < 4; j++)
+            if (id[j] < G.cloth) InterlockedAdd(G.F[4 * id[j] + 3], 1);
+    float3 rub = of(k.rub);
+    if (dist >= G.gap) {
+        if (any(rub != 0)) L[i].rub = to(0);
+        return;
+    }
+    const float iw = dot(c * c, w);
+    if (iw <= 0) return;
+    const float me = 1 / iw, share = min(1, 4. / most);
+    const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w;
+    const float vn = dot(rv, n);
+    // Cloth doesn't bounce: a pair that parts at 2 cm a second is pushed no more.
+    const float back = 1 - saturate(vn / .02), near = clamp(.25 * G.gap / max(dist, 1e-3 * G.gap), 1, 6);
+    const float f = max(0, share * me / G.dt * (back * G.hard / G.dt * near * min(G.gap - dist, 3 * G.gap) - G.soak * vn));
+    // What rubs holds: a spring from where the pair stuck, and a little damping; past friction's limit it slides and the
+    // spring goes along.
+    const float3 vt = rv - vn * n;
+    const float hold = .125 * G.hard * share * me / (G.dt * G.dt), slow = .2 * share * me / G.dt, limit = G.mu * f;
+    rub = rub - n * dot(rub, n) + G.dt * vt;
+    float3 drag = hold * rub + slow * vt;
+    const float s = length(drag);
+    if (s > limit) drag *= limit / s, rub = drag / hold;
+    L[i].rub = to(rub);
+    const float3 push = n * f - drag;
+    for (int j = 0; j < 4; j++)
+        if (w[j] > 0) give(id[j], push * c[j]);
+}
+
+// ---- What a pair remembers -------------------------------------------------------------------------------------------
+// It goes from period to period by its four points. Which slot it takes hangs on the order, what is found there doesn't.
+
+uint slot(uint4 k) {
+    uint h = 0x9E3779B9u;
+    for (int j = 0; j < 4; j++) h ^= k[j], h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+    return h & (G.tableN - 1);
+}
+uint4 name(Contact c) { return uint4(c.a, c.b & 0x7FFFFFFFu, c.c & 0x7FFFFFFFu, c.d); }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothRemember(uint i : SV_DispatchThreadID) {
+    if (i >= min(G.count[7], G.maxHits)) return;
+    const Contact c = last()[i];
+    if (all(of(c.rub) == 0)) return;
+    uint h = slot(name(c)), old;
+    for (int n = 0; n < 128; n++) {
+        InterlockedCompareExchange(G.table[h], 0u, i + 1, old);
+        if (old == 0) return;
+        h = (h + 1) & (G.tableN - 1);
+    }
+    G.count[11] = 1;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothRecall(uint i : SV_DispatchThreadID) {
+    if (i >= min(G.count[7], G.maxHits)) return;
+    const uint4 k = name(list()[i]);
+    uint h = slot(k);
+    for (int n = 0; n < 128; n++) {
+        const uint j = G.table[h];
+        if (j == 0) return;
+        const Contact c = last()[j - 1];
+        if (all(name(c) == k)) {
+            list()[i].rub = c.rub;
+            return;
+        }
+        h = (h + 1) & (G.tableN - 1);
+    }
+}
+
+// ---- Where a body's skin has folded into itself ----------------------------------------------------------------------
+// A point is left out if the place P.b.x metres outside of it lies inside the same body: its winding number there, near
+// pieces face by face, far ones as one small magnet each. P.which: at the step's beginning, or its end.
+
+float3 posed(uint v) { return P.which == 0 ? of(G.bodyP[v - G.base]) : of(G.bodyP1[v - G.base]); }
+uint3 facesOf(Tile t, uint k) {
+    const uint3 e = bytes3(G.otri[t.otri0 + k]);
+    uint3 v;
+    for (int c = 0; c < 3; c++) v[c] = e[c] < t.own ? t.own0 + e[c] : G.rim[t.rim0 + e[c] - t.own];
+    return v;
+}
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void clothLumps(uint i : SV_DispatchThreadID) {
+    const uint k = G.clothTiles + i;
+    if (k >= G.tileN) return;
+    const Tile t = tileAt(k);
+    if (t.solid == 0) return;
+    float3 across = 0, middle = 0;
+    float w = 0, r = 0;
+    for (uint j = 0; j < t.otris; j++) {
+        const uint3 v = facesOf(t, j);
+        const float3 a = posed(v.x), b = posed(v.y), c = posed(v.z), n = cross(b - a, c - a) * .5;
+        const float s = length(n);
+        across += n, middle += (a + b + c) / 3 * s, w += s;
+    }
+    middle = w > 0 ? middle / w : posed(t.own0);
+    for (uint j = 0; j < t.otris; j++) {
+        const uint3 v = facesOf(t, j);
+        for (int c = 0; c < 3; c++) r = max(r, distance(posed(v[c]), middle));
+    }
+    Lump l;
+    l.n = to(across), l.c = to(middle), l.r = r;
+    G.lumps[k] = l;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void clothFolded(uint i : SV_DispatchThreadID) {
+    if (i >= G.bodies) return;
+    const uint v = G.base + i, k = v / 64, solid = k < G.tileN ? tileAt(k).solid : 0;
+    const float3 at = posed(v);
+    if (solid == 0 || any(at < P.b.yzw) || any(at > P.c.xyz)) {  // far from where the cloth is
+        if (P.which == 0) G.away[i] = 0;
+        return;
+    }
+    float3 m = 0;
+    for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
+        const uint f = 3 * G.fgat[j];
+        const float3 a = posed(G.faces[f]);
+        m += cross(posed(G.faces[f + 1]) - a, posed(G.faces[f + 2]) - a);
+    }
+    const float3 q = at + m / max(length(m), 1e-20) * P.b.x;
+    float w = 0;
+    for (uint o = G.clothTiles; o < min(G.tileN, 65536); o++) {
+        const Tile t = tileAt(o);
+        if (t.solid != solid || t.otris == 0) continue;
+        const Lump l = G.lumps[o];
+        const float3 d = of(l.c) - q;
+        const float s = length(d);
+        if (s > 3 * l.r) {
+            w += dot(of(l.n), d) / (s * s * s);
+            continue;
+        }
+        for (uint j = 0; j < t.otris; j++) {
+            const uint3 f = facesOf(t, j);
+            const float3 a = posed(f.x) - q, b = posed(f.y) - q, c = posed(f.z) - q;
+            const float A = length(a), B = length(b), C = length(c);
+            w += 2 * atan2(dot(a, cross(b, c)), A * B * C + dot(a, b) * C + dot(b, c) * A + dot(c, a) * B);
+        }
+    }
+    const uint r = w > 2 * 3.14159265f ? 1 : 0;
+    G.away[i] = P.which == 0 ? r : max(G.away[i], r);
+}
