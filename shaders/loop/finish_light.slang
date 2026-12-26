@@ -5,6 +5,8 @@
 #include "palladion/glow_source.slang"
 #include "../view3d/lined.slang"
 
+#include "../view3d/moment_cards.slang"
+
 struct LightParams {
     uint3* records;
     uint* sums;       // of what moves: GLOW_SUMS numbers a cell, of which a 65536th is one
@@ -38,6 +40,7 @@ struct LightParams {
     float range;                                       // what makes glassNear's depth the raster's (view3d/draw_code.slang)
     uint lines;                                        // the lines, which are in none of the views: 1, some are light; 2, some are shown as they are
     DescriptorHandle<Texture2D<float4>> linesLight, linesLightMore, linesShown, linesShownMore;  // cpp's loop::kLinedPicture
+    Cards* cards;      // csGlowMovedCards': those that are read as pictures, which no view has
 };
 struct LightPush {
     uint64_t p;       // LightParams: Metal takes no pushed pointer to handles
@@ -245,6 +248,29 @@ bool hidden(float2 to, float f, float near, bool behindLayer) {
     return behindLayer && layerHides(at, f, near) && layerHides(at - f * gLight.glassMotion.Load(int3(int2(floor(at)), 0)), f, near);
 }
 
+// The cards at a pixel of the frame at a moment of the shutter, 0 to 1, that lie before what is `near` (0: all): their light,
+// and what they let through of what is behind them. Their order and that thing's depth are the view's.
+float4 cardsBefore(Cards* cards, uint2 pixel, float t, float near) {
+    float4 sum = float4(0, 0, 0, 1);
+    if (cards->words == 0u) return sum;
+    uint until = cards->count, behind = 0u;
+    if (near > 0.0) {
+        const float z = gLight.depth.x + (gLight.depth.z != 0.0 ? gLight.depth.y * near : gLight.depth.y / near);
+        until = cardRank(cards, 0u, z), behind = cardsBehind(cards, 0u, float2(pixel + gLight.margin), z);
+    }
+    CardBits bits = CardBits(cards, pixel);
+    while (sum.w > 1.0 / 1024.0 && bits.more()) {
+        const uint k = bits.next(), leans = cards->of[k].leans;
+        if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
+        CardReader card = CardReader(cards, k);
+        const float4 v = card.time(cards, pixel, t, false);
+        sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+    }
+    return sum;
+}
+// The view's instant, as a moment of the shutter; a view's part of it is its first half.
+float momentOf(float f) { return (f - gLight.past.x) / (gLight.past.y - gLight.past.x); }
+
 // What glows of one thing in a cell, how far it goes in that part, and `seen`: how near it is, and how its distance grows.
 struct Glowing {
     GlowCell sum;
@@ -259,22 +285,26 @@ struct Glowing {
 }
 
 // Gives it to every cell on its way, whose middle is `corner` + 2 at first. `sums`: from the first cell's on.
-void spread(Glowing it, int2 corner, bool behindLayer, uint* sums, float unit, float momentUnit) {
+// `cards`: those that hide it meanwhile are asked, for what stands still too.
+void spread<let cards : bool>(Glowing it, int2 corner, bool behindLayer, uint* sums, float unit, float momentUnit) {
     const GlowCell sum = it.sum;
     if (!(sum.weight > 0.0)) return;
     const float2 extent = float2(gLight.extent & 0xffffu, gLight.extent >> 16);
     const float2 motion = it.way / sum.weight, all = motion * (gLight.past.y - gLight.past.x), seen = it.seen / sum.weight;
-    const uint n = uint(clamp(ceil(length(all) * 0.25), 1.0, 1024.0));
+    const uint n = uint(clamp(ceil(length(all) * 0.25), cards ? 8.0 : 1.0, 1024.0));
     const float2 centre = sum.first / sum.weight, step = all / float(n);
     // Its own spread about its centre, and that of the piece of the way that each part stands for.
     const float3 wide = sum.second / sum.weight - float3(centre * centre, centre.x * centre.y) + float3(step * step, step.x * step.y) * (1.0 / 12.0);
-    const float share = 1.0 / float(n), weight = sum.weight * share;
     const uint across = cellsAcross();
     for (uint i = 0; i < n; ++i) {
         const float f = lerp(gLight.past.x, gLight.past.y, (float(i) + 0.5) / float(n));
         const float2 to = float2(corner) + 2.0 + centre + f * motion;
         if (any(to < 0.0) || any(to >= extent)) continue;
-        if (n > 1u && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
+        if (length(all) > 4.0 && seen.x > 0.0 && hidden(to, f, after(seen.x, seen.y, f), behindLayer)) continue;
+        float share = 1.0 / float(n);
+        if (cards) share *= cardsBefore(gLight.cards, uint2(to), momentOf(f), after(seen.x, seen.y, f)).w;
+        if (!(share > 0.0)) continue;
+        const float weight = sum.weight * share;
         const uint2 cell = uint2(to) / 4u;
         const float2 p = to - (float2(cell) * 4.0 + 2.0);
         uint* s = sums + GLOW_SUMS * (cell.y * across + cell.x);
@@ -288,7 +318,7 @@ void spread(Glowing it, int2 corner, bool behindLayer, uint* sums, float unit, f
     }
 }
 
-void moved<let VEIL : bool>(uint3 t) {
+void moved<let cards : bool, let VEIL : bool>(uint3 t) {
     const int2 extent = int2(int(gLight.extent & 0xffffu), int(gLight.extent >> 16)), view = extent + 2 * int(gLight.margin);
     const int2 corner = int2(t.xy) * 4 - ((int(gLight.margin) + 3) & ~3);
     if (any(corner >= extent + int(gLight.margin))) return;
@@ -300,6 +330,22 @@ void moved<let VEIL : bool>(uint3 t) {
         if (any(on < 0) || any(on >= view)) continue;
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
+        if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
+            // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
+            const float level = (VEIL ? 1.0 : levelOf(1.0)) / gLight.exposure, t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear).xyz;
+            const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
+            if (pane > solidNear && most(own) > level) {  // the layer dims what lies behind it
+                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, pane).xyz;
+                own = before + max(through(int3(on, 0)), 0.0) * max(own - before, float3(0.0));
+            }
+            if (most(own) > level) {
+                float left = gLight.exposure;
+                if ((gLight.flags & HAS_OVERLAY) != 0u) left *= 1.0 - unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
+                still.add(at, min(glowOf(left * own, levelOf(1.0)), 200.0), float2(0.0), float2(0.0));
+                if (VEIL) stillVeil.add(at, glareOf(left * own, left * own), float2(0.0), float2(0.0));
+            }
+        }
         float4 glow = min(glowOf(light.all, levelOf(light.ink), 1.0 - light.ink), 200.0);
         float4 veil = VEIL ? glareOf(light.all, light.allBare) : float4(0.0);
         // The lines' pictures are of the whole shutter, as far as they go in it: what they add stays where they are, and what they hide of the rest
@@ -339,22 +385,28 @@ void moved<let VEIL : bool>(uint3 t) {
             if (VEIL) solidVeil.add(at, (1.0 - own) * seenVeil, motion, there);
         }
     }
-    spread(still, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
-    spread(solid, corner, layered, gLight.sums, SUM_UNIT, MOMENT_UNIT);
-    spread(layer, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    spread<false>(still, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    spread<cards>(solid, corner, layered, gLight.sums, SUM_UNIT, MOMENT_UNIT);
+    spread<cards>(layer, corner, false, gLight.sums, SUM_UNIT, MOMENT_UNIT);
     if (VEIL) {
         uint* sums = gLight.sums + GLOW_SUMS * veilRecords();
-        spread(stillVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
-        spread(solidVeil, corner, layered, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
-        spread(layerVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+        spread<false>(stillVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+        spread<cards>(solidVeil, corner, layered, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
+        spread<cards>(layerVeil, corner, false, sums, VEIL_UNIT, VEIL_MOMENT_UNIT);
     }
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csGlowMoved(uint3 t : SV_DispatchThreadID) { moved<false>(t); }
+void csGlowMoved(uint3 t : SV_DispatchThreadID) { moved<false, false>(t); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csGlowMovedVeil(uint3 t : SV_DispatchThreadID) { moved<true>(t); }
+void csGlowMovedVeil(uint3 t : SV_DispatchThreadID) { moved<false, true>(t); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMovedCards(uint3 t : SV_DispatchThreadID) { moved<true, false>(t); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csGlowMovedCardsVeil(uint3 t : SV_DispatchThreadID) { moved<true, true>(t); }
 
 [shader("compute")]
 [numthreads(16, 4, 1)]

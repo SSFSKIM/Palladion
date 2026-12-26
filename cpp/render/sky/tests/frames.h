@@ -34,6 +34,7 @@ struct FramesAsk {
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
+  bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
 };
@@ -51,6 +52,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {

@@ -3590,6 +3590,22 @@ std::array<double, 6> own_then_place(const NodePrep::PaintPrep& use, const Evalu
   return out;
 }
 
+/// Into whose spaces a paint's user and the source or lamp it takes are carried, to lie in one: that of the nearest node
+/// above both. Where they lie on two sheets, each its own, its card's or the scene's (package.fbs SoftPicture).
+std::array<std::uint32_t, 2> sheets_of(const SceneEvaluator::Impl& e, std::uint32_t user, std::uint32_t from, std::int32_t common) {
+  const std::int32_t a = e.nodes[user].card, b = e.nodes[from].card;
+  const auto of = [](std::int32_t node) { return node < 0 ? kWorldFrame : std::uint32_t(node); };
+  return a == b ? std::array{of(common), of(common)} : std::array{of(a), of(b)};
+}
+
+/// The same for one that may be `apart` (lie_apart), of `from` and then of `user`, as lamp_in takes it: nothing where their planes
+/// say how they lie, which two sheets have no use for.
+std::optional<std::array<std::uint32_t, 2>> under_of(const SceneEvaluator::Impl& e, std::uint32_t user, std::uint32_t from, std::int32_t common, bool apart) {
+  if (apart && e.nodes[user].card == e.nodes[from].card) return std::nullopt;
+  const auto [its, own] = sheets_of(e, user, from, common);
+  return std::array{own, its};
+}
+
 /// How much of `n` is there beside `user`: its own Opacity and LayerOpacity, and those of the nodes above it that the user
 /// isn't under too; and the light of its own that it has. `common`: the nearest node above both, or the one that holds the
 /// other; `placed`: whether one of the nodes over them may be ordered by another. Nullopt where it doesn't show.
@@ -3644,8 +3660,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   if (!use.tinted) g.brightness = shows->light;  // of a tinted one no colour is the source's, and so no light
   g.alpha = shows->alpha;
   if (g.alpha == 0) return g;
-  const std::uint32_t frame = use.common < 0 ? kWorldFrame : std::uint32_t(use.common);
-  const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, use.source, frame, {}));
+  const auto [its, from] = sheets_of(e, user, use.source, use.common);
+  const std::array<double, 6> u = affine2(e.relative(scene, user, its, {})), s = affine2(e.relative(scene, use.source, from, {}));
   const double det = u[0] * u[3] - u[1] * u[2];
   if (det == 0 || s[0] * s[3] - s[1] * s[2] == 0) return g;  // the one or the other is a line
   // The source's space to the user's, u^-1 s; then the paint's own transform and the use's place.
@@ -3739,7 +3755,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   }
   out.marks = scene.node(form).geometry.path;
   if (!out.marks) return std::nullopt;
-  const auto in = e.caster_in(c.node, user, c.apart ? std::nullopt : std::optional(c.common), scene);
+  const auto in = e.caster_in(c.node, user, under_of(e, user, c.node, c.common, c.apart), scene);
   // Its form's space to its own, to the user's, and back through the paint's place to that of the form it shades.
   const auto &to = use.place, &m = in.place;
   const double det = to[0] * to[3] - to[1] * to[2], shrink = 1 / std::sqrt(std::fabs(det));
@@ -3826,7 +3842,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     l.shadowed = unit_value(light[P::LightShadowed][0]);
     finite = finite && std::isfinite(l.shadowed) && std::isfinite(light[P::LightSoftness][0]) && std::isfinite(lamp[P::LampReach][0]);
     // In the user's space, then in the form's, where a length is `shrink` times as long.
-    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, prep.apart ? std::nullopt : std::optional(prep.common), scene);
+    const auto [at, unit] = e.lamp_in(prep.lamp, l.far, user, under_of(e, user, prep.lamp, prep.common, prep.apart), scene);
     const auto into = [&](double x, double y) { return std::array{(use.place[3] * x - use.place[2] * y) / own, (use.place[0] * y - use.place[1] * x) / own}; };
     const double shrink = 1 / std::sqrt(std::fabs(own));
     if (l.far) {

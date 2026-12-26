@@ -253,5 +253,21 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint more = flatsJoin(int2(p), cell, links);
     if (more != 0u) gRes.heads[cells + cell] = links + more;
 }
+// After a resolve that knows of no cards, engine.lit3d's, and the edges cleaned: over what is stored of each pixel without a list.
+// A cleaned one has the areas of its surfaces, which show through a card as its samples do (areasBehind).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCardsOver(uint3 t : SV_DispatchThreadID) {
+    const int2 p = int2(t.xy);
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(t.xy >= size) || !flatsNear(p) || gRes.heads[cellCount(size) + cellOf(t.xy, size.x)] != 0u) return;
+    uint4 words[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        Acc acc = emptyAcc();
+        words[s] = endSample(acc, p, s);
+    }
+    float4 left;
+    if (flatsOver(p, words, left)) storePixel(words, p, kNoDraw, true, left);
+}
 #endif
 #endif
