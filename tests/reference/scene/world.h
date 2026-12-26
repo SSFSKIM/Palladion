@@ -97,7 +97,8 @@ struct Shape {
   std::shared_ptr<const Formula> formula;     // what the triangles stand for
   std::vector<std::array<double, 2>> places;  // its parameters per corner
   // For images: (u, v) per corner, two sets; and where a normal's first number leans, per corner, with 1 or -1 by which
-  // the second leans along the normal crossed with it. A formula's are its parameters over its `domain`.
+  // the second leans along the normal crossed with it: without those, as a triangle's own (u, v) says (way_of_u). A formula's are its
+  // parameters over its `domain`.
   std::array<std::vector<std::array<double, 2>>, 2> uvs;
   std::vector<Vec> tangents;
   std::vector<double> turns;

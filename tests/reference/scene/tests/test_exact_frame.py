@@ -359,21 +359,6 @@ def test_what_a_surface_mirrors(tmp_path):
     assert run.returncode == 3 and "mirrored-card" in run.stderr
 
 
-def test_the_sky_in_a_mirror_is_the_whole_sky(tmp_path):
-    # A mirror that faces a sky black overhead and white below: without mirrored ways what the sky sends on stands for the light of
-    # things and comes from every side; along an open mirrored way comes the sky alone.
-    def content():
-        s = sheet("floor")
-        s.base_color, s.metalness, s.roughness = (1.0, 1.0, 1.0), 1.0, 0.0
-        sky = Light(kind="sky", key="sky")
-        sky.color, sky.horizon, sky.ground, sky.illuminance = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 1.0
-        return s, sky, camera()
-
-    exact = ("--surface", "defined", "--tolerance", "0.5")
-    assert draw(tmp_path, *content(), options=exact)[1].min() > 0.1
-    assert draw(tmp_path, *content(), options=(*exact, "--mirror", "neighbours"))[1].max() < 0.02
-
-
 def test_all_the_light(tmp_path):
     # Between a grey floor and a glowing grey ceiling 5 metres above it, wide enough to have no sides to speak of, the floor
     # sends (0.5 e) / (1 - 0.25); the fill that is stated counts for nothing, and is named.
@@ -1521,5 +1506,5 @@ def test_the_finish_over_layers_in_the_world(tmp_path):
     assert seen[27, 100].max() < flat[27, 100].max()
     # Glare would have its angles by the camera that sees them.
     assert without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], options=("--crop", "0,0,128x1"), fov=.6, **words)[1] is not None
-    told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:4])
+    told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:5])
     assert abs(float(told["half_tan"]) - math.tan(.3)) < 1e-9

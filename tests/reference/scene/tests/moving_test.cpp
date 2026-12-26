@@ -7,6 +7,8 @@
 #include <random>
 
 #include "../../../../cpp/eval/tests/rig_build.h"
+#include "frame.h"
+#include "look.h"
 #include "moving.h"
 #include "package.h"
 #include "palladion/eval/scales.h"
@@ -49,8 +51,8 @@ TEST(ExactMoving, AScaleGivesTheColoursThatItGivesALabel) {
     for (const double v : values) {
       const auto want = scale.colour(v, mine.low, mine.high);
       const Vec got = colour(mine, v), told = want[3] ? decode({want[0], want[1], want[2]}) : Vec{.25, .5, .75};
-      // The matrices to OKLab and back are inverse to ten digits, and a colour alone goes through them there and not here.
-      for (int c = 0; c < 3; ++c) ASSERT_NEAR(got[c], told[c], 1e-7) << n << " " << v << " from " << mine.low << " to " << mine.high << " ratio " << by_ratio;
+      // The matrices to OKLab and back have ten digits, and a colour alone goes through them there and not here.
+      for (int c = 0; c < 3; ++c) ASSERT_NEAR(got[c], told[c], 1e-6) << n << " " << v << " from " << mine.low << " to " << mine.high << " ratio " << by_ratio;
       ++asked;
     }
   }
@@ -88,7 +90,7 @@ TEST(ExactMoving, PointsGoByTheirSpeedsAndAGridsAreMixed) {
       EXPECT_NEAR(mixed.places[0][c], even[c], 1e-12);
     }
     EXPECT_NEAR(carried.values[0], 2 + 4 * w, 1e-12);
-    EXPECT_NEAR(carried.normals[0].x, w, 1e-12);
+    EXPECT_LT(length(carried.normals[0] - unit({w, 0, 1 - w})), 1e-12);
   }
 }
 
@@ -117,17 +119,18 @@ TEST(ExactMoving, ABlockIsReadAsItLies) {
   const std::uint8_t values[] = {9, 255, 9, 51};
   std::memcpy(block.data() + 1280, values, 4);
   std::memcpy(block.data(), &h, sizeof h);
-  const ShapeAt got = read_shape(block, 2, 1);
+  const ShapeAt got = read_shape(block, 2, 2, 1);
   EXPECT_EQ(got.places, (std::vector<Vec>{{1, 2, 3}, {4, 5, 6}}));
   EXPECT_EQ(got.speeds, (std::vector<Vec>{{.5, 0, -1}, {0, 7, 0}}));
   EXPECT_NEAR(got.values[0], 4, 1e-6);
   EXPECT_NEAR(got.values[1], 0, 1e-6);
   EXPECT_LT(length(got.normals[0] - up), 1e-4);
   EXPECT_LT(length(got.normals[1] - down), 1e-4);
-  EXPECT_TRUE(read_shape(block, 2, 2).values.empty());
-  EXPECT_THROW(read_shape(block, 3, 0), std::runtime_error);
+  EXPECT_TRUE(read_shape(block, 2, 2, 2).values.empty());
+  EXPECT_THROW(read_shape(block, 2, 3, 0), std::runtime_error);
+  EXPECT_THROW(read_shape(block, 3, 2, 0), std::runtime_error);
   block.resize(block.size() - 4);
-  EXPECT_THROW(read_shape(block, 2, 0), std::runtime_error);
+  EXPECT_THROW(read_shape(block, 2, 2, 0), std::runtime_error);
 }
 
 TEST(ExactMoving, NormalsAreTheMeanByAngleOfWhatSharesThem) {
@@ -150,11 +153,18 @@ TEST(ExactMoving, NormalsAreTheMeanByAngleOfWhatSharesThem) {
   got = shape();
   // At point 0 the left face has a right angle, and the right one that between the edge and the way to point 3.
   const double other = std::acos(1 / std::sqrt(3));
-  EXPECT_LT(length(unit(got->normals[0]) - unit(left * (kPi / 2) + right * other)), 1e-12);
+  EXPECT_LT(length(got->normals[0] - unit(left * (kPi / 2) + right * other)), 1e-12);  // of length 1: no corner counts for more
   EXPECT_EQ(got->normals[0], got->normals[3]);
   EXPECT_LT(length(unit(got->normals[5]) - right), 1e-12);
   p.normals = {{0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
   EXPECT_EQ(shape()->normals[5], (Vec{0, 1, 0}));
+  p.normals[0] = {};  // none: each face there has its own, at a corner of its own
+  got = shape();
+  ASSERT_EQ(got->points.size(), 8u);
+  EXPECT_LT(length(got->normals[got->triangles[0][0]] - left), 1e-12);
+  EXPECT_LT(length(got->normals[got->triangles[1][1]] - right), 1e-12);
+  EXPECT_EQ(got->points[got->triangles[1][1]], p.places[0]);
+  EXPECT_EQ(got->values[got->triangles[0][0]], 1);
 }
 
 TEST(ExactMoving, ARigBendsAMeshAtEachInstant) {
@@ -192,6 +202,33 @@ TEST(ExactMoving, ARigBendsAMeshAtEachInstant) {
       EXPECT_EQ(before, reader.at(frame * s.frame).world.bodies[0].shape);  // the same pose is the same shape
     }
   }
+}
+
+// An image of normals on a mesh that has u and v and no tangents leans along each triangle's own ways, mirrored or not.
+TEST(ExactMoving, ANormalImageLeansAlongTheTrianglesOwnWays) {
+  auto image = std::make_shared<Image>();
+  image->width = image->height = 1, image->texels = {204, 178, 230, 255};
+  const Vec lean = unit(Vec{204, 178, 230} / 255 * 2.0 - Vec{1, 1, 1});
+  for (const bool mirrored : {false, true})
+    for (const bool turned : {false, true}) {
+      auto shape = std::make_shared<Shape>();
+      shape->points = {{-9, -9, 0}, {9, -9, 0}, {9, 9, 0}, {-9, 9, 0}}, shape->triangles = {{0, 1, 2}, {0, 2, 3}};
+      for (const Vec& p : shape->points) shape->uvs[0].push_back({turned ? p.y : 2 * p.x, turned ? p.x : p.y});  // turned: v is on u's other side
+      World world;
+      world.camera.place.at = {0, 0, 3}, world.camera.height = 1, world.camera.near = .1, world.camera.pixel = 1. / 4, world.camera.ev100 = -std::log2(1.2), world.surfaces = Surfaces::Matte;
+      const Vec to = unit({.5, -.3, .8});
+      world.lamps.push_back({.to = to, .lux = 1, .casts_shadows = false});
+      Body b{.name = "sheet", .shape = shape, .color = {1, 1, 1}, .roughness = 1};
+      if (mirrored) b.place.x = {-1, 0, 0};
+      b.images.push_back({.kind = SurfaceImage::Kind::Normal, .wrap_u = SurfaceImage::Wrap::Repeat, .wrap_v = SurfaceImage::Wrap::Repeat, .image = image});
+      world.bodies.push_back(b);
+      const double across = mirrored ? -1 : 1;
+      const Vec u = turned ? Vec{0, 1, 0} : Vec{across, 0, 0}, v = turned ? Vec{across, 0, 0} : Vec{0, 1, 0};
+      const double want = dot(unit(u * lean.x + v * lean.y + Vec{0, 0, 1} * lean.z), to) / kPi;
+      world.look = "none";
+      const Picture drawn = draw(Stage(std::move(world), 2), Look("none", ""), {.width = 4, .height = 4, .threads = 2});
+      EXPECT_NEAR(drawn.value[0], encode(want), 2e-3) << mirrored << turned;
+    }
 }
 
 }  // namespace

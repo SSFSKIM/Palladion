@@ -266,7 +266,7 @@ void check(const Body& body) {
       throw std::runtime_error(body.name + ": an image without its texels");
     if (!(std::fabs(i.place[0] * i.place[3] - i.place[1] * i.place[2]) > 0)) throw std::runtime_error(body.name + ": an image pressed to a line");
     if (!s.formula && (s.uvs[std::size_t(i.set)].size() != s.points.size() ||
-                       ((i.kind == SurfaceImage::Kind::Normal || i.kind == SurfaceImage::Kind::CoatNormal || i.kind == SurfaceImage::Kind::Anisotropy) && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))))
+                       ((i.kind == SurfaceImage::Kind::Normal || i.kind == SurfaceImage::Kind::CoatNormal || i.kind == SurfaceImage::Kind::Anisotropy) && !(s.tangents.empty() && s.turns.empty() && !s.uvs[0].empty()) && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))))
       throw std::runtime_error(body.name + ": an image on corners without their places");
   }
   if (body.written && (body.anisotropy > 0 || body.coat > 0 || largest(body.sheen) > 0 || body.strand))
@@ -2621,6 +2621,25 @@ Stage::On Stage::on(const Body& body, const Meeting& hit) const {
   return o;
 }
 
+namespace {
+/// The way in which u grows at a place of a triangle, in the body's own space, and on whose side of it v does, 1 or -1 seen from the
+/// front; 0 where nothing says. A mesh without tangents has each triangle's own, of its first (u, v).
+std::pair<Vec, double> way_of_u(const Shape& s, const std::array<std::uint32_t, 3>& corner, double b, double c) {
+  if (!s.tangents.empty()) {
+    const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - b - c) + of[corner[1]] * b + of[corner[2]] * c; };
+    return {mixed(s.tangents), mixed(s.turns) < 0 ? -1 : 1};
+  }
+  const auto& uv = s.uvs[0];
+  if (uv.empty()) return {};
+  const auto &p = uv[corner[0]], &q = uv[corner[1]], &r = uv[corner[2]];
+  const double du = q[0] - p[0], dv = q[1] - p[1], eu = r[0] - p[0], ev = r[1] - p[1], turns = du * ev - dv * eu;
+  if (!(turns != 0)) return {};
+  const Vec along = ((s.points[corner[1]] - s.points[corner[0]]) * ev - (s.points[corner[2]] - s.points[corner[0]]) * dv) * std::copysign(1.0, turns);
+  if (!(dot(along, along) > 0)) return {};
+  return {unit(along), std::copysign(1.0, turns)};
+}
+}  // namespace
+
 Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v, const Eye& eye) const {
   const Shape& shape = *body.shape;
   const Camera& camera = world_.camera;
@@ -2698,7 +2717,8 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
   if (!shape.colors.empty()) t.color = mixed(shape.colors);
   if (!shape.alphas.empty()) t.alpha = mixed(shape.alphas);
-  if (!shape.tangents.empty()) t.tangent = unit(body.place.direction(mixed(shape.tangents))), t.hand = (mixed(shape.turns) < 0) != (body.place.determinant() < 0) ? -1 : 1;
+  if (!shape.formula)
+    if (const auto [along, turn] = way_of_u(shape, corner, hit.b, hit.c); turn != 0) t.tangent = unit(body.place.direction(along)), t.hand = (turn < 0) != (body.place.determinant() < 0) ? -1 : 1;
   return t;
 }
 
@@ -2755,7 +2775,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
       const double du = shape.domain[1] - shape.domain[0], dv = shape.domain[3] - shape.domain[2];
       along = moves[1] * du, turn = du * dv < 0 ? -1 : 1;
     } else {
-      along = mixed(shape.tangents), turn = mixed(shape.turns);
+      std::tie(along, turn) = way_of_u(shape, corner, hit.b, hit.c);
+      if (turn == 0) return false;
     }
     along = body.place.direction(along), along = along - up * dot(up, along);
     if (!(dot(along, along) > 0)) return false;
