@@ -36,6 +36,8 @@ An agent that writes a film needs figures that act: that stand, turn, walk, reac
 
 **D10. A walk closes the hands of those who have a fist** (2026-12-25). `Gait.fist` is 1 in a run, a jog, a hurry, a march and a stomp. A `P.Drawings` on the arm's last joint with a drawing called `"fist"` gives it what the first drawing has, so any other that a pose says stays.
 
+**D11. What a body's one drawing has past the joint that carries it hangs from there** (2026-12-26; the owner on the judged shot: "character acting and cloth is still what's awkward"). A coat is one drawing on the back's chain, and a third of it lies below the hips, where nothing carries it but what is above; turned with the back it is a plank. Three threads, along its two edges and down its middle, hang from where it leaves the body: pendulums of one or two bones, kept outside of the thighs and shins as round as those are drawn, over a knee that is near, never under the ground, as long as they were drawn. They are a term added to the back's way of bending, as `trunk`'s is, made of places at rest alone, so each of several drawings of a body has it by itself. The same thing hangs a banner from a bar and a sleeve from an arm (`P.Hang`). With it the back bows by itself where hands carry its weight and where it is pressed together (what carries a figure is told by its feet, its hands and its middle, and by nothing narrower, so that a first guess at hips, back and knees can rest on it later), and a pressed body widens at the belly and hardly at the collar.
+
 ## What is there
 
 On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paints that bend and themes on `c2/lit-rigs`, which has `c2/face` and `light-transport`'s and `C2-shapes-svg`'s branches in it.
@@ -47,6 +49,7 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `bend`, `drawings` | Outlines bent by named marks; several drawings of one thing, one shown, bent towards the next |
 | `chain`, `skin` | What bends along joints, round as a hose or short as an elbow (D9); what lies on one joint, and one drawing that goes over from one way of bending to another |
 | `trunk` | A body whose drawing goes with the limbs it carries (D8) |
+| `hang` | What of a body's drawing hangs from its hips, or cloth from any joint: by its weight, on the legs, on the ground (D11) |
 | `skeleton` | Joints that carry one another, two sides from one, figures from the side, hands and feet that reach |
 | `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, toes that stay on the ground, arms that aren't each other's mirror and hands that a run closes, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
 | `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks |
@@ -164,6 +167,8 @@ What is in this first table says so as it is written, or stays as it was before;
 | A `Create` along a curve that goes over a hinge | It is drawn a little unevenly within that one curve | Its pieces are shorter at the hinge, and the engine takes a curve's pieces for equal parts of it (`PathVerbs.pieces`) |
 | A picture finer than the film ever shows it | It is kept as it was given | How near the camera comes is known when all is built, not when a picture is made; `docs/authoring.md` says how many pixels are seen |
 | Toes over hills and on stairs | They can dip into the ground by a hair where it rises under them | On the level they are held; over a hill the foot is |
+| Folds that come and go with the strain in a body's cloth | Tried on the painted coat (2026-12-26), as strokes that are there as much as it is pressed across them or pulled from the armpit to the hip: at a strength that doesn't cross the painting they are hardly seen, and stronger they lie on it like scratches, over the pocket and over the edge between light and shade | A fold of a painted coat is in its painting and in its light: a second painting of the same coat, creased, shown by the strain (`P.Drawings` along a value), or a relief that light reads and that changes in time, which the light on a net doesn't have yet. The strain itself is at hand: `Threads.slopes`, the bow, what carries her |
+| A coat's middle that comes after the body it is on | The hem swings and the back is where the pose has it | The threads end at the hips; an overlap of the belly would be a third thing with a memory in every body |
 | The locks of two views of one head | The mass meets where they change, each lock is another | A lock that goes on from one view to the next needs the same locks drawn in both |
 | A head seen from behind | Turns on from the profile with no drawing of its own | Wants a picture of the back of his head; `P.Head` takes it (`view=3.14`) |
 | `look` said in a pose together with a gaze, on a drawn face and on a solid one | A drawn face forgets it with the next gaze, a solid one keeps it | One of the two should be chosen when both are on one branch |
