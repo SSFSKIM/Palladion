@@ -21,9 +21,10 @@ struct Show {
     DescriptorHandle<WTexture2D<float4>> ow, s;
     DescriptorHandle<WTexture2D<uint>> edge;
     uint width, height;
-    float4 background;   // display-linear
+    float red, green, blue, pad;  // the background, display-linear
 };
 [[vk::push_constant]] ConstantBuffer<Show> g;
+float3 background() { return float3(g.red, g.green, g.blue); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -43,7 +44,7 @@ float2 broughtBy(uint2 p) {
         light += g.light[at].of[q];
         if (uint64_t(g.shown) != 0u) shown += g.shown[at].of[q].rgb;
     }
-    if (uint64_t(g.shown) == 0u) shown = g.background.rgb * max(float(samplesAt(p)) - light.a, 0.0);
+    if (uint64_t(g.shown) == 0u) shown = background() * max(float(samplesAt(p)) - light.a, 0.0);
     const float all = brightness(light.rgb, shown);
     return float2(all, g.squares[at] > 0.0 ? all * all / g.squares[at] : kCarried);
 }
@@ -71,7 +72,7 @@ void csShow(uint3 id : SV_DispatchThreadID) {
     for (uint q = 0u; q < 4u; ++q) {
         const float by = 1.0 / float(max((samples + 3u - q) / 4u, 1u));
         const float4 light = g.light[here].of[q] * by;
-        const float3 beside = uint64_t(g.shown) != 0u ? g.shown[here].of[q].rgb * by : g.background.rgb * (1.0 - light.a);
+        const float3 beside = uint64_t(g.shown) != 0u ? g.shown[here].of[q].rgb * by : background() * (1.0 - light.a);
         const float4 o = roundHalf4(float4(beside, light.a));
         const float3 l = roundHalf3(light.rgb * some);
         uint* to = g.store + 16u * here + 4u * q;
