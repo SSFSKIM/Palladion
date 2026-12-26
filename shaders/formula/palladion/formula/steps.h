@@ -60,6 +60,8 @@ PLD_F32 F32Knot f32_knot(float v, float d) {
 // A slope of 0 stays 0, whatever it is multiplied by: what doesn't move has no pole.
 PLD_F32 float f32_slope(float factor, float d) { return d == 0.0f ? 0.0f : f32_mul(factor, d); }
 
+// Whether f32_step has the operation: no number for one that it doesn't have. A table's read is f32_table's.
+PLD_F32 bool f32_has_step(uint op) { return (op >= kStepAdd && op <= kStepSelect) || op == kStepMod; }
 PLD_F32 F32Knot f32_step(uint op, F32Knot a, F32Knot b, F32Knot c) {
   switch (op) {
     case kStepAdd: return f32_knot(f32_add(a.v, b.v), f32_add(a.d, b.d));

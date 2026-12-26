@@ -37,7 +37,7 @@ pld_test(pld_eval_test
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
           tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp tests/expr_line_test.cpp
           tests/formula_program_test.cpp tests/curve_cubics_test.cpp
-  DEPS pld_eval_testing)
+  DEPS pld_eval_testing pld_formula)
 
 # A formula's arithmetic in binary32 (shaders/formula), against the table's rules in binary64.
 pld_test(pld_eval_f32_test SOURCES tests/f32_test.cpp DEPS pld_eval pld_formula)
