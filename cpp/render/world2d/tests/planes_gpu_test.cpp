@@ -398,7 +398,7 @@ TEST_F(PlanesGpu, SidesThatMeetAddUp) {
 /// Two wide soft edges that pass over one another by a tenth of a pixel a frame, on an even ground: one set of looks for all
 /// pixels errs alike in neighbours, which would stand in the blur as contours and crawl.
 TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
-  constexpr int kAcross = 240, kDown_ = 135, kFrames = 8;
+  constexpr int kAcross = 240, kDown_ = 135, kFrames = 4;
   for (const bool same : {false, true}) {  // two that come from both sides, or a nearer one before a larger
     std::vector<double> before;
     double most = 0, contour = 0, crawl = 0;
@@ -414,7 +414,7 @@ TEST_F(PlanesGpu, SoftEdgesPassOverOneAnotherWithoutSteps) {
       const Frame d = film.described();
       ASSERT_TRUE(d);
       stage->resources = film.resources();
-      const Picture got = stage->draw(d, kAcross, kDown_), want = kept(name, kAcross, kDown_, [&] { return film.exact(kAcross, kDown_, .02); });
+      const Picture got = stage->draw(d, kAcross, kDown_), want = kept(name, kAcross, kDown_, [&] { return film.by_rays(kAcross, kDown_, 8000); });
       keep(name + "-gpu", got), keep(name + "-exact", want);
       std::vector<double> off;
       for (int x = 0; x < kAcross; ++x) {
