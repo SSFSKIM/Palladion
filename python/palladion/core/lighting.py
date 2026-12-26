@@ -122,21 +122,25 @@ def is_a_picture(order: list[tuple[N.Node, int]]) -> bool:
 
 
 def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
-    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: every solid is
-    one of mathematics' own words, a function's surface, an axis, a cube, in plain colours, and nothing lies under it or stands
-    behind it. A mesh, an image, a material, a shine that is stated, a floor, a sky or mist makes a picture of it; but a plain floor
-    under a surface that is coloured by its values doesn't: there a colour says a number, which neither a warm lamp nor a finish
-    may change."""
-    lit = [n for n in _lit_solids(order) if n is not None]
-    if not lit or any(isinstance(n, N.Density) and n.covers or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None)
-                      for n, _ in order):
+    """Whether what is lit in the scene of `order` is mathematics on a bare page, which stays as clean as its paper: something in it is
+    drawn from a formula or coloured by its values, and all else is there to read that by: axes, lines, a plain floor, and plain bodies
+    as markers, a ball on a surface, an arrow. What is made to be looked at makes a picture of it: a model, a mesh that is no marker,
+    an image, a shader, colours of its own, metal, a shine, a sky, mist or anything else with an inside. So does a scene of bodies
+    alone. A stated roughness doesn't."""
+    lit = _lit_solids(order)
+    solids = [n for n in lit if n is not None]
+    if not any(n.mathematics == "formula" or n.color_by is not None for n in solids) or not all(map(_bare, solids)) or any(
+            isinstance(n, N.Density) or isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order):
         return False
-    floor = _floor(order)
-    if floor is not None:
-        lit = [n for n in lit if n is not floor]
-        if not _bare(floor) or all(n.color_by is None for n in lit):
-            return False
-    return all(n.mathematics and _bare(n) for n in lit)
+    meshes = [n for n in solids if not n.mathematics and n.color_by is None]
+    if not meshes:
+        return True
+    placed = _placed(order, lit)
+    floor = _floor(placed)
+    # How far each goes in its longest direction and across that: an axis is long and thin.
+    far = {id(n): np.sort(np.ptp(at @ np.linalg.eigh(np.cov(at.T))[1], axis=0))[::-1] for n, at in placed if len(at) > 1}
+    widest = max((far[id(n)][0] for n in solids if (n.mathematics == "formula" or n.color_by is not None) and id(n) in far), default=0.0)
+    return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
 
 
 def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
@@ -149,25 +153,23 @@ def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
 
 
 def _bare(n: N.Surface) -> bool:
-    """Whether nothing is said of what `n` is made of."""
+    """Whether nothing is said of what `n` is made of but its colour and how rough it is."""
     def said(prop, *rest) -> bool:
         return any(isinstance(v, Expr) or v != at_rest for v, at_rest in zip(n._props.get(prop, rest), rest, strict=True))
 
-    return n.shader is None and not n.maps and n.colors is None and not (
-        said(N.P.Metalness, 0.0) or said(N.P.Roughness, 0.5) or said(N.P.Emission, 0.0, 0.0, 0.0))
+    return n.shader is None and not n.maps and n.colors is None and not (said(N.P.Metalness, 0.0) or said(N.P.Emission, 0.0, 0.0, 0.0))
 
 
-def _floor(order: list[tuple[N.Node, int]]) -> N.Surface | None:
-    """The flat solid that lies under all the others as the scene starts and reaches past them on every side, if there is one. A
-    function's surface is none: it may be a plane that is spoken of. What the authored values do not place is left out."""
-    start, places, boxes = _Start(), [], []
-    for (n, parent), lit in zip(order, _lit_solids(order), strict=True):
+def _placed(order: list[tuple[N.Node, int]], lit: list[N.Surface | None]) -> list[tuple[N.Surface, np.ndarray]]:
+    """Of each lit solid some of its points in the world as the scene starts. What the authored values do not place is left out."""
+    start, places, out = _Start(), [], []
+    for (n, parent), solid in zip(order, lit, strict=True):
         try:
             place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
-        if lit is None or place is None:
+        if solid is None or place is None:
             continue
         try:
             own = n.mesh[0].reshape(-1, 3) if n.mesh is not None else _grid(n)[0]
@@ -176,17 +178,23 @@ def _floor(order: list[tuple[N.Node, int]]) -> N.Surface | None:
         with np.errstate(all="ignore"):
             at = own[::len(own) // 4096 + 1] @ place[:3, :3].T + place[:3, 3]
         if len(at := at[np.isfinite(at).all(axis=1)]):
-            boxes.append((at.min(axis=0), at.max(axis=0), n))
-    if len(boxes) < 2:
+            out.append((n, at))
+    return out
+
+
+def _floor(placed: list[tuple[N.Surface, np.ndarray]]) -> N.Surface | None:
+    """The flat solid that lies under all the others and reaches past them on every side, if there is one. A function's surface is none:
+    it may be a plane that is spoken of."""
+    if len(placed) < 2:
         return None
-    low, high = np.array([b[0] for b in boxes]), np.array([b[1] for b in boxes])
-    for k in np.flatnonzero([b[2].mesh is not None for b in boxes]):
+    low, high = np.array([at.min(axis=0) for _, at in placed]), np.array([at.max(axis=0) for _, at in placed])
+    for k in np.flatnonzero([n.mesh is not None for n, _ in placed]):
         wide, tall = (high[k] - low[k])[:2], high[k][2] - low[k][2]
-        rest = np.arange(len(boxes)) != k
+        rest = np.arange(len(placed)) != k
         first, last = low[rest].min(axis=0), high[rest].max(axis=0)
         if tall <= 0.25 * wide.min() and high[k][2] <= first[2] + 0.05 * (last[2] - first[2]) and (
                 low[k][:2] < first[:2]).all() and (high[k][:2] > last[:2]).all():
-            return boxes[k][2]
+            return placed[k][0]
     return None
 
 

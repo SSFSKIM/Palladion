@@ -2211,7 +2211,7 @@ class Surface(Node):
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
-    mathematics = False  # made by one of mathematics' own words, a function's surface, a cube, an axis (`lighting.clean_mathematics`)
+    mathematics = None  # "formula", drawn from a function, or "body", one of the SDK's plain ones: a ball, an axis, an arrow (`lighting.clean_mathematics`)
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
@@ -2248,7 +2248,7 @@ class Surface(Node):
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
-            self.components, self.mathematics = trace(fn, 2), True
+            self.components, self.mathematics = trace(fn, 2), "formula"
             if len(self.components) != (4 if color_by is not None and color_by.value == "formula" else 3):
                 raise ValueError("a surface has 3 components, and a fourth, the number its colour follows, with a color_by of \"formula\"")
             self.u_range = (float(u_range[0]), float(u_range[1]))

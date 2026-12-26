@@ -119,7 +119,7 @@ inline constexpr double kVeil = 10, kVeilCore = 0.25;
 
 namespace abi {
 inline constexpr std::uint32_t kSpreadReach = 12, kGlowPad = 2, kGrainTile = 256, kShoulder = 64;
-/// finish_spread.slang's Kernel and Spread.
+/// finish_grids.slang's Kernel and Spread.
 struct SpreadKernel {
   std::uint32_t reach, pad;
   float at[kSpreadReach + 1][2];
@@ -135,7 +135,7 @@ struct alignas(8) SpreadBlock {
 };
 static_assert(sizeof(SpreadKernel) == 112 && sizeof(SpreadBlock) == 432);
 inline constexpr std::uint32_t kVeilWide = 8;
-/// finish_spread.slang's Veil.
+/// finish_grids.slang's Veil.
 struct alignas(8) VeilBlock {
   std::uint32_t extent[2], cells[2];
   std::int32_t grid[3][2];

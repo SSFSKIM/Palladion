@@ -1,7 +1,7 @@
 // The finish over a composed light from a file, by hand: its picture, and what each of its passes takes on the GPU.
 //
 //   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [light=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [vignette=.724] [contrast=1.22] [pivot=.92]
-//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [bits=8]
+//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2] [bits=8] [look=1, of 3D light]
 //
 // LIGHT: WIDTH x HEIGHT pixels of four halves (display-linear, white 1, exposure in it), row by row; `scale` makes a picture K
 // times as large of it. `out`: 8-bit RGBA. `light`: the finished picture before its codes, display-linear, four floats a pixel
@@ -40,6 +40,7 @@ int main(int argc, char** argv) try {
     else if (name == "bits") bits = std::stoi(value);
     else if (name == "laps") laps = std::stoi(value);
     else if (name == "scale") scale = U(std::stoul(value));
+    else if (name == "look") frame.look = U(std::stoul(value));
     else if (name == "frame") frame.grain_seed = finish_seed(std::stoll(value));
     else if (name == "output") frame.output = ir::output_transform_of(value).value();
     else throw std::invalid_argument(arg);

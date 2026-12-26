@@ -71,7 +71,7 @@ class Curve3D(SurfaceHandle):
         else:
             node = self._of_points(curve, r, closed, smooth, look, what)
         surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness, node.mathematics = metalness, roughness, True
+        node.metalness, node.roughness, node.mathematics = metalness, roughness, "formula" if callable(curve) else "body"
         super().__init__(node)
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):

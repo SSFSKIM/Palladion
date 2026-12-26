@@ -189,7 +189,7 @@ def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s.camera.finish = None  # a line after a play
     s.wait(1)
     half, end = (x for x, _ in finishes(s, 5, 12))
-    assert half["bloom"] == pytest.approx(.14) and end is None
+    assert half["bloom"] == pytest.approx(.07) and end is None
     s = scene(dot())
     s.camera.finish = "film"
     s.camera.finish = None
@@ -214,16 +214,14 @@ def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_pa
     of_words = of(stone(), bloom=0)
     assert not of_words.get("bloom") and of_words["contrast"] == whole["contrast"]
     assert of(stone(), finish=None) is None and of(dot()) is None and of(P.Cube(), finish="film") == whole
-    # mathematics: its own words in plain colours, on a bare page
+    # mathematics: what a formula draws, and what one reads it by, on a bare page
     ax = P.ThreeDAxes()
     assert of(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y), P.Sphere(color=P.RED)) is None
-    for more in (stone(), P.Cube(metalness=1), P.Box(9, 9, .1).shift(2 * P.IN)):
-        assert of(P.Cube(), more) == whole, more
+    assert of(P.Cube()) == of(P.Cube(), P.Sphere()) == whole  # bodies alone
     assert "FrameFinish" in Model(scene(P.Cube(), P.Haze(1 / 40)).to_wire()).types
-    # a colour that says a number: a plain floor under it is still the page
-    hill = P.ParametricSurface(lambda u, v: (u, v, P.expr.sin(u) * v), color_by="height")
-    floor = P.Box(9, 9, .1).shift(2 * P.IN)
-    assert of(hill.copy(), floor) is None
+    # a floor, a rough surface and a ball of one's own on it leave it clean; a thing to look at and metal don't
+    hill = P.ParametricSurface(lambda u, v: (u, v, P.expr.sin(u) * v), color_by="height", roughness=.8)
+    assert of(hill.copy(), P.Box(9, 9, .1).shift(2 * P.IN), stone().scale(.2)) is None
     for more in ((stone(),), (P.Box(9, 9, .1, metalness=1).shift(2 * P.IN),), (P.Box(9, 9, .1).shift(2 * P.IN), stone())):
         assert of(hill.copy(), *more) == whole, more
     # a play moves a word from what the scene has; and what a later play brings decides from the first frame on, for one frame alone too
